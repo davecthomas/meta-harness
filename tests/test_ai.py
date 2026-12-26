@@ -1,6 +1,8 @@
 """The one way Muxxy's services call an AI model (meta_harness.ai), its spend limits (meta_harness.spend), and
 the ratchet that keeps every caller on it."""
 
+import ast
+import contextlib
 import json
 import re
 from datetime import UTC, datetime
@@ -8,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import httpx
+import psycopg
 import pytest
 
 from meta_harness import ai, db, errors, migrations, outside, prompts, spend
@@ -22,6 +25,28 @@ SCHEMA = {"type": "object", "properties": {"name": {"type": "string"}}}
 MINE = Work.for_deployment("a test")
 # Files that still call the gateway's structured route themselves. The list only shrinks: each moves to ai.ask.
 NOT_MOVED: set[str] = set()
+# Every read of a cost by the gateway's own name for it, outside ai.py: the file, and what it reads it from. Each is
+# Muxxy's own record of a cost, under the same name, but for the last.
+COST_READS = {
+    ("costs/model_source.py", "payload"),
+    ("costs/model_source.py", "passed"),
+    ("planner/enrich.py", "rewrite"),
+    ("planner/overview.py", "passed"),
+    ("planner/overview.py", "report"),
+    ("tasks/spend.py", "payload"),
+    # The gateway's answer to the router's classifier call, which ai.py does not make: `task_routed` counts it.
+    ("run_service/owner_route.py", "found"),
+}
+# An answer each kind of call can read.
+ANSWERED = {
+    "finish_reason": "complete",
+    "data": {"name": "x"},
+    "vectors": [{"index": 0, "embedding": [0.5]}],
+    "text": "hi",
+    "engine": "openai",
+}
+# What each kind of call's row says it was for and names as its model.
+ROWS = {"ask": ("report", "openai:gpt-test"), "embed": ("embed", "openai:e"), "hear": ("speech", "openai")}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -54,6 +79,16 @@ async def _ask(transport, work: Work = MINE, job: str = "report", model: str = "
     return await ai.ask(work, job, model, "system", "prompt", SCHEMA, max_tokens=50, transport=transport)
 
 
+async def _call(kind: str, transport: httpx.MockTransport) -> None:
+    """One call of a kind in ROWS."""
+    if kind == "ask":
+        await _ask(transport)
+    elif kind == "embed":
+        await ai.embed(MINE, "embed", "openai:e", ["a"], transport=transport)
+    else:
+        await ai.hear(MINE, b"x", "audio/webm", transport=transport)
+
+
 async def test_a_call_is_signed_sent_once_and_its_cost_recorded():
     seen: list[httpx.Request] = []
     done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.0125"}
@@ -67,18 +102,63 @@ async def test_a_call_is_signed_sent_once_and_its_cost_recorded():
     )
 
 
-async def test_a_call_sends_a_prompts_text_and_its_cost_record_names_the_prompt(conn):
+@pytest.mark.parametrize("status", [200, 502])
+async def test_a_call_sends_a_prompts_text_and_its_cost_record_names_the_prompt(
+    conn: psycopg.Connection, status: int
+) -> None:
     seen: list[httpx.Request] = []
-    done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.01"}
     told = prompts.render("hello-v1")
+    transport = _answers({**ANSWERED, "usd_total": "0.01"}, seen, status)
 
-    await ai.ask(
-        MINE, "report", "openai:gpt-test", "system", told, SCHEMA, max_tokens=50, transport=_answers(done, seen)
-    )
+    with contextlib.nullcontext() if status == 200 else pytest.raises(ai.AiError):
+        await ai.ask(MINE, "report", "openai:gpt-test", "system", told, SCHEMA, max_tokens=50, transport=transport)
 
     assert json.loads(seen[0].content)["prompt"] == told.text
     (row,) = conn.execute("SELECT prompts FROM planner.model_spend").fetchall()
     assert row == ([f"hello-v1@{told.digest}"],)
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@pytest.mark.parametrize("kind", ROWS)
+async def test_what_a_call_cost_counts_against_the_spend_limits_whether_it_answered_or_was_refused(
+    monkeypatch: pytest.MonkeyPatch, conn: psycopg.Connection, kind: str, status: int
+) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    with contextlib.nullcontext() if status == 200 else pytest.raises(ai.AiError, match="answered 400"):
+        await _call(kind, _answers({**ANSWERED, "usd_total": "1.00"}, status=status))
+    assert conn.execute("SELECT purpose, model FROM planner.model_spend").fetchall() == [ROWS[kind]]
+    seen: list[httpx.Request] = []
+    with pytest.raises(spend.OverLimit):
+        await _call(kind, _answers(ANSWERED, seen))
+    assert not seen
+
+
+@pytest.mark.parametrize("cost", [{}, {"usd_total": None}, {"usd_total": "0"}])
+@pytest.mark.parametrize("kind", ROWS)
+async def test_a_refused_call_that_cost_nothing_leaves_no_row(conn: psycopg.Connection, kind: str, cost: dict) -> None:
+    with pytest.raises(ai.AiError, match="answered 400"):
+        await _call(kind, _answers({"error": "bad_request", "detail": "bad schema", **cost}, status=400))
+    assert conn.execute("SELECT count(*) FROM planner.model_spend").fetchone() == (0,)
+
+
+@pytest.mark.parametrize(
+    ("total", "answering", "counted"),
+    [
+        # Every provider call the request made, a failed one before the fallback answered included.
+        ("0.05", "0.02", "0.05"),
+        # One of them has no known price, so there is no total: the answering call alone.
+        (None, "0.02", "0.02"),
+        (None, None, "0"),
+        # A total of nothing is a total.
+        ("0", "0.02", "0"),
+    ],
+)
+async def test_an_answer_costs_every_provider_call_its_request_made(
+    conn: psycopg.Connection, total: str | None, answering: str | None, counted: str
+) -> None:
+    answer = await _ask(_answers({**ANSWERED, "usd_total": total, "usd_cost": answering}))
+    assert answer.usd == counted
+    assert conn.execute("SELECT usd FROM planner.model_spend").fetchall() == [(Decimal(counted),)]
 
 
 async def test_work_that_named_nobody_to_pay_makes_no_call():
@@ -229,6 +309,33 @@ def test_only_ai_calls_the_gateways_structured_route():
     added = sorted(found - NOT_MOVED)
     assert not added, f"ask the model through meta_harness.ai.ask: {added}"
     assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"
+
+
+def _cost_reads(tree: ast.AST) -> set[str]:
+    """What the code reads the gateway's `usd_cost` or `usd_total` from, by key or with `get`."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            read, key = node.value, node.slice
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+            read, key = node.func.value, node.args[0] if node.args else None
+        else:
+            continue
+        if isinstance(key, ast.Constant) and key.value in ("usd_cost", "usd_total"):
+            found.add(ast.unparse(read))
+    return found
+
+
+def test_only_ai_reads_the_cost_from_a_models_raw_answer() -> None:
+    found = {
+        (str(path.relative_to(SRC)), read)
+        for path in SRC.rglob("*.py")
+        if path.name != "ai.py"
+        for read in _cost_reads(ast.parse(path.read_text(encoding="utf-8")))
+    }
+    added = sorted(found - COST_READS)
+    assert not added, f"take what a model call cost from ai.Answer.usd: {added}"
+    assert not sorted(COST_READS - found), "take what no longer reads a cost out of COST_READS"
 
 
 async def test_a_call_names_its_job_or_the_event_that_records_its_cost_as_its_workflow():

@@ -80,7 +80,7 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
             answer. The message says why.
     """
     config = drafting.settings()
-    data, result = await drafting._structured(
+    data, usd = await drafting._structured(
         prompts.render("draft-goal-from-spec"), prompt(name, text), SCHEMA, transport
     )
     title = " ".join(str(data.get("title") or "").split()).rstrip(".")
@@ -99,7 +99,7 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
         title=" ".join(str(checked[0]).split())[: drafting.TITLE_CHARS],
         statement=enrich.fitted(str(checked[1])),
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=usd,
         writing=writing.record("enrich", outbound.writing_outcomes(list(checked))),
     )
 

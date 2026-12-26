@@ -65,6 +65,13 @@ def kind_of(task: dict | None, tier: str | None) -> str:
     return "planning" if (task or {}).get("task_type") == "plan" else "task"
 
 
+def kind_of_event(event_type: str) -> str:
+    """What kind of cost a single model call is, by the event that records it."""
+    if event_type == "writing_checked":
+        return WRITING
+    return NARRATIVES if event_type in NARRATIVE_EVENTS else "planning"
+
+
 def _at(event: dict) -> datetime:
     return datetime.fromisoformat(str(event["time_utc"]).replace("Z", "+00:00"))
 
@@ -185,18 +192,11 @@ def _harvest(
                 scope = str(payload.get("scope") or "")
                 about = payload.get("goal_id") or (scope if scope.startswith("g-") else "")
                 owner = goal(about) or {}
-                item = (
-                    WRITING
-                    if event["event_type"] == "writing_checked"
-                    else NARRATIVES
-                    if event["event_type"] in NARRATIVE_EVENTS
-                    else "planning"
-                )
                 cost = Cost(
                     day=_day(event),
                     at=_at(event),
                     source=SOURCE,
-                    item=item,
+                    item=kind_of_event(event["event_type"]),
                     activity=activity.OF_EVENT.get(event["event_type"], ""),
                     usd=usd,
                     goal_id=about,

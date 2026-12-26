@@ -294,12 +294,12 @@ async def write(
     model, cost): each step's repos as the model named them, which NextSteps keeps to the goal's."""
     config = narratives.settings()
     try:
-        result = await overview._structured(told, prompt, SCHEMA, transport, narratives.SPEND, config)
+        answer = await overview._structured(told, prompt, SCHEMA, transport, narratives.SPEND, config)
     except overview.OverviewError as err:
         raise NextStepsError(str(err)) from err
     where = outbound.for_console()
     steps = []
-    for step in list(result["data"].get("steps") or [])[:MAX_STEPS]:
+    for step in list(answer.data.get("steps") or [])[:MAX_STEPS]:
         texts = [str(step.get(key) or "").strip() for key in TEXTS]
         if not all(texts):
             continue
@@ -307,7 +307,7 @@ async def write(
         named = step.get("repos") if isinstance(step.get("repos"), list) else []
         repos = [str(repo).strip() for repo in named if str(repo).strip()]
         steps.append({**{key: str(text) for key, text in zip(TEXTS, written, strict=True)}, "repos": repos})
-    return steps, str(config["model"]), str(result.get("usd_cost") or "0")
+    return steps, str(config["model"]), answer.usd
 
 
 class NextSteps:

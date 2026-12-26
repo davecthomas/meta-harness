@@ -3,7 +3,8 @@
 A feature says what it wants: the work the call is for, the job, the model, the prompts and the shape of the
 answer. This module does everything else, the same way for every call: it refuses work that named nobody to pay,
 checks the spend limits, finds the HTTP Gateway, signs and sends the call under the payer's keys with the job's
-fallbacks, retries, reads the answer, records what it cost, and fails with one error that says what to do.
+fallbacks, retries, reads the answer, records what it cost whether it answered or failed, and fails with one
+error that says what to do.
 
 Twelve features each did all of that by hand, and each did only the parts its author remembered: three checked
 a spend limit, and one named no payer, which refused every Muxxy Health summary for a day (2026-12-05).
@@ -79,7 +80,8 @@ class Answer:
     data: dict[str, Any]
     # The model that was asked, as engine:model.
     model: str
-    # What the call cost, as the gateway said it.
+    # What the request cost, as the gateway said it: every provider call it made, one that failed before the model
+    # that answered included. A caller takes the cost from here, never from `raw`.
     usd: str
     # The gateway's whole answer, for a caller that reads more of it: its token counts, its request id.
     raw: dict[str, Any]
@@ -184,19 +186,20 @@ async def ask(
                 repeat=retrying.always if repeat else None,
                 policy=policy,
             ) as gateway:
-                result = await gateway.post(STRUCTURED, json=body, headers=headers)
+                result, cost = await _post(
+                    gateway,
+                    STRUCTURED,
+                    work,
+                    purpose or job,
+                    model,
+                    [use for p in (system, prompt) if isinstance(p, prompts.Prompt) for use in p.uses],
+                    json=body,
+                    headers=headers,
+                )
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so the model was not asked.") from err
     except remote.Refused as err:
         raise _refused(err) from err
-    cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
-    spend.record(
-        work,
-        purpose or job,
-        cost,
-        model,
-        [use for p in (system, prompt) if isinstance(p, prompts.Prompt) for use in p.uses],
-    )
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
@@ -208,13 +211,57 @@ def _text(given: str | prompts.Prompt) -> str:
     return given.text if isinstance(given, prompts.Prompt) else given
 
 
-def _code(body: str) -> str:
-    """The gateway's own error code in its failed answer, such as `provider_error`; empty when it holds none."""
+def _told(body: str) -> dict[str, Any]:
+    """The fields of the gateway's failed answer; none when it is not a JSON object."""
     try:
         found = json.loads(body)
     except ValueError:
-        return ""
-    code = found.get("error") if isinstance(found, dict) else None
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _usd(told: Any) -> str:
+    """What a request cost, from the gateway's answer or its failed answer: every provider call it made
+    (`usd_total`), or the answering call alone (`usd_cost`) when one of them has no known price. "0" for neither."""
+    given = told if isinstance(told, dict) else {}
+    usd = given.get("usd_total")
+    if usd is None:
+        usd = given.get("usd_cost")
+    return str(usd) if spend.amount(usd) else "0"
+
+
+async def _post(
+    gateway: remote.Remote,
+    path: str,
+    work: Work,
+    purpose: str,
+    model: str = "",
+    used: list[str] | None = None,
+    **sent: Any,
+) -> tuple[Any, str]:
+    """Sends one request to the gateway and records what it cost, whether the gateway answered or refused: a
+    provider can charge for a call that then fails. A refused request that cost nothing leaves no row. Returns the
+    answer and its cost, and raises as `remote.Remote.post`.
+
+    purpose: what the spend limits count it as. model: the model on its row; none is the engine the answer names.
+    used: the prompts on its row."""
+    refused: remote.Refused | None = None
+    try:
+        told = await gateway.post(path, **sent)
+    except remote.Refused as err:
+        told, refused = _told(err.body), err
+    usd = _usd(told)
+    if refused is None or usd != "0":
+        engine = told.get("engine") if isinstance(told, dict) else None
+        spend.record(work, purpose, usd, model or str(engine or ""), used)
+    if refused is not None:
+        raise refused
+    return told, usd
+
+
+def _code(body: str) -> str:
+    """The gateway's own error code in its failed answer, such as `provider_error`; empty when it holds none."""
+    code = _told(body).get("error")
     return code if isinstance(code, str) and code.isidentifier() else ""
 
 
@@ -271,13 +318,16 @@ async def embed(
             async with remote.connect("gateway", url, transport=transport, repeat=retrying.always) as gateway:
                 for start in range(0, len(texts), EMBED_MOST):
                     batch = texts[start : start + EMBED_MOST]
-                    result = await gateway.post(
+                    result, _ = await _post(
+                        gateway,
                         "/v1/embeddings",
+                        work,
+                        job,
+                        model,
                         json={"engine": engine, "model": name, "inputs": batch},
                         headers={**remote.bearer(key), user_keys.WORKFLOW_HEADER: spend.workflow(job)},
                     )
                     result = result if isinstance(result, dict) else {}
-                    spend.record(work, job, str(result.get("usd_cost") or "0"), model)
                     vectors = sorted(result.get("vectors") or [], key=lambda v: v["index"])
                     if len(vectors) != len(batch):
                         raise AiError(f"The HTTP Gateway returned {len(vectors)} vectors for {len(batch)} texts.")
@@ -305,16 +355,13 @@ async def hear(work: Work, audio: bytes, mime_type: str, *, transport: httpx.Asy
     try:
         with work.run():
             async with remote.connect("gateway", url, remote.bearer(key), transport=transport) as gateway:
-                result = await gateway.post(
-                    HEARD, json=body, headers={user_keys.WORKFLOW_HEADER: spend.workflow(SPEECH)}
-                )
+                headers = {user_keys.WORKFLOW_HEADER: spend.workflow(SPEECH)}
+                result, _ = await _post(gateway, HEARD, work, SPEECH, json=body, headers=headers)
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so nothing was written.") from err
     except remote.Refused as err:
         raise _refused(err, told=False) from err
-    result = result if isinstance(result, dict) else {}
-    spend.record(work, SPEECH, str(result.get("usd_cost") or "0"), str(result.get("engine") or ""))
-    return str(result.get("text") or "").strip()
+    return str(result.get("text") or "").strip() if isinstance(result, dict) else ""
 
 
 class Conversation:

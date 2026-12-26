@@ -228,7 +228,8 @@ RECORDED = "recorded:"
 def recorded_on(event_type: str) -> Iterator[None]:
     """Says that the model calls made inside have their cost recorded on the event `event_type`, which the Costs
     page counts (costs/model_source.py). Their gateway records say so (`workflow`), so the Costs page does not
-    count them a second time from the gateway's records (costs/gateway_source.py)."""
+    count them a second time from the gateway's records (costs/gateway_source.py). No event holds what a
+    failed call cost, so the Costs page counts one from its gateway record, as a cost of that event's kind."""
     token = _recorded_on.set(event_type)
     try:
         yield
@@ -256,6 +257,11 @@ def workflow(job: str) -> str:
     recorded on, as "recorded:<event type>", or else the job it is made for."""
     event = _recorded_on.get()
     return f"{RECORDED}{event}" if event else job
+
+
+def event_of(workflow: str) -> str:
+    """The event a workflow names (`workflow`), or none for one that names a job."""
+    return workflow.removeprefix(RECORDED) if workflow.startswith(RECORDED) else ""
 
 
 def record(work: Work, purpose: str, usd: Any, model: str = "", used: list[str] | None = None) -> None:

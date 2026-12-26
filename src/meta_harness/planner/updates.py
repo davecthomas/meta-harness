@@ -555,7 +555,7 @@ async def write_update(
         ],
         next=str(data.get("next") or "").strip(),
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
     )
 
 

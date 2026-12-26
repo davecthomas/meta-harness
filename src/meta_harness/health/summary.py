@@ -246,7 +246,7 @@ async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | No
         await asyncio.to_thread(_failed, signature, err, now)
         # A call refused before it left (no payer named, no key) is not counted.
         if getattr(err, "sent", not isinstance(err, (user_keys.NoPayer, user_keys.NoKeys))):
-            # The gateway gives no cost for a call that failed once sent.
+            # Only the count: what a failed call cost is recorded where every cost is (ai.ask).
             await asyncio.to_thread(spend.record, signature, spend.SUMMARY_FAILED, 0, now)
         return False
     # The call answered, so it counts, whatever happens to its text.

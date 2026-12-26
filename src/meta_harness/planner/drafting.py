@@ -172,8 +172,8 @@ def draft_prompt(label: str, issues: list[Issue], body_chars: int) -> prompts.Pr
 
 async def _structured(
     system_prompt: prompts.Prompt, prompt: prompts.Prompt, schema: dict, transport: httpx.AsyncBaseTransport | None
-) -> tuple[dict, dict]:
-    """One /v1/structured call on goal_drafting's model. Returns (the data, the whole result)."""
+) -> tuple[dict, str]:
+    """One /v1/structured call on goal_drafting's model. Returns (the data, what it cost)."""
     config = settings()
     try:
         answer = await ai.ask(
@@ -192,7 +192,7 @@ async def _structured(
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise DraftError(f"the model did not finish ({result.get('finish_reason')})")
-    return data, result
+    return data, answer.usd
 
 
 async def cleaned(title: str, *texts: str) -> list[str]:
@@ -208,7 +208,7 @@ async def title_goal(statement: str, transport: httpx.AsyncBaseTransport | None 
     """One model call that names a goal from its statement, for the lists that show it."""
     config = settings()
     text = statement.strip()[: int(config["body_chars"])]
-    data, result = await _structured(
+    data, usd = await _structured(
         prompts.render("name-goal"), prompts.render("name-goal-description", description=text), TITLE_SCHEMA, transport
     )
     title = " ".join(str(data.get("title") or "").split()).rstrip(".")
@@ -218,7 +218,7 @@ async def title_goal(statement: str, transport: httpx.AsyncBaseTransport | None 
     return Title(
         title=title[:TITLE_CHARS],
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=usd,
     )
 
 
@@ -228,7 +228,7 @@ async def draft_goal(label: str, issues: list[Issue], transport: httpx.AsyncBase
         raise DraftError(f"no open issues carry the label {label!r}")
     config = settings()
     chosen = issues[: int(config["max_issues"])]
-    data, result = await _structured(
+    data, usd = await _structured(
         prompts.render("draft-goal"), draft_prompt(label, chosen, int(config["body_chars"])), DRAFT_SCHEMA, transport
     )
     if data.get("modality") not in MODALITIES:
@@ -240,5 +240,5 @@ async def draft_goal(label: str, issues: list[Issue], transport: httpx.AsyncBase
         theme=theme,
         modality=str(data["modality"]),
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=usd,
     )

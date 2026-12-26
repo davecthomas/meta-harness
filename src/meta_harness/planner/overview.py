@@ -663,7 +663,7 @@ async def _structured(
     purpose: str | None = None,
     config: dict[str, Any] | None = None,
     last: prompts.Piece = "",
-) -> dict[str, Any]:
+) -> ai.Answer:
     """One model call for the Overview, a narrative or next steps (meta_harness/ai.py), with the writing rules
     after its prompt and then `last`, and its answer when the model finished. config: the caller's model and its
     max_response_tokens, the Overview's by default."""
@@ -682,7 +682,7 @@ async def _structured(
         )
     except errors.MuxxyError as err:
         raise OverviewError(str(err)) from err
-    return answer.raw
+    return answer
 
 
 async def answer_question(
@@ -700,13 +700,13 @@ async def answer_question(
     prompt = prompts.render(
         "overview-answer-input", facts=json.dumps(given, indent=1, default=str), question=json.dumps(question)
     )
-    result = await _structured(system, prompt, ANSWER_SCHEMA, transport)
-    data = result["data"]
+    answer = await _structured(system, prompt, ANSWER_SCHEMA, transport)
+    data = answer.data
     return Answered(
         answer=str(data.get("answer") or "").strip(),
         in_record=data.get("in_record") is not False,
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
         suggests=[
             {"goal_id": str(step.get("goal_id") or "").strip(), "action": str(step.get("action") or "").strip()}
             for step in data.get("suggests") or []
@@ -727,8 +727,8 @@ async def write_report(
         last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     # The planner's whole voice: tone, detail, and the length its detail allows a report.
-    result = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)
-    data = result["data"]
+    answer = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)
+    data = answer.data
 
     def items(name: str, keys: tuple[str, ...]) -> list[dict[str, str]]:
         return [{k: str(item.get(k) or "").strip() for k in keys} for item in data.get(name) or []]
@@ -741,7 +741,7 @@ async def write_report(
         spend=str(data.get("spend") or "").strip(),
         finished=str(data.get("finished") or "").strip(),
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
     )
 
 

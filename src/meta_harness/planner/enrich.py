@@ -183,8 +183,8 @@ def fitted(statement: str) -> str:
     return (head[:cut] if cut > 0 else head).rstrip()
 
 
-async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tuple[dict, dict]:
-    """One /v1/structured call on goal_enrich's model. Returns (the data, the whole result)."""
+async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tuple[dict, str]:
+    """One /v1/structured call on goal_enrich's model. Returns (the data, what it cost)."""
     config = settings()
     try:
         # A proposal saves nothing, so a call that may have reached the gateway is safe to send again.
@@ -201,8 +201,7 @@ async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tupl
         )
     except errors.MuxxyError as err:
         raise EnrichError(str(err)) from err
-    data, result = answer.data, answer.raw
-    return data, result
+    return answer.data, answer.usd
 
 
 async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = None) -> Proposal:
@@ -212,7 +211,7 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
         EnrichError: The gateway is not set, cannot be reached, refused, or the model gave no usable answer.
     """
     config = settings()
-    data, result = await _ask(known, transport)
+    data, usd = await _ask(known, transport)
     statement = str(data.get("statement") or "").strip()
     if not statement:
         raise EnrichError("the model wrote an empty statement. Try again")
@@ -246,7 +245,7 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
         added=added,
         questions=questions,
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=usd,
         writing=writing.record("enrich", outbound.writing_outcomes(checked)),
     )
 

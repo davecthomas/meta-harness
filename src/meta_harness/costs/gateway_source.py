@@ -4,8 +4,10 @@ The gateway writes one JSON object a line to its cost file (its HTTP_COST_LOG_PA
 user it was for (X-Caller-Id), its repo (X-Project-Id) and what it was for (X-Workflow-Id, spend.workflow). Most
 of Muxxy's model calls are counted already, from the events that record their cost (model_source): a run's calls
 by its `attempt_finished`, and a call made inside spend.recorded_on by that event, which its record names as
-"recorded:<event type>". This source counts the rest, such as Talk with Muxxy, transcription and the
-similar-goals check, by the user and the repo the gateway recorded.
+"recorded:<event type>". This source counts the rest, by the user and the repo the gateway recorded: a call that
+names no event, such as Talk with Muxxy, transcription and the similar-goals check, and a call that failed. A
+provider can charge for a failed call, and no event holds that cost, so it counts here as its event's kind and
+activity.
 
 The planner reads the file on the VM, where the gateway writes it, from the byte the last harvest reached. A
 record from before Muxxy named what each call was for has no workflow, and is left out: it cannot be told apart
@@ -58,7 +60,10 @@ def counted(record: Mapping[str, Any]) -> bool:
         # Not a request's record, or a run's call, which the run's attempt_finished counts.
         return False
     workflow = str(record.get("workflow_id") or "")
-    return bool(workflow) and not workflow.startswith(spend.RECORDED)
+    if spend.event_of(workflow):
+        # The event holds the cost of a call that answered, and never of one that failed.
+        return str(record.get("status") or "ok") != "ok"
+    return bool(workflow)
 
 
 def _at(record: Mapping[str, Any]) -> datetime:
@@ -84,13 +89,14 @@ def cost_of(record: Mapping[str, Any], people: Mapping[str, str]) -> Cost:
     user = user_keys.recorded_user(record.get("caller_id"))
     engine, model = model_source.model_of(str(record.get("served_by") or ""))
     workflow = str(record.get("workflow_id") or "")
+    event = spend.event_of(workflow)
     at = _at(record)
     return Cost(
         day=at.date(),
         at=at,
         source=model_source.SOURCE,
-        item=KINDS.get(workflow, workflow),
-        activity=activity.of_workflow(workflow),
+        item=model_source.kind_of_event(event) if event else KINDS.get(workflow, workflow),
+        activity=activity.OF_EVENT.get(event, "") if event else activity.of_workflow(workflow),
         usd=_usd(record),
         repo=model_source.code_host_repo(record.get("tag_project")),
         model=model,
