@@ -65,14 +65,24 @@ in it yet.
 - **AI models offers Bedrock's text models.** `catalog.ENGINES["completions"]` gains `bedrock`. Not every one can do
   every job, so each job offers only those that can:
   - **A job of single calls** (a `Job` with no `tool`, such as Size an issue) offers only Bedrock models that give
-    structured answers. `ai.ask` calls the gateway's `/v1/structured`, and gateway 3.4.0 refuses that route for Claude,
-    Nova and DeepSeek R1 on Bedrock. Ergo, DeepSeek V3.2, Qwen and GLM work. The gateway's list marks them: each also
-    has a `classification` use for the engine `bedrock`. `catalog.Model` gains `structured`, read from that use, and
-    `ai_models.known_for` and `check` use it. When a later gateway marks Claude, Muxxy offers it with no code change.
+    structured answers. `ai.ask` calls the gateway's `/v1/structured`. From gateway 3.5.0 that works for Claude 5, Ergo,
+    DeepSeek V3.2, Qwen and GLM on Bedrock. The gateway still refuses it for Nova and DeepSeek R1. The gateway's list
+    marks each model that works with a `classification` use for the engine `bedrock`. `catalog.Model` gains
+    `structured`, read from that use, and `ai_models.known_for` and `check` use it.
   - **A job run in a sandbox** (Plan a goal, Review a plan, Review a pull request) offers only Bedrock models with a
     coding output limit, as the tiers do. Such a job needs tools, and DeepSeek R1 has none on Bedrock.
-  - A save that breaks either rule is refused: "Size an issue uses bedrock:us.anthropic.claude-haiku-5-5, which can't
-    do this job on Amazon Bedrock. Pick another."
+  - A save that breaks either rule is refused: "Size an issue uses bedrock:us.amazon.nova-2-lite-v1:0, which can't do
+    this job on Amazon Bedrock. Pick another."
+- **A Bedrock call gets at least 160 seconds.** AWS can take about 90 seconds on its first call with a new answer
+  format, and then keeps the format for 24 hours. The gateway waits up to 150 seconds. `ai.ask` gives up after 60, so
+  for a model whose provider is `aws` it waits at least 160, whatever `timeout` its caller gives.
+  - The writing pass keeps its own limit, `PASS_SECONDS`. A text it can't rewrite in time is posted as it was, as now.
+  - Firebase Hosting ends a page's request at 60 seconds, so Ask on the Overview page and a question about a task can
+    still fail the first time. The service must finish the call even so. AWS then has the format, and asking again
+    works.
+- **An answer format stays within AWS's limits:** at most 12 optional fields, and 16 fields that take more than one
+  type. Agent Chat's largest one (`Invitation.schema` in `chatroom/tools.py`) has exactly 12 optional fields, so it has
+  no room for another. No other format has any. A new optional field needs a check against this limit.
 - **It leaves out Bedrock models whose name starts with `global.`** AWS may run those in any country. Each one the
   gateway lists has a `us.` twin that stays in US Regions.
 - **It leaves Bedrock out of the classifiers**, under both engine names. When the deployment's keys pay, the worker
@@ -151,8 +161,8 @@ none, they see the empty fields.
   1. Write the JSON to a second secret, `<user id>-aws-check`.
   2. Register the model profile `<user id>.aws-check`, which names only that secret.
   3. Make one short call under that profile with a new function, `ai.try_key(work, profile, model)`. It asks
-     `/v1/completions` for a few tokens and counts the cost as `ask` does. `ask` itself can't make this call, because
-     Claude on Bedrock gives no structured answers.
+     `/v1/completions` for a few tokens and counts the cost as `ask` does. `ask` itself can't make this call. AWS
+     may need 90 seconds to prepare its answer format, and Nova and DeepSeek R1 take none.
   4. Delete that profile and that secret, whatever happened.
 - The model it tries is the first Bedrock model AI models uses, since that is what the person's work will run. If none
   is in use, it is the cheapest active Bedrock text model on the allowed list, then the cheapest the gateway lists. The
@@ -196,8 +206,6 @@ Part 1 comes first. Parts 2 and 3 can then be built at the same time.
 - Regions outside the US
 - Saying which account or Region can run a model. AWS limits GLM 5.3 and 5.4 to some accounts, and Qwen3 235B is not in
   us-east-1.
-- Structured answers from Claude on Bedrock. AWS supports them for each Claude model the gateway lists, and
-  `ai-api-unified` doesn't yet. Its `TUPLE_BEDROCK_STRUCTURED_OUTPUT_MODEL_MARKERS` needs the Claude 5 families.
 - Setting the account's data retention mode. AWS requires `aws_review` for Opus 5.6, Fable 5.1 and Fable 5.2, unless it
   has approved the account for zero retention. The account's owner decides that in AWS.
 - Reading or changing anything in AWS IAM
@@ -213,9 +221,13 @@ Part 1 comes first. Parts 2 and 3 can then be built at the same time.
 - **Part 2**
   - With one of the two AWS values missing, AI models refuses a new Bedrock model and names what is missing.
   - The list has `us.` Bedrock text models, no `global.` ones, and no Bedrock classifier.
-  - Size an issue offers `bedrock:us.amazon.ergo-1.0` and refuses `bedrock:us.anthropic.claude-haiku-5-5`. A coding tier
-    takes both. Models from Anthropic, OpenAI and Google are offered for the same jobs as before.
+  - Size an issue offers `bedrock:us.anthropic.claude-haiku-5-5` and `bedrock:us.amazon.ergo-1.0`, and refuses
+    `bedrock:us.amazon.nova-2-lite-v1:0`. A coding tier takes the first two. Models from Anthropic, OpenAI and Google
+    are offered for the same jobs as before.
   - Review a pull request refuses `bedrock:us.deepseek.r1-v1:0`.
+  - `ai.ask` waits at least 160 seconds for a Bedrock model, and as long as before for any other.
+  - A question about a task still finishes its call to the gateway after the page's request has ended.
+  - Every answer format given to `ai.ask` is within AWS's limits.
   - Muxxy's lock file has neither `boto3` nor `botocore`.
 - **Part 3**
   - The check calls `/v1/completions`, with the model that AI models uses first on Bedrock.
