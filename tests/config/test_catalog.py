@@ -69,7 +69,10 @@ def test_catalog_shows_the_description_for_each_use_and_matching_classifier_defa
     assert rows["openai"]["description"] is None  # This engine defaults to a different model.
 
 
-def test_replacements_show_each_models_own_description_and_optional_page(answer: dict) -> None:
+def test_replacements_show_each_models_own_description_and_optional_page(
+    answer: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test-provider-key")
     entries = {m["model"]: m for m in answer["models"]}
     entries["gpt-realtime-2"].update(description="Voice chat.", description_url=None, description_source="library")
     entries["gpt-realtime-2.1"].update(

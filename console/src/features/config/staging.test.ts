@@ -120,6 +120,16 @@ test("a refused save's reason about a task policy switch or the modes lands on i
   expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 task sandboxes the server can run")).toBe("max_parallel");
 });
 
+test("a pasted list cannot introduce blank allowed models, coding pairs or classifier fallbacks", () => {
+  expect(shapeProblems("ai_models", {
+    allowed: [" "], jobs: {}, router: { tiers: [{ name: "standard", models: ["harness:pi-lean/"] }], classifier: { fallbacks: [{}] } },
+  })).toEqual([
+    "Remove the blank name from Allowed models",
+    "router.classifier.fallbacks: pick an engine or remove the empty fallback",
+    "router.tiers[0].models: pick a coding model for standard or remove the empty entry",
+  ]);
+});
+
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {
   expect(shapeProblems("ai_models", { allowed: "x", jobs: {}, router: {} })).toEqual(["allowed must be a list of models"]);
   expect(shapeProblems("tiers", { tiers: [{ name: "standard", models: ["harness:a/b:c"] }], classifier: {} })).toEqual([]);

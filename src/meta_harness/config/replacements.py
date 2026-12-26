@@ -44,7 +44,7 @@ def _providers(document: dict[str, Any], catalog: Catalog) -> set[str]:
 def _problem(choice: Model | None, providers: set[str], required: set[str]) -> str | None:
     """Why a model cannot take on all the work of another."""
     # A bare classifier engine has no standing for its default model.
-    if not choice or not choice.model or choice.hidden or not choice.selectable or choice.standing != "active":
+    if not choice or not choice.model or choice.hidden or not choice.available or choice.standing != "active":
         return "Pick an active model from the list."
     if choice.provider not in providers:
         return f"Turn on {choice.provider} in Allowed models first, or pick another model."

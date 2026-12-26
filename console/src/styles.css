@@ -177,13 +177,19 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
   .splash[data-where="help"] .splash-wordmark { max-width: 100%; }
 }
 
-/* Header controls below the sm breakpoint (48em): 44 px touch targets, and Stop everything as an icon so the
-   bar fits a 360 px screen. Its name stays as the button's label. */
+.header-bar { padding-inline: var(--mantine-spacing-md); }
+/* Keep all six buttons and the home link within the screen, even at 320 px. */
 @media (max-width: 47.99em) {
   .header-touch { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .header-stop { min-width: 44px; width: 44px; height: 44px; padding: 0; }
   .header-stop .mantine-Button-label { display: none; }
   .header-stop .mantine-Button-section { margin: 0; }
+}
+@media (max-width: 27em) {
+  .header-bar { padding-inline: 4px; }
+  .header-bar.mantine-Group-root,
+  .header-bar > .mantine-Group-root { gap: clamp(0px, (100vw - 316px) / 6, 8px); }
+  .header-bar img { max-width: 44px; }
 }
 
 /* A Facts label's column. Set here and not on the cell, so the phone's rule below can widen it. */

@@ -216,7 +216,8 @@ def test_the_settings_are_checked_and_a_saved_configuration_without_them_uses_th
     assert similar_goals.cosine([1.0], [1.0, 2.0]) == 0.0 and similar_goals.cosine([0.0], [0.0]) == 0.0
 
 
-def test_the_embedding_models_are_listed_for_the_setting_and_are_only_embedding_models(model_catalog):
+@pytest.mark.usefixtures("extra_model_providers")
+def test_the_embedding_models_are_listed_for_the_setting_and_are_only_embedding_models() -> None:
     from meta_harness.config.models import catalog, embedding_catalog
 
     found = [m["name"] for m in embedding_catalog()]

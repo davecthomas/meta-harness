@@ -176,6 +176,11 @@ first versions.
 - The planner reads `GET /v1/catalog` when it takes the lead, then hourly. Until it has a complete answer it tries
   every minute. `config/catalog.py` keeps the last complete answer in `config.model_catalog`. A changed answer
   sends `model_catalog_changed`. Other harnesses still compares prices from the installed library.
+- `GET /v1/config/catalog` adds `provider_setup` to the gateway list. The planner checks the deployment keys
+  that `deploy/vm/boot.sh` gives it and the gateway. It reports the setting name and whether the key is set,
+  never its value. It uses the gateway's provider ID, since an engine name can point to another provider.
+  A provider without a key stays visible but can't supply new choices or count toward a required kind.
+  **Google Cloud → Model providers** links sysadmins to those keys in Secret Manager.
 - Jobs, coding tiers and classifiers pick from one `allowed` list (`config/ai_models.py`). Older lists and the models
   in use become that list on read. Only the order saved for each job decides what runs. A save, rollback or
   replacement cannot remove the last usable text model, embedding model, voice model or classifier. It cannot
