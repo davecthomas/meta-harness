@@ -124,6 +124,24 @@ test("an abandoned fallback never reaches the review or the saved version", asyn
   await expect(plan.getByLabel("Edit Model 2 of Plan a goal")).toBeVisible();
 });
 
+test("a 320px phone fits the account button, menu and model help targets without clipping", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await serve(page);
+  await page.goto("/config?kind=ai_models");
+  const account = page.getByRole("button", { name: "Your account" });
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const help = page.getByRole("button", { name: "What's this for? Anthropic provider" });
+  await expect(help).toBeVisible();
+  await expect(account).toBeInViewport({ ratio: 1 });
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  expect(await menu.boundingBox()).toMatchObject({ width: 44, height: 44 });
+  expect(await help.boundingBox()).toMatchObject({ width: 44, height: 44 });
+  expect(await page.getByLabel("What's this for? Allowed models", { exact: true }).boundingBox()).toMatchObject({ width: 44, height: 44 });
+  const bedrock = page.getByRole("group", { name: "Amazon Bedrock" });
+  expect(await bedrock.getByText("Amazon Bedrock").evaluate((e) => e.clientHeight <= Math.ceil(parseFloat(getComputedStyle(e).lineHeight)))).toBe(true);
+  await expect(bedrock.getByText("0 of 1 selected")).toHaveCSS("white-space", "nowrap");
+});
+
 test("the model list and an expanded job fit on a narrow phone", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await serve(page);

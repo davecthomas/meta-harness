@@ -41,7 +41,7 @@
   color: light-dark(var(--mantine-color-indigo-8), var(--mantine-color-indigo-3));
 }
 @media (pointer: coarse), (max-width: 40rem) {
-  .unavailable-provider .mantine-ActionIcon-root,
+  .model-help.mantine-ActionIcon-root,
   .unavailable-provider a {
     min-width: 44px;
     min-height: 44px;

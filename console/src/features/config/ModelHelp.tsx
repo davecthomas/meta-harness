@@ -10,7 +10,7 @@ export function ModelHelp({ about, children }: { about: string; children: ReactN
   const label = `What's this for? ${about}`;
   return (
     <>
-      <ActionIcon ref={button} variant="subtle" color="gray" aria-haspopup="dialog" aria-label={label} title={label} onClick={() => setOpened(true)}>
+      <ActionIcon ref={button} className="model-help" variant="subtle" color="gray" aria-haspopup="dialog" aria-label={label} title={label} onClick={() => setOpened(true)}>
         <IconInfoCircle size={17} />
       </ActionIcon>
       {opened && (
