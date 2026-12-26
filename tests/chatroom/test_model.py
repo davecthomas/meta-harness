@@ -88,12 +88,12 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
     assert request.headers[user_keys.PROJECT_HEADER] == REPO
     assert request.headers[user_keys.WORKFLOW_HEADER] == "chatroom"
     body = json.loads(request.content)
-    assert (body["engine"], body["model"], body["max_response_tokens"]) == ("claude", MODEL, 256)
+    assert (body["engine"], body["model"], body["max_response_tokens"]) == ("claude", MODEL, 512)
     architects = "\n".join(f"{voice}: {skills.shipped_text(name)}" for voice, name in voices.VOICES.items())
     turn = prompts.render("chatroom-turn", architects=architects)
     assert body["system_prompt"] == str(rules.after(charter.after(turn)))
     assert "printer" in body["prompt"] and "printer" not in body["system_prompt"]
-    assert len(request.content) <= 8192 and "max_input_tokens" not in body
+    assert len(request.content) <= 10240 and "max_input_tokens" not in body
     [row] = spend_in_memory.rows
     assert row[1:] == ("chatroom", OWNER, f"claude:{MODEL}", Decimal("0.004"))
     assert [p.partition("@")[0] for p in spend_in_memory.prompts[0]] == ["chatroom-turn", "chatroom-input"]
@@ -143,10 +143,10 @@ async def test_only_models_with_personal_keys_are_tried_in_the_approved_order(
 
 
 async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(gateway: Gateway) -> None:
-    schema = tools.Invitation([], None, note="A retry printed two copies.").schema()
+    schema = tools.Invitation([], None, note="A retry printed two copies.", matches=[{"eligible": [1]}] * 5).schema()
     await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * tools.CONTEXT_BYTES, schema)
     [request] = gateway.seen
-    assert len(request.content) <= 8192
+    assert len(request.content) <= 10240
     system = json.loads(request.content)["system_prompt"]
     assert "Skeptic: " + skills.shipped_text("chat-skeptic") in system
     assert "Enthusiast: " + skills.shipped_text("chat-enthusiast") in system
@@ -374,7 +374,7 @@ async def test_the_deployment_cap_still_counts_other_payers(gateway: Gateway, mo
 
 async def test_an_overlong_input_never_reaches_the_gateway(gateway: Gateway) -> None:
     with pytest.raises(ai.AiError, match="too long"):
-        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * 8192, {})
+        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * 10240, {})
     assert not gateway.seen
 
 
@@ -387,8 +387,10 @@ async def test_a_gateway_refusal_cannot_echo_the_input_or_buy_a_second_turn(gate
 
 async def test_an_invalid_answer_still_costs_one_turn(gateway: Gateway) -> None:
     gateway.body["data"] = {"tool": "decide"}
-    with pytest.raises(ai.AiError, match="invalid answer"):
-        await _turn()
+    answer = await _turn()
+    with pytest.raises(tools.Rejected) as rejected:
+        tools.Invitation([{"seat": 1}], 1).read(answer)
+    assert rejected.value.reason == "tool"
     assert len(gateway.seen) == 1 and model.status(OWNER)["day"]["remaining_usd"] == 0.996
 
 

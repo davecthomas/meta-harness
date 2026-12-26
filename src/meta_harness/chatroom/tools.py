@@ -12,9 +12,51 @@ from meta_harness.chatroom.categories import CATEGORIES
 from meta_harness.outbound import credentials
 
 NOTE_TYPES = ("discovery", "design choice", "question")
+# Every field a choice can hold. A turn offers those it can use.
+FIELDS: dict[str, dict] = {
+    "tool": {"enum": ["quiet", "chat_reply", "chat_post"]},
+    "kind": {"enum": list(store.POSTS)},
+    "sources": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": True},
+    "parent": {"type": "integer"},
+    "ask": {"type": "integer", "enum": list(voices.SEATS)},
+    "text": {"type": "string"},
+    "why": {"type": "string"},
+    "alternative": {"type": "string"},
+    "note_type": {"enum": list(NOTE_TYPES)},
+    "seat": {"type": "integer", "enum": list(voices.SEATS)},
+    "subject": {"type": "string"},
+    "category": {"enum": list(CATEGORIES)},
+    "topic": {"type": "string"},
+}
+LABELS = ("subject", "category", "topic")
+# Why an answer was rejected. The log holds this code and none of the answer.
+REASONS = (
+    "fields",
+    "tool",
+    "kind",
+    "sources",
+    "seat",
+    "parent",
+    "note_type",
+    "category",
+    "ask",
+    "length",
+    "agreement",
+    "alternative",
+    "question",
+)
 # ai.ask counts UTF-8 bytes of the entire encoded call. Leave room in its
-# 8 KiB for the charter, writing rules, instructions, schema and envelope.
+# 10 KiB for the charter, writing rules, instructions, schema and envelope.
 CONTEXT_BYTES = 2700
+
+
+class Rejected(errors.OutsideError):
+    """The model's answer breaks a rule of the room. It carries a code for the log and no text for a person."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__()
+        # Anything but a listed code could be the model's words.
+        self.reason = reason if reason in REASONS else "fields"
 
 
 def _json(data: dict) -> str:
@@ -75,6 +117,7 @@ class Invitation:
     """The private lookup tables for one answer. For known threads source 1 is always the exact parent."""
 
     speakers: list[dict]
+    # None leaves the choice of speaker to the model.
     seat: int | None
     note: str = ""
     sources: list[dict] = field(default_factory=list)
@@ -87,7 +130,7 @@ class Invitation:
         if self.note:
             data.update(note=excerpt(self.note, 300), matches=[])
         else:
-            data.update(seat=self.seat, parent=1)
+            data.update({"parent": 1} if self.seat is None else {"seat": self.seat, "parent": 1})
         # Shorten excerpts together until even a long comparison includes both insights.
         for limit in (240, 120, 60, 30):
             data["sources"] = [_record(row, i, limit) for i, row in enumerate(self.sources[: self.required], 1)]
@@ -110,67 +153,70 @@ class Invitation:
         return _json(data), self.schema()
 
     def schema(self) -> dict:
-        """A reply cannot open another thread or change the invited seat."""
-        properties: dict = {
-            "tool": {"enum": ["quiet", "chat_reply"] + (["chat_post"] if self.note else [])},
-            "kind": {"enum": list(store.POSTS)},
-            "sources": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": True},
-            "parent": {"type": "integer"},
-            "ask": {"type": "integer", "enum": list(voices.SEATS)},
-            "text": {"type": "string"},
-            "why": {"type": "string"},
-            "alternative": {"type": "string"},
-        }
-        if self.note:
-            properties.update(
-                note_type={"enum": list(NOTE_TYPES)},
-                seat={"type": "integer", "enum": list(voices.SEATS)},
-                subject={"type": "string"},
-                category={"enum": list(CATEGORIES)},
-                topic={"type": "string"},
-            )
+        """Offer only what can be valid this turn. A reply cannot open another thread or change the invited seat."""
+        parents = [n for n, match in enumerate(self.matches, 1) if match["eligible"]] if self.note else [1]
+        tools = ["quiet"] + (["chat_reply"] if parents else []) + (["chat_post"] if self.note else [])
+        properties = {**FIELDS, "tool": {"enum": tools}, "parent": {**FIELDS["parent"], "enum": parents}}
+        if not parents:
+            del properties["parent"]
+        if not self.note:
+            for key in ("note_type", *LABELS):
+                del properties[key]
+        if self.seat is not None:
+            del properties["seat"]
         return {"type": "object", "required": ["tool"], "properties": properties, "additionalProperties": False}
 
-    def read(self, answer: dict) -> dict | None:
-        """Reject a malformed choice as a whole. It never buys another attempt or a different tool."""
-        if not Draft202012Validator(self.schema()).is_valid(answer):
-            raise errors.OutsideError()
-        if answer == {"tool": "quiet"}:
-            return None
-        tool, kind = answer["tool"], answer.get("kind")
+    def _needed(self, tool: object, kind: object) -> set[str]:
+        """The fields this choice can't do without."""
+        if tool == "quiet":
+            return {"tool"}
         needed = {"tool", "kind", "text", "sources"}
         if kind in ("insight", "proposal"):
             needed.add("why")
         if kind == "proposal":
             needed.add("alternative")
         if self.note:
-            needed.update(("seat", "note_type"))
-        if tool == "chat_post":
-            needed.update(("subject", "category", "topic"))
-        elif tool == "chat_reply":
-            needed.add("parent")
-            if kind == "message" and "ask" in answer:
-                needed.add("ask")
-        else:
-            raise errors.OutsideError()
-        if needed != answer.keys():
-            raise errors.OutsideError()
+            needed.add("note_type")
+        if self.seat is None:
+            needed.add("seat")
+        return needed | ({"parent"} if tool == "chat_reply" else set(LABELS))
+
+    def read(self, answer: dict) -> dict | None:
+        """Drop fields the choice has no use for, then reject any other mistake as a whole.
+
+        A rejected answer never buys another attempt or a different tool. A parent on a new thread leaves the
+        destination in doubt, so that is a mistake too.
+        """
+        tool, kind = answer.get("tool"), answer.get("kind")
+        if answer.keys() - FIELDS.keys():
+            raise Rejected("fields")
+        if tool == "chat_post" and "parent" in answer:
+            raise Rejected("parent")
+        needed = self._needed(tool, kind)
+        used = needed | ({"ask"} if tool == "chat_reply" and kind == "message" else set())
+        answer = {k: v for k, v in answer.items() if k in used}
+        if wrong := next(Draft202012Validator(self.schema()).iter_errors(answer), None):
+            raise Rejected(str(wrong.path[0]) if wrong.path else "fields")
+        if needed - answer.keys():
+            raise Rejected("fields")
+        if tool == "quiet":
+            return None
         for n in answer["sources"]:
             if type(n) is not int or not 1 <= n <= len(self.sources):
-                raise errors.OutsideError()
+                raise Rejected("sources")
         seat = answer.get("seat", self.seat)
         if type(seat) is not int or seat not in {s["seat"] for s in self.speakers}:
-            raise errors.OutsideError()
+            raise Rejected("seat")
         if tool == "chat_reply":
             parent = answer["parent"]
-            if type(parent) is not int or not 1 <= parent <= (len(self.matches) if self.note else 1):
-                raise errors.OutsideError()
+            if type(parent) is not int:
+                raise Rejected("parent")
             if self.note and seat not in self.matches[parent - 1]["eligible"]:
-                raise errors.OutsideError()
+                raise Rejected("seat")
         if self.note and (kind == "message") != (answer["note_type"] == "question"):
-            raise errors.OutsideError()
+            raise Rejected("note_type")
         if "ask" in answer and (type(answer["ask"]) is not int or answer["ask"] == seat):
-            raise errors.OutsideError()
+            raise Rejected("ask")
         fields = {
             k: v.strip() if isinstance(v, str) else v
             for k, v in answer.items()
@@ -186,11 +232,11 @@ def check_text(fields: dict) -> None:
     for key in store.LIMITS.keys() & fields.keys():
         value = fields[key]
         if not value.strip() or len(value) > store.LIMITS[key] or "\0" in value:
-            raise errors.OutsideError()
+            raise Rejected("length")
     claim = words(fields["text"])
     if not claim or " ".join(claim) in {"i agree", "agreed", "yes", "same here"}:
-        raise errors.OutsideError()
+        raise Rejected("agreement")
     if fields.get("alternative") and claim == words(fields["alternative"]):
-        raise errors.OutsideError()
+        raise Rejected("alternative")
     if (fields.get("ask") or fields.get("note_type") == "question") and not fields["text"].endswith("?"):
-        raise errors.OutsideError()
+        raise Rejected("question")

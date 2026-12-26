@@ -51,6 +51,8 @@ class Post(Fields):
     alternative: Detail = ""
     replaces_id: Key | None = None
     ask: int | None = Field(None, strict=True, ge=1, le=4)
+    # One reply from any agent. Clients that leave it out invite nobody with a plain message.
+    ask_any: bool = Field(False, strict=True)
 
 
 class Decision(Fields):
@@ -166,12 +168,11 @@ async def post(body: Post) -> dict:
     with db.session() as conn:
         room = store.lock(conn, name)
         entry = store.append(conn, name, {**fields, **scope})
-        invite = (
-            room["enabled"] and entry["seq"] > room["revision"] and (body.ask is not None or body.kind != "message")
-        )
+        asked = body.ask is not None or body.ask_any
+        invite = room["enabled"] and entry["seq"] > room["revision"] and (asked or body.kind != "message")
         if invite:
-            agents.invite(conn, name, entry)
-            if body.ask:
+            agents.invite(conn, name, entry, ask_any=body.ask_any)
+            if asked:
                 entry = store.get(conn, name, entry["id"])
     jobs.wake(name, replies=invite)
     return entry
