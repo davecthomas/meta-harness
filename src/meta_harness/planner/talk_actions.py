@@ -27,6 +27,7 @@ from meta_harness import errors, goal_repos, passes, remote
 from meta_harness import said as plain_words
 from meta_harness import work as works
 from meta_harness.planner import talk_catalog, talk_tools, talk_yes
+from meta_harness.planner import watch as watching
 
 if TYPE_CHECKING:
     from meta_harness.planner.talk_commands import Console
@@ -80,6 +81,10 @@ def words(value: Any, most: int = WORDS_MOST) -> str | None:
 
 # The route whose answer holds a statement it wrote.
 DRAFT_PATH = "/v1/goals/draft-from-spec"
+# The route that creates a goal.
+GOAL_PATH = "/v1/goals"
+NO_BUDGET = "A watch needs a budget. Ask the person how much it may spend, in dollars, then call again with it."
+NO_STATEMENT = "Ask the person what the goal should do, then call again with their words as the statement."
 
 
 def note_draft(session: talk_tools.Session, text: str) -> None:
@@ -251,6 +256,59 @@ def _nested(flat: dict[str, Any]) -> dict[str, Any]:
             here = here.setdefault(part, {})
         here[parts[-1]] = value
     return body
+
+
+def _spec_source(body: dict[str, Any], repos: list[str]) -> dict[str, Any]:
+    """The body with its spec's source set: a file comes from the named repo, or the only repo in `repos`, and a
+    ref is an issue. The repos of a spec from a file's repo are that repo."""
+    spec = body.get("spec")
+    if not isinstance(spec, dict):
+        return body
+    made = {**body, "spec": {**spec}}
+    if "path" in spec:
+        made["spec"]["source"] = "file"
+        if "repo" not in spec and len(repos) == 1:
+            made["spec"]["repo"] = repos[0]
+        if not made.get("repos") and "repo" in made["spec"]:
+            made["repos"] = [made["spec"]["repo"]]
+    elif "ref" in spec:
+        made["spec"]["source"] = "issue"
+    return made
+
+
+def _watch_body(body: dict[str, Any], took: talk_tools.Took) -> tuple[dict[str, Any], Instead | None]:
+    """A watching goal's title and statement are its label's. Other words for them are refused, and a watch with
+    no budget is asked about before anything is called."""
+    label = str(body.get("label") or "").strip()
+    if body.get("watch") is not True or not label:
+        return body, None
+    title, statement = watching.title(label), watching.statement(label)
+    if body.get("title", title).strip() != title or body.get("statement", statement).strip() != statement:
+        return body, _refuse(took, WHY_INPUT, watching.OWN_WORDS.format(title=title, statement=statement))
+    made = {**body, "title": title, "statement": statement}
+    if made.get("max_usd") is None:
+        return made, ({"tell": NO_BUDGET}, False)
+    return made, None
+
+
+def _goal_read(body: dict[str, Any]) -> dict[str, str]:
+    """What the question before a create reads back: the title, the repos and the level."""
+    shown = {"title": body.get("title"), "repos": ", ".join(body.get("repos") or []), "level": body.get("autonomy")}
+    return {name: plain_words.capped(str(value), SAYS_MOST) for name, value in shown.items() if value}
+
+
+def _goal_body(
+    route: str, body: dict[str, Any], repos: list[str], took: talk_tools.Took
+) -> tuple[dict[str, Any], Instead | None]:
+    """The body of a goal to create, or to draft one from a spec, as the routes take it (docs/specs/voice-find.md).
+    A create also asks first for what the person has not said: a watch's budget, a label goal's statement."""
+    body = _spec_source(body, repos)
+    if route != GOAL_PATH:
+        return body, None
+    body, instead = _watch_body(body, took)
+    if instead is None and body.get("label") and not body.get("watch") and not body.get("statement"):
+        return body, ({"tell": NO_STATEMENT}, False)
+    return body, instead
 
 
 # What a lookup gives: the value, or the answer to refuse the call with.
@@ -509,7 +567,7 @@ async def _query(
     what the person may read. body: the inputs are a change's, kept as they are given and placed by their names.
     seen: gets each goal or task found."""
     takes: dict[str, Any] = entry.get("takes") or {}
-    path = str(entry["path"])
+    path = route = str(entry["path"])
     holes = set(_HOLE.findall(path))
     odd = [name for name in given if name not in OWN and name not in takes]
     if odd:
@@ -554,7 +612,14 @@ async def _query(
         path = path.replace("{" + hole + "}", urllib.parse.quote(str(value), safe=""))
     path_repo = {"owner", "name"} <= holes
     query = {name: value for name, value in query.items() if name not in holes and not (path_repo and name == "repo")}
-    return path, _nested(query) if body else query, None
+    if not body:
+        return path, query, None
+    made = _nested(query)
+    if str(entry.get("method")).upper() == "POST" and route in (GOAL_PATH, DRAFT_PATH):
+        made, instead = _goal_body(route, made, lookups.repos, took)
+        if instead is not None:
+            return path, {}, instead
+    return path, made, None
 
 
 async def _ask(
@@ -569,7 +634,8 @@ async def _ask(
     took.label = str(entry.get("says") or "")
     if talk_tools._kind(entry) != "question":
         return _refuse(took, WHY_NOT_A_QUESTION, NOT_A_QUESTION)
-    path, query, instead = await _query(session, work, entry, given, took)
+    drafts = entry.get("path") == DRAFT_PATH and str(entry.get("method")).upper() == "POST"
+    path, query, instead = await _query(session, work, entry, given, took, body=drafts)
     if instead is not None:
         return instead
     client = session.client(str(entry.get(talk_catalog.SERVICE) or ""))
@@ -577,7 +643,10 @@ async def _ask(
         return _refuse(took, WHY_NOT_FOUND, NOT_FOUND)
     try:
         # The work the conversation holds, never the work in effect.
-        answer = await asyncio.to_thread(client.call, work, str(entry["method"]), path, query or None)
+        if drafts:
+            answer = await asyncio.to_thread(client.call, work, str(entry["method"]), path, None, query)
+        else:
+            answer = await asyncio.to_thread(client.call, work, str(entry["method"]), path, query or None)
     except remote.Unreachable:
         took.failed = NOT_READ
         return {"error": NOT_READ}, True
@@ -791,6 +860,8 @@ async def _do(
         for name, value in given.items()
         if _kind_of(takes, name) in (AMOUNT, WORDS)
     }
+    if entry.get("path") == GOAL_PATH and str(entry.get("method")).upper() == "POST":
+        read = {**read, **_goal_read(body)}
     stored = Stored(
         str(entry["method"]).upper(),
         path,

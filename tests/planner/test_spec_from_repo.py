@@ -129,4 +129,9 @@ def test_the_draft_is_a_question_in_the_spoken_list(world):
     [entry] = [e for e in client.get("/v1/spoken").json()["entries"] if e["path"] == "/v1/goals/draft-from-spec"]
 
     assert entry["question"] is True
-    assert entry["takes"] == {"spec.repo": {"kind": "repo"}, "spec.path": {"kind": "spec"}}
+    assert entry["takes"] == {
+        "spec.repo": {"kind": "repo"},
+        "spec.path": {"kind": "spec"},
+        "spec.ref": {"kind": "issues"},
+        "repos": {"kind": "repos"},
+    }

@@ -35,6 +35,7 @@ def test_the_create_entry_takes_each_input_new_goal_asks_for_by_its_kind(jira_wo
         "statement": "words",
         "title": "words",
         "repos": "repos",
+        "spec.repo": "repo",
         "spec.path": "spec",
         "spec.ref": "issues",
         "label": "words",
