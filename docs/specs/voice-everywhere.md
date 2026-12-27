@@ -184,5 +184,7 @@ for. While both are on, Muxxy uses `run` for a command the console listed and `f
   every fixed string. Phrases are a person's own words, so the scanner leaves them out.
 - A phrase names a goal or task with `{goal}` or `{task}`, such as "pause {goal}". The catalog reads each one as
   "this goal" or "this task" when it makes a phrase's vector.
+- A command in `AT_ONCE` (`console/src/features/speech/spoken.ts`) has `at_once` on its entry.
+  `voice-ask-do-open.md` names those routes and sets the flag on the entries that already have words.
 - Each build's pull request says, in its design notes, what changes in the design doc's "Talk with Muxxy"
   section.
