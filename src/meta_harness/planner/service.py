@@ -247,6 +247,32 @@ from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import spend, spoken
 
+# What a person can say to read the goal list. Each status has the words the console shows for it (status.ts).
+GOAL_LIST_SPOKEN = spoken.Spoken(
+    "Lists the goals you can see, with where each stands. Filter by status, by System health goals or by only yours.",
+    (
+        "how are my goals doing",
+        "how are the System health goals doing",
+        "list my goals",
+        "which goals are active",
+        "show the goals that are out of budget",
+    ),
+    takes={
+        "status": spoken.Input.choice(
+            spoken.Choice(("reviewing",), "reviewing"),
+            spoken.Choice(("planning",), "planning"),
+            spoken.Choice(("active",), "active"),
+            spoken.Choice(("paused",), "paused"),
+            spoken.Choice(("met", "done"), "met"),
+            spoken.Choice(("stalled",), "stalled"),
+            spoken.Choice(("out of budget",), "budget_exhausted"),
+            spoken.Choice(("canceled",), "canceled"),
+        ),
+        "system_health": spoken.Input.switch(),
+        "mine": spoken.Input.switch(),
+    },
+)
+
 log = logging.getLogger("meta_harness.planner")
 
 # The goals a timed sweep covers, whose record of their issues' states it keeps current.
@@ -3212,7 +3238,7 @@ def create_app(
         # to say once the goal is saved.
         return {**goal_types.as_served(goal), "said": [*(said or []), *unmoved]}
 
-    @app.get("/v1/goals")
+    @app.get("/v1/goals", openapi_extra=spoken.route(GOAL_LIST_SPOKEN))
     @inbound.lists_every_goal
     def list_goals(
         status: str | None = None,
@@ -3221,20 +3247,31 @@ def create_app(
         mine: bool = False,
         sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created"] | None = None,
         descending: bool = False,
+        system_health: bool | None = None,
         who: str = Depends(operator),
     ) -> dict:
         """One page of the goals the asker may see, newest first: their own, and for a sysadmin every user's, the
         one list that reads so (inbound.lists_every_goal). mine: only the goals the asker may change (Only mine on
         the Goals page, and every other list of goals in the console). sort: one of store.GOAL_SORT_NAMES, ordering
-        every goal the filters match before the page is cut."""
+        every goal the filters match before the page is cut. system_health: true answers only System health goals, for
+        a sysadmin alone; false leaves them out."""
+        if system_health and not owners.asking_admin():
+            raise inbound.NotAllowed("Only a sysadmin can see System health goals.")
         statuses = status.split(",") if status else None
         with app.state.pool.connection() as conn:
             if sort in store.WORKED_OUT_SORTS:
-                everyone, total = store.page_goals(conn, statuses, None, 0, mine=mine)
+                everyone, total = store.page_goals(conn, statuses, None, 0, mine=mine, system_health=system_health)
                 goals = worked_out_page(everyone, sort, descending, limit, offset)
             else:
                 goals, total = store.page_goals(
-                    conn, statuses, limit, offset, mine=mine, sort=sort, descending=descending
+                    conn,
+                    statuses,
+                    limit,
+                    offset,
+                    mine=mine,
+                    sort=sort,
+                    descending=descending,
+                    system_health=system_health,
                 )
         return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
 
