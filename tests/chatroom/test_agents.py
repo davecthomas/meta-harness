@@ -6,6 +6,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from jsonschema import Draft202012Validator
 from psycopg import Connection
 
 from meta_harness import call_provenance, db, errors, migrations, outbound, owners
@@ -53,9 +54,11 @@ class Room:
         if action := self.during:
             self.during = None
             await action()
-        if self.answers:
-            return self.answers.pop(0), CallProvenance()
-        return data if "names" in data else {"tool": "quiet"}, CallProvenance()
+        if "names" in data:
+            return self.answers.pop(0) if self.answers else data, CallProvenance()
+        # A model held to the schema writes every field it is offered, and null for one its choice leaves out.
+        answer = self.answers.pop(0) if self.answers else {"tool": "quiet"}
+        return {**dict.fromkeys(schema["required"]), **answer}, CallProvenance()
 
     async def check(self, scope: dict) -> None:
         assert set(scope) == set(store.SCOPE) and owners.asking() == self.owner
@@ -480,7 +483,7 @@ async def test_verified_notes_open_then_join_one_ordinary_thread_once_per_start(
     await room.run()
     assert len(room.calls) == 4 and len(room.calls[2][1]["matches"]) == 1
     assert room.calls[2][1]["matches"][0]["eligible"] == [3, 4]
-    assert room.schemas[2]["properties"]["parent"]["enum"] == [1]
+    assert room.schemas[2]["properties"]["parent"]["anyOf"][0]["enum"] == [1]
     with db.session() as owned:
         entries = store.entries(owned, room.owner)["entries"]
         reply = entries[0]
@@ -633,7 +636,7 @@ def test_a_note_can_join_only_a_thread_with_an_eligible_speaker() -> None:
     assert closed.schema()["properties"]["tool"]["enum"] == ["quiet", "chat_post"]
     assert "parent" not in closed.schema()["properties"]
     assert one.schema()["properties"]["tool"]["enum"] == ["quiet", "chat_reply", "chat_post"]
-    assert one.schema()["properties"]["parent"]["enum"] == [2]
+    assert one.schema()["properties"]["parent"]["anyOf"][0]["enum"] == [2]
     reply = {**REPLY, "seat": 2, "note_type": "question", "parent": 2}
     fields = one.read({**reply, "subject": "Receipts", "category": "Testing", "topic": "Printing"})
     assert fields == {"kind": "message", "text": REPLY["text"], "seat": 2, "note_type": "question"}
@@ -666,6 +669,62 @@ def test_the_model_is_told_each_limit_its_text_is_held_to() -> None:
 
 def _without(answer: dict, *keys: str) -> dict:
     return {k: v for k, v in answer.items() if k not in keys}
+
+
+def _invited() -> tuple[tools.Invitation, tools.Invitation]:
+    """A note that can join a thread or open one, and a reply by an invited seat."""
+    note = tools.Invitation(
+        [{"seat": 2}], None, note="Lost receipt", sources=[{"text": "file"}], matches=[{"eligible": [2]}]
+    )
+    return note, tools.Invitation([{"seat": 1}, {"seat": 2}], 2, sources=[{"text": "file"}])
+
+
+def test_the_model_must_write_every_field_or_say_null() -> None:
+    # A model that writes fields in the schema's order can skip an optional one and never return to it.
+    for invitation in _invited():
+        schema = invitation.schema()
+        offered = schema["properties"]
+        assert schema["required"] == list(offered) and schema["additionalProperties"] is False
+        valid = Draft202012Validator(schema)
+        quiet = {**dict.fromkeys(offered), "tool": "quiet"}
+        assert valid.is_valid(quiet) and invitation.read(quiet) is None
+        assert not valid.is_valid({**quiet, "tool": None})
+        for key in offered.keys() - {"tool"}:
+            assert not valid.is_valid(_without(quiet, key))
+        # The lowest limit a provider sets on the fields of one schema that take more than one type.
+        assert len(offered) - 1 <= 16
+
+
+def test_a_null_field_is_a_field_left_out() -> None:
+    note, reply = _invited()
+    for invitation, answer in ((note, OPENING), (reply, REPLY)):
+        every = {**dict.fromkeys(invitation.schema()["properties"]), **answer}
+        assert Draft202012Validator(invitation.schema()).is_valid(every)
+        assert invitation.read(every) == invitation.read(answer) != None  # noqa: E711
+    # A parent on a new thread is still a mistake, and null is no parent.
+    with pytest.raises(tools.Rejected) as rejected:
+        note.read({**OPENING, "parent": 1})
+    assert rejected.value.reason == "parent"
+
+
+@pytest.mark.parametrize(
+    ("answer", "missing"),
+    [
+        (_without(OPENING, "why"), ("why",)),
+        ({**OPENING, "why": None, "seat": None, "sources": None}, ("seat", "sources", "why")),
+        ({**OPENING, "kind": "proposal"}, ("alternative",)),
+        ({**OPENING, "subject": None, "topic": None}, ("subject", "topic")),
+        # Another mistake names no field: its words could be the model's.
+        ({**OPENING, "owner": "other"}, ()),
+        ({**OPENING, "category": "Other"}, ()),
+    ],
+)
+def test_a_rejected_answer_names_the_needed_fields_it_left_out(answer: dict, missing: tuple[str, ...]) -> None:
+    invitation = tools.Invitation([{"seat": 2}], None, note="Lost receipt", sources=[{"text": "file"}])
+    with pytest.raises(tools.Rejected) as rejected:
+        invitation.read(answer)
+    assert rejected.value.missing == missing and str(rejected.value) == ""
+    assert rejected.value.logged == (f"fields: {', '.join(missing)}" if missing else rejected.value.reason)
 
 
 @pytest.mark.parametrize(

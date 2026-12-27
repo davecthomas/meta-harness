@@ -336,6 +336,8 @@ async def _speak(t: dict, role: str) -> None:
     repo = scopes[0]["repo_name"] if len(scopes) == 1 else ""
     about = {"goal_id": evidence[0].get("goal_id") or "", "task_id": t["task_id"]} if evidence else {}
     answer, made_by = await model.ask(owner, role, repo, t["model"], prompt, schema, **about)
+    # Null is how the model leaves a field out, so nothing after this line meets one.
+    answer = tools.given(answer)
     fields = invitation.read(answer)
     if fields:
         with db.session() as conn:
@@ -372,7 +374,7 @@ async def _job(t: dict, role: str) -> None:
             await _speak(t, role)
     except Exception as err:  # A provider, writing check or database error may contain the private text.
         # The class name stays inside the log call: it is for the log and never for a person.
-        code = f" ({err.reason})" if isinstance(err, tools.Rejected) else ""
+        code = f" ({err.logged})" if isinstance(err, tools.Rejected) else ""
         if isinstance(err, ai.AiError) and err.finish:
             # Why the model stopped: "length" is an answer cut off at its token limit.
             code = f" ({err.finish})"
