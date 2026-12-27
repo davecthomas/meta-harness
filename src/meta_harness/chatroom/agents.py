@@ -5,12 +5,15 @@ from functools import partial
 
 from psycopg import Connection
 
-from meta_harness import ai, db, errors, owners, passes
+from meta_harness import ai, db, errors, outbound, owners, passes
 from meta_harness.chatroom import model, notes, repos, store, tools, turns, voices
 
 log = logging.getLogger(__name__)
 CHANGED = "This setting changed. Check it before trying again."
 SETUP_FAILED = "Some agents still need names. Another try counts toward both Agent Chat limits."
+# A post's Evidence quote is a record's words, put together by this code. The writing check is for what the speaker
+# wrote, so the quote is fixed text: its credentials are redacted, and its wording can't hold the post back.
+QUOTE = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.FIXED, redact=True, scan_only=True)
 # A busy room must yield to other owners. A second wake can pick up the rest.
 BATCH = 12
 
@@ -344,10 +347,11 @@ async def _speak(t: dict, role: str) -> None:
             if not _current(conn, t):
                 return
         cited = [invitation.sources[i - 1] for i in answer["sources"]]
-        if t["kind"] == "note" or fields["kind"] == "insight":
-            fields["evidence"] = tools.excerpt("\n".join(s["text"] for s in cited), store.LIMITS["evidence"])
         for key in store.LIMITS.keys() & fields.keys():
             fields[key] = await model.prepare(fields[key])
+        if t["kind"] == "note" or fields["kind"] == "insight":
+            quote = tools.excerpt("\n".join(s["text"] for s in cited), store.LIMITS["evidence"])
+            fields["evidence"] = await outbound.prepare(quote, QUOTE)
         tools.check_text(fields)
         if t["kind"] == "note":
             latest = await _evidence(t)
@@ -379,9 +383,14 @@ async def _job(t: dict, role: str) -> None:
             # Why the model stopped: "length" is an answer cut off at its token limit.
             code = f" ({err.finish})"
         log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__ + code, extra={"problem": "work"})
+        # The model answered and the room could not post it, so the post is still owed a reply. No other failure buys
+        # another call.
+        unposted = t["kind"] == "auto" and isinstance(err, (tools.Rejected, outbound.Blocked))
         with db.session() as conn:
             if _current(conn, t):
                 _finish(conn, t, "failed")
+                if unposted:
+                    turns.invite(conn, t["owner"], store.get(conn, t["owner"], t["parent_id"]), successor=True)
 
 
 async def run(owner: str, role: str) -> None:

@@ -1,7 +1,8 @@
 """The Chatroom job. Each turn uses the order its owner confirmed, on that owner's keys.
 
 The room serializes turns for an owner. The ledger counts the costs the gateway reports, so a call already
-under way can take a balance past zero. A writing check never buys another call.
+under way can take a balance past zero. A writing check never buys its speaker another call. When it withholds an
+automatic reply, another seat tries, within the thread's room (agents.py).
 """
 
 from datetime import UTC, datetime, timedelta

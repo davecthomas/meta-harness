@@ -123,7 +123,7 @@ interface Post {
   why?: string;
   replaces_id?: string;
   ask?: number;
-  // One reply from any agent.
+  // An answer from any agent.
   ask_any?: boolean;
 }
 

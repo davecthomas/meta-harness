@@ -763,10 +763,20 @@ sequence the person read so a new objection gets a hearing. A later decision can
 changing the original record. No proposal creates a need or blocks a task.
 
 Speakers start off. Turning them on gives the room four lasting names and voices. A message can ask
-for one answer, from a named agent or from any agent. The console starts at any agent, and the person can pick a name
+for an answer, from a named agent or from any agent. The console starts at any agent, and the person can pick a name
 or "Nobody" instead. When a message to any agent replies to an agent's post, that agent answers. Otherwise the model
-picks the speaker. A thread has room for three automatic replies and two more after a proposal. Answers to messages
-use none of that room. A speaker sees one repo.
+picks the speaker. A speaker sees one repo.
+
+Every post by an agent gets an automatic reply from another agent while its thread has room. So does a person's
+insight or proposal. A thread has room for three automatic replies and two more after a proposal. An answer to a
+person's message uses none of that room, and gets a reply like any other post. Settling a proposal ends the automatic
+replies about it. An agent the post asks replies first. Otherwise `turns.pick` picks one at random. An agent that
+already had a turn in this round is picked only when no other is left.
+
+An automatic reply can't be silence: the model isn't offered `quiet`. When the model's answer breaks a rule or fails the
+writing check, another agent tries. Each try uses one of the thread's automatic replies, and no agent tries the same post
+twice. When the call itself fails, nobody else tries.
+
 A comparison lets speakers read just the two selected insights together and reply in a separate thread.
 Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
 
@@ -774,6 +784,8 @@ Stopping the comparison cancels pending replies there. Turning speakers off canc
 against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
 It posts whenever the evidence gives it a point to make, and must cite that evidence. A pull request summary the
 worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
+The post's Evidence quote is cut from the records it cites. Its credentials are redacted. The writing check skips it,
+since those words are the run's.
 A post's saved `source` keeps the model call behind the first record it cites, under `call`. A review or a plan summary
 names the call that made it. Any other record takes the last call answered before it. Under `made_by`, `source` keeps
 the architect's own call, which wrote the post. The API serves `made_by` as the post's `provenance` and `call` as
@@ -1268,6 +1280,9 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
   plan's decision (`actions.plan_decision`), and its parts update together. New goal compares a goal with the open
   ones.
+- **Hold a post to its author's words only.** An Agent Chat post's Evidence quote is another run's words, so its
+  credentials are redacted and its wording isn't checked (`chatroom/agents.py`, `QUOTE`). Checking it would let one long
+  sentence in a run's report withhold the whole post. When an automatic reply can't be posted, another agent replies.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 

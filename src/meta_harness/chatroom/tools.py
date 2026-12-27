@@ -66,8 +66,8 @@ REASONS = (
     "alternative",
     "question",
 )
-# ai.ask counts UTF-8 bytes of the entire encoded call. Leave room in its
-# 10 KiB for the charter, writing rules, instructions, schema and envelope.
+# ai.ask counts UTF-8 bytes of the entire encoded call. Leave room under model.MOST_REQUEST_BYTES for the
+# instructions, charter, writing rules, skill chain, schema and envelope.
 CONTEXT_BYTES = 2700
 
 
@@ -158,6 +158,8 @@ class Invitation:
     sources: list[dict] = field(default_factory=list)
     matches: list[dict] = field(default_factory=list)
     required: int = 1
+    # The post before this one is owed a reply, so the speaker can't stay quiet.
+    owed: bool = False
 
     def request(self) -> tuple[str, dict]:
         """Number only records that fit. Keep the parent, root and proposal ahead of optional history. Which model made
@@ -214,7 +216,11 @@ class Invitation:
     def _rules(self) -> dict:
         """Only what can be valid this turn. A reply cannot open another thread or change the invited seat."""
         parents = [n for n, match in enumerate(self.matches, 1) if match["eligible"]] if self.note else [1]
-        tools = ["quiet"] + (["chat_reply"] if parents else []) + (["chat_post"] if self.note else [])
+        tools = (
+            ([] if self.owed else ["quiet"])
+            + (["chat_reply"] if parents else [])
+            + (["chat_post"] if self.note else [])
+        )
         properties = {**FIELDS, "tool": {"enum": tools}, "parent": {**FIELDS["parent"], "enum": parents}}
         if not parents:
             del properties["parent"]
@@ -243,7 +249,7 @@ class Invitation:
     def read(self, answer: dict) -> dict | None:
         """Drop fields the choice has no use for, then reject any other mistake as a whole.
 
-        A rejected answer never buys another attempt or a different tool. A parent on a new thread leaves the
+        A rejected answer never buys its speaker another attempt or a different tool. A parent on a new thread leaves the
         destination in doubt, so that is a mistake too. A null field is a field left out.
         """
         answer = given(answer)

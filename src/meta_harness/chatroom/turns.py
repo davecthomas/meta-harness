@@ -1,5 +1,6 @@
 """Invitations, scoped context and the single append a speaker can make. All writes hold the room lock."""
 
+import secrets
 from collections import defaultdict
 from dataclasses import asdict
 from typing import LiteralString
@@ -69,18 +70,28 @@ def queue_notes(conn: Connection, room: dict, reports: list[tuple[str, str]] | N
     ).rowcount
 
 
+def pick(seats: list[int]) -> int:
+    """Choose who replies when nobody was asked. Random, so the same seat doesn't always speak next."""
+    return secrets.choice(seats)
+
+
 def _slots(conn: Connection, owner: str, parent: dict, skip: str = "") -> tuple[int, list[int]]:
-    """Count attempted automatic replies across consent changes, including silence and failed calls."""
+    """Number the thread's next automatic reply and list the seats that may take it, none when the thread is full.
+
+    Attempts count across consent changes, failed calls included. The last author and a seat that already tried this
+    post are always left out. The first author and a seat already used in this round get a turn only when nobody else
+    is left, so a post in a thread with room is still answered.
+    """
     root = parent["root_id"]
     used = conn.execute(
-        "SELECT id, seat FROM chatroom.chat_turn WHERE owner = %s AND root_id = %s "
+        "SELECT id, seat, parent_id FROM chatroom.chat_turn WHERE owner = %s AND root_id = %s "
         "AND (kind = 'auto' OR (kind = 'note' AND parent_id IS NOT NULL)) "
         "ORDER BY CASE WHEN kind = 'note' THEN claimed_at ELSE due_at END, id",
         (owner, root),
     ).fetchall()
     # Another invitation can arrive while this one is answering. An already
     # reserved slot stays in the same round, regardless of how many follow it.
-    slot = next((i for i, (job, _) in enumerate(used, 1) if job == skip), len(used) + 1)
+    slot = next((i for i, (job, *_) in enumerate(used, 1) if job == skip), len(used) + 1)
     if slot > 5 or (
         slot > 3
         and not conn.execute(
@@ -97,11 +108,12 @@ def _slots(conn: Connection, owner: str, parent: dict, skip: str = "") -> tuple[
     if not authors:
         return slot, []
     first, last = authors
-    exclude = {last, parent.get("seat")}
+    tried = {seat for job, seat, post in used if post == parent["id"] and job != skip}
+    able = [s for s in voices.SEATS if s not in {last, parent.get("seat"), *tried}]
+    spoke = {seat for job, seat, _ in (used[:3] if slot <= 3 else used[3:]) if job != skip}
     if slot <= 3:
-        exclude.add(first)
-    exclude.update(s for job, s in (used[:3] if slot <= 3 else used[3:]) if job != skip)
-    return slot, [s for s in voices.SEATS if s not in exclude]
+        spoke.add(first)
+    return slot, [s for s in able if s not in spoke] or able
 
 
 def _proposal(conn: Connection, owner: str, parent: dict) -> dict | None:
@@ -146,7 +158,7 @@ def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False
         return
     slot, eligible = _slots(conn, owner, entry)
     if eligible:
-        seat = entry.get("ask") if entry.get("ask") in eligible else eligible[0]
+        seat = entry["ask"] if entry.get("ask") in eligible else pick(eligible)
         queue(conn, room, "auto", f"auto:{entry['root_id']}:{slot}", seat, entry)
 
 
@@ -297,15 +309,16 @@ def context(conn: Connection, t: dict, scopes: list[dict], evidence: list[dict])
         _, eligible = _slots(conn, owner, parent, t["id"])
         if not eligible:
             raise errors.NotNow()
-        preferred = [parent["ask"], *(e["seat"] for e in related), t["seat"]]
-        t["seat"] = next((s for s in preferred if s in eligible), eligible[0])
+        t["seat"] = next((s for s in (parent["ask"], t["seat"]) if s in eligible), None) or pick(eligible)
         conn.execute(
             "UPDATE chatroom.chat_turn SET seat = %s WHERE owner = %s AND id = %s", (t["seat"], owner, t["id"])
         )
     required = len(chosen)
     chosen.update(thread)
     chosen.update({e["id"]: e for e in related})
-    return tools.Invitation(speakers, t["seat"], sources=list(chosen.values()), required=required)
+    return tools.Invitation(
+        speakers, t["seat"], sources=list(chosen.values()), required=required, owed=t["kind"] == "auto"
+    )
 
 
 def attribution(t: dict, cited: list[dict]) -> tuple[dict, list[str]]:
@@ -394,6 +407,5 @@ def publish(
         "WHERE owner = %s AND id = %s",
         (entry["root_id"], parent_id, fields["seat"], Jsonb(ids), entry["id"], owner, t["id"]),
     )
-    if t["kind"] != "direct" or fields.get("ask") or fields["kind"] == "proposal":
-        invite(conn, owner, entry, successor=True)
+    invite(conn, owner, entry, successor=True)
     return entry

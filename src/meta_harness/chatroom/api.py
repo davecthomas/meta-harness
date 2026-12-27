@@ -51,7 +51,7 @@ class Post(Fields):
     alternative: Detail = ""
     replaces_id: Key | None = None
     ask: int | None = Field(None, strict=True, ge=1, le=4)
-    # One reply from any agent. Clients that leave it out invite nobody with a plain message.
+    # An answer from any agent. Clients that leave it out invite nobody with a plain message.
     ask_any: bool = Field(False, strict=True)
 
 

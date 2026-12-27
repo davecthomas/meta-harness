@@ -10,8 +10,8 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import Connection
 
-from meta_harness import ai, call_provenance, db, passes
-from meta_harness.chatroom import changes, jobs, model, notes, repos, service, store
+from meta_harness import ai, call_provenance, db, outbound, passes
+from meta_harness.chatroom import agents, changes, jobs, model, notes, repos, service, store
 from meta_harness.config import skills
 from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
 from test_notes import REPO, SECRET, Records, records as records, wrote
@@ -96,21 +96,24 @@ def test_a_fallback_edit_requires_the_full_new_order_even_when_the_first_model_s
     assert not speakers.calls
 
 
-def test_one_answer_from_the_named_seat_even_when_the_question_is_sent_twice(
+def test_the_named_seat_answers_once_and_another_seat_replies_even_when_the_question_is_sent_twice(
     client: TestClient, speakers: Room
 ) -> None:
     _enable(client, speakers)
-    speakers.answers = [REPLY]
+    speakers.answers = [REPLY, {**REPLY, "text": "Does the printer keep a log?"}]
     question = client.post(f"{URL}/entries", json=QUESTION).json()
     assert client.post(f"{URL}/entries", json=QUESTION).json()["id"] == question["id"]
-    original, reply = client.get(f"{URL}/entries", params={"thread_of": question["id"]}).json()["entries"]
+    original, reply, successor = client.get(f"{URL}/entries", params={"thread_of": question["id"]}).json()["entries"]
     assert original["reply_state"] == "answered"
     assert (reply["seat"], reply["parent_id"], reply["text"]) == (3, original["id"], REPLY["text"])
-    [(repo, prompt)] = speakers.calls
-    assert (repo, prompt["seat"], prompt["sources"][0]["text"]) == (REPO, 3, QUESTION["text"])
+    assert successor["seat"] in (1, 2, 4) and successor["parent_id"] == reply["id"]
+    first, second, _ = speakers.calls
+    for (repo, prompt), entry in ((first, original), (second, reply)):
+        assert (repo, prompt["sources"][0]["text"]) == (REPO, entry["text"])
+    assert first[1]["seat"] == 3
 
 
-def test_a_plain_message_buys_one_reply_only_when_it_asks_any_agent(
+def test_a_plain_message_is_answered_only_when_it_asks_any_agent(
     client: TestClient, speakers: Room, conn: Connection
 ) -> None:
     plain = {k: v for k, v in QUESTION.items() if k != "ask"}
@@ -132,11 +135,16 @@ def test_a_plain_message_buys_one_reply_only_when_it_asks_any_agent(
     assert client.post(f"{URL}/entries", json=asking).json()["id"] == message["id"]
     original, reply = client.get(f"{URL}/entries", params={"thread_of": message["id"]}).json()["entries"]
     assert (original["reply_state"], original["reply_seat"], reply["seat"]) == ("answered", 2, 2)
-    assert len(speakers.calls) == 1
-    # Only automatic and note turns take a slot.
-    assert conn.execute(
-        "SELECT kind, seat FROM chatroom.chat_turn WHERE owner = %s AND kind <> 'name'", (speakers.owner,)
-    ).fetchall() == [("direct", 2)]
+    # Only automatic and note turns take a slot, so the reply to the answer has the thread's first.
+    turns = conn.execute(
+        "SELECT kind, parent_id, trigger_key FROM chatroom.chat_turn WHERE owner = %s AND kind <> 'name' "
+        "ORDER BY kind DESC",
+        (speakers.owner,),
+    ).fetchall()
+    assert turns == [
+        ("direct", message["id"], f"direct:{message['id']}"),
+        ("auto", reply["id"], f"auto:{message['id']}:1"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -225,7 +233,7 @@ def _saved_source(conn: Connection, entry_id: str) -> dict:
 def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_room_content(
     records: Records, conn: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    ask = AsyncMock(side_effect=[wrote(OPENING), wrote({"tool": "quiet"}, "b")])
+    ask = AsyncMock(side_effect=[wrote(OPENING), ai.AiError("No answer is left.")])
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())
@@ -315,7 +323,7 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     records.planning(conn, kind)
     start = records.start("task", template)
     opening = {**OPENING, "text": f"The {role} flagged a missing receipt on retry."}
-    ask = AsyncMock(side_effect=[wrote(opening), wrote(REPLY, "b"), wrote({"tool": "quiet"}, "c")])
+    ask = AsyncMock(side_effect=[wrote(opening), wrote(REPLY, "b"), ai.AiError("No answer is left.")])
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())
@@ -352,13 +360,36 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     assert "call" not in replied and replied["made_by"]["request_id"] == "b" * 32
     assert reply["parent_id"] == first["id"] and reply["text"] == REPLY["text"]
     assert reply["seat"] and reply["seat"] != first["seat"]
-    initial, follow_up, quiet = ask.await_args_list
+    initial, follow_up, last = ask.await_args_list
     made = {"model_version": call["model_version"], "at": call["at"]}
     assert json.loads(initial.args[4])["sources"] == [{"number": 1, "role": role, "text": first["evidence"], **made}]
-    assert "Private note" not in thread.text + follow_up.args[4] + quiet.args[4]
+    assert "Private note" not in thread.text + follow_up.args[4] + last.args[4]
     assert "Private prompt" not in str(ask.await_args_list)
     assert "Private step" not in str(ask.await_args_list)
     assert SECRET not in thread.text + str(ask.await_args_list)
+
+
+async def test_a_quote_is_redacted_and_its_wording_never_holds_the_post_back(
+    records: Records, conn: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The quote is the run's own words. Only what the architect wrote has to pass the writing check."""
+    summary = (
+        "The plan keeps one receipt for each order across every retry so that a printer which restarts in the middle "
+        "of a job never prints the same ticket twice for one clerk"
+    )
+    with pytest.raises(outbound.Blocked):
+        await model.prepare(f"{summary}.")
+    records.planning(conn, "")
+    start = records.start("task", "plan-v1")
+    assert await records.offer() and await records.send(start)
+    records.add("plan_summarized", {"summary": f"{summary}. {SECRET}"})
+    monkeypatch.setattr(model, "ask", AsyncMock(side_effect=[wrote(OPENING), ai.AiError("No answer is left.")]))
+    monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None})
+    with records.work.run():
+        await agents.run(records.owner, "user")
+        with db.session() as owned:
+            [post] = store.entries(owned, records.owner)["entries"]
+    assert post["text"] == OPENING["text"] and post["evidence"] == f"{summary}. [redacted]"
 
 
 async def test_live_events_start_and_continue_a_discussion_before_the_worker_finishes(
@@ -368,7 +399,9 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
     records.start()
     assert await records.offer()
     first = {**OPENING, "text": "The worker plans to keep receipts across retries.", "note_type": "design choice"}
-    ask = AsyncMock(side_effect=[wrote(a) for a in (first, REPLY, {"tool": "quiet"}, {"tool": "quiet"})])
+    ask = AsyncMock(
+        side_effect=[wrote(first), wrote(REPLY), ai.AiError("No answer is left."), wrote({"tool": "quiet"})]
+    )
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None})
     monkeypatch.setattr(changes, "announce", AsyncMock())
