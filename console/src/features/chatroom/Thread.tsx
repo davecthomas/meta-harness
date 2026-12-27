@@ -45,8 +45,8 @@ interface Ruling {
 
 const tip = { withArrow: true, multiline: true, maw: 280, events: { hover: true, focus: true, touch: true } };
 
-export function Thread({ selected, room, drafts, open, back, log }: {
-  selected: Selection; room: Room; drafts: Drafts; open: (selected: Selection) => void; back: () => void; log: boolean;
+export function Thread({ selected, room, drafts, open, back }: {
+  selected: Selection; room: Room; drafts: Drafts; open: (selected: Selection) => void; back: () => void;
 }) {
   const { thread } = selected;
   const mayChange = useMayChange();
@@ -68,7 +68,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
     for (const e of entries) if (e.state === "accepted" && e.replaces_id === id) id = e.id;
     return id;
   };
-  const first = log && selected.focus && byId.get(selected.focus);
+  const first = selected.focus && byId.get(selected.focus);
   const seen = top.data?.thread_seq;
   const allowed = ready(room) && !last?.pair?.stopped_at;
   const toBottom = () => {
@@ -156,7 +156,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
     <section className="chat-story" aria-label="Discussion">
       <div className="chat-heading">
         <Button variant="subtle" color="gray" size="compact-sm" leftSection={<IconArrowLeft size={15} />} onClick={back}>
-          {log ? "Back to log" : "Back to discussions"}
+          Back to discussions
         </Button>
         {last && (
           <>

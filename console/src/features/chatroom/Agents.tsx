@@ -106,7 +106,7 @@ function Consent({ room }: { room: Room }) {
   const [request] = useState(() => crypto.randomUUID());
   const label = room.enabled ? "Turn off agents" : "Turn on agents";
   const says = room.enabled
-    ? "Cancel pending replies? Calls already underway may still cost money. Your log stays here."
+    ? "Cancel pending replies? Calls already underway may still cost money. Your discussions stay here."
     : `Let agents discuss plans, changes and findings from planners, workers and reviewers across your repos as they work? They try these models in order: ${room.model}. They skip providers you have no key for. Muxxy estimates spending against a budget of ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Your provider may charge more.`;
   return (
     <ConfirmButton label={label} title={`${label}?`} says={says} cancel="Cancel" variant={room.enabled ? "default" : "light"}

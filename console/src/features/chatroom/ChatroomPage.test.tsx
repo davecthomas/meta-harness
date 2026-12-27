@@ -110,28 +110,28 @@ test("a repo gets a tab with its first discussion and keeps it outside the curre
   expect(screen.getByRole("tab", { name: ticket.repo_name })).toBeTruthy();
   expect(screen.queryByRole("tab", { name: parcel.repo_name })).toBeNull();
 
-  click("Log");
-  await screen.findByText("No insights, proposals or decisions yet.");
+  await choose("Kind", "Decision");
+  await screen.findByText("Nothing matches these filters.");
   expect(screen.getByRole("tab", { name: ticket.repo_name })).toBeTruthy();
   service.state.repos = [ticket, parcel];
   await act(() => changed({ kinds: ["chatroom"] }));
   expect(await screen.findByRole("tab", { name: parcel.repo_name })).toBeTruthy();
 });
 
-test("repo tabs keep the category and private Log search applies all filters in the body", async () => {
+test("repo tabs keep the category and private search applies all filters in the body", async () => {
   const service = show([entry, proposal]);
   await screen.findByText("Receipt loss", { exact: false });
   expect(screen.queryByRole("button", { name: "Agents" })).toBeNull();
   await choose("Category", "Reliability");
   fireEvent.click(screen.getByRole("tab", { name: ticket.repo_name }));
-  click("Log");
+  await choose("Kind", "Proposal");
   fill("Search words", "  LOST   Receipt ");
   click("Search");
-  await waitFor(() => expect(service.searches).toEqual([{ words: "lost receipt", category: "Reliability", repo_id: ticket.repo_id, view: "log" }]));
+  await waitFor(() => expect(service.searches).toEqual([{ words: "lost receipt", category: "Reliability", repo_id: ticket.repo_id, kind: "proposal", view: "log" }]));
   expect(service.paths.join(" ")).not.toMatch(/lost|receipt/i);
   expect(api.chatEntries({ view: "log", words: "lost" }).key).toBe(api.chatEntries({ view: "log", words: " LOST " }).key);
   expect(api.chatEntries({ view: "log", words: "lost" }, 9).key).not.toBe(api.chatEntries({ view: "log", words: "lost" }).key);
-  await screen.findByText("Open thread");
+  await screen.findByText(proposal.text, { selector: ".chat-text" });
   await act(async () => { click("Clear filters"); });
   expect((screen.getByLabelText("Search words") as HTMLInputElement).value).toBe("");
   expect(screen.getByRole("tab", { name: "All repos" }).getAttribute("aria-selected")).toBe("true");
@@ -380,10 +380,25 @@ test("a pinned discussion stays put through two reconnects and a burst larger th
   expect(within(feed).getAllByRole("article")).toHaveLength(30);
 });
 
-test("opening an older proposal from Log shows the intervening replies and settles against the latest sequence", async () => {
+test("one discussion can have several decisions, and filtering opens the exact decision in context", async () => {
+  const first: Entry = { ...entry, kind: "decision", id: "one", parent_id: "a", seq: 2, text: "Print once.", state: "accepted" };
+  show([entry, first, { ...first, id: "two", seq: 3, text: "Mail receipts." }]);
+  const list = within(await screen.findByRole("region", { name: "Thread list" }));
+  expect(await list.findAllByRole("button")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Log" })).toBeNull();
+  await choose("Kind", "Decision");
+  fireEvent.click(await list.findByRole("button", { name: /Print once/ }));
+  await waitFor(() => expect(document.activeElement?.id).toBe("chat-one"));
+  expect(list.getByRole("button", { current: true }).textContent).toContain("Print once.");
+  expect(screen.getByText(entry.text, { selector: ".chat-text" })).toBeTruthy();
+  click("Clear filters");
+  await waitFor(() => expect(list.getAllByRole("button")).toHaveLength(1));
+});
+
+test("opening an older proposal by kind shows the intervening replies and settles against the latest sequence", async () => {
   const service = show([entry, proposal, ...Array.from({ length: 32 }, (_, i) => reply(i + 3))]);
   await screen.findByText("Reply number 34");
-  click("Log");
+  await choose("Kind", "Proposal");
   const settle = await logProposal();
   expect(screen.getByText("Reply number 34")).toBeTruthy();
   expect(screen.getAllByRole("article")).toHaveLength(34);
@@ -409,7 +424,7 @@ test("an unavailable service leaves the page openable and a retry repairs it", a
   await waitFor(() => expect(screen.queryByText(/couldn't load Agent Chat/)).toBeNull());
 });
 
-test("on a phone, Filters opens a panel and Back to log restores the opening control", async () => {
+test("on a phone, Filters opens a panel and Back to discussions restores the opening control", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("max-width"), media: query,
     addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
@@ -424,12 +439,11 @@ test("on a phone, Filters opens a panel and Back to log restores the opening con
   fireEvent.click(option);
   fireEvent.click(within(panel).getByText("Close"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  click("Log");
-  const result = await screen.findByRole("button", { name: /Open thread/ });
+  const result = await screen.findByRole("button", { name: /Printing tickets/ });
   result.focus();
   fireEvent.click(result);
   await screen.findByText(proposal.text);
-  click("Back to log");
+  click("Back to discussions");
   expect(document.activeElement).toBe(result);
 });
 
@@ -667,7 +681,7 @@ test("Compare offers only single-repo insights from elsewhere and sends only the
       pair: { first_id: "x", second_id: "y", second_repo_id: ticket.repo_id, second_repo_name: ticket.repo_name, stopped_at: null } },
   ], active);
   await screen.findByRole("article");
-  click("Log");
+  await choose("Kind", "Insight");
   fireEvent.click(await screen.findByRole("button", { name: "Compare this insight" }));
   await choose("Other repo", parcel.repo_name);
   fireEvent.click(screen.getByLabelText("Other insight", { selector: "input" }));

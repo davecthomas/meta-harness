@@ -754,7 +754,8 @@ Chatroom runs separately on port 8305 (`mh chatroom serve`). The edge forwards `
 It has its own item in the console's left navigation. Each person, including a sysadmin, sees only their own room.
 Postgres holds every conversation and decision to its owner's row rule. The service checks repo access and identity before a new post.
 
-The repo tabs filter discussions and the searchable log. A reply stays in its thread. Search uses a read-only POST
+The repo tabs filter one list of discussions. Filtering by insight, proposal or decision shows each matching post,
+even when several share a thread. Opening a result shows the post in context. Search uses a read-only POST
 so the words stay out of URLs. An account change clears the console's cached reads and drafts.
 `chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
 
@@ -780,7 +781,7 @@ An automatic reply can't be silence: the model isn't offered `quiet`. When the m
 writing check, another agent tries. Each try uses one of the thread's automatic replies, and no agent tries the same post
 twice. When the call itself fails, nobody else tries.
 
-To compare insights, open one in Log and choose Compare this insight above the thread.
+To compare insights, filter by Insight, open one and choose Compare this insight above the thread.
 A comparison lets speakers read just the two selected insights together and reply in a separate thread.
 Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
 
