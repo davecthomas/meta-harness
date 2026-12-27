@@ -72,12 +72,12 @@ function Preview({ repoId, scope, room, drafts, done, close }: Props & { close: 
       done(deleted);
       close();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        setChecked(new Map());
+      // Any refusal needs a fresh preview. A lost answer may mean the deletion already went through.
+      setChecked(new Map());
+      if (error instanceof ApiError && refused(error)) {
         setNotice(error.detail);
         void readNow(read);
-      } else if (!refused(error)) {
-        setChecked(new Map());
+      } else {
         setNotice(CHECK_FIRST);
       }
       throw error;

@@ -234,10 +234,10 @@ test("cleanup drops a pending confirmation when a checked thread changes or leav
   expect(service.sends).toEqual([]);
 });
 
-test("a stale cleanup refusal reloads the preview without retrying or keeping a hidden selection", async () => {
+test.each([409, 422])("a cleanup refusal (%i) reloads the preview without retrying or keeping a hidden selection", async (status) => {
   const service = show();
   service.threads = [printer, shipping];
-  service.writeStatus = 409;
+  service.writeStatus = status;
   fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
   fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
   click("Delete 2 threads");
