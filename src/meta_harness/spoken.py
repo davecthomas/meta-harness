@@ -182,8 +182,10 @@ def api_routes(app: FastAPI) -> list[Any]:
     for one in app.routes:
         if isinstance(one, APIRoute):
             found.append(one)
-        elif hasattr(one, "effective_route_contexts"):
-            found.extend(each for each in one.effective_route_contexts() if isinstance(each.original_route, APIRoute))
+        else:
+            contexts = getattr(one, "effective_route_contexts", None)
+            if contexts is not None:
+                found.extend(each for each in contexts() if isinstance(each.original_route, APIRoute))
     return found
 
 
