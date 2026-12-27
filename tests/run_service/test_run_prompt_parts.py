@@ -59,10 +59,10 @@ def _cases(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
             found[f"paths:{kind}:{description}"] = issue_text.paths_rule(description, kind)
     for missing in (True, False):
         for rules in ([], ["Run make lint.", "Keep it short."]):
-            found[f"ask:{missing}:{len(rules)}"] = guidance.write_ask(missing, rules)
+            found[f"ask:{missing}:{len(rules)}"] = guidance.write_ask(missing, [guidance.Rule(rule) for rule in rules])
     texts = {"AGENTS.md": "root rules\n", "x/CLAUDE.md": "x rules"}
     for cut, left in (([], []), (["AGENTS.md"], ["x/CLAUDE.md"])):
-        found[f"framed:{len(cut)}"] = guidance._framed(["AGENTS.md", "x/CLAUDE.md"], texts, left, cut)
+        found[f"framed:{len(cut)}"] = guidance.Guidance(texts=texts, left_out=left, cut=cut).text
     failed = [FailedCheck(name="ci", summary="boom"), FailedCheck(name="lint", summary="", log="E1\nE2")]
     parts = {
         "previous:first": (activities._previous, _request()),

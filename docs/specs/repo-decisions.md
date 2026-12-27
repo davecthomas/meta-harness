@@ -22,7 +22,8 @@ Mock-ups, rendered from the console's own pages:
   [dark](repo-decisions/decision-rewriting-dark.png)
 - The ADR tab on the Repos page: [light](repo-decisions/adr-tab-light.png), [dark](repo-decisions/adr-tab-dark.png)
 
-The mock-ups use sample text. In them the ADR agent's answer and the decisions are written by hand.
+The mock-ups use sample text. In them the ADR agent's answer and the decisions are written by hand. The form's mock-up
+shows a line of `AGENTS.md` the decision goes against with no button. The build gives it "Replace it" too.
 
 ## What we want
 
@@ -49,9 +50,16 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
   the decision" where the decision will appear. On a change it reads "The ADR agent is writing it again" above the
   previous wording, which stays until the new one lands. Each ask is an `ActionButton`: it reads "Writing…" and
   takes no second click, and "Save decision" waits.
+- **An ask outlives its request.** Firebase Hosting ends a request at 60 seconds, and the ADR agent can take that
+  long. So the ask saves a draft that is being written, answers at once and writes behind the request
+  (`passes.once`). The form reads the draft and shows the answer when the room's change arrives. Closing the tab
+  loses nothing. A draft a restart cut off reads as failed, and the person can ask again.
 - **Saving.** The box "Add to the repo's ADR and AGENTS.md" names the repo and starts ticked. "Save decision" asks
   once, and says that everyone who works in the repo can read the decision and its rule. The save names the ADR
-  agent's draft. The service takes the decision and the rule from that draft, never from the request.
+  agent's draft. The service takes the decision and the rule from that draft, never from the request. What the person
+  read is what is saved: each text is redacted and scanned when the draft is written, and nothing rewrites it after.
+  The planner saves first, under the draft's ID, so a repeated save makes one decision. A save the planner refuses
+  leaves nothing in the room.
   With the box clear, the decision stays in the room and changes nothing else, as today. The form offers the box
   only to a person who may start a goal in that repo (`repo_access.goal_repos`).
 - **Without the ADR agent,** the form is today's: the person types what stands and why, and the decision stays in
@@ -79,22 +87,32 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
     decision. That ask is a new prompt beside `guidance-rules-v2.txt`, which lets a run reword a rule.
   - The pass that checks kept rules marks it as in the file, or as taken out.
 
-  A rule that `AGENTS.md` already says is marked as in the file at once, and no run is asked.
+  A rule that `AGENTS.md` already says is marked as in the file at once, and no run is asked. The file says it when it
+  holds the rule word for word, or holds the line the ADR agent named as saying it.
+- **A decision is never dropped because a run skipped it.** A learned rule is removed when two merged pull requests in
+  a row lack it. A decided rule goes back to waiting each time, and stays in force until the file says it, a person
+  takes it out of the file, or another decision replaces it.
 - **It applies at once.** Until its rule is in the file, every run in the repo gets the rule with the repo's
-  guidance, marked as decided and not yet in the file (`run_service/guidance.py`).
-- **A decision can replace a current one,** whoever made it. The form offers "Replace it" beside each decision the
-  ADR agent says this one goes against. From the save, the replaced decision's rule reaches no run:
+  guidance, marked as decided and not yet in the file (`run_service/guidance.py`). That is every run that gets the
+  repo's guidance, so planning, review and fix runs get it too. A run whose copy of the file already has the rule word
+  for word is not told it twice.
+- **A decision can replace a current one,** whoever made it, **or a line of `AGENTS.md`.** The form offers "Replace it"
+  beside each decision and each line the ADR agent says this one goes against. The save takes a line only when the
+  file holds it. From the save, the replaced decision's rule reaches no run:
   - If it was still waiting, no run is asked to write it.
   - If the file says it, the run that writes the new rule replaces that line. Until then, every run gets the new
     rule and the line it replaces.
+  - If it was in a pull request, or never reached the file and itself replaced a line, the new rule replaces those
+    lines too.
 
-  A decision the person does not replace stays current.
+  A decision or a line the person does not replace stays as it is.
 - **The Repos page gets an ADR tab,** after Activity. It lists each repo's current decisions, newest first: the
   title, what stands, who decided and when, and where the rule is: Waiting for a coding task, In a pull request,
   In AGENTS.md or Taken out of AGENTS.md. A row opens to the why, the rule, the decision it replaced and the ADR
   agent's model line. "Show replaced" adds the replaced decisions. "Propose a change" opens Agent Chat on a proposal
-  that names the decision. Whoever sees a repo on the Health tab sees its decisions. Only the person who made a
-  decision gets the link to its thread.
+  that names the decision. A person sees the decisions of each repo whose checks the Health tab shows them
+  (`reach.readable`). The Health tab lists the other repos too, by name, and a name alone gives no decisions. Only
+  the person who made a decision gets the link to its thread.
 - **Agent Chat says when the rule lands.** The run service records its ask to write as a new version of the
   `guidance_write_asked` event, which names the decisions. The report of a change to `AGENTS.md` names each
   decision its rules came from.
@@ -121,38 +139,77 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 
 ## Build order
 
-1. The planner keeps decisions and their rules, and runs get and write them: `planner.repo_decision`, origin
-   `decision` in `planner/lessons.py`, the guidance text and the ask to write.
-2. Agent Chat: "Make this a decision", the form, the ADR agent with its two skills, and the save to the planner.
-3. The ADR tab on the Repos page, and the report that names the decision.
+Three pull requests, each one ready to ship when it merges:
+
+1. **The planner and the runs.** `planner.repo_decision`, origin `decision`, the guidance every run gets, the ask to
+   write, the new version of `guidance_write_asked`, Agent Chat's report that names the decision, and the read behind
+   the ADR tab. Nothing makes a decision yet.
+2. **Agent Chat.** "Make this a decision", the form, the ADR agent with its two skills, its job in AI models, and the
+   save to the planner.
+3. **The ADR tab,** in the console alone, so CI runs the console check and nothing else. It needs the first, and not
+   the second.
 
 Paths: src/meta_harness/planner, src/meta_harness/run_service/guidance.py, src/meta_harness/run_service/activities.py,
-src/meta_harness/chatroom, src/meta_harness/config/ai_models.py, config/planner.json, config/skills/adr-review,
-config/skills/agents-md-rule, config/skills/locked.json, config/prompts, console/src/features/chatroom,
-console/src/features/repos, docs/technical-design.md, tests
+src/meta_harness/events/types.py, src/meta_harness/edge/app.py, src/meta_harness/row_rules.py,
+src/meta_harness/user_keys.py, src/meta_harness/chatroom, src/meta_harness/config/ai_models.py, config/planner.json,
+config/skills/adr-review, config/skills/agents-md-rule, config/skills/locked.json, config/prompts,
+console/src/features/chatroom, console/src/features/repos, tests
+
+## What the code must change on the way
+
+One way of doing each thing, in place of a copy for decisions:
+
+- **A rule's status.** `planner/lessons.py` changes it in separate SQL statements. One module, `planner/repo_rules.py`,
+  holds every change of a rule, and learned, standard and decided rules all go through it.
+- **The ask to write.** `activities._ask_to_write` counts every rule that is not standard as learned, so it would
+  report a decision as a learned rule. The ask moves to `guidance.py`, which names each kind of rule with its prompt.
+- **Whose keys pay.** `user_keys.py` and `planner/user_keys_api.py` compare the job with `"chatroom"`. The two Agent
+  Chat jobs share one rule, that the owner's own keys pay and a changed model list stops the call.
+- **The decision form.** "Settle proposal" and "Make this a decision" are one form.
+
+Facts of the code that a build can miss:
+
+- `chatroom.chat_entry` refuses a decision with no proposal (three of its checks). They must allow one whose parent is
+  any post, and keep one decision for each proposal.
+- `store._prose` refuses model-written text with no seat. A decision from a draft is such a text.
+- A rule gets the goal of the task that added it, and the row rules then hide it from everyone who cannot see that
+  goal. So the read behind the ADR tab checks the person's reach first, and then reads as the deployment.
+- `planner.repo_rule` holds each text once for a repo. A decided rule whose words are already there, learned or taken
+  out, takes that row over and waits again.
+- The edge passes on only the paths it lists, and it adds its own service key. So it lists the read of the decisions,
+  and both it and the planner refuse a save from a signed-in person, or anyone could send their own words for
+  `AGENTS.md`.
+- A turn in Agent Chat may send 16 KB (`model.MOST_REQUEST_BYTES`), and `AGENTS.md` can be 32 KB by itself. The ADR
+  agent's call has its own limit.
 
 ## Checks
 
 - A planner test: a saved decision is a waiting rule at once. A coding run that holds the claim is asked to add it
   word for word under its heading, and a decision that replaces another asks the run to replace the old line.
 - A planner test: a rule the file already says is marked as in the file, and no run is asked.
+- A planner test: a decided rule that two merged pull requests lack still waits, and a learned one is removed.
+- A planner test: a decision that replaces a line of the file asks the run to replace that line, and a line the file
+  does not hold is refused.
+- A planner test: the same save sent twice makes one decision, and a signed-in person's own request is refused.
 - A planner test: a replaced decision's waiting rule reaches no run, and no run is asked to write it. A replaced
   rule the file says reaches runs as the line the new rule replaces.
 - A planner test: a person who may not start a goal in a repo cannot add a decision to it, and a person who cannot
   reach a repo reads none of its decisions.
-- A run service test: a run gets a decided rule with its guidance until the file says it, and not after.
+- A run service test: a run gets a decided rule with its guidance until the file says it, and not after. A review and
+  a planning run get it too.
 - A run service test: in a repo whose root rules file is `CLAUDE.md`, the run is asked to write the rule there.
 - An events test: `guidance_write_asked` has a new version that names decisions, and its first version is unchanged.
 - A chatroom test: a decision made from an insight needs no proposal, and one saved with the box clear reaches no
   other service.
 - A chatroom test: an ask is one call on the owner's keys under both limits. It keeps a draft, adds no post,
-  invites no architect and saves no decision.
+  invites no architect and saves no decision. It answers before the model does, and a draft cut off by a restart
+  reads as failed.
 - A chatroom test: the ask's call names `adr-review`, `agents-md-rule` and `speak-simply`, in that order.
 - A chatroom test: a save takes the decision and the rule from the draft it names. Text sent with the request
   changes neither.
 - A config test: `adr-review` and `agents-md-rule` are locked.
 - A console test: the form has no field for the decision or the rule. "Ask for a change" sends the note and shows
-  the new answer, and "Replace it" names the decision the save replaces.
+  the new answer, and "Replace it" names the decision or the line the save replaces.
 - A console test: while an ask runs, the form shows `AiTyping`, the ask button is busy and "Save decision" takes
   no click. On a change, the previous wording stays shown.
 - A console test: with agents off the form is today's, and says how to turn the ADR agent on.

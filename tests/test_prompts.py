@@ -12,7 +12,7 @@ import meta_harness
 from meta_harness import issue_text, prompts
 from meta_harness.health import assess, summary
 from meta_harness.planner import overview, planning, split_rule, voice
-from meta_harness.run_service import activities, security_review
+from meta_harness.run_service import activities, guidance, security_review
 from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
 from meta_harness.run_service.shared import DEFAULT_TEMPLATE
 
@@ -146,6 +146,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         *voice.PROMPTS,
         *split_rule.PROMPTS,
         *issue_text.PROMPTS,
+        *(kind.asks for kind in guidance.KINDS.values()),
         *_named_in_code(),
         *FOR_THE_RELEASE_BEFORE,
     }

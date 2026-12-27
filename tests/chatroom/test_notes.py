@@ -834,6 +834,24 @@ async def test_rules_written_through_the_shell_are_reported_once_the_summary_arr
     ]
 
 
+async def test_rules_people_decided_are_reported_with_the_name_of_each_decision(
+    records: Records, conn: Connection
+) -> None:
+    start = records.start()
+    assert await records.offer()
+    decided = [{"id": "d-1", "title": "Receipts stay", "text": "Keep every receipt."}]
+    learned = [{"text": "Run make check.", "tasks": ["t-3"]}]
+    records.ask_for_rules(learned=learned, decisions=decided)
+    records.end()
+    records.add("pull_request_summary", {**records.opened(conn), "text": "Prints once."})
+    with records.work.run():
+        found = await notes.evidence(records.owner, start, report_key=stable_event_id(start, "rules"))
+    assert [source["text"] for source in found[1:]] == [
+        'Rule from the decision "Receipts stay": Keep every receipt.',
+        "Rule learned from task t-3: Run make check.",
+    ]
+
+
 def test_a_completed_step_backed_by_a_rules_file_says_the_rules_changed() -> None:
     def event(kind: str, payload: dict) -> dict:
         return {"event_type": kind, "payload": payload}

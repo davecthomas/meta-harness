@@ -1384,10 +1384,12 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
     except Exception as err:  # noqa: BLE001 - the run goes on without it
         activity.logger.warning("%s could not read the repository's guidance: %s", tag, err, extra={"problem": "work"})
         return ""
-    asked = await _ask_to_write(tag, request, found)
+    ask = await guidance.ask_to_write(tag, request, found)
+    told = found.told(await guidance.decided(tag, request.repo, found, ask.rules))
+    given = "\n\n".join(part for part in (told, ask.text) if part)
     if not found.files:
         print(f"{tag} the repository has no AGENTS.md or CLAUDE.md at {found.base[:12]}", flush=True)
-        return asked
+        return given
     print(
         f"{tag} the run follows {', '.join(f['path'] for f in found.files)} at {found.base[:12]}"
         + (f", leaving out {', '.join(found.left_out)}" if found.left_out else "")
@@ -1406,104 +1408,7 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
             )
         except Exception as err:  # noqa: BLE001 - the run's guidance is still sent; only its record is missing
             activity.logger.warning("%s could not record the run's guidance: %s", tag, err, extra={"problem": "work"})
-    return f"{found.text}\n\n{asked}" if asked else found.text
-
-
-async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
-    """What a coding run is asked to write into AGENTS.md, when its task holds the repo's claim: the file itself
-    when the repo has none, Muxxy's standard rules, and the rules the planner learned there (planner/lessons.py).
-    Recorded on the task as guidance_write_asked, so Agent Chat can say which rules a change to the file came from."""
-    from meta_harness.run_service import guidance
-
-    if not request.adds_guidance or not request.task_id:
-        return ""
-    waiting = await _waiting_rules(tag, request.repo, found.root_blob, found.root_text, request.task_id)
-    # The rules go into the root file the run read, AGENTS.md or CLAUDE.md, so a repo's own file keeps speaking
-    # for it; a repo with neither gets an AGENTS.md.
-    missing = not found.root_path
-    file = found.root_path or "AGENTS.md"
-    if not missing and not waiting:
-        return ""
-    try:
-        claimed = await asyncio.to_thread(guidance.claim, request.repo, request.task_id, request.run_id, _ended)
-    except Exception as err:  # noqa: BLE001 - a later coding run asks again
-        activity.logger.warning(
-            "%s could not claim adding %s's AGENTS.md: %s", tag, request.repo, err, extra={"problem": "work"}
-        )
-        return ""
-    if not claimed:
-        print(f"{tag} another task is writing {request.repo}'s AGENTS.md", flush=True)
-        return ""
-    learned: list[dict[str, Any]] = []
-    rules: list[str] = []
-    standard: list[str] = []
-    if waiting:
-        try:
-            taken = await asyncio.to_thread(
-                lambda: clients.planner().repo_guidance_take(request.repo, request.task_id, [r["id"] for r in waiting])
-            )
-            standard = [r["text"] for r in taken if r.get("origin") == "standard"]
-            learned = [
-                {"text": r["text"], "tasks": r.get("tasks") or []} for r in taken if r.get("origin") != "standard"
-            ]
-            rules = [f"{r['text']} (from {', '.join(r['tasks'])})" for r in learned]
-        except Exception as err:  # noqa: BLE001 - a later coding run is given them
-            activity.logger.warning(
-                "%s could not take %s's waiting rules: %s", tag, request.repo, err, extra={"problem": "work"}
-            )
-    if not missing and not rules and not standard:
-        return ""
-    adding = [
-        f"{len(listed)} {kind} rule{'s' if len(listed) != 1 else ''}"
-        for kind, listed in (("standard", standard), ("learned", rules))
-        if listed
-    ]
-    print(
-        f"{tag} the run writes {request.repo}'s {file}" + (f", adding {' and '.join(adding)}" if adding else ""),
-        flush=True,
-    )
-    # A task sent back with no pull request numbers its runs from 1 again, so the workflow run is in the event id.
-    again = activity.info().workflow_run_id if activity.in_activity() else None
-    try:
-        await asyncio.to_thread(
-            events.append,
-            "guidance_write_asked",
-            {"run_id": request.run_id, "file": file, "missing": missing, "learned": learned, "standard": standard},
-            task_id=request.task_id,
-            run_id=request.run_id,
-            event_id=events.stable_id(request.run_id, "guidance_write_asked", since=again),
-        )
-    except Exception as err:  # noqa: BLE001 - the run is still asked; only the record of it is missing
-        activity.logger.warning(
-            "%s could not record the rules the run is asked to write: %s", tag, err, extra={"problem": "work"}
-        )
-    return guidance.write_ask(missing, rules, standard, file)
-
-
-def _ended(task_id: str) -> bool:
-    """Whether a task has ended, merged or not, so its claim on a repo's AGENTS.md passes on. A task that cannot be
-    read keeps it."""
-    from meta_harness.tasks.store import TERMINAL
-
-    try:
-        return str(clients.tasks().get(task_id).get("status") or "") in TERMINAL
-    except Exception:  # noqa: BLE001 - asked again on the next coding run
-        return False
-
-
-async def _waiting_rules(tag: str, repo: str, blob: str, text: str, task_id: str) -> list[dict]:
-    """Tells the planner the repo's AGENTS.md as this coding run read it, and returns the rules waiting to go in,
-    with the ones already proposed with the run's task. None when no planner is set, as in a run service on its
-    own, or it cannot be reached."""
-    if not clients.has_key():
-        return []
-    try:
-        return await asyncio.to_thread(lambda: clients.planner().repo_guidance_seen(repo, blob, text, task_id))
-    except Exception as err:  # noqa: BLE001 - the run goes on; the next coding run tells it again
-        activity.logger.warning(
-            "%s could not tell the planner %s's AGENTS.md: %s", tag, repo, err, extra={"problem": "work"}
-        )
-        return []
+    return given
 
 
 async def _clone(

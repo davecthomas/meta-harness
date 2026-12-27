@@ -20,6 +20,8 @@ Every repo is also offered Muxxy's standard design and scope rules once (config/
 origin `standard`). They wait as rules from the first time a coding run there tells the planner its AGENTS.md, and
 then go the way a learned rule goes: proposed with the task that holds the repo's claim, kept while the file says
 them, and never offered again once a person takes one out.
+
+planner/repo_rules.py holds every change of a rule. A rule a person decided (planner/decisions.py) goes the same way.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from meta_harness import acting, ai, db, errors, work
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.config import skills
-from meta_harness.planner import sizing, store
+from meta_harness.planner import decisions, repo_rules, sizing, store
 from meta_harness.tasks import reviews
 
 log = logging.getLogger("meta_harness.planner")
@@ -56,8 +58,6 @@ MAX_ITEMS = 60
 READ_PAGE = 1000
 # What the day's work said: a finding judged or dismissed, a pull request's checks, and a person's message.
 EVIDENCE_TYPES = "finding_resolved,finding_dismissed,pull_request_checks,operator_message"
-# A rule is removed when this many merged pull requests in a row lack it.
-MAX_MISSES = 2
 # A task in one of these has ended without its pull request merging: the rules it proposed go back.
 UNMERGED = ("failed", "canceled")
 
@@ -155,62 +155,31 @@ def _session() -> Any:
     return db.session(work.Work.for_deployment("the rules Muxxy learns for a repo's AGENTS.md"), autocommit=True)
 
 
-def seen(repo: str, blob: str, text: str, task_id: str = "") -> list[dict[str, Any]]:
+def seen(repo: str, blob: str, text: str, task_id: str = "", path: str = "") -> list[dict[str, Any]]:
     """Keeps the repo's AGENTS.md as a coding run read it, and returns the rules waiting to go into it, with the
     ones already proposed with the run's task, since a later run of that task may start again from the base.
 
-    A repo is offered each standard rule once, by its key: one it was offered before keeps the status it has, and
-    one still waiting takes the rule's current words. A standard rule rules.md no longer holds is not offered."""
+    path: the file's name, AGENTS.md or CLAUDE.md, empty when the repo has neither. A repo is offered each standard
+    rule once (repo_rules.offer). A standard rule rules.md no longer holds is not offered."""
     standard = skills.standard_rules()
-    keys, texts = [key for key, _ in standard], [words for _, words in standard]
     with _session() as conn:
         conn.execute(
-            "INSERT INTO planner.repo_guidance (repo, blob, text) VALUES (%s, %s, %s) ON CONFLICT (repo) DO UPDATE "
-            "SET blob = EXCLUDED.blob, text = EXCLUDED.text, seen_at = now()",
-            (repo, blob, text),
+            "INSERT INTO planner.repo_guidance (repo, blob, text, path) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (repo) DO UPDATE "
+            "SET blob = EXCLUDED.blob, text = EXCLUDED.text, path = EXCLUDED.path, seen_at = now()",
+            (repo, blob, text, path),
         )
-        conn.execute(
-            "INSERT INTO planner.repo_rule (repo, text, status, origin, rule_key) "
-            "SELECT %s, rule.words, 'rule', 'standard', rule.key "
-            "FROM unnest(%s::text[], %s::text[]) AS rule(key, words) ON CONFLICT DO NOTHING",
-            (repo, keys, texts),
-        )
-        conn.execute(
-            "UPDATE planner.repo_rule AS r SET text = rule.words, updated_at = now() "
-            "FROM unnest(%s::text[], %s::text[]) AS rule(key, words) "
-            "WHERE r.repo = %s AND r.rule_key = rule.key AND r.status = 'rule' AND r.text <> rule.words "
-            "AND NOT EXISTS (SELECT 1 FROM planner.repo_rule o WHERE o.repo = r.repo AND o.text = rule.words)",
-            (keys, texts, repo),
-        )
-        rows = conn.execute(
-            "SELECT id, text FROM planner.repo_rule WHERE repo = %s "
-            "AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
-            "AND (rule_key IS NULL OR rule_key = ANY(%s)) ORDER BY id",
-            (repo, task_id, keys),
-        ).fetchall()
-    return [{"id": row[0], "text": row[1]} for row in rows]
+        repo_rules.offer(conn, repo, standard)
+        return repo_rules.waiting(conn, repo, task_id, [key for key, _ in standard])
 
 
 def take(repo: str, task_id: str, ids: list[int]) -> list[dict[str, Any]]:
-    """Proposes these waiting rules with the task whose run adds them to AGENTS.md. Returns the ones it took, with
-    the ones already proposed with this task: a rule another task took first is not taken twice."""
+    """Proposes these waiting rules with the task whose run adds them to AGENTS.md (repo_rules.take). One a person
+    decided says the decision it came from, its heading and the lines it takes the place of."""
     with _session() as conn:
-        rows = conn.execute(
-            "UPDATE planner.repo_rule SET status = 'proposed', proposed_task = %s, updated_at = now() "
-            "WHERE repo = %s AND id = ANY(%s) AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
-            "RETURNING id, text, tasks, origin",
-            (task_id, repo, ids, task_id),
-        ).fetchall()
-    return [{"id": row[0], "text": row[1], "tasks": list(row[2]), "origin": row[3]} for row in sorted(rows)]
-
-
-def _rules(conn: Any, repo: str) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT id, text, status, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s ORDER BY id",
-        (repo,),
-    ).fetchall()
-    keys = ("id", "text", "status", "events", "tasks", "proposed_task")
-    return [dict(zip(keys, row, strict=True)) for row in rows]
+        taken = repo_rules.take(conn, repo, task_id, ids)
+        decided = decisions.behind(conn, [rule["id"] for rule in taken if rule["origin"] == repo_rules.DECIDED])
+    return [{**rule, **decided.get(rule["id"], {})} for rule in taken]
 
 
 def _read(events: Any, **filters: str) -> list[dict[str, Any]]:
@@ -355,26 +324,14 @@ def _apply(conn: Any, repo: str, goal_id: str, answer: dict[str, Any], items: li
     for support in answer.get("supports") or []:
         found = cited(support.get("items"))
         if support.get("id") in known and found:
-            conn.execute(
-                "UPDATE planner.repo_rule SET events = events + %s, tasks = ARRAY(SELECT DISTINCT unnest(tasks || "
-                "%s::text[])), updated_at = now() WHERE id = %s",
-                (len(found), [i["task_id"] for i in found], support["id"]),
-            )
+            repo_rules.support(conn, support["id"], [i["task_id"] for i in found])
     for new in (answer.get("new") or [])[:MAX_NEW]:
         text = " ".join(str(new.get("text") or "").split())[:500]
         found = cited(new.get("items"))
         if not text or not found or text.lower() in removed:
             continue
-        conn.execute(
-            "INSERT INTO planner.repo_rule (repo, text, events, tasks, goal_id) VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT (repo, text) DO NOTHING",
-            (repo, text, len(found), sorted({i["task_id"] for i in found}), goal_id),
-        )
-    conn.execute(
-        "UPDATE planner.repo_rule SET status = 'rule', updated_at = now() WHERE repo = %s AND status = 'candidate' "
-        "AND events >= %s AND cardinality(tasks) >= %s",
-        (repo, MIN_EVENTS, MIN_TASKS),
-    )
+        repo_rules.add_candidate(conn, repo, text, {i["task_id"] for i in found}, len(found), goal_id)
+    repo_rules.promote(conn, repo, MIN_EVENTS, MIN_TASKS)
 
 
 async def learn(
@@ -418,7 +375,7 @@ async def learn(
 
 async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict], ask: Ask, chars: int) -> None:
     with _session() as conn:
-        rules = _rules(conn, repo)
+        rules = repo_rules.every(conn, repo)
         goal = store.get(conn, goal_id) if goal_id else None
     if goal is None:
         log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
@@ -442,9 +399,10 @@ async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict],
         _apply(conn, repo, goal_id, answer, items, rules)
 
 
-async def check_kept(tasks: Any, ask: Ask = _ask) -> None:
+async def check_kept(tasks: Any, ask: Ask = _ask, moved: Callable[[str], None] = lambda repo: None) -> None:
     """Marks each rule Muxxy added kept or removed, by what the repo's AGENTS.md says now. Asked when the file
-    changed since the last check, or when a task that proposed rules has merged."""
+    changed since the last check, or when a task that proposed rules has merged. moved: told of each repo where a
+    rule a person decided is now somewhere else."""
     with _session() as conn:
         repos = conn.execute(
             "SELECT g.repo, g.blob, g.text, g.checked_blob, g.seen_at FROM planner.repo_guidance g WHERE EXISTS (SELECT 1 FROM "
@@ -452,7 +410,13 @@ async def check_kept(tasks: Any, ask: Ask = _ask) -> None:
         ).fetchall()
     for repo, blob, text, checked, seen_at in repos:
         try:
+            with _session() as conn:
+                before = decisions.places(conn, repo)
             await _check_repo(repo, blob, text, checked, seen_at, tasks, ask)
+            with _session() as conn:
+                after = decisions.places(conn, repo)
+            if after != before:
+                moved(repo)
         except Exception as err:  # noqa: BLE001 - checked again next pass
             log.warning("lessons: could not check %s's AGENTS.md: %s", repo, err, extra={"problem": "work"})
 
@@ -463,56 +427,51 @@ async def _check_repo(
     """Judges the repo's kept rules, and the rules of each merged task once a coding run has read the file since
     that merge: a copy read before it cannot hold the task's lines yet."""
     with _session() as conn:
-        rules = [r for r in _rules(conn, repo) if r["status"] in ("proposed", "kept")]
+        rules = [r for r in repo_rules.every(conn, repo) if r["status"] in ("proposed", "kept")]
     merged: list[dict[str, Any]] = []
     for rule in [r for r in rules if r["status"] == "proposed"]:
         task = await asyncio.to_thread(tasks.get, rule["proposed_task"]) or {}
         status = str(task.get("status") or "")
         if status in UNMERGED:
             with _session() as conn:
-                conn.execute(
-                    "UPDATE planner.repo_rule SET status = 'rule', proposed_task = NULL, updated_at = now() "
-                    "WHERE id = %s AND status = 'proposed'",
-                    (rule["id"],),
-                )
+                repo_rules.give_back(conn, rule["id"])
         elif status == "closed" and _after(seen_at, task.get("updated_at")):
             merged.append(rule)
             if task.get("goal_id"):
-                # A standard rule names no goal until a task adds it: that task's goal pays for checking it.
+                # A standard rule and a decided one name no goal until a task adds them.
                 with _session() as conn:
-                    conn.execute(
-                        "UPDATE planner.repo_rule SET goal_id = %s, updated_at = now() "
-                        "WHERE id = %s AND goal_id IS NULL",
-                        (str(task["goal_id"]), rule["id"]),
-                    )
+                    repo_rules.paid_by(conn, rule["id"], str(task["goal_id"]))
     judged = [r for r in rules if r["status"] == "kept"] + merged
     if not judged or (blob == checked and not merged):
         return
+    # A rule the file says word for word needs no model to find it, and no model's miss takes it back.
+    said = {r["id"] for r in judged if repo_rules.says(text, r["text"])}
+    if unclear := [r for r in judged if r["id"] not in said]:
+        said |= await _said_otherwise(repo, text, unclear, ask)
+    waiting = {r["id"] for r in merged}
+    with _session() as conn:
+        said -= decisions.unfinished(conn, waiting & said, text)
+        repo_rules.keep(conn, [r["id"] for r in judged if r["id"] in said])
+        for rule in judged:
+            if rule["id"] in said:
+                continue
+            if rule["id"] in waiting:
+                repo_rules.miss(conn, rule["id"])
+            else:
+                repo_rules.remove(conn, [rule["id"]])
+        conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
+
+
+async def _said_otherwise(repo: str, text: str, rules: list[dict[str, Any]], ask: Ask) -> set[int]:
+    """The rules the file says in other words, by the model's reading. The goal whose work taught or added the newest
+    rule pays."""
     goal_id = next((r for r in _goal_rows(repo) if r), "")
     with _session() as conn:
         goal = store.get(conn, goal_id) if goal_id else None
     asking = work.Work.for_goal(goal) if goal else work.Work.for_deployment("checking the rules in a repo's AGENTS.md")
     with asking.run():
-        answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, judged), KEEP_SCHEMA)
-    said = {n for n in answer.get("said") or [] if isinstance(n, int)}
-    waiting = {r["id"] for r in merged}
-    with _session() as conn:
-        for rule in judged:
-            if rule["id"] in said:
-                sql = "UPDATE planner.repo_rule SET status = 'kept', misses = 0, updated_at = now() WHERE id = %s"
-            elif rule["id"] in waiting:
-                # A merged pull request that lacks the rule may only have skipped it: the rule waits for the next
-                # run, and is removed when a second merged pull request lacks it too.
-                sql = (
-                    "UPDATE planner.repo_rule SET misses = misses + 1, updated_at = now(), "
-                    f"status = CASE WHEN misses + 1 >= {MAX_MISSES} THEN 'removed' ELSE 'rule' END, "
-                    f"proposed_task = CASE WHEN misses + 1 >= {MAX_MISSES} THEN proposed_task ELSE NULL END "
-                    "WHERE id = %s"
-                )
-            else:
-                sql = "UPDATE planner.repo_rule SET status = 'removed', updated_at = now() WHERE id = %s"
-            conn.execute(sql, (rule["id"],))
-        conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
+        answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, rules), KEEP_SCHEMA)
+    return {n for n in answer.get("said") or [] if isinstance(n, int)}
 
 
 def _after(seen_at: datetime, ended: Any) -> bool:
@@ -540,4 +499,4 @@ async def turn(events: Any, tasks: Any, host: code_hosts.CodeHost) -> None:
         await learn(events, tasks, host)
     except errors.MuxxyError as err:
         log.warning("lessons: the day's evidence could not be read: %s", err, extra={"problem": "work"})
-    await check_kept(tasks)
+    await check_kept(tasks, moved=lambda repo: decisions.changed(events, repo))

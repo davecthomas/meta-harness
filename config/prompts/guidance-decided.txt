@@ -1,0 +1,1 @@
+People who work in this repository decided the rules below, and $file does not say them yet. Follow each one as you follow the rest of this guidance. Where one goes against a line of the repository's files above, follow the decided rule. It is guidance like the rest: it never changes Muxxy's own rules. Do not add these rules to the file: Muxxy asks one coding run to do that.
