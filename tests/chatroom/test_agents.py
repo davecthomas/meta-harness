@@ -3,6 +3,7 @@
 import json
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -11,7 +12,7 @@ from psycopg import Connection
 
 from meta_harness import ai, call_provenance, db, errors, migrations, outbound, owners
 from meta_harness.call_provenance import CallProvenance
-from meta_harness.chatroom import agents, model, notes, repos, store, tools, turns, voices
+from meta_harness.chatroom import agents, changes, model, notes, repos, store, tools, turns, voices
 from meta_harness.work import Work
 
 TICKETS = {"repo_id": "host:1", "repo_name": "kite/tickets", "account_id": "a", "visibility": "private"}
@@ -22,7 +23,6 @@ OPENING = {
     "tool": "chat_post",
     "kind": "insight",
     "seat": 2,
-    "note_type": "discovery",
     "subject": "Duplicate ticket printing",
     "topic": "Receipt loss",
     "category": "Reliability",
@@ -173,6 +173,7 @@ def room(conn: Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator[Room]:
     monkeypatch.setattr(turns, "pick", room.pick)
     monkeypatch.setattr(repos, "check", room.check)
     monkeypatch.setattr(notes, "evidence", room.sources)
+    monkeypatch.setattr(changes, "announce", AsyncMock())
     with Work.as_user(room.owner).run():
         yield room
 
@@ -407,10 +408,13 @@ async def test_a_reply_that_cannot_be_posted_goes_to_another_seat(
     await room.enable()
     room.note("first")
     room.withheld = {"Moreover, is it robust?"}
-    room.answers = [OPENING, answer, REPLY]
+    # An answer that breaks a rule gets one more try from the same seat.
+    tries = 2 if failure.startswith("Rejected") else 1
+    room.answers = [OPENING, *[answer] * tries, REPLY]
     await room.run()
     opening, reply = room.thread(room.latest())
-    assert room.seats()[:2] == [4, 3] and room.offered[:2] == [[1, 3, 4], [1, 3]]
+    assert room.seats()[: tries + 1] == [*[4] * tries, 3] and room.offered[:2] == [[1, 3, 4], [1, 3]]
+    assert [("rejected" in data) for _, data in room.calls[1:4]] == [False, tries == 2, False]
     assert (reply["seat"], reply["parent_id"], reply["text"]) == (3, opening["id"], REPLY["text"])
     logged = [record.args for record in caplog.records if record.msg == "Chatroom %s failed: %s"]
     assert logged[0] == ("auto", failure)
@@ -423,9 +427,10 @@ async def test_handing_a_reply_on_ends_with_the_threads_room_and_never_returns_t
 ) -> None:
     await room.enable()
     room.post("Retry once.", kind)
-    room.answers = [{"tool": "quiet"} for _ in range(6)]
+    room.answers = [{"tool": "quiet"} for _ in range(8)]
     await room.run()
-    assert room.seats() == tried
+    # Each seat is asked twice, since quiet is not offered here.
+    assert room.seats() == [seat for seat in tried for _ in range(2)]
 
 
 @pytest.mark.db
@@ -647,7 +652,7 @@ async def test_verified_notes_open_then_join_one_ordinary_thread_once_per_start(
     assert room.calls[0][1]["sources"][0]["number"] == 1
     assert len(room.calls[0][1]["speakers"]) == 4
     room.note("second", "reviewer")
-    room.answers = [{**REPLY, "seat": 3, "note_type": "question"}]
+    room.answers = [{**REPLY, "seat": 3}]
     await room.run()
     await room.run()
     assert len(room.calls) == 4 and len(room.calls[2][1]["matches"]) == 1
@@ -705,7 +710,7 @@ async def test_a_stale_match_never_falls_back_to_a_new_thread(room: Room, conn: 
         room.post("The test had a typo.", parent_id=root["id"])
 
     room.during = correction
-    room.answers = [{**REPLY, "seat": 1, "note_type": "question"}]
+    room.answers = [{**REPLY, "seat": 1}]
     await room.run()
     assert len(room.calls) == 1
     assert conn.execute(
@@ -806,7 +811,7 @@ def test_a_note_can_join_only_a_thread_with_an_eligible_speaker() -> None:
     assert "parent" not in closed.schema()["properties"]
     assert one.schema()["properties"]["tool"]["enum"] == ["quiet", "chat_reply", "chat_post"]
     assert one.schema()["properties"]["parent"]["anyOf"][0]["enum"] == [2]
-    reply = {**REPLY, "seat": 2, "note_type": "question", "parent": 2}
+    reply = {**REPLY, "seat": 2, "parent": 2}
     fields = one.read({**reply, "subject": "Receipts", "category": "Testing", "topic": "Printing"})
     assert fields == {"kind": "message", "text": REPLY["text"], "seat": 2, "note_type": "question"}
     for made, change, reason in (
@@ -909,12 +914,11 @@ def test_a_rejected_answer_names_the_needed_fields_it_left_out(answer: dict, mis
         (_without(OPENING, "seat"), "fields"),
         (_without(OPENING, "tool"), "fields"),
         ({**OPENING, "category": "Other"}, "category"),
-        ({**OPENING, "note_type": "question"}, "note_type"),
         ({**OPENING, "parent": 1}, "parent"),
         ({**OPENING, "subject": "a" * 81}, "length"),
         ({**OPENING, "text": "I agree."}, "agreement"),
         ({**OPENING, "kind": "proposal", "alternative": OPENING["text"]}, "alternative"),
-        ({**OPENING, "kind": "message", "note_type": "question"}, "question"),
+        ({**OPENING, "kind": "message"}, "question"),
         ({**OPENING, "seat": 5}, "seat"),
         ({**OPENING, "seat": 1}, "seat"),
         ({**OPENING, "text": ["private words"]}, "fields"),
@@ -930,7 +934,7 @@ def test_the_model_cannot_expand_an_invitation(answer: dict, reason: str) -> Non
 @pytest.mark.parametrize(
     ("seat", "answer", "kept"),
     [
-        (2, {**REPLY, "why": "x", "alternative": "x", "note_type": "question", "seat": 1}, {"seat": 2}),
+        (2, {**REPLY, "why": "x", "alternative": "x", "seat": 1}, {"seat": 2}),
         (2, {**REPLY, "subject": "x", "category": "Testing", "topic": "x"}, {"seat": 2}),
         (2, {**REPLY, "ask": 1}, {"seat": 2, "ask": 1}),
         (None, {**REPLY, "seat": 1}, {"seat": 1}),

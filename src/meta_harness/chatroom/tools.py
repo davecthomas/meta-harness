@@ -12,7 +12,9 @@ from meta_harness.chatroom import store, voices
 from meta_harness.chatroom.categories import CATEGORIES
 from meta_harness.outbound import credentials
 
-NOTE_TYPES = ("discovery", "design choice", "question")
+# What Agent Chat calls an update from a run, by the kind of post it became. The room works it out, so no answer can get
+# it wrong.
+NOTE_TYPES = {"insight": "discovery", "proposal": "design choice", "message": "question"}
 
 
 def _text(key: str) -> dict:
@@ -43,29 +45,28 @@ FIELDS: dict[str, dict] = {
     "text": _text("text"),
     "why": _text("why"),
     "alternative": _text("alternative"),
-    "note_type": {"enum": list(NOTE_TYPES)},
     "seat": {"type": "integer", "enum": list(voices.SEATS)},
     "subject": _text("subject"),
     "category": {"enum": list(CATEGORIES)},
     "topic": _text("topic"),
 }
 LABELS = ("subject", "category", "topic")
-# Why an answer was rejected. The log holds this code and none of the answer.
-REASONS = (
-    "fields",
-    "tool",
-    "kind",
-    "sources",
-    "seat",
-    "parent",
-    "note_type",
-    "category",
-    "ask",
-    "length",
-    "agreement",
-    "alternative",
-    "question",
-)
+# Why an answer was rejected, and what the model is told before its one more try. The log holds the code and none of the
+# answer.
+REASONS = {
+    "fields": "A field your choice needs is missing or has the wrong type.",
+    "tool": "Use a tool this turn offers.",
+    "kind": "Use a listed kind.",
+    "sources": "Cite source numbers from the records.",
+    "seat": "Use a seat that may speak here.",
+    "parent": "A chat_reply needs a listed parent. A chat_post has none.",
+    "category": "Use a listed category.",
+    "ask": "Ask another seat, not your own.",
+    "length": "A text field is empty or over its limit.",
+    "agreement": "Add a point. Don't only agree.",
+    "alternative": "The alternative must differ from the text.",
+    "question": "End a question with a question mark.",
+}
 # ai.ask counts UTF-8 bytes of the entire encoded call. Leave room under model.TURN.max_bytes for the
 # instructions, charter, writing rules, skill chain, schema and envelope.
 CONTEXT_BYTES = 2700
@@ -101,6 +102,12 @@ def naming(offered: dict) -> tuple[str, dict]:
         "additionalProperties": False,
         "required": list(offered),
     }
+
+
+def again(records: str, wrong: Rejected) -> str:
+    """The same records, with what was wrong with the last answer."""
+    told = " ".join((REASONS[wrong.reason], *(f"Give {name}." for name in wrong.missing)))
+    return _json({**json.loads(records), "rejected": told})
 
 
 def words(text: str) -> list[str]:
@@ -225,7 +232,7 @@ class Invitation:
         if not parents:
             del properties["parent"]
         if not self.note:
-            for key in ("note_type", *LABELS):
+            for key in LABELS:
                 del properties[key]
         if self.seat is not None:
             del properties["seat"]
@@ -240,8 +247,6 @@ class Invitation:
             needed.add("why")
         if kind == "proposal":
             needed.add("alternative")
-        if self.note:
-            needed.add("note_type")
         if self.seat is None:
             needed.add("seat")
         return needed | ({"parent"} if tool == "chat_reply" else set(LABELS))
@@ -249,8 +254,8 @@ class Invitation:
     def read(self, answer: dict) -> dict | None:
         """Drop fields the choice has no use for, then reject any other mistake as a whole.
 
-        A rejected answer never buys its speaker another attempt or a different tool. A parent on a new thread leaves the
-        destination in doubt, so that is a mistake too. A null field is a field left out.
+        A parent on a new thread leaves the destination in doubt, so that is a mistake too. A null field is a field left
+        out.
         """
         answer = given(answer)
         tool, kind = answer.get("tool"), answer.get("kind")
@@ -280,8 +285,6 @@ class Invitation:
                 raise Rejected("parent")
             if self.note and seat not in self.matches[parent - 1]["eligible"]:
                 raise Rejected("seat")
-        if self.note and (kind == "message") != (answer["note_type"] == "question"):
-            raise Rejected("note_type")
         if "ask" in answer and (type(answer["ask"]) is not int or answer["ask"] == seat):
             raise Rejected("ask")
         fields = {
@@ -290,6 +293,8 @@ class Invitation:
             if k not in ("tool", "parent", "sources")
         }
         fields["seat"] = seat
+        if self.note:
+            fields["note_type"] = NOTE_TYPES[fields["kind"]]
         check_text(fields)
         return fields
 

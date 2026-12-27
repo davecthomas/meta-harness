@@ -172,13 +172,15 @@ def test_failed_answer_shows_the_state_without_the_private_error(
         raise answer
 
     if isinstance(answer, dict):
-        speakers.answers = [answer]
+        speakers.answers = [answer, answer]
     else:
         speakers.during = fail
+    # A broken rule is told once and asked again. A failed call is not.
+    tries = 2 if isinstance(answer, dict) else 1
     assert client.post(f"{URL}/entries", json=QUESTION).status_code == 200
     page = client.get(f"{URL}/entries")
     [question] = page.json()["entries"]
-    assert question["reply_state"] == "failed" and len(speakers.calls) == 1
+    assert question["reply_state"] == "failed" and len(speakers.calls) == tries
     assert "Private words?" not in page.text + caplog.text
     [logged] = [record for record in caplog.records if record.msg == "Chatroom %s failed: %s"]
     assert logged.args == ("direct", failure)
@@ -398,7 +400,7 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
     """Exercise the service's actual event subscription, without a private frame, a timer or a user post."""
     records.start()
     assert await records.offer()
-    first = {**OPENING, "text": "The worker plans to keep receipts across retries.", "note_type": "design choice"}
+    first = {**OPENING, "text": "The worker plans to keep receipts across retries."}
     ask = AsyncMock(
         side_effect=[wrote(first), wrote(REPLY), ai.AiError("No answer is left."), wrote({"tool": "quiet"})]
     )

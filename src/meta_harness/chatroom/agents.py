@@ -1,12 +1,14 @@
 """Consent and the room's durable work queue. Only a committed claim can dispatch a model call."""
 
 import logging
+from collections.abc import Awaitable, Callable
 from functools import partial
 
 from psycopg import Connection
 
 from meta_harness import ai, db, errors, outbound, owners, passes
-from meta_harness.chatroom import model, notes, repos, store, tools, turns, voices
+from meta_harness.call_provenance import CallProvenance
+from meta_harness.chatroom import changes, model, notes, repos, store, tools, turns, voices
 
 log = logging.getLogger(__name__)
 CHANGED = "This setting changed. Check it before trying again."
@@ -14,8 +16,6 @@ SETUP_FAILED = "Some agents still need names. Another try counts toward both Age
 # A post's Evidence quote is a record's words, put together by this code. The writing check is for what the speaker
 # wrote, so the quote is fixed text: its credentials are redacted, and its wording can't hold the post back.
 QUOTE = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.FIXED, redact=True, scan_only=True)
-# A busy room must yield to other owners. A second wake can pick up the rest.
-BATCH = 12
 
 
 def _off(conn: Connection, owner: str) -> None:
@@ -197,6 +197,7 @@ def _finish(conn: Connection, t: dict, outcome: str) -> None:
             (state, owner, t["start_event_id"]),
         )
     store.bump(conn, owner)
+    log.info("Chatroom %s ended: %s", t["kind"], outcome)
 
 
 def _claim(owner: str, seen: list[str]) -> dict | None:
@@ -306,6 +307,30 @@ async def _evidence(t: dict) -> list[dict]:
     return await notes.evidence(t["owner"], t["start_event_id"], report_key=t["report_key"])
 
 
+async def _answer(
+    ask: Callable[[str, dict], Awaitable[tuple[dict, CallProvenance]]],
+    invitation: tools.Invitation,
+    prompt: str,
+    schema: dict,
+) -> tuple[dict, dict | None, CallProvenance]:
+    """The model's answer, the post it makes (None: it stays quiet) and the call that made it. An answer that breaks a
+    rule of the room gets one more try and is told which rule, so a slip in one field doesn't lose the post.
+
+    Raises:
+        tools.Rejected: The second answer breaks a rule too."""
+    answer, made_by = await ask(prompt, schema)
+    # Null is how the model leaves a field out, so nothing after this meets one.
+    answer = tools.given(answer)
+    try:
+        return answer, invitation.read(answer), made_by
+    except tools.Rejected as err:
+        log.warning("Chatroom asks again after a rejected answer: %s", err.logged, extra={"problem": "work"})
+        prompt = tools.again(prompt, err)
+    answer, made_by = await ask(prompt, schema)
+    answer = tools.given(answer)
+    return answer, invitation.read(answer), made_by
+
+
 async def _speak(t: dict, role: str) -> None:
     owner = t["owner"]
     evidence = []
@@ -338,10 +363,8 @@ async def _speak(t: dict, role: str) -> None:
         _dispatch(conn, t)
     repo = scopes[0]["repo_name"] if len(scopes) == 1 else ""
     about = {"goal_id": evidence[0].get("goal_id") or "", "task_id": t["task_id"]} if evidence else {}
-    answer, made_by = await model.ask(owner, role, repo, t["model"], prompt, schema, **about)
-    # Null is how the model leaves a field out, so nothing after this line meets one.
-    answer = tools.given(answer)
-    fields = invitation.read(answer)
+    ask = partial(model.ask, owner, role, repo, t["model"], **about)
+    answer, fields, made_by = await _answer(ask, invitation, prompt, schema)
     if fields:
         with db.session() as conn:
             if not _current(conn, t):
@@ -394,13 +417,12 @@ async def _job(t: dict, role: str) -> None:
 
 
 async def run(owner: str, role: str) -> None:
-    """Process a bounded batch in the caller's owner work. A wake alone never creates a conversation."""
+    """Take the room's turns one after another in the caller's owner work, and tell the console of each as it ends. A
+    wake alone never creates a conversation."""
     if not owner or owners.is_system(owner) or owner != owners.asking():
         return
     seen: list[str] = []
-    for _ in range(BATCH):
-        t = _claim(owner, seen)
-        if not t:
-            return
+    while t := _claim(owner, seen):
         seen.append(t["id"])
         await passes.part("chatroom turn", partial(_job, t, role))
+        await passes.part("announce Chatroom", partial(changes.announce, owner))
