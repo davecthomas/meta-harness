@@ -268,7 +268,7 @@ def _spec_source(body: dict[str, Any], repos: list[str]) -> dict[str, Any]:
     if "path" in spec:
         made["spec"]["source"] = "file"
         if "repo" not in spec and len(repos) == 1:
-            made["spec"]["repo"] = repos[0]
+            made["spec"]["repo"] = goal_repos.item_repo(repos)
         if not made.get("repos") and "repo" in made["spec"]:
             made["repos"] = [made["spec"]["repo"]]
     elif "ref" in spec:
@@ -306,7 +306,7 @@ def _goal_body(
     if route != GOAL_PATH:
         return body, None
     body, instead = _watch_body(body, took)
-    if instead is None and body.get("label") and not body.get("watch") and not body.get("statement"):
+    if instead is None and body.get("label") and body.get("watch") is not True and not body.get("statement"):
         return body, ({"tell": NO_STATEMENT}, False)
     return body, instead
 
