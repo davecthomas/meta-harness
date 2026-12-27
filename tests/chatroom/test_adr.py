@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from meta_harness import ai, charter, errors, outbound, overrides, prompts, skill_chain, spend, user_keys, work
+from meta_harness import ai, charter, errors, overrides, prompts, skill_chain, spend, user_keys, work
 from meta_harness.chatroom import adr, model, tools
 from meta_harness.config import ai_models
 from meta_harness.outbound import rules
@@ -195,7 +195,7 @@ def test_an_answer_that_names_what_it_was_not_given_is_refused(change: dict, rea
     assert rejected.value.reason == reason
 
 
-async def test_each_text_is_redacted_and_scanned_and_kept_within_its_limit(gateway: Gateway) -> None:
+async def test_each_text_is_redacted_and_kept_within_its_limit(gateway: Gateway) -> None:
     gateway.body["data"] = {
         **ANSWER,
         "why": "The log shows ghp_" + "a1B2" * 9 + ".",
@@ -207,6 +207,3 @@ async def test_each_text_is_redacted_and_scanned_and_kept_within_its_limit(gatew
     with pytest.raises(tools.Rejected) as rejected:
         await _write()
     assert rejected.value.reason == "length"
-    gateway.body["data"] = {**ANSWER, "points": ["Moreover, leverage robust tooling."]}
-    with pytest.raises(outbound.Blocked):
-        await _write()

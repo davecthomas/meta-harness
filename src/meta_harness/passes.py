@@ -617,9 +617,16 @@ class _Wakes:
     never be woken for the rest. When turns shared one line, every wake waited for the running turn in the same
     way."""
 
-    def __init__(self, name: str, on: tuple[str | On, ...], everywhere: bool, per_goal: bool = False) -> None:
+    def __init__(
+        self,
+        name: str,
+        on: tuple[str | On, ...],
+        everywhere: bool,
+        per_goal: bool = False,
+        apart: float | None = None,
+    ) -> None:
         self.name, self.on, self.everywhere = name, frozenset(_types(on)), everywhere
-        self.per_goal = per_goal
+        self.per_goal, self._apart = per_goal, apart
         # The types that wake it only for some of their events, with the test of each.
         self._when = {entry.event_type: entry.when for entry in on if isinstance(entry, On)}
         self.loop = asyncio.get_running_loop()
@@ -645,6 +652,11 @@ class _Wakes:
     @property
     def pending(self) -> bool:
         return bool(self._pending)
+
+    @property
+    def apart(self) -> float:
+        """The least time between the starts of two woken turns of a line. A pass can only ask for less than most."""
+        return WOKEN_APART_SECONDS if self._apart is None else min(self._apart, WOKEN_APART_SECONDS)
 
     def lead(self) -> int:
         """Which lead of its service this copy holds, by number: the first turn of each is the timer's."""
@@ -740,12 +752,12 @@ class _Wakes:
         lines: list[str | None] = []
         soonest = math.inf
         with self._lock:
-            self._woken_at = {line: at for line, at in self._woken_at.items() if at + WOKEN_APART_SECONDS > now}
+            self._woken_at = {line: at for line, at in self._woken_at.items() if at + self.apart > now}
             for line, wake in self._pending.items():
                 wake.after = {turn for turn in wake.after if not turn.over}
                 if line in busy or wake.after:
                     continue
-                at = self._woken_at.get(line, -math.inf) + WOKEN_APART_SECONDS
+                at = self._woken_at.get(line, -math.inf) + self.apart
                 if at > now:
                     soonest = min(soonest, at)
                 elif len(lines) < room:
@@ -923,6 +935,7 @@ def every(
     on: tuple[str | On, ...],
     beside_timer: bool = False,
     per_goal: bool = False,
+    apart: float | None = None,
 ) -> asyncio.Task[Any]: ...
 
 
@@ -947,6 +960,7 @@ def every(
     why: str = "",
     beside_timer: bool = False,
     per_goal: bool = False,
+    apart: float | None = None,
 ) -> asyncio.Task[Any]:
     """Starts a service's own repeating work and returns its task, which the service cancels as it stops. `turn`
     runs, then the pass waits `seconds`, for as long as the service runs. seconds: a number, or a function asked
@@ -975,6 +989,8 @@ def every(
     records about another goal wakes that goal once the turn has ended, with whatever else came for that goal
     meanwhile. For a pass whose turn holds each goal it works on while it does, as the planner's does: a goal's turn
     and the timer's may reach the same goal.
+    apart: the seconds between woken turns, for a pass whose turn is cheap enough to need less than
+    WOKEN_APART_SECONDS.
     why: for a pass no event can wake, the reason, as a person reads it. Its turn takes nothing.
 
     Raises:
@@ -997,7 +1013,7 @@ def every(
 
     if not on:
         return _keep(asyncio.create_task(kept(), name=name))
-    wakes = _Wakes(name, on, everywhere, per_goal)
+    wakes = _Wakes(name, on, everywhere, per_goal, apart)
     _waking.append(wakes)
     turns = _beside if beside_timer or per_goal else _turns
     task = _keep(asyncio.create_task(turns(wakes, seconds, turn), name=name))
@@ -1019,7 +1035,7 @@ async def _turns(wakes: _Wakes, seconds: float | Callable[[], float], turn: Call
             wakes.drop()
             await leading()
         now = time.monotonic()
-        apart = woken_at + WOKEN_APART_SECONDS
+        apart = woken_at + wakes.apart
         # What came before this copy took the lead was dropped, so its first turn looks at everything.
         if now >= due or (wakes.pending and lead != wakes.lead()):
             lead = wakes.lead()

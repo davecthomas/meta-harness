@@ -5,17 +5,23 @@ from functools import partial
 
 from psycopg import Connection
 
-from meta_harness import ai, db, errors, outbound, owners, passes
-from meta_harness.chatroom import model, notes, repos, store, tools, turns, voices
+from meta_harness import ai, db, display, errors, owners, passes
+from meta_harness.chatroom import changes, model, notes, repos, store, tools, turns, voices
 
 log = logging.getLogger(__name__)
 CHANGED = "This setting changed. Check it before trying again."
 SETUP_FAILED = "Some agents still need names. Another try counts toward both Agent Chat limits."
-# A post's Evidence quote is a record's words, put together by this code. The writing check is for what the speaker
-# wrote, so the quote is fixed text: its credentials are redacted, and its wording can't hold the post back.
-QUOTE = outbound.Context(outbound.OWN, outbound.COMMENT, outbound.FIXED, redact=True, scan_only=True)
-# A busy room must yield to other owners. A second wake can pick up the rest.
-BATCH = 12
+# How many posts in a row a room may lose before its page says so.
+LOST = 3
+# How a turn ended when the model gave nothing to post.
+UNANSWERED = "unanswered"
+# How a turn ended when what it was about had changed, such as access to the repo or a proposal settled meanwhile.
+UNVERIFIED = "unverified"
+TROUBLE = {
+    UNANSWERED: "The AI model gave your architects nothing to post about the last {n} updates. They try again at the next one.",
+    "failed": "Muxxy couldn't post what your architects said about the last {n} updates. The fault is in Muxxy, so there "
+    "is nothing for you to change.",
+}
 
 
 def _off(conn: Connection, owner: str) -> None:
@@ -75,6 +81,26 @@ def _activity(conn: Connection, room: dict) -> str | None:
     return row[0] if row else "no_run"
 
 
+def _lost(conn: Connection, room: dict) -> tuple[int, str]:
+    """How many turns in a row the room lost up to now, and how the last of them ended."""
+    count, last = conn.execute(
+        """SELECT count(*), (array_agg(outcome ORDER BY claimed_at DESC))[1] FROM chatroom.chat_turn
+            WHERE owner = %(owner)s AND generation = %(generation)s AND kind <> 'name'
+              AND outcome IN ('failed', 'unanswered')
+              AND claimed_at > coalesce((SELECT max(claimed_at) FROM chatroom.chat_turn
+                    WHERE owner = %(owner)s AND generation = %(generation)s AND outcome IN ('answered', 'quiet')),
+                  '-infinity')""",
+        {"owner": room["owner"], "generation": room["generation"]},
+    ).fetchone() or (0, None)
+    return count, last or ""
+
+
+def _trouble(conn: Connection, room: dict) -> str | None:
+    """What the page says while the room keeps losing posts. None: it doesn't."""
+    count, last = _lost(conn, room)
+    return TROUBLE[last].format(n=display.number(count)) if room["enabled"] and count >= LOST else None
+
+
 def status(owner: str) -> dict:
     """Read the four permanent seats and the settings the owner would be confirming now."""
     settings = model.status(owner)
@@ -94,6 +120,7 @@ def status(owner: str) -> dict:
             "activity": _activity(conn, room),
             "setup_failed": failed,
             "problem": settings["problem"] or (SETUP_FAILED if failed else None),
+            "trouble": _trouble(conn, room),
         }
 
 
@@ -180,7 +207,7 @@ def _current(conn: Connection, t: dict) -> bool:
 
 def _finish(conn: Connection, t: dict, outcome: str) -> None:
     owner = t["owner"]
-    state = "skipped" if outcome in ("failed", "unverified") else "done"
+    state = "skipped" if outcome in ("failed", UNANSWERED, UNVERIFIED) else "done"
     conn.execute(
         "UPDATE chatroom.chat_turn SET state = %s, outcome = %s WHERE owner = %s AND id = %s",
         (state, outcome, owner, t["id"]),
@@ -197,6 +224,7 @@ def _finish(conn: Connection, t: dict, outcome: str) -> None:
             (state, owner, t["start_event_id"]),
         )
     store.bump(conn, owner)
+    log.info("Chatroom %s ended: %s", t["kind"], outcome)
 
 
 def _claim(owner: str, seen: list[str]) -> dict | None:
@@ -293,7 +321,7 @@ def _later(t: dict) -> None:
                 (t["owner"], t["start_event_id"], notes.GRACE),
             ).fetchone()
         ):
-            _finish(conn, t, "unverified")
+            _finish(conn, t, UNVERIFIED)
         else:
             conn.execute(
                 "UPDATE chatroom.chat_turn SET state = 'queued', claimed_at = NULL, due_at = now() "
@@ -324,50 +352,41 @@ async def _speak(t: dict, role: str) -> None:
         if any(k in s and s[k] != t[k] for s in evidence for k in scope_keys):
             raise errors.NotNow()
     with db.session() as conn:
-        if not _current(conn, t):
-            return
         scopes = turns.access(conn, t)
     await _access(scopes)
     with db.session() as conn:
         if not _current(conn, t):
             return
-        if scopes != turns.access(conn, t):
-            raise errors.NotNow()
         invitation = turns.context(conn, t, scopes, evidence)
         prompt, schema = invitation.request()
         _dispatch(conn, t)
     repo = scopes[0]["repo_name"] if len(scopes) == 1 else ""
     about = {"goal_id": evidence[0].get("goal_id") or "", "task_id": t["task_id"]} if evidence else {}
     answer, made_by = await model.ask(owner, role, repo, t["model"], prompt, schema, **about)
-    # Null is how the model leaves a field out, so nothing after this line meets one.
-    answer = tools.given(answer)
-    fields = invitation.read(answer)
-    if fields:
-        with db.session() as conn:
-            if not _current(conn, t):
-                return
-        cited = [invitation.sources[i - 1] for i in answer["sources"]]
-        for key in store.LIMITS.keys() & fields.keys():
-            fields[key] = await model.prepare(fields[key])
-        if t["kind"] == "note" or fields["kind"] == "insight":
-            quote = tools.excerpt("\n".join(s["text"] for s in cited), store.LIMITS["evidence"])
-            fields["evidence"] = await outbound.prepare(quote, QUOTE)
-        tools.check_text(fields)
-        if t["kind"] == "note":
-            latest = await _evidence(t)
-            if any(s not in latest for s in cited):
-                raise errors.NotNow()
-        await _access(scopes)
+    post = invitation.read(answer)
+    if post:
+        if t["kind"] == "note" or post["kind"] == "insight":
+            quote = "\n".join(invitation.sources[i - 1]["text"] for i in post["sources"])
+            post["evidence"] = tools.excerpt(quote, store.LIMITS["evidence"])
+        for key in store.LIMITS.keys() & post.keys():
+            if post[key]:
+                post[key] = await model.prepare(post[key])
     settings = model.status(owner)
     with db.session() as conn:
         _room(conn, owner, settings)
         if not _current(conn, t):
             return
-        if fields:
-            if scopes != turns.access(conn, t):
-                raise errors.NotNow()
-            turns.publish(conn, t, scopes, invitation, answer, fields, made_by)
-        _finish(conn, t, "answered" if fields else "quiet")
+        if post and scopes != turns.access(conn, t):
+            raise errors.NotNow()
+        posted = post and turns.publish(conn, t, scopes, invitation, post, made_by)
+        _finish(conn, t, "answered" if posted else "quiet")
+
+
+def _ended(err: Exception) -> str:
+    """The outcome a failure leaves. One that is neither the model's nor a change in the room is Muxxy's own."""
+    if isinstance(err, errors.OutsideError):
+        return UNANSWERED
+    return UNVERIFIED if isinstance(err, errors.NotNow) else "failed"
 
 
 async def _job(t: dict, role: str) -> None:
@@ -376,31 +395,31 @@ async def _job(t: dict, role: str) -> None:
             await _name(t, role)
         else:
             await _speak(t, role)
-    except Exception as err:  # A provider, writing check or database error may contain the private text.
+    except Exception as err:  # A provider or database error may contain the private text.
         # The class name stays inside the log call: it is for the log and never for a person.
-        code = f" ({err.logged})" if isinstance(err, tools.Rejected) else ""
+        code = f" ({err.reason})" if isinstance(err, tools.Rejected) else ""
         if isinstance(err, ai.AiError) and err.finish:
             # Why the model stopped: "length" is an answer cut off at its token limit.
             code = f" ({err.finish})"
         log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__ + code, extra={"problem": "work"})
-        # The model answered and the room could not post it, so the post is still owed a reply. No other failure buys
-        # another call.
-        unposted = t["kind"] == "auto" and isinstance(err, (tools.Rejected, outbound.Blocked))
+        # The model answered with nothing to post, so the post is still owed a reply. No other failure buys another call.
+        unposted = t["kind"] == "auto" and isinstance(err, tools.Rejected)
         with db.session() as conn:
             if _current(conn, t):
-                _finish(conn, t, "failed")
+                _finish(conn, t, _ended(err))
+                if (lost := _lost(conn, t)) and lost[0] >= LOST:
+                    log.error("Chatroom lost its last %s posts in a row", lost[0], extra={"problem": "defect"})
                 if unposted:
                     turns.invite(conn, t["owner"], store.get(conn, t["owner"], t["parent_id"]), successor=True)
 
 
 async def run(owner: str, role: str) -> None:
-    """Process a bounded batch in the caller's owner work. A wake alone never creates a conversation."""
+    """Take the room's turns one after another in the caller's owner work, and tell the console of each as it ends. A
+    wake alone never creates a conversation."""
     if not owner or owners.is_system(owner) or owner != owners.asking():
         return
     seen: list[str] = []
-    for _ in range(BATCH):
-        t = _claim(owner, seen)
-        if not t:
-            return
+    while t := _claim(owner, seen):
         seen.append(t["id"])
         await passes.part("chatroom turn", partial(_job, t, role))
+        await passes.part("announce Chatroom", partial(changes.announce, owner))

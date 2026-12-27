@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import Connection
 
-from meta_harness import ai, call_provenance, db, outbound, passes
+from meta_harness import ai, call_provenance, db, passes
 from meta_harness.chatroom import agents, changes, jobs, model, notes, repos, service, store
 from meta_harness.config import skills
 from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
@@ -148,22 +148,22 @@ def test_a_plain_message_is_answered_only_when_it_asks_any_agent(
 
 
 @pytest.mark.parametrize(
-    ("answer", "failure"),
+    ("answer", "failure", "state"),
     [
-        (RuntimeError("Private words?"), "RuntimeError"),
-        ({**REPLY, "text": "Private words?", "ask": 3}, "Rejected (ask)"),
-        # A needed field left out is named, by the room's own name for it.
-        (
-            {"tool": "chat_reply", "parent": 1, "kind": "insight", "text": "Private words?"},
-            "Rejected (fields: sources, why)",
-        ),
+        (RuntimeError("Private words?"), "RuntimeError", "failed"),
+        ({**REPLY, "text": "", "why": "Private words?"}, "Rejected (text)", "unanswered"),
         # An answer cut off at its token limit: the log says so, since more room is the fix.
-        (ai.AiError("Private words?", finish="length"), "AiError (length)"),
-        (ai.AiError("Private words?"), "AiError"),
+        (ai.AiError("Private words?", finish="length"), "AiError (length)", "unanswered"),
+        (ai.AiError("Private words?"), "AiError", "unanswered"),
     ],
 )
 def test_failed_answer_shows_the_state_without_the_private_error(
-    client: TestClient, speakers: Room, caplog: pytest.LogCaptureFixture, answer: dict | Exception, failure: str
+    client: TestClient,
+    speakers: Room,
+    caplog: pytest.LogCaptureFixture,
+    answer: dict | Exception,
+    failure: str,
+    state: str,
 ) -> None:
     _enable(client, speakers)
 
@@ -178,7 +178,7 @@ def test_failed_answer_shows_the_state_without_the_private_error(
     assert client.post(f"{URL}/entries", json=QUESTION).status_code == 200
     page = client.get(f"{URL}/entries")
     [question] = page.json()["entries"]
-    assert question["reply_state"] == "failed" and len(speakers.calls) == 1
+    assert question["reply_state"] == state and len(speakers.calls) == 1
     assert "Private words?" not in page.text + caplog.text
     [logged] = [record for record in caplog.records if record.msg == "Chatroom %s failed: %s"]
     assert logged.args == ("direct", failure)
@@ -369,16 +369,13 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     assert SECRET not in thread.text + str(ask.await_args_list)
 
 
-async def test_a_quote_is_redacted_and_its_wording_never_holds_the_post_back(
+async def test_a_quote_is_redacted_and_kept_as_the_run_wrote_it(
     records: Records, conn: Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The quote is the run's own words. Only what the architect wrote has to pass the writing check."""
     summary = (
         "The plan keeps one receipt for each order across every retry so that a printer which restarts in the middle "
         "of a job never prints the same ticket twice for one clerk"
     )
-    with pytest.raises(outbound.Blocked):
-        await model.prepare(f"{summary}.")
     records.planning(conn, "")
     start = records.start("task", "plan-v1")
     assert await records.offer() and await records.send(start)
@@ -398,7 +395,7 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
     """Exercise the service's actual event subscription, without a private frame, a timer or a user post."""
     records.start()
     assert await records.offer()
-    first = {**OPENING, "text": "The worker plans to keep receipts across retries.", "note_type": "design choice"}
+    first = {**OPENING, "text": "The worker plans to keep receipts across retries."}
     ask = AsyncMock(
         side_effect=[wrote(first), wrote(REPLY), ai.AiError("No answer is left."), wrote({"tool": "quiet"})]
     )

@@ -181,7 +181,7 @@ async def _write(owner: str, role: str, draft_id: str, shown_model: str, records
         draft, made_by = await adr.write(owner, role, shown_model, records)
         end = partial(drafts.finish, answer=draft, made_by=made_by)
     except Exception as err:  # noqa: BLE001 - the owner is told, and the log keeps no word of a private thread
-        code = err.logged if isinstance(err, tools.Rejected) else err.finish if isinstance(err, ai.AiError) else ""
+        code = err.reason if isinstance(err, tools.Rejected) else err.finish if isinstance(err, ai.AiError) else ""
         log.warning("The ADR agent failed: %s", f"{type(err).__name__} {code}".strip(), extra={"problem": "work"})
         end = partial(drafts.fail, problem=_why(err))
     with db.session() as conn:
