@@ -206,10 +206,11 @@ async def _first(held: _Held) -> tuple[bool, str | bytes | None]:
         if frame is None:
             return False, None
         try:
-            sent = json.loads(frame) if isinstance(frame, str) else None
+            loaded = json.loads(frame) if isinstance(frame, str) else None
         except ValueError:
-            sent = None
-        kind = sent.get("type") if isinstance(sent, dict) else None
+            loaded = None
+        sent: dict[str, Any] = loaded if isinstance(loaded, dict) else {}
+        kind = sent.get("type")
         if kind not in ("commands", "pages") or kind in seen:
             return True, frame
         seen.add(kind)
