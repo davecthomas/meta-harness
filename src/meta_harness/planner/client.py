@@ -7,7 +7,8 @@ from typing import Any
 
 
 from meta_harness.tasks.client import TaskApiError
-from meta_harness import environment, remote
+from meta_harness import environment, remote, spoken_calls
+from meta_harness.work import Work
 
 DEFAULT_URL = "http://127.0.0.1:8303"
 # How long a caller waits for the planner's look at a task's issue, which gives up a little sooner (refresh.py
@@ -29,6 +30,19 @@ class GoalsClient:
             raise TaskApiError(err.status, err.detail) from err
 
     # `actor` names the operator a service key acts for; the console passes the signed-in operator.
+
+    def spoken(self) -> dict[str, Any]:
+        """The service's spoken entries: `{hash, entries}`."""
+        return spoken_calls.spoken(self.http)
+
+    def call(self, work: Work, method: str, path: str, query: dict[str, Any] | None = None, body: Any = None) -> Any:
+        """A route's answer, called as the person `work` is for (spoken_calls.call).
+
+        Raises:
+            spoken_calls.NamesNobody: The work names no person.
+            remote.Unreachable, remote.Refused: As the service answers.
+        """
+        return spoken_calls.call(self.http, work, method, path, query, body)
 
     def create(self, actor: str | None = None, **goal: Any) -> dict:
         return self._call("POST", "/v1/goals", actor=actor, json=goal)

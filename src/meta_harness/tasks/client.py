@@ -11,7 +11,8 @@ from typing import Any
 
 from meta_harness import owners
 from meta_harness import errors
-from meta_harness import environment, remote
+from meta_harness import environment, remote, spoken_calls
+from meta_harness.work import Work
 from meta_harness.stop_steps.checked import Seen
 from meta_harness.stop_steps.stops import EndedBy
 from meta_harness.supervisor.goals import GoalEnd
@@ -83,6 +84,19 @@ class TaskClient:
             return self.http.call(method, path, headers=headers or None, **kwargs)
         except remote.Refused as err:
             raise refusal(err) from err
+
+    def spoken(self) -> dict[str, Any]:
+        """The service's spoken entries: `{hash, entries}`."""
+        return spoken_calls.spoken(self.http)
+
+    def call(self, work: Work, method: str, path: str, query: dict[str, Any] | None = None, body: Any = None) -> Any:
+        """A route's answer, called as the person `work` is for (spoken_calls.call).
+
+        Raises:
+            spoken_calls.NamesNobody: The work names no person.
+            remote.Unreachable, remote.Refused: As the service answers.
+        """
+        return spoken_calls.call(self.http, work, method, path, query, body)
 
     def create(self, *, kind: str = "", **task: Any) -> dict:
         """Submit a task. kind: what it is for beside its type (tasks/kinds.py), "" for an ordinary task. renews, among
