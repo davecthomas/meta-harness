@@ -296,7 +296,7 @@ function Console() {
               bold
             >
               {/* On a phone, a press on a section closes the menu, also when it is the page already open. */}
-              {item.history && <div onClick={(event) => { if ((event.target as Element).closest("a")) close(); }}><item.history /></div>}
+              {item.history && <div role="presentation" onClick={(event) => { if ((event.target as Element).closest("a")) close(); }}><item.history /></div>}
             </TreeItem>
           ))}
           <AdminMenu items={navItems(access, "Admin")} />
