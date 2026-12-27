@@ -89,7 +89,13 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
     assert request.headers[user_keys.PROJECT_HEADER] == REPO
     assert request.headers[user_keys.WORKFLOW_HEADER] == "chatroom"
     body = json.loads(request.content)
-    assert (body["engine"], body["model"], body["max_response_tokens"]) == ("claude", MODEL, 512)
+    # No thinking, and room to finish: thinking counts toward the limit and once used all of a smaller one.
+    assert (body["engine"], body["model"], body["max_response_tokens"], body["thinking"]) == (
+        "claude",
+        MODEL,
+        2048,
+        "off",
+    )
     architects = "\n".join(f"{voice}: {skills.shipped_text(name)}" for voice, name in voices.VOICES.items())
     turn = prompts.render("chatroom-turn", architects=architects)
     assert body["system_prompt"] == str(rules.after(charter.after(turn)))
@@ -390,6 +396,17 @@ async def test_a_gateway_refusal_cannot_echo_the_input_or_buy_a_second_turn(gate
     with pytest.raises(ai.AiError) as failed:
         await _turn()
     assert len(gateway.seen) == 1 and "private words" not in str(failed.value)
+
+
+@pytest.mark.parametrize(("finish", "kept"), [("length", "length"), ("private words", "")])
+async def test_a_cut_off_answer_says_why_the_model_stopped_and_none_of_the_gateways_words(
+    gateway: Gateway, finish: str, kept: str
+) -> None:
+    gateway.body = {"finish_reason": finish, "data": None, "usd_cost": "0.004"}
+    with pytest.raises(ai.AiError) as failed:
+        await _turn()
+    assert failed.value.finish == kept and "private words" not in str(failed.value)
+    assert len(gateway.seen) == 1
 
 
 async def test_an_invalid_answer_still_costs_one_turn(gateway: Gateway) -> None:

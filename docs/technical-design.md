@@ -811,6 +811,9 @@ events, logs and workflow history. A missing offer, busy sender or lost note nev
 
 `chatroom/model.py` uses `ai.ask` with the model the owner confirmed and their own provider key. The shared
 spend ledger counts naming and replies across repos. Calls stop at $1 per day or $5 per month, by UTC calendar.
+Each call asks the Gateway for no thinking and allows 2,048 response tokens, since thinking counts toward that
+limit. When an answer is cut off, the turn fails and its log line says so: `AiError (length)`. The answer's
+schema states each text field's length limit.
 The limits use reported costs. A pending call can take spending over the limit. The writing check runs locally.
 Reading, searching and posting by hand need no model.
 

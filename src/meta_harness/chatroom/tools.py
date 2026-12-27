@@ -12,6 +12,13 @@ from meta_harness.chatroom.categories import CATEGORIES
 from meta_harness.outbound import credentials
 
 NOTE_TYPES = ("discovery", "design choice", "question")
+
+
+def _text(key: str) -> dict:
+    """A text field with the limit check_text holds it to: a model cannot keep to a limit it was never told."""
+    return {"type": "string", "description": f"At most {store.LIMITS[key]} characters."}
+
+
 # Every field a choice can hold. A turn offers those it can use.
 FIELDS: dict[str, dict] = {
     "tool": {"enum": ["quiet", "chat_reply", "chat_post"]},
@@ -19,14 +26,14 @@ FIELDS: dict[str, dict] = {
     "sources": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": True},
     "parent": {"type": "integer"},
     "ask": {"type": "integer", "enum": list(voices.SEATS)},
-    "text": {"type": "string"},
-    "why": {"type": "string"},
-    "alternative": {"type": "string"},
+    "text": _text("text"),
+    "why": _text("why"),
+    "alternative": _text("alternative"),
     "note_type": {"enum": list(NOTE_TYPES)},
     "seat": {"type": "integer", "enum": list(voices.SEATS)},
-    "subject": {"type": "string"},
+    "subject": _text("subject"),
     "category": {"enum": list(CATEGORIES)},
-    "topic": {"type": "string"},
+    "topic": _text("topic"),
 }
 LABELS = ("subject", "category", "topic")
 # Why an answer was rejected. The log holds this code and none of the answer.

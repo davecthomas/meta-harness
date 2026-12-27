@@ -5,7 +5,7 @@ from functools import partial
 
 from psycopg import Connection
 
-from meta_harness import db, errors, owners, passes
+from meta_harness import ai, db, errors, owners, passes
 from meta_harness.chatroom import model, notes, repos, store, tools, turns, voices
 
 log = logging.getLogger(__name__)
@@ -373,6 +373,9 @@ async def _job(t: dict, role: str) -> None:
     except Exception as err:  # A provider, writing check or database error may contain the private text.
         # The class name stays inside the log call: it is for the log and never for a person.
         code = f" ({err.reason})" if isinstance(err, tools.Rejected) else ""
+        if isinstance(err, ai.AiError) and err.finish:
+            # Why the model stopped: "length" is an answer cut off at its token limit.
+            code = f" ({err.finish})"
         log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__ + code, extra={"problem": "work"})
         with db.session() as conn:
             if _current(conn, t):

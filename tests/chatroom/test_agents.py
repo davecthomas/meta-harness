@@ -648,6 +648,22 @@ def test_a_note_can_join_only_a_thread_with_an_eligible_speaker() -> None:
         assert rejected.value.reason == reason
 
 
+def test_the_model_is_told_each_limit_its_text_is_held_to() -> None:
+    note = tools.Invitation([], None, note="A retry printed two copies.", matches=[{"eligible": [1]}]).schema()
+    reply = tools.Invitation([{"seat": 1}], 1).schema()
+    limited = store.LIMITS.keys() & tools.FIELDS.keys()
+    assert limited == {"text", "why", "alternative", "subject", "topic"}
+    for schema in (note, reply):
+        for key in limited & schema["properties"].keys():
+            assert schema["properties"][key]["description"] == f"At most {store.LIMITS[key]} characters."
+    # An answer that keeps to what it was told passes the room's own check, and one character more fails it.
+    fields = {"text": "x" * store.LIMITS["text"], "why": "y" * store.LIMITS["why"]}
+    tools.check_text(fields)
+    with pytest.raises(tools.Rejected) as rejected:
+        tools.check_text({**fields, "why": "y" * (store.LIMITS["why"] + 1)})
+    assert rejected.value.reason == "length"
+
+
 def _without(answer: dict, *keys: str) -> dict:
     return {k: v for k, v in answer.items() if k not in keys}
 

@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import Connection
 
-from meta_harness import call_provenance, db, passes
+from meta_harness import ai, call_provenance, db, passes
 from meta_harness.chatroom import changes, jobs, model, notes, repos, service, store
 from meta_harness.config import skills
 from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
@@ -140,17 +140,25 @@ def test_a_plain_message_buys_one_reply_only_when_it_asks_any_agent(
 
 
 @pytest.mark.parametrize(
-    ("answer", "failure"), [(None, "RuntimeError"), ({**REPLY, "text": "Private words?", "ask": 3}, "Rejected (ask)")]
+    ("answer", "failure"),
+    [
+        (RuntimeError("Private words?"), "RuntimeError"),
+        ({**REPLY, "text": "Private words?", "ask": 3}, "Rejected (ask)"),
+        # An answer cut off at its token limit: the log says so, since more room is the fix.
+        (ai.AiError("Private words?", finish="length"), "AiError (length)"),
+        (ai.AiError("Private words?"), "AiError"),
+    ],
 )
 def test_failed_answer_shows_the_state_without_the_private_error(
-    client: TestClient, speakers: Room, caplog: pytest.LogCaptureFixture, answer: dict | None, failure: str
+    client: TestClient, speakers: Room, caplog: pytest.LogCaptureFixture, answer: dict | Exception, failure: str
 ) -> None:
     _enable(client, speakers)
 
     async def fail() -> None:
-        raise RuntimeError("Private words?")
+        assert isinstance(answer, Exception)
+        raise answer
 
-    if answer:
+    if isinstance(answer, dict):
         speakers.answers = [answer]
     else:
         speakers.during = fail
