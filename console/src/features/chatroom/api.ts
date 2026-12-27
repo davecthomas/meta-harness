@@ -115,14 +115,10 @@ export interface Filters {
   thread_of?: string;
 }
 
-export interface CleanupThread {
-  root_id: string;
-  repo_name: string;
+export interface CleanupThread extends Pick<Entry, "root_id" | "repo_name" | "at" | "kind" | "text" | "why" | "alternative"> {
   subject: string;
-  at: string;
   seen: number;
   posts: number;
-  text: string;
 }
 
 interface Post {

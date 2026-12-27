@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import errors as pg_errors
 
 from meta_harness import db, outbound
 from meta_harness.chatroom import changes, drafts, store, turns
@@ -35,7 +36,7 @@ def test_delete_only_selected_threads_and_keep_the_run_from_reporting_again(
     with db.session(Work.from_request(owner, "user")) as conn:
         _run(conn, owner)
         conn.execute("UPDATE chatroom.chat_room SET enabled_at = to_timestamp(0) WHERE owner = %s", (owner,))
-        root = _post(conn, owner, seat=1, subject=outbound.trusted("Lost receipt"))
+        root = _post(conn, owner, "proposal", seat=1, subject=outbound.trusted("Lost receipt"))
         reply = _post(conn, owner, seat=2, parent_id=root["id"], source={"entries": [root["id"]]})
         _turn(conn, owner, root, state="done")
         note = _turn(conn, owner, root, kind="note", state="done")
@@ -56,6 +57,9 @@ def test_delete_only_selected_threads_and_keep_the_run_from_reporting_again(
                 "at": reply["at"],
                 "posts": 2,
                 "text": root["text"],
+                "kind": "proposal",
+                "why": root["why"],
+                "alternative": root["alternative"],
             }
         ]
     }
@@ -139,6 +143,22 @@ def test_deletion_needs_an_explicit_yes(client: TestClient, owner: str, confirm:
     with db.session(Work.from_request(owner, "user")) as conn:
         entry = _post(conn, owner, seat=2)
     assert client.post(CLEANUP, json={"confirm": confirm, "threads": [_choice(entry)]}).status_code == 422
+    assert client.get(f"{URL}/entries").json()["entries"] == [entry]
+
+
+def test_an_agent_post_still_rejects_an_ordinary_delete(owner: str) -> None:
+    with db.session(Work.from_request(owner, "user")) as conn:
+        entry = _post(conn, owner, seat=1)
+        with pytest.raises(pg_errors.CheckViolation), conn.transaction():
+            conn.execute("DELETE FROM chatroom.chat_entry WHERE owner = %s AND id = %s", (owner, entry["id"]))
+        assert store.get(conn, owner, entry["id"]) == entry
+
+
+def test_a_repeated_thread_cannot_stand_in_for_a_second_selection(client: TestClient, owner: str) -> None:
+    with db.session(Work.from_request(owner, "user")) as conn:
+        entry = _post(conn, owner, seat=2)
+    batch = {"confirm": True, "threads": [_choice(entry), _choice(entry)]}
+    assert client.post(CLEANUP, json=batch).status_code == 422
     assert client.get(f"{URL}/entries").json()["entries"] == [entry]
 
 

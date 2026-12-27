@@ -57,6 +57,8 @@
   max-height: 50dvh;
   overflow: auto;
   overflow-wrap: anywhere;
+  border-block: 1px solid var(--mantine-color-default-border);
+  scroll-padding-block: .75rem;
   font-size: var(--mantine-font-size-sm);
 }
 .chat-candidate { padding: .75rem .5rem .75rem 2.25rem; }

@@ -118,9 +118,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 const printer: CleanupThread = {
   root_id: "a", repo_name: ticket.repo_name, subject: "Printing tickets", at, seen: 4, posts: 2, text: entry.text,
+  kind: "proposal", alternative: "Retry at the counter.", why: "A late receipt could print twice.",
 };
 const shipping: CleanupThread = {
   root_id: "b", repo_name: parcel.repo_name, subject: "Shipping", at, seen: 3, posts: 1, text: "Check shipping labels.",
+  kind: "message", alternative: "", why: "",
 };
 
 test("cleanup is absent with read-only access and never loads a preview in the background", async () => {
@@ -144,6 +146,8 @@ test("cleanup previews the active repo without search filters and opens replies 
   const preview = within(await screen.findByRole("dialog"));
   expect(preview.getByText(/keeps threads with your posts, decisions, drafts or pending work/)).toBeTruthy();
   expect(await preview.findByText(entry.text)).toBeTruthy();
+  expect(preview.getByText(printer.alternative)).toBeTruthy();
+  expect(preview.getByText(printer.why)).toBeTruthy();
   expect(preview.getByText(`${ticket.repo_name} · 2 posts · ${dateTimeWithZone(at)}`)).toBeTruthy();
   expect(service.paths.filter((path) => path.includes("cleanup"))).toEqual(["/v1/chatroom/cleanup?repo_id=github%3A12"]);
   fireEvent.click(preview.getByText("Read replies"));

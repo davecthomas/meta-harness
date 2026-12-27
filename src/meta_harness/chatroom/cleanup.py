@@ -54,13 +54,13 @@ def candidates(conn: Connection, owner: str, repo_id: str | None = None, roots: 
                  GROUP BY root_id HAVING bool_and(seat IS NOT NULL)
             )
             SELECT t.root_id, root.repo_name, coalesce(root.subject, '') AS subject, root.text,
-                   latest.at, t.seen, t.posts
+                   root.kind, root.alternative, root.why, latest.at, t.seen, t.posts
               FROM threads t
               JOIN chatroom.chat_entry root ON root.owner = %(owner)s AND root.id = t.root_id
               JOIN chatroom.chat_entry latest ON latest.owner = root.owner AND latest.seq = t.seen
              WHERE (%(repo)s::text IS NULL OR root.repo_id = %(repo)s)
                AND NOT EXISTS (SELECT 1 FROM protected p WHERE p.root_id = t.root_id)
-             ORDER BY t.seen DESC
+             ORDER BY t.seen
             """,
             {"owner": owner, "repo": repo_id, "roots": roots},
         ).fetchall()
@@ -76,9 +76,7 @@ def delete(owner: str, selection: Selection) -> list[str]:
         store.lock(conn, owner)
         current = candidates(conn, owner, roots=roots)
         if {row["root_id"]: row["seen"] for row in current} != chosen:
-            raise errors.NotNow(
-                "A selected thread changed or can't be deleted. Nothing was deleted. Review the list again."
-            )
+            raise errors.NotNow("A selected thread changed or can't be deleted. Review the list and try again.")
 
         # Keep the source keys of completed run updates. Otherwise a replay would pay to discuss them again.
         conn.execute(

@@ -114,7 +114,7 @@ function Preview({ repoId, scope, room, drafts, done, close }: Props & { close: 
                       <strong>{title}</strong>
                     </label>
                     <Text size="xs" c="dimmed">{thread.repo_name} · {counted(thread.posts, "post")} · {dateTimeWithZone(thread.at)}</Text>
-                    {thread.text !== title && <Text size="sm" className="chat-text">{thread.text}</Text>}
+                    <PostText entry={thread} title={title} />
                     {draft && <Text size="sm" fw={600}>You have an unsent draft in this thread.</Text>}
                     {thread.posts > 1 && <Replies root={thread.root_id} room={room} />}
                   </div>

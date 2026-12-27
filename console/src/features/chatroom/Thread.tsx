@@ -32,10 +32,12 @@ export function subject(entry: Pick<Entry, "subject" | "opening_line" | "text">)
   return entry.subject || entry.opening_line || entry.text.split("\n")[0];
 }
 
-export function PostText({ entry, by }: { entry: Entry; by?: string }) {
+export function PostText({ entry, by, title }: {
+  entry: Pick<Entry, "kind" | "text" | "alternative" | "why">; by?: string; title?: string;
+}) {
   return (
     <>
-      <div className="chat-text">{by && <strong>{by}: </strong>}{entry.text}</div>
+      {entry.text !== title && <div className="chat-text">{by && <strong>{by}: </strong>}{entry.text}</div>}
       {entry.alternative && <Text size="sm" className="chat-text"><strong>Alternative: </strong>{entry.alternative}</Text>}
       {entry.why && <Text size="sm" className="chat-text"><strong>{entry.kind === "insight" ? "Why it matters" : "Why"}: </strong><Said inline raw={entry.why} /></Text>}
     </>
