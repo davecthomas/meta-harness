@@ -1,5 +1,5 @@
-import { Anchor, Avatar, Badge, Button, Group, Loader, Stack, Text, Title } from "@mantine/core";
-import { IconArrowLeft, IconCornerUpLeft, IconUser } from "@tabler/icons-react";
+import { Anchor, Avatar, Badge, Button, Group, Loader, Stack, Text, Title, Tooltip } from "@mantine/core";
+import { IconArrowLeft, IconCornerUpLeft, IconInfoCircle, IconUser } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMayChange } from "../../access";
@@ -9,7 +9,7 @@ import { AnswerState, ready, Source, speaker } from "./Agents";
 import { Comparison, StopComparison } from "./Comparison";
 import { Composer, kinds } from "./Composer";
 import { DecisionForm, decides } from "./DecisionForm";
-import { useDraft, type Drafts, type Reply } from "./drafts";
+import { useDraft, type Drafts } from "./drafts";
 import { Newer, usePages } from "./pages";
 import type { Entry, Room } from "./api";
 
@@ -40,9 +40,10 @@ export interface Selection {
 interface Ruling {
   id: string;
   seen: number;
-  // The button that opened the form. When the post no longer has it, the thread changed.
-  said: string;
+  mode: ReturnType<typeof decides>;
 }
+
+const tip = { withArrow: true, multiline: true, maw: 280, events: { hover: true, focus: true, touch: true } };
 
 export function Thread({ selected, room, drafts, open, back, log }: {
   selected: Selection; room: Room; drafts: Drafts; open: (selected: Selection) => void; back: () => void; log: boolean;
@@ -59,7 +60,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
   const [jump, setJump] = useState(selected.focus);
   const [reply, setReply] = useState(() => drafts.replies.get(thread));
   const [ruling, setRuling] = useState<Ruling>();
-  const [compare, setCompare] = useState<string>();
+  const [compare, setCompare] = useState(false);
   const [highlight, setHighlight] = useState<string>();
   const byId = new Map(entries.map((e) => [e.id, e]));
   // A competing proposal may have been superseded more than once since it was written.
@@ -67,7 +68,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
     for (const e of entries) if (e.state === "accepted" && e.replaces_id === id) id = e.id;
     return id;
   };
-  const first = compare && byId.get(compare);
+  const first = log && selected.focus && byId.get(selected.focus);
   const seen = top.data?.thread_seq;
   const allowed = ready(room) && !last?.pair?.stopped_at;
   const toBottom = () => {
@@ -97,7 +98,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
   useLayoutEffect(() => {
     const list = box.current;
     if (!list || !last || feed.notice || feed.loading || top.refreshing) return;
-    const target = jump ?? (reply && !byId.has(reply.id) ? reply.id : null);
+    const target = jump ?? (reply && !byId.has(reply) ? reply : null);
     if (target && !byId.has(target) && more) {
       more();
       return;
@@ -122,7 +123,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
   useEffect(() => {
     if (last && last.root_id !== thread) open({ ...selected, thread: last.root_id });
   }, [last?.root_id]);
-  const respond = (value?: Reply) => {
+  const respond = (value?: string) => {
     if (value) {
       drafts.replies.set(thread, value);
       opener.current = document.activeElement as HTMLElement;
@@ -136,14 +137,15 @@ export function Thread({ selected, room, drafts, open, back, log }: {
     if (seen == null) return;
     settleButton.current = button;
     feed.pin();
-    setRuling({ id: entry.id, seen, said: decides(entry) ?? "" });
+    setRuling({ id: entry.id, seen, mode: decides(entry) });
   };
   const cancelDecision = () => {
     setRuling(undefined);
   };
   const done = () => {
     if (ruling) cancelDecision();
-    else respond();
+    else if (drafts.replies.get(thread) === reply) respond();
+    else return;
     toBottom();
   };
   const reviewLatest = () => {
@@ -160,6 +162,9 @@ export function Thread({ selected, room, drafts, open, back, log }: {
           <>
             <Title order={2} size="h4" lineClamp={2}>{subject(entries[0])}</Title>
             <Text size="sm" c="dimmed">{[repoLabel(last), last.category, last.topic].filter(Boolean).join(" · ")}</Text>
+            {mayChange && allowed && first && first.kind === "insight" && !first.pair && (
+              <Button variant="default" size="compact-sm" onClick={() => setCompare(true)}>Compare this insight</Button>
+            )}
             {last.pair && (last.pair.stopped_at
               ? <Text size="sm">Agents can no longer read this comparison.</Text>
               : room.agents_available && <StopComparison root={last.root_id} />)}
@@ -181,11 +186,10 @@ export function Thread({ selected, room, drafts, open, back, log }: {
           const name = speaker(room, entry);
           const voice = room.agents.find((a) => a.seat === entry.seat)?.voice;
           const parent = entry.parent_id && byId.get(entry.parent_id);
-          const proposal = entry.kind === "proposal" && entry.state === "open";
-          const replaced = proposal && entry.replaces_id && !entry.verdict_choices.includes("accept");
           const current = entry.state === "accepted" && !entry.replaced_by;
           const decide = decides(entry);
           const deciding = ruling && entry.id === ruling.id;
+          const blocked = !!newer || seen == null || !!feed.notice || top.refreshing;
           const link = (id: string, label: string) => <Anchor component="button" type="button" size="sm" onClick={() => setJump(id)}>{label}</Anchor>;
           return (
             <article id={`chat-${entry.id}`} key={entry.id} data-entry data-focused={highlight === entry.id || undefined} tabIndex={-1} className="chat-entry">
@@ -227,48 +231,49 @@ export function Thread({ selected, room, drafts, open, back, log }: {
                   {entry.replaces_id && link(entry.replaces_id, entry.state === "accepted" ? "Replaces" : "Proposed change to")}
                   {entry.replaced_by && link(entry.replaced_by, "Replaced by")}
                 </Group>
-                {replaced && entry.replaces_id && (
+                {decide === "decline" && entry.replaces_id && (
                   <div>
-                    <Text size="sm">A newer decision stands. You can still decline this proposal or propose a change to the new decision.</Text>
+                    <Text size="sm">A newer decision stands. Reply to that decision to propose a change.</Text>
                     {newer ? <Button variant="subtle" onClick={reviewLatest}>View current decision</Button>
                       : link(currentDecision(entry.replaces_id), "View current decision")}
+                    {mayChange && !ruling && <Button variant="subtle" size="compact-sm" disabled={blocked} onClick={(e) => settle(entry, e.currentTarget)}>Decline proposal</Button>}
                   </div>
                 )}
                 {mayChange && (
                   <Group gap="xs" className="chat-actions" hidden={!!ruling}>
-                    <Button variant="subtle" size="compact-sm" onClick={() => respond({ id: entry.id, kind: "message" })}>Reply</Button>
-                    {entry.kind === "message" && <Button variant="subtle" size="compact-sm" onClick={() => respond({ id: entry.id, kind: "insight" })}>Add insight</Button>}
-                    {(entry.kind === "message" || entry.kind === "insight" || current) && (
-                      <Button variant="subtle" size="compact-sm" onClick={() => respond({ id: entry.id, kind: "proposal", replace: current })}>{current ? "Propose a change" : "Propose"}</Button>
-                    )}
-                    {allowed && entry.kind === "insight" && !entry.pair && <Button variant="subtle" size="compact-sm" onClick={() => setCompare(entry.id)}>Compare</Button>}
-                    {decide && (
-                      <Button variant="default" size="compact-sm" disabled={!!newer || seen == null || !!feed.notice || top.refreshing} onClick={(e) => settle(entry, e.currentTarget)}>{decide}</Button>
+                    <Tooltip {...tip} label={current ? "Reply as yourself or propose a change to this decision." : "Reply as yourself in this thread. Enter sends. Shift+Enter adds a line."}>
+                      <Button variant="subtle" size="compact-sm" rightSection={<IconInfoCircle size={14} aria-hidden />} onClick={() => respond(entry.id)}>Reply</Button>
+                    </Tooltip>
+                    {decide && decide !== "decline" && (
+                      <Tooltip {...tip} label="Ask AI to draft an architecture decision from this discussion. You choose what to save. The thread stays open.">
+                        <Button variant="default" size="compact-sm" rightSection={<IconInfoCircle size={14} aria-hidden />}
+                          disabled={blocked} onClick={(e) => settle(entry, e.currentTarget)}>Log ADR</Button>
+                      </Tooltip>
                     )}
                   </Group>
                 )}
-                {mayChange && !ruling && reply?.id === entry.id && (
-                  <ReplyBox key={reply.kind} drafts={drafts} room={room} reply={reply} repo={entry.repo_name}
-                    cancel={() => respond()} done={done} allowed={allowed} />
+                {mayChange && !ruling && reply === entry.id && (
+                  <ReplyBox drafts={drafts} room={room} reply={reply} repo={entry.repo_name}
+                    cancel={() => respond()} done={done} allowed={allowed} current={current} />
                 )}
                 {deciding && <DecisionForm drafts={drafts} entry={entry} seen={ruling.seen}
-                  changed={!!newer || ruling.seen !== seen || ruling.said !== decide} latest={reviewLatest} done={done} cancel={cancelDecision} />}
+                  changed={!!newer || ruling.seen !== seen || ruling.mode !== decide} latest={reviewLatest} done={done} cancel={cancelDecision} />}
               </Stack>
             </article>
           );
         })}
       </div>
-      {first && allowed && <Comparison first={first} close={() => setCompare(undefined)} open={(entry) => open({ thread: entry.root_id })} />}
+      {compare && first && allowed && <Comparison first={first} close={() => setCompare(false)} open={(entry) => open({ thread: entry.root_id })} />}
     </section>
   );
 }
 
-function ReplyBox({ drafts, room, repo, reply, cancel, done, allowed }: {
-  drafts: Drafts; room: Room; repo: string; reply: Reply; cancel: () => void; done: () => void; allowed: boolean;
+function ReplyBox({ drafts, room, repo, reply, cancel, done, allowed, current }: {
+  drafts: Drafts; room: Room; repo: string; reply: string; cancel: () => void; done: () => void; allowed: boolean; current: boolean;
 }) {
-  const form = useDraft(drafts, `reply:${reply.id}:${reply.kind}:${!!reply.replace}`, repo, reply.kind);
+  const form = useDraft(drafts, `reply:${reply}`, repo);
   return (
-    <Composer {...form} room={room} repos={null} parent={reply.id} replace={reply.replace}
+    <Composer {...form} room={room} repos={null} parent={reply} replace={current}
       cancel={cancel} done={() => { form.clear(); done(); }} allowed={allowed} />
   );
 }

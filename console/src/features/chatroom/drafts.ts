@@ -2,16 +2,10 @@ import { useState } from "react";
 import { blank, type Draft } from "./Composer";
 import type { PostKind } from "./api";
 
-export interface Reply {
-  id: string;
-  kind: PostKind;
-  replace?: boolean;
-}
-
 // Owned by the mounted room. Only drafts and IDs survive navigation within it, never an entry or a read.
 export class Drafts {
   text = new Map<string, Draft>();
-  replies = new Map<string, Reply>();
+  replies = new Map<string, string>();
 }
 
 // Each editor is keyed by its target. An unchanged retry keeps the same request ID.
@@ -24,7 +18,7 @@ export function useDraft(drafts: Drafts, key: string, repo: string, kind: PostKi
     setDraft(next);
   };
   const clear = () => {
-    drafts.text.delete(key);
+    if (drafts.text.get(key)?.request === draft.request) drafts.text.delete(key);
     setDraft(blank(repo, kind));
   };
   return { draft, edit, clear };

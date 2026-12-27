@@ -33,10 +33,16 @@ const proposal: Entry = {
 const reply = (seq: number): Entry => ({ ...entry, id: `reply-${seq}`, seq, parent_id: "a", text: `Reply number ${seq}` });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+async function logProposal() {
+  const post = await screen.findByText(proposal.text, { selector: ".chat-text" });
+  return within(post.closest("article")!).getByRole("button", { name: "Log ADR" });
+}
 const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-async function choose(label: string, name: string) {
-  fireEvent.click(await screen.findByLabelText(label, { selector: "input" }));
-  fireEvent.click(await screen.findByRole("option", { name, hidden: true }));
+async function choose(label: string, name: string, area = document.body) {
+  const picker = await within(area).findByLabelText(label, { selector: "input" });
+  fireEvent.click(picker);
+  const options = within(document.getElementById(picker.getAttribute("aria-controls")!)!);
+  fireEvent.click(await options.findByRole("option", { name, hidden: true }));
 }
 const confirm = async (name: string) => {
   const dialog = await screen.findByRole("dialog");
@@ -179,9 +185,11 @@ test("switching repos and replying to another post keeps each draft under its ow
   expect(service.sends[0].body).not.toHaveProperty("category");
 });
 
-test("insights require evidence, proposals require an alternative, and each append has its own request", async () => {
+test("new insight and proposal threads still need evidence and an alternative, each with its own request", async () => {
   const service = show();
-  fireEvent.click(await screen.findByRole("button", { name: "Add insight" }));
+  fireEvent.click(await screen.findByRole("tab", { name: ticket.repo_name }));
+  click("New thread");
+  await choose("Kind", "Insight", screen.getByLabelText("Subject").closest<HTMLElement>(".chat-new")!);
   fill("What did you learn?", "No receipt.");
   fill("Why it matters", "We might print twice.");
   click("Save insight");
@@ -190,7 +198,8 @@ test("insights require evidence, proposals require an alternative, and each appe
   click("Save insight");
   await confirm("Save insight");
   expect(screen.queryByLabelText("Message")).toBeNull();
-  click("Propose");
+  click("New thread");
+  await choose("Kind", "Proposal", screen.getByLabelText("Subject").closest<HTMLElement>(".chat-new")!);
   fill("What do you recommend?", "Show a warning.");
   fill("Why", "Avoid duplicates.");
   click("Post proposal");
@@ -198,8 +207,8 @@ test("insights require evidence, proposals require an alternative, and each appe
   fill("Alternative", "Retry automatically.");
   click("Post proposal");
   await confirm("Post proposal");
-  expect(service.sends[0].body).toMatchObject({ kind: "insight", evidence: "Reconnect test", parent_id: "a" });
-  expect(service.sends[1].body).toMatchObject({ kind: "proposal", alternative: "Retry automatically.", parent_id: "a" });
+  expect(service.sends[0].body).toMatchObject({ kind: "insight", evidence: "Reconnect test", repo: ticket.repo_name });
+  expect(service.sends[1].body).toMatchObject({ kind: "proposal", alternative: "Retry automatically.", repo: ticket.repo_name });
   expect(service.sends[0].body.request_id).not.toBe(service.sends[1].body.request_id);
 });
 
@@ -227,13 +236,13 @@ test("a lost answer keeps the draft, refreshes and uses the original request on 
 
 test("an optional decision starts unselected, cancels without a send, then settles only its proposal", async () => {
   const service = show([entry, proposal]);
-  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  const settle = await logProposal();
   await act(async () => { fireEvent.click(settle); });
   expect(screen.queryByRole("radio", { checked: true })).toBeNull();
   click("Cancel");
   expect(document.activeElement).toBe(settle);
   expect(service.sends).toEqual([]);
-  click("Settle proposal");
+  fireEvent.click(await logProposal());
   fireEvent.click(screen.getByRole("radio", { name: "Accept" }));
   await screen.findByText("Turn on agents to have the ADR agent write this decision.");
   fill("What stands now?", "Only retry unsent tickets.");
@@ -248,7 +257,7 @@ test("an optional decision starts unselected, cancels without a send, then settl
 
 test("an objection during a ruling never silently updates the sequence the owner saw", async () => {
   const service = show([entry, proposal]);
-  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  const settle = await logProposal();
   await act(async () => { fireEvent.click(settle); });
   fireEvent.click(screen.getByRole("radio", { name: "Decline" }));
   fill("Why", "My reasons");
@@ -258,12 +267,12 @@ test("an objection during a ruling never silently updates the sequence the owner
   expect(screen.queryByRole("button", { name: "Save decision" })).toBeNull();
   click("Open thread");
   await screen.findByText("Reply number 3");
-  click("Settle proposal");
+  fireEvent.click(await logProposal());
   expect(await screen.findByDisplayValue("My reasons")).toBeTruthy();
   expect(service.sends).toEqual([]);
 });
 
-test("every post but a decision and an open proposal can be made a decision, and an old one can go into the ADR", async () => {
+test("Log ADR works on posts, proposals and chat-only decisions, but never repeats a saved or declined decision", async () => {
   const decision: Entry = { ...entry, kind: "decision", id: "d", seq: 5, state: "accepted", verdict: "accept" };
   show([entry, proposal, { ...proposal, id: "settled", seq: 3, state: "settled", verdict_choices: [] },
     { ...decision, id: "old", seq: 4, decision_id: null, text: "Only in the room." },
@@ -271,8 +280,8 @@ test("every post but a decision and an open proposal can be made a decision, and
     { ...decision, id: "no", seq: 6, state: "declined", verdict: "decline", decision_id: null, text: "Turned down." }]);
   await screen.findByText("In the ADR.");
   const button = (words: string) => within(screen.getByText(words).closest("article")!).queryByRole("button", { name: /decision|Settle|ADR/ })?.textContent;
-  expect([entry.text, "Only in the room.", "In the ADR.", "Turned down."].map(button)).toEqual(["Make this a decision", "Add to the repo's ADR", undefined, undefined]);
-  expect(screen.getAllByText(proposal.text).map((post) => within(post.closest("article")!).getByRole("button", { name: /decision|Settle/ }).textContent)).toEqual(["Settle proposal", "Make this a decision"]);
+  expect([entry.text, "Only in the room.", "In the ADR.", "Turned down."].map(button)).toEqual(["Log ADR", "Log ADR", undefined, undefined]);
+  expect(screen.getAllByText(proposal.text).map((post) => within(post.closest("article")!).getByRole("button", { name: "Log ADR" }).textContent)).toEqual(["Log ADR", "Log ADR"]);
   const saved = within(screen.getByText("In the ADR.").closest("article")!);
   expect(saved.getByText("Print once")).toBeTruthy();
   expect(saved.getByText("Ask the clerk before a second print.")).toBeTruthy();
@@ -283,8 +292,8 @@ test("a post becomes a decision under itself, and its reply draft comes back aft
   const service = show([entry]);
   fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
   fill("Message", "Ticket draft");
-  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Make this a decision" })); });
-  const form = within(screen.getByRole("group", { name: "Make this a decision" }));
+  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Log ADR" })); });
+  const form = within(screen.getByRole("group", { name: "Log ADR" }));
   expect(form.getByText(/Turn on agents/).closest("article")?.id).toBe("chat-a");
   expect(screen.queryByLabelText("Message")).toBeNull();
   fill("What stands now?", "Print once.");
@@ -328,14 +337,15 @@ test("a replaced target offers only decline, and the next proposal names the cur
   const service = show([entry, old, { ...proposal, replaces_id: "old", verdict_choices: ["decline"] },
     { ...old, id: "current", seq: 4, replaces_id: "old", replaced_by: "newest" },
     { ...old, id: "newest", seq: 5, replaces_id: "current", replaced_by: null }]);
-  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  const settle = await screen.findByRole("button", { name: "Decline proposal" });
   await act(async () => { fireEvent.click(settle); });
-  expect(screen.getByRole("radio", { name: "Decline" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Decline proposal" })).toBeTruthy();
   expect(screen.queryByRole("radio", { name: "Accept" })).toBeNull();
   click("Cancel");
   await act(async () => { click("View current decision"); });
   expect(document.activeElement?.id).toBe("chat-newest");
-  click("Propose a change");
+  fireEvent.click(within(document.activeElement as HTMLElement).getByRole("button", { name: "Reply" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Propose a change to this decision" }));
   fill("What do you recommend?", "Stop printing.");
   fill("Alternative", "Keep printing.");
   fill("Why", "Save paper.");
@@ -374,7 +384,7 @@ test("opening an older proposal from Log shows the intervening replies and settl
   const service = show([entry, proposal, ...Array.from({ length: 32 }, (_, i) => reply(i + 3))]);
   await screen.findByText("Reply number 34");
   click("Log");
-  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  const settle = await logProposal();
   expect(screen.getByText("Reply number 34")).toBeTruthy();
   expect(screen.getAllByRole("article")).toHaveLength(34);
   expect(service.paths.some((path) => path.includes("thread_of=p") && path.includes("before=5"))).toBe(true);
@@ -447,7 +457,7 @@ test("an empty room tells the owner that the architects can start on their own",
 
 test("the subtitle says agents also talk to each other", async () => {
   show([], active);
-  expect(await screen.findByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
+  expect(await screen.findByText("Your architects debate design choices with you and each other. You decide what goes into the repo.")).toBeTruthy();
 });
 
 test("the Agents panel shows a failed response even when older threads exist", async () => {
@@ -502,6 +512,16 @@ test("disabling agents keeps a draft private until its author chooses to send it
   click("Send");
   await waitFor(() => expect(service.sends).toHaveLength(2));
   expect(service.sends[1].body).not.toHaveProperty("ask_any");
+});
+
+test("only Reply and Log ADR appear on a post, and Log ADR opens AI help without spending or saving", async () => {
+  const service = show([entry], active);
+  service.form.problem = null;
+  const post = within(await screen.findByRole("article"));
+  expect(post.getAllByRole("button").map((button) => button.textContent)).toEqual(["Reply", "Log ADR"]);
+  click("Log ADR");
+  expect(await post.findByRole("button", { name: "Ask AI what to decide" })).toBeTruthy();
+  expect(service.sends).toEqual([]);
 });
 
 test("Reply opens just a message under the post and Enter sends it to the group once", async () => {
@@ -646,7 +666,9 @@ test("Compare offers only single-repo insights from elsewhere and sends only the
     { ...entry, ...parcel, id: "mixed", root_id: "mixed", kind: "insight", text: "Already shared.",
       pair: { first_id: "x", second_id: "y", second_repo_id: ticket.repo_id, second_repo_name: ticket.repo_name, stopped_at: null } },
   ], active);
-  fireEvent.click(await screen.findByRole("button", { name: "Compare" }));
+  await screen.findByRole("article");
+  click("Log");
+  fireEvent.click(await screen.findByRole("button", { name: "Compare this insight" }));
   await choose("Other repo", parcel.repo_name);
   fireEvent.click(screen.getByLabelText("Other insight", { selector: "input" }));
   expect(screen.queryByRole("option", { name: /Already shared/ })).toBeNull();

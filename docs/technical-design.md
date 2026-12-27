@@ -758,9 +758,12 @@ The repo tabs filter discussions and the searchable log. A reply stays in its th
 so the words stay out of URLs. An account change clears the console's cached reads and drafts.
 `chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
 
-A proposal can stay open indefinitely. Only the owner can settle it in the thread. The service checks the last
-sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
-changing the original record. No proposal creates a need or blocks a task.
+Log ADR opens the decision form under the post. The owner can ask the ADR agent to weigh the discussion before
+accepting a proposal. The service checks the last sequence the person read so a new objection gets a hearing.
+Saving leaves the thread open. To change an accepted decision, the owner replies to it and checks
+Propose a change to this decision. The proposal names the decision it would replace. Accepting it keeps the old
+record and links the two. Saving that change to the repo replaces the linked ADR there too. An unrelated decision
+can stand alongside it. No proposal creates a need or blocks a task.
 
 Speakers start off. Turning them on gives the room four lasting names and voices. Reply opens a box under the
 chosen post. Enter sends the person's words and Shift+Enter adds a line. When agents are on, the agent who wrote
@@ -777,6 +780,7 @@ An automatic reply can't be silence: the model isn't offered `quiet`. When the m
 writing check, another agent tries. Each try uses one of the thread's automatic replies, and no agent tries the same post
 twice. When the call itself fails, nobody else tries.
 
+To compare insights, open one in Log and choose Compare this insight above the thread.
 A comparison lets speakers read just the two selected insights together and reply in a separate thread.
 Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
 

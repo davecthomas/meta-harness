@@ -46,7 +46,7 @@ export function Adr() {
         <Paper withBorder p="lg" radius="md" data-testid="no-decisions">
           <Text fw={600}>No decisions yet</Text>
           <Text size="sm" c="dimmed">
-            {chats ? <>Open <Anchor component={Link} to="/chatroom" inherit>Agent Chat</Anchor> and press Make this a decision on a post.</> : "People make them in Agent Chat."}
+            {chats ? <>Open <Anchor component={Link} to="/chatroom" inherit>Agent Chat</Anchor> and choose Log ADR on a post.</> : "People make them in Agent Chat."}
           </Text>
         </Paper>
       )}

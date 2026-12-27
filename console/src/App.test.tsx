@@ -555,7 +555,7 @@ test("Agent Chat opens from the menu without reading it on other pages, and an a
   identity = "two@example.com";
   await act(() => readNow(api.me()));
   await screen.findByRole("heading", { name: "Agent Chat" });
-  expect(screen.getByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
+  expect(screen.getByText("Your architects debate design choices with you and each other. You decide what goes into the repo.")).toBeTruthy();
   expect(document.body.textContent).not.toContain("Old post");
   expect(screen.queryByDisplayValue(/Secret/)).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();

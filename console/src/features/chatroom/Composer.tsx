@@ -1,4 +1,4 @@
-import { Button, Group, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Button, Checkbox, Group, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { IconSend } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
@@ -87,7 +87,8 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, repla
     alternative: kind === "proposal" ? fieldError(draft.alternative, "Alternative", 300) : undefined,
     why: kind !== "message" ? fieldError(draft.why, kind === "proposal" ? "Why" : "Why it matters", 300) : undefined,
   };
-  const valid = !unavailable && !Object.values(errors).some(Boolean);
+  const outdated = !root && kind === "proposal" && !replace;
+  const valid = !outdated && !unavailable && !Object.values(errors).some(Boolean);
   const submit = () => {
     setCheck(true);
     if (!valid) return;
@@ -134,6 +135,11 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, repla
             value={kind} onChange={(value) => value && edit({ kind: value as PostKind })} />
         </>
       )}
+      {(replace || outdated) && (
+        <Checkbox label="Propose a change to this decision" checked={kind === "proposal"} disabled={sending.busy}
+          onChange={(e) => edit({ kind: e.currentTarget.checked ? "proposal" : "message" })}
+          error={outdated && "A newer decision stands. Reply to that decision to propose a change."} />
+      )}
       {unavailable && (
         <Group gap="xs">
           <Text size="sm">Agent replies are off.</Text>
@@ -158,7 +164,7 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, repla
           <ActionButton action={sending} run={submitPost} doing="Sending…" aria-label="Send" disabled={!valid}>
             <IconSend size={16} />
           </ActionButton>
-        ) : !unavailable && <Button leftSection={<IconSend size={16} />} onClick={submit}>{action}</Button>}
+        ) : !unavailable && <Button leftSection={<IconSend size={16} />} disabled={outdated} onClick={submit}>{action}</Button>}
       </Group>
       <ConfirmDialog opened={confirm && valid} onClose={() => setConfirm(false)} title={`${action}?`} says={says} confirm={action} cancel="Cancel" onConfirm={submitPost} />
     </Stack>
