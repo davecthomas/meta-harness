@@ -48,20 +48,20 @@ as the person, reaches what the console's `run` tool does not, and it meets ever
   match only by words, and that match misses real requests such as "pause the voice routes for the planner
   goal". Word matching stays the path when the embedding call fails or the model is `none`.
   `config/planner.json` ships a top-level `talk_find` beside `talk`:
-  `{"model": "openai:text-embedding-3-small", "cutoff": 0.4, "most": 5}`. The model is the one `similar_goals`
-  already uses, in the `engine:model` form. `cutoff` and `most` are planner settings, not fields of the job.
+  `{"engine": "openai", "model": "text-embedding-3-small", "cutoff": 0.4, "most": 5}`. The model is the one
+  `similar_goals` already uses, in the same engine and model form. `defaults` and `derive` read it as they read `talk`. `cutoff` and `most` are planner settings, not fields of the job.
   The planner reads them from that key. A bad value falls back through `fallback.defaulted`, and the service
   logs the setting. `cutoff` is a number from 0 to 1. `most` is a whole number, 1 or more. A model that is not
   an embedding model stops the planner at startup, by the check the models document already runs for a job's
   catalog. Do not write a second check. A model of `none`, or no model, matches by words.
   - A phrase's `{goal}` or `{task}` reads as "this goal" or "this task".
-  - Vectors are kept in memory, one for each phrase text and model. A phrase no entry holds any more is dropped.
+  - Vectors are kept in memory, one for each phrase text and model. A phrase no entry holds any more is dropped. A conversation's page vectors are dropped when it ends.
   - A route's phrase and a page's phrase are embedded as the deployment's own work (`Work.for_deployment`), the
     first time each text is seen, so no person pays for the catalog. Calls go through `ai.embed`, which checks
     the spend limits and records the cost under the job.
 - **The `find` tool** (`talk_tools.py`) takes `what`: what the person wants, in their own words. The planner:
   1. embeds `what` as the person's work, and scores each entry by its best phrase's closeness;
-  2. keeps the `most` best above `cutoff`, held to what the person may use;
+  2. keeps the `most` best above `cutoff`, held to what the person may use (a page the person may not open, by its `may_open` flag, is left out, with no `only_sysadmin` answer);
   3. answers each with its id, its kind (`question`, `change` or `page`), its `says`, the inputs it takes with
      their kinds and choices, and whether it runs at once;
   4. answers `{"found": 0}` when nothing fits.
@@ -115,8 +115,8 @@ as the person, reaches what the console's `run` tool does not, and it meets ever
   `tool_call` branch of `_from_model` in `talk.py`, not awaited there. Only `run` does that today. If `do`
   waited inside `_from_model`, a spoken yes could be missed, and Muxxy's voice would stop for a slow call such
   as a draft. A test holds a slow call and still reads the model's sound while it runs.
-- **A call goes to the route as the person.** Each service's client (`clients.py`) gains
-  `call(method, path, query, body)`. The planner's own routes are called the same way, through
+- **A call goes to the route as the person.** Each service's own client (`planner/client.py`, `tasks/client.py`, `scheduler/client.py`,
+  `events/client.py`) gains `call(method, path, query, body)`, as above. The planner's own routes are called the same way, through
   `clients.planner()`, so a spoken call meets the same row rules, sysadmin checks and refusals a console's call
   meets. Build the headers from the conversation's `Work`. Do not read them from whatever work is current:
   the task client already adds `owners.for_headers()` for the work in effect, and that is the wrong work when
