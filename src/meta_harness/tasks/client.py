@@ -12,6 +12,7 @@ from typing import Any
 from meta_harness import owners
 from meta_harness import errors
 from meta_harness import environment, remote
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.stop_steps.stops import EndedBy
 from meta_harness.supervisor.goals import GoalEnd
 
@@ -40,6 +41,34 @@ class TaskApiError(errors.OutsideError, RuntimeError):
         return 404 if self.status == 404 else 502
 
 
+class StartRefused(TaskApiError):
+    """The Task API refused a start, since the task is not as it was (stop_steps/checked.py NotOffered). An API of ours
+    that asked for one passes it on as the Task API said it, with `next`, the steps the task has now."""
+
+    kind = errors.YOURS
+    marks = "person"
+    activity_type = "NotOffered"
+
+    def __init__(self, detail: str, steps: builtins.list[dict[str, str]] | None) -> None:
+        super().__init__(409, detail)
+        self.next = steps
+
+    def __str__(self) -> str:
+        return self.detail
+
+    def answers(self) -> int:
+        """409, as the Task API answered."""
+        return 409
+
+
+def refusal(err: remote.Refused) -> TaskApiError:
+    """The error a refused call to the Task API raises here."""
+    said = err.said()
+    if said.get("error") == StartRefused.activity_type:
+        return StartRefused(err.detail, said.get("next"))
+    return TaskApiError(err.status, err.detail)
+
+
 class TaskClient:
     def __init__(self, base_url: str | None = None, api_key: str | None = None, timeout: float = 30.0) -> None:
         self.base_url = (base_url or (environment.MH_TASKS_URL() or DEFAULT_URL)).rstrip("/")
@@ -53,10 +82,11 @@ class TaskClient:
         try:
             return self.http.call(method, path, headers=headers or None, **kwargs)
         except remote.Refused as err:
-            raise TaskApiError(err.status, err.detail) from err
+            raise refusal(err) from err
 
     def create(self, *, kind: str = "", **task: Any) -> dict:
-        """Submit a task. kind: what it is for beside its type (tasks/kinds.py), "" for an ordinary task."""
+        """Submit a task. kind: what it is for beside its type (tasks/kinds.py), "" for an ordinary task. renews, among
+        the task's fields: why its issue's task starts again when the issue has one already (service.py TaskIn)."""
         return self._call("POST", "/v1/tasks", json=task | {"kind": kind})
 
     def get(self, task_id: str) -> dict:
@@ -225,17 +255,21 @@ class TaskClient:
         counted: bool = True,
         complexity: str | None = None,
         after_restart: bool | None = None,
+        seen: Seen | None = None,
     ) -> dict:
         """Send a parked task back to the queue for its merge (action merge) or through its review loop
         (review), or a failed one to run again (retry), with what it has spent carried over. counted False:
         not one of the task's tries. complexity high: its next runs route to the complex tier. after_restart:
         whether the retry follows the worker's own restart, the only one that counts against the task's restart
-        retries. The supervisor's."""
+        retries. seen: the task as the supervisor read it, so one that moved since is refused (StartRefused). The
+        supervisor's."""
         body: dict[str, Any] = {"action": action, "why": why, "spent_usd": spent_usd, "counted": counted}
         if complexity:
             body["complexity"] = complexity
         if after_restart is not None:
             body["after_restart"] = after_restart
+        if seen is not None:
+            body["seen"] = seen.sent()
         return self._call("POST", f"/v1/tasks/{task_id}/drive", actor="supervisor", json=body)
 
     def budget(self, task_id: str, action: str, max_usd: str | None = None, actor: str | None = None) -> dict:
@@ -244,8 +278,17 @@ class TaskClient:
             "POST", f"/v1/tasks/{task_id}/budget", actor=actor, json={"action": action, "max_usd": max_usd}
         )
 
-    def set_status(self, task_id: str, status: str, reason: str | None = None, **fields: Any) -> dict:
-        return self._call("POST", f"/v1/tasks/{task_id}/status", json={"status": status, "reason": reason, **fields})
+    def set_status(
+        self, task_id: str, status: str, reason: str | None = None, seen: Seen | None = None, **fields: Any
+    ) -> dict:
+        """Move the task. seen: the task as the caller read it, so one that moved since is refused with a 409."""
+        body = {"status": status, "reason": reason, **fields} | ({"seen": seen.sent()} if seen is not None else {})
+        return self._call("POST", f"/v1/tasks/{task_id}/status", json=body)
+
+    def take_text(self, task_id: str, seen: Seen, **text: Any) -> dict:
+        """Give a task that is not running its issue's text as it is now (service.py TextIn). A 409 when the task moved
+        since it was read."""
+        return self._call("POST", f"/v1/tasks/{task_id}/text", json=text | {"seen": seen.sent()})
 
     def pull_stands(self, task_id: str, pr_url: str, head: str, work_sha: str) -> None:
         """Keep where a parked task's pull request stands now: its head, and its last commit that changed the work

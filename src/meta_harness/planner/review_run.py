@@ -509,6 +509,7 @@ async def start(
             reads=reads,
             task_type="plan",
             kind=subject.kind,
+            renews="plan",
             priority=goal["priority"],
             title=title(subject, goal),
             description=description,

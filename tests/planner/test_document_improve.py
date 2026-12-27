@@ -6,6 +6,7 @@ import asyncio
 import base64
 import dataclasses
 import logging
+from typing import Any
 
 import pytest
 
@@ -27,7 +28,9 @@ from meta_harness.planner import (
     wakes,
 )
 from meta_harness.run_service.shared import ALREADY_DONE_REASON, NEEDS_PERSON_REASON
+from meta_harness.stop_steps import checked
 from meta_harness.tasks import kinds
+from meta_harness.tasks.client import StartRefused
 from meta_harness.trackers.base import DONE, IN_REVIEW, TrackerError
 
 from . import document_reviews
@@ -1314,6 +1317,26 @@ def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811
     running = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
     assert running.status_code == 409 and running.json()["detail"] == said.FIX_RUNNING
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
+
+
+def test_improve_again_on_a_fix_whose_task_changed_says_so_and_names_its_steps_now(world, host, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _failed(_fix_task(tasks, goal))
+    document_reviews.turn(client)
+    steps = [{"step": "retry", "label": "Retry", "by": "person", "about": "Runs it again"}]
+
+    def refuses(*_: Any, **__: Any) -> dict[str, Any]:
+        raise StartRefused(checked.CHANGED, steps)
+
+    monkeypatch.setattr(tasks, "retry", refuses)
+    refused = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
+
+    assert refused.status_code == 409
+    assert (refused.json()["detail"], refused.json()["next"]) == (checked.CHANGED, steps)
+    assert document_fix.newest(goal["id"]).state == "ended", "it can be asked for again"
 
 
 def test_a_failed_fix_task_the_task_manager_retries_stays_under_way(world, host):  # noqa: F811

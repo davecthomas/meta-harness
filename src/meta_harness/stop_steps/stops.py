@@ -369,6 +369,30 @@ def press(conn: psycopg.Connection, task_id: str, step: str) -> int:
         return stop
 
 
+def reworded(conn: psycopg.Connection, task_id: str, before: str | None, own: str | None) -> int | None:
+    """The stop a task is in whose issue's words changed, None for one that is not stopped. The stop keeps the words its
+    run had, which tells of the edit. own: the new words when Muxxy wrote them itself. They ask for nothing new, so each
+    stop that nothing has answered and that had the words from before them (before) has these: the one the task is in, and
+    the failure before it when that is a cancel."""
+    stop = settle(conn, task_id)
+    if stop is not None and own is not None:
+        conn.execute(
+            "UPDATE tasks.stop SET words = %s WHERE task_id = %s AND answered_at IS NULL AND words = %s",
+            (own, task_id, before),
+        )
+    return stop
+
+
+def being_split(conn: psycopg.Connection, task_id: str) -> bool:
+    """Whether a split of the task's issue is under way, on any stop that nothing has answered: a cancel during a split
+    makes a newer stop, and ends no split."""
+    going = conn.execute(
+        "SELECT 1 FROM tasks.stop WHERE task_id = %s AND splitting_id IS NOT NULL AND answered_at IS NULL LIMIT 1",
+        (task_id,),
+    ).fetchone()
+    return going is not None
+
+
 def start_split(conn: psycopg.Connection, task_id: str) -> tuple[int, str]:
     """Marks a split of the task's issue as under way, and returns its stop's id and the attempt's own id. Only that
     attempt ends it (end_split).
@@ -382,12 +406,7 @@ def start_split(conn: psycopg.Connection, task_id: str) -> tuple[int, str]:
     """
     with conn.transaction():
         stop = _must_be_stopped(conn, task_id)
-        # On any stop that nothing has answered: a cancel during a split makes a newer stop, and ends no split.
-        going = conn.execute(
-            "SELECT 1 FROM tasks.stop WHERE task_id = %s AND splitting_id IS NOT NULL AND answered_at IS NULL LIMIT 1",
-            (task_id,),
-        ).fetchone()
-        if going:
+        if being_split(conn, task_id):
             raise SplitUnderWay("the issue is being split already. Wait for that split to end, then reload the page")
         attempt = uuid.uuid4().hex
         conn.execute(

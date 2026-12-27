@@ -21,7 +21,7 @@ from meta_harness import access_levels, db
 from meta_harness.planner import ready, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.supervisor import failures, rules
-from meta_harness.tasks.client import TaskApiError
+from meta_harness.tasks.client import StartRefused, TaskApiError
 
 
 class RetryIn(BaseModel):
@@ -127,7 +127,7 @@ def register(
             if was_met:
                 await asyncio.to_thread(move, goal_id, who, "met", {"active"})
             # The person's own refusal answers as itself; another system's failure is said as nothing started.
-            if isinstance(err, errors.YoursToFix):
+            if isinstance(err, (errors.YoursToFix, StartRefused)):
                 raise
             raise errors.NotNow(str(getattr(err, "detail", "") or err)) from err
         # A sweep that looked just before the work started may have set it aside again, and met the goal.

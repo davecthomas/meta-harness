@@ -13,11 +13,13 @@ from typing import Any
 
 import psycopg
 import pytest
+import starts
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, migrations
 from meta_harness.run_service import base_activities
 from meta_harness.stop_steps import stops
+from meta_harness.stop_steps.checked import NotOffered
 from meta_harness.stop_steps.stops import Commits, Ended, Stop
 from meta_harness.supervisor import pulls
 from meta_harness.tasks import store
@@ -69,7 +71,7 @@ def _broke(conn: psycopg.Connection) -> str:
 def _starting_over(conn: psycopg.Connection) -> str:
     """A task that was started over and failed before its run opened the new pull request."""
     task_id = _waiting(conn)
-    store.requeue(conn, task_id, "restart", None, "pat")
+    starts.requeue(conn, task_id, "restart", None, "pat")
     store.set_status(conn, task_id, "running")
     store.set_status(conn, task_id, "failed", "the sandbox broke", reason_kind="sandbox_broke")
     return task_id
@@ -164,7 +166,7 @@ def _stands(conn: psycopg.Connection, task_id: str) -> list[tuple[str | None, st
 
 def test_a_cancel_says_where_the_pull_request_stood_at_the_last_status_whatever_that_was(conn):
     task_id = _waiting(conn)
-    store.requeue(conn, task_id, "review", None, "pat")
+    starts.requeue(conn, task_id, "review", None, "pat")
     store.set_status(conn, task_id, "running")
     # Its fix was pushed, a clean review passed it, and it waits for a person to merge it. No stop is written.
     store.set_status(conn, task_id, "ready", "a person merges it", pull=Commits("head2", "work2"))
@@ -186,7 +188,7 @@ def test_a_stop_says_nothing_of_the_pull_request_that_the_work_left(conn):
 
     # Opened again as another one, by a writer that says no commit: the old one's are not its.
     another = _waiting(conn)
-    store.requeue(conn, another, "review", None, "pat")
+    starts.requeue(conn, another, "review", None, "pat")
     store.set_status(conn, another, "running", pr_url=PR + "1")
     store.request_cancel(conn, another, "stop")
     store.set_status(conn, another, "canceled", "the task was canceled", reason_kind="run_canceled")
@@ -275,7 +277,7 @@ def test_a_cancel_nobody_asks_for_any_more_names_nobody_at_the_next_one(conn):
     task_id = _running(conn)
     store.request_cancel(conn, task_id, "stop", ended=Ended("person", "pat"))
     store.set_status(conn, task_id, "canceled", "the task was canceled", reason_kind="run_canceled")
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     store.set_status(conn, task_id, "running")
     store.set_status(conn, task_id, "canceled", "the task was canceled", reason_kind="run_canceled")
     assert [stop.ended_by for stop in _stops(conn, task_id)] == ["person", "muxxy"]
@@ -332,25 +334,23 @@ def _answers(conn: psycopg.Connection, task_id: str) -> list[tuple[str | None, s
 @pytest.mark.parametrize(
     ("make", "start", "step", "who"),
     [
-        (_broke, lambda c, t: store.requeue(c, t, "retry", None, "pat"), "run_again", "pat"),
+        (_broke, lambda c, t: starts.requeue(c, t, "retry", None, "pat"), "run_again", "pat"),
         # The work's own failure: its retry starts from the base again, whatever it was called.
-        (_failed, lambda c, t: store.requeue(c, t, "retry", None, "pat"), "run_from_start", "pat"),
-        (_failed, lambda c, t: store.requeue(c, t, "retry", None, "pat", "high"), "stronger", "pat"),
-        (_waiting, lambda c, t: store.requeue(c, t, "retry", None, "pat"), "review_again", "pat"),
-        (_waiting, lambda c, t: store.requeue(c, t, "retry", None, "pat", "high"), "fix_stronger", "pat"),
-        (_waiting, lambda c, t: store.requeue(c, t, "merge", None, "pat"), "merge", "pat"),
-        (_waiting, lambda c, t: store.requeue(c, t, "restart", None, "pat"), "start_over", "pat"),
-        (_waiting, lambda c, t: store.drive(c, t, "merge", "it is ready", Decimal(0)), "merge", "muxxy"),
+        (_failed, lambda c, t: starts.requeue(c, t, "retry", None, "pat"), "run_from_start", "pat"),
+        (_failed, lambda c, t: starts.requeue(c, t, "retry", None, "pat", "high"), "stronger", "pat"),
+        (_waiting, lambda c, t: starts.requeue(c, t, "retry", None, "pat"), "review_again", "pat"),
+        (_waiting, lambda c, t: starts.requeue(c, t, "retry", None, "pat", "high"), "fix_stronger", "pat"),
+        (_waiting, lambda c, t: starts.requeue(c, t, "merge", None, "pat"), "merge", "pat"),
+        (_waiting, lambda c, t: starts.requeue(c, t, "restart", None, "pat"), "start_over", "pat"),
+        (_waiting, lambda c, t: starts.drive(c, t, "merge", "it is ready", Decimal(0)), "merge", "muxxy"),
         (
             _waiting,
-            lambda c, t: store.drive(c, t, "review", "again", Decimal(0), complexity="high"),
+            lambda c, t: starts.drive(c, t, "review", "again", Decimal(0), complexity="high"),
             "fix_stronger",
             "muxxy",
         ),
-        (_broke, lambda c, t: store.drive(c, t, "retry", "it passed", Decimal(0)), "run_again", "muxxy"),
-        (_failed, lambda c, t: store.drive(c, t, "retry", "try once more", Decimal(0)), "run_from_start", "muxxy"),
-        # A move back to the queue leaves where the task goes on as it was, so its run starts from the base.
-        (_failed, lambda c, t: store.set_status(c, t, "queued", "its goal goes on"), "run_from_start", "muxxy"),
+        (_broke, lambda c, t: starts.drive(c, t, "retry", "it passed", Decimal(0)), "run_again", "muxxy"),
+        (_failed, lambda c, t: starts.drive(c, t, "retry", "try once more", Decimal(0)), "run_from_start", "muxxy"),
     ],
 )
 def test_what_starts_a_task_again_answers_its_stop(
@@ -369,9 +369,9 @@ def test_what_starts_a_task_again_answers_its_stop(
 @pytest.mark.parametrize(
     "start",
     [
-        lambda c, t: store.requeue(c, t, "retry", None, "pat"),
-        lambda c, t: store.drive(c, t, "retry", "it passed", Decimal(0)),
-        lambda c, t: store.renew(c, t, _again(c, t), "planner"),
+        lambda c, t: starts.requeue(c, t, "retry", None, "pat"),
+        lambda c, t: starts.drive(c, t, "retry", "it passed", Decimal(0)),
+        lambda c, t: store.renew_decided(c, t, _again(c, t), "planner"),
     ],
     ids=["requeue", "drive", "renew"],
 )
@@ -386,19 +386,19 @@ def test_a_start_of_a_task_that_was_starting_over_starts_it_over(
 
 def test_a_task_canceled_while_it_was_starting_over_still_starts_over(conn):
     task_id = _waiting(conn)
-    store.requeue(conn, task_id, "restart", None, "pat")
+    starts.requeue(conn, task_id, "restart", None, "pat")
     store.set_status(conn, task_id, "running")
     store.request_cancel(conn, task_id, "stop")
     store.recover(conn, task_id, "its workflow is gone", Decimal(0))
     assert [stop.pr_url for stop in _stops(conn, task_id)] == [PR, None], "no run opened the new one"
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     assert _answers(conn, task_id)[-1] == ("start_over", "pat")
 
 
 def test_a_higher_spend_limit_is_what_answers_a_stop_and_the_same_limit_is_not(conn):
     more, same = _failed(conn, max_usd=Decimal(3)), _failed(conn, max_usd=Decimal(3))
-    store.requeue(conn, more, "retry", Decimal(5), "pat")
-    store.requeue(conn, same, "retry", Decimal(3), "pat")
+    starts.requeue(conn, more, "retry", Decimal(5), "pat")
+    starts.requeue(conn, same, "retry", Decimal(3), "pat")
     assert _answers(conn, more) == [("spend_more", "pat")] and _answers(conn, same) == [("run_from_start", "pat")]
 
 
@@ -419,9 +419,9 @@ def _again(conn: psycopg.Connection, task_id: str, **fields: Any) -> store.NewTa
 def test_a_task_made_over_from_its_issue_answers_its_stop_and_keeps_the_new_words(conn):
     muxxys, pats, waits = _failed(conn, words="w0"), _failed(conn, words="w0"), _waiting(conn)
     store.request_cancel(conn, waits, "stop")
-    assert store.renew(conn, muxxys, _again(conn, muxxys, words="w1"), "planner")
-    assert store.renew(conn, pats, _again(conn, pats, words="w1"), "planner", person="pat")
-    assert store.renew(conn, waits, _again(conn, waits), "planner")
+    assert store.renew_decided(conn, muxxys, _again(conn, muxxys, words="w1"), "planner")
+    assert store.renew_decided(conn, pats, _again(conn, pats, words="w1"), "planner", person="pat")
+    assert store.renew_decided(conn, waits, _again(conn, waits), "planner")
     assert _answers(conn, muxxys) == [("run_from_start", "muxxy")] and _answers(conn, pats) == [
         ("run_from_start", "pat")
     ]
@@ -622,11 +622,12 @@ def test_two_reports_of_one_failure_write_one_stop(conn, again):
 def test_two_starts_of_a_stopped_task_answer_its_stop_once(conn, again):
     task_id = _broke(conn)
     pats, muxxys = _at_once(
-        lambda c: store.requeue(c, task_id, "retry", None, "pat"),
-        lambda c: store.drive(c, task_id, "retry", "it passed", Decimal(0)),
+        lambda c: starts.requeue(c, task_id, "retry", None, "pat"),
+        lambda c: starts.drive(c, task_id, "retry", "it passed", Decimal(0)),
     )
     [lost] = [found for found in (pats, muxxys) if isinstance(found, Exception)]
-    assert isinstance(lost, store.TaskError) and "queued" in str(lost), "the other one had started it"
+    queued = isinstance(lost, store.TaskError) and "queued" in str(lost)
+    assert queued or isinstance(lost, NotOffered), "the other one had started it, before or after this one read it"
     assert conn.execute("SELECT retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone() == (1,)
     assert _answers(conn, task_id) == [("run_again", "muxxy" if lost is pats else "pat")]
 
@@ -846,7 +847,7 @@ def test_a_failure_from_before_the_table_has_the_pull_request_that_was_its_work_
 
 def test_a_stop_nothing_recorded_on_a_task_with_older_ones_is_read_and_logged_as_a_writer_missed(conn, caplog):
     task_id = _failed(conn)
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     _by_old_code(conn, task_id, "failed", "sandbox_broke")
     story = stops.read(conn, _Events().read, [task_id])[task_id]
     assert [stop.cause for stop in story.stops] == ["max_turns", "sandbox_broke"]
@@ -856,7 +857,7 @@ def test_a_stop_nothing_recorded_on_a_task_with_older_ones_is_read_and_logged_as
 
 def test_a_canceled_task_is_read_from_its_saved_stops_and_from_what_its_runs_did_since(conn, caplog):
     task_id = _failed(conn, "sandbox_broke")
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     store.set_status(conn, task_id, "running")
     # A canceled run from before its turns were counted: only its events say that it got to work.
     run = _run(conn, task_id, 1, 5, turns=None, ended_on="GatewayUnavailable")
@@ -886,7 +887,7 @@ def test_a_later_run_that_finished_repeats_the_stop_only_when_it_names_what_is_i
     task_id = _running(conn)
     _run(conn, task_id, -20, -10, **end)
     store.set_status(conn, task_id, "failed", "it stopped", reason_kind=kind, reason_facts={"run": 1})
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     _run(conn, task_id, 1, 5, **end)
     store.set_status(conn, task_id, "canceled", "stop")
 
@@ -904,7 +905,7 @@ def test_a_healthy_task_that_was_canceled_has_no_stop_that_stands(conn):
 
 def test_a_task_that_goes_on_has_no_story(conn):
     task_id = _failed(conn)
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     assert stops.read(conn, _Events().read, [task_id]) == {}
 
 
@@ -923,7 +924,7 @@ def test_a_start_by_code_from_before_the_table_is_an_answer_nobody_recorded(conn
     store.set_status(conn, task_id, "running")
     began = conn.execute("SELECT status_changed_at FROM tasks.task WHERE id = %s", (task_id,)).fetchone()[0]
     store.set_status(conn, task_id, "failed", "again", reason_kind="sandbox_broke")
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
 
     first, second = _stops(conn, task_id)
     assert (first.cause, first.answered_by, first.answered_who) == ("max_turns", None, None)
@@ -936,9 +937,9 @@ def test_a_start_by_code_from_before_the_table_is_an_answer_nobody_recorded(conn
     [
         lambda c, t: store.set_status(c, t, "canceled", "stop"),
         lambda c, t: store.request_cancel(c, t, "stop"),
-        lambda c, t: store.requeue(c, t, "retry", None, "pat"),
-        lambda c, t: store.drive(c, t, "retry", "it passed", Decimal(0)),
-        lambda c, t: store.renew(c, t, _again(c, t), "planner"),
+        lambda c, t: starts.requeue(c, t, "retry", None, "pat"),
+        lambda c, t: starts.drive(c, t, "retry", "it passed", Decimal(0)),
+        lambda c, t: store.renew_decided(c, t, _again(c, t), "planner"),
     ],
     ids=["set_status", "request_cancel", "requeue", "drive", "renew"],
 )
@@ -946,7 +947,7 @@ def test_the_stop_that_old_code_wrote_no_row_for_gets_it_before_the_task_moves(
     conn: psycopg.Connection, move: Callable[[psycopg.Connection, str], Any]
 ) -> None:
     task_id = _failed(conn)
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     _by_old_code(conn, task_id, "failed", "sandbox_broke")
     assert move(conn, task_id)
     causes = [stop.cause for stop in _stops(conn, task_id) if stop.status == "failed"]
@@ -957,17 +958,25 @@ def test_the_stop_that_old_code_wrote_no_row_for_gets_it_before_the_task_moves(
 _WRITES_STATUS = re.compile(r"^status = %s|SET status = ")
 
 
+_ON_A_TAKEN_ROW = {"_remake", "_renew"}
+
+
 def _unsettled(source: str) -> list[str]:
     """The functions that change a task's status and do not take the task through _moving, which gives the stop it is in
-    its row first. _remake changes a row that its caller has taken."""
+    its row first. _remake and _renew change a row that their caller has taken, and a Checked holds one taken so."""
     found = []
     for function in ast.walk(ast.parse(source)):
-        if not isinstance(function, ast.FunctionDef) or function.name == "_remake":
+        if not isinstance(function, ast.FunctionDef) or function.name in _ON_A_TAKEN_ROW:
+            continue
+        if any(isinstance(arg.annotation, ast.Name) and arg.annotation.id == "Checked" for arg in function.args.args):
             continue
         nodes = list(ast.walk(function))
         said = [node.value for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str)]
         called = {node.func.id for node in nodes if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
-        if ("_remake" in called or any(_WRITES_STATUS.search(each) for each in said)) and "_moving" not in called:
+        if (_ON_A_TAKEN_ROW & called or any(_WRITES_STATUS.search(each) for each in said)) and not {
+            "_moving",
+            "held_to_start",
+        } & called:
             found.append(function.name)
     return found
 
@@ -985,13 +994,17 @@ def built(conn, task_id):
     conn.execute(f"UPDATE tasks.task SET {', '.join(sets)} WHERE id = %s", ("failed", task_id))
 def remade(cur, task_id, row):
     _remake(cur, task_id, row)
+def renewed(conn, row):
+    _renew(conn, row)
+def checked(conn, start: Checked):
+    conn.execute("UPDATE tasks.task SET status = 'queued' WHERE id = %s", (start.task_id,))
 def taken(conn, task_id):
     row = _moving(conn, task_id, "status")
     conn.execute("UPDATE tasks.task SET status = 'queued' WHERE id = %s", (task_id,))
 def read(conn, task_id):
     conn.execute("SELECT 1 FROM tasks.task WHERE id = %s AND status = 'failed'", (task_id,))
 """
-    assert _unsettled(planted) == ["direct", "built", "remade"]
+    assert _unsettled(planted) == ["direct", "built", "remade", "renewed"]
 
 
 def test_a_cancel_right_after_a_failure_leaves_it_with_no_answer_unless_a_run_ended_between(conn):
