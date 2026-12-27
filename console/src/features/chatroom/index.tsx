@@ -8,6 +8,6 @@ export const feature: Feature = {
   nav: [{
     section: "Operate", label: "Agent Chat", to: "/chatroom", area: "chatroom", icon: IconMessages, last: true,
     says: SUBTITLE,
-    names: ["postChatEntry", "askAdrAgent", "decideInChat", "setChatAgents", "retryChatSetup", "compareChatInsights", "stopChatComparison"],
+    names: ["postChatEntry", "deleteChatThreads", "askAdrAgent", "decideInChat", "setChatAgents", "retryChatSetup", "compareChatInsights", "stopChatComparison"],
   }],
 };

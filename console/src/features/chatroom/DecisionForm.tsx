@@ -48,7 +48,7 @@ interface Props {
 // The one form a decision is made in, from any post. The ADR agent writes it and its owner steers, so no field holds the
 // decision or its rule. The owner types it only when the ADR agent can't write, or to decline a proposal.
 export function DecisionForm({ drafts, entry, seen, changed, latest, done, cancel }: Props) {
-  const { draft: choice, edit, clear } = useDraft(drafts, `decision:${entry.id}`, entry.repo_name);
+  const { draft: choice, edit, clear } = useDraft(drafts, `decision:${entry.id}`, entry.repo_name, entry.root_id);
   const [check, setCheck] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -152,7 +152,7 @@ function Asked({ drafts, entry, form, add, replaces, replace, cancel }: {
   drafts: Drafts; entry: Entry; form: DecisionDraft; add: boolean; replaces: string[]; replace: (replaces: string[]) => void; cancel?: () => void;
 }) {
   const written = form.draft;
-  const note = useDraft(drafts, `note:${entry.id}:${written?.id ?? ""}`, entry.repo_name);
+  const note = useDraft(drafts, `note:${entry.id}:${written?.id ?? ""}`, entry.repo_name, entry.root_id);
   const [asking, setAsking] = useState(false);
   const long = fieldError(note.draft.text, "the note", 600, true);
   async function ask(run: Run) {

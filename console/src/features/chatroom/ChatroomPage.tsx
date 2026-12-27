@@ -9,6 +9,7 @@ import { PageHeader, usePageTitle, usePhone } from "../../components/ui";
 import { readNow, useData } from "../../data";
 import { dateTimeWithZone } from "../../display";
 import { Activity, Agents, ready, speaker } from "./Agents";
+import { Cleanup } from "./Cleanup";
 import { Composer, kinds, NoRepos, type Draft } from "./Composer";
 import { Drafts, useDraft } from "./drafts";
 import { Newer, ReadProblem, usePages } from "./pages";
@@ -166,6 +167,11 @@ function Notebook({ room }: { room: Room }) {
             <Stack className="chat-tools" gap="sm">
               <Group justify="space-between" gap="xs">
                 {mayChange && !noRepos && <Button leftSection={<IconPlus size={16} />} disabled={registered.loading} onClick={() => open("new")}>New thread</Button>}
+                {mayChange && <Cleanup key={active} repoId={filters.repo_id} scope={options.find((option) => option.value === active)?.label ?? filters.repo_id ?? "All repos"}
+                  drafts={drafts} room={room} done={(deleted) => {
+                    if (shown && deleted.includes(shown.thread)) back();
+                    if (list.pinned) list.latest();
+                  }} />}
                 {phone && <Button variant="default" leftSection={<IconAdjustmentsHorizontal size={16} />} onClick={() => setPanel(true)}>Filters</Button>}
               </Group>
               {noRepos && <NoRepos />}
@@ -267,7 +273,7 @@ function ChangeThread({ id, ...starting }: Starting & { id: string }) {
 }
 
 function NewThread({ name, repo, start, names, room, drafts, back, done }: Starting & { name: string; repo: string; start?: Partial<Draft> }) {
-  const form = useDraft(drafts, `new:${name}`, repo, "message", start);
+  const form = useDraft(drafts, `new:${name}`, repo, undefined, start);
   return (
     <div className="chat-new">
       <Title order={2} size="h4">New thread</Title>

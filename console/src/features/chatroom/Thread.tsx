@@ -28,8 +28,18 @@ export function repoLabel(entry: Entry) {
   return entry.pair ? `Comparison · ${entry.repo_name} + ${entry.pair.second_repo_name}` : entry.repo_name;
 }
 
-export function subject(entry: Entry) {
+export function subject(entry: Pick<Entry, "subject" | "opening_line" | "text">) {
   return entry.subject || entry.opening_line || entry.text.split("\n")[0];
+}
+
+export function PostText({ entry, by }: { entry: Entry; by?: string }) {
+  return (
+    <>
+      <div className="chat-text">{by && <strong>{by}: </strong>}{entry.text}</div>
+      {entry.alternative && <Text size="sm" className="chat-text"><strong>Alternative: </strong>{entry.alternative}</Text>}
+      {entry.why && <Text size="sm" className="chat-text"><strong>{entry.kind === "insight" ? "Why it matters" : "Why"}: </strong><Said inline raw={entry.why} /></Text>}
+    </>
+  );
 }
 
 export interface Selection {
@@ -216,9 +226,7 @@ export function Thread({ selected, room, drafts, open, back }: {
                   </Group>
                 )}
                 {entry.title && <Text fw={600}>{entry.title}</Text>}
-                <div className="chat-text">{entry.text}</div>
-                {entry.alternative && <Text size="sm" className="chat-text"><strong>Alternative: </strong>{entry.alternative}</Text>}
-                {entry.why && <Text size="sm" className="chat-text"><strong>{entry.kind === "insight" ? "Why it matters" : "Why"}: </strong><Said inline raw={entry.why} /></Text>}
+                <PostText entry={entry} />
                 {entry.rule && <Text size="sm" className="chat-text chat-quote">{entry.rule}</Text>}
                 {entry.decision_id && <Anchor component={Link} to="/repos?tab=adr" size="xs">In {entry.repo_name}'s ADR</Anchor>}
                 <Source entry={entry} />
@@ -260,7 +268,7 @@ export function Thread({ selected, room, drafts, open, back }: {
                   </Group>
                 )}
                 {mayChange && !ruling && reply === entry.id && (
-                  <ReplyBox drafts={drafts} room={room} reply={reply} repo={entry.repo_name}
+                  <ReplyBox drafts={drafts} room={room} entry={entry}
                     cancel={() => respond()} done={done} allowed={allowed} current={current} />
                 )}
                 {deciding && <DecisionForm drafts={drafts} entry={entry} seen={ruling.seen}
@@ -275,12 +283,12 @@ export function Thread({ selected, room, drafts, open, back }: {
   );
 }
 
-function ReplyBox({ drafts, room, repo, reply, cancel, done, allowed, current }: {
-  drafts: Drafts; room: Room; repo: string; reply: string; cancel: () => void; done: () => void; allowed: boolean; current: boolean;
+function ReplyBox({ drafts, room, entry, cancel, done, allowed, current }: {
+  drafts: Drafts; room: Room; entry: Entry; cancel: () => void; done: () => void; allowed: boolean; current: boolean;
 }) {
-  const form = useDraft(drafts, `reply:${reply}`, repo);
+  const form = useDraft(drafts, `reply:${entry.id}`, entry.repo_name, entry.root_id);
   return (
-    <Composer {...form} room={room} repos={null} parent={reply} replace={current}
+    <Composer {...form} room={room} repos={null} parent={entry.id} replace={current}
       cancel={cancel} done={() => { form.clear(); done(); }} allowed={allowed} />
   );
 }

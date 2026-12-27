@@ -2,11 +2,12 @@ import { MantineProvider } from "@mantine/core";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { AccessProvider, accessOf, type Level } from "../../access";
 import { CHECK_FIRST } from "../../action";
 import { changed, streamIs } from "../../data";
 import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
-import { chatroomApi as api, type DecisionDraft, type Entry, type Room } from "./api";
+import { chatroomApi as api, type CleanupThread, type DecisionDraft, type Entry, type Room } from "./api";
 import { ChatroomPage } from "./ChatroomPage";
 import { fieldError } from "./Composer";
 
@@ -54,7 +55,7 @@ function Where() {
   return <div data-testid="where">{here.pathname + here.search}</div>;
 }
 
-function show(rows: Entry[] = [entry], options: Partial<Room> = {}, from = "/chatroom") {
+function show(rows: Entry[] = [entry], options: Partial<Room> = {}, from = "/chatroom", chatroom: Level = "change") {
   const state = { ...room, ...options };
   const paths: string[] = [];
   const sends: { path: string; body: Record<string, unknown> }[] = [];
@@ -62,6 +63,7 @@ function show(rows: Entry[] = [entry], options: Partial<Room> = {}, from = "/cha
   const form: DecisionDraft = { problem: "Turn on agents to have the ADR agent write this decision.", model: "model-a", adds: true, file: "AGENTS.md", draft: null, writing: false, failed: null };
   const service = {
     rows, paths, sends, searches, state, form, down: false, writeStatus: 200,
+    threads: [] as CleanupThread[], previewStatus: 200,
     respond(path: string, init: RequestInit) {
       paths.push(path);
       const url = new URL(path, "http://console.test");
@@ -70,10 +72,18 @@ function show(rows: Entry[] = [entry], options: Partial<Room> = {}, from = "/cha
       if (url.pathname === "/v1/chatroom/room") return service.down ? json({}, 404) : json(state);
       if (url.pathname === "/v1/repo-decisions") return json({ repos: [{ repo: ticket.repo_name, file: "AGENTS.md", decisions: [{ id: "d-3", title: "Print once" }] }] });
       if (url.pathname.endsWith("/draft") && !init.method) return json(service.form);
+      if (url.pathname === "/v1/chatroom/cleanup" && !init.method) return json({ threads: service.threads }, service.previewStatus);
       const search = url.pathname === "/v1/chatroom/search";
       if (search) searches.push(body);
       if (init.method && !search) {
         sends.push({ path, body });
+        if (path === "/v1/chatroom/cleanup" && init.method === "POST") {
+          if (service.writeStatus !== 200) return json({ detail: "A thread changed. Nothing was deleted." }, service.writeStatus);
+          const deleted = body.threads.map((thread: CleanupThread) => thread.root_id);
+          service.rows = service.rows.filter((row) => !deleted.includes(row.root_id));
+          service.threads = service.threads.filter((thread) => !deleted.includes(thread.root_id));
+          return json({ deleted });
+        }
         if (service.writeStatus !== 200) return json({ detail: "The post could not be saved." }, service.writeStatus);
         if (path.endsWith("/decision")) return json({ decision: entry, affected: [] });
         if (path.endsWith("/agents")) return json({ ...state, enabled: body.enabled, generation: state.generation + 1 });
@@ -98,11 +108,182 @@ function show(rows: Entry[] = [entry], options: Partial<Room> = {}, from = "/cha
     },
   };
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => service.respond(path, init));
-  render(<MantineProvider theme={theme} env="test"><MemoryRouter initialEntries={[from]}><ChatroomPage /><Where /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme} env="test"><MemoryRouter initialEntries={[from]}>
+    <AccessProvider value={accessOf({ areas: { chatroom } })}><ChatroomPage /></AccessProvider><Where />
+  </MemoryRouter></MantineProvider>);
   return service;
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+const printer: CleanupThread = {
+  root_id: "a", repo_name: ticket.repo_name, subject: "Printing tickets", at, seen: 4, posts: 2, text: entry.text,
+};
+const shipping: CleanupThread = {
+  root_id: "b", repo_name: parcel.repo_name, subject: "Shipping", at, seen: 3, posts: 1, text: "Check shipping labels.",
+};
+
+test("cleanup is absent with read-only access and never loads a preview in the background", async () => {
+  const service = show([entry], {}, "/chatroom", "read");
+  await screen.findByRole("article");
+  expect(screen.queryByRole("button", { name: "Clean up" })).toBeNull();
+  expect(service.paths).not.toContain("/v1/chatroom/cleanup");
+});
+
+test("cleanup previews the active repo without search filters and opens replies without selecting them", async () => {
+  const service = show([{ ...entry, seat: 1 }, { ...reply(4), seat: 2, kind: "insight", alternative: "Try another printer." }]);
+  service.threads = [printer];
+  fireEvent.click(await screen.findByRole("tab", { name: ticket.repo_name }));
+  await choose("Kind", "Decision");
+  fill("Search words", "private");
+  click("Search");
+  await screen.findByText("Nothing matches these filters.");
+  expect(service.paths.some((path) => path.includes("cleanup"))).toBe(false);
+  expect(screen.getByRole("button", { name: "About Clean up" })).toBeTruthy();
+  click("Clean up");
+  const preview = within(await screen.findByRole("dialog"));
+  expect(preview.getByText(/keeps threads with your posts, decisions, drafts or pending work/)).toBeTruthy();
+  expect(await preview.findByText(entry.text)).toBeTruthy();
+  expect(preview.getByText(`${ticket.repo_name} · 2 posts · ${dateTimeWithZone(at)}`)).toBeTruthy();
+  expect(service.paths.filter((path) => path.includes("cleanup"))).toEqual(["/v1/chatroom/cleanup?repo_id=github%3A12"]);
+  fireEvent.click(preview.getByText("Read replies"));
+  expect(await preview.findByText("Reply number 4")).toBeTruthy();
+  expect(preview.getByText("Try another printer.")).toBeTruthy();
+  expect(preview.queryByRole("checkbox", { checked: true })).toBeNull();
+  expect(preview.getByRole<HTMLButtonElement>("button", { name: "Delete 0 threads" }).disabled).toBe(true);
+  expect(service.sends).toEqual([]);
+});
+
+test("cleanup asks separately for the exact count, then deletes only the checked versions and closes the deleted discussion", async () => {
+  const other = { ...entry, ...parcel, root_id: "b", id: "b", seq: 3, subject: shipping.subject, text: shipping.text, seat: 1 };
+  const service = show([{ ...entry, seat: 1 }, { ...reply(4), seat: 2 }, other]);
+  service.threads = [printer, shipping];
+  await screen.findByText("Reply number 4");
+  click("Clean up");
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+  click("Delete 2 threads");
+  const question = await screen.findByRole("dialog", { name: "Permanently delete 2 threads?" });
+  expect(within(question).getByText(/can't undo/)).toBeTruthy();
+  fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+  click("Select none");
+  expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: printer.subject }));
+  click("Delete 1 thread");
+  expect(service.sends).toEqual([]);
+  click("Delete permanently");
+  await screen.findByText("Choose a discussion or start a new thread.");
+  expect(service.sends).toEqual([{ path: "/v1/chatroom/cleanup", body: { threads: [{ root_id: "a", seen: 4 }], confirm: true } }]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Printing tickets/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /Shipping/ })).toBeTruthy();
+});
+
+test("cleanup skips drafts even after closing the reply under a non-root post", async () => {
+  const service = show([{ ...entry, seat: 1 }, { ...reply(4), seat: 2 }]);
+  service.threads = [printer, shipping];
+  const post = await screen.findByText("Reply number 4");
+  fireEvent.click(within(post.closest("article")!).getByRole("button", { name: "Reply" }));
+  fill("Message", "Don't lose this.");
+  click("Cancel");
+  click("Clean up");
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: printer.subject }).disabled).toBe(true);
+  expect(screen.getByRole("checkbox", { checked: true })).toBe(screen.getByLabelText(shipping.subject));
+  click("Delete 1 thread");
+  click("Delete permanently");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(service.sends[0].body.threads).toEqual([{ root_id: "b", seen: 3 }]);
+  fireEvent.click(within(post.closest("article")!).getByRole("button", { name: "Reply" }));
+  expect(screen.getByDisplayValue("Don't lose this.")).toBeTruthy();
+});
+
+test("cleanup protects an unsent decision on an agent's insight", async () => {
+  const service = show([{ ...entry, kind: "insight", seat: 1 }]);
+  service.threads = [printer];
+  fireEvent.click(await screen.findByRole("button", { name: "Log ADR" }));
+  await screen.findByLabelText("Why");
+  fill("Why", "We need an audit trail.");
+  click("Cancel");
+  click("Clean up");
+  const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: printer.subject });
+  expect(box.disabled).toBe(true);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Select all" }).disabled).toBe(true);
+});
+
+test("cleanup drops a pending confirmation when a checked thread changes or leaves the list", async () => {
+  const service = show();
+  service.threads = [printer, shipping];
+  fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  click("Delete 2 threads");
+  service.threads = [{ ...printer, seen: 6, posts: 3 }, shipping];
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(screen.queryByRole("button", { name: "Delete permanently" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
+  click("Select all");
+  service.threads = [shipping];
+  await act(() => changed({ kinds: ["chatroom"] }));
+  service.threads = [printer, shipping];
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
+  expect(service.sends).toEqual([]);
+});
+
+test("a stale cleanup refusal reloads the preview without retrying or keeping a hidden selection", async () => {
+  const service = show();
+  service.threads = [printer, shipping];
+  service.writeStatus = 409;
+  fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  click("Delete 2 threads");
+  service.threads = [shipping];
+  click("Delete permanently");
+  await screen.findByText("A thread changed. Nothing was deleted.");
+  await waitFor(() => expect(screen.queryByRole("checkbox", { name: printer.subject })).toBeNull());
+  expect(screen.getByRole("checkbox", { checked: false })).toBe(screen.getByLabelText(shipping.subject));
+  expect(service.sends).toHaveLength(1);
+});
+
+test("a failed preview refresh blocks deletion and retry starts with no selection", async () => {
+  const service = show();
+  service.threads = [printer];
+  fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  service.previewStatus = 404;
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Select all" }).disabled).toBe(true);
+  service.previewStatus = 200;
+  await act(async () => { click("Try again"); });
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { checked: false }).disabled).toBe(false);
+  expect(service.sends).toEqual([]);
+});
+
+test("a lost cleanup response clears the selection and tells the owner to check before retrying", async () => {
+  const service = show();
+  service.threads = [printer];
+  service.writeStatus = 502;
+  fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  click("Delete 1 thread");
+  click("Delete permanently");
+  await screen.findByText(CHECK_FIRST);
+  expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
+  expect(service.sends).toHaveLength(1);
+});
+
+test("bulk cleanup caps the selection at the 500 least recently active threads", async () => {
+  const service = show();
+  service.threads = Array.from({ length: 501 }, (_, i) => ({ ...shipping, root_id: `t-${i}`, subject: `Thread ${i}`, seen: 501 - i }));
+  fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select oldest 500" }));
+  expect(screen.getByText("Delete 500 threads")).toBeTruthy();
+  const newest = screen.getByLabelText<HTMLInputElement>("Thread 0");
+  expect(newest.disabled).toBe(true);
+  expect(newest.checked).toBe(false);
+  fireEvent.click(screen.getByLabelText("Thread 500"));
+  expect(newest.disabled).toBe(false);
+});
 
 test("a repo gets a tab with its first discussion and keeps it outside the current results", async () => {
   const service = show([entry], { repos: [ticket] });
@@ -576,6 +757,7 @@ test("each architect can show the skill from the room without an edit control or
   fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
   const panel = within(await screen.findByRole("dialog"));
   expect(panel.getByRole("heading", { name: "Your architects" })).toBeTruthy();
+  expect(panel.getByText(/lasting design tradeoffs.*answer your direct questions.*one counterpoint/)).toBeTruthy();
   const before = service.paths.length;
   fireEvent.click(panel.getByLabelText("How I work: Flint"));
   expect(panel.getByText("Ask for the missing test.").closest("details")?.open).toBe(true);
@@ -674,6 +856,12 @@ test("sources link to the run and a reply stays with the author even if the text
   await waitFor(() => expect(service.sends).toHaveLength(1));
   expect(service.sends[0].body).toMatchObject({ kind: "message", ask_any: true, text: "Flint disagrees. Which test?", parent_id: "a" });
   expect(service.sends[0].body).not.toHaveProperty("ask");
+});
+
+test("an agent's insight shows its alternative alongside the tradeoff", async () => {
+  show([{ ...entry, seat: 1, kind: "insight", alternative: "Queue each ticket until the printer responds." }]);
+  const post = within(await screen.findByRole("article"));
+  expect(post.getByText("Alternative:").parentElement?.textContent).toBe("Alternative: Queue each ticket until the printer responds.");
 });
 
 test("Compare offers only single-repo insights from elsewhere and sends only the chosen IDs", async () => {
