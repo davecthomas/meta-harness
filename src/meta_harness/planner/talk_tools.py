@@ -553,7 +553,12 @@ async def find(session: Session, given: dict[str, Any]) -> dict[str, Any]:
         try:
             scored = await _by_meaning(session, chosen, what, entries)
         except errors.MuxxyError as err:
-            log.warning("talk: find matched by words, as embedding failed: %s: %s", type(err).__name__, err)
+            log.warning(
+                "talk: find matched by words, as embedding failed: %s: %s",
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
+            )
     if scored is None:
         scored, by_words = _by_words(what, entries), True
     settings = talk_catalog.settings()

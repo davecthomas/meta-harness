@@ -143,6 +143,7 @@ class Catalog:
                     "its last ones are kept" if copy else "its routes are left out",
                     type(err).__name__,
                     err,
+                    extra={"problem": "outside"},
                 )
                 if copy is not None:
                     with self._lock:
