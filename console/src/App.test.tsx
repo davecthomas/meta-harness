@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -716,4 +716,61 @@ test("/sysadmin/invites opens the Users page with the Invites tab selected", asy
   expect(await screen.findByRole("heading", { name: "Users" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Invites" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByLabelText("Only allow invites to these email domains")).toBeTruthy();
+});
+
+function helpMenu(path: string) {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["admin"] });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt(path);
+}
+
+const listed = () => screen.queryByTestId("help-nav");
+
+test("Help's list is open on a Help page and closed elsewhere", async () => {
+  helpMenu("/help/issues");
+  expect((await screen.findAllByRole("button", { name: "Close Help" })).length).toBeGreaterThan(0);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  cleanup();
+  helpMenu("/goals");
+  expect((await screen.findAllByRole("button", { name: "Open Help" })).length).toBeGreaterThan(0);
+  expect(listed()).toBeNull();
+});
+
+test("the arrow opens and closes Help's list without leaving the page, and the press lasts until Help is entered or left", async () => {
+  helpMenu("/goals");
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open Help" }))[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  expect(screen.getByRole("heading", { name: "Goals" })).toBeTruthy();
+  // Still pressed open after a move that stays outside Help.
+  fireEvent.click(screen.getAllByRole("link", { name: "Tasks" })[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  // Entering Help sets it by the page again: pressing Help opens /help.
+  fireEvent.click(screen.getAllByRole("link", { name: "Help" })[0]);
+  expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Close Help" })[0]);
+  expect(listed()).toBeNull();
+});
+
+test("an arrow press made outside Help does not come back after Help is entered and left", async () => {
+  helpMenu("/goals");
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open Help" }))[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  fireEvent.click(screen.getAllByRole("link", { name: "Help" })[0]);
+  expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("link", { name: "Goals" })[0]);
+  expect((await screen.findAllByRole("button", { name: "Open Help" })).length).toBeGreaterThan(0);
+  expect(listed()).toBeNull();
+});
+
+test("Help stays above Admin, with its list scrolling inside half the menu's height", async () => {
+  helpMenu("/help");
+  const list = await screen.findByTestId("help-nav");
+  expect(list.style.maxHeight).toBe("50vh");
+  expect(list.style.overflowY).toBe("auto");
+  const help = screen.getAllByRole("link", { name: "Help" })[0];
+  const admin = await screen.findByText(/^(Sysadmin|Admin)$/);
+  expect(help.compareDocumentPosition(admin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
