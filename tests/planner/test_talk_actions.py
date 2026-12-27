@@ -70,13 +70,13 @@ def test_a_found_question_is_called_as_the_person_and_goals_come_back_short():
          "standing": {"state": "moving", "reason": "it runs"}}
         for n in range(10)
     ]  # fmt: skip
-    service = Service(rows)
+    service = Service({"goals": rows, "total": 10, "offset": 0, "limit": 50})
     result, failed, took = _ask(_session(service, GOALS), id="GET /v1/goals")
     assert not failed
     assert service.calls == [(ANA, "GET", "/v1/goals", None)]
-    assert result["items"][0] == {"title": "Goal 0", "status": "active", "standing": "moving", "why": "it runs"}
-    assert len(result["items"]) == 8
-    assert result["more"] == 2
+    assert result["goals"][0] == {"title": "Goal 0", "status": "active", "standing": "moving", "why": "it runs"}
+    assert len(result["goals"]) == 8
+    assert result["goals_more"] == 2
     assert took.label == "Lists the goals."
 
 

@@ -144,7 +144,10 @@ class _Fit:
         for key, each in value.items():
             if not _keep(str(key)):
                 continue
-            found[str(key)] = self.one(each)
+            if isinstance(each, list) and _goals(each):
+                found[str(key)] = [talk_tools._standing(goal) for goal in each[: talk_tools.MOST]]
+            else:
+                found[str(key)] = self.one(each)
             if isinstance(each, list) and len(each) > talk_tools.MOST:
                 found[f"{key}_more"] = len(each) - talk_tools.MOST
         return found
