@@ -1,14 +1,16 @@
 # A decision in Agent Chat becomes a rule in the repo's AGENTS.md
 
 The owner of an Agent Chat room can settle a proposal today, and nothing outside the room reads the decision. This
-spec makes a decision count in three steps: an ADR agent on a stronger model reviews it, its rule goes into the
+spec makes a decision count in three steps: an ADR agent on a stronger model writes it up, its rule goes into the
 repo's `AGENTS.md`, and the Repos page lists each repo's current decisions.
 
 Mock-ups, rendered from the console's own pages:
 
 - "Make this a decision" on a post: [light](repo-decisions/decision-button-light.png),
   [dark](repo-decisions/decision-button-dark.png)
-- The decision form with the ADR agent's review: [light](repo-decisions/decision-form-light.png),
+- The form before the ADR agent writes: [light](repo-decisions/decision-ask-light.png),
+  [dark](repo-decisions/decision-ask-dark.png)
+- The form with what the ADR agent wrote: [light](repo-decisions/decision-form-light.png),
   [dark](repo-decisions/decision-form-dark.png)
 - The ADR tab on the Repos page: [light](repo-decisions/adr-tab-light.png), [dark](repo-decisions/adr-tab-dark.png)
 
@@ -17,39 +19,49 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 ## What we want
 
 - **Make this a decision.** Every post in a thread has this button, unless the post is a decision. It opens the
-  decision form filled from that post, so a decision needs no proposal first. A proposal keeps Accept and Decline,
-  in the same form.
-- **The form has four fields:** Title, What stands now?, Why, and Rule for AGENTS.md. The rule is one or two
-  sentences that tell an agent what to do. The box "Add to the repo's ADR and AGENTS.md" names the repo and starts
-  ticked. Saving asks once, and says that everyone who works in the repo can read the four fields. With the box
-  clear, the decision stays in the room and changes nothing else, as today.
-- **Ask the ADR agent.** This button in the form asks once, naming the model and both Agent Chat limits. The ADR
-  agent reads the draft, the thread, the repo's root `AGENTS.md` as the planner last saw it
-  (`planner.repo_guidance`) and the repo's current decisions. It answers with:
+  decision form under that post, so a decision needs no proposal first. On a proposal, Accept opens the same form,
+  and Decline stays as today.
+- **The person steers and the ADR agent writes.** The form opens with one box, "Note to the ADR agent", and one
+  button, "Ask the ADR agent to write it". The note is optional. The first ask confirms once, naming the model and
+  both Agent Chat limits. The ADR agent reads the post, its thread, the note, the repo's root `AGENTS.md` as the
+  planner last saw it (`planner.repo_guidance`) and the repo's current decisions. It writes:
+  - the decision: a title, what stands now and why
+  - the rule that goes into `AGENTS.md`, in that file's style, and the heading it goes under
   - one of three views: Ready to save, Change it first, or Already decided
-  - its own wording of the four fields
   - up to three points it weighed, one sentence each
-  - each current decision and each line of `AGENTS.md` the draft goes against, or the line that already says it
-
-  "Use this wording" puts its wording into the form. Only the person saves. Each ask is one model call, and an ask
-  after an edit is another.
+  - each current decision and each line of `AGENTS.md` the decision goes against, or the line that already says it
+- **To change the wording, the person tells the ADR agent.** Once it has written, the box reads "Tell the ADR agent
+  what to change", with the button "Ask for a change". The ADR agent then writes all of it again. The form has no
+  field for the decision or the rule, so nobody types either. Each ask is one model call.
+- **Saving.** The box "Add to the repo's ADR and AGENTS.md" names the repo and starts ticked. "Save decision" asks
+  once, and says that everyone who works in the repo can read the decision and its rule. The save names the ADR
+  agent's answer. The service takes the decision and the rule from that saved answer, never from the request.
+  With the box clear, the decision stays in the room and changes nothing else, as today.
+- **Without the ADR agent,** the form is today's: the person types what stands and why, and the decision stays in
+  the room. That is so when agents are off, a key is missing or a limit is reached. The form says which, and what
+  to do about it.
 - **The ADR agent is no architect.** It has no seat, is never picked for an automatic reply, and speaks only when the
-  form asks. Its review is saved as its reply in the thread, with the model line every agent's post has. It runs on
-  the owner's keys and spends from both Agent Chat limits. Its model is a new job in Configuration, AI models,
-  "Review an architecture decision", which starts on `claude-opus-5-5`. Its instructions are a new skill,
-  `adr-review`, which `skill_chain.ask` runs before `speak-simply`.
-- **A saved decision is a rule.** Agent Chat sends the four fields, through `outbound.prepare`, to the planner. The
-  planner keeps each repo's decisions (`planner.repo_decision`) and adds the rule to `planner.repo_rule` with origin
-  `decision`. It is a rule from the start, with no count of evidence. From there it takes a learned rule's path:
-  - The next coding run that holds the repo's claim writes it into `AGENTS.md` in its pull request, and its summary
-    names the decision.
+  form asks. Each answer is saved as its reply in the thread, with the model line every agent's post has. It runs
+  on the owner's keys and spends from both Agent Chat limits. Its model is a new job in Configuration, AI models,
+  "Write an architecture decision", which starts on `claude-opus-5-5`.
+- **Two locked skills say how it writes.** `adr-review` says how to weigh and word a decision. `agents-md-rule`
+  says how to turn a decision into a rule for `AGENTS.md`: one or two sentences an agent can follow on its next
+  change, in the file's style, with nothing from the thread that the rule does not need. `skill_chain.ask` runs
+  them in that order, then `speak-simply`. Both ship in `config/skills` and are named in `locked.json`, so nobody
+  changes them in the console. No shipped skill does either job today.
+- **A saved decision is a rule.** Agent Chat sends the decision and its rule, through `outbound.prepare`, to the
+  planner. The planner keeps each repo's decisions (`planner.repo_decision`) and adds the rule to
+  `planner.repo_rule` with origin `decision`. It is a rule from the start, with no count of evidence. From there it
+  takes a learned rule's path:
+  - The next coding run that holds the repo's claim adds the rule to `AGENTS.md` word for word, under the heading
+    the ADR agent named. Its summary names the decision.
   - The pass that checks kept rules marks it as in the file, or as taken out.
 
   A rule that `AGENTS.md` already says is marked as in the file at once, and no run is asked.
 - **It applies at once.** Until its rule is in the file, every run in the repo gets the rule with the repo's
   guidance, marked as decided and not yet in the file (`run_service/guidance.py`).
-- **A decision can replace a current one,** whoever made it. The form offers Replace beside each decision the ADR
-  agent says the draft goes against. The run that writes the new rule replaces the old rule's line.
+- **A decision can replace a current one,** whoever made it. The form offers "Replace it" beside each decision the
+  ADR agent says this one goes against. The run that writes the new rule replaces the old rule's line.
 - **The Repos page gets an ADR tab,** after Activity. It lists each repo's current decisions, newest first: the
   title, what stands, who decided and when, and where the rule is: Waiting for a coding task, In a pull request,
   In AGENTS.md or Taken out of AGENTS.md. A row opens to the why, the rule, the decision it replaced and the ADR
@@ -63,16 +75,18 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 
 ## Decisions
 
+- **Only the ADR agent writes what goes into `AGENTS.md`.** A person changes it by asking. So every rule from a
+  decision has one style, and each was checked against the file and the repo's other decisions.
+- **The person decides.** The ADR agent writes and advises. It never saves, declines or replaces.
 - **`AGENTS.md` carries the rule.** Every run reads it, a review reports a change that breaks it, and other coding
   agents read it too. The repo gets no second rules file and no ADR files.
-- **The record stays short.** Title 80 characters, What stands now? 600, Why 300 and the rule 300, as Agent Chat
+- **The record stays short.** Title 80 characters, what stands now 600, why 300 and the rule 300, as Agent Chat
   limits its posts. The discussion stays private in the room.
-- **The person decides.** The ADR agent advises. It never saves, declines or replaces.
 - **A rule reaches a run only after a person saved it.** It reads as the repo's guidance, which grants nothing
   (`guidance-preamble.txt`).
-- **One call, and no code.** A review that opened the repo would be a task run, with a run's cost and wait. The
+- **One call, and no code.** An ADR agent that opened the repo would be a task run, with a run's cost and wait. The
   thread and the rules are enough to find a conflict, a missed alternative or a rule nobody can follow.
-- **No new limit.** A review spends from the two limits the room already has.
+- **No new limit.** An ask spends from the two limits the room already has.
 - **No approval step.** Whoever can post about a repo in Agent Chat can decide for it. The log says who and when,
   and a later decision replaces an earlier one.
 
@@ -80,26 +94,32 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 
 1. The planner keeps decisions and their rules, and runs get and write them: `planner.repo_decision`, origin
    `decision` in `planner/lessons.py`, the guidance text and the ask to write.
-2. Agent Chat: "Make this a decision", the form's new fields, the ADR agent and the save to the planner.
+2. Agent Chat: "Make this a decision", the form, the ADR agent with its two skills, and the save to the planner.
 3. The ADR tab on the Repos page, and the report that names the decision.
 
 Paths: src/meta_harness/planner, src/meta_harness/run_service/guidance.py, src/meta_harness/run_service/activities.py,
 src/meta_harness/chatroom, src/meta_harness/config/ai_models.py, config/planner.json, config/skills/adr-review,
-config/prompts, console/src/features/chatroom, console/src/features/repos, docs/technical-design.md, tests
+config/skills/agents-md-rule, config/skills/locked.json, config/prompts, console/src/features/chatroom,
+console/src/features/repos, docs/technical-design.md, tests
 
 ## Checks
 
-- A planner test: a saved decision is a waiting rule at once. A coding run that holds the claim is asked to write
-  it, and a decision that replaces another asks the run to replace the old line.
+- A planner test: a saved decision is a waiting rule at once. A coding run that holds the claim is asked to add it
+  word for word under its heading, and a decision that replaces another asks the run to replace the old line.
 - A planner test: a rule the file already says is marked as in the file, and no run is asked.
 - A planner test: a person who cannot reach a repo reads none of its decisions.
 - A run service test: a run gets a decided rule with its guidance until the file says it, and not after.
 - A chatroom test: a decision made from an insight needs no proposal, and one saved with the box clear reaches no
   other service.
-- A chatroom test: the ADR agent's review is one call on the owner's keys under both limits. It gets no automatic
-  reply and saves nothing.
-- A chatroom test: the review's call names `adr-review` and `speak-simply`, in that order.
-- A console test: "Use this wording" fills the four fields, and Replace names the decision the save replaces.
+- A chatroom test: an ask is one call on the owner's keys under both limits. It gets no automatic reply and saves
+  nothing.
+- A chatroom test: the ask's call names `adr-review`, `agents-md-rule` and `speak-simply`, in that order.
+- A chatroom test: a save takes the decision and the rule from the ADR agent's saved answer. Text sent with the
+  request changes neither.
+- A config test: `adr-review` and `agents-md-rule` are locked.
+- A console test: the form has no field for the decision or the rule. "Ask for a change" sends the note and shows
+  the new answer, and "Replace it" names the decision the save replaces.
+- A console test: with agents off the form is today's, and says how to turn the ADR agent on.
 - A console test: the ADR tab shows each of the four places a rule can be, and "Show replaced" adds a replaced
   decision.
 - `uv run pytest -q -n auto`, and `npm test` in `console/`, pass.
