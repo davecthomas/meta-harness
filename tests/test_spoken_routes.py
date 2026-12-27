@@ -13,6 +13,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from fastapi import Depends, FastAPI
@@ -52,6 +53,9 @@ ADMIN_MODULES = frozenset(
             ).split()
         ),
         *(f"meta_harness.costs.{name}" for name in ("api", "compare", "restart", "scale")),
+        # Added with `include_router`, which `spoken.api_routes` reads.
+        "meta_harness.config.api",
+        "meta_harness.planner.pickup_api",
     ]
 )
 
@@ -78,7 +82,7 @@ def apps() -> dict[str, FastAPI]:
 
 
 def api_routes(app: FastAPI) -> list[APIRoute]:
-    return [one for one in app.routes if isinstance(one, APIRoute)]
+    return spoken.api_routes(app)
 
 
 def methods(route: APIRoute) -> list[str]:
@@ -170,9 +174,14 @@ def known_names(route: APIRoute) -> set[str]:
     for one in route.dependant.body_params:
         names.add(one.name)
         model = getattr(one, "type_", None) or one.field_info.annotation
-        if isinstance(model, type) and issubclass(model, BaseModel):
-            names.update(model.model_fields)
+        for each in get_args(model) or (model,):
+            if isinstance(each, type) and issubclass(each, BaseModel):
+                names.update(each.model_fields)
     return names
+
+
+# The path parameters an input may fill. `owner` and `name` come together from one repo input.
+FILLERS = frozenset({"goal_id", "task_id", "owner", "name", "signature", "round_no", "finding", "email"})
 
 
 def input_mismatches(found: Iterable[Route]) -> list[str]:
@@ -186,8 +195,13 @@ def input_mismatches(found: Iterable[Route]) -> list[str]:
         for name in entry.takes:
             if name.split(".")[0] not in known:
                 out.append(f"{where}: the input {name!r} is not something the route reads")
+        filled = set(entry.takes) | ({"owner", "name"} if "repo" in entry.takes else set())
+        if any(kind.kind == "words" and name == "email" for name, kind in entry.takes.items()):
+            filled.add("email")
         for param in path_names(route):
-            if any(word in param for word in ("goal", "task")) and param not in entry.takes:
+            if param not in FILLERS or (param in ("owner", "name") and param not in filled):
+                out.append(f"{where}: the path parameter {param!r} has no input")
+            elif param in ("goal_id", "task_id") and param not in entry.takes:
                 out.append(f"{where}: the path parameter {param!r} has no input")
     return out
 
@@ -341,3 +355,19 @@ def test_a_repo_input_covers_owner_and_name_in_the_path() -> None:
 def test_a_repo_input_on_a_route_without_owner_and_name_fails() -> None:
     found = _service(("GET", "/v1/repos/{owner}/x", _words(takes={"repo": spoken.Input.repo()})))
     assert len(input_mismatches(found)) == 1
+
+
+def test_a_path_parameter_no_input_fills_fails() -> None:
+    found = _service(("GET", "/v1/things/{thing_id}", _words(takes={"note": spoken.Input.words()})))
+    assert input_mismatches(found) == ["GET /v1/things/{thing_id}: the path parameter 'thing_id' has no input"]
+
+
+def test_a_route_included_with_words_is_read() -> None:
+    from fastapi import APIRouter
+
+    router = APIRouter()
+    router.add_api_route("/v1/inc", lambda: {}, methods=["GET"], openapi_extra=spoken.route(_words()))
+    app = FastAPI()
+    app.include_router(router)
+    assert [line for one in api_routes(app) for line in lines(one)] == ["GET /v1/inc"]
+    assert len(spoken_routes(("planner", one) for one in api_routes(app))) == 1

@@ -326,7 +326,7 @@ GOAL_CHANGE_SPOKEN = spoken.Spoken(
 GOAL_CANCEL_SPOKEN = spoken.Spoken(
     "Cancels the goal and ends the work it has not finished.",
     ("cancel {goal}", "cancel the goal {goal}", "end the goal {goal}"),
-    takes={"goal_id": spoken.Input.goal()},
+    takes={"goal_id": spoken.Input.goal(), "close_issues": spoken.Input.switch()},
 )
 GOAL_ADD_ISSUES_SPOKEN = spoken.Spoken(
     "Adds the issues you name to the goal. Say a key such as VL-1531 and the goal's tracker is assumed.",
@@ -335,9 +335,9 @@ GOAL_ADD_ISSUES_SPOKEN = spoken.Spoken(
 )
 
 
-def goal_read(says: str, *phrases: str) -> spoken.Spoken:
+def goal_read(says: str, *phrases: str, at_once: bool = False) -> spoken.Spoken:
     """The words of a route that is about one goal and takes nothing else."""
-    return spoken.Spoken(says, phrases, takes={"goal_id": spoken.Input.goal()})
+    return spoken.Spoken(says, phrases, takes={"goal_id": spoken.Input.goal()}, at_once=at_once)
 
 
 GOAL_SPOKEN = goal_read(
@@ -351,9 +351,14 @@ PAUSE_SPOKEN = goal_read(
     "pause {goal}",
     "hold {goal}",
     "pause the goal {goal}",
+    at_once=True,
 )
 RESUME_SPOKEN = goal_read(
-    "Makes the goal active again, so its tasks start.", "resume {goal}", "start {goal} again", "carry on with {goal}"
+    "Makes the goal active again, so its tasks start.",
+    "resume {goal}",
+    "start {goal} again",
+    "carry on with {goal}",
+    at_once=True,
 )
 REOPEN_SPOKEN = goal_read(
     "Reopens the goal, which makes new tasks for its open issues.",
@@ -372,12 +377,14 @@ SWEEP_SPOKEN = goal_read(
     "check for new issues on {goal}",
     "look for new issues in {goal}",
     "read the issues of {goal} now",
+    at_once=True,
 )
 UPDATE_ASK_SPOKEN = goal_read(
     "Has the planner write an update on the goal now.",
     "ask for an update on {goal}",
     "update me on {goal}",
     "write a new update for {goal}",
+    at_once=True,
 )
 STOP_SPOKEN = spoken.Spoken(
     "Pauses another user's goal and tells its owner your reason.",
