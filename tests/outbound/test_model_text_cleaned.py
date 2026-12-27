@@ -5,8 +5,10 @@ import re
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "meta_harness"
-ASKS = re.compile(r"\bai\.ask\(")
+ASKS = re.compile(r"\b(ai|skill_chain)\.ask\(")
 CLEANS = re.compile(r"\boutbound\.(prepare|for_tracker|plain)\(")
+# The module that asks through ai.ask for its caller and hands the answer back whole. Each caller of it is held to this.
+ASKS_FOR_A_CALLER = "skill_chain.py"
 # Modules whose model answers no person reads, each with why. The list only shrinks.
 NO_PERSON_READS = {
     "ai.py": "the one place a model is called",
@@ -16,6 +18,7 @@ NO_PERSON_READS = {
 
 def test_every_module_that_calls_a_model_cleans_its_text_for_people():
     asking = {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if ASKS.search(p.read_text(encoding="utf-8"))}
+    asking.remove(ASKS_FOR_A_CALLER)
     skipped = sorted(
         name for name in asking - set(NO_PERSON_READS) if not CLEANS.search((SRC / name).read_text(encoding="utf-8"))
     )

@@ -1,0 +1,5 @@
+<one_of step="$step">
+An answer uses exactly one of these skills: the one the task picks by its label.
+
+$skills
+</one_of>

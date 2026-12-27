@@ -36,7 +36,7 @@ def _skills(monkeypatch, files: dict[str, str] | Exception) -> None:
 
 
 def test_the_rules_come_from_the_shipped_file_whatever_the_stored_skill_holds(monkeypatch):
-    # The rules end every prompt, so a stored copy never decides them: not a changed one, not an unreadable one.
+    # The rules go in every prompt, so a stored copy never decides them: not a changed one, not an unreadable one.
     for held in ({"WRITING-RULES.md": "An admin's rules.\n"}, {"SKILL.md": "..."}, RuntimeError("no database")):
         _skills(monkeypatch, held)
         assert rules.block() == SHIPPED
@@ -66,19 +66,25 @@ def test_the_rules_setting_is_checked_at_startup_and_a_bad_one_is_named(monkeypa
 
 # The model calls whose system prompt is one locked skill's own file in place of the rules, by file.
 RUNS_ONE_SKILL = {"writing.py": "system_prompt(reader, short)"}
+# The ways to ask a model. skill_chain.ask puts its skills after the system prompt it is given, which carries the rules
+# as any other does, so its own call to ai.ask is checked where each caller of it is.
+ASKS = ("ai.ask", "skill_chain.ask")
+ASKS_FOR_A_CALLER = {"skill_chain.py": "after(system, chain)"}
 
 
 def test_every_model_call_made_here_ends_its_system_prompt_with_the_rules():
-    """A control-plane model call goes through ai.ask, and a person reads what each one writes: an update, a
-    goal, a split's parts, a name, a reason. A new one that leaves the rules out fails here."""
+    """A control-plane model call goes through ai.ask or skill_chain.ask, and a person reads what each one writes: an
+    update, a goal, a split's parts, a name, a reason. A new one that leaves the rules out fails here."""
     calls = 0
     for path in sorted(SRC.rglob("*.py")):
         text = path.read_text(encoding="utf-8")
-        for node in ast.walk(ast.parse(text)) if "ai.ask(" in text else ():
-            if not (isinstance(node, ast.Call) and ast.unparse(node.func) == "ai.ask"):
+        for node in ast.walk(ast.parse(text)) if any(f"{ask}(" in text for ask in ASKS) else ():
+            if not (isinstance(node, ast.Call) and ast.unparse(node.func) in ASKS):
                 continue
             calls += 1
             system = ast.unparse(node.args[3])
+            if ASKS_FOR_A_CALLER.get(path.name) == system:
+                continue
             if path.name in RUNS_ONE_SKILL and system == RUNS_ONE_SKILL[path.name]:
                 # The writing pass runs one skill's own file on a text: the skill is the rules for that call.
                 continue
