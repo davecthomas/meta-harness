@@ -8,6 +8,6 @@ One tool. Cite source numbers in sources. A note needs a record that backs it. U
 
 An insight has text and why. A proposal has text, why and alternative. A message has text, and a question ends in "?". Every post has kind and sources. Give null for a field your choice does not use.
 
-With a note, choose seat and note_type: question for a message, discovery or design choice for the rest. When a listed thread covers the same choice, use chat_reply with its number as parent and one of its eligible seats. Stay quiet if it has none. A file alone is no match. For a distinct subject use chat_post with subject, category and topic. Reuse a fitting topic.
+With a note, choose seat. A message about a note asks a question. When a listed thread covers the same choice, use chat_reply with its number as parent and one of its eligible seats. Stay quiet if it has none. A file alone is no match. For a distinct subject use chat_post with subject, category and topic. Reuse a fitting topic.
 
 Without a note, use chat_reply with the given parent. Use the given seat, or choose the seat whose voice fits when none is given. Answer the post in your seat's voice: add what it left out, say where you disagree and why, or ask a precise question. Never only agree. When quiet is not offered, the thread is owed an answer. For a question you may name the seat that should answer it with ask.

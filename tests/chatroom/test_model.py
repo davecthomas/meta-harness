@@ -445,15 +445,15 @@ async def test_an_invalid_answer_still_costs_one_turn(gateway: Gateway) -> None:
     answer = await _turn()
     with pytest.raises(tools.Rejected) as rejected:
         tools.Invitation([{"seat": 1}], 1).read(answer)
-    assert rejected.value.reason == "tool"
+    assert rejected.value.reason == "text"
     assert len(gateway.seen) == 1 and model.status(OWNER)["day"]["remaining_usd"] == 0.996
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-async def test_a_clean_post_is_redacted_and_a_flagged_post_gets_no_paid_rewrite(
+async def test_a_post_is_redacted_and_its_style_is_neither_checked_nor_rewritten(
     monkeypatch: pytest.MonkeyPatch, enabled: bool
 ) -> None:
-    paid = AsyncMock(side_effect=AssertionError("a local scan must not buy a model call"))
+    paid = AsyncMock(side_effect=AssertionError("the skill chain wrote it, so no pass runs on it again"))
     monkeypatch.setattr(ai, "ask", paid)
     monkeypatch.setattr(credentials, "enabled", lambda: False)
     monkeypatch.setattr(writing, "enabled", lambda: enabled)
@@ -461,19 +461,17 @@ async def test_a_clean_post_is_redacted_and_a_flagged_post_gets_no_paid_rewrite(
     outbound.require(checked, "reply", outbound.OWN)
     assert checked == "The log shows [redacted]."
     assert checked.context.source == outbound.GENERATED and checked.context.audience == outbound.ENGINEER
-    with pytest.raises(outbound.Blocked):
-        await model.prepare("Moreover, leverage robust tooling.")
+    assert await model.prepare("Moreover, leverage robust tooling.") == "Moreover, leverage robust tooling."
     paid.assert_not_awaited()
 
 
-@pytest.mark.parametrize(("module", "method"), [(writing, "scan"), (credentials, "redact")])
-async def test_a_failed_local_check_withholds_the_words_even_from_errors(
-    module: object, method: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_a_failed_redaction_withholds_the_words_even_from_errors(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     def broken(text: str) -> None:
         raise RuntimeError(text)
 
-    monkeypatch.setattr(module, method, broken)
+    monkeypatch.setattr(credentials, "redact", broken)
     with pytest.raises(outbound.Blocked) as failed:
         await model.prepare("private words")
     assert not failed.value.text

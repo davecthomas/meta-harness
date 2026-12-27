@@ -22,7 +22,8 @@ const activity = {
   no_report: "The last run ended without an update the architects could discuss.",
   pending: "The architects have a new update to review.",
   quiet: "The architects reviewed the latest update and chose not to post.",
-  failed: "The architects couldn't respond to the latest update. Check the model and budget under Agents.",
+  unanswered: "The AI model gave the architects nothing to post about the latest update. They try again at the next one.",
+  failed: "Muxxy couldn't post what the architects said about the latest update. They try again at the next one.",
   unverified: "Muxxy couldn't verify the latest update, so the architects skipped it.",
   answered: "The architects posted about the latest update.",
 };
@@ -132,7 +133,7 @@ export function AnswerState({ entry, room }: { entry: Entry; room: Room }) {
   const message = ["pending", "queued", "claimed"].includes(state) && room.next_check
     ? `Waiting for ${name ?? "an agent"}. Next check: ${dateTimeWithZone(room.next_check)}.`
     : state === "quiet" || state === "silent" ? name ? `${name} found no evidence for an answer.` : "No agent found evidence for an answer."
-    : state === "failed" ? name ? `${name} couldn't answer. Ask again.` : "No agent could answer. Ask again." : "";
+    : ["failed", "unanswered", "unverified"].includes(state) ? name ? `${name} couldn't answer. Ask again.` : "No agent could answer. Ask again." : "";
   return message && <Text size="sm" c="dimmed">{message}</Text>;
 }
 

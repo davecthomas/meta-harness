@@ -44,6 +44,9 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
                         "plan_summarized",
                         "attempt_finished",
                     ),
+                    # A turn reads only Muxxy's own records, and a person watches the room as it goes.
+                    apart=jobs.APART,
+                    per_goal=True,
                 )
             )
         try:
