@@ -5,8 +5,7 @@ Every model call Muxxy's services make passes here twice (meta_harness/ai.py): `
 first that is reached refuses the call with what to raise and where. No feature holds a limit of its own.
 
 A run's calls are held by its grant at the gateway, and a task's and a goal's budgets by the run service. Those are
-not here. Costs for the Performance pages are the cost events' (meta_harness/costs); this is the running total a
-limit needs before the next call.
+not here. The Costs page counts Muxxy's own model calls from the rows `record` leaves (costs/call_source.py).
 """
 
 from __future__ import annotations
@@ -20,6 +19,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
+
+import psycopg
 
 from meta_harness import db, display, errors
 from meta_harness.call_provenance import CallProvenance, identifier
@@ -147,6 +148,18 @@ class Try:
     event: str = ""
     goal_id: str = ""
     task_id: str = ""
+    # The repo the work was about, as owner/name. "" for none, or several.
+    repo: str = ""
+
+
+@dataclass(frozen=True)
+class Saved:
+    """A try as its row holds it."""
+
+    id: int
+    # When the call ended.
+    at: datetime
+    tried: Try
 
 
 class Ledger:
@@ -192,6 +205,7 @@ class Ledger:
             "event": identifier(tried.event) or None,
             "goal_id": identifier(tried.goal_id) or None,
             "task_id": identifier(tried.task_id) or None,
+            "repo": identifier(tried.repo) or None,
         }
         with db.session(self._WORK, autocommit=True) as conn:
             if row["task_id"] and not row["goal_id"]:
@@ -199,10 +213,10 @@ class Ledger:
                 row["goal_id"] = (task_rows.goal_and_caller(conn, tried.task_id) or {}).get("goal_id")
             conn.execute(
                 "INSERT INTO planner.model_spend (purpose, payer, model, usd, prompts, status, request_id, provider, "
-                "model_version, served_by, response_id, fell_back, event, goal_id, task_id) VALUES (%(purpose)s, "
-                "%(payer)s, %(model)s, %(usd)s, %(prompts)s, %(status)s, %(request_id)s, %(provider)s, "
+                "model_version, served_by, response_id, fell_back, event, goal_id, task_id, repo) VALUES "
+                "(%(purpose)s, %(payer)s, %(model)s, %(usd)s, %(prompts)s, %(status)s, %(request_id)s, %(provider)s, "
                 "%(model_version)s, %(served_by)s, %(response_id)s, %(fell_back)s, %(event)s, %(goal_id)s, "
-                "%(task_id)s)",
+                "%(task_id)s, %(repo)s)",
                 row,
             )
 
@@ -240,6 +254,57 @@ ledger: Ledger = Ledger()
 def spent(purposes: tuple[str, ...], since: datetime, *, payer: str | None = None) -> Decimal:
     """What these calls cost since a time, across all payers unless one is named."""
     return ledger.spent(purposes, since, payer=payer)
+
+
+def saved(conn: psycopg.Connection, since: datetime, after: int, limit: int) -> list[Saved]:
+    """The tries saved at `since` or later whose id is over `after`, in the order of their ids. conn: one that reads as
+    the deployment (Work.for_deployment), since the row rules leave another user's goals out of a user's read."""
+    rows = conn.execute(
+        "SELECT id, at, purpose, payer, model, usd, status, served_by, event, goal_id, task_id, repo "
+        "FROM planner.model_spend WHERE at >= %s AND id > %s ORDER BY id LIMIT %s",
+        (since, after, limit),
+    ).fetchall()
+    return [
+        Saved(
+            id=found,
+            at=at,
+            tried=Try(
+                purpose=purpose,
+                payer=payer,
+                model=model or "",
+                usd=usd,
+                status=status or ANSWERED,
+                call=CallProvenance(served_by=served_by or ""),
+                event=event or "",
+                goal_id=goal_id or "",
+                task_id=task_id or "",
+                repo=repo or "",
+            ),
+        )
+        for found, at, purpose, payer, model, usd, status, served_by, event, goal_id, task_id, repo in rows
+    ]
+
+
+def saved_usd(conn: psycopg.Connection, request_ids: list[str], since: datetime) -> dict[str, Decimal]:
+    """What the rows saved at `since` or later hold of the cost of each of these requests to the gateway, for those that
+    have one. A conversation is one request with many rows. conn: as `saved`."""
+    rows = conn.execute(
+        "SELECT request_id, sum(usd) FROM planner.model_spend WHERE request_id = ANY(%s) AND at >= %s GROUP BY 1",
+        (request_ids, since),
+    ).fetchall()
+    return {request_id: usd for request_id, usd in rows}
+
+
+def saved_at(
+    conn: psycopg.Connection, event_type: str, usd: Decimal, after: datetime, before: datetime
+) -> datetime | None:
+    """When the newest try between two times was saved that cost this much and has its cost recorded on an event of
+    this type. None for none. conn: as `saved`."""
+    row = conn.execute(
+        "SELECT max(at) FROM planner.model_spend WHERE event = %s AND usd = %s AND at > %s AND at <= %s",
+        (event_type, usd, after, before),
+    ).fetchone()
+    return row[0] if row else None
 
 
 def allow(work: Work, purpose: str, now: datetime | None = None) -> None:
@@ -287,10 +352,9 @@ RECORDED = "recorded:"
 
 @contextmanager
 def recorded_on(event_type: str) -> Iterator[None]:
-    """Says that the model calls made inside have their cost recorded on the event `event_type`, which the Costs
-    page counts (costs/model_source.py). Their gateway records say so (`workflow`), so the Costs page does not
-    count them a second time from the gateway's records (costs/gateway_source.py). No event holds what a
-    failed call cost, so the Costs page counts one from its gateway record, as a cost of that event's kind."""
+    """Says that the model calls made inside have their cost recorded on the event `event_type`. Each call's row and
+    its gateway record (`workflow`) name the event, so the Costs page counts the call as a cost of that event's kind
+    (costs/call_source.py)."""
     token = _recorded_on.set(event_type)
     try:
         yield
@@ -336,8 +400,9 @@ def record(
     call: CallProvenance | None = None,
 ) -> None:
     """Records one try of a model call: what it cost, the prompts it used (prompts.Prompt.used), which call it was
-    (call_provenance.py) and what became of it. The work says who paid, and the goal and the task it was about. A try
-    that cannot be recorded is logged as Muxxy's fault: it already happened, and the totals are short by it."""
+    (call_provenance.py) and what became of it. The work says who paid, and the goal, the task and the repo it was
+    about. A try that cannot be recorded is logged as Muxxy's fault: it already happened, and the totals and the Costs
+    page are short by it."""
     cost = amount(usd)
     try:
         ledger.add(
@@ -352,6 +417,7 @@ def record(
                 event=_recorded_on.get(),
                 goal_id=work.goal_id,
                 task_id=work.task_id,
+                repo=work.repo,
             )
         )
     except Exception as err:  # noqa: BLE001 - the call stands; its cost is missing from the totals

@@ -11,7 +11,6 @@ import psycopg
 import pytest
 
 from meta_harness import db, environment, migrations, spend, user_keys
-from meta_harness.config import ai_models
 from meta_harness.costs import gateway_source, model_source, store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,11 +75,6 @@ def test_a_failed_call_is_a_cost_of_its_events_kind_and_activity(event: str, ite
     cost = gateway_source.cost_of(failed, PEOPLE)
     assert (cost.item, cost.activity, cost.usd) == (item, activity, Decimal("0.25"))
     assert (cost.operator, cost.repo, cost.engine, cost.model) == (DAVE, "acme/web", "", "")
-
-
-def test_every_job_has_a_kind():
-    jobs = {job.key for job in ai_models.JOBS} | {"speech", "embed"}
-    assert not jobs - set(gateway_source.KINDS), "give each new job its kind on the Costs page in KINDS"
 
 
 def test_each_event_the_costs_page_counts_marks_the_calls_whose_cost_it_records():

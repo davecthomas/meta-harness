@@ -4669,17 +4669,18 @@ one of them has no known price, it is `usd_cost`, the answering call alone.
 
 Muxxy keeps a row in `planner.model_spend` for each try it sends, so a call sent again (`retrying.py`) counts what
 every try cost. The spend limits are checked before every try, and before each batch of texts to embed. So a failed try
-that reaches a limit is the last. A try that never reached the gateway has no row. Each row holds:
+that reaches a limit is the last. A try that never reached the gateway has no row. The spend limits and the Costs page
+([Errors and costs](#errors-and-costs)) both count these rows. Each row holds:
 
 - **`status`:** `answered`, `failed` (the gateway answered with an error) or `lost` (no answer came). An answer the
-  feature then rejects is still `answered`.
+  feature then rejects is still `answered`. A lost try's row holds no cost, though the provider may charge for it.
 - **`request_id`:** Muxxy makes a new ID for each try and sends it in `X-Request-Id`. The row keeps the ID the gateway
   returns, or Muxxy's own when none comes back. The gateway keeps one cost record for each request, so two tries never
   share an ID.
 - **What answered:** `provider`, `model_version` (the exact version the provider reported), `served_by` (the engine and
   model), `response_id` and `fell_back`. An answer from a gateway that names none of these leaves them empty.
-- **What it was for:** `event`, the event that records its cost, `goal_id` and `task_id`. A call about several goals, or
-  about none yet, names no goal.
+- **What it was for:** `purpose`, `event` (the event Muxxy made the call for), `goal_id`, `task_id` and `repo`. A call
+  about several goals or repos, or about none yet, names none.
 
 No column holds a prompt, an answer, an error message or a goal or task name. `call_provenance.py` empties a text that
 does not read as an identifier. `payer` is the email of the user whose key paid. `ai.Answer.call`
@@ -5307,7 +5308,7 @@ direct writes to another package's tables, or joins between schemas. Existing ex
 - The task service reads `supervisor.standing` and `scheduler.task_hold`. The scheduler reads
   `run_service.goal_grant`.
 - The supervisor reads the scheduler's locks, and planner data through its store.
-- The planner uses owner modules for supervisor records, `auto_split` remedies, enrichment costs and base repairs.
+- The planner uses owner modules for supervisor records, `auto_split` remedies and base repairs.
   `planner/sysadmin.py` reads other schemas directly. `trackers/own.py` stores Muxxy's tracker in the `planner`
   schema.
 - Services read configuration through its store, which can save a first version.
@@ -5324,7 +5325,7 @@ row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own
 reads ([Users](#users)), and a sysadmin every goal while their work reads widely. A table that names a goal or a
 task shows the rows of the goals and tasks its reader may see. A table of what a goal spent or may spend
 (`SPEND_BY_GOAL`) shows only the goals whose spend its reader sees. The spend limits count every user's model calls, so
-`spend.Ledger` reads `planner.model_spend` as the deployment, whoever's work asks. A
+`spend.Ledger` reads `planner.model_spend` as the deployment, whoever's work asks. The cost harvest does too. A
 table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations or their
 notices, shows each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
 System health or an admin's costs, reads as `Work.for_deployment`. A person's save that must look at every user's
@@ -5772,12 +5773,19 @@ both raises an error.
   it is ready, as any goal's. No API key and no caller may be
   named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
   sysadmin, and the console says "a System health goal" there.
-- **Costs:** each model cost event is counted once (`costs/model_source.py`). A call no event is for counts from the
-  gateway's own record of it (`costs/gateway_source.py`). So does a call that failed, as its event's kind and
-  activity, since no event holds what a failed call cost. The events include the router's classifier: each
-  `task_routed` event's `classifier_usd` is a cost of the task's goal, under the classifier's model, read by
-  harvests of their own (`ROUTES`, `ROUTE_HOURS`) from the first event. Run spend comes from the
-  [grant counter](#spend), not the gateway's cost log.
+- **Costs:** a run's cost comes from its `attempt_finished` event (`costs/model_source.py`), which holds what the
+  [grant counter](#spend) counted. The router's classifier comes from `task_routed`: its `classifier_usd` is a cost of
+  the task's goal, under the classifier's model, read by harvests of their own (`ROUTES`, `ROUTE_HOURS`).
+- **Costs of Muxxy's own model calls:** `costs/call_source.py` counts each row of `planner.model_spend` ([Spend](#spend))
+  once, so a failed try's cost counts too.
+  - The event a row names gives the cost its kind and activity. A row that names none takes them from its purpose
+    (`KINDS`). A rewrite is always a writing cost, even inside another call. A test fails on a call whose purpose has no
+    kind or no activity.
+  - The cost belongs to the goal and task the row names, with their repo and user. A call about neither has its own repo,
+    and its user is whoever paid for it.
+  - The rows count from one moment, kept in `costs.calls_counted_from`. A planner that has run for an hour (`SETTLED`)
+    sets it once, ten minutes ahead. A call saved before that moment counts from the event that holds its cost, or else
+    from the gateway's cost file (`costs/gateway_source.py`).
 - **Cloud costs** come from the billing account's usage cost export in BigQuery (`costs/cloud_source.py`), by billed
   service. The export holds every project on the billing account, so the query keeps the rows whose `project.id` is
   the deployment's own (`MH_PROJECT`). It runs in that project wherever the table or view is, because the VM may run queries
@@ -5791,15 +5799,15 @@ both raises an error.
   the Costs page says why in place of the cloud numbers.
 - **Activity:** each model cost row records the job Muxxy was doing (`costs.daily_cost.activity`, and the hourly
   table's), named as the AI models page names its jobs (`costs/activity.py`): a run is coding, a pull request
-  review, a plan, or a review or fix of a document; a single call is its event's job (sizing, writing, reporting);
-  a writing pass is clean up; a gateway record names its job as its workflow, and a failed call's names its event,
-  whose job it takes. A row harvested before the column has none and counts as Other.
+  review, a plan, or a review or fix of a document; a single call is its event's job (sizing, writing, reporting), or
+  its purpose's when it names no event; a writing pass is clean up. A row harvested before the column has none and
+  counts as Other.
   `GET /v1/costs` takes `group_by=activity` and an `activity` filter, and `labels` names
   each activity. The Performance page's legend entries are chips that hide or show their series in the chart and
   in Where the money went. The hidden keys are the `hide` parameter of the page's URL, and Show all clears them.
-- **Costs by the hour:** model costs are kept by the hour too (`costs.hourly_cost`), filled by a harvest of the
-  same events under its own position (`model_source.HOURS`). It began at the first event, so the hours of costs
-  counted before the table existed are there. The cloud bill has days alone. `GET /v1/costs?bucket=hour` gives AI
+- **Costs by the hour:** the cost store keeps model costs by the hour too (`costs.hourly_cost`). Each source fills
+  that table with a harvest of its own position, such as `call_source.HOURS`, and counts the same costs in it as in the
+  daily one. The cloud bill has days alone. `GET /v1/costs?bucket=hour` gives AI
   costs by the hour over 7 days at most, and refuses more, or the cloud bill, with what to pick instead. For AI costs
   per day over a month at most, `hourly` gives the line at every hour: what the 24 hours up to each hour's end cost
   (`series.trailing`). The chart draws the Day view's areas through it, so the line moves through the day and meets

@@ -1,13 +1,16 @@
-"""Model calls no Muxxy event records, harvested from the HTTP Gateway's own record of each call.
+"""Muxxy's own model calls that no event records, from before their rows counted (call_source.py), harvested from the
+HTTP Gateway's own record of each call.
+
+It counts no request that began at `call_source.counted_from` or later. So this module and the setting
+MH_GATEWAY_COST_LOG can go once a harvest has read the file past that moment.
 
 The gateway writes one JSON object a line to its cost file (its HTTP_COST_LOG_PATH): what each request cost, the
-user it was for (X-Caller-Id), its repo (X-Project-Id) and what it was for (X-Workflow-Id, spend.workflow). Most
-of Muxxy's model calls are counted already, from the events that record their cost (model_source): a run's calls
-by its `attempt_finished`, and a call made inside spend.recorded_on by that event, which its record names as
-"recorded:<event type>". This source counts the rest, by the user and the repo the gateway recorded: a call that
-names no event, such as Talk with Muxxy, transcription and the similar-goals check, and a call that failed. A
-provider can charge for a failed call, and no event holds that cost, so it counts here as its event's kind and
-activity.
+user it was for (X-Caller-Id), its repo (X-Project-Id) and what it was for (X-Workflow-Id, spend.workflow). A run's
+calls are counted by its `attempt_finished`, and a call made inside spend.recorded_on by that event, which its record
+names as "recorded:<event type>" (model_source.py). This source counts the rest, by the user and the repo the gateway
+recorded: a call that names no event, such as Talk with Muxxy, transcription and the similar-goals check, and a call
+that failed. A provider can charge for a failed call, and no event holds that cost, so it counts here as its event's
+kind and activity.
 
 The planner reads the file on the VM, where the gateway writes it, from the byte the last harvest reached. A
 record from before Muxxy named what each call was for has no workflow, and is left out: it cannot be told apart
@@ -25,7 +28,7 @@ from typing import Any
 import psycopg
 
 from meta_harness import spend, user_keys
-from meta_harness.costs import activity, model_source, store
+from meta_harness.costs import activity, call_source, model_source, store
 from meta_harness.costs.store import Cost
 
 log = logging.getLogger(__name__)
@@ -35,23 +38,6 @@ SOURCE = "gateway"
 HOURS = "gateway_hours"
 # The most of the file one harvest reads. A file that has grown more is read over the next harvests.
 READ_BYTES = 4 * 1024 * 1024
-# Each job's kind on the Costs page for a call no event records.
-KINDS = {
-    "talk": "talk",
-    "speech": "talk",
-    "chatroom": "chatroom",
-    "clean_up": "writing",
-    "plan": "planning",
-    "plan_review": "planning",
-    "size": "planning",
-    "write": "planning",
-    "embed": "planning",
-    "similar_goals": "planning",
-    "report": "narratives",
-    "pr_review": "review",
-    "health_issue": "health",
-    "health_check": "health",
-}
 
 
 def counted(record: Mapping[str, Any]) -> bool:
@@ -95,7 +81,7 @@ def cost_of(record: Mapping[str, Any], people: Mapping[str, str]) -> Cost:
         day=at.date(),
         at=at,
         source=model_source.SOURCE,
-        item=model_source.kind_of_event(event) if event else KINDS.get(workflow, workflow),
+        item=model_source.kind_of_event(event) if event else call_source.KINDS.get(workflow, workflow),
         activity=activity.OF_EVENT.get(event, "") if event else activity.of_workflow(workflow),
         usd=_usd(record),
         repo=model_source.code_host_repo(record.get("tag_project")),
@@ -105,9 +91,23 @@ def cost_of(record: Mapping[str, Any], people: Mapping[str, str]) -> Cost:
     )
 
 
-def harvest(conn: psycopg.Connection, path: str, people: Mapping[str, str], hourly: bool = False) -> int:
+def _before_the_rows(conn: psycopg.Connection, records: list[dict[str, Any]], since: datetime) -> list[dict[str, Any]]:
+    """The requests that began before the rows count (`since`), each with the part of its cost that no row saved since
+    then holds: a request can begin before that moment and be saved after it, and a conversation is saved as it goes."""
+    begun = [record for record in records if _at(record) < since]
+    held = spend.saved_usd(conn, [str(record.get("request_id")) for record in begun], since)
+    return [
+        {**record, "total_usd": max(_usd(record) - held.get(str(record.get("request_id")), Decimal(0)), Decimal(0))}
+        for record in begun
+    ]
+
+
+def harvest(
+    conn: psycopg.Connection, path: str, people: Mapping[str, str], hourly: bool = False, since: datetime | None = None
+) -> int:
     """Harvest the requests the gateway recorded in its cost file at `path` since the last harvest. people:
-    each user's email by their id. hourly: into the hourly table, as the HOURS harvest. Returns how many
+    each user's email by their id. hourly: into the hourly table, as the HOURS harvest. since: when Muxxy's own calls
+    began to count from their rows (call_source.counted_from), None before they have. Returns how many
     requests were counted. A file that is not there has nothing to harvest: the gateway runs elsewhere."""
     name = HOURS if hourly else SOURCE
     file = Path(path) if path else None
@@ -141,6 +141,7 @@ def harvest(conn: psycopg.Connection, path: str, people: Mapping[str, str], hour
             if isinstance(record, dict) and counted(record):
                 found.append((f"request:{record.get('request_id') or at}", at, record))
         fresh = store.claim(conn, name, [(key, at) for key, at, _ in found])
-        costs = [cost_of(record, people) for key, _, record in found if key in fresh]
+        new = [record for key, _, record in found if key in fresh]
+        costs = [cost_of(record, people) for record in (new if since is None else _before_the_rows(conn, new, since))]
         store.add(conn, name, [c for c in costs if c.usd], start + end, hourly=hourly)
         return len(costs)

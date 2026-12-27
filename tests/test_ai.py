@@ -36,7 +36,6 @@ NOT_MOVED: set[str] = set()
 COST_READS = {
     ("costs/model_source.py", "payload"),
     ("costs/model_source.py", "passed"),
-    ("planner/enrich.py", "rewrite"),
     ("planner/overview.py", "passed"),
     ("planner/overview.py", "report"),
     ("tasks/spend.py", "payload"),
@@ -239,7 +238,7 @@ async def test_a_call_keeps_which_call_it_was_what_became_of_it_and_what_it_was_
 ) -> None:
     sent: list[str] = []
     with contextlib.suppress(ai.AiError), spend.recorded_on("goal_update_written"):
-        done = await _ask(_in_turn(answer, sent=sent), work=MINE.on("g-1", "t-1"))
+        done = await _ask(_in_turn(answer, sent=sent), work=MINE.on("g-1", "t-1").about("acme/web"))
         assert done.call.request_id == {**{"request_id": sent[0]}, **kept}["request_id"]
     assert _kept(conn) == [
         {
@@ -253,6 +252,7 @@ async def test_a_call_keeps_which_call_it_was_what_became_of_it_and_what_it_was_
             "event": "goal_update_written",
             "goal_id": "g-1",
             "task_id": "t-1",
+            "repo": "acme/web",
         }
     ]
 
@@ -302,7 +302,7 @@ async def test_a_row_holds_nothing_a_call_said(conn: psycopg.Connection) -> None
         httpx.Response(500, text=secret),
         httpx.ReadError(secret),
     ):
-        work = MINE.on(secret, secret)
+        work = MINE.on(secret, secret).about(secret)
         with contextlib.suppress(ai.AiError), spend.recorded_on(secret):
             done = await ai.ask(
                 work, "report", "openai:gpt-test", secret, secret, SCHEMA, max_tokens=50, transport=_in_turn(given)

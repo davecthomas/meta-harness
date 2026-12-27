@@ -51,7 +51,8 @@ FAKE_GATEWAY_GRANTS = Setting("FAKE_GATEWAY_GRANTS")
 FAKE_TURN_SECONDS = Setting("FAKE_TURN_SECONDS", "2")
 GATEWAY_API_KEY = Setting("GATEWAY_API_KEY", secret=True)
 # The HTTP Gateway's cost file, its HTTP_COST_LOG_PATH on the VM (deploy/vm/units/mh-gateway@.service): the Costs page
-# reads the model calls no event records from it (costs/gateway_source.py). Elsewhere there is no such file.
+# counts Muxxy's calls from before their rows counted by it (costs/gateway_source.py, which says when this can go).
+# Elsewhere there is no such file.
 MH_GATEWAY_COST_LOG = Setting("MH_GATEWAY_COST_LOG", "/var/lib/meta-harness/gateway/cost-events.jsonl")
 GATEWAY_URL = Setting("GATEWAY_URL")
 GOOGLE_GEMINI_API_KEY = Setting("GOOGLE_GEMINI_API_KEY", secret=True)

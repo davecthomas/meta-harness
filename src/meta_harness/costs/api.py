@@ -19,8 +19,9 @@ callable), and a label or outcome filter is the tasks that have it. A task whose
 counts its cost under each in an even share in a breakdown by label, so the series still add up to the total.
 
 Costs are gathered from their sources into one table (store.py) by a harvest every MH_COSTS_HARVEST_SECONDS:
-model cost from the event service (model_source.py) and cloud cost from the billing export (cloud_source.py),
-the latter at most once an hour after a read that succeeded (CLOUD_READ_SECONDS). Each run's tokens and hours,
+what runs cost from the event service (model_source.py), what Muxxy's own model calls cost from the rows they leave
+(call_source.py), and cloud cost from the billing export (cloud_source.py), the last at most once an hour after a read
+that succeeded (CLOUD_READ_SECONDS). Each run's tokens and hours,
 for the comparison, come from the event service too (run_usage.py), into tables of their own.
 A source is a module with a harvest function, so another is added without changing the rest.
 
@@ -42,6 +43,7 @@ from meta_harness import errors
 import asyncio
 import logging
 import threading
+import time
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable, Collection, Sequence, TypeVar
@@ -55,6 +57,7 @@ from meta_harness.costs import (
     activity,
     added,
     by_hand,
+    call_source,
     cloud_source,
     compare,
     gateway_source,
@@ -130,11 +133,15 @@ def harvest_all(
     tasks: Any,
     goal: Callable[[str], dict | None],
     force: bool = False,
+    settled: bool = False,
 ) -> dict[str, Any]:
     """Harvest every source once. A source that fails is recorded with why, and the others still run.
 
     The cloud source is skipped when its last harvest succeeded less than CLOUD_READ_SECONDS ago, unless force
     is set (an admin's harvest now). A failed read is tried again at the next pass.
+
+    settled: whether this planner has run long enough to set when Muxxy's own calls begin to count from their rows
+    (call_source.counted_from). Every source of this harvest counts by the one moment read here.
 
     The same cloud error is warned of again only REPEAT_WARNING_SECONDS later (SETUP_WARNING_SECONDS for a
     billing export with no table yet); a different one, or one after a read that succeeded, at once. The cost
@@ -153,11 +160,14 @@ def harvest_all(
 
     with db.session(autocommit=True) as conn:
         cost_log = environment.MH_GATEWAY_COST_LOG()
+        since = call_source.counted_from(conn, settled)
         sources = [
-            (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal)),
-            (model_source.HOURS, lambda: model_source.harvest(conn, events, task, goal, hourly=True)),
-            (gateway_source.SOURCE, lambda: gateway_source.harvest(conn, cost_log, people(conn))),
-            (gateway_source.HOURS, lambda: gateway_source.harvest(conn, cost_log, people(conn), hourly=True)),
+            (model_source.SOURCE, lambda: model_source.harvest(conn, events, task, goal, since=since)),
+            (model_source.HOURS, lambda: model_source.harvest(conn, events, task, goal, hourly=True, since=since)),
+            (call_source.SOURCE, lambda: call_source.harvest(conn, since, task, goal)),
+            (call_source.HOURS, lambda: call_source.harvest(conn, since, task, goal, hourly=True)),
+            (gateway_source.SOURCE, lambda: gateway_source.harvest(conn, cost_log, people(conn), since=since)),
+            (gateway_source.HOURS, lambda: gateway_source.harvest(conn, cost_log, people(conn), True, since)),
             (run_usage.SOURCE, lambda: run_usage.harvest(conn, events)),
         ]
         last_read = store.last_success(conn, cloud_source.SOURCE)
@@ -202,8 +212,7 @@ def sources(conn: Any) -> dict[str, dict]:
         "model": {
             "configured": True,
             **harvested.get("model", {}),
-            "note": "What model calls cost, from Muxxy's own records. Calls Muxxy does not record, such as Talk "
-            "with Muxxy, come from the HTTP Gateway's records.",
+            "note": "What model calls cost, from Muxxy's own records.",
         },
         "cloud": {
             "configured": configured,
@@ -380,6 +389,7 @@ def register(
 
     answers = kept.Answers()
     known_facts = Facts(facts)
+    started = time.monotonic()
     compare.register(app, operator, lambda: bool(environment.MH_BILLING_EXPORT_TABLE().strip()))
 
     def delivered(first: date, last: date) -> int | None:
@@ -400,8 +410,9 @@ def register(
     def harvest_now(force: bool = False) -> dict[str, Any]:
         """Harvest every source as the deployment's own work, an admin's harvest too: it reads every task and
         goal a cost is of, and saves costs of other users' goals and of none, which an admin may not read."""
+        settled = time.monotonic() - started >= call_source.SETTLED.total_seconds()
         with Work.for_deployment("the cost harvest").run():
-            found = harvest_all(events, tasks, goal, force=force)
+            found = harvest_all(events, tasks, goal, force=force, settled=settled)
             known_facts.renew()
         answers.clear()
         return found
