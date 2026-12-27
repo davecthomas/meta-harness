@@ -64,6 +64,16 @@ class New:
     made_by: Mapping[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Standing:
+    """What the ADR agent weighs a new decision against. file: the name of the repo's root rules file. text: what it
+    said when a coding run last read it, or None when none has. decisions: the current ones, newest first."""
+
+    file: str
+    text: str | None
+    decisions: list[dict[str, Any]]
+
+
 def _session() -> Connection:
     return db.session(work.Work.for_deployment("the decisions people made for a repo"))
 
@@ -206,6 +216,17 @@ def unfinished(conn: Connection, rule_ids: Collection[int], text: str) -> set[in
         for rule_id, decision in behind(conn, rule_ids).items()
         if any(repo_rules.says(text, line) for line in decision["lines"])
     }
+
+
+def standing(repo: str) -> Standing:
+    """The repo's rules file and its current decisions. The caller has checked that the person may start a goal there."""
+    with _session() as conn:
+        kept = conn.execute(
+            "SELECT text, path FROM planner.repo_guidance WHERE lower(repo) = lower(%s)", (repo,)
+        ).fetchone()
+    text, path = kept or (None, "")
+    found = listed([repo.lower()], "")
+    return Standing(path or FILE, text, found[0]["decisions"] if found else [])
 
 
 def listed(readable: Collection[str] | None, person: str, replaced: bool = False) -> list[dict[str, Any]]:

@@ -1,9 +1,8 @@
-import { Button, Group, Radio, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Button, Group, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { IconSend } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import { type Run } from "../../action";
-import { ApiError } from "../../client";
 import { ConfirmDialog } from "../../components/ConfirmButton";
 import { number } from "../../display";
 import { chatroomApi as api, type Entry, type PostKind, type Room, type Verdict } from "./api";
@@ -30,7 +29,10 @@ export interface Draft {
   asking: boolean | null;
   // The agent asked by name. Empty asks any agent.
   agent: string;
+  // A decision's own choices: settle a proposal how, keep it out of the repo's ADR, and what it takes the place of there.
   verdict?: Verdict;
+  roomOnly?: boolean;
+  replaces?: string[];
 }
 
 export function blank(repo = "", kind: PostKind = "message"): Draft {
@@ -45,7 +47,7 @@ export function fieldError(value: string, label: string, limit: number, optional
   if ([...value].length > limit) return `Keep ${label} to ${number(limit)} characters.`;
 }
 
-function shortcut(event: KeyboardEvent, submit: () => void) {
+export function shortcut(event: KeyboardEvent, submit: () => void) {
   if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
     submit();
@@ -171,56 +173,4 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
 
 export function NoRepos() {
   return <Text size="sm">No repos available. Connect GitHub in <Link to="/settings">Settings</Link>.</Text>;
-}
-
-export function DecisionForm({ draft, edit, cancel, done, proposal, seen, changed, latest }: Form & {
-  proposal: Entry; seen: number; changed: boolean; latest: () => void;
-}) {
-  const [check, setCheck] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const [conflict, setConflict] = useState(false);
-  const text = fieldError(draft.text, "What stands now?", 600);
-  const why = fieldError(draft.why, "Why", 300);
-  const verdict = draft.verdict;
-  const valid = verdict && proposal.verdict_choices.includes(verdict) && !text && !why;
-  const submit = () => {
-    setCheck(true);
-    if (valid) setConfirm(true);
-  };
-  async function save(run: Run) {
-    if (!verdict) return;
-    try {
-      const result = await run(api.decideChatProposal(proposal.id, { verdict, text: draft.text.trim(), why: draft.why.trim(), seen }, draft.request));
-      done(result.decision);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) setConflict(true);
-      throw error;
-    }
-  }
-  return (
-    <Stack gap="xs" role="presentation" className="chat-decision" onKeyDown={(e) => shortcut(e, submit)}>
-      {changed || conflict ? (
-        <>
-          <Text size="sm">This thread changed. Read the latest replies or decision before you rule.</Text>
-          <Button onClick={latest}>Open thread</Button>
-        </>
-      ) : (
-        <>
-          <Radio.Group label="Settle proposal" value={verdict ?? ""} onChange={(value) => edit({ verdict: value as Verdict })} error={check && !verdict && "Choose a listed verdict."}>
-            <Group mt={6}>
-              {proposal.verdict_choices.map((v) => <Radio key={v} value={v} label={v === "accept" ? "Accept" : "Decline"} />)}
-            </Group>
-          </Radio.Group>
-          <Textarea label="What stands now?" value={draft.text} onChange={(e) => edit({ text: e.currentTarget.value })} error={(check || draft.text) && text} />
-          <Textarea label="Why" value={draft.why} onChange={(e) => edit({ why: e.currentTarget.value })} error={(check || draft.why) && why} />
-        </>
-      )}
-      <Group justify="flex-end">
-        <Button variant="default" onClick={cancel}>Cancel</Button>
-        {!changed && !conflict && <Button onClick={submit}>Save decision</Button>}
-      </Group>
-      <ConfirmDialog opened={confirm && !changed && !conflict} title="Save decision?" says="Record this decision? This changes no task."
-        confirm="Save decision" cancel="Cancel" onClose={() => setConfirm(false)} onConfirm={save} />
-    </Stack>
-  );
 }

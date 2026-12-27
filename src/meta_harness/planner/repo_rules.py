@@ -49,6 +49,15 @@ def _parts(file: str) -> list[str]:
     return [" ".join(part.split()) for part in parts]
 
 
+def sentences(file: str) -> list[str]:
+    """The file one sentence at a time, each one as `says` finds it. A heading or a table's row stays whole."""
+    found: list[str] = []
+    for part in _parts(file):
+        whole = part.startswith(("#", "|"))
+        found += [part] if whole else re.sub(rf"([.!?]{_CLOSES})\s+", r"\1\n", part).split("\n")
+    return found
+
+
 def says(file: str, words: str) -> bool:
     """Whether the file says these words as they are, as a whole sentence, or several, of its own. Where its lines
     break does not matter. The start or the end of a longer sentence is not the rule: it may say something else."""

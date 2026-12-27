@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from meta_harness import db, errors, inbound, outbound, owners
-from meta_harness.chatroom import agents, jobs, notes, repos, store, voices
+from meta_harness.chatroom import agents, decisions, jobs, notes, repos, store, voices
 from meta_harness.chatroom.categories import CATEGORIES
 
 Key = Annotated[str, Field(min_length=1, max_length=128)]
@@ -55,12 +55,35 @@ class Post(Fields):
     ask_any: bool = Field(False, strict=True)
 
 
-class Decision(Fields):
+class Ruling(Fields):
+    """A decision in the owner's own words."""
+
     request_id: Key
     verdict: Key
     text: Text
     why: Detail
     seen: Number
+
+
+class Decision(Fields):
+    """A decision as the form saves it: the ADR agent's draft by its id, or the owner's own words."""
+
+    request_id: Key
+    verdict: Key = "accept"
+    text: Annotated[str, Field(max_length=600)] = ""
+    why: Detail = ""
+    seen: Number
+    draft: Annotated[str, Field(max_length=128)] = ""
+    add: bool = Field(False, strict=True)
+    replaces: list[Key] = Field(default_factory=list, max_length=40)
+    lines: list[Number] = Field(default_factory=list, max_length=40)
+
+
+class Ask(Fields):
+    request_id: Key
+    note: Annotated[str, Field(max_length=600)] = ""
+    # The whole ordered list the form named, checked against the current settings.
+    model: str = Field("", max_length=4096)
 
 
 class Consent(Fields):
@@ -178,15 +201,39 @@ async def post(body: Post) -> dict:
     return entry
 
 
-async def settle(proposal_id: Key, body: Decision) -> dict:
-    """Decide from the saved discussion, even after the repo or task has gone."""
+async def _own(words: str) -> outbound.Checked | None:
+    """The owner's own words as they will be kept."""
+    return await outbound.prepare(words, PERSON) if words else None
+
+
+async def draft(entry_id: Key) -> dict:
+    """The decision form of a post."""
+    return await decisions.form(owner(), entry_id)
+
+
+async def ask(entry_id: Key, body: Ask) -> dict:
+    """Ask the ADR agent to write the decision. It answers while the ADR agent writes."""
     name = owner()
-    text = await outbound.prepare(body.text, PERSON)
-    why = await outbound.prepare(body.why, PERSON)
-    with db.session() as conn:
-        answer = store.decide(conn, name, proposal_id, body.verdict, text, why, body.seen, body.request_id)
+    note = await _own(body.note)
+    answer = await decisions.ask(name, owners.asking_role(), entry_id, note, body.model, body.request_id)
     jobs.wake(name)
     return answer
+
+
+async def decide(entry_id: Key, body: Decision) -> dict:
+    """Decide from the saved discussion, even after the repo or task has gone. Only the repo's ADR needs the repo."""
+    name = owner()
+    fields = body.model_dump()
+    # A draft's words are the ones the owner read, so any sent beside it are left out.
+    own = {key: None if body.draft else await _own(fields[key]) for key in ("text", "why")}
+    answer = await decisions.save(name, entry_id, decisions.Save(**{**fields, **own}))
+    jobs.wake(name)
+    return answer
+
+
+async def settle(proposal_id: Key, body: Ruling) -> dict:
+    """The way a console from before the ADR agent settles a proposal."""
+    return await decide(proposal_id, Decision(**body.model_dump()))
 
 
 async def compare(body: Comparison) -> dict:
@@ -224,6 +271,9 @@ def routes(caller: Callable) -> APIRouter:
     router.get("/entries")(entries)
     router.post("/search")(search)
     router.post("/entries")(post)
+    router.get("/entries/{entry_id}/draft")(draft)
+    router.post("/entries/{entry_id}/draft")(ask)
+    router.post("/entries/{entry_id}/decision")(decide)
     router.post("/proposals/{proposal_id}/decision")(settle)
     router.put("/agents")(set_agents)
     router.post("/agents/retry")(retry_setup)

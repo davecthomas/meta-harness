@@ -80,6 +80,28 @@ def overview(conn: Connection, owner: str) -> dict:
         return cur.fetchone() or {"revision": 0, "repos": []}
 
 
+def enabled(conn: Connection, owner: str) -> bool:
+    """Whether the owner turned agents on."""
+    _owner(conn, owner)
+    row = conn.execute("SELECT enabled FROM chatroom.chat_room WHERE owner = %s", (owner,)).fetchone()
+    return bool(row and row[0])
+
+
+def thread(conn: Connection, owner: str, root_id: str) -> list[dict]:
+    """Every post of a thread as it was saved, oldest first, for the ADR agent. A comparison's two insights come
+    before its own posts."""
+    _owner(conn, owner)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT e.* FROM chatroom.chat_entry e LEFT JOIN chatroom.chat_pair pair "
+            "ON pair.owner = e.owner AND pair.root_id = %s "
+            "WHERE e.owner = %s AND (e.root_id = %s OR e.id IN (pair.first_id, pair.second_id)) "
+            "ORDER BY e.root_id = %s, e.seq",
+            (root_id, owner, root_id, root_id),
+        )
+        return cur.fetchall()
+
+
 def scope(conn: Connection, owner: str, entry_id: str) -> dict:
     """The identity to check outside the transaction, never part of a public entry."""
     _owner(conn, owner)
@@ -116,7 +138,7 @@ PUBLIC = """
            run.task_id, run.role AS source_role, run.run_id,
            answer.id AS settled_by, successor.id AS replaced_by, other.id AS target_replaced_by,
            pair.first_id, pair.second_id, pair.second_repo_id, pair.second_repo_name, pair.stopped_at,
-           reply.reply_state, reply.reply_seat
+           reply.reply_state, reply.reply_seat, draft.title, draft.rule, draft.decision_id
       FROM chatroom.chat_entry e
       JOIN chatroom.chat_entry root ON (root.owner, root.id) = (e.owner, e.root_id)
       LEFT JOIN chatroom.chat_run run ON (run.owner, run.start_event_id) = (e.owner, e.start_event_id)
@@ -133,6 +155,13 @@ PUBLIC = """
          WHERE owner = e.owner AND parent_id = e.id AND kind = 'direct'
          LIMIT 1
       ) reply ON true
+      LEFT JOIN LATERAL (
+        SELECT answer->>'title' AS title, answer->>'rule' AS rule, decision_id
+          FROM chatroom.chat_draft
+         WHERE owner = e.owner AND saved_as = e.id
+         ORDER BY decision_id IS NULL, started_at DESC
+         LIMIT 1
+      ) draft ON e.kind = 'decision'
 """
 
 
@@ -193,7 +222,7 @@ def _retry(conn: Connection, owner: str, request_id: str, expected: dict) -> str
     return previous["id"]
 
 
-def _prose(fields: dict, key: str, *, required: bool = False) -> str:
+def prose(fields: dict, key: str, *, required: bool = False) -> str:
     """Check what would actually be saved, including any change in length after redaction."""
     value = fields.get(key)
     if value is None or value == "":
@@ -270,12 +299,12 @@ def _post(fields: dict) -> dict:
     return {
         **{k: fields[k] for k in SCOPE},
         "kind": kind,
-        "text": _prose(fields, "text", required=True),
-        "evidence": _prose(fields, "evidence", required=kind == "insight"),
-        "why": _prose(fields, "why", required=kind in ("insight", "proposal")),
-        "alternative": _prose(fields, "alternative", required=kind == "proposal"),
-        "subject": _prose(fields, "subject") or None,
-        "topic": _prose(fields, "topic") or None,
+        "text": prose(fields, "text", required=True),
+        "evidence": prose(fields, "evidence", required=kind == "insight"),
+        "why": prose(fields, "why", required=kind in ("insight", "proposal")),
+        "alternative": prose(fields, "alternative", required=kind == "proposal"),
+        "subject": prose(fields, "subject") or None,
+        "topic": prose(fields, "topic") or None,
         "category": fields.get("category") or None,
         "parent_id": fields.get("parent_id") or None,
         "replaces_id": fields.get("replaces_id") or None,
@@ -387,7 +416,7 @@ def _settled(conn: Connection, owner: str, proposal: dict) -> None:
     )
 
 
-def _result(conn: Connection, owner: str, decision_id: str) -> dict:
+def result(conn: Connection, owner: str, decision_id: str) -> dict:
     """A ruling changes its proposal, and a replacement also changes the old decision and its alternatives."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
@@ -404,50 +433,75 @@ def _result(conn: Connection, owner: str, decision_id: str) -> dict:
         return {"decision": decision, "affected": affected}
 
 
+def links(conn: Connection, owner: str, entry_id: str, verdict: str, seen: int | None) -> dict:
+    """What a decision on this post would be tied to, when its owner may make one now. The caller holds the room's
+    lock. An open proposal is settled by it. Any other post but a decision only starts it, and only an open proposal
+    can be declined. seen: the last post of the thread the owner read, or None once the repo's ADR has the decision.
+
+    Raises:
+        errors.NotNow: The thread, or the decision the proposal replaces, is not as the owner saw it."""
+    if verdict not in VERDICTS:
+        raise errors.YoursToFix("Choose a listed verdict.")
+    entry = _row(conn, owner, entry_id, for_update=True)
+    if entry["kind"] == "decision":
+        raise errors.YoursToFix("This post is a decision already.")
+    proposal = entry["kind"] == "proposal" and not entry["settled_by"]
+    if verdict == "decline" and not proposal:
+        if entry["settled_by"]:
+            raise errors.NotNow(CHANGED)
+        raise errors.YoursToFix("Choose a proposal to settle.")
+    found = {k: entry[k] for k in (*SCOPE, "root_id")} | {"parent_id": entry_id}
+    if proposal:
+        found["proposal_id"] = entry_id
+        if entry["replaces_id"]:
+            target = _target(conn, owner, entry)
+            if verdict == "accept":
+                if target["replaced_by"]:
+                    raise errors.NotNow(REPLACED)
+                found["replaces_id"] = target["id"]
+    latest = conn.execute(
+        "SELECT max(seq) FROM chatroom.chat_entry WHERE owner = %s AND root_id = %s", (owner, entry["root_id"])
+    ).fetchone()
+    if seen is not None and latest != (seen,):
+        raise errors.NotNow(CHANGED)
+    return found
+
+
+def decided(conn: Connection, owner: str, entry_id: str, verdict: str, request_id: str) -> dict | None:
+    """What this same save made before, when it is sent again after its answer was lost."""
+    previous = _retry(conn, owner, request_id, {"kind": "decision", "parent_id": entry_id, "verdict": verdict})
+    return result(conn, owner, previous) if previous else None
+
+
 def decide(
     conn: Connection,
     owner: str,
-    proposal_id: str,
+    entry_id: str,
     verdict: str,
-    text: outbound.Checked,
-    why: outbound.Checked,
-    seen: int,
+    text: outbound.Checked | None,
+    why: outbound.Checked | None,
+    seen: int | None,
     request_id: str,
+    draft: dict | None = None,
 ) -> dict:
-    """Settle only this proposal using the saved discussion. No repo access or paid turn is needed."""
-    if verdict not in VERDICTS:
-        raise errors.YoursToFix("Choose a listed verdict.")
-    fields = {"text": text, "why": why}
-    post = {
-        "kind": "decision",
-        "proposal_id": proposal_id,
-        "verdict": verdict,
-        "text": _prose(fields, "text", required=True),
-        "why": _prose(fields, "why", required=True),
-    }
+    """Decide from the saved discussion. No repo access or paid turn is needed. draft: what the ADR agent wrote
+    (drafts.to_save), whose words and model call the decision then has. Without one the owner's own words stand."""
+    if draft:
+        words = {"text": draft["answer"]["stands"], "why": draft["answer"]["why"]}
+    else:
+        fields = {"text": text, "why": why}
+        words = {key: prose(fields, key, required=True) for key in fields}
     lock(conn, owner)
+    post = {"kind": "decision", "parent_id": entry_id, "verdict": verdict, **words}
     if previous := _retry(conn, owner, request_id, post):
-        return _result(conn, owner, previous)
-    proposal = _row(conn, owner, proposal_id, for_update=True)
-    if proposal["kind"] != "proposal":
-        raise errors.YoursToFix("Choose a proposal to settle.")
-    if proposal["settled_by"]:
-        raise errors.NotNow(CHANGED)
-    if proposal["replaces_id"]:
-        target = _target(conn, owner, proposal)
-        if verdict == "accept":
-            if target["replaced_by"]:
-                raise errors.NotNow(REPLACED)
-            post["replaces_id"] = target["id"]
-    latest = conn.execute(
-        "SELECT max(seq) FROM chatroom.chat_entry WHERE owner = %s AND root_id = %s", (owner, proposal["root_id"])
-    ).fetchone()
-    if latest != (seen,):
-        raise errors.NotNow(CHANGED)
-    post.update({k: proposal[k] for k in (*SCOPE, "root_id")}, parent_id=proposal_id)
+        return result(conn, owner, previous)
+    post |= links(conn, owner, entry_id, verdict, seen)
+    if draft:
+        post["source"] = {MADE_BY: draft["made_by"]}
     decision_id = _insert(conn, owner, request_id, post)
-    _settled(conn, owner, proposal)
-    return _result(conn, owner, decision_id)
+    if post.get("proposal_id"):
+        _settled(conn, owner, {"id": entry_id, "root_id": post["root_id"]})
+    return result(conn, owner, decision_id)
 
 
 def compare(conn: Connection, owner: str, first_id: str, second_id: str, request_id: str) -> dict:

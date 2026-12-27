@@ -75,6 +75,11 @@ export interface Entry {
   task_id: string | null;
   source_role: "planner" | "plan reviewer" | "document reviewer" | "worker" | "reviewer" | null;
   note_type: string | null;
+  // What the ADR agent wrote for this decision beside what stands and why, and its ID in the repo's ADR. Null for a
+  // decision its owner typed, or one that is only in this room.
+  title?: string | null;
+  rule?: string | null;
+  decision_id?: string | null;
   // The model call that wrote the post; null for a person's, and when it is not known.
   provenance?: CallProvenance | null;
   source?: {
@@ -127,18 +132,65 @@ interface Post {
   ask_any?: boolean;
 }
 
-interface Decision {
-  verdict: Verdict;
-  text: string;
-  why: string;
-  seen: number;
+// A decision people made for a repo.
+export interface Made {
+  id: string;
+  title: string;
+  decided_at: string;
 }
+
+// What the ADR agent wrote for one post.
+export interface Written {
+  id: string;
+  view: "ready" | "settle" | "decided";
+  // What to settle first, for that view alone.
+  question: string | null;
+  title: string;
+  stands: string;
+  why: string;
+  rule: string;
+  // The heading of the rules file the rule goes under, or empty.
+  heading: string;
+  points: string[];
+  // What says it already: a decision, or a line of the rules file.
+  said_by: { decision?: Made; line?: string } | null;
+  // What it goes against. replaced: the proposal takes that decision's place already.
+  decisions: (Made & { replaced: boolean })[];
+  lines: { number: number; text: string }[];
+  file: string;
+  // No coding task has read the repo's rules file yet, so the ADR agent wrote without it.
+  unread: boolean;
+  provenance?: CallProvenance | null;
+}
+
+// The decision form of one post.
+export interface DecisionDraft {
+  // Why the ADR agent can't write, and what to do. Null when it can.
+  problem: string | null;
+  // The models an ask tries, in order.
+  model: string;
+  // Whether the viewer may add a decision to the repo, and the name of its rules file.
+  adds: boolean;
+  file: string;
+  draft: Written | null;
+  writing: boolean;
+  // Why the last ask gave nothing.
+  failed: string | null;
+}
+
+// A decision names the ADR agent's draft, or has its owner's own words.
+export type Ruling = { seen: number } & (
+  | { verdict: Verdict; text: string; why: string }
+  | { draft: string; add: boolean; replaces: string[]; lines: number[] }
+);
 
 const base = "/v1/chatroom";
 const on = ["chatroom"] as const;
 const changes = [{ kinds: on }];
 const room = () => read<Room>(`${base}/room`, { on: ["chatroom", "account", "config"] });
 const setting = { changes, shows: shows(room(), (answer: Room) => answer) };
+const of = (entry: string) => `${base}/entries/${encodeURIComponent(entry)}`;
+const draft = (entry: string) => read<DecisionDraft>(`${of(entry)}/draft`, { on: ["chatroom", "account", "config"] });
 const post = (body: object) => ({ method: "POST", body: JSON.stringify(body) });
 
 export const chatroomApi = {
@@ -153,8 +205,11 @@ export const chatroomApi = {
   },
   postChatEntry: (entry: Post, request_id: string) =>
     send<Entry>(`${base}/entries`, post({ ...entry, request_id }), { changes }),
-  decideChatProposal: (id: string, decision: Decision, request_id: string) =>
-    send<{ decision: Entry; affected: Entry[] }>(`${base}/proposals/${encodeURIComponent(id)}/decision`, post({ ...decision, request_id }), { changes }),
+  chatDraft: draft,
+  askAdrAgent: (entry: string, note: string, model: string, request_id: string) =>
+    send<DecisionDraft>(`${of(entry)}/draft`, post({ note, model, request_id }), { changes, shows: shows(draft(entry), (answer: DecisionDraft) => answer) }),
+  decideInChat: (entry: string, ruling: Ruling, request_id: string) =>
+    send<{ decision: Entry; affected: Entry[] }>(`${of(entry)}/decision`, post({ ...ruling, request_id }), { changes: [...changes, { kinds: ["decision"] }] }),
   setChatAgents: (generation: number, model: string | null, request_id: string) =>
     send<Room>(`${base}/agents`, { method: "PUT", body: JSON.stringify(model ? { enabled: true, generation, model, request_id } : { enabled: false, generation }) }, setting),
   retryChatSetup: (generation: number, request_id: string) =>

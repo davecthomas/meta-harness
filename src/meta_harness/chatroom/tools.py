@@ -66,7 +66,7 @@ REASONS = (
     "alternative",
     "question",
 )
-# ai.ask counts UTF-8 bytes of the entire encoded call. Leave room under model.MOST_REQUEST_BYTES for the
+# ai.ask counts UTF-8 bytes of the entire encoded call. Leave room under model.TURN.max_bytes for the
 # instructions, charter, writing rules, skill chain, schema and envelope.
 CONTEXT_BYTES = 2700
 

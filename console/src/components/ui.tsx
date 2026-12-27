@@ -109,6 +109,11 @@ export function ScrollFold({ what, count, children }: { what: string; count: num
   );
 }
 
+// The small title over one part of a box, such as a fact and its value.
+export function PartTitle({ children }: { children: ReactNode }) {
+  return <Text size="xs" fw={600} c="dimmed" tt="uppercase">{children}</Text>;
+}
+
 // The heading of a part of a section, a step under SectionTitle: what the few lines under it are about.
 export function SubTitle(props: { children: ReactNode; mt?: string | number; mb?: string | number }) {
   return <Title order={3} size="h5" mt={props.mt} mb={props.mb ?? 4}>{props.children}</Title>;

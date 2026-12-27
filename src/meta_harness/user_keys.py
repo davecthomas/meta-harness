@@ -103,6 +103,9 @@ PROJECT_TAG = "project"
 # the one holding the job's other models, which the gateway tries when the first cannot be used. The header
 # never leaves this process.
 JOB_HEADER = "X-MH-Job"
+# Agent Chat's jobs, the architects' turns and the ADR agent's. A room is one person's, so only that person's own keys
+# pay for a call it makes, and only for the models they confirmed. Nobody needs these keys to work on a goal.
+OWN_KEYS = ("chatroom", "decision")
 # Set with _resolve by a service that can read the database: a payer's profile for one job, registered with
 # the gateway, or None when the job has no second model for them.
 _job_profile: Callable[[str, str], str | None] | None = None
@@ -202,8 +205,8 @@ def stamp(request: httpx.Request) -> None:
     that user's keys. Every HTTP client passes here (retrying.py), so no caller names the profile itself.
 
     Left alone: a call to anywhere else, a run's own call under its grant (the grant names the profile), a
-    call with nobody to pay for it, and a call for someone the deployment's keys pay for. Agent Chat requires
-    the owner's own keys, even for an admin, and only the fallbacks confirmed for this turn.
+    call with nobody to pay for it, and a call for someone the deployment's keys pay for. A job of OWN_KEYS requires
+    the owner's own keys, even for an admin, and only the fallbacks confirmed for this call.
 
     Raises:
         NoKeys: The payer has set no key, and their work is not the deployment's to pay for.
@@ -220,7 +223,7 @@ def stamp(request: httpx.Request) -> None:
         and request.url.path in PROFILE_PATHS
         and request.headers.get("Authorization") == f"Bearer {key}"
     )
-    if job == "chatroom":
+    if job in OWN_KEYS:
         who = payer()
         if (
             not signed
@@ -421,8 +424,8 @@ def remove(email: str, provider: str, transport: httpx.BaseTransport | None = No
 
 
 def job_id(email: str, job: str) -> str:
-    """Give each confirmed chat order its own id so a later turn cannot overwrite a live profile."""
-    if job == "chatroom":
+    """Give each order confirmed for a job of OWN_KEYS its own id, so a later call cannot overwrite a live profile."""
+    if job in OWN_KEYS:
         order = hashlib.sha256("\0".join(chat_models()).encode()).hexdigest()[:16]
         return f"{user_id(email)}.{job}.{order}"
     return f"{user_id(email)}.{job}"

@@ -52,6 +52,10 @@
     "engine": "claude",
     "model": "claude-haiku-4-5"
   },
+  "decision": {
+    "engine": "claude",
+    "model": "claude-opus-5-5"
+  },
   "lessons": {
     "engine": "claude",
     "model": "claude-haiku-4-5",

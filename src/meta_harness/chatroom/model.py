@@ -1,10 +1,13 @@
-"""The Chatroom job. Each turn uses the order its owner confirmed, on that owner's keys.
+"""Agent Chat's two jobs: the architects' turns, and the ADR agent's (chatroom/adr.py). Each call uses the order its
+owner confirmed, on that owner's keys, and both jobs spend from the same two limits.
 
 The room serializes turns for an owner. The ledger counts the costs the gateway reports, so a call already
 under way can take a balance past zero. A writing check never buys its speaker another call. When it withholds an
 automatic reply, another seat tries, within the thread's room (agents.py).
 """
 
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -18,19 +21,37 @@ from meta_harness.run_service import routing, writing
 from meta_harness.work import Work
 
 JOB = "chatroom"
-NO_MODEL = "Ask a sysadmin to choose a model for Agent Chat in Configuration."
+# The ADR agent's job. The Costs page shows it apart, and the room's two limits hold it too.
+DECISION = "decision"
+NO_MODEL = 'Ask a sysadmin to choose a model for "{job}" in Configuration.'
 MODEL_CHANGED = "The Agent Chat model list changed. Check the new order before turning agents on again."
-PURPOSES = (JOB, "writing.chatroom")
-# The most tokens one answer may be. A full proposal is about 500, and a model that cannot stop thinking spends
-# the rest on that.
-MOST_TOKENS = 2048
-# How much the model thinks first, as the gateway's own level, which it applies to each provider. An architect
-# restates a run's records, so none: thinking counts toward the answer's limit, and once used all of it.
-THINKING = "off"
-# The most UTF-8 bytes one whole request may be (ai.ask's max_input_tokens): the instructions, the charter, the writing
-# rules, the skill chain, the answer's schema and tools.CONTEXT_BYTES of records. The largest is a turn on a note with
-# five matching threads, which the tests hold to this.
-MOST_REQUEST_BYTES = 16384
+ADR_CHANGED = "The ADR agent's model list changed. Check the new order, then ask again."
+PURPOSES = (JOB, DECISION, "writing.chatroom")
+
+
+@dataclass(frozen=True)
+class Call:
+    """What one call may use. changed: what its owner reads when its model list is not the one they confirmed."""
+
+    # The most tokens one answer may be, with what the model thinks first.
+    max_tokens: int
+    # The most UTF-8 bytes one whole request may be (ai.ask's max_input_tokens): the instructions, the charter, the
+    # writing rules, the skill chain, the answer's schema and the records.
+    max_bytes: int
+    # How much the model thinks first, as the gateway's own level, which it applies to each provider.
+    thinking: str
+    seconds: float
+    changed: str
+
+
+# A full proposal is about 500 tokens, and a model that cannot stop thinking spends the rest on that. An architect
+# restates a run's records, so none: thinking counts toward the answer's limit, and once used all of it. The largest
+# request is a turn on a note with five matching threads, with tools.CONTEXT_BYTES of records, which the tests hold to
+# this.
+TURN = Call(max_tokens=2048, max_bytes=16384, thinking="off", seconds=ai.SECONDS, changed=MODEL_CHANGED)
+# The ADR agent reads the repo's whole rules file, its decisions and the thread, and weighs them before it writes. Its
+# answer is about 700 tokens, and the rest is for that. A person waits for it in an open form, so it may take minutes.
+WRITE = Call(max_tokens=8192, max_bytes=131072, thinking="medium", seconds=150.0, changed=ADR_CHANGED)
 DAY = spend.limit(
     spend.Limit(
         name="chatroom day",
@@ -75,23 +96,25 @@ def _valid(models: list[str], kept: catalog.Catalog | None = None) -> bool:
     )
 
 
-def _filed() -> list[str]:
+def _filed(job: str = JOB) -> list[str]:
     """The shipped order, checked even if the file changes while the service is running."""
     try:
         planner = ai_models.planner_file()
-        if not isinstance(planner.get("job_fallbacks", {}).get(JOB, []), list):
+        if not isinstance(planner.get("job_fallbacks", {}).get(job, []), list):
             raise ValueError
-        filed = ai_models.chatroom_defaults(planner)
+        filed = ai_models.defaults(job, planner)
         if not _valid(filed):
             raise ValueError
         return filed
     except (AttributeError, KeyError, TypeError, ValueError, FileNotFoundError) as err:
-        raise ai.NoModel("Check the Agent Chat models and fallbacks in config/planner.json.") from err
+        name = ai_models.BY_KEY[job].name
+        raise ai.NoModel(f'Check the models and fallbacks of "{name}" in config/planner.json.') from err
 
 
 def check_settings() -> None:
     """Check the shipped choice for older deployments and set up personal profiles at service startup."""
-    _filed()
+    for job in user_keys.OWN_KEYS:
+        _filed(job)
     user_keys.backend()
     user_keys.install(user_keys_api.resolve, user_keys_api.job_profile, user_keys_api.providers_of)
 
@@ -103,13 +126,13 @@ def _owner(owner: str) -> str:
     return owner
 
 
-def _models() -> list[str]:
-    """Only a missing job inherits the file's order. A saved empty list turns agents off."""
-    chosen = ai_models.call_models(JOB)
+def _models(job: str = JOB) -> list[str]:
+    """Only a missing job inherits the file's order. A saved empty list turns the job off."""
+    chosen = ai_models.call_models(job)
     if chosen is None:
-        chosen = _filed()
+        chosen = _filed(job)
     if not _valid(chosen, catalog.current()):
-        raise ai.NoModel(NO_MODEL)
+        raise ai.NoModel(NO_MODEL.format(job=ai_models.BY_KEY[job].name))
     return chosen
 
 
@@ -130,14 +153,14 @@ def _usable(owner: str, models: list[str]) -> list[str]:
     raise user_keys.NoKeys(f"Add a key for {names} in Settings to use agents.")
 
 
-def status(owner: str) -> dict:
-    """The owner's model and UTC balances. A settings or key problem leaves the notebook usable."""
+def status(owner: str, job: str = JOB) -> dict:
+    """The job's models and the owner's UTC balances. A settings or key problem leaves the notebook usable."""
     owner = _owner(owner)
     now = datetime.now(UTC)
     result: dict = {"model": "", "problem": None, "invalid": False}
     with Work.as_user(owner).run() as work:
         try:
-            models = _models()
+            models = _models(job)
             result["model"] = _confirmation(models)
             _usable(owner, models)
             if not ai.gateway_configured():
@@ -160,6 +183,13 @@ def status(owner: str) -> dict:
                 result["problem"] = result["problem"] or "Muxxy couldn't check your Agent Chat budget. Try again."
             result[period] = {"limit_usd": float(limit), "remaining_usd": float(left), "resets_at": reset.isoformat()}
     return result
+
+
+def over(owner: str) -> str | None:
+    """What an owner reads when a limit would refuse their next call, for a form that says so before they ask."""
+    owner = _owner(owner)
+    reached = spend.over(Work.as_user(owner).paid_by(owner), JOB)
+    return str(reached) if reached else None
 
 
 def chain() -> list[skill_chain.Link]:
@@ -186,42 +216,68 @@ async def ask(
 
     The answer comes back unchecked. voices.pick or Invitation.read holds the rules for it and says what broke.
     """
+    naming = "names" in schema.get("properties", {})
+    return await call(
+        JOB,
+        TURN,
+        owner,
+        role,
+        repo,
+        confirmed_model,
+        prompts.render("chatroom-name") if naming else prompts.render("chatroom-turn-v2"),
+        prompts.render("chatroom-input", records=prompt),
+        schema,
+        chain=None if naming else chain,
+        goal_id=goal_id,
+        task_id=task_id,
+    )
+
+
+async def call(
+    job: str,
+    kind: Call,
+    owner: str,
+    role: str,
+    repo: str,
+    confirmed_model: str,
+    system: prompts.Prompt,
+    records: prompts.Prompt,
+    schema: dict,
+    *,
+    chain: Callable[[], Sequence[skill_chain.Link]] | None = None,
+    goal_id: str = "",
+    task_id: str = "",
+) -> tuple[dict, CallProvenance]:
+    """One paid call for a room's owner, on the models they confirmed. chain: gives the skills the answer runs, asked as
+    the owner, whose tone they take. The answer comes back unchecked, with the call that made it.
+
+    Raises:
+        errors.NotNow: The model list is not the one the owner confirmed.
+        user_keys.NoKeys: The owner has no key for any of the models.
+        spend.OverLimit: A limit is reached.
+        ai.AiError: The model could not answer. It says nothing of the request, which is private.
+    """
     owner = _owner(owner)
     with Work.as_user(owner, role).paid_by(owner).about(repo).on(goal_id, task_id).run() as work:
-        models = _models()
+        models = _models(job)
         if _confirmation(models) != confirmed_model:
-            raise errors.NotNow(MODEL_CHANGED)
+            raise errors.NotNow(kind.changed)
         usable = _usable(owner, models)
-        records = prompts.render("chatroom-input", records=prompt)
         try:
             with user_keys.confirmed_chat_models(usable):
-                if "names" in schema.get("properties", {}):
-                    answer = await ai.ask(
-                        work,
-                        JOB,
-                        usable[0],
-                        writing_rules.after(charter.after(prompts.render("chatroom-name"))),
-                        records,
-                        schema,
-                        purpose=JOB,
-                        max_input_tokens=MOST_REQUEST_BYTES,
-                        max_tokens=MOST_TOKENS,
-                        extra={"thinking": THINKING},
-                    )
-                else:
-                    answer = await skill_chain.ask(
-                        work,
-                        JOB,
-                        usable[0],
-                        writing_rules.after(charter.after(prompts.render("chatroom-turn-v2"))),
-                        records,
-                        schema,
-                        chain=chain(),
-                        purpose=JOB,
-                        max_input_tokens=MOST_REQUEST_BYTES,
-                        max_tokens=MOST_TOKENS,
-                        extra={"thinking": THINKING},
-                    )
+                answer = await skill_chain.ask(
+                    work,
+                    job,
+                    usable[0],
+                    writing_rules.after(charter.after(system)),
+                    records,
+                    schema,
+                    chain=chain() if chain else (),
+                    max_input_tokens=kind.max_bytes,
+                    max_tokens=kind.max_tokens,
+                    timeout=kind.seconds,
+                    extra={"thinking": kind.thinking},
+                )
         except ai.AiError as err:
             # The gateway can repeat part of a private prompt in its refusal.
             if not err.sent:
