@@ -233,7 +233,7 @@ class Invitation:
             raise Rejected("text")
         kind = answer.get("kind")
         if signals:
-            if not self._adds_choice(kind, claim, why, alternative):
+            if not isinstance(kind, str) or not self._adds_choice(kind, claim, why, alternative):
                 return None
         elif not why:
             kind = "message"
@@ -262,7 +262,7 @@ class Invitation:
             post["note_type"] = NOTE_TYPES[kind]
         return post
 
-    def _adds_choice(self, kind: object, claim: list[str], why: str, alternative: str) -> bool:
+    def _adds_choice(self, kind: str, claim: list[str], why: str, alternative: str) -> bool:
         """Require the visible post to explain the choice, or what changes it, beyond the model's signal."""
         if kind not in store.POSTS or (self.note and kind == "message"):
             return False

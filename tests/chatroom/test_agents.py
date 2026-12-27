@@ -1024,7 +1024,9 @@ def test_unsolicited_choices_need_a_distinct_alternative_and_a_reason(kind: str,
     assert auto.read({**OPENING, "tool": "chat_reply", "signal": "changes_decision", "kind": kind, **change}) is None
 
 
-@pytest.mark.parametrize("change", [{"kind": "message"}, {"kind": "decision"}, {"tool": None}, {"signal": None}])
+@pytest.mark.parametrize(
+    "change", [{"kind": None}, {"kind": "message"}, {"kind": "decision"}, {"tool": None}, {"signal": None}]
+)
 def test_an_unsolicited_note_needs_a_choice_and_an_explicit_post(change: dict) -> None:
     note, _, _ = _invited()
     assert note.read({**OPENING, **change}) is None
