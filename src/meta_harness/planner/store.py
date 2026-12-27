@@ -520,15 +520,19 @@ def page_goals(
     mine: bool = False,
     sort: str | None = None,
     descending: bool = False,
+    system_health: bool | None = None,
 ) -> tuple[list[dict], int]:
     """One page of goals, newest first, and how many match in all. limit None: every goal that matches. sort: one
     of GOAL_SORTS, ordering the whole list before the page is cut; the goals that tie, and a blank, keep newest first. A goal its owner deleted (goal_cleanup.py) is
     left out unless deleted is set. mine: only the goals whoever is asking may change (owners.may_change), as the
-    Goals page's Only mine lists them; a sysadmin's list holds every user's goal without it."""
+    Goals page's Only mine lists them; a sysadmin's list holds every user's goal without it. system_health: True
+    keeps only System health goals (audience sysadmin), False leaves them out, None keeps both."""
     conditions = (["status = ANY(%s)"] if statuses else []) + ([] if deleted else ["deleted_at IS NULL"])
-    where, params = _seen(
-        f"WHERE {' AND '.join(conditions)}" if conditions else "", [statuses] if statuses else [], mine
-    )
+    values: list = [statuses] if statuses else []
+    if system_health is not None:
+        conditions.append("audience = %s" if system_health else "audience IS DISTINCT FROM %s")
+        values.append(owners.SYSADMIN)
+    where, params = _seen(f"WHERE {' AND '.join(conditions)}" if conditions else "", values, mine)
     tie = "created_at DESC, id"
     order = sorting.order_by(GOAL_SORTS, sort, descending, tie) if sort in GOAL_SORTS else tie
     with conn.cursor(row_factory=dict_row) as cur:

@@ -28,12 +28,12 @@ def app(migrated):  # noqa: F811
     )
 
 
-def test_spoken_answers_a_hash_and_no_entries(app) -> None:
+def test_spoken_answers_a_hash_and_the_entries_the_planner_has_declared(app) -> None:
     with TestClient(app) as client:
         answer = client.get("/v1/spoken")
     assert answer.status_code == 200
     body = answer.json()
-    assert set(body) == {"hash", "entries"} and body["entries"] == []
+    assert set(body) == {"hash", "entries"} and [e["path"] for e in body["entries"]] == ["/v1/goals"]
 
 
 def test_the_talk_routes_are_unspoken(app) -> None:

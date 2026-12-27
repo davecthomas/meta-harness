@@ -4,7 +4,6 @@ GET /health
 GET /v1/activity
 GET /v1/activity/merged
 GET /v1/admin/users/{email}/trust
-GET /v1/goals
 GET /v1/goals/types
 GET /v1/goals/{goal_id}
 GET /v1/goals/{goal_id}/cancel-effects
