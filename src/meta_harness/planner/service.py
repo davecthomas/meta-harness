@@ -2924,6 +2924,16 @@ def create_app(
         if spec is None:
             return None
         specs.check(spec)
+        if specs.by_path(spec):
+            # Read here, with the caller's access, so the text is the file's and never what the caller sent.
+            repo = specs.repo_named(spec.repo, names)
+            if repo is None:
+                raise errors.YoursToFix(
+                    f"{spec.repo} is not one of the goal's repos: name a repo of the goal, or load the specification "
+                    "as a file"
+                )
+            file = await spec_files.read_file(repo, str(spec.path))
+            return (spec.name or file.name).strip(), file.text, specs.Lives(specs.FILE, repo=repo, path=file.path)
         if spec.text is not None:
             if not spec.name:
                 raise errors.YoursToFix("a specification sent as text needs a name: its file name will do")
@@ -4338,7 +4348,7 @@ def create_app(
                 "or write the title and description yourself"
             ) from err
 
-    spec_draft.register(app, operator, spec_issue, spec_drafter)
+    spec_draft.register(app, operator, spec_issue, spec_drafter, readable)
     users.register(app, operator, events, role_ended)
     trust_api.register(app, operator, events, tracker)
     refresh.register(app, operator, events, tracker, tasks)
