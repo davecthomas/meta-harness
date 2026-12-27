@@ -4661,6 +4661,7 @@ def create_app(
             plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
         ),
+        clients.scheduler(),
     )
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)

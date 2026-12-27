@@ -365,7 +365,7 @@ def test_a_console_that_sends_its_commands_first_has_them_run_in_the_conversatio
         ws.send_json({"type": "end"})
         assert ws.receive_json()["reason"] == "you"
     [start] = gateway.started
-    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "run"]
+    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "find", "run"]
     assert "pages.tasks: Tasks. Opens the Tasks page. (takes nothing)" in start["tools"][-1]["description"]
     assert gateway.results[-1]["tool_call_id"] == "r-2" and gateway.results[-1]["is_error"] is False
     assert gateway.results[-1]["result"] == {
@@ -385,4 +385,4 @@ def test_a_console_from_before_commands_has_no_tool_to_run_one(served):  # noqa:
         assert ws.receive_json()["type"] == "started"
         assert _until_turn_end(ws)[0] == {"type": "suggest", "say": ["Tell me more", "Next"]}
         ws.send_json({"type": "end"})
-    assert [tool["name"] for tool in gateway.started[0]["tools"]] == ["needs", "goals", "goal", "plan", "task"]
+    assert [tool["name"] for tool in gateway.started[0]["tools"]] == ["needs", "goals", "goal", "plan", "task", "find"]
