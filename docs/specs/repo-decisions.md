@@ -26,18 +26,21 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 
 ## What we want
 
-- **Make this a decision.** Every post in a thread has this button, unless the post is a decision. It opens the
-  decision form under that post, so a decision needs no proposal first. On a proposal, Accept opens the same form,
-  and Decline stays as today.
+- **Make this a decision.** Every post in a thread has this button, unless it is a decision or an open proposal. It
+  opens the decision form under that post, so a decision needs no proposal first. An open proposal keeps "Settle
+  proposal": Accept opens the same form, and Decline stays as today. A decision is for the repo of the post it was
+  made from.
 - **The person steers and the ADR agent writes.** The form opens with one box, "Note to the ADR agent", and one
-  button, "Ask the ADR agent to write it". The note is optional. The first ask confirms once, naming the model and
-  both Agent Chat limits. The ADR agent reads the post, its thread, the note, the repo's root `AGENTS.md` as the
-  planner last saw it (`planner.repo_guidance`) and the repo's current decisions. It writes:
+  button, "Ask the ADR agent to write it". The note is optional. The first ask in a form asks once: it names the
+  model and says that each ask counts toward both Agent Chat limits. The ADR agent reads the post, its thread, the
+  note, the repo's root `AGENTS.md` as the planner last saw it (`planner.repo_guidance`) and the repo's current
+  decisions. For a repo whose file no coding run has read yet, it writes without the file and says so. It writes:
   - the decision: a title, what stands now and why
   - the rule that goes into `AGENTS.md`, in that file's style, and the heading it goes under
-  - one of three views: Ready to save, Change it first, or Already decided
+  - one of three views: Ready to save; Settle this first, with the question the thread leaves open; or Already
+    decided, with the decision or the line of `AGENTS.md` that says it
   - up to three points it weighed, one sentence each
-  - each current decision and each line of `AGENTS.md` the decision goes against, or the line that already says it
+  - each current decision and each line of `AGENTS.md` the decision goes against
 - **To change the wording, the person tells the ADR agent.** Once it has written, the box reads "Tell the ADR agent
   what to change", with the button "Ask for a change". The ADR agent then writes all of it again. The form has no
   field for the decision or the rule, so nobody types either. Each ask is one model call.
@@ -49,7 +52,8 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 - **Saving.** The box "Add to the repo's ADR and AGENTS.md" names the repo and starts ticked. "Save decision" asks
   once, and says that everyone who works in the repo can read the decision and its rule. The save names the ADR
   agent's draft. The service takes the decision and the rule from that draft, never from the request.
-  With the box clear, the decision stays in the room and changes nothing else, as today.
+  With the box clear, the decision stays in the room and changes nothing else, as today. The form offers the box
+  only to a person who may start a goal in that repo (`repo_access.goal_repos`).
 - **Without the ADR agent,** the form is today's: the person types what stands and why, and the decision stays in
   the room. That is so when agents are off, a key is missing or a limit is reached. The form says which, and what
   to do about it.
@@ -66,7 +70,8 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
   `speak-simply` and the four architects' voices are, so nobody changes them in the console. No shipped skill does
   either job today.
 - **A saved decision is a rule.** Agent Chat sends the decision and its rule, through `outbound.prepare`, to the
-  planner. The planner keeps each repo's decisions (`planner.repo_decision`) and adds the rule to
+  planner (`clients.planner()`). The planner checks that the person may start a goal in the repo, as it does for a
+  goal. It keeps each repo's decisions (`planner.repo_decision`) and adds the rule to
   `planner.repo_rule` with origin `decision`. It is a rule from the start, with no count of evidence. From there it
   takes a learned rule's path:
   - The next coding run that holds the repo's claim adds the rule to the file it read, word for word, under the
@@ -82,14 +87,17 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
   - If it was still waiting, no run is asked to write it.
   - If the file says it, the run that writes the new rule replaces that line. Until then, every run gets the new
     rule and the line it replaces.
+
+  A decision the person does not replace stays current.
 - **The Repos page gets an ADR tab,** after Activity. It lists each repo's current decisions, newest first: the
   title, what stands, who decided and when, and where the rule is: Waiting for a coding task, In a pull request,
   In AGENTS.md or Taken out of AGENTS.md. A row opens to the why, the rule, the decision it replaced and the ADR
   agent's model line. "Show replaced" adds the replaced decisions. "Propose a change" opens Agent Chat on a proposal
   that names the decision. Whoever sees a repo on the Health tab sees its decisions. Only the person who made a
   decision gets the link to its thread.
-- **Agent Chat says when the rule lands.** The report of a change to `AGENTS.md` names each decision its rules came
-  from.
+- **Agent Chat says when the rule lands.** The run service records its ask to write as a new version of the
+  `guidance_write_asked` event, which names the decisions. The report of a change to `AGENTS.md` names each
+  decision its rules came from.
 - **An accepted decision from before** that is not in the repo's ADR shows "Add to the repo's ADR", which opens the
   same form.
 
@@ -107,8 +115,9 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 - **One call, and no code.** An ADR agent that opened the repo would be a task run, with a run's cost and wait. The
   thread and the rules are enough to find a conflict, a missed alternative or a rule nobody can follow.
 - **No new limit.** An ask spends from the two limits the room already has.
-- **No approval step.** Whoever can post about a repo in Agent Chat can decide for it. The log says who and when,
-  and a later decision replaces an earlier one.
+- **No approval step, and no new access.** Whoever may start a goal in a repo may decide for it, by the rule that
+  goal uses (`repo_access.goal_repos`). With GitHub sign-in that is a person who can push to the repo, so they
+  could change `AGENTS.md` themselves. The log says who and when, and a later decision replaces an earlier one.
 
 ## Build order
 
@@ -127,13 +136,15 @@ console/src/features/repos, docs/technical-design.md, tests
 - A planner test: a saved decision is a waiting rule at once. A coding run that holds the claim is asked to add it
   word for word under its heading, and a decision that replaces another asks the run to replace the old line.
 - A planner test: a rule the file already says is marked as in the file, and no run is asked.
-- A planner test: a person who cannot reach a repo reads none of its decisions.
-- A run service test: a run gets a decided rule with its guidance until the file says it, and not after.
-- A chatroom test: a decision made from an insight needs no proposal, and one saved with the box clear reaches no
-  other service.
 - A planner test: a replaced decision's waiting rule reaches no run, and no run is asked to write it. A replaced
   rule the file says reaches runs as the line the new rule replaces.
+- A planner test: a person who may not start a goal in a repo cannot add a decision to it, and a person who cannot
+  reach a repo reads none of its decisions.
+- A run service test: a run gets a decided rule with its guidance until the file says it, and not after.
 - A run service test: in a repo whose root rules file is `CLAUDE.md`, the run is asked to write the rule there.
+- An events test: `guidance_write_asked` has a new version that names decisions, and its first version is unchanged.
+- A chatroom test: a decision made from an insight needs no proposal, and one saved with the box clear reaches no
+  other service.
 - A chatroom test: an ask is one call on the owner's keys under both limits. It keeps a draft, adds no post,
   invites no architect and saves no decision.
 - A chatroom test: the ask's call names `adr-review`, `agents-md-rule` and `speak-simply`, in that order.
