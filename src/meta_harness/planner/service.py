@@ -521,6 +521,22 @@ def _config_saved(kind: str, document: dict[str, Any]) -> None:
     tracker_accounts.saved(kind)
 
 
+def starts_with(pool: Any, scheme: str, spec: Any, site: dict | None, who: str) -> dict[str, str]:
+    """What a new goal of this user's starts with for a tracker: the tracker's own default, under what the
+    user chose for themselves (their Jira project). A choice the tracker no longer takes is left out: a
+    project the sysadmin stopped listing falls back to the default."""
+    defaults = spec.goal_defaults(site)
+    with pool.connection() as conn:
+        mine = settings.read(conn, who).planner.tracker_settings.get(scheme) or {}
+    # Their own account is not among these: New goal starts with it only where the tracker can assign it, and
+    # a goal that names no assignee uses its owner's (assignees.person_for).
+    asked = {setting.name for setting in spec.goal_settings} - {ASSIGNEE}
+    chosen = {name: value for name, value in mine.items() if name in asked and value}
+    if chosen and spec.check_goal({**defaults, **chosen}, site):
+        return defaults
+    return {**defaults, **chosen}
+
+
 def create_app(
     events: Events,
     tracker: Tracker,
@@ -2668,21 +2684,6 @@ def create_app(
             "install_urls": sorted({r["install_url"] for r in installed}),
         }
 
-    def starts_with(scheme: str, spec: Any, site: dict | None, who: str) -> dict[str, str]:
-        """What a new goal of this user's starts with for a tracker: the tracker's own default, under what the
-        user chose for themselves (their Jira project). A choice the tracker no longer takes is left out: a
-        project the sysadmin stopped listing falls back to the default."""
-        defaults = spec.goal_defaults(site)
-        with app.state.pool.connection() as conn:
-            mine = settings.read(conn, who).planner.tracker_settings.get(scheme) or {}
-        # Their own account is not among these: New goal starts with it only where the tracker can assign it, and
-        # a goal that names no assignee uses its owner's (assignees.person_for).
-        asked = {setting.name for setting in spec.goal_settings} - {ASSIGNEE}
-        chosen = {name: value for name, value in mine.items() if name in asked and value}
-        if chosen and spec.check_goal({**defaults, **chosen}, site):
-            return defaults
-        return {**defaults, **chosen}
-
     @app.get("/v1/trackers")
     def list_trackers(who: str = Depends(operator)) -> dict:
         """Every tracker the meta-harness supports, as its adapter describes it: its settings, for the console's
@@ -2705,7 +2706,9 @@ def create_app(
                     "goal_settings": [asdict(setting) for setting in spec.goal_settings],
                     # What a new goal starts with for them, from the tracker's settings: Jira's default project.
                     # The signed-in user's own choice comes first: their Jira project.
-                    "goal_defaults": starts_with(scheme, spec, set_up.get(scheme), who) if scheme in set_up else {},
+                    "goal_defaults": starts_with(app.state.pool, scheme, spec, set_up.get(scheme), who)
+                    if scheme in set_up
+                    else {},
                     "credentials": spec.credentials,
                     # The meta-harness's own tracker has nothing to set up: it is the choice of no tracker.
                     "configured": scheme in set_up or spec is own,
@@ -2996,8 +2999,8 @@ def create_app(
         So the checks the route runs before the pick read no repo name."""
         own_access = owners.asking() is not None and github_user.settings() is not None
         from_text = goal_types.plans_from_text(body.modality, body.spec is not None and body.spec.text is not None)
-        by_ref = body.refs or (body.spec is not None and body.spec.ref is not None)
-        if not (own_access and from_text) or by_ref or body.label:
+        by_ref = body.spec is not None and body.spec.ref is not None
+        if not (own_access and (from_text or body.refs)) or by_ref or body.label:
             raise errors.YoursToFix(
                 "Pick its repos: a goal that takes issues by label or by key, or plans from a specification issue, "
                 "needs them."
@@ -3086,7 +3089,7 @@ def create_app(
             # What the goal does not say starts as its creator's own choice, else the tracker's default: their
             # Jira project, else the site's default project.
             defaults = await asyncio.to_thread(
-                starts_with, chosen_tracker, spec, tracker_registry.settings(chosen_tracker), who
+                starts_with, app.state.pool, chosen_tracker, spec, tracker_registry.settings(chosen_tracker), who
             )
             body.tracker_settings = {**defaults, **body.tracker_settings}
         assigned = bool(spec and spec.takes_assigned(body.tracker_settings))
@@ -3112,7 +3115,8 @@ def create_app(
         if not pulled:
             await ready.chosen(bound_tracker(scheme, names, body.tracker_settings))
         loaded = await loaded_spec(body, scheme, names)
-        pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
+        # Refs of a goal whose repos Muxxy picks are checked once it has picked them, below.
+        pairs = [] if picks_repos else checked_refs(body.refs, names, scheme, body.tracker_settings)
         if watched is not None and not healing:
             body.title, body.statement = watch.title(str(body.label)), watch.statement(str(body.label))
         fields = {
@@ -3162,6 +3166,7 @@ def create_app(
         if picks_repos:
             reasons = await picked_for(body, who)
             new = dataclasses.replace(new, repos=list(reasons))
+            pairs = checked_refs(body.refs, list(reasons), scheme, body.tracker_settings)
         # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
         said: list[str] | None = [] if record is None else None
 
