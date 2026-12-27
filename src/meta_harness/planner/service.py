@@ -494,8 +494,10 @@ class GoalIn(BaseModel):
     @classmethod
     def _watch_switch(cls, data: Any) -> Any:
         """A spoken request turns a watch on or off with true or false: true is a watch with no limits."""
-        if isinstance(data, dict) and isinstance(data.get("watch"), bool):
-            return {**data, "watch": {} if data["watch"] else None}
+        if not isinstance(data, dict):
+            return data
+        if isinstance(data.get("watch"), bool):
+            return {**data, "watch": {} if data["watch"] is True else None}
         return data
 
     @model_validator(mode="before")
