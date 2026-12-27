@@ -27,17 +27,39 @@ CANDIDATE, WAITING, PROPOSED, KEPT, REMOVED = "candidate", "rule", "proposed", "
 LEARNED, STANDARD, DECIDED = "learned", "standard", "decision"
 # A rule Muxxy chose is removed when this many merged pull requests in a row lack it. One a person decided is not.
 MAX_MISSES = 2
-_MARKER = r"(?:[-*+]|\d+[.)])"
+_MARKER = r"(?:[-*+]|\d+[.)])[ \t]+"
+# A line that starts something of its own, whatever comes before it: a list item, a heading, a table's row or a fence.
+_STARTS = re.compile(rf"{_MARKER}|#{{1,6}}[ \t]|\||```")
+# What may stand between a sentence's words and the space around it.
+_OPENS, _CLOSES = r"[\"'*_(]*", r"[\"'*_)]*"
+
+
+def _parts(file: str) -> list[str]:
+    """Each paragraph, list item, heading and row of the file on one line, without its list marker, so a sentence that
+    goes on over several lines is read whole."""
+    parts: list[str] = []
+    goes_on = False
+    for line in map(str.strip, file.splitlines()):
+        if goes_on and line and not _STARTS.match(line):
+            parts[-1] += f" {line}"
+        elif line:
+            parts.append(re.sub(rf"^{_MARKER}", "", line))
+        # A heading or a row ends with its line.
+        goes_on = bool(line) and not line.startswith(("#", "|"))
+    return [" ".join(part.split()) for part in parts]
 
 
 def says(file: str, words: str) -> bool:
-    """Whether the file says these words as they are, as a line or a sentence of its own. Where its lines break does
-    not matter."""
-    wanted = re.sub(rf"^\s*{_MARKER}\s+", "", words).split()
+    """Whether the file says these words as they are, as a whole sentence, or several, of its own. Where its lines
+    break does not matter. The start or the end of a longer sentence is not the rule: it may say something else."""
+    wanted = " ".join(re.sub(rf"^\s*{_MARKER}", "", words).split())
     if not wanted:
         return False
-    starts = rf"(?:^[ \t]*(?:{_MARKER}[ \t]+)?|[.!?][\"'*_)]*\s+)"
-    return re.search(starts + r"\s+".join(map(re.escape, wanted)) + r"(?!\w)", file, re.MULTILINE) is not None
+    ends = (
+        rf"{_CLOSES}(?:\s|$)" if re.search(rf"[.!?]{_CLOSES}$", wanted) else rf"(?:[.!?]{_CLOSES}(?:\s|$)|{_CLOSES}$)"
+    )
+    whole = re.compile(rf"(?:^|[.!?]{_CLOSES}\s){_OPENS}{re.escape(wanted)}{ends}")
+    return any(whole.search(part) for part in _parts(file))
 
 
 def settled(file: str, words: str, lines: Iterable[str] = ()) -> bool:

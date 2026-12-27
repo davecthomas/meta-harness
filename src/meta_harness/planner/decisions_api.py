@@ -17,7 +17,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import inbound, owners, work
+from meta_harness import inbound, owners, spoken, work
 from meta_harness.planner import decisions, reach
 
 log = logging.getLogger("meta_harness.planner")
@@ -68,7 +68,12 @@ def register(
             for decision in repo["decisions"]:
                 decision["pr_url"] = urls.get(decision.pop("task_id") or "", "")
 
-    @app.post("/v1/repo-decisions")
+    @app.post(
+        "/v1/repo-decisions",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Agent Chat saves a decision once a person has read what its ADR agent wrote.")
+        ),
+    )
     async def save(body: DecisionIn, who: inbound.Caller = Depends(caller)) -> dict:
         """Keeps the decision and its rule: `{id}`. The same save sent again answers with the decision it made."""
         person = owners.asking()
@@ -80,7 +85,21 @@ def register(
         decisions.changed(events, repo)
         return {"id": made}
 
-    @app.get("/v1/repo-decisions")
+    @app.get(
+        "/v1/repo-decisions",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                says="Lists what people decided about each repo, and whether each decision's rule is in the repo's "
+                "rules file.",
+                phrases=(
+                    "what have we decided about our repos",
+                    "list the decisions for our repos",
+                    "which decisions are still waiting to go into the rules file",
+                ),
+                takes={"replaced": spoken.Input.switch()},
+            )
+        ),
+    )
     async def listed(replaced: bool = False, who: inbound.Caller = Depends(caller)) -> dict:
         """`{repos: [{repo, file, decisions}]}`: each decision with its rule and its `place`, which is waiting,
         pull_request (with `pr_url`), in_file or taken_out. replaced: the replaced ones too, whose place is

@@ -1,6 +1,7 @@
 """Rules Muxxy learns about a repo and writes into its AGENTS.md (planner/lessons.py, docs/technical-design.md, "Repository guidance")."""
 
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,8 +30,13 @@ def database():
 
 
 @pytest.fixture
-def repo(database) -> str:
-    return f"o/r-{uuid.uuid4().hex[:8]}"
+def repo(database) -> Iterator[str]:
+    """A repo of the test's own. Its rules go at the end, since the check of kept rules reads every repo there is."""
+    name = f"o/r-{uuid.uuid4().hex[:8]}"
+    yield name
+    with db.connect(autocommit=True) as conn:
+        for table in ("repo_decision", "repo_rule", "repo_guidance"):
+            conn.execute(f"DELETE FROM planner.{table} WHERE repo = %s", (name,))
 
 
 @pytest.fixture

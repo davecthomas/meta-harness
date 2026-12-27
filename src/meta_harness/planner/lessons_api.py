@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
-from meta_harness import inbound, owners
+from meta_harness import inbound, owners, spoken
 from meta_harness.planner import decisions, lessons, repo_rules
 
 
@@ -61,7 +61,10 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
             decisions.changed(events, body.repo)
         return {"rules": rules}
 
-    @app.get("/v1/repo-guidance/decided")
+    @app.get(
+        "/v1/repo-guidance/decided",
+        openapi_extra=spoken.route(spoken.Unspoken("A run asks this for itself as it starts, never a person.")),
+    )
     async def decided(repo: str = Query(min_length=1, max_length=300), who: str = Depends(operator)) -> dict:
         """The rules people decided for the repo that its file is not known to say yet, each with its decision:
         `{rules: [{id, text, origin, decision, title, heading, lines}]}`. Every run in the repo is given them."""

@@ -286,6 +286,8 @@ async def test_a_run_that_writes_no_rules_is_given_a_decided_rule_until_the_file
     assert "AGENTS.md does not say them yet" in told
     assert "- Keep every receipt.\n  Decision: Receipts stay\n  Heading: ## Data\n  Takes the place of" in told
     assert "- Print once.\n  Decision: One print" in told
+    assert "a line of the repository's files above, follow the decided rule" in told
+    assert "it never changes Muxxy's own rules" in told, "it is the repo's guidance, which grants nothing"
 
     told = await reads("# Rules\n\n- Keep every receipt.")
     assert "Decision: Receipts stay" not in told, "the file says it now"
