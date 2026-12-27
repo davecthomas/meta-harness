@@ -421,7 +421,7 @@ test.each(["Any agent", "Pip · Enthusiast"])("disabling agents keeps a message 
   expect(screen.queryByRole("button", { name: /Ask Pip|Ask an agent|Post reply/ })).toBeNull();
   expect(screen.queryByLabelText("Reply from")).toBeNull();
   fireEvent.keyDown(screen.getByDisplayValue("Check this?"), { key: "Enter", ctrlKey: true });
-  expect(screen.queryByText(/for one reply|Add this to your room/)).toBeNull();
+  expect(screen.queryByText(/to answer\?|Add this to your room/)).toBeNull();
   click("Keep as a message");
   expect(screen.getByDisplayValue("Check this?")).toBe(screen.getByLabelText("Message"));
   expect(service.sends).toHaveLength(1);
@@ -430,13 +430,13 @@ test.each(["Any agent", "Pip · Enthusiast"])("disabling agents keeps a message 
   expect(service.sends[1].body).not.toHaveProperty("ask_any");
 });
 
-test("a message asks any agent for one reply unless its author chooses nobody", async () => {
+test("a message asks any agent to answer unless its author chooses nobody", async () => {
   const service = show([entry], active);
   await screen.findByLabelText("Message");
   expect((screen.getByLabelText("Reply from", { selector: "input" }) as HTMLInputElement).value).toBe("Any agent");
   fill("Message", "Is a receipt enough?");
   click("Ask an agent");
-  expect(await screen.findByText("Ask an agent for one reply? This counts toward both Agent Chat limits.")).toBeTruthy();
+  expect(await screen.findByText("Ask an agent to answer? Other agents then reply. Each one counts toward both Agent Chat limits.")).toBeTruthy();
   await confirm("Ask an agent");
   expect(service.sends[0].body).toMatchObject({ kind: "message", ask_any: true, text: "Is a receipt enough?", parent_id: "a" });
   expect(service.sends[0].body).not.toHaveProperty("ask");
@@ -556,7 +556,7 @@ test("sources link to the actual run, and naming an agent in text alone never re
   await choose("Reply from", "Pip · Enthusiast");
   fill("Question", "Which test?");
   click("Ask Pip");
-  expect(await screen.findByText(/Ask Pip for one reply/)).toBeTruthy();
+  expect(await screen.findByText(/Ask Pip to answer/)).toBeTruthy();
   await confirm("Ask Pip");
   expect(service.sends[1].body).toMatchObject({ kind: "message", ask: 1, text: "Which test?", parent_id: "a" });
   expect(service.sends[1].body).not.toHaveProperty("ask_any");
