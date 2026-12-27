@@ -531,3 +531,234 @@ def test_an_id_find_did_not_return_and_an_entry_that_is_no_page_are_refused_by_o
     result, failed, took = _open(_session(Service(), GOALS), screen, id=GOALS["id"])
     assert failed and result == {"error": talk_actions.NOT_A_PAGE} and took.refused == talk_actions.WHY_NOT_A_PAGE
     assert screen.frames == []
+
+
+# Inputs: each is filled from what the person said and checked by its kind before any call.
+class Reads(Writes):
+    """A service that answers a read by its path, and notes each call's path and body."""
+
+    def __init__(self, answers: dict[str, object]) -> None:
+        super().__init__({})
+        self.answers = answers
+
+    def call(self, work, method, path, query=None, body=None):
+        if method == "GET" and path in self.answers:
+            return self.answers[path]
+        return super().call(work, method, path, query, body)
+
+
+REPOS = {"repos": [{"name": "acme/web"}, {"name": "acme/api"}, {"name": "other/api"}]}
+SPECS = {"files": [{"path": "docs/specs/voice-everywhere.md"}, {"path": "docs/specs/voice-find.md"}]}
+HEALTH = {
+    "problems": [
+        {"signature": "sig-77", "summary": "A task is stuck in review.", "message": "task stuck"},
+        {"signature": "sig-78", "summary": "The queue is slow.", "message": "slow queue"},
+    ],
+    "quiet": [],
+}
+PULLS = {
+    "id": "GET /v1/repos/{owner}/{name}/pulls",
+    "method": "GET",
+    "path": "/v1/repos/{owner}/{name}/pulls",
+    "says": "Lists pull requests.",
+    "phrases": ["list pulls"],
+    "takes": {"repo": {"kind": "repo"}},
+    "changes": False,
+}
+FILE_IT = {
+    **DRAFT,
+    "id": "POST /v1/sysadmin/health/{signature}/file",
+    "path": "/v1/sysadmin/health/{signature}/file",
+    "takes": {"signature": {"kind": "words"}},
+    "at_once": True,
+}
+NEW_GOAL = {
+    **DRAFT,
+    "at_once": True,
+    "takes": {
+        "repos": {"kind": "repos"},
+        "spec.path": {"kind": "spec"},
+        "refs": {"kind": "issues"},
+        "spec.ref": {"kind": "issues"},
+        "tracker": {"kind": "choice", "choices": [{"words": ["jira"], "value": "jira"}]},
+        "watch": {"kind": "switch"},
+        "count": {"kind": "number"},
+        "autonomy": {
+            "kind": "choice",
+            "choices": [{"words": ["chill", "ask"], "value": "ask"}, {"words": ["yolo"], "value": "yolo"}],
+        },
+    },
+}
+READS = {
+    "/v1/repos": REPOS,
+    "/v1/repos/acme/web/spec-files": SPECS,
+    "/v1/sysadmin/health": HEALTH,
+}
+
+
+def _go(entry: dict, service: Service, **given: object) -> tuple[dict, bool]:
+    screen = Screen()
+    screen.console.speaks("Go")
+    result, failed, _ = _do(_session(service, entry), screen, id=entry["id"], **given)
+    return result, failed
+
+
+def test_owner_and_name_are_filled_from_one_repo_said_by_the_part_after_the_owner():
+    service = Reads(READS)
+    result, failed, _ = _ask(_session(service, PULLS), id=PULLS["id"], repo="web")
+    assert not failed
+    assert service.calls[-1] == (ANA, "GET", "/v1/repos/acme/web/pulls", None)
+
+
+def test_a_repo_name_that_fits_several_is_asked_about_and_nothing_is_called():
+    service = Reads(READS)
+    result, failed, _ = _ask(_session(service, PULLS), id=PULLS["id"], repo="api")
+    assert not failed and result["found"] == 2 and result["which"] == ["acme/api", "other/api"]
+    assert [call[2] for call in service.calls] == ["/v1/repos"] or service.calls == []
+    assert not any(call[1] == "GET" and call[2].endswith("/pulls") for call in service.calls)
+
+
+def test_a_repo_that_is_not_the_persons_is_not_found():
+    result, failed, _ = _ask(_session(Reads(READS), PULLS), id=PULLS["id"], repo="nowhere")
+    assert not failed and result["found"] == 0
+
+
+def test_a_problems_signature_comes_from_the_health_list_not_the_title_said():
+    service = Reads(READS)
+    result, failed = _go(FILE_IT, service, signature="the stuck task problem")
+    assert not failed
+    assert service.calls[-1][2] == "/v1/sysadmin/health/sig-77/file"
+    assert "stuck" not in service.calls[-1][2]
+
+
+def test_a_problem_that_matches_none_is_refused_before_any_change():
+    service = Reads(READS)
+    result, failed = _go(FILE_IT, service, signature="unknown thing")
+    assert not failed and result["found"] == 0
+    assert not any(call[1] == "POST" for call in service.calls)
+
+
+def test_a_spec_said_by_its_words_finds_its_file_and_a_name_fitting_two_asks_which():
+    service = Reads(READS)
+    _go(NEW_GOAL, service, repos=["web"], **{"spec.path": "voice everywhere"})
+    assert service.bodies[-1] == {"repos": ["acme/web"], "spec": {"path": "docs/specs/voice-everywhere.md"}}
+    service = Reads(READS)
+    result, failed = _go(NEW_GOAL, service, repos=["web"], **{"spec.path": "voice"})
+    assert not failed and result["found"] == 2
+    assert not any(call[1] == "POST" for call in service.calls)
+
+
+def test_a_spec_needs_one_named_repo():
+    result, failed = _go(NEW_GOAL, Reads(READS), **{"spec.path": "voice everywhere"})
+    assert failed and "repo" in result["error"]
+
+
+def test_an_issue_key_is_given_the_prefix_of_the_goals_tracker_or_the_one_the_call_names(goal_is_export):
+    service = Reads({**READS, "/v1/goals/g-7": {"tracker": "jira"}})
+    takes = {"goal_id": {"kind": "goal"}, "refs": {"kind": "issues"}}
+    add = {**CANCEL, "takes": takes, "at_once": True}
+    screen = Screen()
+    screen.console.speaks("Add it")
+    _do(_session(service, add), screen, id=add["id"], goal="Export", refs=["VL-1523"])
+    assert service.bodies[-1] == {"refs": ["jira:VL-1523"]}
+    service = Reads(READS)
+    _go(NEW_GOAL, service, tracker="Jira", refs="vl-9")
+    assert service.bodies[-1] == {"tracker": "jira", "refs": ["jira:VL-9"]}
+
+
+def test_a_number_with_its_repo_is_a_ref_and_a_single_ref_stays_one():
+    service = Reads(READS)
+    _go(NEW_GOAL, service, repos=["web"], refs=["#12", "acme/api#3"], **{"spec.ref": "VL-1400"})
+    body = service.bodies[-1]
+    assert body["refs"] == ["github:acme/web#12", "github:acme/api#3"] and body["spec"] == {"ref": "github:VL-1400"}
+
+
+def test_a_number_with_no_repo_and_a_word_that_is_no_key_are_refused():
+    for refs in (["12"], ["soon"]):
+        service = Reads(READS)
+        result, failed = _go(NEW_GOAL, service, refs=refs)
+        assert failed and not any(call[1] == "POST" for call in service.calls)
+
+
+def test_yolo_becomes_its_value_and_a_choice_not_on_the_list_is_refused_before_any_call():
+    service = Reads(READS)
+    _go(NEW_GOAL, service, autonomy="YOLO")
+    assert service.bodies[-1] == {"autonomy": "yolo"}
+    service = Reads(READS)
+    result, failed = _go(NEW_GOAL, service, autonomy="reckless")
+    assert failed and service.calls == []
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "kept"),
+    [("count", "12", 12), ("count", 2.5, 2.5), ("count", True, None), ("count", "many", None)]
+    + [("watch", "Yes", True), ("watch", "off", False), ("watch", "maybe", None), ("watch", 1, None)],
+)
+def test_a_number_and_a_switch_are_checked_by_their_kind(name: str, value: object, kept: object):
+    service = Reads(READS)
+    result, failed = _go(NEW_GOAL, service, **{name: value})
+    if kept is None:
+        assert failed and service.calls == []
+    else:
+        assert service.bodies[-1] == {name: kept}
+
+
+def test_round_and_finding_are_whole_numbers_from_the_number_said():
+    dismiss = {
+        **DRAFT,
+        "id": "POST /v1/tasks/{task_id}/reviews/{round_no}/findings/{finding}/dismiss",
+        "path": "/v1/reviews/{round_no}/findings/{finding}/dismiss",
+        "takes": {"round_no": {"kind": "number"}, "finding": {"kind": "number"}},
+        "at_once": True,
+    }
+    service = Reads(READS)
+    _go(dismiss, service, round_no="2", finding=3)
+    assert service.calls[-1][2] == "/v1/reviews/2/findings/3/dismiss"
+    result, failed = _go(dismiss, Reads(READS), round_no=1.5, finding=3)
+    assert failed
+
+
+def test_a_person_is_found_by_email_or_first_name_in_the_users_list():
+    users = {"users": [{"email": "bo@acme.test", "first_name": "Bo"}, {"email": "cy@acme.test", "first_name": "Cy"}]}
+    invite = {**DRAFT, "id": "POST /v1/admin/users/{email}/x", "path": "/v1/admin/users/{email}/x"}
+    invite = {**invite, "takes": {"email": {"kind": "words"}}, "at_once": True}
+    for said in ("Cy", "cy@acme.test"):
+        service = Reads({"/v1/admin/users": users})
+        _go(invite, service, email=said)
+        assert service.calls[-1][2] == "/v1/admin/users/cy%40acme.test/x"
+
+
+def test_a_statement_the_draft_route_wrote_is_stored_whole_up_to_4000_characters():
+    service, screen = Writes({}), Screen()
+    session = _session(service, DRAFT)
+    drafted = "word " * 799 + "end."
+    talk_actions.note_draft(session, drafted)
+    screen.console.speaks("Create it")
+    question = _do(session, screen, id=DRAFT["id"], statement=drafted)[0]["ask"]
+    screen.console.speaks("Yes")
+    _do(session, screen, id=question["id"])
+    assert len(drafted) > talk_actions.WORDS_MOST and service.bodies == [{"statement": drafted}]
+    # What the person says is still cut at 2000.
+    assert len(talk_actions.words(drafted + drafted, talk_actions.DRAFT_MOST) or "") == talk_actions.DRAFT_MOST
+
+
+def test_a_statement_the_draft_route_wrote_reaches_the_goal_whole_through_ask_then_do():
+    drafted = "word " * 799 + "end."
+    draft_from_spec = {
+        **DRAFT,
+        "id": "POST /v1/goals/draft-from-spec",
+        "path": talk_actions.DRAFT_PATH,
+        "says": "Drafts a goal.",
+        "takes": {},
+        "changes": False,
+        "question": True,
+    }
+    service, screen = Writes({"title": "T", "statement": drafted}), Screen()
+    session = _session(service, draft_from_spec, DRAFT)
+    result, failed, _ = _ask(session, id=draft_from_spec["id"])
+    assert not failed and result["statement"] == drafted.strip()
+    screen.console.speaks("Create it")
+    question = _do(session, screen, id=DRAFT["id"], statement=result["statement"])[0]["ask"]
+    screen.console.speaks("Yes")
+    _do(session, screen, id=question["id"])
+    assert service.bodies[-1] == {"statement": drafted.strip()}

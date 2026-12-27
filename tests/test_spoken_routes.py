@@ -180,12 +180,20 @@ def known_names(route: APIRoute) -> set[str]:
     return names
 
 
-# The path parameters an input may fill. `owner` and `name` come together from one repo input.
-FILLERS = frozenset({"goal_id", "task_id", "owner", "name", "signature", "round_no", "finding", "email"})
+# The input kind that fills each path parameter, by the parameter's name. `owner` and `name` come together from one
+# `repo` input.
+FILLERS = {
+    "goal_id": "goal",
+    "task_id": "task",
+    "signature": "words",
+    "round_no": "number",
+    "finding": "number",
+    "email": "words",
+}
 
 
 def input_mismatches(found: Iterable[Route]) -> list[str]:
-    """Inputs that name nothing the route reads, and goal or task path parameters no input names."""
+    """Inputs that name nothing the route reads, and path parameters no input of the right kind fills."""
     out = []
     for _, route, entry in spoken_routes(found):
         where = ", ".join(lines(route))
@@ -195,13 +203,12 @@ def input_mismatches(found: Iterable[Route]) -> list[str]:
         for name in entry.takes:
             if name.split(".")[0] not in known:
                 out.append(f"{where}: the input {name!r} is not something the route reads")
-        filled = set(entry.takes) | ({"owner", "name"} if "repo" in entry.takes else set())
-        if any(kind.kind == "words" and name == "email" for name, kind in entry.takes.items()):
-            filled.add("email")
         for param in path_names(route):
-            if param not in FILLERS or (param in ("owner", "name") and param not in filled):
-                out.append(f"{where}: the path parameter {param!r} has no input")
-            elif param in ("goal_id", "task_id") and param not in entry.takes:
+            if param in ("owner", "name"):
+                filled = "repo" in entry.takes and entry.takes["repo"].kind == "repo"
+            else:
+                filled = param in FILLERS and param in entry.takes and entry.takes[param].kind == FILLERS[param]
+            if not filled:
                 out.append(f"{where}: the path parameter {param!r} has no input")
     return out
 
@@ -360,6 +367,34 @@ def test_a_repo_input_on_a_route_without_owner_and_name_fails() -> None:
 def test_a_path_parameter_no_input_fills_fails() -> None:
     found = _service(("GET", "/v1/things/{thing_id}", _words(takes={"note": spoken.Input.words()})))
     assert input_mismatches(found) == ["GET /v1/things/{thing_id}: the path parameter 'thing_id' has no input"]
+
+
+@pytest.mark.parametrize(
+    ("path", "takes"),
+    [
+        ("/v1/health/{signature}/x", {"signature": spoken.Input.words()}),
+        (
+            "/v1/rounds/{round_no}/findings/{finding}",
+            {"round_no": spoken.Input.number(), "finding": spoken.Input.number()},
+        ),
+        ("/v1/users/{email}/x", {"email": spoken.Input.words()}),
+    ],
+)
+def test_a_parameter_filled_by_an_input_of_its_kind_passes(path: str, takes: dict[str, spoken.Input]) -> None:
+    assert input_mismatches(_service(("POST", path, _words(takes=takes)))) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "takes"),
+    [
+        ("/v1/health/{signature}/x", {"signature": spoken.Input.number()}),
+        ("/v1/rounds/{round_no}", {"round_no": spoken.Input.words()}),
+        ("/v1/repos/{owner}/{name}/x", {"repo": spoken.Input.words()}),
+        ("/v1/goals/{goal_id}/x", {"goal_id": spoken.Input.words()}),
+    ],
+)
+def test_a_parameter_filled_by_an_input_of_another_kind_fails(path: str, takes: dict[str, spoken.Input]) -> None:
+    assert len(input_mismatches(_service(("POST", path, _words(takes=takes))))) >= 1
 
 
 def test_a_route_included_with_words_is_read() -> None:
