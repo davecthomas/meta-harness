@@ -19,8 +19,8 @@ before Muxxy can find it by voice.
   filter, `system_health`. Today the System Health Goals page reads every goal and keeps those whose `audience` is
   `sysadmin` itself (`forSystemHealth` in `console/src/features/goals/GoalHistory.tsx`), which a spoken read can't
   do. With `system_health=true` the route answers only System health goals, and refuses anyone but a sysadmin with
-  "Only a sysadmin can see System health goals." (`inbound.NotAllowed`). With `false` it answers only the person's
-  own. Without it, it answers both, as now. The row rules already hide System health goals from anyone but a
+  "Only a sysadmin can see System health goals." (`inbound.NotAllowed`). With `false` it leaves System health goals
+  out and answers the rest as now. Without it, it answers both, as now. The row rules already hide System health goals from anyone but a
   sysadmin, so the filter widens nothing. The entry's phrases cover "how are my goals doing" and "how are the System
   health goals doing", so a sysadmin's question about them reaches it.
 - **Issues.** A route that takes issue refs, such as adding issues to a goal, takes them as `issues`: the person
@@ -52,13 +52,23 @@ before Muxxy can find it by voice.
     same way. `title` and `statement` stay required: Muxxy sends the drafted ones, and its question reads both
     back. The goal is created only after a yes to those words.
   - New goal keeps sending the text, title and statement it shows the person, as now.
-- **Tracker settings the person doesn't say**, such as a Jira project, take the defaults New goal fills for that
-  tracker. If those defaults live only in the console, this spec moves them to the planner, so New goal and the
-  route use the same ones.
+- **Tracker settings the person doesn't say**, such as a Jira project, take the defaults `GET /v1/trackers`
+  already gives New goal (`goal_defaults`). `POST /v1/goals` fills them in when `tracker_settings` leaves them
+  out.
+- **Every route on `tests/spoken_waiting/planner_service.txt`.** That list also holds routes from other planner
+  modules, since the route test puts every planner module outside the parts and admin lists on it. Each of
+  those routes gets a `Spoken` or `Unspoken` entry too: `trust_api`, `document_flow`, `stuck_follow_ups`,
+  `goal_edits`, `notices`, `start_items`, `goal_types`, `check_limits`, `self_healing`, `goal_save`,
+  `person_hold_api`, `pull_request_goal`, `cancel_tasks_api`, `gateway_version_api` and `costs/by_hand`.
+- **The draft route's entry** is written here. This spec takes the `POST /v1/goals/draft-from-spec` line off
+  `tests/spoken_waiting/planner_parts.txt`, since `spec_draft.py` is on that list. The parts spec
+  (`voice-routes-planner-parts.md`) leaves that route to this one.
 - This spec empties `tests/spoken_waiting/planner_service.txt` and deletes it.
 
 Paths: src/meta_harness/planner/service.py, src/meta_harness/planner/spec_files.py,
-src/meta_harness/planner/spec_draft.py, tests/spoken_waiting/planner_service.txt, tests/planner
+src/meta_harness/planner/spec_draft.py, tests/spoken_waiting/planner_service.txt,
+tests/spoken_waiting/planner_parts.txt, tests/planner, and the modules named above that hold the other routes
+on the list
 
 ## Tests
 
