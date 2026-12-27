@@ -24,7 +24,7 @@ from typing import Any, NamedTuple
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
-from meta_harness import db, errors, inbound, owners, work
+from meta_harness import db, errors, inbound, owners, spoken, work
 from meta_harness.events.client import Events
 from meta_harness.planner import filings, goal_moves, issue_task, muxxy_devs, own_edits, ready, store, sweep
 from meta_harness.planner.tracker import Issue, Tracker
@@ -165,7 +165,14 @@ class RefreshIn(BaseModel):
 def register(app: FastAPI, operator: Callable[..., str], events: Events, tracker: Tracker, tasks: TaskClient) -> None:
     """Adds the route. tracker: every connected tracker, which gives the goal's own."""
 
-    @app.post("/v1/refresh/{task_id}")
+    @app.post(
+        "/v1/refresh/{task_id}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "Only Muxxy's own services call it, just before a task starts. A person presses Retry instead."
+            )
+        ),
+    )
     async def refresh_task(task_id: str, body: RefreshIn, who: str = Depends(operator)) -> dict[str, Any]:
         """Gives the task its issue's text as it is now and says whether it may start: go, held with why, or blocked by
         an issue it waits for. A queued task that has to wait for one is made blocked here. It takes no lock of the goal:
