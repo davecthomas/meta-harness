@@ -289,10 +289,10 @@ async def call(
 
 
 async def prepare(text: str) -> outbound.Checked:
-    """Redact a speaker's words and withhold them if the local writing check fails."""
+    """A speaker's words, redacted. Their style is the skill chain's, which wrote them (`chain`), so nothing checks it."""
     return await outbound.prepare(
         text,
         outbound.Context(
-            outbound.OWN, outbound.COMMENT, outbound.GENERATED, redact=True, reader=outbound.ENGINEER, scan_only=True
+            outbound.OWN, outbound.COMMENT, outbound.GENERATED, redact=True, reader=outbound.ENGINEER, private=True
         ),
     )

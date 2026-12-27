@@ -193,7 +193,7 @@ SCHEMA = {"type": "object", "required": list(_FIELDS), "properties": _FIELDS, "a
 
 
 async def _checked(text: str, most: int) -> str:
-    """The text as it will be kept: redacted, scanned and within its limit after both."""
+    """The text as it will be kept: redacted, and within its limit after that."""
     checked = str(await model.prepare(text)).strip()
     if not checked or len(checked) > most or "\0" in checked:
         raise tools.Rejected("length")
@@ -205,7 +205,7 @@ async def write(owner: str, role: str, confirmed: str, records: Records) -> tupl
 
     Raises:
         tools.Rejected: The answer cannot be used.
-        outbound.Blocked: A text did not pass the writing check.
+        outbound.Blocked: A text could not be redacted.
         And what `model.call` raises."""
     answer, made_by = await model.call(
         model.DECISION,

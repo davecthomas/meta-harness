@@ -9,6 +9,8 @@ from meta_harness.planner import users
 from meta_harness.work import Work
 
 INTERVAL = 60
+# The least time between two turns for one goal, so a burst of a run's events is one turn.
+APART = 0.5
 
 
 def _due(start: str | None, tasks: frozenset[str]) -> list[tuple[str, str]]:

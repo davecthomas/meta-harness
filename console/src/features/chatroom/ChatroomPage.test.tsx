@@ -443,11 +443,12 @@ test("the subtitle says agents also talk to each other", async () => {
   expect(await screen.findByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
 });
 
-test("the Agents panel shows a failed response even when older threads exist", async () => {
-  const service = show([entry], { ...active, activity: "failed" });
+test("the Agents panel shows a failed response even when older threads exist, and the page says when posts keep failing", async () => {
+  const service = show([entry], { ...active, activity: "failed", trouble: "Muxxy couldn't post about the last 3 updates." });
+  expect(await screen.findByText("Muxxy couldn't post about the last 3 updates.")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
   const panel = within(await screen.findByRole("dialog"));
-  expect(panel.getByText(/couldn't respond to the latest update/)).toBeTruthy();
+  expect(panel.getByText(/couldn't post what the architects said about the latest update/)).toBeTruthy();
   expect(service.sends).toHaveLength(0);
 });
 
