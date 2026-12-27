@@ -199,7 +199,7 @@ async def test_one_redacted_note_per_start_and_one_turn_even_on_repeated_wakes(
     assert conn.execute("SELECT text FROM chatroom.chat_note WHERE owner = %s", (records.owner,)).fetchall() == [
         ("Receipt [redacted]",)
     ]
-    ask = AsyncMock(return_value=wrote({"tool": "quiet"}))
+    ask = AsyncMock(return_value=wrote({"signal": "routine", "tool": "quiet"}))
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda _: {"problem": None, "model": "speaker"})
     with records.work.run():
@@ -210,7 +210,7 @@ async def test_one_redacted_note_per_start_and_one_turn_even_on_repeated_wakes(
         await agents.run(records.owner, "user")
     assert ask.await_count == 1
     prompt = json.loads(ask.call_args.args[4])
-    assert prompt["note"] == "Receipt [redacted]"
+    assert prompt["turn"] == "note" and prompt["note"] == "Receipt [redacted]"
     assert prompt["sources"][0]["path"] == file["payload"]["path"]
     assert "Private prompt" not in str(prompt)
     assert not await records.send(start)
@@ -673,7 +673,7 @@ async def test_a_reassigned_task_cannot_bring_a_run_to_another_room(records: Rec
 
 @pytest.fixture
 def listening(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    ask = AsyncMock(return_value=wrote({"tool": "quiet"}))
+    ask = AsyncMock(return_value=wrote({"signal": "routine", "tool": "quiet"}))
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda _: {"problem": None, "model": "speaker", "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())

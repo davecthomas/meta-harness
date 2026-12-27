@@ -206,7 +206,7 @@ def _lose(conn: Connection, t: dict, outcome: str) -> None:
     """End a turn that posted nothing, or give it another try later.
 
     A run's update is still there to discuss, so the room asks again by itself and nobody has to notice. A person's
-    question says it got no answer, and they can ask again. An automatic reply is another seat's to take.
+    question says it got no answer, and they can ask again. An automatic reply gets just one try.
     """
     if t["kind"] == "note" and outcome in ("failed", UNANSWERED):
         if t["lost"] < len(WAITS):
@@ -400,13 +400,9 @@ async def _job(t: dict, role: str) -> None:
             # Why the model stopped: "length" is an answer cut off at its token limit.
             code = f" ({err.finish})"
         log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__ + code, extra={"problem": "work"})
-        # The model answered with nothing to post, so the post is still owed a reply. No other failure buys another call.
-        unposted = t["kind"] == "auto" and isinstance(err, tools.Rejected)
         with db.session() as conn:
             if _current(conn, t):
                 _lose(conn, t, _ended(err))
-                if unposted:
-                    turns.invite(conn, t["owner"], store.get(conn, t["owner"], t["parent_id"]), successor=True)
 
 
 async def run(owner: str, role: str) -> None:

@@ -22,6 +22,7 @@ MODEL = "claude-haiku-4-5"
 ORDER = [f"claude:{MODEL}", "claude:claude-haiku-5-5"]
 CONFIRMED = ", ".join(ORDER)
 REPO = "kiteyard/tickets"
+QUIET = {"signal": "repeat", "tool": "quiet"}
 
 
 class Gateway:
@@ -29,7 +30,7 @@ class Gateway:
         self.seen: list[httpx.Request] = []
         self.profiles: dict[str, dict] = {}
         self.code = 200
-        self.body = {"finish_reason": "complete", "data": {"tool": "quiet"}, "usd_cost": "0.004"}
+        self.body = {"finish_reason": "complete", "data": QUIET, "usd_cost": "0.004"}
 
     def register(self, request: httpx.Request) -> httpx.Response:
         assert request.method == "PUT" and request.url.path.startswith("/v1/model-profiles/")
@@ -65,7 +66,8 @@ async def _turn(owner: str = OWNER, confirmed: str = CONFIRMED) -> dict:
     invitation = tools.Invitation(
         speakers=[{"seat": 1, "name": "Quill", "voice": "Historian"}],
         seat=1,
-        sources=[{"kind": "message", "text": "Did the printer send a receipt?"}],
+        sources=[{"kind": "insight", "text": "The printer stores every receipt."}],
+        automatic=True,
     )
     data, _ = await model.ask(owner, "admin", REPO, confirmed, *invitation.request())
     return data
@@ -76,7 +78,7 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
 ) -> None:
     monkeypatch.setattr(ai_models, "call_models", lambda job: ORDER[:1])
     with work.Work.for_deployment("a timer").run():
-        assert await _turn(" ANA@example.com ", confirmed=MODEL) == {"tool": "quiet"}
+        assert await _turn(" ANA@example.com ", confirmed=MODEL) == QUIET
         assert work.current().payer is None
     [request] = gateway.seen
     assert str(request.url) == "http://gateway.test/v1/structured"
@@ -98,6 +100,7 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
     turn = rules.after(charter.after(prompts.render("chatroom-turn-v2")))
     assert body["system_prompt"] == str(skill_chain.after(turn, model.chain()))
     assert "printer" in body["prompt"] and "printer" not in body["system_prompt"]
+    assert '"turn":"auto"' in body["prompt"]
     assert "max_input_tokens" not in body
     [row] = spend_in_memory.rows
     assert row[1:] == ("chatroom", OWNER, f"claude:{MODEL}", Decimal("0.004"))
@@ -162,14 +165,19 @@ async def test_the_largest_request_keeps_the_architects_voice_last_after_plain_l
     # The records' room counts the two quotes around them.
     await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * (tools.CONTEXT_BYTES - 2), schema)
     [request] = gateway.seen
-    assert len(request.content) <= model.TURN.max_bytes
+    assert len(request.content) <= model.TURN.max_bytes == 16384
     system = json.loads(request.content)["system_prompt"]
     reader = prompts.render("chatroom-reader", tone="formal")
     parts = [
         "Address them by the first name in `developer`",
         "Only the owner can settle an ADR",
-        "Put record numbers only in sources.",
+        "direct: Answer the developer's question",
+        "note: Default to signal routine and tool quiet.",
+        "Use durable_choice only",
+        "auto: Default to repeat and quiet.",
+        "Use changes_decision and chat_reply only",
         "Don't repeat a teammate's warning.",
+        "Put record numbers only in sources.",
         rules.block(),
         f'name="speak-simply">\n{reader}\n\n{skills.shipped_text("speak-simply")}\n</skill>',
         *(
@@ -295,7 +303,7 @@ async def test_only_an_absent_job_keeps_the_file_choice_and_a_changed_choice_nee
     with pytest.raises(errors.NotNow, match="changed"):
         await _turn()
     assert not gateway.seen
-    assert await _turn(confirmed="claude-opus-5-5") == {"tool": "quiet"}
+    assert await _turn(confirmed="claude-opus-5-5") == QUIET
     assert json.loads(gateway.seen[0].content)["model"] == "claude-opus-5-5"
 
 

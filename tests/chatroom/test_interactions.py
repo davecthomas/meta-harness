@@ -13,7 +13,7 @@ from psycopg import Connection
 from meta_harness import ai, call_provenance, db, passes
 from meta_harness.chatroom import agents, changes, jobs, model, notes, repos, service, store
 from meta_harness.config import skills
-from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
+from test_agents import COUNTERPOINT, LABELS, MODEL, OPENING, REPLY, TICKETS, Room
 from test_notes import REPO, SECRET, Records, records as records, wrote
 from test_service import URL, client as client
 
@@ -96,21 +96,17 @@ def test_a_fallback_edit_requires_the_full_new_order_even_when_the_first_model_s
     assert not speakers.calls
 
 
-def test_the_named_seat_answers_once_and_another_seat_replies_even_when_the_question_is_sent_twice(
-    client: TestClient, speakers: Room
-) -> None:
+def test_the_named_seat_alone_answers_even_when_the_question_is_sent_twice(client: TestClient, speakers: Room) -> None:
     _enable(client, speakers)
     speakers.answers = [REPLY, {**REPLY, "text": "Does the printer keep a log?"}]
     question = client.post(f"{URL}/entries", json=QUESTION).json()
     assert client.post(f"{URL}/entries", json=QUESTION).json()["id"] == question["id"]
-    original, reply, successor = client.get(f"{URL}/entries", params={"thread_of": question["id"]}).json()["entries"]
+    original, reply = client.get(f"{URL}/entries", params={"thread_of": question["id"]}).json()["entries"]
     assert original["reply_state"] == "answered"
     assert (reply["seat"], reply["parent_id"], reply["text"]) == (3, original["id"], REPLY["text"])
-    assert successor["seat"] in (1, 2, 4) and successor["parent_id"] == reply["id"]
-    first, second, _ = speakers.calls
-    for (repo, prompt), entry in ((first, original), (second, reply)):
-        assert (repo, prompt["sources"][0]["text"]) == (REPO, entry["text"])
-    assert first[1]["seat"] == 3
+    [(repo, prompt)] = speakers.calls
+    assert (repo, prompt["sources"][0]["text"]) == (REPO, original["text"])
+    assert prompt["seat"] == 3 and prompt["turn"] == "direct"
 
 
 def test_a_plain_message_is_answered_only_when_it_asks_any_agent(
@@ -135,16 +131,11 @@ def test_a_plain_message_is_answered_only_when_it_asks_any_agent(
     assert client.post(f"{URL}/entries", json=asking).json()["id"] == message["id"]
     original, reply = client.get(f"{URL}/entries", params={"thread_of": message["id"]}).json()["entries"]
     assert (original["reply_state"], original["reply_seat"], reply["seat"]) == ("answered", 2, 2)
-    # Only automatic and note turns take a slot, so the reply to the answer has the thread's first.
     turns = conn.execute(
-        "SELECT kind, parent_id, trigger_key FROM chatroom.chat_turn WHERE owner = %s AND kind <> 'name' "
-        "ORDER BY kind DESC",
+        "SELECT kind, parent_id, trigger_key FROM chatroom.chat_turn WHERE owner = %s AND kind <> 'name'",
         (speakers.owner,),
     ).fetchall()
-    assert turns == [
-        ("direct", message["id"], f"direct:{message['id']}"),
-        ("auto", reply["id"], f"auto:{message['id']}:1"),
-    ]
+    assert turns == [("direct", message["id"], f"direct:{message['id']}")]
 
 
 @pytest.mark.parametrize(
@@ -195,6 +186,7 @@ def test_comparison_shares_only_the_selected_insights_and_stop_keeps_the_thread(
     first = insight(REPO, "Private receipt")
     second = insight(LABELS["repo_name"], "Public receipt")
     _enable(client, speakers)
+    speakers.answers = [{**REPLY, "seat": 1, "text": "Both printers retry once.", "sources": [2, 3]}]
     pair = {"first_id": first["id"], "second_id": second["id"], "request_id": "pair"}
     root = client.post(f"{URL}/comparisons", json=pair).json()
     [(repo, prompt)] = speakers.calls
@@ -204,7 +196,9 @@ def test_comparison_shares_only_the_selected_insights_and_stop_keeps_the_thread(
     assert stopped["pair"]["stopped_at"] and client.post(stop).json() == stopped
     for asking in (QUESTION, {**QUESTION, "ask": None, "ask_any": True}):
         assert client.post(f"{URL}/entries", json={**asking, "parent_id": root["id"]}).status_code == 409
-    assert client.get(f"{URL}/entries", params={"thread_of": root["id"]}).json()["entries"] == [stopped]
+    original, answer = client.get(f"{URL}/entries", params={"thread_of": root["id"]}).json()["entries"]
+    assert original == stopped and original["reply_state"] == "answered"
+    assert answer["text"] == "Both printers retry once." and answer["parent_id"] == root["id"]
     assert len(speakers.calls) == 1
     public = {**QUESTION, "repo": LABELS["repo_name"], "request_id": "public"}
     assert client.post(f"{URL}/entries", json=public).status_code == 200
@@ -268,6 +262,7 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
     assert "note" not in json.loads(follow_up.args[4]) and "Ticket 41" not in follow_up.args[4]
     [entry] = page.json()["entries"]
     assert (entry["text"], entry["seat"], entry["source_role"]) == (OPENING["text"], OPENING["seat"], "worker")
+    assert (entry["kind"], entry["alternative"], entry["why"]) == ("insight", OPENING["alternative"], OPENING["why"])
     assert entry["task_id"] == records.task_id and entry["source"]["run_id"] == records.run_id
     assert entry["source"]["files"] == ["test_receipt.py"]
     # The room keeps the model call behind the record it cited, and the one that wrote the post. The page names both, and
@@ -323,7 +318,7 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     records.planning(conn, kind)
     start = records.start("task", template)
     opening = {**OPENING, "text": f"The {role} flagged a missing receipt on retry."}
-    ask = AsyncMock(side_effect=[wrote(opening), wrote(REPLY, "b"), ai.AiError("No answer is left.")])
+    ask = AsyncMock(side_effect=[wrote(opening), wrote(COUNTERPOINT, "b")])
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())
@@ -344,7 +339,7 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
             assert sent.status_code == 204 and not sent.content
         await jobs.follow(wake)
         await jobs.follow(wake)
-        assert ask.await_count == 3
+        assert ask.await_count == 2
         if not private_note:
             assert http.get(f"{URL}/room", headers=owner).json()["tasks"][0]["id"] == records.task_id
             assert not await records.send(start, "This must not buy another turn.")
@@ -358,12 +353,13 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     # A reply to a post cites no run, so it keeps only the call that wrote it.
     replied = _saved_source(conn, reply["id"])
     assert "call" not in replied and replied["made_by"]["request_id"] == "b" * 32
-    assert reply["parent_id"] == first["id"] and reply["text"] == REPLY["text"]
+    assert reply["parent_id"] == first["id"] and reply["text"] == COUNTERPOINT["text"]
+    assert reply["why"] == COUNTERPOINT["why"]
     assert reply["seat"] and reply["seat"] != first["seat"]
-    initial, follow_up, last = ask.await_args_list
+    initial, follow_up = ask.await_args_list
     made = {"model_version": call["model_version"], "at": call["at"]}
     assert json.loads(initial.args[4])["sources"] == [{"number": 1, "role": role, "text": first["evidence"], **made}]
-    assert "Private note" not in thread.text + follow_up.args[4] + last.args[4]
+    assert "Private note" not in thread.text + follow_up.args[4]
     assert "Private prompt" not in str(ask.await_args_list)
     assert "Private step" not in str(ask.await_args_list)
     assert SECRET not in thread.text + str(ask.await_args_list)
@@ -396,9 +392,7 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
     records.start()
     assert await records.offer()
     first = {**OPENING, "text": "The worker plans to keep receipts across retries."}
-    ask = AsyncMock(
-        side_effect=[wrote(first), wrote(REPLY), ai.AiError("No answer is left."), wrote({"tool": "quiet"})]
-    )
+    ask = AsyncMock(side_effect=[wrote(first), wrote(COUNTERPOINT), wrote({"tool": "quiet", "signal": "routine"})])
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None})
     monkeypatch.setattr(changes, "announce", AsyncMock())
@@ -424,12 +418,12 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
             plan = records.add("plan_updated", {"steps": [step]})
             passes.hear({**plan, "goal_id": records.goal["id"]})
             await passes.settled()
-            assert ask.await_count == 3
+            assert ask.await_count == 2
             with db.session() as conn:
                 [latest] = store.entries(conn, records.owner)["entries"]
                 opening, reply = store.entries(conn, records.owner, thread_of=latest["root_id"])["entries"]
                 assert "call" not in _saved_source(conn, opening["id"])
-            assert opening["text"] == first["text"] and reply["text"] == REPLY["text"]
+            assert opening["text"] == first["text"] and reply["text"] == COUNTERPOINT["text"]
             assert opening["seat"] != reply["seat"]
             assert opening["source"]["run_id"] == records.run_id
             assert opening["evidence"] == "Planned work: Keep receipts across retries. [redacted]"
@@ -437,12 +431,12 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
             repeated = records.add("plan_updated", {"steps": [{**step, "status": "in_progress"}]})
             passes.hear({**repeated, "goal_id": records.goal["id"]})
             await passes.settled()
-            assert ask.await_count == 3
+            assert ask.await_count == 2
 
             records.add("file_changed", {"path": "receipt.py"})
             changed = records.add("plan_updated", {"steps": [{**step, "status": "done"}]})
             passes.hear({**changed, "goal_id": records.goal["id"]})
             await passes.settled()
-            assert ask.await_count == 4 and "receipt.py" in ask.call_args.args[4]
+            assert ask.await_count == 3 and "receipt.py" in ask.call_args.args[4]
             assert SECRET not in str(ask.await_args_list)
             assert notes.active(records.owner)[0]["id"] == records.task_id

@@ -11,7 +11,9 @@ from meta_harness.outbound import credentials
 
 # What Agent Chat calls an update from a run, by the kind of post it became. The room works it out, so no answer can get
 # it wrong.
-NOTE_TYPES = {"insight": "discovery", "proposal": "design choice", "message": "question"}
+NOTE_TYPES = {"insight": "discovery", "proposal": "design choice"}
+# The first choice means silence. Only the second permits an unsolicited post.
+SIGNALS = {"note": ["routine", "durable_choice"], "auto": ["repeat", "changes_decision"]}
 
 
 def _text(key: str) -> dict:
@@ -29,11 +31,9 @@ def _or_null(offered: dict) -> dict:
 
 # Every field a choice can hold. A turn offers those it can use.
 FIELDS: dict[str, dict] = {
-    "tool": {"enum": ["quiet", "chat_reply", "chat_post"]},
     "kind": {"enum": list(store.POSTS)},
     "sources": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": True},
     "parent": {"type": "integer", "description": "The thread a chat_reply joins. Null for chat_post."},
-    "ask": {"type": "integer", "enum": list(voices.SEATS), "description": "A seat a question is for. Else null."},
     "text": _text("text"),
     "why": _text("why"),
     "alternative": _text("alternative"),
@@ -44,7 +44,7 @@ FIELDS: dict[str, dict] = {
 }
 LABELS = ("subject", "category", "topic")
 # Why an answer can't be used. The log holds this code and none of the answer.
-REASONS = ("fields", "length", "question", "quiet", "sources", "text")
+REASONS = ("fields", "length", "question", "sources", "text")
 # What an answer says when it adds nothing.
 AGREES = {"i agree", "agreed", "yes", "same here"}
 # ai.ask counts UTF-8 bytes of the entire encoded call. Leave room under model.TURN.max_bytes for the
@@ -132,14 +132,18 @@ class Invitation:
     sources: list[dict] = field(default_factory=list)
     matches: list[dict] = field(default_factory=list)
     required: int = 1
-    # The post before this one is owed a reply, so the speaker can't stay quiet.
-    owed: bool = False
+    automatic: bool = False
     developer: str = ""
+
+    @property
+    def turn(self) -> str:
+        """A person asking for an answer needs no architecture decision."""
+        return "note" if self.note else "auto" if self.automatic else "direct"
 
     def request(self) -> tuple[str, dict]:
         """Number only records that fit. Keep the parent, root and proposal ahead of optional history. Which model made
         a record, and when, never shortens a record. Optional history gets it last, in the room that is left."""
-        data: dict = {"speakers": self.speakers, "sources": []}
+        data: dict = {"turn": self.turn, "speakers": self.speakers, "sources": []}
         if self.note:
             data.update(note=excerpt(self.note, 300), matches=[])
         else:
@@ -186,60 +190,65 @@ class Invitation:
         return _json(data), self.schema()
 
     def schema(self) -> dict:
-        """What the model is offered: every field required, and every field but the tool also null.
+        """Require the signal before the post on unsolicited turns and never ask for one on a direct request.
 
         A model that writes fields in the schema's order can skip an optional one and never return to it. So no
         field is optional, and null says the choice leaves a field out. It offers only what this turn can use.
         """
         parents = [n for n, match in enumerate(self.matches, 1) if match["eligible"]] if self.note else [1]
+        signals = SIGNALS.get(self.turn)
+        offered = {"signal": {"enum": signals}} if signals else {}
         tools = (
-            ([] if self.owed else ["quiet"])
-            + (["chat_reply"] if parents else [])
-            + (["chat_post"] if self.note else [])
+            (["quiet"] if signals else []) + (["chat_reply"] if parents else []) + (["chat_post"] if self.note else [])
         )
-        properties = {**FIELDS, "tool": {"enum": tools}, "parent": {**FIELDS["parent"], "enum": parents}}
+        offered["tool"] = {"enum": tools}
+        properties = {**FIELDS, "parent": {**FIELDS["parent"], "enum": parents}}
         if not parents:
             del properties["parent"]
-        if not self.note:
+        if self.note:
+            properties["kind"] = {"enum": list(NOTE_TYPES)}
+        else:
             for key in LABELS:
                 del properties[key]
         if self.seat is not None:
             del properties["seat"]
-        offered = {key: value if key == "tool" else _or_null(value) for key, value in properties.items()}
+        offered.update({key: _or_null(value) for key, value in properties.items()})
         return {"type": "object", "required": list(offered), "properties": offered, "additionalProperties": False}
 
     def read(self, answer: dict) -> dict | None:
         """The post an answer makes, with its `sources` and the `parent` it replies to, or None to stay quiet.
 
-        The room uses what it can of an answer. A label, number or seat it doesn't know is left out or replaced, a long
-        text is cut, and a kind without its fields becomes the nearest one that has them. So only an answer that says
-        nothing is lost.
+        A missing or wrong signal means silence, not a failed call to retry. For a choice worth posting, the room
+        still repairs labels, seat and source numbers from the records it offered.
 
         Raises:
-            Rejected: The answer has no text, or adds nothing where the thread is owed a reply.
+            Rejected: The answer has no text.
         """
+        signals = SIGNALS.get(self.turn)
+        if answer.get("tool") == "quiet" or (signals and answer.get("signal") != signals[1]):
+            return None
         text, why, alternative = (_kept(answer, key) for key in ("text", "why", "alternative"))
         claim = words(text)
-        if answer.get("tool") == "quiet" or " ".join(claim) in AGREES:
-            if self.owed:
-                raise Rejected("quiet")
-            return None
         if not claim:
             raise Rejected("text")
         kind = answer.get("kind")
-        if not why:
+        if signals:
+            if not self._adds_choice(kind, claim, why, alternative):
+                return None
+        elif not why:
             kind = "message"
         elif kind not in ("message", "insight"):
             kind = "proposal" if alternative and words(alternative) != claim else "insight"
         match = self._match(answer) if self.note else None
+        if self.note and not match and answer.get("tool") != "chat_post":
+            return None
         seats = match["eligible"] if match else [s["seat"] for s in self.speakers]
         seat = self.seat or (answer.get("seat") if answer.get("seat") in seats else seats[0])
         post = {"kind": kind, "text": text, "seat": seat, "sources": self._cited(answer)}
-        if kind != "message":
+        if signals or kind != "message":
             post["why"] = why
-        if kind == "proposal":
+        if kind == "proposal" or (signals and kind == "insight"):
             post["alternative"] = alternative
-        asks = kind == "message" and text.endswith("?")
         if match:
             post["parent"] = answer["parent"]
         elif self.note:
@@ -249,14 +258,28 @@ class Invitation:
             )
             post["topic"] = _kept(answer, "topic") or None
             post["category"] = answer["category"] if answer.get("category") in CATEGORIES else None
-        if asks and (match or not self.note) and answer.get("ask") in {*voices.SEATS} - {seat}:
-            post["ask"] = answer["ask"]
-        if self.note and (asks or kind != "message"):
+        if self.note:
             post["note_type"] = NOTE_TYPES[kind]
         return post
 
+    def _adds_choice(self, kind: object, claim: list[str], why: str, alternative: str) -> bool:
+        """Require the visible post to explain the choice, or what changes it, beyond the model's signal."""
+        if kind not in store.POSTS or (self.note and kind == "message"):
+            return False
+        reason = words(why)
+        if len(reason) < 2 or reason == claim or " ".join(claim) in AGREES or " ".join(reason) in AGREES:
+            return False
+        if self.automatic:
+            parent = self.sources[0]
+            if reason in (words(parent["text"]), words(parent.get("why") or "")):
+                return False
+        if kind == "message":
+            return True
+        other = words(alternative)
+        return bool(other) and other not in (claim, reason)
+
     def _match(self, answer: dict) -> dict | None:
-        """The listed thread the answer replies to. Without one that has an eligible seat, a note opens a thread."""
+        """A note may join only a listed thread with an eligible seat."""
         number = answer.get("parent") if answer.get("tool") == "chat_reply" else None
         if type(number) is not int or not 1 <= number <= len(self.matches):
             return None
