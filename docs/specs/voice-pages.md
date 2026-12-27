@@ -23,21 +23,33 @@ declared, and the console handles the planner's `open` and `changed` frames.
     `settings` at `/repos?tab=settings`.
   - the task page's tabs, declared inline in `features/tasks/TaskPage.tsx`: `timeline`, `terminal`, `attempts`,
     `changes`, `checks`, `reviews`, `spend`. A task's Changes tab is `/tasks/:task?tab=changes`.
+  - the Users page's tabs, declared in `features/admin/UsersPage.tsx`: `users` at `/sysadmin/users?tab=users`,
+    `invites` at `/sysadmin/users?tab=invites`, `activity` at `/sysadmin/users?tab=activity`.
+- **Agent Chat** (`features/chatroom/index.tsx`) has a navigation entry, so it gets `phrases` like every other
+  entry. `says` is already set there. Do not add a second one.
 - **A goal's page and a task's page** are page entries that take a goal or a task: "open {goal}", "show {goal}'s
   plan", "show {task}".
 - **The pages frame.** `features/speech/pages.ts` builds the list a conversation is sent:
-  - each navigation entry, tab and goal or task page, as its id, label, `says`, phrases, what it takes, whether
-    only an admin may open it, and its address. `:goal` or `:task` is where the id goes. A tab keeps its `?tab=`.
-  - an admin's pages only for an admin, as the navigation shows them.
+  - each navigation entry, tab and goal or task page, as its id, label, `says`, phrases, what it takes, its
+    address, and whether this person may open it. `:goal` or `:task` is where the id goes. A tab keeps its
+    `?tab=`.
+  - every page, including a sysadmin's. `may_open` comes from the access table, the same check the navigation
+    uses. A Muxxy dev can open pages a user cannot, so a single "admin only" flag is not enough. A page this
+    person may not open is still in the frame. `find` can then say they can't open it, instead of finding
+    nothing.
 
   The console sends it as the socket opens, right after `commands`, which stays until `voice-run-retired.md`.
 - **`open`.** The console opens the address the planner sends, as a navigation link does, and answers
   `opened`. An address that isn't one of the console's routes is not opened, and the answer says so.
 - **`changed`.** The console calls `changed` in `data.ts` with the goal or the task the frame names, the same
   call `changes.ts` makes after `changeOf`. Every list and read that shows that goal or task reads again.
-- **Switching views ends a conversation.** A conversation runs under the view it opened with. When a sysadmin
-  switches between the sysadmin and user views while one is on, the console ends it and says: "You switched
-  views, so the conversation ended. Start it again to go on."
+- **`ask`.** The console shows the question's words and its inputs for a question from `do`, not only for a
+  command the console sent. The frame holds the words and the inputs, including a new goal's spec, repos and
+  level. Yes and No stay. Today `ask` in `conversation.ts` shows a question only when `frame.command` is one of
+  the console's commands, and the given values are only a goal, a task, an amount and words.
+- **Switching views ends a conversation.** The console reloads when a sysadmin switches between the sysadmin
+  and user views, and that reload already ends the conversation and clears the panel. Do not add a sentence
+  for it. Nobody would see a sentence written only into the panel that the reload clears.
 - **Running commands stays for now.** The `commands` frame and the handling of `run` and `ran` stay until
   `voice-run-retired.md` removes them.
 - **The test.** `features/speech/pages.test.ts` fails:
@@ -51,15 +63,19 @@ Paths: console/src/features/types.ts, console/src/features/speech, console/src/d
 console/src/features/goals/tabs, console/src/features/goals/index.tsx, console/src/features/repos,
 console/src/features/tasks/TaskPage.tsx, console/src/features/tasks/index.tsx,
 console/src/features/admin, console/src/features/config, console/src/features/settings,
-console/src/features/overview, console/src/features/performance, console/src/features/help
+console/src/features/overview, console/src/features/performance, console/src/features/help,
+console/src/features/chatroom/index.tsx, console/src/features/admin/UsersPage.tsx
 
 ## Tests
 
-- The pages frame holds every navigation entry and tab with its phrases, and an admin's pages only for an admin.
+- The pages frame holds every navigation entry and tab with its phrases, including Agent Chat and the Users
+  page's three tabs, and `may_open` for this person. A sysadmin's page is in the frame for a user, with
+  `may_open` false.
 - The console sends it right after the `commands` frame, as the socket opens.
 - `open` with `/goals/{id}?tab=plan` opens the goal page on its Plan tab, and the console answers `opened`.
   `/goals/{id}?tab=work` opens the Work tab.
 - An address that isn't a console route is not opened, and the answer says so.
 - `changed` for a goal makes the goal's page and the goal list read again.
-- Switching views during a conversation ends it with the sentence above.
+- An `ask` frame from `do` shows its words and its inputs, including a spec, repos and a level.
+- `open` with `/sysadmin/logs` opens Logs for a sysadmin, and for anyone else tells Muxxy they may not open it.
 - The pages test fails a tab with two phrases, and a phrase two pages share.
