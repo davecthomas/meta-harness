@@ -475,3 +475,59 @@ def test_an_entry_found_by_words_is_remembered_as_a_weak_match(monkeypatch: pyte
     with ANA.run():
         asyncio.run(talk_tools.find(session, {"what": "pause goal"}))
     assert session.by_words == {STOP["id"]}
+
+
+PLAN_PAGE = {
+    "id": "page:plan",
+    "kind": "page",
+    "says": "Shows a goal's plan.",
+    "phrases": ["show the plan"],
+    "address": "/goals/:goal?tab=plan",
+    "may_open": True,
+}
+
+
+class Opens(Screen):
+    """A console that answers each `open` frame with `answer`, or says nothing when it is None."""
+
+    def __init__(self, answer: dict | None) -> None:
+        super().__init__()
+        self.answer = answer
+
+    async def send(self, kind: str, **fields: object) -> None:
+        await super().send(kind, **fields)
+        if kind == "open" and self.answer is not None:
+            talk_actions.opened(self.console, {"type": "opened", "id": fields["id"], **self.answer})
+
+
+def _open(session: talk_tools.Session, screen: Screen, **given: object) -> tuple[dict, bool, talk_tools.Took]:
+    took = talk_tools.Took()
+    result, failed = asyncio.run(talk_actions.open_page(session, screen.console, given, took))
+    return result, failed, took
+
+
+def test_open_sends_the_pages_address_with_the_goal_filled_in_and_says_it_opened(goal_is_export):
+    screen = Opens({"ok": True})
+    result, failed, took = _open(_session(Service(), PLAN_PAGE), screen, id=PLAN_PAGE["id"], goal="Export")
+    assert not failed and result == {"opened": PLAN_PAGE["says"], "about": "Export"}
+    [(kind, sent)] = screen.frames
+    assert kind == "open" and sent["address"] == "/goals/g-7?tab=plan"
+
+
+@pytest.mark.parametrize("answer", [{"ok": False}, None])
+def test_open_tells_muxxy_when_the_console_did_not_open_the_page(
+    goal_is_export, monkeypatch: pytest.MonkeyPatch, answer: dict | None
+):
+    monkeypatch.setattr(talk_actions, "OPENED_WITHIN", 0.01)
+    result, failed, took = _open(_session(Service(), PLAN_PAGE), Opens(answer), id=PLAN_PAGE["id"], goal="Export")
+    expected = talk_actions.NOT_OPENED if answer else talk_actions.NO_OPENED_WORD
+    assert failed and result == {"error": expected} and (took.refused or took.failed)
+
+
+def test_an_id_find_did_not_return_and_an_entry_that_is_no_page_are_refused_by_open(goal_is_export):
+    screen = Opens({"ok": True})
+    result, failed, took = _open(_session(Service(), PLAN_PAGE, found=False), screen, id=PLAN_PAGE["id"])
+    assert failed and result == {"error": talk_actions.NOT_FOUND} and took.refused == talk_actions.WHY_NOT_FOUND
+    result, failed, took = _open(_session(Service(), GOALS), screen, id=GOALS["id"])
+    assert failed and result == {"error": talk_actions.NOT_A_PAGE} and took.refused == talk_actions.WHY_NOT_A_PAGE
+    assert screen.frames == []

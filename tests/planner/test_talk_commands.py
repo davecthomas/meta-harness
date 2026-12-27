@@ -374,6 +374,7 @@ def test_a_console_that_sends_its_commands_first_has_them_run_in_the_conversatio
         "find",
         "ask",
         "do",
+        "open",
         "run",
     ]
     assert "pages.tasks: Tasks. Opens the Tasks page. (takes nothing)" in start["tools"][-1]["description"]
@@ -404,4 +405,5 @@ def test_a_console_from_before_commands_has_no_tool_to_run_one(served):  # noqa:
         "find",
         "ask",
         "do",
+        "open",
     ]
