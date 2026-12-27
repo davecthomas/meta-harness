@@ -243,3 +243,72 @@ def test_every_tool_is_declared_to_the_model_and_offers_at_most_four_things_to_s
         assert set(tool.schema) == {"name", "description", "input_schema"}
         assert all(spec["type"] == "string" for spec in tool.schema["input_schema"]["properties"].values())
         assert 0 < len(tool.say({})) <= talk_tools.SUGGESTED
+
+
+def _dated(session, monkeypatch, goals, tasks=()):
+    """The person's own lists, as the goal list and the task list serve them."""
+    session.reads = talk_tools.Reads(
+        lambda: [dict(g) for g in goals],
+        lambda goal_id: next(dict(g) for g in goals if g["id"] == goal_id),
+        session.reads.plan,
+        _search,
+    )
+    monkeypatch.setattr(Tasks, "list", lambda self, status, goal_id, limit: [dict(t) for t in tasks])
+    monkeypatch.setattr(Tasks, "get", lambda self, task_id: next(dict(t) for t in tasks if t["id"] == task_id))
+
+
+DATED = [
+    {"id": "g-a", "title": "Old and begun", "status": "active", "created_at": "2025-01-01", "started_at": "2025-03-01"},
+    {"id": "g-b", "title": "Newly begun", "status": "active", "created_at": "2025-02-01", "started_at": "2025-04-01"},
+    {"id": "g-c", "title": "Just made", "status": "planning", "created_at": "2025-05-01", "started_at": None},
+    {"id": "g-d", "title": "Done one", "status": "canceled", "created_at": "2025-06-01", "started_at": "2025-06-02"},
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("most recent started", "Newly begun"),
+        ("most recent created", "Just made"),
+        ("most recent", "Newly begun"),
+        ("Most Recent", "Newly begun"),
+    ],
+)
+async def test_most_recent_finds_the_persons_open_goal_by_when_it_started_or_was_made(
+    session, monkeypatch, name, title
+):
+    _dated(session, monkeypatch, DATED)
+    assert (await talk_tools.goal(session, {"name": name}))["title"] == title
+
+
+async def test_most_recent_falls_back_to_created_and_never_finds_another_persons_goal(session, monkeypatch):
+    unstarted = [g | {"started_at": None} for g in DATED]
+    _dated(session, monkeypatch, unstarted)
+    assert (await talk_tools.goal(session, {"name": "most recent"}))["title"] == "Just made"
+    # Another person's newer goal is not in the person's list, so it is never found.
+    _dated(session, monkeypatch, DATED[:2])
+    assert (await talk_tools.goal(session, {"name": "most recent created"}))["title"] == "Newly begun"
+    _dated(session, monkeypatch, [])
+    none = await talk_tools.goal(session, {"name": "most recent"})
+    assert none["found"] == 0
+
+
+async def test_most_recent_task_reads_the_persons_open_tasks(session, monkeypatch):
+    tasks = [
+        {"id": "t-a", "title": "Early", "status": "running", "created_at": "2025-01-01", "work_began_at": "2025-02-01"},
+        {"id": "t-b", "title": "Late", "status": "running", "created_at": "2025-03-01", "work_began_at": "2025-02-05"},
+        {"id": "t-e", "title": "First run", "status": "running", "created_at": "2025-02-20", "work_began_at": None, "updated_at": "2025-02-21"},
+        {"id": "t-c", "title": "Queued", "status": "queued", "created_at": "2025-04-01", "work_began_at": None},
+        {"id": "t-d", "title": "Over", "status": "canceled", "created_at": "2025-05-01", "work_began_at": "2025-05-02"},
+    ]  # fmt: skip
+    _dated(session, monkeypatch, [], tasks)
+    assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "First run"
+    assert (await talk_tools.task(session, {"name": "most recent created"}))["title"] == "Queued"
+
+
+async def test_goals_marks_a_system_health_goal(session):
+    session.reads = talk_tools.Reads(
+        lambda: [GOALS[0], GOALS[1] | {"audience": "sysadmin"}], session.reads.goal, session.reads.plan, _search
+    )
+    listed = (await talk_tools.goals(session, {}))["goals"]
+    assert "system_health" not in listed[0] and listed[1]["system_health"] is True
