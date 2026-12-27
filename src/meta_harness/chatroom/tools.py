@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from jsonschema import Draft202012Validator
@@ -19,13 +20,26 @@ def _text(key: str) -> dict:
     return {"type": "string", "description": f"At most {store.LIMITS[key]} characters."}
 
 
+def _or_null(offered: dict) -> dict:
+    """The same field, or null for a field the choice leaves out. A list of values takes null as a second branch,
+    the one form every provider's structured output takes."""
+    if "enum" in offered:
+        return {"anyOf": [offered, {"type": "null"}]}
+    return {**offered, "type": [offered["type"], "null"]}
+
+
+def given(answer: dict) -> dict:
+    """The fields the model gave a value. Null is how it leaves a field out."""
+    return {key: value for key, value in answer.items() if value is not None}
+
+
 # Every field a choice can hold. A turn offers those it can use.
 FIELDS: dict[str, dict] = {
     "tool": {"enum": ["quiet", "chat_reply", "chat_post"]},
     "kind": {"enum": list(store.POSTS)},
     "sources": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "uniqueItems": True},
-    "parent": {"type": "integer"},
-    "ask": {"type": "integer", "enum": list(voices.SEATS)},
+    "parent": {"type": "integer", "description": "The thread a chat_reply joins. Null for chat_post."},
+    "ask": {"type": "integer", "enum": list(voices.SEATS), "description": "A seat a question is for. Else null."},
     "text": _text("text"),
     "why": _text("why"),
     "alternative": _text("alternative"),
@@ -60,10 +74,17 @@ CONTEXT_BYTES = 2700
 class Rejected(errors.OutsideError):
     """The model's answer breaks a rule of the room. It carries a code for the log and no text for a person."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, missing: Iterable[str] = ()) -> None:
         super().__init__()
         # Anything but a listed code could be the model's words.
         self.reason = reason if reason in REASONS else "fields"
+        # The needed fields the answer left out, by the room's own names for them.
+        self.missing = tuple(sorted(set(missing) & FIELDS.keys()))
+
+    @property
+    def logged(self) -> str:
+        """The reason for the log, with the needed fields the answer left out."""
+        return self.reason + (": " + ", ".join(self.missing) if self.missing else "")
 
 
 def _json(data: dict) -> str:
@@ -182,7 +203,16 @@ class Invitation:
         return _json(data), self.schema()
 
     def schema(self) -> dict:
-        """Offer only what can be valid this turn. A reply cannot open another thread or change the invited seat."""
+        """What the model is offered: every field required, and every field but the tool also null.
+
+        A model that writes fields in the schema's order can skip an optional one and never return to it. So no
+        field is optional, and null says the choice leaves a field out.
+        """
+        offered = {key: value if key == "tool" else _or_null(value) for key, value in self._rules().items()}
+        return {"type": "object", "required": list(offered), "properties": offered, "additionalProperties": False}
+
+    def _rules(self) -> dict:
+        """Only what can be valid this turn. A reply cannot open another thread or change the invited seat."""
         parents = [n for n, match in enumerate(self.matches, 1) if match["eligible"]] if self.note else [1]
         tools = ["quiet"] + (["chat_reply"] if parents else []) + (["chat_post"] if self.note else [])
         properties = {**FIELDS, "tool": {"enum": tools}, "parent": {**FIELDS["parent"], "enum": parents}}
@@ -193,7 +223,7 @@ class Invitation:
                 del properties[key]
         if self.seat is not None:
             del properties["seat"]
-        return {"type": "object", "required": ["tool"], "properties": properties, "additionalProperties": False}
+        return properties
 
     def _needed(self, tool: object, kind: object) -> set[str]:
         """The fields this choice can't do without."""
@@ -214,8 +244,9 @@ class Invitation:
         """Drop fields the choice has no use for, then reject any other mistake as a whole.
 
         A rejected answer never buys another attempt or a different tool. A parent on a new thread leaves the
-        destination in doubt, so that is a mistake too.
+        destination in doubt, so that is a mistake too. A null field is a field left out.
         """
+        answer = given(answer)
         tool, kind = answer.get("tool"), answer.get("kind")
         if answer.keys() - FIELDS.keys():
             raise Rejected("fields")
@@ -224,10 +255,11 @@ class Invitation:
         needed = self._needed(tool, kind)
         used = needed | ({"ask"} if tool == "chat_reply" and kind == "message" else set())
         answer = {k: v for k, v in answer.items() if k in used}
-        if wrong := next(Draft202012Validator(self.schema()).iter_errors(answer), None):
+        rules = {"type": "object", "required": ["tool"], "properties": self._rules(), "additionalProperties": False}
+        if wrong := next(Draft202012Validator(rules).iter_errors(answer), None):
             raise Rejected(str(wrong.path[0]) if wrong.path else "fields")
-        if needed - answer.keys():
-            raise Rejected("fields")
+        if missing := needed - answer.keys():
+            raise Rejected("fields", missing)
         if tool == "quiet":
             return None
         for n in answer["sources"]:

@@ -144,6 +144,11 @@ def test_a_plain_message_buys_one_reply_only_when_it_asks_any_agent(
     [
         (RuntimeError("Private words?"), "RuntimeError"),
         ({**REPLY, "text": "Private words?", "ask": 3}, "Rejected (ask)"),
+        # A needed field left out is named, by the room's own name for it.
+        (
+            {"tool": "chat_reply", "parent": 1, "kind": "insight", "text": "Private words?"},
+            "Rejected (fields: sources, why)",
+        ),
         # An answer cut off at its token limit: the log says so, since more room is the fix.
         (ai.AiError("Private words?", finish="length"), "AiError (length)"),
         (ai.AiError("Private words?"), "AiError"),
