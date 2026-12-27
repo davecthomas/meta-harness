@@ -14,8 +14,12 @@ Mock-ups, rendered from the console's own pages:
   [dark](repo-decisions/decision-button-dark.png)
 - The form before the ADR agent writes: [light](repo-decisions/decision-ask-light.png),
   [dark](repo-decisions/decision-ask-dark.png)
+- The form while the ADR agent writes: [light](repo-decisions/decision-writing-light.png),
+  [dark](repo-decisions/decision-writing-dark.png)
 - The form with what the ADR agent wrote: [light](repo-decisions/decision-form-light.png),
   [dark](repo-decisions/decision-form-dark.png)
+- The form while the ADR agent writes a change: [light](repo-decisions/decision-rewriting-light.png),
+  [dark](repo-decisions/decision-rewriting-dark.png)
 - The ADR tab on the Repos page: [light](repo-decisions/adr-tab-light.png), [dark](repo-decisions/adr-tab-dark.png)
 
 The mock-ups use sample text. In them the ADR agent's answer and the decisions are written by hand.
@@ -37,6 +41,11 @@ The mock-ups use sample text. In them the ADR agent's answer and the decisions a
 - **To change the wording, the person tells the ADR agent.** Once it has written, the box reads "Tell the ADR agent
   what to change", with the button "Ask for a change". The ADR agent then writes all of it again. The form has no
   field for the decision or the rule, so nobody types either. Each ask is one model call.
+- **The form shows that the ADR agent is writing,** with `AiTyping` (`console/src/components/AiWriting.tsx`): the
+  sparkle, the words and the three dots every page shows while a model writes. It reads "The ADR agent is writing
+  the decision" where the decision will appear. On a change it reads "The ADR agent is writing it again" above the
+  previous wording, which stays until the new one lands. Each ask is an `ActionButton`: it reads "Writing…" and
+  takes no second click, and "Save decision" waits.
 - **Saving.** The box "Add to the repo's ADR and AGENTS.md" names the repo and starts ticked. "Save decision" asks
   once, and says that everyone who works in the repo can read the decision and its rule. The save names the ADR
   agent's draft. The service takes the decision and the rule from that draft, never from the request.
@@ -133,6 +142,8 @@ console/src/features/repos, docs/technical-design.md, tests
 - A config test: `adr-review` and `agents-md-rule` are locked.
 - A console test: the form has no field for the decision or the rule. "Ask for a change" sends the note and shows
   the new answer, and "Replace it" names the decision the save replaces.
+- A console test: while an ask runs, the form shows `AiTyping`, the ask button is busy and "Save decision" takes
+  no click. On a change, the previous wording stays shown.
 - A console test: with agents off the form is today's, and says how to turn the ADR agent on.
 - A console test: the ADR tab shows each of the four places a rule can be, and "Show replaced" adds a replaced
   decision.
