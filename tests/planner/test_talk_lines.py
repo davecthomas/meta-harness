@@ -372,3 +372,26 @@ def test_the_log_serves_only_the_asking_persons_lines_by_conversation_newest_fir
                 "RETURNING id",
                 (BO_EMAIL, uuid.uuid4()),
             )
+
+
+@pytest.mark.parametrize(
+    ("result", "failed", "took", "says"),
+    [
+        (
+            {"a": 1},
+            False,
+            talk_tools.Took(label="Lists the goals."),
+            "Understood a question: Lists the goals, and answered it.",
+        ),
+        (
+            {"error": "x"},
+            True,
+            talk_tools.Took(label="Lists the goals.", refused="Only a sysadmin can read this."),
+            "Understood a question: Lists the goals. Not answered: Only a sysadmin can read this.",
+        ),
+    ],
+)
+def test_an_ask_line_says_what_the_route_does_and_holds_no_words(result, failed, took, says):
+    line = talk_lines.called(str(uuid.uuid4()), "ask", result, failed, took)
+    assert (line.tool, line.says) == ("ask", says)
+    assert (line.has_amount, line.has_words) == (False, False)

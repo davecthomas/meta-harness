@@ -25,7 +25,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import ai, errors, owners, passes, shown
+from meta_harness import ai, clients, errors, owners, passes, shown
 from meta_harness import said as plain_words
 from meta_harness import work as works
 from meta_harness.planner import membership
@@ -96,6 +96,19 @@ class Session:
     conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
     # The ids `find` returned in this conversation: `ask`, `do` and `open` take no other.
     found: set[str] = field(default_factory=set)
+    # The client of each service a found route is called through, by the name the catalog gives the service. A
+    # service with none here is called as `clients` gives it.
+    services: dict[str, Any] = field(default_factory=dict)
+
+    def client(self, service: str) -> Any:
+        """The client of a service, or None for a name that is no service. The planner's own routes are called
+        through its client too, so they meet the row rules and sysadmin checks a console call meets."""
+        if service in self.services:
+            return self.services[service]
+        known = {"planner": clients.planner, "scheduler": clients.scheduler}
+        if service in known:
+            return known[service]()
+        return {"tasks": self.tasks, "events": self.events}.get(service)
 
     def on(self, goal: str = "", task: str = "") -> None:
         """The conversation is on this goal, this task, or the task and its goal."""
@@ -438,6 +451,24 @@ FIND_SCHEMA = _schema(
     "whether it runs at once. `found` is 0 when nothing fits. A match marked `only_sysadmin` is not the person's to use.",
     what="What the person wants, in their own words, such as `pause this goal`.",
 )
+ASK_SCHEMA: dict[str, Any] = {
+    "name": "ask",
+    "description": (
+        "Answers a question with a route `find` returned, whose kind is `question`. Give its `id`, and the goal's or "
+        "the task's title when it is about one, and each input it takes by the name `find` gave. It never changes "
+        "anything. A long answer comes back cut."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The id `find` returned for the question."},
+            "goal": {"type": "string", "description": "The goal's title, or the words the person called it by."},
+            "task": {"type": "string", "description": "The task's title, or the words the person called it by."},
+        },
+        "required": ["id"],
+        "additionalProperties": True,
+    },
+}
 # A word a request and a phrase share too often to say what they are about.
 COMMON = frozenset(
     (
@@ -616,7 +647,7 @@ WHY_NOT_READ = "Muxxy could not read it. Ask again."
 
 def schemas() -> list[dict[str, Any]]:
     """Every tool as the model is told of it."""
-    return [tool.schema for tool in TOOLS]
+    return [*(tool.schema for tool in TOOLS), ASK_SCHEMA]
 
 
 def _can(result: dict[str, Any]) -> list[str]:

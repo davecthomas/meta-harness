@@ -26,6 +26,8 @@ log = logging.getLogger("meta_harness.planner.talk")
 # How long a service's entries are kept before a conversation that opens reads them again.
 FRESH_SECONDS = 300.0
 JOB = "talk_find"
+# The key that says which service an entry came from, and its value for a conversation's own page.
+SERVICE, PAGE = "service", "page"
 
 DEFAULT_CUTOFF = 0.4
 DEFAULT_MOST = 5
@@ -134,7 +136,10 @@ class Catalog:
                 continue
             try:
                 answer = read()
-                entries = [one for one in answer["entries"] if isinstance(one, dict) and one.get("id")]
+                # Each entry remembers its service, so a call to it goes to that service's client.
+                entries = [
+                    {**one, SERVICE: name} for one in answer["entries"] if isinstance(one, dict) and one.get("id")
+                ]
                 found = _Copy(str(answer.get("hash") or ""), entries, self._clock())
             except Exception as err:  # noqa: BLE001 - a service that cannot be read must not stop a conversation
                 log.warning(
@@ -161,7 +166,7 @@ class Catalog:
     def set_pages(self, conversation: str, pages: list[dict[str, Any]]) -> None:
         """The conversation's own pages: matched only in that conversation."""
         with self._lock:
-            self._pages[conversation] = pages
+            self._pages[conversation] = [{**page, SERVICE: PAGE} for page in pages]
         self._forget()
 
     def drop_pages(self, conversation: str) -> None:
