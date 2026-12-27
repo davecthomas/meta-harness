@@ -77,7 +77,7 @@ from meta_harness.planner.tracker import task_text
 from meta_harness.planner.yolo import YOLO
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.tasks import kinds
-from meta_harness.tasks.client import TaskApiError
+from meta_harness.tasks.client import StartRefused, TaskApiError
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
@@ -392,6 +392,7 @@ async def _task(filing: Filing, ref: str, given: list[dict[str, Any]], tasks: An
         acceptance_checks=said.fix_checks(lands.path),
         paths=[lands.path],
         complexity=sizing.COMPLEXITY_FOR_SIZE[SIZE],
+        renews="plan",
         **spend,
         **seed,
     )
@@ -498,6 +499,8 @@ async def again(
         return await file_fix(goal, tracker, tasks, events, who)
     try:
         await asyncio.to_thread(tasks.retry, fix.task_id, None, who)
+    except StartRefused:
+        raise
     except TaskApiError as err:
         raise errors.NotNow(said.fix_not_rerun(err)) from err
     # Its pull request and the marks of its comments stay: a run that opens another clears them when the next pass

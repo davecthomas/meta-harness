@@ -1071,17 +1071,18 @@ def _add_ref(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, said: 
             conn.execute(
                 # The plan's decision to leave it out no longer stands: it is planned again before it runs.
                 "UPDATE planner.issue_link SET dropped = false, picked = %s, task_id = NULL, planned_at = NULL, "
+                "approved_hash = CASE WHEN %s THEN NULL ELSE approved_hash END, "
                 "starts_without = '{}', "
                 "refused_reason = NULL, state = 'open', "
                 "held_reason = CASE WHEN held_kind = 'person' THEN NULL ELSE held_reason END, "
                 "held_fix_at = NULL, held_kind = NULLIF(held_kind, 'person') WHERE ref = %s",
-                (picked, ref),
+                (picked, picked, ref),
             )
             return True
         if row:
             if picked:
                 # Its label swept it in first; the operator has now picked it too.
-                conn.execute("UPDATE planner.issue_link SET picked = true WHERE ref = %s", (ref,))
+                conn.execute("UPDATE planner.issue_link SET picked = true, approved_hash = NULL WHERE ref = %s", (ref,))
             return False
         made = conn.execute(
             "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on, picked) "
@@ -1324,7 +1325,8 @@ def set_link_closing_said(conn: psycopg.Connection, ref: str, said: str) -> None
 
 
 def set_link_approved(conn: psycopg.Connection, ref: str, approved: str) -> None:
-    """Records what an outsider's issue said when an operator let it run (copies.text_hash)."""
+    """Records what an issue says that may run (copies.text_hash): what an operator let run, or what it said while it was
+    no outsider's. An outsider's later words differ from it (sweep.still_as_read)."""
     with conn.transaction():
         conn.execute("UPDATE planner.issue_link SET approved_hash = %s WHERE ref = %s", (approved, ref))
 
@@ -1376,6 +1378,14 @@ def set_link_held(
             "WHERE ref = %s AND split_into IS NULL",
             (reason, reason, kind, reason, system, repo if reason is not None else None, reason, ref),
         )
+
+
+def set_link_waits(conn: psycopg.Connection, ref: str, goal_id: str, waits: list[str]) -> None:
+    """Record every issue the goal's issue waits for, which the sweep frees its blocked task by."""
+    conn.execute(
+        "UPDATE planner.issue_link SET depends_on = %s WHERE ref = %s AND goal_id = %s AND NOT dropped",
+        (waits, ref, goal_id),
+    )
 
 
 def set_link_status(conn: psycopg.Connection, ref: str, goal_id: str, status: str | None, awaits: str | None) -> None:
@@ -1552,8 +1562,12 @@ def split_part(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     return found is not None
 
 
-def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
-    """Let a held issue become a task whatever its size and gaps. Returns the link as it was.
+def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str, read: str | None = None) -> dict:
+    """Let a held issue become a task whatever its size and gaps. Returns the link as it was. read: what the issue said
+    as the person let it run (copies.text_hash), which alone may run. None: what the next sweep finds.
+
+    An issue with a task is held only for words an outsider changed since. Its task takes them from then on, before its
+    next start.
 
     Raises:
         NotFound: The goal does not hold the issue.
@@ -1575,7 +1589,8 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
             raise NotFound(ref, f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         if row["state"] != "open":
             raise GoalError(f"{ref} is {row['state']}: only an open issue becomes a task")
-        if not row["held_reason"] or row["task_id"]:
+        reread = row["task_id"] and row["held_kind"] == "reread"
+        if not row["held_reason"] or (row["task_id"] and not reread):
             raise GoalError(f"{ref} is not waiting on anything, so there is nothing to run anyway")
         if row.get("held_kind") == "person":
             raise GoalError(f"{ref} waits for a step only a person can take: do the step, then press Done")
@@ -1589,15 +1604,14 @@ def run_anyway(conn: psycopg.Connection, goal_id: str, ref: str) -> dict:
                 f"{ref} was split into {parts}, which run in its place: running it too would do the same work "
                 "twice. It closes by itself once they are all done, so nothing is needed here"
             )
-        if not plan_covers(conn, goal_id, ref) and row.get("held_kind") != "size":
+        if not reread and not plan_covers(conn, goal_id, ref) and row.get("held_kind") != "size":
             # No plan, no start: an issue its goal's approved plan never decided on is planned before it runs. One
             # held for its size is kept whole, and is then planned as any issue that joined after the plan.
             raise GoalError(f"{ref} is not in the goal's approved plan. Press Plan again to plan it")
-        # What the issue says now is what the operator let run: the next sweep records it (approved_hash).
         cur.execute(
-            "UPDATE planner.issue_link SET held_reason = NULL, held_kind = NULL, held_system = NULL, run_anyway = true, approved_hash = NULL "
-            "WHERE ref = %s",
-            (ref,),
+            "UPDATE planner.issue_link SET held_reason = NULL, held_kind = NULL, held_system = NULL, run_anyway = true, "
+            "approved_hash = %s WHERE ref = %s",
+            (read, ref),
         )
         return _link(row)
 

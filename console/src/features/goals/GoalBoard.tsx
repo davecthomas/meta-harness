@@ -147,7 +147,9 @@ function IssueCard(props: {
   const title = task?.name || task?.title || issue.title || refLabel(issue.ref);
   const checks = issue.checks?.state;
   const split = Boolean(issue.was_split);
-  const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
+  // A task goes on from the words that were read while an outsider's edit of its issue waits, so that hold shows beside it.
+  const holds = !issue.task_id || issue.held_kind === "reread";
+  const held = issue.held_reason && holds && !split && issue.state !== "closed" ? issue.held_reason : null;
   // A gap a held issue's reason already names is not said twice. A split issue's gaps hold nothing.
   const gap = held || split || issue.state === "closed" ? null : gapText(issue.missing);
   const colors = useBoxBorder();
@@ -236,7 +238,7 @@ function IssueCard(props: {
         ) : null}
         {issue.refused_reason && <Text size="xs" c="red"><Said raw={issue.refused_reason} inline /></Text>}
         <SplitNote issue={issue} from={props.from} />
-        {held && issue.size === "large" ? (
+        {held && !issue.task_id && issue.size === "large" ? (
           // Too large for one task: said in parts, since the reason as one sentence is a wall of text.
           <Stack gap={4} data-testid="held-reason">
             <Text size="xs" fw={600} c="orange">Not started: too large for one task</Text>
@@ -256,7 +258,7 @@ function IssueCard(props: {
               {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} makes one larger pull request, which is more likely to need fixes after review.
             </Text>
           </Stack>
-        ) : held && !(issue.set_aside && !props.system && !props.need) ? (
+        ) : held && !(issue.set_aside && !issue.task_id && !props.system && !props.need) ? (
           // The hold in its one served sentence. The reason as recorded, with its author and its files, opens from
           // the button after it. A set-aside issue says it once, in its set-aside line below, beside its button.
           <div data-testid="held-reason">

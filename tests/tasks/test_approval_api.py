@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from meta_harness import owners, said, work
+from meta_harness import code_hosts, db, owners, said, work
 from meta_harness.config import trust as trust_settings
 from meta_harness.planner import muxxy_devs, trust
-from meta_harness.run_service import security_review
+from meta_harness.run_service import change_gate, security_review
 from meta_harness.supervisor import failures
-from meta_harness.tasks import approval_api, approvals
+from meta_harness.tasks import approval_api, approvals, refreshing
 
 from muxxy_change import NOT_READ, OWN, PAT, PROTECTED, READ, ROOT_USER, SAM, World, _record, world  # noqa: F401
 from planner.test_trust import people  # noqa: F401
@@ -725,3 +725,47 @@ def test_a_regular_user_reads_nothing_of_it(api, world):  # noqa: F811
     assert api.get(f"/v1/tasks/{task}/approval", headers=user).status_code == 404
     for press in PRESSES:
         assert api.post(f"/v1/tasks/{task}/{press}", json=BACK, headers=user).status_code == 404
+
+
+@pytest.mark.parametrize("press", ["merge", "approval/yolo", "approval/review"])
+def test_no_other_system_is_asked_while_the_changes_task_is_locked(api, world, monkeypatch, press):  # noqa: F811
+    """A press reads GitHub, the planner and the task's issue, each before it takes the task's row."""
+    task = _waiting(world)
+    asked = []
+
+    def free(name, answers):
+        def read(*args, **kwargs):
+            with db.connect(autocommit=True) as conn:
+                conn.execute("SELECT 1 FROM tasks.task WHERE id = %s FOR UPDATE NOWAIT", (task,))
+            asked.append(name)
+            return answers(*args, **kwargs)
+
+        return read
+
+    monkeypatch.setattr(
+        code_hosts.GitHub, "read_pull_request", staticmethod(free("GitHub", world.host.read_pull_request))
+    )
+    monkeypatch.setattr(change_gate, "ask_standing", free("the planner", change_gate.ask_standing))
+    monkeypatch.setattr(refreshing, "ask", free("the issue", refreshing.ask))
+    assert _press(api, task, press, ROOT_USER).status_code == 202
+    assert set(asked) == {"GitHub", "the planner"} | (set() if press == "merge" else {"the issue"})
+
+
+@pytest.mark.parametrize("press", ["merge", "approval/yolo", "approval/review"])
+def test_a_press_on_a_change_whose_task_was_started_meanwhile_starts_no_second_run(api, world, monkeypatch, press):  # noqa: F811
+    """GitHub is read between the press and its lock, and the task starts and parks again in that time."""
+    task = _waiting(world)
+    read = world.host.read_pull_request
+    started = []
+
+    async def slow(*args):
+        if not started:
+            started.append(task)
+            await asyncio.to_thread(_press, api, task, "approval/review", ROOT_USER)
+            await asyncio.to_thread(_park, world, task, {})
+        return await read(*args)
+
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", staticmethod(slow))
+    refused = _press(api, task, press, ROOT_USER)
+    assert refused.status_code == 409 and "next" in refused.json(), refused.text
+    assert (_stored(world, task, "status"), _stored(world, task, "retries")) == ("ready", 1)

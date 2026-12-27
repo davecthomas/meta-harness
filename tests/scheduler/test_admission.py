@@ -1,17 +1,23 @@
 import asyncio
+import threading
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+import starts
 
-from meta_harness import db, migrations
+from meta_harness import db, migrations, remote
+from meta_harness.scheduler import admission as admission_module
 from meta_harness.scheduler import holds
 from meta_harness.scheduler.admission import LOCK_TTL, Admission, areas_for, conflicts, has_open_pull_request
 from meta_harness.tasks import kinds
 from meta_harness.tasks import store as task_store
+from meta_harness.tasks.client import TaskApiError
 
 pytestmark = pytest.mark.db
+# When something changed a task after it was made. One of `Tasks.add` has no times, so nothing has.
+LATER = "2026-12-12T10:00:00+00:00"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -58,11 +64,21 @@ class Goals:
         self.goals = {}
         # Goals that cannot be read, as when the planner does not answer.
         self.unreadable: set[str] = set()
+        # What a look at a task's issue finds, by task, and each look with the start it was for.
+        self.issues: dict[str, dict | Exception] = {}
+        self.refreshed: list[tuple[str, bool, bool]] = []
 
     def get(self, goal_id):
         if goal_id in self.unreadable:
             raise ConnectionError("the planner did not answer")
         return self.goals[goal_id]
+
+    def refresh(self, task_id, anew, person):
+        self.refreshed.append((task_id, anew, person))
+        found = self.issues.get(task_id, {})
+        if isinstance(found, Exception):
+            raise found
+        return {"state": "go", "why": "", "waits": [], "written": False} | found
 
 
 class Events:
@@ -335,7 +351,7 @@ def _started_over(repo: str, paths: list[str]) -> str:
         task_id = task_store.create(conn, "dave", new)[0]["id"]
         task_store.set_status(conn, task_id, "running", "Muxxy started the task's run")
         task_store.set_status(conn, task_id, "ready", "its review passed", pr_url=PULL)
-        task_store.requeue(conn, task_id, "restart", None, "dave")
+        starts.requeue(conn, task_id, "restart", None, "dave")
     return task_id
 
 
@@ -392,6 +408,163 @@ async def test_a_task_started_over_holds_its_paths_by_its_new_pull_request_once_
         "that pull request merges or closes"
     )
     assert _held(later)["detail"]["pull_requests"] == {over: NEW_PULL}
+
+
+async def test_a_task_that_starts_again_has_its_issue_looked_at_first_and_no_other_task_does(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    first, merge = tasks.add(repo, goal_id="g"), tasks.add(repo, goal_id="g", resume="merge")
+    document, alone = tasks.add(repo, goal_id="g"), tasks.add(repo)
+    again, back, pressed = (tasks.add(repo, goal_id="g", resume=resume) for resume in (None, "review", "restart"))
+    for task_id in (merge, document, alone, again, back, pressed):
+        tasks.tasks[task_id]["updated_at"] = LATER
+    tasks.tasks[document]["kind"] = "document_fix"
+    tasks.tasks[pressed]["resume_by"] = "operator"
+    admission, started = _admission(tasks, goals, max_running=20)
+    await admission.pass_once()
+    assert sorted(started) == sorted([first, merge, document, alone, again, back, pressed])
+    looks = {(again, True, False), (back, False, False), (pressed, True, False)}
+    assert set(goals.refreshed) == looks and len(goals.refreshed) == len(looks)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (
+            {"state": "held", "why": "somebody moved its issue to Parked. Move the issue back to Ready to start it"},
+            "The task has not started: somebody moved its issue to Parked. Move the issue back to Ready to start it",
+        ),
+        (
+            TaskApiError(502, "Muxxy could not read the task's issue from its tracker: it answered 503."),
+            "Muxxy could not read the task's issue from its tracker: it answered 503. The scheduler tries again by "
+            "itself",
+        ),
+        (
+            remote.Unreachable("planner", "POST /v1/refresh/t"),
+            "Muxxy could not check the task's issue. The scheduler tries again by itself",
+        ),
+    ],
+    ids=["its issue holds it", "its tracker is down", "the planner is down"],
+)
+async def test_a_task_its_issue_holds_waits_and_goes_on_by_itself_with_one_look_a_minute(repo, answer, reason):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    held = tasks.add(repo, goal_id="g", paths=["src"], priority=1)
+    tasks.tasks[held]["updated_at"] = LATER
+    other = tasks.add(repo, paths=["src/a.py"])
+    goals.issues[held] = answer
+    admission, started = _admission(tasks, goals)
+    now = [0.0]
+    admission.clock = lambda: now[0]
+    result = await admission.pass_once()
+    assert result.held == {held: reason} and _held(held)["kind"] == "issue"
+    assert started == [other], "a task that its issue holds keeps no other from its files"
+    tasks.tasks[other]["status"] = "closed"
+    del goals.issues[held]
+    now[0] = 59.0
+    assert (await admission.pass_once()).held == {held: reason}
+    assert len(goals.refreshed) == 1
+    now[0] = 60.0
+    assert (await admission.pass_once()).started == [held]
+
+
+async def test_a_slow_look_at_an_issue_holds_up_no_other_task_and_the_next_pass_begins_with_those_it_missed(
+    repo, monkeypatch
+):
+    monkeypatch.setattr(admission_module, "LOOKS_SECONDS", 0.3)
+    tasks, goals, answers = Tasks(), Goals(), threading.Event()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+
+    def slow(priority: int) -> str:
+        task_id = again(priority)
+        slows.add(task_id)
+        return task_id
+
+    def again(priority: int) -> str:
+        task_id = tasks.add(repo, goal_id="g", priority=priority)
+        tasks.tasks[task_id]["updated_at"] = LATER
+        return task_id
+
+    def refresh(task_id: str, anew: bool, person: bool) -> dict:
+        if task_id in slows:
+            answers.wait()
+        return Goals.refresh(goals, task_id, anew, person)
+
+    goals.refresh, slows = refresh, set()
+    first, missed, new = slow(9), again(8), tasks.add(repo)
+    admission, started = _admission(tasks, goals)
+    try:
+        held = (await admission.pass_once()).held
+        assert started == [new], "a pass ends its looks in time, and the tasks that need none start"
+        assert held == {
+            first: "Muxxy could not check the task's issue in time. The scheduler tries again by itself",
+            missed: "The scheduler has not checked the task's issue yet. It looks at this task first next time",
+        }
+        second = slow(9)
+        held = (await admission.pass_once()).held
+        assert started == [new, missed], "the one that was missed is looked at before a new one takes the time"
+        assert held[second].startswith("The scheduler has not checked") and held[first].startswith("Muxxy could not")
+    finally:
+        answers.set()
+    monkeypatch.setattr(admission_module, "LOOKS_SECONDS", 10.0)
+    assert (await admission.pass_once()).started == [second]
+
+
+async def test_a_task_that_an_open_issue_blocks_now_does_not_start_and_has_no_hold(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    blocked = tasks.add(repo, goal_id="g")
+    tasks.tasks[blocked]["updated_at"] = LATER
+    goals.issues[blocked] = {"state": "blocked", "waits": ["github:o/r#1"]}
+    admission, started = _admission(tasks, goals)
+    result = await admission.pass_once()
+    assert (started, result.held) == ([], {})
+
+
+async def test_a_task_waits_for_the_files_its_issue_names_now(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    running = tasks.add(repo, priority=1, paths=["src"])
+    again = tasks.add(repo, goal_id="g", paths=["docs"])
+    tasks.tasks[again]["updated_at"] = LATER
+    goals.issues[again] = {"written": True}
+
+    def edited(task_id, anew, person):
+        tasks.tasks[task_id] = {**tasks.tasks[task_id], "paths": ["src/a.py"]}
+        return Goals.refresh(goals, task_id, anew, person)
+
+    goals.refresh = edited
+    admission, started = _admission(tasks, goals)
+    result = await admission.pass_once()
+    assert started == [running] and "is changing the same files" in result.held[again]
+
+
+async def test_the_files_an_issue_names_now_hold_the_tasks_after_it_in_the_same_pass(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    back = tasks.add(repo, goal_id="g", priority=1, paths=["docs"], resume="review")
+    tasks.tasks[back].update(updated_at=LATER, pr_url=PULL)
+    after = tasks.add(repo, paths=["src/a.py"])
+
+    def edited(task_id, anew, person):
+        tasks.tasks[task_id] = {**tasks.tasks[task_id], "paths": ["src"]}
+        return {"state": "go", "why": "", "waits": [], "written": True}
+
+    goals.refresh = edited
+    admission, started = _admission(tasks, goals)
+    result = await admission.pass_once()
+    assert started == [back] and "has a pull request open on the same files" in result.held[after]
+
+
+async def test_a_planner_from_before_the_look_lets_a_task_start(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    again = tasks.add(repo, goal_id="g")
+    tasks.tasks[again]["updated_at"] = LATER
+    goals.issues[again] = TaskApiError(404, "Not Found")
+    admission, started = _admission(tasks, goals)
+    await admission.pass_once()
+    assert started == [again]
 
 
 async def test_a_task_back_only_to_merge_waits_on_no_area(repo):

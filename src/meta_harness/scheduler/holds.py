@@ -13,6 +13,8 @@ reading the reason's words:
 - `repo_area`: another task holds its repo area, in any goal: it is writing its change there, or its pull request
   there is open (admission.has_open_pull_request). detail.goals names each holder's goal, and
   detail.pull_requests each open pull request
+- `issue`: its issue, read again before the task starts, holds it: somebody moved the issue, the goal's access does not
+  reach a workflow file it names, or it could not be read (planner/refresh.py). The reason says which
 - `kill_switch`, `draining`: no task may start
 - `start_failed`: its RunTask workflow did not start
 - `outside`: a system outside Muxxy that its run needs is down (meta_harness/outside.py); detail.system names
@@ -42,6 +44,7 @@ KINDS = (
     "system_parallel",
     "goal_unread",
     "repo_area",
+    "issue",
     "kill_switch",
     "draining",
     "start_failed",

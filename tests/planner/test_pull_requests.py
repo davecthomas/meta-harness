@@ -1,5 +1,6 @@
 """The planner watching the pull requests of tasks that ended ready or review_unresolved, without Postgres."""
 
+import asyncio
 from typing import Any
 
 import jsonschema
@@ -23,6 +24,7 @@ from meta_harness.code_hosts import (
     PullRequest,
 )
 from meta_harness.stop_steps.stops import Commits
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError
 import checks_said
@@ -61,12 +63,15 @@ class Tasks:
         found = self.list(statuses, goal_id, len(self.tasks))
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
-    def set_status(self, task_id, status, reason=None, only_from=None, **fields):
-        if only_from and self.tasks[task_id]["status"] != only_from:
-            raise TaskApiError(409, f"the task is {self.tasks[task_id]['status']} now, not {only_from}")
+    def set_status(self, task_id, status, reason=None, seen=None, **fields):
+        if seen is not None and seen.moved(Seen.of(self.tasks[task_id])):
+            raise TaskApiError(409, "the task moved")
         self.moves.append((task_id, status, reason))
         self.said = fields
         self.tasks[task_id]["status"] = status
+        return self.tasks[task_id]
+
+    def get(self, task_id):
         return self.tasks[task_id]
 
     def pull_stands(self, task_id, pr_url, head, work_sha):
@@ -430,6 +435,79 @@ async def test_a_restarted_tasks_closed_first_and_merged_second_pull_requests_ar
     ]
     reads = len(host.reads)
     assert (await _watch_canceled(tasks, host, events)).ended == [] and len(host.reads) == reads, "read once ended"
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+@pytest.mark.parametrize("watch", ["the sweep", "the watch of ended tasks"])
+async def test_a_task_started_again_since_it_was_listed_is_not_ended_by_its_old_pull_request(ends, state, watch):
+    """A person starts the parked task over as its pull request is read: it keeps the address until its run opens a new
+    one."""
+    tasks, events = Tasks(_task("t-m", 81, "review_unresolved")), Events()
+
+    class Slow(Host):
+        async def read_pull_request(self, repo, number):
+            again = {"status": "queued", "retries": 1, "status_changed_at": "2026-12-24T10:00:00+00:00"}
+            tasks.tasks["t-m"] = {**tasks.tasks["t-m"], **again}
+            return await super().read_pull_request(repo, number)
+
+    host = Slow({81: _pull(81, state)})
+    if watch == "the sweep":
+        result, _ = await _watch(tasks, host, events)
+    else:
+        result = sweep.SweepResult(GOAL)
+        await sweep._watch_canceled_pull_requests({"id": GOAL, "status": "paused"}, tasks, events, host, result)
+    assert host.reads == [(REPO, 81)]
+    assert tasks.tasks["t-m"]["status"] == "queued" and tasks.moves == []
+    told = ["pull_request_merged"] if state == "merged" else []
+    assert [each["event_type"] for each in events.events] == told, "a merge happened, whatever the task does now"
+    assert ends == {}, "the task's new run may still need its watch"
+    assert (result.merged, result.canceled, result.errors) == ([], [], []), "the next turn looks at it again"
+
+
+async def test_a_merge_is_told_as_one_event_when_the_task_moved_at_the_first_turn(ends):
+    tasks, events = Tasks(_task("t-n", 82)), Events()
+    refused = [TaskApiError(409, "the task moved")]
+    set_status = tasks.set_status
+
+    def moved_once(task_id, *args, **fields):
+        if refused:
+            tasks.tasks[task_id] = {**tasks.tasks[task_id], "retries": 1}
+            raise refused.pop()
+        return set_status(task_id, *args, **fields)
+
+    tasks.set_status = moved_once
+    host = Host({82: _pull(82, "merged", merge="m")})
+    await _watch(tasks, host, events)
+    assert len(events.events) == 1 and tasks.tasks["t-n"]["status"] == "ready" and ends == {}
+    await _watch(tasks, host, events)
+    await _watch(tasks, host, events)
+    first, again = events.events
+    assert first["event_type"] == "pull_request_merged" and first == again, "the event service keeps an id once"
+    assert tasks.tasks["t-n"]["status"] == "closed" and ends == {("t-n", _url(82)): "merged"}
+
+
+async def test_a_task_that_cannot_be_ended_though_nothing_moved_it_is_an_error(ends):
+    tasks = Tasks(_task("t-o", 83))
+
+    def refuses(*_: Any, **__: Any) -> None:
+        raise TaskApiError(409, "a ready task cannot become closed")
+
+    tasks.set_status = refuses
+    result, events = await _watch(tasks, Host({83: _pull(83, "merged")}))
+    assert len(result.errors) == 1 and ends == {}
+    assert [each["event_type"] for each in events.events] == ["pull_request_merged"], "it merged all the same"
+
+
+async def test_a_merge_is_told_when_the_planner_stops_as_the_task_ends(ends):
+    tasks, events = Tasks(_task("t-p", 84)), Events()
+
+    def stops(*_: Any, **__: Any) -> None:
+        raise asyncio.CancelledError
+
+    tasks.set_status = stops
+    with pytest.raises(asyncio.CancelledError):
+        await _watch(tasks, Host({84: _pull(84, "merged")}), events)
+    assert [each["event_type"] for each in events.events] == ["pull_request_merged"] and ends == {}
 
 
 async def test_a_pull_request_the_watch_ended_is_not_read_again_once_its_task_is_canceled(ends):
