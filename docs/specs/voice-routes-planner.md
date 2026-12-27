@@ -62,13 +62,20 @@ before Muxxy can find it by voice.
   `person_hold_api`, `pull_request_goal`, `cancel_tasks_api`, `gateway_version_api` and `costs/by_hand`.
 - **The draft route's entry** is written here. This spec takes the `POST /v1/goals/draft-from-spec` line off
   `tests/spoken_waiting/planner_parts.txt`, since `spec_draft.py` is on that list. The parts spec
-  (`voice-routes-planner-parts.md`) leaves that route to this one.
+  (`voice-routes-planner-parts.md`) still lists `spec_draft.py` and calls spec routes `Unspoken`. It must drop
+  this route before either spec is built.
 - This spec empties `tests/spoken_waiting/planner_service.txt` and deletes it.
 
 Paths: src/meta_harness/planner/service.py, src/meta_harness/planner/spec_files.py,
 src/meta_harness/planner/spec_draft.py, tests/spoken_waiting/planner_service.txt,
-tests/spoken_waiting/planner_parts.txt, tests/planner, and the modules named above that hold the other routes
-on the list
+tests/spoken_waiting/planner_parts.txt, tests/planner, src/meta_harness/planner/trust_api.py,
+src/meta_harness/planner/document_flow.py, src/meta_harness/planner/stuck_follow_ups.py,
+src/meta_harness/planner/goal_edits.py, src/meta_harness/planner/notices.py,
+src/meta_harness/planner/start_items.py, src/meta_harness/planner/goal_types.py,
+src/meta_harness/planner/check_limits.py, src/meta_harness/planner/self_healing.py,
+src/meta_harness/planner/goal_save.py, src/meta_harness/planner/person_hold_api.py,
+src/meta_harness/planner/pull_request_goal.py, src/meta_harness/planner/cancel_tasks_api.py,
+src/meta_harness/planner/gateway_version_api.py, src/meta_harness/costs/by_hand.py
 
 ## Tests
 
