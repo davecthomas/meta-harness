@@ -320,15 +320,6 @@ def _reaches(name: str) -> bool:
     return True
 
 
-async def _shown(who: str) -> set[str] | None:
-    """The repos, lowercased, whose check names, check times and last deploy the caller is shown; None for every
-    repo. The code host is read once for every caller, so a console user held to their own GitHub access sees
-    them only for a repo that access reaches (`reach.py`). An admin sees every repo's."""
-    if owners.asking_admin() or not reach.own_access():
-        return None
-    return set(await reach.repos_of(who, write=False))
-
-
 # How often the checks each repo shows are read again from the code host, off any page's wait.
 RENEW_SECONDS = 30.0
 # The most a kept answer stands without an event dropping it.
@@ -336,7 +327,7 @@ KEPT_SECONDS = 60.0
 # How long the code host's last good read of a repo is shown once the pass stops renewing it: a repo that left
 # every open goal and the registry drops out after this long.
 LAST_READ_SECONDS = 600.0
-# Who the code host's reads are kept for: one read serves every caller, and `_shown` holds each answer to the
+# Who the code host's reads are kept for: one read serves every caller, and `reach.readable` holds each answer to the
 # repos its caller may read.
 EVERY_CALLER = "every caller"
 
@@ -355,7 +346,7 @@ def register(
     The answer is kept by who may see it (`kept.py`) and dropped by a change to a repo's base or checks. What
     the code host said of each repo is kept apart, as its last good read, and renewed by the pass, so a page's
     read never waits on the code host once it has been read, and an unreachable host leaves the last read in
-    place for LAST_READ_SECONDS. Each answer holds it only for the repos its caller is shown (`_shown`)."""
+    place for LAST_READ_SECONDS. Each answer holds it only for the repos its caller may read (`reach.readable`)."""
     answers = kept.Answers()
     # Each repo's usual check times, check names and last deploy as the code host last said them.
     host = kept.Answers()
@@ -405,7 +396,7 @@ def register(
         usual: dict[str, dict[str, int]] = {}
         deploys: dict[str, dict] = {}
         every: dict[str, list[str]] = {}
-        shown = await _shown(who)
+        shown = await reach.readable(who)
         for name, reader in (await asyncio.to_thread(names)).items():
             key = name.lower()
             if shown is not None and key not in shown:

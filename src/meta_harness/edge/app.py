@@ -101,6 +101,8 @@ log = logging.getLogger("meta_harness.edge")
 ROUTES: list[tuple[str, str, str]] = [
     ("/v1/goals", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/repos", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
+    # What people decided about each repo, for the Repos page's ADR tab (planner/decisions_api.py).
+    ("/v1/repo-decisions", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/labels", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/trackers", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/activity", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
@@ -217,6 +219,9 @@ def service_only(method: str, path: str) -> bool:
     if path in ("/v1/chatroom/offer", "/v1/chatroom/notes"):
         return True
     if path == "/v1/events" or path.startswith("/v1/events/"):
+        return method in WRITE_METHODS
+    # A decision's rule goes into a repo's rules file. Only Agent Chat's service saves one, from what its agent wrote.
+    if path == "/v1/repo-decisions":
         return method in WRITE_METHODS
     # Submitting a task names its repo, which the run service clones and pushes to. Only the planner does it.
     if path == "/v1/tasks":

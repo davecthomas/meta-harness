@@ -5550,5 +5550,91 @@
       "standard"
     ],
     "additionalProperties": true
+  },
+  "guidance_write_asked v2": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "file": {
+        "type": "string"
+      },
+      "missing": {
+        "type": "boolean"
+      },
+      "learned": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "tasks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "text",
+            "tasks"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "standard": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "decisions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "text"
+          ],
+          "additionalProperties": true
+        }
+      }
+    },
+    "required": [
+      "run_id",
+      "file",
+      "missing",
+      "learned",
+      "standard",
+      "decisions"
+    ],
+    "additionalProperties": true
+  },
+  "repo_decision_changed v1": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ],
+    "additionalProperties": true
   }
 }

@@ -85,13 +85,16 @@ def _learned(rule: dict) -> str:
 
 
 def _asked(event: dict) -> list[Item]:
-    """What Muxxy asked the worker to write. Each learned rule is a record of its own, so a post can cite it."""
+    """What Muxxy asked the worker to write. Each decided or learned rule is a record of its own, so a post can cite
+    it."""
     ask = event["payload"]
     file, found = ask["file"], []
     if ask["missing"]:
         found.append(
             f"The repository had no {' or '.join(guidance.NAMES)}. Muxxy asked the worker to add a short {file}."
         )
+    # An ask from before people could decide a rule names no decisions.
+    found += [f'Rule from the decision "{rule["title"]}": {rule["text"]}' for rule in ask.get("decisions", [])]
     found += [_learned(rule) for rule in ask["learned"]]
     if ask["standard"]:
         count = display.number(len(ask["standard"]))

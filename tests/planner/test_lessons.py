@@ -416,7 +416,7 @@ def test_the_run_service_routes_see_and_take(repo):
             "INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Run make check.', 'rule')", (repo,)
         )
     app = FastAPI()
-    lessons_api.register(app, lambda: "the run service")
+    lessons_api.register(app, lambda: "the run service", None)
     client = TestClient(app)
     waiting = client.post("/v1/repo-guidance/seen", json={"repo": repo, "blob": "b", "text": "t"}).json()["rules"]
     taken = client.post("/v1/repo-guidance/take", json={"repo": repo, "task_id": "t-1", "ids": [waiting[0]["id"]]})
@@ -424,10 +424,11 @@ def test_the_run_service_routes_see_and_take(repo):
 
 
 def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
-    asked = guidance.write_ask(False, ["Run make check."])
+    rule = guidance.Rule("Run make check.")
+    asked = guidance.write_ask(False, [rule])
     assert asked.startswith("--- rules to add to the repository's AGENTS.md ---")
     assert "- Run make check." in asked and "each with the tasks it came from" in asked
-    both = guidance.write_ask(True, ["Run make check."])
+    both = guidance.write_ask(True, [rule])
     assert "Add a short AGENTS.md" in both and "- Run make check." in both
     assert both.count("--- end of the repository's guidance ---") == 1
     assert guidance.write_ask(True, []) == guidance.add()
@@ -435,12 +436,13 @@ def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
 
 
 def test_a_coding_run_is_asked_to_add_the_standard_rules_the_file_lacks():
-    asked = guidance.write_ask(False, ["Run make check. (from t-1)"], ["Do the whole task and nothing more."])
+    standard = guidance.Rule("Do the whole task and nothing more.", "standard")
+    asked = guidance.write_ask(False, [guidance.Rule("Run make check.", tasks=("t-1",)), standard])
 
     assert "Muxxy's rules for design and scope" in asked and "- Do the whole task and nothing more." in asked
     assert "Leave out a rule the file's own rules contradict" in asked
     assert asked.index("Muxxy's rules") < asked.index("each with the tasks it came from") < asked.index("make check")
-    new_file = guidance.write_ask(True, [], ["Do the whole task and nothing more."])
+    new_file = guidance.write_ask(True, [standard])
     assert "Add a short AGENTS.md" in new_file and "- Do the whole task and nothing more." in new_file
     assert new_file.count("--- end of the repository's guidance ---") == 1
 

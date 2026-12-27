@@ -303,6 +303,38 @@ REGISTRY: list[EventType] = [
             ["run_id", "file", "missing", "learned", "standard"],
         ),
     ),
+    # v2 also says which rules people decided (planner/decisions.py), each with its decision, so Agent Chat's report
+    # names the decision a change to the file came from.
+    EventType(
+        "guidance_write_asked",
+        2,
+        _object(
+            {
+                "run_id": {"type": "string"},
+                "file": {"type": "string"},
+                "missing": {"type": "boolean"},
+                "learned": {
+                    "type": "array",
+                    "items": _object(
+                        {"text": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}},
+                        ["text", "tasks"],
+                    ),
+                },
+                "standard": {"type": "array", "items": {"type": "string"}},
+                "decisions": {
+                    "type": "array",
+                    "items": _object(
+                        {"id": {"type": "string"}, "title": {"type": "string"}, "text": {"type": "string"}},
+                        ["id", "title", "text"],
+                    ),
+                },
+            },
+            ["run_id", "file", "missing", "learned", "standard", "decisions"],
+        ),
+    ),
+    # A person decided something about a repo, or the rule of a decision moved: into a pull request, into the file or
+    # out of it (planner/decisions.py). It says only which repo, since it reaches every console.
+    EventType("repo_decision_changed", 1, _object({"repo": {"type": "string"}}, ["repo"])),
     # A run was stopped because a service it was given had stopped: its database, or the egress proxy.
     EventType("run_service_lost", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Where a run came from, as the control plane knows it (run_service/run_provenance.py), before the run starts.
@@ -2665,6 +2697,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "pull_request_reviewed": ("task",),
     "pull_request_summary": ("task", "issue"),
     "remedy_applied": ("task", "needs"),
+    "repo_decision_changed": ("decision",),
     "review_hold": ("task", "needs"),
     "review_proceeded": ("task", "needs"),
     "review_submitted": ("task",),
@@ -2770,10 +2803,12 @@ CHANGED = (
     "notices",
     # The signed-in person's private room.
     "chatroom",
+    # What people decided about each repo, and where each decision's rule is.
+    "decision",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).
-EVERYONES = ("config", "outside")
+EVERYONES = ("config", "outside", "decision")
 # The kinds that are a person's own. An event that names one reaches the person who did it.
 OWN = ("account",)
 

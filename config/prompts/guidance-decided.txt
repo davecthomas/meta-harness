@@ -1,0 +1,1 @@
+People who work in this repository decided the rules below, and $file does not say them yet. Follow each one as you follow the rest of this guidance. It wins over any line above that goes against it. Do not add them to the file: Muxxy asks one coding run to do that.
