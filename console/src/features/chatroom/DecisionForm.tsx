@@ -16,10 +16,6 @@ import { chatroomApi as api, type DecisionDraft, type Entry, type Made, type Ver
 import { fieldError, shortcut } from "./Composer";
 import { useDraft, type Drafts } from "./drafts";
 
-export const MAKE = "Make this a decision";
-export const SETTLE = "Settle proposal";
-export const ADD = "Add to the repo's ADR";
-
 const views: Record<Written["view"], { state: State; says: string }> = {
   ready: { state: "good", says: "Ready to save" },
   settle: { state: "warn", says: "Settle this first" },
@@ -28,12 +24,14 @@ const views: Record<Written["view"], { state: State; says: string }> = {
 
 const open = (entry: Entry) => entry.kind === "proposal" && entry.state === "open";
 
-// What a post's button for a decision says, or null for a post that offers none. A decision made before the repo had an
-// ADR can still go into it. `decision_id` is not there at all while an older service answers.
-export function decides(entry: Entry): string | null {
-  if (open(entry)) return entry.verdict_choices.length ? SETTLE : null;
-  if (entry.kind !== "decision") return MAKE;
-  return entry.state === "accepted" && !entry.replaced_by && entry.decision_id === null ? ADD : null;
+// The same button opens different forms. A change in what the owner may do invalidates an open form.
+export function decides(entry: Entry) {
+  if (open(entry)) {
+    if (entry.verdict_choices.includes("accept")) return "proposal";
+    return entry.verdict_choices.includes("decline") ? "decline" : null;
+  }
+  if (entry.kind !== "decision") return "new";
+  return entry.state === "accepted" && !entry.replaced_by && entry.decision_id === null ? "add" : null;
 }
 
 interface Props {
@@ -56,20 +54,22 @@ export function DecisionForm({ drafts, entry, seen, changed, latest, done, cance
   const [conflict, setConflict] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const proposal = open(entry);
-  const verdict: Verdict | undefined = proposal ? choice.verdict : "accept";
+  const declineOnly = decides(entry) === "decline";
+  const verdict: Verdict | undefined = declineOnly ? "decline" : proposal ? choice.verdict : "accept";
   const accepts = verdict === "accept";
-  const read = useData(accepts ? api.chatDraft(entry.id) : null);
-  const form = accepts ? read.data : null;
+  const review = accepts || (!verdict && entry.verdict_choices.includes("accept"));
+  const read = useData(review ? api.chatDraft(entry.id) : null);
+  const form = review ? read.data : null;
   const written = form?.draft ?? null;
   const adding = entry.kind === "decision";
   const typed = !!verdict && !adding && (!accepts || (!!form?.problem && !written && !form.writing));
   const add = !!written && !!form?.adds && (adding || !choice.roomOnly);
   const text = fieldError(choice.text, "What stands now?", 600);
   const why = fieldError(choice.why, "Why", 300);
-  const valid = typed ? entry.verdict_choices.includes(verdict) || !proposal ? !text && !why : false
-    : !!written && !form?.writing && (!adding || add);
+  const valid = !!verdict && (!proposal || entry.verdict_choices.includes(verdict))
+    && (typed ? !text && !why : !!written && !form?.writing && (!adding || add));
   const stale = changed || conflict;
-  const title = adding ? ADD : proposal ? SETTLE : MAKE;
+  const title = declineOnly ? "Decline proposal" : "Log ADR";
   const view = written && !form?.writing ? views[written.view] : null;
   useLayoutEffect(() => {
     box.current?.scrollIntoView({ block: "nearest" });
@@ -109,20 +109,21 @@ export function DecisionForm({ drafts, entry, seen, changed, latest, done, cance
         </>
       ) : (
         <>
-          {proposal && (
-            <Radio.Group aria-label="Your answer" value={verdict ?? ""} onChange={(value) => edit({ verdict: value as Verdict })} error={check && !verdict && "Choose a listed verdict."}>
+          {proposal && !declineOnly && (
+            <Radio.Group aria-label="Your answer" value={verdict ?? ""} onChange={(value) => edit({ verdict: value as Verdict })} error={check && !verdict && "Choose Accept or Decline."}>
               <Group>
                 {entry.verdict_choices.map((v) => <Radio key={v} value={v} label={v === "accept" ? "Accept" : "Decline"} />)}
               </Group>
             </Radio.Group>
           )}
-          {accepts && !form && (read.error ? <ReadFailed what="this decision's form" error={read.error} more={read.more} /> : <Loader size="sm" />)}
+          {review && !form && (read.error ? <ReadFailed what="this decision's form" error={read.error} more={read.more} /> : <Loader size="sm" />)}
           {form && (
             <Asked key={written?.id ?? "first"} drafts={drafts} entry={entry} form={form} add={add} replaces={choice.replaces ?? []}
               replace={(replaces) => edit({ replaces })} cancel={!written && !typed ? cancel : undefined} />
           )}
           {typed && (
             <Stack gap="sm" role="presentation" onKeyDown={(e) => shortcut(e, submit)}>
+              {accepts && <Text size="sm">A decision you type stays in this chat. It won't change the repo's ADR.</Text>}
               <Textarea label="What stands now?" value={choice.text} onChange={(e) => edit({ text: e.currentTarget.value })} error={(check || choice.text) && text} />
               <Textarea label="Why" value={choice.why} onChange={(e) => edit({ why: e.currentTarget.value })} error={(check || choice.why) && why} />
             </Stack>
@@ -136,7 +137,7 @@ export function DecisionForm({ drafts, entry, seen, changed, latest, done, cance
             <Checkbox mr="auto" label={`Add to ${entry.repo_name}'s ADR and ${form.file}`} checked={add} onChange={(e) => edit({ roomOnly: !e.currentTarget.checked })} />
           )}
           <Button variant="default" onClick={cancel}>Cancel</Button>
-          {!stale && (typed || written || (proposal && !verdict)) && <Button disabled={!typed && !!verdict && !valid} onClick={submit}>Save decision</Button>}
+          {!stale && (typed || written) && <Button disabled={!typed && (!!form?.writing || (adding && !add))} onClick={submit}>Save decision</Button>}
         </Group>
       )}
       <ConfirmDialog opened={confirm && valid && !stale} title="Save decision?" confirm="Save decision" cancel="Cancel" onClose={() => setConfirm(false)} onConfirm={save}
@@ -159,7 +160,7 @@ function Asked({ drafts, entry, form, add, replaces, replace, cancel }: {
     // The note stays while the ADR agent writes. The next ask is another one, whatever it says.
     note.edit({});
   }
-  const button = written ? "Ask for a change" : "Ask the ADR agent to write it";
+  const button = written ? "Ask for a change" : "Ask AI what to decide";
   return (
     <>
       {form.writing && <AiTyping>{written ? "The ADR agent is writing it again" : "The ADR agent is writing the decision"}</AiTyping>}
@@ -167,7 +168,7 @@ function Asked({ drafts, entry, form, add, replaces, replace, cancel }: {
       {form.failed && !form.writing && <Text size="sm" c="red" role="alert">{form.failed}</Text>}
       {form.problem ? <Text size="sm">{form.problem}</Text> : (
         <>
-          {!written && !form.writing && <Text size="sm">The ADR agent writes the decision, and the rule that goes into {entry.repo_name}'s {form.file}, from this post and its thread.</Text>}
+          {!written && !form.writing && <Text size="sm">AI weighs the discussion and checks earlier decisions. It suggests what to do, why, and a rule for {form.file}. You review it before saving.</Text>}
           <Textarea label={written ? "Tell the ADR agent what to change" : "Note to the ADR agent"} placeholder={written ? undefined : "Say what to decide, or leave this empty."}
             autosize minRows={2} maxRows={6} value={note.draft.text} onChange={(e) => note.edit({ text: e.currentTarget.value })} error={long} />
           <Group justify="flex-end" gap="xs">
@@ -231,7 +232,7 @@ function Answer({ written, repo, add, replaces, replace, writing }: {
             const label = on ? "Keep it" : "Replace it";
             return (
               <Group key={key} justify="space-between" wrap="nowrap" align="flex-start" gap="sm">
-                <Text size="sm">{says}{add && on && <strong> This decision replaces it.</strong>}</Text>
+                <Text size="sm">{says}{add && on && <strong> Saving this ADR replaces it.</strong>}</Text>
                 {add && !always && (
                   <Button variant="default" size="compact-sm" style={{ flexShrink: 0 }} aria-label={`${label}: ${says}`} disabled={writing}
                     onClick={() => replace(on ? replaces.filter((one) => one !== key) : [...replaces, key])}>{label}</Button>

@@ -6,9 +6,10 @@
   overflow-wrap: anywhere;
 }
 .chat-title { display: flex; align-items: center; gap: 1rem; margin-bottom: .5rem; }
-.chat-heading-copy { min-width: 0; flex: 0 1 auto; }
+.chat-heading-copy { min-width: 0; flex: 0 1 28rem; }
+.chat-title > .mantine-Group-root { flex-shrink: 0; }
 .chat-heading-copy > :first-child { margin-bottom: 0 !important; }
-.chat-swim { display: flex; min-width: 0; align-items: center; flex: 1; gap: .25rem; }
+.chat-swim { display: flex; min-width: 7rem; align-items: center; flex: 1; gap: .25rem; }
 .chat-lane {
   position: relative;
   height: 80px;
@@ -50,23 +51,6 @@
 .chat-tools { border-bottom: var(--chat-rule); }
 .chat-tools > [role="status"]:empty { display: none; }
 .chat-fields { display: grid; gap: .5rem; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
-.chat-views { display: flex; border-bottom: var(--chat-rule); }
-.chat-views button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1;
-  gap: .4rem;
-  padding-block: .45rem;
-  font-size: var(--mantine-font-size-sm);
-  font-weight: 550;
-  border-bottom: 3px solid transparent;
-}
-.chat-views button[aria-pressed="true"] {
-  border-color: var(--mantine-primary-color-filled);
-  font-weight: 700;
-  color: light-dark(var(--mantine-color-indigo-8), var(--mantine-color-indigo-2));
-}
 .chat-results, .chat-feed, .chat-new { overflow: auto; min-height: 0; flex: 1; }
 .chat-results, .chat-feed { overflow-anchor: none; scrollbar-width: thin; }
 .chat-result {
@@ -77,7 +61,7 @@
   border-bottom: var(--chat-rule);
   text-align: start;
 }
-.chat-result:hover, .chat-views button:hover { background: var(--mantine-color-default-hover); }
+.chat-result:hover { background: var(--mantine-color-default-hover); }
 .chat-result[aria-current], .chat-entry[data-focused] {
   background: var(--chat-tint);
   box-shadow: inset 3px 0 var(--mantine-primary-color-filled);
@@ -104,13 +88,7 @@
 .chat-quote { border-left: 3px solid var(--mantine-color-indigo-4); padding-left: .7rem; }
 .chat-decision { background: var(--chat-quiet); padding: 1rem; border-radius: var(--mantine-radius-md); }
 .chat-new .chat-composer { padding-inline: 0; }
-.chat-story > .chat-composer {
-  border-top: var(--chat-rule);
-  background: var(--chat-quiet);
-  overflow: auto;
-  max-height: 47%;
-  flex-shrink: 0;
-}
+.chat-entry .chat-composer { padding: 0; }
 @media (max-width: 47.99em) {
   .chat-title { flex-wrap: wrap; gap: 0; justify-content: space-between; }
   .chat-heading-copy { flex: 1; padding-right: .5rem; }

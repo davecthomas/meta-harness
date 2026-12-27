@@ -193,10 +193,9 @@ def over(owner: str) -> str | None:
 
 
 def chain() -> list[skill_chain.Link]:
-    """The skills each architect's answer runs, in order: the voice of the seat that speaks, then the plain-language
-    skill, told that the room's owner reads it and the tone the work in effect asks for."""
+    """Keep the facts clear and give the speaking architect the last word on how to say them."""
     reader = prompts.render("chatroom-reader", tone=writing.tone())
-    return [skill_chain.OneOf(voices.VOICES), skill_chain.Step(writing.filed()["plain_skill"], told=reader)]
+    return [skill_chain.Step(writing.filed()["plain_skill"], told=reader), skill_chain.OneOf(voices.VOICES)]
 
 
 async def ask(

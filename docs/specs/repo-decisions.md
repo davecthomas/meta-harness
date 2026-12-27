@@ -27,12 +27,12 @@ shows a line of `AGENTS.md` the decision goes against with no button. The build 
 
 ## What we want
 
-- **Make this a decision.** Every post in a thread has this button, unless it is a decision or an open proposal. It
-  opens the decision form under that post, so a decision needs no proposal first. An open proposal keeps "Settle
-  proposal": Accept opens the same form, and Decline stays as today. A decision is for the repo of the post it was
-  made from.
+- **Log ADR** opens the decision form under a post. A decision needs no proposal first. For an open proposal,
+  the owner can read the draft before choosing Accept or Decline. A decision is for the repo of the post it came from.
+  To change a current decision, choose Reply and check "Propose a change to this decision". Saving the accepted
+  change to the repo replaces the linked ADR. The discussion stays open.
 - **The person steers and the ADR agent writes.** The form opens with one box, "Note to the ADR agent", and one
-  button, "Ask the ADR agent to write it". The note is optional. The first ask in a form asks once: it names the
+  button, "Ask AI what to decide". The note is optional. The first ask in a form asks once: it names the
   model and says that each ask counts toward both Agent Chat limits. The ADR agent reads the post, its thread, the
   note, the repo's root `AGENTS.md` as the planner last saw it (`planner.repo_guidance`) and the repo's current
   decisions. For a repo whose file no coding run has read yet, it writes without the file and says so. It writes:
@@ -116,7 +116,7 @@ shows a line of `AGENTS.md` the decision goes against with no button. The build 
 - **Agent Chat says when the rule lands.** The run service records its ask to write as a new version of the
   `guidance_write_asked` event, which names the decisions. The report of a change to `AGENTS.md` names each
   decision its rules came from.
-- **An accepted decision from before** that is not in the repo's ADR shows "Add to the repo's ADR", which opens the
+- **An accepted decision from before** that is not in the repo's ADR shows "Log ADR", which opens the
   same form. A post is never rewritten. So the save adds a decision with the ADR agent's words, which replaces the
   old one in the thread.
 
@@ -145,7 +145,7 @@ Three pull requests, each one ready to ship when it merges:
 1. **The planner and the runs.** `planner.repo_decision`, origin `decision`, the guidance every run gets, the ask to
    write, the new version of `guidance_write_asked`, Agent Chat's report that names the decision, and the read behind
    the ADR tab. Nothing makes a decision yet.
-2. **Agent Chat.** "Make this a decision", the form, the ADR agent with its two skills, its job in AI models, and the
+2. **Agent Chat.** "Log ADR", the form, the ADR agent with its two skills, its job in AI models, and the
    save to the planner.
 3. **The ADR tab,** in the console alone, so CI runs the console check and nothing else. It needs the first, and not
    the second.
@@ -166,7 +166,7 @@ One way of doing each thing, in place of a copy for decisions:
   report a decision as a learned rule. The ask moves to `guidance.py`, which names each kind of rule with its prompt.
 - **Whose keys pay.** `user_keys.py` and `planner/user_keys_api.py` compare the job with `"chatroom"`. The two Agent
   Chat jobs share one rule, that the owner's own keys pay and a changed model list stops the call.
-- **The decision form.** "Settle proposal" and "Make this a decision" are one form.
+- **The decision form.** Log ADR opens the same form on a proposal as on any other post.
 
 Facts of the code that a build can miss:
 

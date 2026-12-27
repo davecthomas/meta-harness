@@ -545,17 +545,17 @@ test("Agent Chat opens from the menu without reading it on other pages, and an a
   expect(asked.some((path) => path.includes("chatroom"))).toBe(false);
   fireEvent.click(link);
   await screen.findByText("Old post");
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Secret draft" } });
   fireEvent.change(screen.getByLabelText("Search words"), { target: { value: "Secret phrase" } });
-  fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
-  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Post reply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   // Both operations are still in flight when the identity changes.
   const privateRead = api.chatEntries({ view: "discussions", words: "Secret phrase" });
   const outstanding = readNow(privateRead);
   identity = "two@example.com";
   await act(() => readNow(api.me()));
   await screen.findByRole("heading", { name: "Agent Chat" });
-  expect(screen.getByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
+  expect(screen.getByText("Your architects debate design choices with you and each other.")).toBeTruthy();
   expect(document.body.textContent).not.toContain("Old post");
   expect(screen.queryByDisplayValue(/Secret/)).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();

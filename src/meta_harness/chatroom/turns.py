@@ -13,7 +13,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import errors
 from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import store, tools, voices
-from meta_harness.planner import muxxy_devs
+from meta_harness.planner import muxxy_devs, users
 
 
 def rows(conn: Connection, query: LiteralString, *args: object) -> list[dict]:
@@ -273,6 +273,7 @@ def _matches(conn: Connection, t: dict, history: list[dict], sources: list[dict]
                 "id": latest["id"],
                 "root_id": root["id"],
                 "seq": latest["seq"],
+                "seat": latest["seat"],
                 "eligible": eligible,
                 "subject": root["subject"],
                 "category": root["category"],
@@ -289,10 +290,13 @@ def context(conn: Connection, t: dict, scopes: list[dict], evidence: list[dict])
     speakers = voices.seats(conn, owner)
     if len(speakers) != 4:
         raise errors.NotNow()
+    developer = users.first_names(conn, [owner]).get(owner, "")
     mixed = len(scopes) == 2
     history = _history(conn, t, scopes[0], mixed)
     if t["kind"] == "note":
-        return tools.Invitation(speakers, None, t["note"], evidence, _matches(conn, t, history, evidence))
+        return tools.Invitation(
+            speakers, None, t["note"], evidence, _matches(conn, t, history, evidence), developer=developer
+        )
     thread = {e["id"]: e for e in history if e["root_id"] == t["root_id"]}
     parent, root = thread[t["parent_id"]], thread[t["root_id"]]
     proposal = _proposal(conn, owner, parent)
@@ -317,7 +321,12 @@ def context(conn: Connection, t: dict, scopes: list[dict], evidence: list[dict])
     chosen.update(thread)
     chosen.update({e["id"]: e for e in related})
     return tools.Invitation(
-        speakers, t["seat"], sources=list(chosen.values()), required=required, owed=t["kind"] == "auto"
+        speakers,
+        t["seat"],
+        sources=list(chosen.values()),
+        required=required,
+        owed=t["kind"] == "auto",
+        developer=developer,
     )
 
 

@@ -59,10 +59,10 @@ afterEach(() => vi.unstubAllGlobals());
 test("the first ask says which model and what it counts toward, and the form shows the ADR agent writing", async () => {
   const service = show();
   const note = await screen.findByLabelText("Note to the ADR agent");
-  expect(screen.getByText(/the rule that goes into kite\/tickets's AGENTS.md, from this post and its thread/)).toBeTruthy();
+  expect(screen.getByText(/AI weighs the discussion and checks earlier decisions/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Save decision" })).toBeNull();
   fireEvent.change(note, { target: { value: "Keep it to paper." } });
-  await press("Ask the ADR agent to write it");
+  await press("Ask AI what to decide");
   expect(await screen.findByText("The ADR agent uses claude-opus-5-5. Each ask counts toward both Agent Chat limits.")).toBeTruthy();
   expect(service.sends).toEqual([]);
   await confirm("Ask the ADR agent");
@@ -172,20 +172,36 @@ test("without the ADR agent its owner types the decision, and the form says how 
   expect(service.sends[0].body).toEqual({ verdict: "accept", text: "Print once.", why: "Paper costs.", seen: 7, request_id: expect.any(String) });
 });
 
-test("Accept opens the ADR agent's form and Decline stays in the owner's own words", async () => {
-  show({}, { kind: "proposal", state: "open", verdict_choices: ["accept", "decline"] });
+test("AI can advise before the owner accepts, and a decline stays in the owner's own words", async () => {
+  const service = show({}, { kind: "proposal", state: "open", verdict_choices: ["accept", "decline"] });
+  await screen.findByLabelText("Note to the ADR agent");
+  expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  await press("Ask AI what to decide");
+  await confirm("Ask the ADR agent");
+  await lands(service, { draft: written });
   await press("Save decision");
-  expect(screen.getByText("Choose a listed verdict.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "Accept" }));
-  expect(await screen.findByLabelText("Note to the ADR agent")).toBeTruthy();
+  expect(screen.getByText("Choose Accept or Decline.")).toBeTruthy();
+  expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("radio", { name: "Decline" }));
-  expect(screen.queryByLabelText("Note to the ADR agent")).toBeNull();
+  expect(screen.queryByText(written.title)).toBeNull();
   expect(screen.getByLabelText("What stands now?")).toBeTruthy();
+});
+
+test("a linked change shows what it replaces without asking the owner to pick it again", async () => {
+  const service = show({ draft: { ...written, decisions: [{ ...written.decisions[0], replaced: true }], lines: [] } },
+    { kind: "proposal", state: "open", verdict_choices: ["accept", "decline"], replaces_id: "earlier" });
+  const replacement = await screen.findByText("Saving this ADR replaces it.");
+  expect(replacement.parentElement?.textContent).toContain("Retry each print");
+  expect(screen.queryByRole("button", { name: /Replace it|Keep it/ })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Accept" }));
+  await press("Save decision");
+  await confirm("Save decision");
+  expect(service.sends[0].body).toMatchObject({ draft: "w-1", add: true, replaces: [] });
 });
 
 test("an old decision goes into the repo's ADR with no box to clear and no words to type", async () => {
   const service = show({ draft: written }, { kind: "decision", state: "accepted", decision_id: null });
-  await screen.findByRole("group", { name: "Add to the repo's ADR" });
+  await screen.findByRole("group", { name: "Log ADR" });
   await screen.findByText(written.title);
   expect(screen.queryByRole("checkbox")).toBeNull();
   await press("Save decision");

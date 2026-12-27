@@ -1,5 +1,5 @@
 import { Anchor, Button, Center, Drawer, Group, Loader, Select, Stack, Tabs, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
-import { IconAdjustmentsHorizontal, IconBook2, IconGitBranch, IconMessages, IconPlus, IconSearch } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconGitBranch, IconMessages, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Holds, useMayChange } from "../../access";
@@ -42,6 +42,7 @@ export function ChatroomPage() {
 
 const ALL = "all";
 type Pick = Selection | "new" | "list";
+type Search = Omit<Filters, "view" | "thread_of">;
 
 function Notebook({ room }: { room: Room }) {
   const phone = usePhone();
@@ -49,7 +50,7 @@ function Notebook({ room }: { room: Room }) {
   const registered = useData(api.goalRepos());
   const names = registered.error ? null : [...new Set(registered.data?.map((r) => r.name) ?? [])];
   const [drafts] = useState(() => new Drafts());
-  const [filters, setFilters] = useState<Filters>({ view: "discussions" });
+  const [filters, setFilters] = useState<Search>({});
   const [words, setWords] = useState("");
   const [panel, setPanel] = useState(false);
   // The ADR tab of Repos links here: `post` opens that post, and `change` proposes a change to that decision of the
@@ -57,11 +58,13 @@ function Notebook({ room }: { room: Room }) {
   const [params, setParams] = useSearchParams();
   const [post, change] = [params.get("post"), params.get("change")];
   const [picked, setPicked] = useState<Pick | undefined>(post ? { thread: post, focus: post } : change ? "new" : undefined);
-  const list = usePages(filters);
+  // Show each matching record when looking for decisions, proposals or insights, even in the same discussion.
+  const individual = !!filters.kind && filters.kind !== "message";
+  const pinpoint = !!(filters.kind || filters.words);
+  const list = usePages({ ...filters, view: individual ? "log" : "discussions" });
   const previous = useRef<HTMLElement | null>(null);
   const results = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const log = filters.view === "log";
   const filtered = !!(filters.repo_id || filters.category || filters.words || filters.kind);
   const shown = typeof picked === "object" ? picked : null;
   const newThread = picked === "new";
@@ -88,9 +91,9 @@ function Notebook({ room }: { room: Room }) {
   // Auto-select once, never change threads because another one got a reply.
   useEffect(() => {
     if (!phone && !picked && top && !list.top.refreshing && !list.notice) {
-      setPicked({ thread: top.root_id, focus: log || filters.words ? top.id : undefined });
+      setPicked({ thread: top.root_id, focus: pinpoint ? top.id : undefined });
     }
-  }, [phone, picked, top, list.top.refreshing, list.top.error, log, filters.words]);
+  }, [phone, picked, top, list.top.refreshing, list.top.error, pinpoint]);
   useLayoutEffect(() => {
     if (picked === "list") {
       const target = previous.current?.isConnected ? previous.current : results.current?.querySelector<HTMLElement>("button");
@@ -106,7 +109,7 @@ function Notebook({ room }: { room: Room }) {
     previous.current = document.activeElement as HTMLElement;
     choose(choice);
   };
-  const filter = (next: Filters) => {
+  const filter = (next: Search) => {
     previous.current = null;
     setFilters(next);
     choose(undefined);
@@ -115,7 +118,7 @@ function Notebook({ room }: { room: Room }) {
   const narrow = (id: string | null) => filter({ ...filters, repo_id: !id || id === ALL ? undefined : id });
   const clear = () => {
     setWords("");
-    filter({ view: filters.view });
+    filter({});
   };
   const search = () => {
     filter({ ...filters, words: words.trim() || undefined });
@@ -128,7 +131,7 @@ function Notebook({ room }: { room: Room }) {
         <Select label="Category" searchable clearable placeholder="All categories" data={room.categories} value={filters.category ?? null}
           onChange={(category) => filter({ ...filters, category: category || undefined })} />
         <Select label="Kind" clearable placeholder="All kinds" value={filters.kind ?? null}
-          data={Object.entries(kinds).filter(([value]) => !log || value !== "message").map(([value, label]) => ({ value, label }))}
+          data={Object.entries(kinds).map(([value, label]) => ({ value, label }))}
           onChange={(kind) => filter({ ...filters, kind: kind as Kind || undefined })} />
       </div>
       <Group gap="xs" align="end">
@@ -159,17 +162,13 @@ function Notebook({ room }: { room: Room }) {
       </Tabs.List>
       <Tabs.Panel value={active}>
         <div className="chat-layout">
-          <section className="chat-index" aria-label={log ? "Log" : "Discussions"} hidden={phone && detail}>
+          <section className="chat-index" aria-label="Discussions" hidden={phone && detail}>
             <Stack className="chat-tools" gap="sm">
               <Group justify="space-between" gap="xs">
                 {mayChange && !noRepos && <Button leftSection={<IconPlus size={16} />} disabled={registered.loading} onClick={() => open("new")}>New thread</Button>}
                 {phone && <Button variant="default" leftSection={<IconAdjustmentsHorizontal size={16} />} onClick={() => setPanel(true)}>Filters</Button>}
               </Group>
               {noRepos && <NoRepos />}
-              <div className="chat-views">
-                <UnstyledButton aria-pressed={!log} onClick={() => filter({ ...filters, view: "discussions" })}><IconMessages size={17} /> Discussions</UnstyledButton>
-                <UnstyledButton aria-pressed={log} onClick={() => filter({ ...filters, view: "log", kind: filters.kind === "message" ? undefined : filters.kind })}><IconBook2 size={17} /> Log</UnstyledButton>
-              </div>
               {phone ? (
                 <Drawer title="Filters" size="100%" opened={panel} onClose={() => setPanel(false)} closeButtonProps={{ "aria-label": "Close" }}>
                   {inputs}
@@ -185,20 +184,19 @@ function Notebook({ room }: { room: Room }) {
                 else if (list.pinned && !list.newer && !list.loading) list.latest();
               }}>
               {list.entries.map((entry) => (
-                <Result key={log ? entry.id : entry.root_id} room={room} log={log} entry={entry}
-                  selected={shown?.thread === entry.root_id && (!log || shown.focus === entry.id)}
-                  open={() => open({ thread: entry.root_id, focus: log || filters.words ? entry.id : undefined })} />
+                <Result key={entry.id} room={room} entry={entry}
+                  selected={shown?.thread === entry.root_id && (!individual || shown.focus === entry.id)}
+                  open={() => open({ thread: entry.root_id, focus: pinpoint ? entry.id : undefined })} />
               ))}
               {list.loading && <Center p="sm"><Loader size="sm" /></Center>}
               {!list.notice && !list.loading && !list.entries.length && (
                 <Stack gap="xs" p="md">
                   <Text size="sm" c="dimmed">
                     {filtered ? "Nothing matches these filters."
-                      : log ? "No insights, proposals or decisions yet."
                       : ready(room) ? "No messages yet. Your architects can discuss design choices as work happens. You don't need to post first."
                       : "No messages yet. Pick a repo and start a conversation."}
                   </Text>
-                  {!filtered && !log && <Activity room={room} />}
+                  {!filtered && <Activity room={room} />}
                   {phone && filtered && <Button variant="default" onClick={clear}>Clear filters</Button>}
                 </Stack>
               )}
@@ -211,12 +209,12 @@ function Notebook({ room }: { room: Room }) {
             ) : newThread && mayChange ? (
               <NewThread key={active} name={active} repo={repo} {...starting} />
             ) : shown ? (
-              <Thread key={shown.focus ?? shown.thread} selected={shown} room={room} drafts={drafts} open={choose} back={back} log={log} />
+              <Thread key={shown.focus ?? shown.thread} selected={shown} room={room} drafts={drafts} open={choose} back={phone ? back : undefined} />
             ) : (
               <Center h="100%" p="lg">
                 <Stack gap="xs" align="center" c="dimmed">
-                  {log ? <IconBook2 size={32} stroke={1.5} /> : <IconMessages size={32} stroke={1.5} />}
-                  <Text size="sm">{log ? "Open a log entry to read the discussion." : "Choose a discussion or start a new thread."}</Text>
+                  <IconMessages size={32} stroke={1.5} />
+                  <Text size="sm">Choose a discussion or start a new thread.</Text>
                 </Stack>
               </Center>
             )}
@@ -227,7 +225,7 @@ function Notebook({ room }: { room: Room }) {
   );
 }
 
-function Result({ room, entry, log, selected, open }: { room: Room; entry: Entry; log: boolean; selected: boolean; open: () => void }) {
+function Result({ room, entry, selected, open }: { room: Room; entry: Entry; selected: boolean; open: () => void }) {
   return (
     <UnstyledButton className="chat-result" aria-current={selected || undefined} onClick={open}>
       <Text component="span" size="sm" fw={650} lineClamp={2}>{subject(entry)}</Text>
@@ -235,9 +233,8 @@ function Result({ room, entry, log, selected, open }: { room: Room; entry: Entry
       <Text component="span" size="sm" lineClamp={2}>{speaker(room, entry)}: {entry.text}</Text>
       <Group component="span" gap={6} justify="space-between">
         <EntryKind entry={entry} />
-        {log && <Text span size="xs" fw={600}>Open thread</Text>}
+        <Text component="time" size="xs" c="dimmed" dateTime={entry.at}>{dateTimeWithZone(entry.at)}</Text>
       </Group>
-      {log && <Text component="time" size="xs" c="dimmed" dateTime={entry.at}>{dateTimeWithZone(entry.at)}</Text>}
     </UnstyledButton>
   );
 }

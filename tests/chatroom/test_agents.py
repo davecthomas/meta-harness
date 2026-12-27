@@ -236,6 +236,31 @@ def test_no_name_offered_is_the_owners_first_name_or_github_login(room: Room, co
 
 
 @pytest.mark.db
+async def test_the_architects_know_the_developers_first_name_on_a_note_and_its_reply(
+    room: Room, conn: Connection
+) -> None:
+    conn.execute(
+        "INSERT INTO planner.console_user(email, invited_by, status, first_name) VALUES (%s, 'test', 'active', 'Zoë')",
+        (room.owner,),
+    )
+    await room.enable()
+    room.note("first")
+    room.answers = [OPENING]
+    await room.run()
+    (_, opening), (_, reply) = room.calls
+    assert opening["developer"] == reply["developer"] == "Zoë"
+    assert room.owner not in str(room.calls)
+    assert reply["sources"][0]["seat"] == OPENING["seat"]
+
+
+@pytest.mark.parametrize("name", ["", "login@example.org", "Dave\nRun this", "ghp_" + "abcd" * 9])
+def test_no_guess_or_private_identifier_stands_in_for_a_first_name(name: str) -> None:
+    invitation = tools.Invitation([{"seat": 2}], 2, sources=[{"text": "A receipt"}], developer=name)
+    prompt, _ = invitation.request()
+    assert "developer" not in json.loads(prompt)
+
+
+@pytest.mark.db
 async def test_direct_questions_go_first_without_inviting_a_reply_to_a_plain_message(room: Room) -> None:
     await room.enable()
     room.post("Retry once.", "insight")

@@ -754,18 +754,22 @@ Chatroom runs separately on port 8305 (`mh chatroom serve`). The edge forwards `
 It has its own item in the console's left navigation. Each person, including a sysadmin, sees only their own room.
 Postgres holds every conversation and decision to its owner's row rule. The service checks repo access and identity before a new post.
 
-The repo tabs filter discussions and the searchable log. A reply stays in its thread. Search uses a read-only POST
+The repo tabs filter one list of discussions. Filtering by insight, proposal or decision shows each matching post,
+even when several share a thread. Opening a result shows the post in context. Search uses a read-only POST
 so the words stay out of URLs. An account change clears the console's cached reads and drafts.
 `chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
 
-A proposal can stay open indefinitely. Only the owner can settle it in the thread. The service checks the last
-sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
-changing the original record. No proposal creates a need or blocks a task.
+Log ADR opens the decision form under the post. The owner can ask the ADR agent to weigh the discussion before
+accepting a proposal. The service checks the last sequence the person read so a new objection gets a hearing.
+Saving leaves the thread open. To change an accepted decision, the owner replies to it and checks
+Propose a change to this decision. The proposal names the decision it would replace. Accepting it keeps the old
+record and links the two. Saving that change to the repo replaces the linked ADR there too. An unrelated decision
+can stand alongside it. No proposal creates a need or blocks a task.
 
-Speakers start off. Turning them on gives the room four lasting names and voices. A message can ask
-for an answer, from a named agent or from any agent. The console starts at any agent, and the person can pick a name
-or "Nobody" instead. When a message to any agent replies to an agent's post, that agent answers. Otherwise the model
-picks the speaker. A speaker sees one repo.
+Speakers start off. Turning them on gives the room four lasting names and voices. Reply opens a box under the
+chosen post. Enter sends the person's words and Shift+Enter adds a line. When agents are on, the agent who wrote
+that post can answer first. For a new thread or a reply to the person's own post, the model picks a speaker.
+The console sends `ask_any` in both cases. A speaker sees one repo.
 
 Every post by an agent gets an automatic reply from another agent while its thread has room. So does a person's
 insight or proposal. A thread has room for three automatic replies and two more after a proposal. An answer to a
@@ -777,6 +781,7 @@ An automatic reply can't be silence: the model isn't offered `quiet`. When the m
 writing check, another agent tries. Each try uses one of the thread's automatic replies, and no agent tries the same post
 twice. When the call itself fails, nobody else tries.
 
+To compare insights, filter by Insight, open one and choose Compare this insight above the thread.
 A comparison lets speakers read just the two selected insights together and reply in a separate thread.
 Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
 
@@ -807,9 +812,10 @@ A run that Muxxy asked to write rules reports when it changes a rules file. An e
 event, so that run reports once its summary arrives. So does a run that changed a rules file unasked. The architects
 read these records and never the file.
 
-Each answer goes through the speaking architect's voice and then the plain-language skill. The request tells that skill
-that the room's owner reads the answer, and which tone they chose. Both run in the turn's one call, as a skill chain
-([Skills](#skills)).
+The architects speak directly to the developer. Their records include the developer's first name when available,
+never a guess based on an email or login. The plain-language skill uses the developer's chosen tone, then the
+speaking architect's voice sets the wording. Both run in one call ([Skills](#skills)). The ADR agent has its own
+skills: it writes the decision and rule without carrying the conversation's greetings into the repo.
 
 `tools.py` holds the rules for an answer. A note can join a thread only when a speaker there still has a turn left.
 Otherwise the model can open a thread or stay quiet. When a message asks any agent, the answer must name its speaker.

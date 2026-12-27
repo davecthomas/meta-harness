@@ -151,7 +151,7 @@ async def test_only_models_with_personal_keys_are_tried_in_the_approved_order(
     assert gateway.profiles[request.headers[user_keys.PROFILE_HEADER]]["completions"]["fallbacks"] == ORDER[::-1]
 
 
-async def test_the_largest_request_holds_every_voice_then_the_plain_skill_told_the_owner_reads_it(
+async def test_the_largest_request_keeps_the_architects_voice_last_after_plain_language(
     gateway: Gateway, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A note any seat may answer, five threads any seat may join and records that fill their room. A prompt or a skill
@@ -166,15 +166,18 @@ async def test_the_largest_request_holds_every_voice_then_the_plain_skill_told_t
     system = json.loads(request.content)["system_prompt"]
     reader = prompts.render("chatroom-reader", tone="formal")
     parts = [
+        "Address them by the first name in `developer`",
         "Only the owner can settle an ADR",
+        "Put record numbers only in sources.",
+        "Don't repeat a teammate's warning.",
         rules.block(),
+        f'name="speak-simply">\n{reader}\n\n{skills.shipped_text("speak-simply")}\n</skill>',
         *(
             f'<skill label="{voice}" name="{name}">\n{skills.shipped_text(name)}\n</skill>'
             for voice, name in voices.VOICES.items()
         ),
-        f'name="speak-simply">\n{reader}\n\n{skills.shipped_text("speak-simply")}\n</skill>',
     ]
-    assert sorted(parts, key=system.index) == parts and system.endswith(parts[-1])
+    assert sorted(parts, key=system.index) == parts and system.endswith("</one_of>")
 
 
 @pytest.mark.parametrize("unlocked", ["a voice", "the plain-language skill"])
