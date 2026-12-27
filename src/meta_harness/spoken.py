@@ -160,7 +160,7 @@ def route(entry: Spoken | Unspoken) -> dict[str, Any]:
     return {KEY: entry}
 
 
-def callable(route: APIRoute) -> bool:  # noqa: A001
+def callable(route: Any) -> bool:  # noqa: A001
     """Whether a person can call the route: it has neither service dependency. The rule is deliberately wide."""
     found: list[Any] = list(route.dependant.dependencies)
     while found:
@@ -171,7 +171,23 @@ def callable(route: APIRoute) -> bool:  # noqa: A001
     return True
 
 
-def _entry_of(route: APIRoute) -> Spoken | Unspoken | None:
+def api_routes(app: FastAPI) -> list[Any]:
+    """Every API route of an app, including those added with `include_router`.
+
+    FastAPI keeps an included router as one item of `app.routes` and resolves its routes, with the prefix and
+    dependencies of the inclusion, in `effective_route_contexts`. Such a context has the `path`, `methods`,
+    `endpoint`, `openapi_extra` and `dependant` of the route, so a caller reads both kinds the same way.
+    """
+    found: list[Any] = []
+    for one in app.routes:
+        if isinstance(one, APIRoute):
+            found.append(one)
+        elif hasattr(one, "effective_route_contexts"):
+            found.extend(each for each in one.effective_route_contexts() if isinstance(each.original_route, APIRoute))
+    return found
+
+
+def _entry_of(route: Any) -> Spoken | Unspoken | None:
     """The entry a route declared, or None."""
     found = (route.openapi_extra or {}).get(KEY)
     return found if isinstance(found, Spoken | Unspoken) else None
@@ -192,18 +208,17 @@ def _sysadmins_only(method: str, path: str) -> bool:
 
 
 def entries(app: FastAPI, service: str) -> list[dict[str, Any]]:
-    """The spoken entries of an app's routes. An `Unspoken` route and a route with no words are left out."""
+    """The spoken entries of an app's routes, each with the method and path as its id. FastAPI lists the routes of an
+    included router in `app.routes`, so they are read here too. An `Unspoken` route and a route with no words are left out."""
     found: list[dict[str, Any]] = []
-    for one in app.routes:
-        if not isinstance(one, APIRoute):
-            continue
+    for one in api_routes(app):
         entry = _entry_of(one)
         if not isinstance(entry, Spoken):
             continue
         for method in sorted((one.methods or set()) - {"HEAD", "OPTIONS"}):
             found.append(
                 {
-                    "id": f"{service}.{one.endpoint.__name__}",
+                    "id": f"{method} {one.path}",
                     "method": method,
                     "path": one.path,
                     "says": entry.says,
