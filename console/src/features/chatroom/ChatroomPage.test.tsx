@@ -176,6 +176,7 @@ test("switching repos and replying to another post keeps each draft under its ow
   fill("Message", "Answer to the second post");
   click("Cancel");
   expect(screen.queryByLabelText("Message")).toBeNull();
+  expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Reply" }));
   fireEvent.click(within(screen.getByText(entry.text, { selector: ".chat-text" }).closest("article")!).getByRole("button", { name: "Reply" }));
   expect(screen.getByDisplayValue("Ticket draft")).toBeTruthy();
   fireEvent.click(within(row).getByRole("button", { name: "Reply" }));
@@ -533,6 +534,7 @@ test("only Reply and Log ADR appear on a post, and Log ADR opens AI help without
   service.form.problem = null;
   const post = within(await screen.findByRole("article"));
   expect(post.getAllByRole("button").map((button) => button.textContent)).toEqual(["Reply", "Log ADR"]);
+  expect(screen.queryByRole("button", { name: "Back to discussions" })).toBeNull();
   click("Log ADR");
   expect(await post.findByRole("button", { name: "Ask AI what to decide" })).toBeTruthy();
   expect(service.sends).toEqual([]);
@@ -543,6 +545,7 @@ test("Reply opens just a message under the post and Enter sends it to the group 
   fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
   const message = screen.getByLabelText("Message");
   expect(message.closest("article")?.id).toBe("chat-a");
+  expect(screen.queryByRole("button", { name: "Reply" })).toBeNull();
   expect(within(screen.getByRole("article")).queryByRole("combobox")).toBeNull();
   fill("Message", "Is a receipt enough?");
   fireEvent.keyDown(message, { key: "Enter", shiftKey: true });

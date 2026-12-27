@@ -6,9 +6,10 @@
   overflow-wrap: anywhere;
 }
 .chat-title { display: flex; align-items: center; gap: 1rem; margin-bottom: .5rem; }
-.chat-heading-copy { min-width: 0; flex: 0 1 auto; }
+.chat-heading-copy { min-width: 0; flex: 0 1 28rem; }
+.chat-title > .mantine-Group-root { flex-shrink: 0; }
 .chat-heading-copy > :first-child { margin-bottom: 0 !important; }
-.chat-swim { display: flex; min-width: 0; align-items: center; flex: 1; gap: .25rem; }
+.chat-swim { display: flex; min-width: 7rem; align-items: center; flex: 1; gap: .25rem; }
 .chat-lane {
   position: relative;
   height: 80px;
@@ -60,7 +61,7 @@
   border-bottom: var(--chat-rule);
   text-align: start;
 }
-.chat-result:hover, .chat-views button:hover { background: var(--mantine-color-default-hover); }
+.chat-result:hover { background: var(--mantine-color-default-hover); }
 .chat-result[aria-current], .chat-entry[data-focused] {
   background: var(--chat-tint);
   box-shadow: inset 3px 0 var(--mantine-primary-color-filled);

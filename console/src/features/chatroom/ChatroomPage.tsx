@@ -209,7 +209,7 @@ function Notebook({ room }: { room: Room }) {
             ) : newThread && mayChange ? (
               <NewThread key={active} name={active} repo={repo} {...starting} />
             ) : shown ? (
-              <Thread key={shown.focus ?? shown.thread} selected={shown} room={room} drafts={drafts} open={choose} back={back} />
+              <Thread key={shown.focus ?? shown.thread} selected={shown} room={room} drafts={drafts} open={choose} back={phone ? back : undefined} />
             ) : (
               <Center h="100%" p="lg">
                 <Stack gap="xs" align="center" c="dimmed">

@@ -46,7 +46,7 @@ interface Ruling {
 const tip = { withArrow: true, multiline: true, maw: 280, events: { hover: true, focus: true, touch: true } };
 
 export function Thread({ selected, room, drafts, open, back }: {
-  selected: Selection; room: Room; drafts: Drafts; open: (selected: Selection) => void; back: () => void;
+  selected: Selection; room: Room; drafts: Drafts; open: (selected: Selection) => void; back?: () => void;
 }) {
   const { thread } = selected;
   const mayChange = useMayChange();
@@ -118,18 +118,22 @@ export function Thread({ selected, room, drafts, open, back }: {
       anchor.current = null;
     } else if (!feed.pinned && !ruling && !reply) list.scrollTop = list.scrollHeight;
   }, [jump, entries[0]?.id, last?.id, feed.loading, feed.pinned, top.refreshing, ruling]);
-  const restore = () => opener.current?.focus();
+  useLayoutEffect(() => {
+    if (!reply && opener.current) {
+      opener.current.focus({ preventScroll: true });
+      opener.current = null;
+    }
+  }, [reply]);
   // A link from another page names a post alone, and its thread is known once it is read.
   useEffect(() => {
     if (last && last.root_id !== thread) open({ ...selected, thread: last.root_id });
   }, [last?.root_id]);
-  const respond = (value?: string) => {
-    if (value) {
+  const respond = (value?: string, button?: HTMLElement) => {
+    if (value && button) {
       drafts.replies.set(thread, value);
-      opener.current = document.activeElement as HTMLElement;
+      opener.current = button;
     } else {
       drafts.replies.delete(thread);
-      restore();
     }
     setReply(value);
   };
@@ -155,9 +159,11 @@ export function Thread({ selected, room, drafts, open, back }: {
   return (
     <section className="chat-story" aria-label="Discussion">
       <div className="chat-heading">
-        <Button variant="subtle" color="gray" size="compact-sm" leftSection={<IconArrowLeft size={15} />} onClick={back}>
-          Back to discussions
-        </Button>
+        {back && (
+          <Button variant="subtle" color="gray" size="compact-sm" leftSection={<IconArrowLeft size={15} />} onClick={back}>
+            Back to discussions
+          </Button>
+        )}
         {last && (
           <>
             <Title order={2} size="h4" lineClamp={2}>{subject(entries[0])}</Title>
@@ -242,7 +248,8 @@ export function Thread({ selected, room, drafts, open, back }: {
                 {mayChange && (
                   <Group gap="xs" className="chat-actions" hidden={!!ruling}>
                     <Tooltip {...tip} label={current ? "Reply as yourself or propose a change to this decision." : "Reply as yourself in this thread. Enter sends. Shift+Enter adds a line."}>
-                      <Button variant="subtle" size="compact-sm" rightSection={<IconInfoCircle size={14} aria-hidden />} onClick={() => respond(entry.id)}>Reply</Button>
+                      <Button hidden={reply === entry.id} variant="subtle" size="compact-sm" rightSection={<IconInfoCircle size={14} aria-hidden />}
+                        onClick={(e) => respond(entry.id, e.currentTarget)}>Reply</Button>
                     </Tooltip>
                     {decide && decide !== "decline" && (
                       <Tooltip {...tip} label="Ask AI to draft an architecture decision from this discussion. You choose what to save. The thread stays open.">
