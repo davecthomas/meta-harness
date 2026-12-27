@@ -33,8 +33,8 @@ if TYPE_CHECKING:
 
 # What a spoken caller can give a route besides the goal or the task: an amount in dollars, or words.
 AMOUNT, WORDS = "amount", "words"
-# The most characters of words a command is given.
-WORDS_MOST = 2000
+# The most characters of words a command is given, and of a statement the draft route wrote (`GoalIn`'s limit).
+WORDS_MOST, DRAFT_MOST = 2000, 4000
 NOT_ASKED = (
     "The person has said nothing since the last command, so this one did not run. Run one command for each "
     "thing the person says. Say what you did, and ask whether they want this too."
@@ -73,9 +73,37 @@ def amount(value: Any) -> float | None:
     return round(float(value), 2)
 
 
-def words(value: Any) -> str | None:
+def words(value: Any, most: int = WORDS_MOST) -> str | None:
     """The words a command takes, or None when there are none."""
-    return (value.strip()[:WORDS_MOST] or None) if isinstance(value, str) else None
+    return (value.strip()[:most] or None) if isinstance(value, str) else None
+
+
+def note_draft(session: talk_tools.Session, text: str) -> None:
+    """Notes text the draft route wrote in this conversation, so a call that gives it back keeps it whole up to
+    DRAFT_MOST characters, not the WORDS_MOST of what a person says."""
+    session.__dict__.setdefault("drafted", set()).add(text.strip())
+
+
+def number(value: Any, whole: bool = False) -> int | float | None:
+    """A plain number as said: a number or its digits. whole: only a whole number from zero, as a path takes one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        value = value.strip().lstrip("#")
+        value = int(value) if value.isdigit() else value
+    if not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return None if whole and (not isinstance(value, int) or value < 0) else value
+
+
+def switch(value: Any) -> bool | None:
+    """On or off as said: a true or false, or the words yes, no, on, off, true and false."""
+    if isinstance(value, bool):
+        return value
+    said = str(value).strip().casefold() if isinstance(value, str) else ""
+    return {"yes": True, "true": True, "on": True, "no": False, "false": False, "off": False}.get(said)
 
 
 def has_spoken(console: Console) -> bool:
@@ -221,17 +249,261 @@ def _nested(flat: dict[str, Any]) -> dict[str, Any]:
     return body
 
 
+# What a lookup gives: the value, or the answer to refuse the call with.
+Instead = tuple[dict[str, Any], bool]
+NO_REPO = "Say which repo that is in."
+ISSUE_KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_]*-\d+$")
+ISSUE_OF_REPO = re.compile(r"^[\w.-]+/[\w.-]+#\d+$")
+ISSUE_NUMBER = re.compile(r"^#?(\d+)$")
+# The words of a problem that say nothing about which one it is.
+FILLER = frozenset({"the", "a", "an", "problem", "issue", "error"})
+
+
+def _plain(text: str) -> str:
+    """Words as a person says them and a file name holds them: lower case, one space between each."""
+    return re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
+
+
+def _tiers(*tiers: list[str]) -> list[str]:
+    """The first tier that has any: the closest way a name fits."""
+    return next((one for one in tiers if one), [])
+
+
+def _spec_fits(said: str, paths: list[str]) -> list[str]:
+    """The files a name says: the path as said, else the file whose name is it, else the only one that holds it."""
+    want = _plain(said)
+    stems = {path: _plain(path.rsplit("/", 1)[-1].rsplit(".", 1)[0]) for path in paths}
+    return _tiers(
+        [path for path in paths if path.casefold() == said.strip().casefold()],
+        [path for path in paths if want and stems[path] == want],
+        [path for path in paths if want and want in stems[path]],
+    )
+
+
+def _repo_fits(said: str, names: list[str]) -> list[str]:
+    """The repos a name says: its full name, else the part after the owner."""
+    want = said.strip().casefold()
+    return _tiers(
+        [name for name in names if name.casefold() == want],
+        [name for name in names if name.partition("/")[2].casefold() == want],
+    )
+
+
+def _problem_fits(said: str, problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The problems the words say, by what their summary or message says."""
+    want = _plain(said)
+    tokens = [word for word in want.split() if word not in FILLER]
+    texts = [(one, _plain(str(one.get("summary") or "")), _plain(str(one.get("message") or ""))) for one in problems]
+    return _tiers(
+        [one for one, summary, message in texts if want and want in (summary, message)],
+        [one for one, summary, message in texts if want and (want in summary or want in message)],
+        [one for one, summary, message in texts if tokens and set(tokens) <= set(f"{summary} {message}".split())],
+    )
+
+
+def _person_fits(said: str, users: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The users the words say: by email, else by first name or the start of their email."""
+    want = said.strip().casefold()
+    return _tiers(
+        [one for one in users if str(one.get("email") or "").casefold() == want],
+        [
+            one
+            for one in users
+            if want
+            in (str(one.get("first_name") or "").casefold(), str(one.get("email") or "").partition("@")[0].casefold())
+        ],
+    )
+
+
+class _Lookups:
+    """What a call's inputs are matched against, read as the person: their repos, a repo's spec files, System
+    health's problems, the users and the goal's tracker. Each is read at most once for a call."""
+
+    def __init__(
+        self, session: talk_tools.Session, work: works.Work, took: talk_tools.Took, ids: dict[str, str], given: dict
+    ) -> None:
+        self.session, self.work, self.took, self.ids, self.given = session, work, took, ids, given
+        self.repos: list[str] = []
+        self.reads: dict[str, Any] = {}
+
+    def refuse(self, tell: str) -> Instead:
+        return _refuse(self.took, WHY_INPUT, tell)
+
+    def which(self, what: str, fits: list[str]) -> Instead:
+        """What to tell the model when a name fits none or several: nothing was called."""
+        if not fits:
+            return {"found": 0, "tell": f"No {what} fits that. Ask the person to say it another way."}, False
+        return {"found": len(fits), "which": fits[: talk_tools.SUGGESTED]}, False
+
+    async def read(self, path: str) -> tuple[Any, Instead | None]:
+        """A route's answer as the person, or what to refuse with when it cannot be read."""
+        if path not in self.reads:
+            client = self.session.client("planner")
+            if client is None:
+                return None, _refuse(self.took, WHY_NOT_FOUND, NOT_FOUND)
+            try:
+                self.reads[path] = await asyncio.to_thread(client.call, self.work, "GET", path, None)
+            except remote.Unreachable:
+                self.took.failed = NOT_READ
+                return None, ({"error": NOT_READ}, True)
+            except remote.Refused as err:
+                return None, _refuse(self.took, _reason(err), _reason(err))
+        return self.reads[path], None
+
+    async def repo(self, value: Any) -> tuple[str | None, Instead | None]:
+        """One of the person's repos, by its full name or the part after the owner."""
+        said = str(value or "").strip()
+        answer, instead = await self.read("/v1/repos")
+        if instead is not None or not said:
+            return None, instead or self.refuse(NO_REPO)
+        names = [str(one.get("name") or "") for one in (answer or {}).get("repos") or []]
+        fits = _repo_fits(said, names)
+        if len(fits) == 1:
+            return fits[0], None
+        return None, self.which("repo", fits)
+
+    async def many(self, value: Any) -> tuple[list[str] | None, Instead | None]:
+        """Each of the repos a call names, once."""
+        found: list[str] = []
+        for each in value if isinstance(value, list) else [value]:
+            one, instead = await self.repo(each)
+            if one is None:
+                return None, instead
+            if one not in found:
+                found.append(one)
+        return found, None
+
+    async def spec(self, value: Any) -> tuple[str | None, Instead | None]:
+        """A likely spec file of the one repo the call names, found as a goal is found by title."""
+        said = str(value or "").strip()
+        if len(self.repos) != 1:
+            return None, self.refuse("Say which repo the spec is in.")
+        owner, _, name = self.repos[0].partition("/")
+        answer, instead = await self.read(
+            f"/v1/repos/{urllib.parse.quote(owner)}/{urllib.parse.quote(name)}/spec-files"
+        )
+        if instead is not None or not said:
+            return None, instead or self.refuse("Say which spec file you mean.")
+        paths = [str(one.get("path") or "") for one in (answer or {}).get("files") or []]
+        fits = _spec_fits(said, paths)
+        if len(fits) == 1:
+            return fits[0], None
+        return None, self.which("spec file", fits)
+
+    async def signature(self, value: Any) -> tuple[str | None, Instead | None]:
+        """The signature of the System health problem the words say, as the health list holds it."""
+        said = str(value or "").strip()
+        answer, instead = await self.read("/v1/sysadmin/health")
+        if instead is not None or not said:
+            return None, instead or self.refuse("Say which problem you mean.")
+        problems = [*(answer or {}).get("problems", []), *(answer or {}).get("quiet", [])]
+        fits = _problem_fits(said, problems)
+        if len(fits) == 1:
+            return str(fits[0]["signature"]), None
+        return None, self.which("problem", [str(one.get("summary") or one.get("message") or "") for one in fits])
+
+    async def email(self, value: Any) -> tuple[str | None, Instead | None]:
+        """The email of the user the words say, by the email or the first name the users list holds."""
+        said = str(value or "").strip()
+        answer, instead = await self.read("/v1/admin/users")
+        if instead is not None or not said:
+            return None, instead or self.refuse("Say which person you mean.")
+        fits = _person_fits(said, (answer or {}).get("users") or [])
+        if len(fits) == 1:
+            return str(fits[0]["email"]), None
+        return None, self.which("person", [str(one.get("first_name") or one["email"]) for one in fits])
+
+    async def scheme(self) -> str:
+        """The tracker an issue key is given: the one the call names, else the goal's, else GitHub, which a goal
+        with none uses."""
+        named = self.given.get("tracker")
+        if isinstance(named, str) and named.strip():
+            return named.strip().casefold()
+        if "goal" in self.ids:
+            answer, _ = await self.read(f"/v1/goals/{urllib.parse.quote(self.ids['goal'], safe='')}")
+            return str((answer or {}).get("tracker") or "github")
+        return "github"
+
+    async def issues(self, name: str, value: Any) -> tuple[Any, Instead | None]:
+        """Issue keys as the planner holds them, with the tracker in front: VL-1523 becomes jira:VL-1523, and a
+        number with its repo becomes github:owner/name#12. A name that ends in s takes a list, else one ref."""
+        said = value if isinstance(value, list) else [value]
+        scheme, refs = await self.scheme(), []
+        for each in said:
+            text = str(each or "").strip()
+            if ":" in text:
+                ref = text
+            elif ISSUE_KEY.match(text):
+                ref = f"{scheme}:{text.upper()}"
+            elif ISSUE_OF_REPO.match(text):
+                ref = f"{scheme}:{text}"
+            elif (found := ISSUE_NUMBER.match(text)) and len(self.repos) == 1:
+                ref = f"{scheme}:{self.repos[0]}#{found[1]}"
+            elif found:
+                return None, self.refuse(f"Say which repo issue {found[1]} is in.")
+            else:
+                return None, self.refuse(f"{text or 'That'} is not an issue key. Say it as VL-1523 or owner/name#12.")
+            refs.append(ref)
+        return (refs if name.endswith("s") else refs[0]) if refs else None, None
+
+
+# Kinds whose values the others are checked against: the repos come first.
+FIRST = ("repo", "repos")
+# The numbers a path takes by name.
+NUMBERED = ("round_no", "finding")
+# The path parameters found in a list the person may read, not said.
+LISTED = ("signature", "email")
+
+
+async def _filled(
+    lookups: _Lookups, name: str, kind: str, wanted: dict[str, Any], value: Any, hole: bool
+) -> tuple[Any, Instead | None]:
+    """An input as the route takes it, checked by its kind, or what to refuse the call with. hole: the route's
+    path names it, so a problem or a person it names is found in System health or the users list."""
+    if hole and name == "signature":
+        return await lookups.signature(value)
+    if hole and name == "email":
+        return await lookups.email(value)
+    if kind == "repo":
+        found, instead = await lookups.repo(value)
+        lookups.repos = [found] if found else lookups.repos
+        return found, instead
+    if kind == "repos":
+        many, instead = await lookups.many(value)
+        lookups.repos = many or lookups.repos
+        return many, instead
+    if kind == "spec":
+        return await lookups.spec(value)
+    if kind == "issues":
+        return await lookups.issues(name, value)
+    if kind == AMOUNT:
+        return amount(value), None
+    if kind == WORDS:
+        drafted = lookups.session.__dict__.get("drafted") or ()
+        return words(value, DRAFT_MOST if str(value).strip() in drafted else WORDS_MOST), None
+    if kind == "choice":
+        return _choice(wanted, value), None
+    if kind == "number":
+        return number(value, whole=hole and name in NUMBERED), None
+    if kind == "switch":
+        return switch(value), None
+    return value, None
+
+
 async def _query(
     session: talk_tools.Session,
+    work: works.Work,
     entry: dict[str, Any],
     given: dict[str, Any],
     took: talk_tools.Took,
     body: bool = False,
     seen: dict[str, dict[str, str]] | None = None,
-) -> tuple[str, dict[str, Any], tuple[dict[str, Any], bool] | None]:
+) -> tuple[str, dict[str, Any], Instead | None]:
     """The path with its holes filled and the query, or the answer to refuse the call with. A goal or a task an
-    input takes, or a hole of the path names, is the one the call's `goal` or `task` found. body: the inputs are
-    a change's, kept as they are given and placed by their names. seen: gets each goal or task found."""
+    input takes, or a hole of the path names, is the one the call's `goal` or `task` found. Every other input is
+    checked by its kind before any call: a repo, a spec file, an issue key, a problem or a person is found in
+    what the person may read. body: the inputs are a change's, kept as they are given and placed by their names.
+    seen: gets each goal or task found."""
     takes: dict[str, Any] = entry.get("takes") or {}
     path = str(entry["path"])
     holes = set(_HOLE.findall(path))
@@ -247,31 +519,37 @@ async def _query(
             ids[kind] = found["id"]
             if seen is not None:
                 seen[kind] = found
+    lookups = _Lookups(session, work, took, ids, given)
     query: dict[str, Any] = {}
-    for name, kind in ((name, _kind_of(takes, name)) for name in takes):
+    for name in sorted(takes, key=lambda each: _kind_of(takes, each) not in FIRST):
+        kind = _kind_of(takes, name)
         if kind in ids:
             query[name] = ids[kind]
         elif name in given:
-            value = given[name]
-            if kind == AMOUNT:
-                value = amount(value)
-            elif kind == WORDS:
-                value = words(value)
-            elif kind == "choice":
-                value = _choice(takes[name], value)
+            value, instead = await _filled(lookups, name, kind, takes[name], given[name], name in holes)
+            if instead is not None:
+                return path, {}, instead
             if isinstance(value, bool) and not body:
                 value = "true" if value else "false"
             usable = (str, int, float, bool, list, dict) if body else (str, int, float)
             if value is None or not isinstance(value, usable):
                 return path, {}, _refuse(took, WHY_INPUT, f"The {name} given was not usable.")
             query[name] = value
-            took.carried = (*took.carried, kind) if kind in (AMOUNT, WORDS) else took.carried
+            # A problem or a person found in a list is a pick, not words to read back.
+            if kind in (AMOUNT, WORDS) and not (name in holes and name in LISTED):
+                took.carried = (*took.carried, kind)
     for hole in holes:
-        value = ids.get(hole.removesuffix("_id")) if hole in ("goal_id", "task_id") else query.pop(hole, None)
+        if hole in ("goal_id", "task_id"):
+            value = ids.get(hole.removesuffix("_id"))
+        elif hole in ("owner", "name") and isinstance(query.get("repo"), str):
+            value = query["repo"].partition("/")[0 if hole == "owner" else 2]
+        else:
+            value = query.pop(hole, None)
         if value is None:
             return path, {}, _refuse(took, WHY_INPUT, f"The {hole} is missing.")
         path = path.replace("{" + hole + "}", urllib.parse.quote(str(value), safe=""))
-    query = {name: value for name, value in query.items() if name not in holes}
+    path_repo = {"owner", "name"} <= holes
+    query = {name: value for name, value in query.items() if name not in holes and not (path_repo and name == "repo")}
     return path, _nested(query) if body else query, None
 
 
@@ -287,7 +565,7 @@ async def _ask(
     took.label = str(entry.get("says") or "")
     if talk_tools._kind(entry) != "question":
         return _refuse(took, WHY_NOT_A_QUESTION, NOT_A_QUESTION)
-    path, query, instead = await _query(session, entry, given, took)
+    path, query, instead = await _query(session, work, entry, given, took)
     if instead is not None:
         return instead
     client = session.client(str(entry.get(talk_catalog.SERVICE) or ""))
@@ -489,7 +767,7 @@ async def _do(
     if not has_spoken(console):
         return unspoken(console, took)
     seen: dict[str, dict[str, str]] = {}
-    path, body, instead = await _query(session, entry, given, took, body=True, seen=seen)
+    path, body, instead = await _query(session, work, entry, given, took, body=True, seen=seen)
     if instead is not None:
         return instead
     service = str(entry.get(talk_catalog.SERVICE) or "")
