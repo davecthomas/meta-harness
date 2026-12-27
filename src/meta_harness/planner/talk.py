@@ -43,6 +43,9 @@ log = logging.getLogger("meta_harness.planner.talk")
 
 # The locked skill that is the model's instructions. The prompt `talk` holds it.
 SKILL = "talk-with-muxxy"
+# What the model is told of the person's role (config/prompts/talk_role.txt).
+SYSADMIN = "The person is a sysadmin."
+NOT_SYSADMIN = "The person is not a sysadmin, so what only a sysadmin can do is not theirs to do."
 # What opens every conversation, sent as typed words, so Muxxy speaks first.
 OPENING = "What needs me?"
 # The gateway's frames a person's screen draws, passed to the console as they are.
@@ -77,9 +80,12 @@ def check_settings() -> None:
 
 
 def instructions() -> prompts.Prompt:
-    """What the model is told (config/prompts/talk.txt): the locked skill, then the planner's voice."""
+    """What the model is told (config/prompts/talk_role.txt): the locked skill, the planner's voice, then the person's role."""
     return prompts.render(
-        "talk", skill=shipped_skills.shipped_text(SKILL), voice=voice.tone_and_detail(planning.settings())
+        "talk_role",
+        skill=shipped_skills.shipped_text(SKILL),
+        voice=voice.tone_and_detail(planning.settings()),
+        role=SYSADMIN if works.current().is_admin else NOT_SYSADMIN,
     )
 
 

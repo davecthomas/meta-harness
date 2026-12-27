@@ -88,8 +88,8 @@ def test_plan_reviewers_of_their_own_come_before_the_pull_request_reviewers():
     assert jobs["plan_review"]["models"] == ["openai-responses:gpt-6-sol"]
 
 
-def test_only_finding_similar_goals_has_no_fallback():
-    assert [j.key for j in ai_models.JOBS if not j.fallback] == ["similar_goals"]
+def test_only_the_embedding_jobs_have_no_fallback():
+    assert [j.key for j in ai_models.JOBS if not j.fallback] == ["similar_goals", "talk_find"]
 
 
 def test_the_shipped_files_make_a_document_the_check_accepts(monkeypatch):
@@ -216,3 +216,17 @@ def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run
     assert not speech & ai_models.known_for(ai_models.BY_KEY["similar_goals"])
     assert speech <= ai_models.known() and ai_models.known_for(ai_models.BY_KEY["talk"]) == speech
     assert not speech & ai_models.known_for_tiers()
+
+
+def test_matching_what_a_person_asks_for_is_one_optional_embedding_job_filled_into_older_documents():
+    job = ai_models.BY_KEY["talk_find"]
+    assert (job.fallback, job.optional, job.many, job.catalog) == (False, True, False, "embedding")
+    planner = {**PLANNER, "talk_find": {"engine": "openai", "model": "text-embedding-3-small"}}
+    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["talk_find"] == {
+        "models": ["openai:text-embedding-3-small"]
+    }
+    assert ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)["jobs"]["talk_find"] == {"models": []}
+    # A saved document with no such key is filled in, and passes the check.
+    saved = ai_models.seed()
+    del saved["jobs"]["talk_find"]
+    assert ai_models.upgraded(saved)["jobs"]["talk_find"]["models"] == ["openai:text-embedding-3-small"]

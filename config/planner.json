@@ -48,6 +48,12 @@
     "engine": "openai-realtime",
     "model": "gpt-realtime-2.1"
   },
+  "talk_find": {
+    "engine": "openai",
+    "model": "text-embedding-3-small",
+    "cutoff": 0.4,
+    "most": 5
+  },
   "chatroom": {
     "engine": "claude",
     "model": "claude-haiku-4-5"

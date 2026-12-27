@@ -132,7 +132,7 @@ def _forget(email: str, provider: str) -> bool:
 
 
 # The jobs the deployment's keys pay for, whoever the work is for.
-DEPLOYMENT_PAYS = ("similar_goals",)
+DEPLOYMENT_PAYS = ("similar_goals", "talk_find")
 
 
 def needed() -> list[str]:

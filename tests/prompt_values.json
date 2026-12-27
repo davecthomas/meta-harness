@@ -224,6 +224,7 @@
  "split-too-large": [],
  "step-up-handover": ["checklist", "notes", "turns", "work"],
  "talk": ["skill", "voice"],
+ "talk_role": ["role", "skill", "voice"],
  "task-question-input": ["facts", "question"],
  "task-question": [],
  "ticket-no-description": [],
