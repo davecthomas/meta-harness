@@ -181,6 +181,7 @@ function Console() {
   // enters or leaves Help (the press records which side it was made on).
   const inHelp = isActive(location.pathname, "/help");
   const [helpPressed, setHelpPressed] = useState<{ inHelp: boolean; open: boolean } | null>(null);
+  if (helpPressed && helpPressed.inHelp !== inHelp) setHelpPressed(null);
   const helpOpened = helpPressed && helpPressed.inHelp === inHelp ? helpPressed.open : inHelp;
   const { setColorScheme } = useMantineColorScheme();
 

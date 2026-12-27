@@ -19,6 +19,7 @@ const ROUNDED = { borderRadius: "var(--mantine-radius-md)" };
 function Group({ name, sections, path }: { name: string; sections: Section[]; path: string }) {
   const holds = sections.some((s) => path === `/help/${s.slug}`);
   const [pressed, setPressed] = useState<{ holds: boolean; open: boolean } | null>(null);
+  if (pressed && pressed.holds !== holds) setPressed(null);
   const opened = pressed && pressed.holds === holds ? pressed.open : holds;
   return (
     <NavLink

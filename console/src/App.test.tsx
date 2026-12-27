@@ -754,6 +754,17 @@ test("the arrow opens and closes Help's list without leaving the page, and the p
   expect(listed()).toBeNull();
 });
 
+test("an arrow press made outside Help does not come back after Help is entered and left", async () => {
+  helpMenu("/goals");
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open Help" }))[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  fireEvent.click(screen.getAllByRole("link", { name: "Help" })[0]);
+  expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("link", { name: "Goals" })[0]);
+  expect((await screen.findAllByRole("button", { name: "Open Help" })).length).toBeGreaterThan(0);
+  expect(listed()).toBeNull();
+});
+
 test("Help stays above Admin, with its list scrolling inside half the menu's height", async () => {
   helpMenu("/help");
   const list = await screen.findByTestId("help-nav");

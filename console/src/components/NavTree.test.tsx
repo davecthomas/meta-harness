@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { IconUsers } from "@tabler/icons-react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -272,4 +272,20 @@ test("For sysadmins starts closed, opens when pressed, and opens by itself under
   closed.unmount();
   helpList(["admin"], "/help/health-and-logs");
   expect(screen.getByText("Setup and users")).toBeTruthy();
+});
+
+test("a press on For sysadmins does not come back after the open page leaves its group", async () => {
+  show(
+    <AccessProvider value={accessOf({ roles: ["admin"] })}>
+      <Link to="/help/setup-and-users">enter</Link>
+      <HelpNav />
+    </AccessProvider>,
+    "/help",
+  );
+  fireEvent.click(screen.getByRole("button", { name: /For sysadmins/ }));
+  fireEvent.click(screen.getByText("enter"));
+  await vi.waitFor(() => expect(screen.getByRole("link", { name: "Setup and users", hidden: true }).getAttribute("aria-current")).toBe("page"));
+  fireEvent.click(screen.getByRole("link", { name: "Issues" }));
+  await vi.waitFor(() => expect(screen.getByRole("link", { name: "Issues" }).getAttribute("aria-current")).toBe("page"));
+  expect(screen.queryByText("Setup and users")).toBeNull();
 });
