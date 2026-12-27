@@ -31,6 +31,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from meta_harness import call_provenance
 from meta_harness.planner import person_steps, split_rule
 from meta_harness.trackers import refs as tracker_refs, registry as tracker_registry
 from meta_harness.issue_text import checks_as_written, is_command, issue_paths
@@ -205,6 +206,13 @@ def latest_notes(events: list[dict[str, Any]]) -> list[str] | None:
     last = max(events, key=lambda e: e["position"], default=None)
     payload = (last or {}).get("payload") or {}
     return _names(payload["notes"]) if isinstance(payload.get("notes"), list) else None
+
+
+def latest_call(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The model call that wrote a planning run's plan, as an API serves it, from its last plan_summarized event. None
+    when it recorded none, or an older harness image did, which names no call."""
+    last = max(events, key=lambda e: e["position"], default=None)
+    return call_provenance.shown(((last or {}).get("payload") or {}).get("call"))
 
 
 # How many answers a gap may offer, and how long one may be: the plan's page draws each as a button.

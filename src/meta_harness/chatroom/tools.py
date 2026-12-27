@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from jsonschema import Draft202012Validator
 
-from meta_harness import errors
+from meta_harness import call_provenance, errors
 from meta_harness.chatroom import store, voices
 from meta_harness.chatroom.categories import CATEGORIES
 from meta_harness.outbound import credentials
@@ -112,6 +112,13 @@ def _record(row: dict, number: int, limit: int) -> dict:
     return result
 
 
+def _made(row: dict) -> dict:
+    """Which model made a record, and when, as far as its call says: the run's call for evidence, and the architect's
+    own call for a post."""
+    call = row.get("provenance") or call_provenance.shown(row.get("call") or (row.get("source") or {}).get("made_by"))
+    return {key: call[key] for key in ("model_version", "at") if call and call[key]}
+
+
 @dataclass
 class Invitation:
     """The private lookup tables for one answer. For known threads source 1 is always the exact parent."""
@@ -125,31 +132,46 @@ class Invitation:
     required: int = 1
 
     def request(self) -> tuple[str, dict]:
-        """Number only records that fit. Keep the parent, root and proposal ahead of optional history."""
+        """Number only records that fit. Keep the parent, root and proposal ahead of optional history. Which model made
+        a record, and when, never shortens a record. Optional history gets it last, in the room that is left."""
         data: dict = {"speakers": self.speakers, "sources": []}
         if self.note:
             data.update(note=excerpt(self.note, 300), matches=[])
         else:
             data.update({"parent": 1} if self.seat is None else {"seat": self.seat, "parent": 1})
+
+        def fits(budget: int = CONTEXT_BYTES) -> bool:
+            return len(json.dumps(_json(data), ensure_ascii=False).encode()) <= budget
+
+        def name_calls(start: int) -> None:
+            for record, row in list(zip(data["sources"], self.sources))[start:]:
+                made = _made(row)
+                record.update(made)
+                if not fits():
+                    for key in made:
+                        del record[key]
+
         # Shorten excerpts together until even a long comparison includes both insights.
         for limit in (240, 120, 60, 30):
             data["sources"] = [_record(row, i, limit) for i, row in enumerate(self.sources[: self.required], 1)]
-            if len(json.dumps(_json(data), ensure_ascii=False).encode()) <= CONTEXT_BYTES:
+            if fits():
                 break
         else:
             raise errors.OutsideError()
+        name_calls(0)
         # Reserve room for matching threads even when an attempt has many file events.
         for key, rows, limit in (("sources", self.sources, 240), ("matches", self.matches, 100)):
             budget = CONTEXT_BYTES - 900 if key == "sources" and self.matches else CONTEXT_BYTES
             start = self.required if key == "sources" else 0
             for number, row in enumerate(rows[start:], start + 1):
                 data[key].append(_record(row, number, limit))
-                if len(json.dumps(_json(data), ensure_ascii=False).encode()) > budget:
+                if not fits(budget):
                     data[key].pop()
                     del rows[number - 1 :]
                     break
         if not self.sources:
             raise errors.OutsideError()
+        name_calls(self.required)
         return _json(data), self.schema()
 
     def schema(self) -> dict:

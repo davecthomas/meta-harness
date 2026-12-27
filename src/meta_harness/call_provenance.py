@@ -71,6 +71,34 @@ def read(stored: object) -> CallProvenance | None:
     return CallProvenance(**found) if found else None
 
 
+def shown(stored: object) -> dict[str, Any] | None:
+    """What an API serves of a stored call, under `provenance`: always the call that made the thing it is served on.
+    None when there is no call, or it names neither a version, a model nor a request. The provider's own ID for the
+    answer stays inside Muxxy."""
+    call = read(stored)
+    model = call.served_by.partition(":")[2] if call else ""
+    if call is None or not (call.model_version or model or call.request_id):
+        return None
+    return {
+        "model_version": call.model_version,
+        "model": model,
+        "provider": call.provider,
+        "at": call.at,
+        "request_id": call.request_id,
+        "fell_back": call.fell_back,
+    }
+
+
+def served(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
+    """An event's payload as the event service sends it, to a page or another service: without the provider's own ID
+    for the answer, which its row keeps."""
+    if event_type == MODEL_CALL:
+        return {key: value for key, value in data.items() if key != "response_id"}
+    if event_type in MADE_BY_A_CALL and isinstance(data.get("call"), Mapping):
+        return {**data, "call": {key: value for key, value in data["call"].items() if key != "response_id"}}
+    return data
+
+
 def checked(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
     """A run's event with its provenance checked, for the control plane to store. A sandbox sent it, so it can hold
     anything. The rest of the event is kept as it came."""

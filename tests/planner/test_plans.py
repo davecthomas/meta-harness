@@ -180,6 +180,12 @@ def test_a_planning_runs_last_word_on_an_issue_and_its_last_summary_are_the_plan
     ]
     assert plans.latest_summary(summaries) == ("Second.", ["None covers export"])
     assert plans.latest_summary([]) == ("", [])
+    # The call behind a plan is its last summary's, never an earlier one's.
+    for event, version in zip(summaries, ("claude-haiku-4-5-20251001", "claude-haiku-4-5-20250901"), strict=True):
+        event["payload"]["call"] = {"model_version": version}
+    assert (plans.latest_call(summaries) or {})["model_version"] == "claude-haiku-4-5-20251001"
+    del summaries[0]["payload"]["call"]
+    assert plans.latest_call(summaries) is None and plans.latest_call([]) is None
 
 
 def test_the_shipped_configuration_plans_every_goal_and_its_settings_are_checked():

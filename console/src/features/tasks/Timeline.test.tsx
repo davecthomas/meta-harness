@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
+import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
 import { Timeline, entries } from "./Timeline";
 
@@ -43,6 +44,29 @@ test("a tool row opens to its arguments and output", () => {
   expect(within(turn).getByText(/900 in · 40 out/)).toBeTruthy();
   fireEvent.click(within(turn).getByText("uv run pytest -q"));
   expect(within(turn).getByText("12 passed")).toBeTruthy();
+});
+
+test("a model call opens to the exact version that answered, when, and its request ID, and a failed one to what it has", () => {
+  const at = "2026-12-26T15:04:05Z";
+  const known = { model_version: "claude-sonnet-5-20260301", served_by: "claude:claude-sonnet-5", provider: "anthropic", at, request_id: "0b3f8c1d2e4a", response_id: "msg_1", fell_back: false };
+  render(
+    <MantineProvider theme={theme}>
+      <Timeline
+        events={[
+          ev("turn_started", { turn: 1 }),
+          ev("model_call", { engine: "claude", model: "claude-sonnet-5", input_tokens: 900, output_tokens: 40, usd: 0.012, latency_ms: 800, ...known }),
+          ev("model_call", { latency_ms: 5000, error: "The provider timed out.", served_by: "", at, request_id: "9f2e7a6b5c4d" }),
+          ev("model_call", { engine: "claude", model: "claude-sonnet-5", input_tokens: 100, output_tokens: 4, usd: 0.001, latency_ms: 80 }),
+        ]}
+      />
+    </MantineProvider>,
+  );
+  const turn = screen.getByTestId("turn-1");
+  const [answered, failed, old] = within(turn).getAllByTestId("said-details");
+  expect(answered.textContent).toBe(`Modelclaude-sonnet-5-20260301${dateTimeWithZone(at)}Request ID 0b3f8c1d2e4a`);
+  expect(failed.textContent).toBe(`Details${dateTimeWithZone(at)}Request ID 9f2e7a6b5c4d`);
+  expect(old.textContent).toBe("Modelclaude:claude-sonnet-5");
+  expect(turn.textContent).not.toContain("msg_1");
 });
 
 test("a hold says the task waits, and keeps the scheduler's reason, with its paths and IDs, for Details", () => {

@@ -2,6 +2,7 @@ import { listed, query, read, type Read, type Rows, send, type SendAbout } from 
 import { rowsAre } from "../../data";
 import type { MhEvent, Page, Task, TaskStage } from "../../api";
 import type { Served } from "../../said";
+import type { CallProvenance } from "../../toolCalls";
 
 // One review round on a task's pull request, from GET /v1/tasks/{id}/reviews.
 export interface ReviewRound {
@@ -23,6 +24,8 @@ export interface ReviewRound {
   }[];
   review_url: string | null;
   reviewed_at: string | null;
+  // The model call that made the review; null when it is not known.
+  provenance?: CallProvenance | null;
   run_id: string | null;
   next: { kind: "fix" | "merged" | "reviewed_again" | "waiting" | "ended" | "under_way"; run_id?: string | null; attempt?: number; reason?: string | null };
 }

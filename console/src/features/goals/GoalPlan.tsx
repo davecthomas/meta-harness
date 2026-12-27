@@ -21,6 +21,7 @@ import { useGoalNeeds } from "../overview/needsYou";
 import { may } from "./moves";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
+import { ModelCall } from "../../components/ModelCall";
 import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
@@ -579,12 +580,13 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       )}
       {plan && (
         <Stack gap="md">
+          <Stack gap={4}>
           {embedded ? (
             // On the plan itself the decision bar and the figures say where it stands: one quiet line names
             // the version and leads to the run that planned it.
             <Group gap="xs" data-testid="plan-version-line">
               <Text size="xs" c="dimmed">
-                Version {plan.version} · {approvedHere(shown, plan.version) ? approvalSaid(shown!) : dateTimeWithZone(plan.created_at)}
+                {[`Version ${plan.version}`, versionWhen(shown!, plan)].filter(Boolean).join(" · ")}
               </Text>
               {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="xs">The planning run</Anchor>}
             </Group>
@@ -597,6 +599,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">The planning task's run</Anchor>}
           </Group>
           )}
+          <ModelCall call={plan.provenance} />
+          </Stack>
           {shown.applied_fix && !dirty && !embedded && !locked && (
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
@@ -803,6 +807,12 @@ function approvalSaid(shown: Plan): string {
   return `Approved${shown.approved_by ? ` by ${shown.approved_by}` : ""}, ${dateTimeWithZone(shown.approved_at!)}`;
 }
 
+// When the version was approved, or else saved. Nothing for one a planning run wrote whose call's time shows below it.
+function versionWhen(shown: Plan, plan: NonNullable<Plan["plan"]>): string {
+  if (approvedHere(shown, plan.version)) return approvalSaid(shown);
+  return plan.source === "planned" && plan.provenance?.at ? "" : dateTimeWithZone(plan.created_at);
+}
+
 // An approved plan, kept readable on the goal's page: what the planner said of it, and, when asked for, what it
 // decided for each issue and the new tasks it added. It is read only: the goal is running it.
 // A plan nobody approved (the decision's not_approved: its goal was canceled or paused while it planned) shows
@@ -856,6 +866,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         {/* The task that wrote this version: approval ends the goal's link to its planning task, and the plan keeps it. */}
         {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">Open the planner task</Anchor>}
       </Group>
+      <ModelCall call={plan.provenance} />
       {approved && <LeftOut issues={issues} items={items} />}
       <Modal opened={asking} onClose={() => setAsking(false)} title={PLAN.replan.asks.title}>
         <Stack gap="md">
