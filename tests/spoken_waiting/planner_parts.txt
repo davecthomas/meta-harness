@@ -22,7 +22,6 @@ GET /v1/repos/{owner}/{name}/spec-files/text
 GET /v1/trackers/issues/find
 GET /v1/trackers/issues/list
 GET /v1/trackers/issues/search
-POST /v1/goals/draft-from-spec
 POST /v1/goals/enrich
 POST /v1/goals/restore
 POST /v1/goals/similar

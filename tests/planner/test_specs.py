@@ -238,8 +238,8 @@ def test_a_specification_that_cannot_be_used_is_refused_saying_what_to_send(worl
         assert made.status_code == 422, made.text
         return str(made.json()["detail"])
 
-    assert "send one of the two" in refused({"name": "a.md", "text": "x", "ref": empty})
-    assert "send one of the two" in refused({"name": "a.md"})
+    assert "send one of the three" in refused({"name": "a.md", "text": "x", "ref": empty})
+    assert "send one of the three" in refused({"name": "a.md"})
     assert "needs a name" in refused({"text": "Build it."})
     assert "has no description to plan from" in refused({"ref": empty})
     missing = refused({"ref": f"github:{REPO}#1"})
