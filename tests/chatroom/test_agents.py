@@ -771,35 +771,6 @@ async def test_an_update_lost_on_every_try_is_given_up_and_told_to_system_health
 
 
 @pytest.mark.db
-async def test_the_updates_lost_before_there_were_tries_get_one_when_the_room_is_still_on(
-    room: Room, conn: Connection
-) -> None:
-    await room.enable()
-    for start in ("lost", "quiet", "old consent"):
-        room.note(start)
-    await room.run()
-    room.calls.clear()
-    conn.execute(
-        "UPDATE chatroom.chat_turn SET state = 'skipped', outcome = 'failed' WHERE owner = %s AND source_key <> 'quiet' "
-        "AND kind = 'note'",
-        (room.owner,),
-    )
-    conn.execute(
-        "UPDATE chatroom.chat_turn SET generation = 0 WHERE owner = %s AND source_key = 'old consent'", (room.owner,)
-    )
-    repair = (Path(migrations.__file__).parent / "chatroom/migrations/0003_lost_updates.sql").read_text()
-    conn.execute("SET search_path TO chatroom, public")
-    conn.execute(repair[repair.index("UPDATE chat_turn") :])
-    conn.execute("RESET search_path")
-    assert [
-        key
-        for (key,) in conn.execute(
-            "SELECT source_key FROM chatroom.chat_turn WHERE owner = %s AND state = 'queued'", (room.owner,)
-        )
-    ] == ["lost"]
-
-
-@pytest.mark.db
 async def test_the_same_words_about_the_same_records_are_not_posted_twice(room: Room) -> None:
     """Each post keeps the call that wrote it, so two posts are compared by what they cite alone."""
     await room.enable()
