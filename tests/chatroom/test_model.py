@@ -168,6 +168,8 @@ async def test_the_largest_request_keeps_the_architects_voice_last_after_plain_l
     parts = [
         "Address them by the first name in `developer`",
         "Only the owner can settle an ADR",
+        "Put record numbers only in sources.",
+        "Don't repeat a teammate's warning.",
         rules.block(),
         f'name="speak-simply">\n{reader}\n\n{skills.shipped_text("speak-simply")}\n</skill>',
         *(
