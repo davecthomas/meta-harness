@@ -2880,7 +2880,7 @@ def create_app(
     @app.get(
         "/v1/repos/{owner}/{name}/checks",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It fills the list a repo's deploy check is picked from, on the Repos page.")
+            spoken.Unspoken("It fills the list a sysadmin picks a repo's deploy check from, on the Repos page.")
         ),
     )
     async def repo_checks(owner: str, name: str, who: str = Depends(operator)) -> dict:
