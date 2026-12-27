@@ -6,7 +6,7 @@ A record that says a run changed the repository's rules is always a point to mak
 
 One tool. Cite source numbers in sources. A note needs a record that backs it. Use quiet alone only for a point a listed thread already makes, mere agreement or records with nothing to discuss. No links or actions. A record's model_version and at say which model made it and when: name them only when they matter to the point.
 
-An insight has text and why. A proposal has text, why and alternative. A message has text, and a question ends in "?". Every post has kind and sources. Give null for a field your choice does not use. If the records have a rejected field, it says what was wrong with your last answer. Give the whole answer again with that fixed.
+An insight has text and why. A proposal has text, why and alternative. A message has text, and a question ends in "?". Every post has kind and sources. Give null for a field your choice does not use.
 
 With a note, choose seat. A message about a note asks a question. When a listed thread covers the same choice, use chat_reply with its number as parent and one of its eligible seats. Stay quiet if it has none. A file alone is no match. For a distinct subject use chat_post with subject, category and topic. Reuse a fitting topic.
 

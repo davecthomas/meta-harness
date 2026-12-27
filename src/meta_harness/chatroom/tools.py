@@ -2,10 +2,7 @@
 
 import json
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass, field
-
-from jsonschema import Draft202012Validator
 
 from meta_harness import call_provenance, errors
 from meta_harness.chatroom import store, voices
@@ -18,7 +15,7 @@ NOTE_TYPES = {"insight": "discovery", "proposal": "design choice", "message": "q
 
 
 def _text(key: str) -> dict:
-    """A text field with the limit check_text holds it to: a model cannot keep to a limit it was never told."""
+    """A text field with the limit it is cut to: a model cannot keep to a limit it was never told."""
     return {"type": "string", "description": f"At most {store.LIMITS[key]} characters."}
 
 
@@ -28,11 +25,6 @@ def _or_null(offered: dict) -> dict:
     if "enum" in offered:
         return {"anyOf": [offered, {"type": "null"}]}
     return {**offered, "type": [offered["type"], "null"]}
-
-
-def given(answer: dict) -> dict:
-    """The fields the model gave a value. Null is how it leaves a field out."""
-    return {key: value for key, value in answer.items() if value is not None}
 
 
 # Every field a choice can hold. A turn offers those it can use.
@@ -51,41 +43,22 @@ FIELDS: dict[str, dict] = {
     "topic": _text("topic"),
 }
 LABELS = ("subject", "category", "topic")
-# Why an answer was rejected, and what the model is told before its one more try. The log holds the code and none of the
-# answer.
-REASONS = {
-    "fields": "A field your choice needs is missing or has the wrong type.",
-    "tool": "Use a tool this turn offers.",
-    "kind": "Use a listed kind.",
-    "sources": "Cite source numbers from the records.",
-    "seat": "Use a seat that may speak here.",
-    "parent": "A chat_reply needs a listed parent. A chat_post has none.",
-    "category": "Use a listed category.",
-    "ask": "Ask another seat, not your own.",
-    "length": "A text field is empty or over its limit.",
-    "agreement": "Add a point. Don't only agree.",
-    "alternative": "The alternative must differ from the text.",
-    "question": "End a question with a question mark.",
-}
+# Why an answer can't be used. The log holds this code and none of the answer.
+REASONS = ("fields", "length", "question", "quiet", "sources", "text")
+# What an answer says when it adds nothing.
+AGREES = {"i agree", "agreed", "yes", "same here"}
 # ai.ask counts UTF-8 bytes of the entire encoded call. Leave room under model.TURN.max_bytes for the
 # instructions, charter, writing rules, skill chain, schema and envelope.
 CONTEXT_BYTES = 2700
 
 
 class Rejected(errors.OutsideError):
-    """The model's answer breaks a rule of the room. It carries a code for the log and no text for a person."""
+    """The model's answer can't be used. It carries a code for the log and no text for a person."""
 
-    def __init__(self, reason: str, missing: Iterable[str] = ()) -> None:
+    def __init__(self, reason: str) -> None:
         super().__init__()
         # Anything but a listed code could be the model's words.
         self.reason = reason if reason in REASONS else "fields"
-        # The needed fields the answer left out, by the room's own names for them.
-        self.missing = tuple(sorted(set(missing) & FIELDS.keys()))
-
-    @property
-    def logged(self) -> str:
-        """The reason for the log, with the needed fields the answer left out."""
-        return self.reason + (": " + ", ".join(self.missing) if self.missing else "")
 
 
 def _json(data: dict) -> str:
@@ -102,12 +75,6 @@ def naming(offered: dict) -> tuple[str, dict]:
         "additionalProperties": False,
         "required": list(offered),
     }
-
-
-def again(records: str, wrong: Rejected) -> str:
-    """The same records, with what was wrong with the last answer."""
-    told = " ".join((REASONS[wrong.reason], *(f"Give {name}." for name in wrong.missing)))
-    return _json({**json.loads(records), "rejected": told})
 
 
 def words(text: str) -> list[str]:
@@ -215,13 +182,8 @@ class Invitation:
         """What the model is offered: every field required, and every field but the tool also null.
 
         A model that writes fields in the schema's order can skip an optional one and never return to it. So no
-        field is optional, and null says the choice leaves a field out.
+        field is optional, and null says the choice leaves a field out. It offers only what this turn can use.
         """
-        offered = {key: value if key == "tool" else _or_null(value) for key, value in self._rules().items()}
-        return {"type": "object", "required": list(offered), "properties": offered, "additionalProperties": False}
-
-    def _rules(self) -> dict:
-        """Only what can be valid this turn. A reply cannot open another thread or change the invited seat."""
         parents = [n for n, match in enumerate(self.matches, 1) if match["eligible"]] if self.note else [1]
         tools = (
             ([] if self.owed else ["quiet"])
@@ -236,79 +198,74 @@ class Invitation:
                 del properties[key]
         if self.seat is not None:
             del properties["seat"]
-        return properties
-
-    def _needed(self, tool: object, kind: object) -> set[str]:
-        """The fields this choice can't do without."""
-        if tool == "quiet":
-            return {"tool"}
-        needed = {"tool", "kind", "text", "sources"}
-        if kind in ("insight", "proposal"):
-            needed.add("why")
-        if kind == "proposal":
-            needed.add("alternative")
-        if self.seat is None:
-            needed.add("seat")
-        return needed | ({"parent"} if tool == "chat_reply" else set(LABELS))
+        offered = {key: value if key == "tool" else _or_null(value) for key, value in properties.items()}
+        return {"type": "object", "required": list(offered), "properties": offered, "additionalProperties": False}
 
     def read(self, answer: dict) -> dict | None:
-        """Drop fields the choice has no use for, then reject any other mistake as a whole.
+        """The post an answer makes, with its `sources` and the `parent` it replies to, or None to stay quiet.
 
-        A parent on a new thread leaves the destination in doubt, so that is a mistake too. A null field is a field left
-        out.
+        The room uses what it can of an answer. A label, number or seat it doesn't know is left out or replaced, a long
+        text is cut, and a kind without its fields becomes the nearest one that has them. So only an answer that says
+        nothing is lost.
+
+        Raises:
+            Rejected: The answer has no text, or adds nothing where the thread is owed a reply.
         """
-        answer = given(answer)
-        tool, kind = answer.get("tool"), answer.get("kind")
-        if answer.keys() - FIELDS.keys():
-            raise Rejected("fields")
-        if tool == "chat_post" and "parent" in answer:
-            raise Rejected("parent")
-        needed = self._needed(tool, kind)
-        used = needed | ({"ask"} if tool == "chat_reply" and kind == "message" else set())
-        answer = {k: v for k, v in answer.items() if k in used}
-        rules = {"type": "object", "required": ["tool"], "properties": self._rules(), "additionalProperties": False}
-        if wrong := next(Draft202012Validator(rules).iter_errors(answer), None):
-            raise Rejected(str(wrong.path[0]) if wrong.path else "fields")
-        if missing := needed - answer.keys():
-            raise Rejected("fields", missing)
-        if tool == "quiet":
+        text, why, alternative = (_kept(answer, key) for key in ("text", "why", "alternative"))
+        claim = words(text)
+        if answer.get("tool") == "quiet" or " ".join(claim) in AGREES:
+            if self.owed:
+                raise Rejected("quiet")
             return None
-        for n in answer["sources"]:
-            if type(n) is not int or not 1 <= n <= len(self.sources):
-                raise Rejected("sources")
-        seat = answer.get("seat", self.seat)
-        if type(seat) is not int or seat not in {s["seat"] for s in self.speakers}:
-            raise Rejected("seat")
-        if tool == "chat_reply":
-            parent = answer["parent"]
-            if type(parent) is not int:
-                raise Rejected("parent")
-            if self.note and seat not in self.matches[parent - 1]["eligible"]:
-                raise Rejected("seat")
-        if "ask" in answer and (type(answer["ask"]) is not int or answer["ask"] == seat):
-            raise Rejected("ask")
-        fields = {
-            k: v.strip() if isinstance(v, str) else v
-            for k, v in answer.items()
-            if k not in ("tool", "parent", "sources")
-        }
-        fields["seat"] = seat
-        if self.note:
-            fields["note_type"] = NOTE_TYPES[fields["kind"]]
-        check_text(fields)
-        return fields
+        if not claim:
+            raise Rejected("text")
+        kind = answer.get("kind")
+        if not why:
+            kind = "message"
+        elif kind not in ("message", "insight"):
+            kind = "proposal" if alternative and words(alternative) != claim else "insight"
+        match = self._match(answer) if self.note else None
+        seats = match["eligible"] if match else [s["seat"] for s in self.speakers]
+        seat = self.seat or (answer.get("seat") if answer.get("seat") in seats else seats[0])
+        post = {"kind": kind, "text": text, "seat": seat, "sources": self._cited(answer)}
+        if kind != "message":
+            post["why"] = why
+        if kind == "proposal":
+            post["alternative"] = alternative
+        asks = kind == "message" and text.endswith("?")
+        if match:
+            post["parent"] = answer["parent"]
+        elif self.note:
+            # The first sentence names a thread the answer gave no subject.
+            post["subject"] = _kept(answer, "subject") or excerpt(
+                re.split(r"(?<=[.?!])\s", text)[0], store.LIMITS["subject"]
+            )
+            post["topic"] = _kept(answer, "topic") or None
+            post["category"] = answer["category"] if answer.get("category") in CATEGORIES else None
+        if asks and (match or not self.note) and answer.get("ask") in {*voices.SEATS} - {seat}:
+            post["ask"] = answer["ask"]
+        if self.note and (asks or kind != "message"):
+            post["note_type"] = NOTE_TYPES[kind]
+        return post
+
+    def _match(self, answer: dict) -> dict | None:
+        """The listed thread the answer replies to. Without one that has an eligible seat, a note opens a thread."""
+        number = answer.get("parent") if answer.get("tool") == "chat_reply" else None
+        if type(number) is not int or not 1 <= number <= len(self.matches):
+            return None
+        return self.matches[number - 1] if self.matches[number - 1]["eligible"] else None
+
+    def _cited(self, answer: dict) -> list[int]:
+        """The record numbers it cites that were in the request. Source 1 is what the turn is about, so it stands in for
+        none."""
+        given = answer.get("sources")
+        numbers = (
+            [n for n in given if type(n) is int and 1 <= n <= len(self.sources)] if isinstance(given, list) else []
+        )
+        return list(dict.fromkeys(numbers)) or [1]
 
 
-def check_text(fields: dict) -> None:
-    """Enforce the same limits before and after the writing pass."""
-    for key in store.LIMITS.keys() & fields.keys():
-        value = fields[key]
-        if not value.strip() or len(value) > store.LIMITS[key] or "\0" in value:
-            raise Rejected("length")
-    claim = words(fields["text"])
-    if not claim or " ".join(claim) in {"i agree", "agreed", "yes", "same here"}:
-        raise Rejected("agreement")
-    if fields.get("alternative") and claim == words(fields["alternative"]):
-        raise Rejected("alternative")
-    if (fields.get("ask") or fields.get("note_type") == "question") and not fields["text"].endswith("?"):
-        raise Rejected("question")
+def _kept(answer: dict, key: str) -> str:
+    """A text field as the room keeps it: redacted and cut to its limit, or empty when the answer gives none."""
+    value = answer.get(key)
+    return excerpt(value.replace("\0", "").strip(), store.LIMITS[key]) if isinstance(value, str) else ""

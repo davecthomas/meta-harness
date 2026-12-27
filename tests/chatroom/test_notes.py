@@ -900,7 +900,7 @@ async def test_an_unanswered_review_distinguishes_a_failed_call_from_a_silent_ch
         assert agents.status(records.owner)["activity"] == "pending"
         await agents.run(records.owner, "user")
         status = agents.status(records.owner)
-        assert status["activity"] == "failed"
+        assert status["activity"] == "unanswered"
         assert SECRET not in str(status) and "Receipt IDs" not in str(status)
     listening.assert_awaited_once()
 

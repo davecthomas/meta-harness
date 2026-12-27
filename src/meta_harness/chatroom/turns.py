@@ -351,21 +351,17 @@ def publish(
     t: dict,
     scopes: list[dict],
     invitation: tools.Invitation,
-    answer: dict,
-    fields: dict,
+    post: dict,
     made_by: CallProvenance,
-) -> dict:
+) -> dict | None:
     """Check the exact destination and remaining slots again, then save the post and successor together. made_by: the
-    model call that wrote the post, kept in its source beside the call of the run it cites."""
+    model call that wrote the post, kept in its source beside the call of the run it cites. None: the room has the same
+    words about the same records already."""
     owner, scope = t["owner"], scopes[0]
     parent_id, root_id = t["parent_id"], t["root_id"]
-    if t["kind"] == "note" and "parent" in answer:
-        match = invitation.matches[answer["parent"] - 1]
-        parent_id = match["id"]
-        if conn.execute(
-            "SELECT max(seq) FROM chatroom.chat_entry WHERE owner = %s AND root_id = %s", (owner, match["root_id"])
-        ).fetchone() != (match["seq"],):
-            raise errors.NotNow()
+    fields = {key: value for key, value in post.items() if key not in ("sources", "parent")}
+    if "parent" in post:
+        parent_id = invitation.matches[post["parent"] - 1]["id"]
     if parent_id:
         parent = store.get(conn, owner, parent_id)
         root_id = parent["root_id"]
@@ -379,17 +375,13 @@ def publish(
                 raise errors.NotNow()
         scope = target
     history = _history(conn, t, scope, len(scopes) == 2)
-    if not parent_id and any(
-        tools.words(fields["subject"]) == tools.words(e["subject"] or e["text"]) for e in history if not e["parent_id"]
-    ):
-        raise errors.NotNow()
-    cited = [invitation.sources[i - 1] for i in answer["sources"]]
+    cited = [invitation.sources[i - 1] for i in post["sources"]]
     source, ids = attribution(t, cited)
     if any(
         tools.words(e["text"]) == tools.words(fields["text"]) and (e["root_id"] == root_id or _cites(e) == source)
         for e in history
     ):
-        raise errors.NotNow()
+        return None
     entry = store.append(
         conn,
         owner,
