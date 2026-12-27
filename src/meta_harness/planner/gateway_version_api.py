@@ -18,23 +18,22 @@ from meta_harness import environment, remote, retrying
 # The gateway answers this from memory, on the same server. A footer is not worth a longer wait.
 TIMEOUT_SECONDS = 5.0
 
+SPOKEN = spoken.route(
+    spoken.Spoken(
+        "Tells you the version of the gateway and of its ai-api-unified library.",
+        (
+            "which gateway version is running",
+            "what version is the gateway",
+            "show the gateway version",
+        ),
+    )
+)
+
 
 def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncBaseTransport | None = None) -> None:
     """Adds the route. transport: a test's stand-in for the gateway."""
 
-    @app.get(
-        "/v1/version/gateway",
-        openapi_extra=spoken.route(
-            spoken.Spoken(
-                "Tells you the version of the gateway and of its ai-api-unified library.",
-                (
-                    "which gateway version is running",
-                    "what version is the gateway",
-                    "show the gateway version",
-                ),
-            )
-        ),
-    )
+    @app.get("/v1/version/gateway", openapi_extra=SPOKEN)
     async def gateway_version(who: str = Depends(operator)) -> dict[str, str | None]:
         """The version of the gateway that runs and of its ai-api-unified library. Each is null when the gateway
         does not name it, and both are where no gateway is set up. 502 when the gateway cannot be read."""
