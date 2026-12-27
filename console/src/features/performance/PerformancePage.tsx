@@ -6,7 +6,6 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
-import { IconArrowRight, IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
 import { SimilarShown } from "./SimilarShown";
 import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, usePageTitle } from "../../components/ui";
@@ -355,29 +354,21 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
             <StatTile
               label="Total"
               value={money(costs.total)}
-              note={
-                <>
-                  <Rate value={costs.rates?.total} per={per} />
-                  <span style={{ display: "block" }}>{dateRange(costs.from, costs.to)}</span>
-                </>
-              }
+              rate={{ value: costs.rates?.total, per }}
+              note={dateRange(costs.from, costs.to)}
               info="Everything spent in these days, in the category and filters chosen above."
             />
             <StatTile
               label="Cost per delivered task"
               value={costs.per_delivered === null ? "–" : money(costs.per_delivered)}
               explains={costs.per_delivered === null}
+              rate={costs.delivered ? { value: costs.rates?.per_delivered, per } : undefined}
               note={
                 costs.delivered === null
                   ? "The tasks' pull requests cannot be read now"
                   : costs.delivered === 0
                     ? "No task with costs in these days has a merged pull request"
-                    : (
-                      <>
-                        <Rate value={costs.rates?.per_delivered} per={per} />
-                        <span style={{ display: "block" }}>{`${costs.delivered} ${costs.delivered === 1 ? "task" : "tasks"} merged`}</span>
-                      </>
-                    )
+                    : `${costs.delivered} ${costs.delivered === 1 ? "task" : "tasks"} merged`
               }
               info="The total divided by the tasks that spent in these days and whose pull request merged. The total includes failed and stopped work. The arrow follows the line that best fits each day's cost per merged task."
             />
@@ -385,22 +376,14 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
               label="Cost per active user per day"
               value={costs.per_active_user === null ? "–" : money(costs.per_active_user)}
               explains={costs.per_active_user === null}
-              note={
-                costs.user_days === 0
-                  ? "No one worked on a goal in these days"
-                  : (
-                    <>
-                      <Rate value={costs.rates?.per_active_user} per={per} />
-                      <span style={{ display: "block" }}>{`${costs.active_users} ${costs.active_users === 1 ? "user" : "users"} worked on goals`}</span>
-                    </>
-                  )
-              }
+              rate={costs.user_days === 0 ? undefined : { value: costs.rates?.per_active_user, per }}
+              note={costs.user_days === 0 ? "No one worked on a goal in these days" : `${costs.active_users} ${costs.active_users === 1 ? "user" : "users"} worked on goals`}
               info="The total divided by the days each user worked on a goal. A user worked on a goal on a day when one of their goals spent on AI that day. The arrow follows the line that best fits each day's cost per active user."
             />
             <StatTile
               label="Daily average"
               value={money(costs.daily_average)}
-              note={<Rate value={costs.rates?.daily_average} per={per} />}
+              rate={{ value: costs.rates?.daily_average, per }}
               info="The total divided by the number of days. The arrow says how fast it moves at the trend."
             />
             <StatTile
@@ -418,7 +401,8 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
               label="Per month at this trend"
               value={costs.projected_month === null ? "–" : money(costs.projected_month)}
               explains={!trend}
-              note={trend ? <Rate value={costs.rates?.projected_month} per={per} /> : `Needs at least two ${per}s to show a trend`}
+              rate={trend ? { value: costs.rates?.projected_month, per } : undefined}
+              note={trend ? undefined : `Needs at least two ${per}s to show a trend`}
               info="The trend line's last value, as an amount per day, times 30. The trend line is the straight line that fits the chart's totals best. The arrow says how fast this figure moves at the trend."
             />
           </StatGrid>
@@ -497,19 +481,3 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   );
 }
 
-// Where a figure is heading: an arrow and how fast it moves per bucket (the server's rates). A rising cost is red and
-// a falling one green; less than half a cent either way is flat.
-export function Rate({ value, per }: { value: number | null | undefined; per: string }) {
-  if (value === null || value === undefined) return null;
-  const flat = Math.abs(value) < 0.005;
-  const heading = flat ? "flat" : value > 0 ? "rising" : "falling";
-  const Icon = flat ? IconArrowRight : value > 0 ? IconTrendingUp : IconTrendingDown;
-  return (
-    <Group gap={4} component="span" wrap="nowrap" data-rate={heading}>
-      <Text span c={flat ? "dimmed" : value > 0 ? "red" : "teal"} style={{ display: "inline-flex" }} aria-hidden>
-        <Icon size={16} stroke={2.25} />
-      </Text>
-      {flat ? "Flat" : `${value > 0 ? "Rising" : "Falling"} ${money(Math.abs(value))} per ${per}`}
-    </Group>
-  );
-}

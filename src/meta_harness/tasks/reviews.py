@@ -15,6 +15,8 @@ else `fixed` or `not_fixed` as the next round's reviewer judged it
 
 from typing import Any
 
+from meta_harness import call_provenance
+
 REVIEW_EVENT_TYPES = (
     "review_submitted",
     "pull_request_reviewed",
@@ -106,6 +108,7 @@ def rounds(task: dict[str, Any], events: list[dict[str, Any]]) -> list[dict[str,
                 "review_url": review["payload"].get("review_url"),
                 "reviewed_at": review.get("time_utc"),
                 "run_id": run_id,
+                "provenance": call_provenance.shown(body.get("call")),
                 "next": _next(task, review, after, is_last=index == len(posted) - 1),
             }
         )

@@ -1,4 +1,4 @@
-"""A goal's current work is read through planner/membership.py (docs/specs/needs-one-place.md, "Membership").
+"""A goal's current work is read through planner/membership.py.
 
 A task's goal_id says which goal made it, and stays when its issue leaves that goal. So code that reads a goal's
 tasks by goal_id for current work (what needs a person, the goal's standing, its progress, the Task Manager's

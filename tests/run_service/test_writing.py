@@ -245,7 +245,9 @@ def passed(monkeypatch):
     return emitted
 
 
-async def test_a_posted_review_carries_the_checked_summary_and_findings_and_records_the_pass(monkeypatch, passed):
+async def test_a_posted_review_carries_the_checked_summary_and_findings_and_records_the_pass(
+    monkeypatch, passed, spend_in_memory
+):
     posted = []
 
     async def github(repo, permissions, method, path, **kwargs):
@@ -279,6 +281,8 @@ async def test_a_posted_review_carries_the_checked_summary_and_findings_and_reco
     [(kind, payload, fields)] = [e for e in passed if e[0] == "writing_checked"]
     assert (payload["kind"], payload["texts"], payload["kept"], payload["round"]) == ("review", 3, 2, 1)
     assert fields["task_id"] == "t-1" and fields["event_id"]
+    calls = {(tried.status, tried.task_id, tried.event) for tried in spend_in_memory.tries}
+    assert calls == {("answered", "t-1", "writing_checked")}
 
 
 async def test_a_review_whose_summary_a_stage_stops_is_still_posted_and_says_so(monkeypatch, passed):

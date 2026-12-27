@@ -7,11 +7,10 @@ under way can take a balance past zero. A writing check never buys another call.
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from jsonschema import Draft202012Validator
-
 from meta_harness import ai, charter, errors, outbound, owners, prompts, spend, user_keys
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import voices
-from meta_harness.config import ai_models
+from meta_harness.config import ai_models, catalog
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import user_keys_api
 from meta_harness.run_service import routing
@@ -47,13 +46,21 @@ MONTH = spend.limit(
 )
 
 
-def _valid(models: list[str]) -> bool:
-    """Require distinct, listed models backed by personal keys."""
-    known = ai_models.known_for(ai_models.BY_KEY[JOB])
+def _valid(models: list[str], kept: catalog.Catalog | None = None) -> bool:
+    """Check names and personal keys even before the first catalog arrives."""
     return (
         bool(models)
         and len(set(models)) == len(models)
-        and all(m in known and routing.provider_of(m.partition(":")[0]) for m in models)
+        and all(
+            m.partition(":")[2]
+            and routing.provider_of(m.partition(":")[0])
+            and (
+                kept is None
+                or (entry := kept.models.get(m)) is None
+                or ("completions" in entry.kinds and entry.selectable)
+            )
+            for m in models
+        )
     )
 
 
@@ -87,11 +94,10 @@ def _owner(owner: str) -> str:
 
 def _models() -> list[str]:
     """Only a missing job inherits the file's order. A saved empty list turns agents off."""
-    filed = _filed()
     chosen = ai_models.call_models(JOB)
     if chosen is None:
-        return filed
-    if not _valid(chosen):
+        chosen = _filed()
+    if not _valid(chosen, catalog.current()):
         raise ai.NoModel(NO_MODEL)
     return chosen
 
@@ -145,10 +151,24 @@ def status(owner: str) -> dict:
     return result
 
 
-async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: str, schema: dict) -> dict:
-    """Ask once for a name or a turn. The caller supplies the room's checked records and response schema."""
+async def ask(
+    owner: str,
+    role: str,
+    repo: str,
+    confirmed_model: str,
+    prompt: str,
+    schema: dict,
+    *,
+    goal_id: str = "",
+    task_id: str = "",
+) -> tuple[dict, CallProvenance]:
+    """Ask once for a name or a turn, and return the answer with the call that made it. The caller supplies the room's
+    checked records and response schema. goal_id, task_id: what the turn is about, when it is one run's report.
+
+    The answer comes back unchecked. voices.pick or Invitation.read holds the rules for it and says what broke.
+    """
     owner = _owner(owner)
-    with Work.as_user(owner, role).paid_by(owner).about(repo).run() as work:
+    with Work.as_user(owner, role).paid_by(owner).about(repo).on(goal_id, task_id).run() as work:
         models = _models()
         if _confirmation(models) != confirmed_model:
             raise errors.NotNow(MODEL_CHANGED)
@@ -169,17 +189,15 @@ async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: st
                     records,
                     schema,
                     purpose=JOB,
-                    max_input_tokens=8192,
-                    max_tokens=256,
+                    max_input_tokens=10240,
+                    max_tokens=512,
                 )
         except ai.AiError as err:
             # The gateway can repeat part of a private prompt in its refusal.
             if not err.sent:
                 raise
             raise ai.AiError("The Agent Chat model couldn't answer.", status=err.status) from None
-        if not Draft202012Validator(schema).is_valid(answer.data):
-            raise ai.AiError("The Agent Chat model gave an invalid answer.")
-        return answer.data
+        return answer.data, answer.call
 
 
 async def prepare(text: str) -> outbound.Checked:

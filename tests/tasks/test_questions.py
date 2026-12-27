@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import ai, db, migrations, spend
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.tasks import questions
 from meta_harness.tasks.service import create_app
 
@@ -87,6 +88,7 @@ def asked(monkeypatch):
             model=model,
             usd="0.01",
             raw={},
+            call=CallProvenance(request_id="a" * 32),
         )
 
     monkeypatch.setattr(questions.ai, "ask", fake)
@@ -141,9 +143,10 @@ def test_a_question_about_a_task_with_more_than_5000_events_reads_its_newest(api
 
 def test_the_answer_event_keeps_the_question_the_model_and_the_cost(api, events, asked):
     task = _task(api)
-    api.post(f"/v1/tasks/{task['id']}/questions", json={"question": "Why?"}, headers=_as(KEY))
+    reply = api.post(f"/v1/tasks/{task['id']}/questions", json={"question": "Why?"}, headers=_as(KEY))
     [(_, payload, _)] = [e for e in events.events if e[0] == "task_question_answered"]
     assert payload["question"] == "Why?" and payload["usd_cost"] == "0.01" and payload["model"]
+    assert payload["request_id"] == "a" * 32 and "request_id" not in reply.json()
 
 
 def _over_limit() -> spend.OverLimit:

@@ -2,17 +2,15 @@
 
 import contextlib
 import json
-from decimal import Decimal
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import outbound
-from meta_harness.planner import drafting, enrich, spec_draft, specs
+from meta_harness import outbound, work
+from meta_harness.planner import drafting, spec_draft, specs
 from meta_harness.planner.tracker import Issue, TrackerError
 
-from .test_enrich import COST_TABLES, PAT, cost_tables  # noqa: F401 - fixtures
 from .test_planner import registry  # noqa: F401
 
 OPERATOR = {"Authorization": "Bearer op-key"}
@@ -62,16 +60,17 @@ def world(monkeypatch, registry):  # noqa: F811
     from meta_harness.planner.service import create_app
 
     asked: list[tuple[str, str]] = []
-    costs: list = []
+    # The repo the work was about as each draft was asked for: what the call's own record names.
+    about: list[str] = []
     answer: list = [MADE]
 
     async def drafter(name, text):
         asked.append((name, text))
+        about.append(work.current().repo)
         if isinstance(answer[0], Exception):
             raise answer[0]
         return answer[0]
 
-    monkeypatch.setattr(enrich, "record_costs", costs.extend)
     app = create_app(
         Events(),
         Tracker(),
@@ -82,7 +81,7 @@ def world(monkeypatch, registry):  # noqa: F811
         spec_drafter=drafter,
     )
     with TestClient(app) as client:
-        yield client, asked, costs, answer
+        yield client, asked, about, answer
 
 
 def ask(client, **body):
@@ -90,9 +89,9 @@ def ask(client, **body):
 
 
 def test_a_loaded_specification_is_drafted_into_a_title_and_a_statement_and_nothing_is_saved(world):
-    client, asked, costs, _ = world
+    client, asked, about, _ = world
 
-    answered = ask(client, spec={"name": "exports-prd.md", "text": SPEC})
+    answered = ask(client, spec={"name": "exports-prd.md", "text": SPEC}, repos=[REPO])
 
     assert answered.status_code == 200, answered.text
     assert answered.json() == {
@@ -103,23 +102,7 @@ def test_a_loaded_specification_is_drafted_into_a_title_and_a_statement_and_noth
         "usd_cost": "0.002",
     }
     assert asked == [("exports-prd.md", SPEC)]
-    [cost] = costs
-    assert (cost.item, cost.goal_id, cost.operator) == (enrich.PLANNING, "", "dave"), "a planning cost of no goal"
-
-
-@pytest.mark.db
-def test_a_regular_users_spec_drafts_each_save_their_cost(world, cost_tables, caplog):  # noqa: F811
-    client = world[0]
-
-    for _ in range(2):
-        answered = client.post(
-            "/v1/goals/draft-from-spec", json={"repos": [], "spec": {"name": "a.md", "text": SPEC}}, headers=PAT
-        )
-        assert answered.status_code == 200, answered.text
-
-    planning = [(enrich.PLANNING, "", "pat@example.com", Decimal("0.004"))]
-    assert cost_tables() == {table: planning for table in COST_TABLES}, "a spec draft is a planning cost of no goal"
-    assert "could not record" not in caplog.text
+    assert about == [REPO], "a cost of the form's repo"
 
 
 def test_a_specification_that_is_an_issue_is_read_from_the_tracker(world):
@@ -163,7 +146,7 @@ def test_the_draft_takes_where_the_specification_lives_and_checks_it_as_the_crea
 
 
 def test_a_model_that_fails_answers_502_with_what_to_do(world):
-    client, _, costs, answer = world
+    client, _, _, answer = world
     answer[0] = drafting.DraftError("the HTTP Gateway answered 503: busy")
 
     answered = ask(client, spec={"name": "exports-prd.md", "text": SPEC})
@@ -171,7 +154,6 @@ def test_a_model_that_fails_answers_502_with_what_to_do(world):
     assert answered.status_code == 502
     detail = answered.json()["detail"]
     assert "could not draft the goal from exports-prd.md" in detail and "Try again, or write the title" in detail
-    assert costs == []
 
 
 class Gateway:

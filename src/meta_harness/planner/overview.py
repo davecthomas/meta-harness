@@ -247,6 +247,8 @@ class Written:
     finished: str = ""
     model: str = ""
     usd_cost: str = "0"
+    # The model call that wrote it (ai.Answer.call), for its event alone.
+    request_id: str = ""
 
 
 @dataclass
@@ -255,6 +257,8 @@ class Answered:
     in_record: bool = True
     model: str = ""
     usd_cost: str = "0"
+    # The model call that wrote it (ai.Answer.call), for its event alone.
+    request_id: str = ""
     # The steps the answer tells the operator to take: [{"goal_id": ..., "action": ...}].
     suggests: list[dict[str, str]] = field(default_factory=list)
 
@@ -663,7 +667,7 @@ async def _structured(
     purpose: str | None = None,
     config: dict[str, Any] | None = None,
     last: prompts.Piece = "",
-) -> dict[str, Any]:
+) -> ai.Answer:
     """One model call for the Overview, a narrative or next steps (meta_harness/ai.py), with the writing rules
     after its prompt and then `last`, and its answer when the model finished. config: the caller's model and its
     max_response_tokens, the Overview's by default."""
@@ -682,7 +686,7 @@ async def _structured(
         )
     except errors.MuxxyError as err:
         raise OverviewError(str(err)) from err
-    return answer.raw
+    return answer
 
 
 async def answer_question(
@@ -700,13 +704,14 @@ async def answer_question(
     prompt = prompts.render(
         "overview-answer-input", facts=json.dumps(given, indent=1, default=str), question=json.dumps(question)
     )
-    result = await _structured(system, prompt, ANSWER_SCHEMA, transport)
-    data = result["data"]
+    answer = await _structured(system, prompt, ANSWER_SCHEMA, transport)
+    data = answer.data
     return Answered(
         answer=str(data.get("answer") or "").strip(),
         in_record=data.get("in_record") is not False,
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
+        request_id=answer.call.request_id,
         suggests=[
             {"goal_id": str(step.get("goal_id") or "").strip(), "action": str(step.get("action") or "").strip()}
             for step in data.get("suggests") or []
@@ -727,8 +732,8 @@ async def write_report(
         last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     # The planner's whole voice: tone, detail, and the length its detail allows a report.
-    result = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)
-    data = result["data"]
+    answer = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)
+    data = answer.data
 
     def items(name: str, keys: tuple[str, ...]) -> list[dict[str, str]]:
         return [{k: str(item.get(k) or "").strip() for k in keys} for item in data.get(name) or []]
@@ -741,7 +746,8 @@ async def write_report(
         spend=str(data.get("spend") or "").strip(),
         finished=str(data.get("finished") or "").strip(),
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
+        request_id=answer.call.request_id,
     )
 
 
@@ -958,6 +964,8 @@ class Overview:
         mine = lambda event: ((event.get("payload") or {}).get("owner") or None) == self.owner  # noqa: E731
         for event in sorted(filter(mine, found), key=lambda e: int(e["position"])):
             report = dict(event.get("payload") or {})
+            # The record's, and no part of what the page is given.
+            report.pop("request_id", None)
             day = str(report.get("written_at") or event.get("time_utc") or "")[:10]
             self.spent[day] = self.spent.get(day, Decimal(0)) + _cost(report)
             self.latest = report
@@ -1180,7 +1188,7 @@ class Overview:
             report["writing"] = passed
         if self.owner:
             report["owner"] = self.owner
-        self.events.emit(EVENT, report, actor="planner")
+        self.events.emit(EVENT, {**report, "request_id": written.request_id}, actor="planner")
         self.latest = report
         self.spent[_today()] = self.spent_today() + _cost(report)
         return self.view(written=True)
@@ -1248,7 +1256,7 @@ class Overview:
                 answer["writing"] = passed
             if self.owner:
                 answer["owner"] = self.owner
-            self.events.emit(ASKED, answer, actor=who)
+            self.events.emit(ASKED, {**answer, "request_id": answered.request_id}, actor=who)
             self.spent[_today()] = self.spent_today() + _cost(answer)
             shown = {k: v for k, v in answer.items() if k != "writing"}
             if checked is None:

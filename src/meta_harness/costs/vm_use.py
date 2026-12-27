@@ -27,7 +27,7 @@ def now(conn: psycopg.Connection) -> dict[str, Any]:
     switch = admission.kill_switch()
     return {
         "sandboxes": slots.held(conn),
-        "limit": _limit(),
+        "limit": limit(),
         "waiting": waiting,
         "longest_wait_since": longest_since.astimezone(UTC).isoformat() if longest_since else None,
         "tasks_in_flight": switch["running"],
@@ -35,7 +35,7 @@ def now(conn: psycopg.Connection) -> dict[str, Any]:
     }
 
 
-def _limit() -> int | None:
+def limit() -> int | None:
     """The most sandboxes that may be alive at once. None when the setting cannot be read: the scheduler reports it."""
     try:
         return store.max_parallel()

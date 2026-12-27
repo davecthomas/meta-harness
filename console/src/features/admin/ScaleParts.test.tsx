@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { AutoscaleStanding, ServersChange, VmDemand, VmDemandDay, VmNow } from "../../api";
+import type { AutoscaleStanding, Headroom, ServersChange, VmDemand, VmDemandDay, VmNow } from "../../api";
 import { forget } from "../../data";
 import { monthDay, time } from "../../display";
 import { fakeTime, pass } from "../../testClock";
@@ -26,14 +26,56 @@ const draw = (part: ReactNode) => render(<MantineProvider theme={theme}><MemoryR
 
 const NOW: VmNow = { sandboxes: 3, limit: 12, waiting: 2, longest_wait_since: "2026-12-04T21:36:00Z", tasks_in_flight: 9, drain: null };
 
-// Draws Now over what its read answers, and waits for it.
-async function drawNow(now: VmNow | { detail: string }, status = 200): Promise<string> {
+// Draws Now over what its read answers, with the headroom the page's own read gave it, and waits for it.
+async function drawNow(now: VmNow | { detail: string }, status = 200, headroom?: Headroom | null): Promise<string> {
   cleanup();
   forget();
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(now), { status, headers: { "Content-Type": "application/json" } })));
-  draw(<ScaleNow />);
+  draw(<ScaleNow headroom={headroom} />);
   return (await screen.findByTestId(status === 200 ? "scale-now" : "read-failed")).textContent ?? "";
 }
+
+// One of 12 wanted at the busiest of 7 days, as production had it when the figure was drawn first.
+const HEADROOM: Headroom = { percent: 91.67, busiest: 1, room: 12, days: 7, low: false, per_day: -2.14 };
+
+// The headroom tile's big number, and the color its arrow has.
+const headroomShown = () => {
+  const tile = screen.getByText("Headroom").closest(".mantine-Card-root") as HTMLElement;
+  const colored = (part: Element | null | undefined) => /color-(red|teal)/.exec(part?.getAttribute("style") ?? "")?.[1] ?? "";
+  return { value: colored(within(tile).getByText(/^\d+%$/)), arrow: colored(tile.querySelector("[data-rate] [aria-hidden]")), rate: tile.querySelector("[data-rate]")?.getAttribute("data-rate") };
+};
+
+test("Headroom leads the row: the share the busiest of the last days left free, where it is heading and the busiest", async () => {
+  const shown = await drawNow(NOW, 200, HEADROOM);
+  expect(shown).toContain("Headroom92%Falling 2% per dayBusiest in 7 days: 1 of 12Task sandboxes in use3 of 12");
+  // Less headroom is the bad way, the reverse of a cost.
+  expect(headroomShown()).toEqual({ value: "", arrow: "red", rate: "falling" });
+  // The i says what the number is, how its arrow is drawn and when it is red.
+  fireEvent.mouseEnter(screen.getByRole("button", { name: "About Headroom" }));
+  expect((await screen.findByText(/^The share of task sandboxes still free when work wanted the most in the last 7 days\./)).textContent).toMatch(/The number is red once that work and the spare room Muxxy keeps no longer fit\.$/);
+
+  // A server came, so the room grew: more headroom is the good way.
+  expect(await drawNow({ ...NOW, limit: 19 }, 200, { percent: 47.37, busiest: 10, room: 19, days: 7, low: false, per_day: 6.2 })).toContain("Headroom47%Rising 6% per dayBusiest in 7 days: 10 of 19");
+  expect(headroomShown()).toEqual({ value: "", arrow: "teal", rate: "rising" });
+});
+
+test("Headroom is red while it is low, and says how many were wanted when they did not fit", async () => {
+  expect(await drawNow(NOW, 200, { ...HEADROOM, percent: 8.33, busiest: 11, low: true, per_day: -10 })).toContain("Headroom8%Falling 10% per dayBusiest in 7 days: 11 of 12");
+  expect(headroomShown().value).toBe("red");
+  expect(await drawNow(NOW, 200, { ...HEADROOM, percent: 0, busiest: 15, low: true, per_day: -0.2 })).toContain("Headroom0%FlatBusiest in 7 days: 15 wanted, 12 fit");
+  expect(headroomShown()).toEqual({ value: "red", arrow: "", rate: "flat" });
+  // One day on record has no trend, and one day read is said as one.
+  expect(await drawNow(NOW, 200, { ...HEADROOM, days: 1, per_day: null })).toContain("Headroom92%Busiest in 1 day: 1 of 12Task");
+});
+
+test("with no headroom from the server, the row is the three counts of right now", async () => {
+  const three = "Task sandboxes in use3 of 12Waiting for a task sandbox2The longest ";
+  expect(await drawNow(NOW, 200, null)).toContain(three);
+  expect(screen.queryByText("Headroom")).toBeNull();
+  // A planner from before the figure sends none.
+  expect(await drawNow(NOW)).toContain(three);
+  expect(screen.queryByText("Headroom")).toBeNull();
+});
 
 test("Now shows the sandboxes in use, what waits with its longest wait, and the tasks in flight", async () => {
   const shown = await drawNow(NOW);

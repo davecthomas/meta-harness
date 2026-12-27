@@ -8,7 +8,7 @@ import { TASK } from "../tasks/taskCommands";
 import { issueUrl } from "../trackers/refs";
 import { changeLink } from "./changeLink";
 import { GOAL } from "./goalCommands";
-import { needLink } from "./needLink";
+import { REPLACE_MODEL, needLink } from "./needLink";
 import { stopsOf } from "./needOwners";
 import { PLAN } from "./planCommands";
 
@@ -100,6 +100,7 @@ export const NEED = {
   send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
   open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
   email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
+  replace_model: forNeed("replace_model", REPLACE_MODEL.label, "Opens AI models, where you choose a replacement.", opens(() => REPLACE_MODEL.to)),
   add_servers: asNeed("add_servers", SCALE.add_server, (given) => ({ count: need(given).add ?? 1 }), {}),
   remove_server: asNeed("remove_server", SCALE.remove_server, (given) => ({ server: need(given).server ?? "" }), { label: REMOVE_ONE }),
   raise_servers_limit: asNeed("raise_servers_limit", SCALE.raise_limit, (given) => ({ amount: need(given).limit }), {}),
@@ -199,6 +200,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.send_to_self_healing);
     case "send_invite":
       return named(NEED.email_invite);
+    case "replace_model":
+      return named(NEED.replace_model);
     case "servers_due":
       return asked.add ? named(NEED.add_servers, addWords(asked.add)) : named(NEED.remove_server);
     case "servers_limit":

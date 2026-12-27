@@ -148,19 +148,22 @@ class Sized:
     doubts: list[dict[str, str]] = field(default_factory=list)
     model: str = ""
     usd_cost: str = "0"
+    # The model call that cost it (ai.Answer.call), for its event alone.
+    request_id: str = ""
 
     def record(self, issue: Issue) -> dict[str, Any]:
         """What the issue link keeps: the sizing, and the issue's paths and checks, for the split drafts."""
-        return {**asdict(self), "paths": list(issue.paths), "checks": list(issue.checks)}
+        kept = {key: value for key, value in asdict(self).items() if key != "request_id"}
+        return {**kept, "paths": list(issue.paths), "checks": list(issue.checks)}
 
 
 Sizer = Callable[[Issue], Awaitable[Sized | None]]
 
 
 def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: str | None = None) -> None:
-    """Records a sizing the model answered as `issue_sized`, the event the cost harvest counts its cost from
-    (costs/model_source.py). The sweep, a plan's drafts and Fix with AI each call it once the sizer answers,
-    whether or not the issue is still the goal's: the call was paid for either way.
+    """Records a sizing the model answered as `issue_sized`, with what it cost. The sweep, a plan's drafts and Fix with
+    AI each call it once the sizer answers, whether or not the issue is still the goal's: the call was paid for either
+    way.
 
     Each paid sizing is an event of its own. Its id holds when it was recorded (stable_event_id's since), so a
     sizing done again, after a planner restart or once the issue was taken in again, is not dropped as a copy
@@ -177,6 +180,7 @@ def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: st
             "split": sized.split,
             "model": sized.model,
             "usd_cost": sized.usd_cost,
+            "request_id": sized.request_id,
         },
         actor="planner",
         task_id=task_id,
@@ -374,8 +378,8 @@ async def size_issue(
         break
     if answer is None:
         raise SizingError("the model did not finish (length)")
-    data, result = answer.data, answer.raw
-    sized = parse(data, issue, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0"))
+    sized = parse(answer.data, issue, f"{config['engine']}:{config['model']}", answer.usd)
+    sized.request_id = answer.call.request_id
     return await _written(sized)
 
 

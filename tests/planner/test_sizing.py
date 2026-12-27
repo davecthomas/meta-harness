@@ -7,7 +7,7 @@ import uuid
 
 import httpx
 
-from meta_harness import code_hosts
+from meta_harness import ai, code_hosts
 from meta_harness import retrying
 import pytest
 
@@ -143,11 +143,12 @@ def test_the_shipped_sizing_settings_pass_their_check():
 async def test_sizing_is_one_structured_call_with_the_configured_model(monkeypatch):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw-key")
-    seen = []
+    seen, ids = [], []
     answer = {"size": "large", "reasons": ["many files"], "missing": [], "split": ["One", "Two"]}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
+        ids.append(request.headers[ai.REQUEST_ID])
         return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.0003"})
 
     sized = await sizing.size_issue(
@@ -156,6 +157,8 @@ async def test_sizing_is_one_structured_call_with_the_configured_model(monkeypat
 
     config = sizing.settings()
     assert (sized.size, sized.split, sized.usd_cost) == ("large", ["One", "Two"], "0.0003")
+    assert sized.request_id == ids[0]
+    assert "request_id" not in sized.record(_issue("Do it all.")), "its event's, and not the issue link's"
     assert sized.model == f"{config['engine']}:{config['model']}"
     assert (seen[0]["engine"], seen[0]["model"]) == (config["engine"], config["model"])
     assert "--- issue ---" in seen[0]["prompt"] and "Do it all." in seen[0]["prompt"]
@@ -188,7 +191,8 @@ class FakeSizer:
         if self.off:
             return None
         answer = self.answers.get(issue.ref, {"size": "small", "reasons": [], "missing": [], "split": []})
-        return sizing.parse(answer, issue, "openai-decisions:gpt-6-luna", "0.0002")
+        sized = sizing.parse(answer, issue, "openai-decisions:gpt-6-luna", "0.0002")
+        return dataclasses.replace(sized, request_id="a" * 32)
 
 
 @pytest.fixture
@@ -279,11 +283,12 @@ def test_a_large_issue_muxxy_does_not_split_is_held_with_its_split_until_an_oper
 
     assert swept["held"] == [ref] and _task(tasks, ref) is None
     [sized] = _payloads(events, "issue_sized")
-    assert (sized["ref"], sized["size"], sized["split"], sized["model"]) == (
+    assert (sized["ref"], sized["size"], sized["split"], sized["model"], sized["request_id"]) == (
         ref,
         "large",
         ["Titles", "Labels"],
         "openai-decisions:gpt-6-luna",
+        "a" * 32,
     )
     card = _shown(client, goal)[ref]
     assert card["size"] == "large" and card["split"] == ["Titles", "Labels"] and card["paths"] == ["console"]

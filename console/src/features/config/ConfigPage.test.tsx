@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -6,12 +6,12 @@ import { CHECK_FIRST } from "../../action";
 import { AccessProvider, accessOf } from "../../access";
 import { ConfigPage, KindPanel } from "./ConfigPage";
 import { theme } from "../../theme";
-import { forget } from "../../data";
+import { changed, forget } from "../../data";
 import { KEPT_TAB } from "./keptTab";
 
 const TIERS = {
   tiers: [
-    { name: "standard", description: "One module.", models: ["harness:pi-lean/claude:claude-sonnet-5"], allowed: ["claude:claude-sonnet-5", "openai-responses:gpt-6-sol"], thinking: "medium" },
+    { name: "standard", description: "One module.", models: ["harness:pi-lean/claude:claude-sonnet-5"], thinking: "medium" },
   ],
   classifier: { engine: "openai-decisions", min_confidence: 0.7 },
   default_tier: "standard",
@@ -23,6 +23,19 @@ const MODELS = {
   jobs: {},
 };
 const VERSION = { kind: "ai_models", version: 1, document: MODELS, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
+const CATALOG = {
+  read_at: VERSION.created_at,
+  provider_setup: {
+    anthropic: { configured: true, setting: "ANTHROPIC_API_KEY" },
+    openai: { configured: true, setting: "OPENAI_API_KEY" },
+  },
+  models: MODELS.allowed.map((name) => ({
+    name, engine: name.split(":")[0], model: name.split(":")[1] ?? "", provider: name.startsWith("claude") ? "anthropic" : "openai",
+    kinds: name.includes(":") ? ["completions"] : ["classification"], standing: "active", selectable: true, hidden: false,
+    coding_output_limit: name.includes(":") ? 8192 : null,
+  })),
+  engines: [],
+};
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -50,9 +63,8 @@ function stub(onPut: (body: any, url: string) => Promise<Response>) {
     if (url === "/v1/config/ai_models/versions") return respond({ versions: [VERSION] });
     if (url === "/v1/config/profiles/versions") return respond({ versions: [] });
     if (url === "/v1/config/profiles") return respond({ ...VERSION, kind: "profiles", document: { profiles: { "pi-lean": {}, "pi-careful": {} } } });
-    if (url === "/v1/config/models") return respond({ models: [{ name: "claude:claude-sonnet-5" }, { name: "openai-responses:gpt-6-sol" }] });
-    if (url === "/v1/config/ai-models") return respond({ jobs: [], known: MODELS.allowed });
-    if (url === "/v1/config/embedding-models") return respond({ models: [] });
+    if (url === "/v1/config/catalog") return respond(CATALOG);
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], to_replace: [] });
     return respond({ detail: "not stubbed" }, 404);
   });
 }
@@ -76,10 +88,9 @@ test("the AI models tab lays out each tier with its thinking level and its candi
   expect(screen.getByText("Try the next tier up")).toBeTruthy();
   const tier = within(screen.getByTestId("tier-standard"));
   expect(tier.getByText("pi-lean")).toBeTruthy();
-  expect(tier.getAllByText("claude:claude-sonnet-5").length).toBeGreaterThan(0);
-  // Each tier has its own allowed list, and the page has no single one.
-  expect(screen.getAllByLabelText("Allowed models of standard").length).toBeGreaterThan(0);
-  expect(screen.queryByLabelText("Allowed models")).toBeNull();
+  expect(tier.getByText("Anthropic · claude-sonnet-5 · No price listed")).toBeTruthy();
+  expect(screen.queryByLabelText("Allowed models of standard")).toBeNull();
+  expect(await screen.findByLabelText("Allowed models")).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Harness profiles/ })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
 });
@@ -102,8 +113,7 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   expect(saved).toHaveLength(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
-  // The allowed models' own list offers the same name: the model field's options are the ones opened last.
-  fireEvent.click((await screen.findAllByRole("option", { name: "openai-responses:gpt-6-sol", hidden: true })).at(-1)!);
+  fireEvent.click(await screen.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed", hidden: true }));
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
@@ -111,7 +121,13 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   const changes = (await screen.findByTestId("review-changes")).textContent ?? "";
   expect(changes).toContain("router › tiers › standard › models: added harness:pi-lean/openai-responses:gpt-6-sol");
   expect(changes).toContain("router › tiers › standard › description");
-  fireEvent.click(screen.getByRole("button", { name: "Show the JSON" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show draft JSON" }));
+  expect(screen.getByText(/Current draft: everything/)).toBeTruthy();
+  const draft = screen.getByText(/"on_exhausted":/, { selector: "pre" });
+  expect(JSON.parse(draft.textContent!).router.tiers[0].models).toEqual(["harness:pi-lean/openai-responses:gpt-6-sol"]);
+  fireEvent.click(screen.getByRole("button", { name: "Compare JSON" }));
+  expect(screen.getByText(/Changes from version 1: .*added to your draft/)).toBeTruthy();
+  expect(screen.queryByText(/Current draft: everything/)).toBeNull();
   expect(await screen.findByText(/\+ .*harness:pi-lean\/openai-responses:gpt-6-sol/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Sol first" } });
   fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
@@ -171,7 +187,37 @@ test("a refused save shows each reason beside the value it is about, the rest on
   expect(screen.getByText("1 change not saved yet")).toBeTruthy();
 });
 
-test("Discard drops the staged changes, and Edit JSON opens the document with them", async () => {
+test("correcting a refused draft keeps the note and clears the old refusal before retrying", async () => {
+  const save = vi.fn()
+    .mockResolvedValueOnce(await respond({ detail: { reasons: ["Plan a goal: model 2 is blank. Pick a model or remove that entry."] } }, 422))
+    .mockResolvedValueOnce(await respond({ ...VERSION, version: 2 }));
+  stub(save);
+  renderPage();
+  await stageOneChange();
+  fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
+  fireEvent.change(await screen.findByLabelText("Note"), { target: { value: "Add a fallback" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+  expect(await screen.findByTestId("review-refused")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 in standard"));
+  fireEvent.click(await screen.findByRole("option", { name: /gpt-6-sol/ }));
+  await waitFor(() => expect(screen.queryByText(/model 2 is blank/)).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Edit draft JSON" }));
+  const editor = await screen.findByRole("dialog", { name: "AI models: draft for version 2" });
+  const corrected = JSON.parse((within(editor).getByRole("textbox") as HTMLTextAreaElement).value);
+  expect(corrected.router.tiers[0].models).toEqual(["harness:pi-lean/openai-responses:gpt-6-sol"]);
+  fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
+  expect((await screen.findByLabelText("Note") as HTMLInputElement).value).toBe("Add a fallback");
+  expect(screen.queryByTestId("review-refused")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+  await waitFor(() => expect(screen.queryByTestId("staged-bar")).toBeNull());
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(corrected.router.on_exhausted).toBe("fail");
+  expect(save.mock.calls[1][0]).toEqual({ note: "Add a fallback", document: corrected });
+});
+
+test("the JSON editor follows the draft, and Discard returns it to the active version", async () => {
   stub(() => respond({}));
   renderPage();
 
@@ -179,7 +225,11 @@ test("Discard drops the staged changes, and Edit JSON opens the document with th
   fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
+  expect(screen.getByTestId("config-version-line").textContent).toContain("Active: Version 1");
+  expect(screen.queryByRole("button", { name: "Edit JSON" })).toBeNull();
+  const bar = within(screen.getByTestId("staged-bar"));
+  expect(bar.getByText("Version 1 stays active until you save this draft as version 2.")).toBeTruthy();
+  fireEvent.click(bar.getByRole("button", { name: "Edit draft JSON" }));
   const json = (await screen.findByLabelText(/JSON/, { selector: "textarea" })) as HTMLTextAreaElement;
   expect(json.value).toContain('"on_exhausted": "fail"');
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -187,6 +237,9 @@ test("Discard drops the staged changes, and Edit JSON opens the document with th
   fireEvent.click(screen.getByRole("button", { name: "Discard" }));
   await waitFor(() => expect(screen.queryByText("1 change not saved yet")).toBeNull());
   expect(screen.getByText("Try the next tier up")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
+  expect(await screen.findByRole("dialog", { name: "AI models: copy of active version 1" })).toBeTruthy();
+  expect((await screen.findByRole("textbox", { name: "JSON" }) as HTMLTextAreaElement).value).toContain('"on_exhausted": "escalate"');
 });
 
 // Version 2 is active and version 1 is older: a save and a rollback each make the next version active. `rollback`
@@ -218,9 +271,8 @@ function stubTwoVersions(rollback?: () => Promise<Response>, save?: () => Promis
     if (url === "/v1/config/ai_models") return respond(active);
     if (url === "/v1/config/ai_models/versions") return respond({ versions: [active, VERSION] });
     if (url === "/v1/config/profiles") return respond({ ...VERSION, kind: "profiles", document: { profiles: { "pi-lean": {} } } });
-    if (url === "/v1/config/models") return respond({ models: [] });
-    if (url === "/v1/config/ai-models") return respond({ jobs: [], known: [] });
-    if (url === "/v1/config/embedding-models") return respond({ models: [] });
+    if (url === "/v1/config/catalog") return respond(CATALOG);
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], to_replace: [] });
     return respond({ detail: "not stubbed" }, 404);
   });
   return { saved, rolledBack };
@@ -239,6 +291,138 @@ async function stageOneChange() {
   fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 }
+
+test("a failed catalog read explains the failure and leaves the draft available", async () => {
+  stubTwoVersions();
+  const serve = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/catalog" ? respond({ detail: "Catalog unavailable" }, 403) : serve(url, init),
+  );
+  renderPage();
+  expect(await screen.findByText(/couldn't read the model catalog/)).toBeTruthy();
+  expect(screen.getByLabelText("Model name")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Make active" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("the first catalog read enables a typed draft and Make active without losing the edits", async () => {
+  const { saved, rolledBack } = stubTwoVersions();
+  const serve = globalThis.fetch;
+  let ready = false;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/catalog" && !ready ? respond({ read_at: null, models: [], engines: [] }) : serve(url, init),
+  );
+  renderPage();
+  expect(await screen.findByText(/draft names now/)).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Make active" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Expand Saved and draft models" }));
+  expect(screen.getAllByText("Waiting for the gateway's list")).toHaveLength(MODELS.allowed.length);
+  expect(screen.queryByText("Not in the gateway's list")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "custom:new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Allow model" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review and save" }));
+  const save = await screen.findByRole("button", { name: "Save as version 3" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  expect(screen.getByTestId("review-changes").textContent).toContain("custom:new");
+  ready = true;
+  await act(() => changed([{ kinds: ["config"] }]));
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  await waitFor(() => expect((screen.getByRole("button", { name: "Make active" }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.getByTestId("staged-bar")).toBeTruthy();
+  expect(saved).toEqual([]);
+  expect(rolledBack).toEqual([]);
+});
+
+test("unchecking a model in use offers one replacement for the draft and keeps other edits for review", async () => {
+  const save = vi.fn(() => respond({}));
+  stub(save);
+  const serve = globalThis.fetch;
+  const old = "claude:claude-sonnet-5";
+  const next = "openai-responses:gpt-6-sol";
+  const allowed = ["openai-decisions", old];
+  const draft = { ...MODELS, allowed, router: { ...TIERS, on_exhausted: "fail" }, jobs: { plan: { models: [old] } } };
+  const replaced = { ...draft, allowed: ["openai-decisions", next], jobs: { plan: { models: [next] } },
+    router: { ...draft.router, tiers: [{ ...TIERS.tiers[0], models: [`harness:pi-lean/${next}`] }] } };
+  const preview = vi.fn((body: { replacement?: string }) => respond(body.replacement ? { document: replaced } : { choices: [next] }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/config/catalog") return respond({ ...CATALOG, models: CATALOG.models.map((model) => ({
+      ...model, description: "Reviews long documents.", description_url: `https://example.org/${model.name}`,
+    })) });
+    if (url === "/v1/config/ai_models") return respond({ ...VERSION, document: { ...MODELS, allowed, jobs: draft.jobs } });
+    if (url === "/v1/config/ai-models/preview") return preview(JSON.parse(String(init?.body)));
+    return serve(url, init);
+  });
+  renderPage();
+  await stageOneChange();
+  fireEvent.click(screen.getByLabelText("Expand Anthropic"));
+  const box = screen.getByLabelText(old) as HTMLInputElement;
+  fireEvent.click(box);
+  const dialog = within(await screen.findByRole("dialog", { name: "This model is in use" }));
+  expect(dialog.getByText(/Plan a goal, tier standard/)).toBeTruthy();
+  expect(box.checked).toBe(true);
+  const pick = await dialog.findByRole("button", { name: "Replace with" });
+  expect(preview).toHaveBeenCalledWith({ model: old, document: draft });
+  const apply = dialog.getByRole("button", { name: "Replace everywhere" }) as HTMLButtonElement;
+  expect(apply.disabled).toBe(true);
+  fireEvent.click(pick);
+  fireEvent.change(dialog.getByRole("textbox", { name: "Replace with" }), { target: { value: "gpt" } });
+  fireEvent.click(dialog.getByLabelText(`More about ${next}`));
+  expect(dialog.getByRole("link").getAttribute("href")).toBe(`https://example.org/${next}`);
+  expect(apply.disabled).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "OpenAI · gpt-6-sol · No price listed · Adds to allowed models" }));
+  expect(pick.textContent).toContain("OpenAI · gpt-6-sol");
+  expect(dialog.getByText(/Adds to allowed models/, { selector: "strong" })).toBeTruthy();
+  fireEvent.click(apply);
+  await waitFor(() => expect(box.checked).toBe(false));
+  expect(preview).toHaveBeenLastCalledWith({ model: old, replacement: next, document: draft });
+  fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
+  const review = await screen.findByTestId("review-changes");
+  expect(review.textContent).toContain("jobs");
+  expect(review.textContent).toContain("standard");
+  expect(review.textContent).toContain("on_exhausted");
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("when no single replacement fits, cancel leaves the in-use model checked", async () => {
+  stub(() => respond({}));
+  const serve = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/ai-models/preview" ? respond({ choices: [] }) : serve(url, init));
+  renderPage();
+  fireEvent.click(await screen.findByLabelText("Expand Anthropic"));
+  const box = screen.getByLabelText("claude:claude-sonnet-5") as HTMLInputElement;
+  fireEvent.click(box);
+  expect(await screen.findByText(/No active model fits every use/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(box.checked).toBe(true);
+  expect(screen.queryByTestId("staged-bar")).toBeNull();
+});
+
+test("Replace models asks about staged edits and keeps the picks after Discard", async () => {
+  stubTwoVersions();
+  const serve = globalThis.fetch;
+  const replace = vi.fn(() => respond({ ...VERSION, version: 3 }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], to_replace: [
+      { model: { ...CATALOG.models[1], standing: "deprecated" }, used_by: ["tier standard"], choices: [CATALOG.models[2]] },
+    ] });
+    if (url === "/v1/config/ai-models/replace") return replace();
+    return serve(url, init);
+  });
+  renderPage();
+  await stageOneChange();
+  const pick = screen.getByLabelText("Replace claude:claude-sonnet-5") as HTMLSelectElement;
+  fireEvent.change(pick, { target: { value: "openai-responses:gpt-6-sol" } });
+  fireEvent.click(screen.getByRole("button", { name: "Replace models" }));
+  const dialog = await screen.findByRole("dialog", { name: "Save your changes?" });
+  expect(replace).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(screen.queryByTestId("staged-bar")).toBeNull());
+  expect(pick.value).toBe("openai-responses:gpt-6-sol");
+  fireEvent.click(await screen.findByRole("button", { name: "Replace models" }));
+  await waitFor(() => expect(screen.getByTestId("config-version-line").textContent).toContain("Version 3"));
+  expect(replace).toHaveBeenCalledTimes(1);
+});
 
 test("making another version active with changes staged asks first, and Discard drops them before the rollback", async () => {
   const { rolledBack } = stubTwoVersions();
@@ -490,7 +674,7 @@ test("a tier's name edits in place, and a rename carries the default tier with i
   fireEvent.keyDown(name, { key: "Enter" });
 
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit draft JSON" }));
   const json = (await screen.findByLabelText(/JSON/, { selector: "textarea" })) as HTMLTextAreaElement;
   expect(JSON.parse(json.value)).toMatchObject({ router: { default_tier: "small", tiers: [{ name: "small" }] } });
 });
@@ -508,6 +692,18 @@ test("Edit JSON refuses a document whose shape the view can't show, and stages n
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByText(/changes? to version 1/)).toBeNull();
   expect(screen.getByText("Tier 1")).toBeTruthy();
+});
+
+test("Edit JSON cannot stage an empty fallback even when the rest of the job is valid", async () => {
+  stub(() => respond({}));
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit JSON" }));
+  const input = await screen.findByLabelText(/JSON/, { selector: "textarea" });
+  const jobs = { plan: { models: [MODELS.allowed[1], "  "] } };
+  fireEvent.change(input, { target: { value: JSON.stringify({ ...MODELS, jobs }) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByText(/Not applied: Plan a goal: model 2 is blank/)).toBeTruthy();
+  expect(screen.queryByTestId("staged-bar")).toBeNull();
 });
 
 

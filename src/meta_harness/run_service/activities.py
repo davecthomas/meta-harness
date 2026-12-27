@@ -56,7 +56,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import spend
-from meta_harness import charter, db, display, outbound, outside, said
+from meta_harness import call_provenance, charter, db, display, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
@@ -1189,7 +1189,7 @@ async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra
             activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
             return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
 
-    with work.current().paid_by(owner or None).about(repo).run():
+    with work.current().paid_by(owner or None).about(repo).on(task_id=task_id).run():
         checked = list(await asyncio.gather(*(one(text) for text in texts)))
     payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
     if payload and task_id:
@@ -1411,7 +1411,8 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
 
 async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
     """What a coding run is asked to write into AGENTS.md, when its task holds the repo's claim: the file itself
-    when the repo has none, Muxxy's standard rules, and the rules the planner learned there (planner/lessons.py)."""
+    when the repo has none, Muxxy's standard rules, and the rules the planner learned there (planner/lessons.py).
+    Recorded on the task as guidance_write_asked, so Agent Chat can say which rules a change to the file came from."""
     from meta_harness.run_service import guidance
 
     if not request.adds_guidance or not request.task_id:
@@ -1420,6 +1421,7 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
     # The rules go into the root file the run read, AGENTS.md or CLAUDE.md, so a repo's own file keeps speaking
     # for it; a repo with neither gets an AGENTS.md.
     missing = not found.root_path
+    file = found.root_path or "AGENTS.md"
     if not missing and not waiting:
         return ""
     try:
@@ -1432,6 +1434,7 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
     if not claimed:
         print(f"{tag} another task is writing {request.repo}'s AGENTS.md", flush=True)
         return ""
+    learned: list[dict[str, Any]] = []
     rules: list[str] = []
     standard: list[str] = []
     if waiting:
@@ -1440,9 +1443,10 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
                 lambda: clients.planner().repo_guidance_take(request.repo, request.task_id, [r["id"] for r in waiting])
             )
             standard = [r["text"] for r in taken if r.get("origin") == "standard"]
-            rules = [
-                f"{r['text']} (from {', '.join(r.get('tasks') or [])})" for r in taken if r.get("origin") != "standard"
+            learned = [
+                {"text": r["text"], "tasks": r.get("tasks") or []} for r in taken if r.get("origin") != "standard"
             ]
+            rules = [f"{r['text']} (from {', '.join(r['tasks'])})" for r in learned]
         except Exception as err:  # noqa: BLE001 - a later coding run is given them
             activity.logger.warning(
                 "%s could not take %s's waiting rules: %s", tag, request.repo, err, extra={"problem": "work"}
@@ -1455,11 +1459,25 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
         if listed
     ]
     print(
-        f"{tag} the run writes {request.repo}'s {found.root_path or 'AGENTS.md'}"
-        + (f", adding {' and '.join(adding)}" if adding else ""),
+        f"{tag} the run writes {request.repo}'s {file}" + (f", adding {' and '.join(adding)}" if adding else ""),
         flush=True,
     )
-    return guidance.write_ask(missing, rules, standard, found.root_path or "AGENTS.md")
+    # A task sent back with no pull request numbers its runs from 1 again, so the workflow run is in the event id.
+    again = activity.info().workflow_run_id if activity.in_activity() else None
+    try:
+        await asyncio.to_thread(
+            events.append,
+            "guidance_write_asked",
+            {"run_id": request.run_id, "file": file, "missing": missing, "learned": learned, "standard": standard},
+            task_id=request.task_id,
+            run_id=request.run_id,
+            event_id=events.stable_id(request.run_id, "guidance_write_asked", since=again),
+        )
+    except Exception as err:  # noqa: BLE001 - the run is still asked; only the record of it is missing
+        activity.logger.warning(
+            "%s could not record the rules the run is asked to write: %s", tag, err, extra={"problem": "work"}
+        )
+    return guidance.write_ask(missing, rules, standard, file)
 
 
 def _ended(task_id: str) -> bool:
@@ -2220,12 +2238,13 @@ def _service_lost(task_id: str, run_id: str, reason: str) -> None:
 
 
 def _forward(task_id: str, event: dict[str, Any]) -> None:
-    """Appends one harness server Run API event to the event service. Its event id makes a re-read a no-op."""
+    """Appends one harness server Run API event to the event service, with its model call's provenance checked, since
+    a sandbox sent it. Its event id makes a re-read a no-op."""
     if event["type"] not in HARNESS_EVENT_TYPES:
         return
     events.emit(
         event["type"],
-        event["data"] if isinstance(event.get("data"), dict) else {},
+        call_provenance.checked(event["type"], event["data"] if isinstance(event.get("data"), dict) else {}),
         task_id=task_id,
         run_id=event["run_id"],
         seq=event["id"],

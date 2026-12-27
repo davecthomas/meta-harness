@@ -1,8 +1,18 @@
 """The fake HTTP Gateway's scripted runs, which the zero-cost end-to-end check depends on."""
 
-from meta_harness import issue_text
+import asyncio
+import re
+import threading
+from collections.abc import Iterator
+from http.server import ThreadingHTTPServer
+
+import httpx
+import pytest
+
+from meta_harness import ai, environment, issue_text, spend
 from meta_harness.planner import completing, sizing
 from meta_harness.run_service import fake_gateway
+from meta_harness.work import Work
 
 
 def _grant(run_id: str) -> dict:
@@ -170,6 +180,56 @@ def test_a_call_that_drafts_what_an_issue_lacks_gets_parts_the_issue_builder_fil
         "testable_outcome": f"{fake_gateway.EXPECTED_FILE} holds a greeting.",
     }
     assert fake_gateway.structured({"type": "object", "properties": {"paths": {"type": "array"}}}) == {"paths": []}
+
+
+@pytest.fixture
+def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """The fake on a port of this machine, as the services' gateway."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), fake_gateway.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GATEWAY_URL", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("GATEWAY_API_KEY", fake_gateway.API_KEY)
+    yield
+    server.shutdown()
+    server.server_close()
+
+
+def test_a_services_calls_are_told_which_call_each_was(
+    served: None, monkeypatch: pytest.MonkeyPatch, spend_in_memory: spend.Memory
+) -> None:
+    async def ask() -> ai.Answer:
+        work = Work.for_deployment("a test")
+        return await ai.ask(work, "report", "claude:m", "system", "prompt", {"type": "object"}, max_tokens=5)
+
+    first, second = asyncio.run(ask()), asyncio.run(ask())
+    monkeypatch.setenv("GATEWAY_API_KEY", "wrong")
+    with pytest.raises(ai.AiError, match="unknown API key"):
+        asyncio.run(ask())
+
+    called = [tried.call for tried in spend_in_memory.tries]
+    assert called[:2] == [first.call, second.call] and spend_in_memory.tries[2].status == spend.FAILED
+    assert len({call.request_id for call in called}) == 3
+    assert all(re.fullmatch(r"[0-9a-f]{32}", call.request_id) for call in called)
+    assert (first.call.provider, first.call.model_version) == ("fake-claude", "m-20260101")
+    assert (first.call.served_by, first.call.fell_back) == ("claude:m", False)
+    assert first.call.response_id and first.call.response_id != second.call.response_id
+
+
+@pytest.mark.parametrize("key, status", [(fake_gateway.API_KEY, 200), ("wrong", 401)])
+def test_an_answer_and_an_error_hold_the_id_their_header_names(served: None, key: str, status: int) -> None:
+    said = httpx.post(
+        f"{environment.GATEWAY_URL()}/v1/structured",
+        json={"engine": "claude", "model": "m", "prompt": "p", "response_schema": {"type": "object"}},
+        headers={"Authorization": f"Bearer {key}"},
+    )
+    assert said.status_code == status, said.text
+    assert said.json()["request_id"] == said.headers["X-Request-Id"] != ""
+
+
+def test_a_turn_names_the_model_that_answered():
+    turn = fake_gateway.scripted_turn(_grant("run-task-i:run-1"), [])
+    assert (turn["engine"], turn["model"], turn["provider_reported_model"]) == ("claude", "m", "m-20260101")
+    assert turn["provider"] and turn["provider_response_id"] and turn["served_by_fallback"] is False
 
 
 def test_grants_kept_in_a_file_survive_a_restart(tmp_path):

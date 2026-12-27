@@ -1,12 +1,15 @@
 """Every model Muxxy uses, by job: the document the AI models page shows."""
 
+import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from meta_harness import auth
 from meta_harness import said as plain_words
-from meta_harness.config import ai_models
+from meta_harness.config import ai_models, catalog, store
 from meta_harness.config import api as config_api
+
+pytestmark = pytest.mark.usefixtures("model_catalog")
 
 TIERS = {
     "default_tier": "standard",
@@ -42,10 +45,9 @@ def test_every_job_names_the_models_its_service_reads_in_order():
     assert jobs["plan"] == {
         "profile": "pi-plan",
         "models": ["claude:claude-opus-5-5"],
-        "allowed": ["claude:claude-opus-5-5"],
     }
     both = ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"]
-    assert jobs["pr_review"] == {"profile": "pi-review", "models": both, "allowed": both}
+    assert jobs["pr_review"] == {"profile": "pi-review", "models": both}
     # With no reviewers of its own, a plan is reviewed by the pull request reviewers.
     assert jobs["plan_review"] == jobs["pr_review"]
     assert jobs["size"]["models"] == ["openai-responses:gpt-6-luna"]
@@ -53,32 +55,31 @@ def test_every_job_names_the_models_its_service_reads_in_order():
     assert jobs["similar_goals"]["models"] == ["openai:text-embedding-3-small"]
 
 
-def test_the_first_version_gives_each_job_the_models_it_names():
+def test_the_first_version_allows_every_model_in_use_once() -> None:
     document = ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)
 
-    assert "allowed" not in document
-    assert document["jobs"]["report"] == {
-        "models": ["claude:claude-haiku-4-5"],
-        "allowed": ["claude:claude-haiku-4-5"],
-    }, "the status updates setting comes first"
-    for job in document["jobs"].values():
-        assert job["allowed"] == job["models"]
-    assert document["router"]["allowed"] == ["openai-decisions", "jev:jev-latest"]
-    assert document["router"]["tiers"][0]["allowed"] == ["claude:claude-sonnet-5-5"]
+    assert document["jobs"]["report"] == {"models": ["claude:claude-haiku-4-5"]}, "status updates come first"
+    assert document["allowed"] == [
+        "openai-decisions",
+        "jev:jev-latest",
+        "claude:claude-sonnet-5-5",
+        "claude:claude-opus-5-5",
+        "openai-responses:gpt-6-sol",
+        "openai-responses:gpt-6-luna",
+        "claude:claude-haiku-4-5",
+        "openai:text-embedding-3-small",
+    ]
+    assert not any("allowed" in job for job in document["jobs"].values())
 
 
 def test_a_sizing_engine_of_none_is_a_size_job_with_no_model():
     planner = {**PLANNER, "issue_sizing": {"engine": "none"}}
-    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["size"] == {
-        "models": [],
-        "allowed": [],
-    }
+    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["size"] == {"models": []}
 
 
 def test_the_router_is_the_tiers_document_as_it_is():
     router = ai_models.derive(TIERS, PLANNING, POLICY, PLANNER)["router"]
-    assert {k: v for k, v in router.items() if k != "allowed"}["classifier"] == TIERS["classifier"]
-    assert router["default_tier"] == TIERS["default_tier"]
+    assert router == TIERS
 
 
 def test_plan_reviewers_of_their_own_come_before_the_pull_request_reviewers():
@@ -108,7 +109,8 @@ def test_services_that_read_files_keep_their_files_model(monkeypatch):
     assert ai_models.with_model("write", settings) is settings
 
 
-def test_the_page_lists_each_job_once_and_every_model_the_library_knows():
+def test_the_page_lists_each_job_once_and_every_model_the_gateway_knows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "active_document", lambda kind: (1, ai_models.seed()))
     app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     plain_words.install_scrubber(app)  # as every service does, so an error is text a person reads
     app.include_router(config_api.router(lambda: None, lambda: "op@example.com", events=None))
@@ -117,6 +119,7 @@ def test_the_page_lists_each_job_once_and_every_model_the_library_knows():
     assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 200, "every user reads it"
     body = client.get("/v1/config/ai-models").json()
     assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
+    assert {j["key"]: j["catalog"] for j in body["jobs"]} == {j.key: j.catalog for j in ai_models.JOBS}
     chat = next(j for j in body["jobs"] if j["key"] == "chatroom")
     assert chat["many"] and chat["fallback"] and chat["optional"]
     assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(
@@ -143,7 +146,6 @@ def test_the_embedding_model_comes_from_the_file_when_the_saved_planning_names_n
     planner = {**PLANNER, "planning": {"similar_goals": {"model": "openai:text-embedding-3-small"}}}
     assert ai_models.derive(TIERS, planning, POLICY, planner)["jobs"]["similar_goals"] == {
         "models": ["openai:text-embedding-3-small"],
-        "allowed": ["openai:text-embedding-3-small"],
     }
 
 
@@ -151,7 +153,7 @@ def test_the_files_second_models_follow_each_single_call_jobs_first():
     planner = {**PLANNER, "job_fallbacks": {"report": ["openai-responses:gpt-6-luna"], "similar_goals": ["openai:x"]}}
     document = ai_models.derive(TIERS, PLANNING, POLICY, planner)
     assert document["jobs"]["report"]["models"] == ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
-    assert "openai-responses:gpt-6-luna" in document["jobs"]["report"]["allowed"]
+    assert "openai-responses:gpt-6-luna" in document["allowed"]
     assert document["jobs"]["similar_goals"]["models"] == ["openai:text-embedding-3-small"], "never a second embedding"
 
 
@@ -161,7 +163,6 @@ def test_writing_a_system_health_issue_is_a_job_of_single_calls_from_its_own_sec
     planner = {**PLANNER, "health_issue": {"engine": "openai-responses", "model": "gpt-6-luna"}}
     assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["health_issue"] == {
         "models": ["openai-responses:gpt-6-luna"],
-        "allowed": ["openai-responses:gpt-6-luna"],
     }
     assert ai_models.planner_file()["health_issue"]["model"], "config/planner.json names its model"
 
@@ -183,8 +184,10 @@ def test_chatroom_uses_the_same_order_for_file_settings_and_older_documents() ->
     planner = ai_models.planner_file()
     order = ["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]
     jobs = ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]
-    assert jobs[job.key] == {"models": order, "allowed": order}
-    assert ai_models.upgraded({"jobs": {}})["jobs"][job.key] == jobs[job.key]
+    assert jobs[job.key] == {"models": order}
+    upgraded = ai_models.upgraded({"jobs": {}})
+    assert upgraded["jobs"][job.key] == jobs[job.key]
+    assert set(order) <= set(upgraded["allowed"])
     saved = {"jobs": {job.key: {"models": order[:1], "allowed": order}}}
     assert ai_models.upgraded(saved)["jobs"][job.key]["models"] == order[:1]
 
@@ -195,24 +198,21 @@ def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():
     planner = {**PLANNER, "talk": {"engine": "openai-realtime", "model": "gpt-realtime-2.1"}}
     assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["talk"] == {
         "models": ["openai-realtime:gpt-realtime-2.1"],
-        "allowed": ["openai-realtime:gpt-realtime-2.1"],
     }
     # A file from before the job has none, and the engine `none` turns it off.
     off = {**PLANNER, "talk": {"engine": "none", "model": ""}}
     for file in (PLANNER, off):
-        assert ai_models.derive(TIERS, PLANNING, POLICY, file)["jobs"]["talk"] == {"models": [], "allowed": []}
-    # The one that ships is a speech model the library lists and prices.
+        assert ai_models.derive(TIERS, PLANNING, POLICY, file)["jobs"]["talk"] == {"models": []}
+    # The one that ships is a speech model the gateway lists.
     assert ai_models.seed()["jobs"]["talk"]["models"][0] in ai_models.known_for(job)
 
 
-def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run():
-    from meta_harness.config import models
-
-    speech = {m["name"] for m in models.speech_catalog()}
+def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run(
+    model_catalog: catalog.Catalog,
+) -> None:
+    speech = model_catalog.known("speech")
     assert speech and all(name.startswith("openai-realtime:") for name in speech)
-    assert all(m["input_per_1m"] and m["output_per_1m"] for m in models.speech_catalog()), "each is priced"
-    # The registry prices one as it prices a completions model: no coding tier and no other job is offered it.
-    for listed in (models.catalog(), models.embedding_catalog()):
-        assert not {m["model"] for m in listed} & {name.partition(":")[2] for name in speech}
+    assert all(model_catalog.models[name].input_per_1m and model_catalog.models[name].output_per_1m for name in speech)
+    assert not speech & ai_models.known_for(ai_models.BY_KEY["similar_goals"])
     assert speech <= ai_models.known() and ai_models.known_for(ai_models.BY_KEY["talk"]) == speech
     assert not speech & ai_models.known_for_tiers()

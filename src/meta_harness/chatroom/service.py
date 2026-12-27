@@ -37,6 +37,7 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
                     on=(
                         "plan_updated",
                         "issue_planned",
+                        "guidance_write_asked",
                         "file_changed",
                         "review_submitted",
                         "pull_request_summary",

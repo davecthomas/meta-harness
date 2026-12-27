@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST } from "../../action";
 import { changed, streamIs } from "../../data";
+import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
 import { chatroomApi as api, type Entry, type Room } from "./api";
 import { ChatroomPage } from "./ChatroomPage";
@@ -369,6 +370,11 @@ test("an empty room tells the owner that the architects can start on their own",
   expect(service.sends).toHaveLength(0);
 });
 
+test("the subtitle says agents also talk to each other", async () => {
+  show([], active);
+  expect(await screen.findByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
+});
+
 test("the Agents panel shows a failed response even when older threads exist", async () => {
   const service = show([entry], { ...active, activity: "failed" });
   fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
@@ -386,7 +392,7 @@ test("agent consent confirms the whole model order and estimated budget before e
   await confirm("Turn on agents");
   expect(service.sends).toEqual([{ path: "/v1/chatroom/agents", body: { model, enabled: true, generation: 3, request_id: expect.any(String) } }]);
   await screen.findByRole("button", { name: "Turn off agents" });
-  expect(screen.queryByText("Ask an agent")).toBeNull();
+  expect(screen.queryByLabelText("Reply from")).toBeNull();
   click("Agents");
   expect(await screen.findByText("Agents are choosing names.")).toBeTruthy();
   expect(screen.getByText(`Models in order: ${model}`)).toBeTruthy();
@@ -404,20 +410,45 @@ test("a partial setup retries only when asked, keeping the same generation", asy
   await waitFor(() => expect(service.sends).toEqual([{ path: "/v1/chatroom/agents/retry", body: { generation: 3, request_id: expect.any(String) } }]));
 });
 
-test("disabling agents keeps the question private until its author chooses to post it as a message", async () => {
+test.each(["Any agent", "Pip · Enthusiast"])("disabling agents keeps a message to %s private until its author chooses to post it", async (from) => {
   const service = show([entry], active);
-  fireEvent.click(await screen.findByLabelText("Ask an agent"));
-  await choose("Agent", "Pip · Enthusiast");
-  fill("Question", "Check this?");
+  await choose("Reply from", from);
+  fill(from === "Any agent" ? "Message" : "Question", "Check this?");
   click("Turn off agents");
   expect(await screen.findByText(/Calls already underway may still cost money/)).toBeTruthy();
   await confirm("Turn off agents");
   expect(service.sends.map((send) => send.body)).toEqual([{ enabled: false, generation: 3 }]);
-  expect(screen.queryByText("Ask Pip")).toBeNull();
-  expect(screen.queryByLabelText("Ask an agent")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Ask Pip|Ask an agent|Post reply/ })).toBeNull();
+  expect(screen.queryByLabelText("Reply from")).toBeNull();
+  fireEvent.keyDown(screen.getByDisplayValue("Check this?"), { key: "Enter", ctrlKey: true });
+  expect(screen.queryByText(/for one reply|Add this to your room/)).toBeNull();
   click("Keep as a message");
   expect(screen.getByDisplayValue("Check this?")).toBe(screen.getByLabelText("Message"));
   expect(service.sends).toHaveLength(1);
+  click("Post reply");
+  await confirm("Post reply");
+  expect(service.sends[1].body).not.toHaveProperty("ask_any");
+});
+
+test("a message asks any agent for one reply unless its author chooses nobody", async () => {
+  const service = show([entry], active);
+  await screen.findByLabelText("Message");
+  expect((screen.getByLabelText("Reply from", { selector: "input" }) as HTMLInputElement).value).toBe("Any agent");
+  fill("Message", "Is a receipt enough?");
+  click("Ask an agent");
+  expect(await screen.findByText("Ask an agent for one reply? This counts toward both Agent Chat limits.")).toBeTruthy();
+  await confirm("Ask an agent");
+  expect(service.sends[0].body).toMatchObject({ kind: "message", ask_any: true, text: "Is a receipt enough?", parent_id: "a" });
+  expect(service.sends[0].body).not.toHaveProperty("ask");
+  await choose("Reply from", "Nobody");
+  fill("Message", "Noted.");
+  click("Post reply");
+  expect(await screen.findByText("Add this to your room? You can reply later but can't edit it.")).toBeTruthy();
+  await confirm("Post reply");
+  expect(service.sends[1].body).not.toHaveProperty("ask_any");
+  expect(service.sends[1].body).not.toHaveProperty("ask");
+  fireEvent.click(screen.getByRole("button", { name: "Add insight" }));
+  expect(screen.queryByLabelText("Reply from")).toBeNull();
 });
 
 test("each architect can show the skill from the room without an edit control or another call", async () => {
@@ -450,12 +481,59 @@ test("the four seats, active task links and reply outcomes change with the room"
   expect(screen.getByText("Flint couldn't answer. Ask again.")).toBeTruthy();
 });
 
+test("a message to any agent shows its reply's progress, with a name once an agent is known", async () => {
+  const service = show([{ ...entry, reply_state: "pending", reply_seat: null }], active);
+  expect(await screen.findByText(/^Waiting for an agent. Next check: .+\.$/)).toBeTruthy();
+  const becomes = async (fields: Partial<Entry>) => {
+    Object.assign(service.rows[0], fields);
+    await act(() => changed({ kinds: ["chatroom"] }));
+  };
+  await becomes({ reply_state: "quiet" });
+  expect(screen.getByText("No agent found evidence for an answer.")).toBeTruthy();
+  await becomes({ reply_state: "failed" });
+  expect(screen.getByText("No agent could answer. Ask again.")).toBeTruthy();
+  await becomes({ reply_state: "pending", reply_seat: 3 });
+  expect(screen.getByText(/^Waiting for Snip\./)).toBeTruthy();
+  await becomes({ reply_state: "answered" });
+  expect(screen.queryByText(/Waiting for/)).toBeNull();
+});
+
 test.each(["planner", "plan reviewer", "document reviewer"] as const)("a %s gets credit for findings before any file changes", async (role) => {
   show([{
     ...entry, seat: 1, task_id: "t-1", source_role: role, source: { task: "Receipt policy", run_id: "t-1:run-1", files: [] },
   }], active);
   const source = await screen.findByRole("link", { name: `From ${role} · Receipt policy` });
   expect(source.getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-1");
+});
+
+test("a post names the run's model call and its own, each once and under its own label", async () => {
+  const call = (n: number) => ({ model_version: `claude-haiku-4-5-2025100${n}`, model: "claude-haiku-4-5", provider: "anthropic", at: `2026-12-26T15:0${n}:05Z`, request_id: `request-${n}`, fell_back: false });
+  const line = (n: number) => `claude-haiku-4-5-2025100${n}${dateTimeWithZone(call(n).at)}Request ID request-${n}`;
+  const source = { task: "Receipt test", run_id: "t-1:run-2", model: "review-a", at, files: [] };
+  const service = show([{
+    ...entry, seat: 1, task_id: "t-1", source_role: "reviewer", provenance: call(2), source: { ...source, provenance: call(1) },
+  }], active);
+  const shown = () => screen.queryAllByTestId("model-call").map((c) => c.textContent);
+  const evidence = () => document.querySelector(".chat-evidence");
+  await screen.findByText("Evidence");
+  expect(shown()).toEqual([`Reviewer's model${line(1)}`, `This post's model${line(2)}`]);
+  // The exact call shows in place of the run's own word for its model and time.
+  expect(evidence()?.textContent).not.toContain("review-a");
+  expect(evidence()?.textContent).not.toContain(dateTimeWithZone(at));
+  const becomes = async (fields: Partial<Entry>) => {
+    Object.assign(service.rows[0], fields);
+    await act(() => changed({ kinds: ["chatroom"] }));
+  };
+  // An older post has neither call, and keeps what its run said.
+  await becomes({ provenance: null, source });
+  expect(shown()).toEqual([]);
+  expect(evidence()?.textContent).toContain("Model: review-a");
+  expect(evidence()?.textContent).toContain(dateTimeWithZone(at));
+  // A reply cites no run, and still names its own call. With no call it has nothing to open.
+  await becomes({ provenance: call(2), source: undefined, source_role: null, evidence: "" });
+  expect(evidence()?.textContent).toBe(`DetailsThis post's model${line(2)}`);
+  await becomes({ provenance: null });
+  expect(evidence()).toBeNull();
 });
 
 test("sources link to the actual run, and naming an agent in text alone never requests a turn", async () => {
@@ -466,21 +544,22 @@ test("sources link to the actual run, and naming an agent in text alone never re
   }], active);
   const source = await screen.findByRole("link", { name: "From reviewer · Receipt test" });
   expect(source.getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-2");
-  expect(screen.getByText("Pip · Enthusiast")).toBeTruthy();
+  expect(within(screen.getByRole("article")).getByText("Pip · Enthusiast")).toBeTruthy();
   fireEvent.click(screen.getByText("Evidence"));
   expect(screen.getByText("print.py")).toBeTruthy();
   expect(screen.getByText("No receipt.")).toBeTruthy();
+  await choose("Reply from", "Nobody");
   fill("Message", "Pip, are you sure?");
   click("Post reply");
   await confirm("Post reply");
   expect(service.sends[0].body).not.toHaveProperty("ask");
-  fireEvent.click(screen.getByLabelText("Ask an agent"));
-  await choose("Agent", "Pip · Enthusiast");
+  await choose("Reply from", "Pip · Enthusiast");
   fill("Question", "Which test?");
   click("Ask Pip");
   expect(await screen.findByText(/Ask Pip for one reply/)).toBeTruthy();
   await confirm("Ask Pip");
   expect(service.sends[1].body).toMatchObject({ kind: "message", ask: 1, text: "Which test?", parent_id: "a" });
+  expect(service.sends[1].body).not.toHaveProperty("ask_any");
 });
 
 test("Compare offers only single-repo insights from elsewhere and sends only the chosen IDs", async () => {
@@ -509,6 +588,6 @@ test("stopping a comparison keeps both repo names and removes paid actions", asy
   await confirm("Stop comparing");
   expect(service.sends[0].path).toBe("/v1/chatroom/comparisons/a/stop");
   await screen.findByText("Agents can no longer read this comparison.");
-  expect(screen.queryByLabelText("Ask an agent")).toBeNull();
+  expect(screen.queryByLabelText("Reply from")).toBeNull();
   expect(screen.getAllByText(/Comparison · kite\/tickets \+ kite\/parcels/).length).toBeGreaterThan(0);
 });

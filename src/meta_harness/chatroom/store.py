@@ -13,7 +13,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import display, errors, inbound, outbound, owners
+from meta_harness import call_provenance, display, errors, inbound, outbound, owners
 from meta_harness.chatroom.categories import CATEGORIES
 from meta_harness.planner import muxxy_devs
 
@@ -22,10 +22,13 @@ POSTS = ("message", "insight", "proposal")
 VERDICTS = ("accept", "decline")
 LIMITS = {"text": 600, "evidence": 300, "alternative": 300, "why": 300, "subject": 80, "topic": 60}
 SCOPE = ("repo_id", "repo_name", "account_id", "visibility")
+# In a post's source: the model call that wrote the post (call_provenance.py).
+MADE_BY = "made_by"
 CHANGED = "This thread changed. Read the latest replies or decision before you rule."
 REPLACED = "A newer decision stands. You can still decline this proposal or propose a change to the new decision."
 REUSED = "This post already exists. Start a new post to change the text."
 STOPPED = "Agents can no longer read this comparison."
+NO_REPLIES = "Agent replies are off. Post without a reply, or turn agents on."
 
 
 def _owner(conn: Connection, owner: str) -> None:
@@ -113,7 +116,7 @@ PUBLIC = """
            run.task_id, run.role AS source_role, run.run_id,
            answer.id AS settled_by, successor.id AS replaced_by, other.id AS target_replaced_by,
            pair.first_id, pair.second_id, pair.second_repo_id, pair.second_repo_name, pair.stopped_at,
-           reply.reply_state
+           reply.reply_state, reply.reply_seat
       FROM chatroom.chat_entry e
       JOIN chatroom.chat_entry root ON (root.owner, root.id) = (e.owner, e.root_id)
       LEFT JOIN chatroom.chat_run run ON (run.owner, run.start_event_id) = (e.owner, e.start_event_id)
@@ -124,11 +127,12 @@ PUBLIC = """
       LEFT JOIN chatroom.chat_entry other ON (other.owner, other.replaces_id) = (e.owner, e.replaces_id)
            AND other.verdict = 'accept'
       LEFT JOIN LATERAL (
-        SELECT CASE WHEN state IN ('queued', 'claimed') THEN 'pending' ELSE outcome END AS reply_state
+        SELECT CASE WHEN state IN ('queued', 'claimed') THEN 'pending' ELSE outcome END AS reply_state,
+               seat AS reply_seat
           FROM chatroom.chat_turn
          WHERE owner = e.owner AND parent_id = e.id AND kind = 'direct'
          LIMIT 1
-      ) reply ON e.ask IS NOT NULL
+      ) reply ON true
 """
 
 
@@ -150,11 +154,15 @@ def _public(row: dict) -> dict:
         pair["stopped_at"] = pair["stopped_at"].isoformat()
     row["pair"] = pair if pair["first_id"] else None
     source = row.pop("source")
+    # The architect's own call, which wrote the post. The run's call, behind the record it cites, goes with the source.
+    row["provenance"] = call_provenance.shown(source.get("made_by"))
     run_id = row.pop("run_id")
     if run_id:
         fields = ("task", "model", "at", "goal_id", "issue", "files", "findings")
         row["source"] = {k: source[k] for k in fields if k in source}
         row["source"]["run_id"] = run_id
+        if call := call_provenance.shown(source.get("call")):
+            row["source"]["provenance"] = call
     return row
 
 
@@ -251,8 +259,10 @@ def _post(fields: dict) -> dict:
         raise errors.YoursToFix("Choose a listed kind.")
     if fields.get("category") and fields["category"] not in CATEGORIES:
         raise errors.YoursToFix("Choose a listed category.")
-    if fields.get("ask") is not None and kind != "message":
+    if (fields.get("ask") is not None or fields.get("ask_any")) and kind != "message":
         raise errors.YoursToFix("Post a message to ask an agent.")
+    if fields.get("ask") is not None and fields.get("ask_any"):
+        raise errors.YoursToFix("Choose either one agent or any agent.")
     if fields.get("replaces_id") and kind != "proposal":
         raise errors.YoursToFix("Post a proposal to change a decision.")
     if fields.get("parent_id") and any(fields.get(k) for k in ("subject", "category", "topic")):
@@ -310,7 +320,7 @@ def _sources(conn: Connection, room: dict, post: dict, parent: dict | None) -> N
         ).fetchone()
         if comparison or run != (source.get("task_id"), source.get("run_id"), source.get("role")):
             raise errors.NotNow("This run no longer matches the thread.")
-    elif post["note_type"] or source.keys() - {"entries"}:
+    elif post["note_type"] or source.keys() - {"entries", MADE_BY}:
         raise errors.YoursToFix("Choose a source from this discussion.")
     if not (ids := source.get("entries")):
         return
@@ -338,16 +348,21 @@ def append(conn: Connection, owner: str, fields: dict) -> dict:
     if previous := _retry(conn, owner, request_id, post):
         return get(conn, owner, previous)
     seats = [s for s in (post["seat"], post["ask"]) if s is not None]
-    if seats:
+    ask_any = fields.get("ask_any")
+    if seats or ask_any:
         complete = conn.execute("SELECT count(*) FROM chatroom.chat_seat WHERE owner = %s", (owner,)).fetchone()
-        if not room["enabled"] or complete != (4,) or any(type(s) is not int or not 1 <= s <= 4 for s in seats):
+        ready = room["enabled"] and complete == (4,)
+        if ask_any and not ready:
+            # Nobody was chosen, so "choose a listed agent" would say nothing they can do.
+            raise errors.YoursToFix(NO_REPLIES)
+        if not ready or any(type(s) is not int or not 1 <= s <= 4 for s in seats):
             raise errors.YoursToFix("Choose a listed agent.")
     parent = None
     if post["parent_id"]:
         parent = _row(conn, owner, post["parent_id"])
         if any(parent[k] != post[k] for k in ("repo_id", "account_id", "visibility")):
             raise errors.YoursToFix("Reply in the original repo.")
-        if parent["stopped_at"] and (post["seat"] or post["ask"]):
+        if parent["stopped_at"] and (post["seat"] or post["ask"] or ask_any):
             raise errors.NotNow(STOPPED)
         post["root_id"] = parent["root_id"]
     if post["replaces_id"] and _target(conn, owner, post)["replaced_by"]:

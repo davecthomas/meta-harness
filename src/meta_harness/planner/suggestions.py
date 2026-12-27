@@ -133,7 +133,7 @@ async def assess(
     # The gap is the plan's own, matched by its words; the change is the model's, and the operator reads it.
     changes = await outbound.plain([f["change"] for f in fixes])
     fixes = [{**f, "change": str(c).strip() or f["change"]} for f, c in zip(fixes, changes, strict=True)]
-    return fixes, model, str(result.get("usd_cost") or "0")
+    return fixes, model, answer.usd
 
 
 def note_for(fixes: list[dict[str, str]]) -> str:

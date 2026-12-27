@@ -3,6 +3,7 @@ import { IconUsers } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { ModelCall } from "../../components/ModelCall";
 import { usePhone } from "../../components/ui";
 import { dateTimeWithZone, moneyShort } from "../../display";
 import { chatroomApi as api, type Entry, type Room } from "./api";
@@ -125,18 +126,22 @@ function Retry({ room }: { room: Room }) {
 }
 
 export function AnswerState({ entry, room }: { entry: Entry; room: Room }) {
-  const name = room.agents.find((a) => a.seat === entry.ask)?.name;
-  if (!name || !entry.reply_state) return null;
   const state = entry.reply_state;
+  if (!state) return null;
+  const name = room.agents.find((a) => a.seat === (entry.ask ?? entry.reply_seat))?.name;
   const message = ["pending", "queued", "claimed"].includes(state) && room.next_check
-    ? `Waiting for ${name}. Next check: ${dateTimeWithZone(room.next_check)}.`
-    : state === "quiet" || state === "silent" ? `${name} found no evidence for an answer.`
-    : state === "failed" ? `${name} couldn't answer. Ask again.` : "";
+    ? `Waiting for ${name ?? "an agent"}. Next check: ${dateTimeWithZone(room.next_check)}.`
+    : state === "quiet" || state === "silent" ? name ? `${name} found no evidence for an answer.` : "No agent found evidence for an answer."
+    : state === "failed" ? name ? `${name} couldn't answer. Ask again.` : "No agent could answer. Ask again." : "";
   return message && <Text size="sm" c="dimmed">{message}</Text>;
 }
 
 export function Source({ entry }: { entry: Entry }) {
   const source = entry.source;
+  // The run's own call says its model and time exactly, so they show in place of the run's.
+  const call = source?.provenance;
+  const role = entry.source_role ?? "run";
+  const cites = !!(entry.evidence || entry.source_role);
   const run = source?.run_id ? `?run=${encodeURIComponent(source.run_id)}` : "";
   return (
     <>
@@ -145,18 +150,20 @@ export function Source({ entry }: { entry: Entry }) {
           From {entry.source_role} · {source?.task || entry.task_id}
         </Anchor>
       )}
-      {(entry.evidence || entry.source_role) && (
+      {(cites || entry.provenance) && (
         <details className="chat-evidence">
-          <summary>Evidence</summary>
+          <summary>{cites ? "Evidence" : "Details"}</summary>
           <Stack gap={4} mt={6}>
             {entry.evidence && <Text size="sm" className="chat-text">{entry.evidence}</Text>}
             {entry.note_type && <Text size="sm">{entry.note_type}</Text>}
-            {source?.model && <Text size="sm">Model: {source.model}</Text>}
-            {source?.at && <Text size="sm">{dateTimeWithZone(source.at)}</Text>}
+            {source?.model && !call?.model_version && !call?.model && <Text size="sm">Model: {source.model}</Text>}
+            <ModelCall call={call} label={`${role[0].toUpperCase()}${role.slice(1)}'s model`} />
+            {source?.at && !call?.at && <Text size="sm">{dateTimeWithZone(source.at)}</Text>}
             {source?.goal_id && <Anchor component={Link} to={`/goals/${encodeURIComponent(source.goal_id)}`} size="sm">Goal: {source.goal_id}</Anchor>}
             {source?.issue && <Text size="sm">Issue: {source.issue}</Text>}
             {source?.files?.map((file) => <Text ff="monospace" size="sm" key={file}>{file}</Text>)}
             {source?.findings?.map((finding) => <Text size="sm" key={finding}>{finding}</Text>)}
+            <ModelCall call={entry.provenance} label="This post's model" />
           </Stack>
         </details>
       )}

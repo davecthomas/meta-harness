@@ -507,7 +507,7 @@ test("class names only: every header control is in the header, Stop everything h
   const header = document.querySelector("header") as HTMLElement;
   expect(header.contains(stop)).toBe(true);
   expect(stop.className).toContain("header-stop");
-  for (const name of [/^Needs you/, "Toggle theme", "Your account"]) {
+  for (const name of ["Menu", /^Needs you/, "Toggle theme", "Your account"]) {
     const control = within(header).getByRole("button", { name });
     expect(control.className).toContain("header-touch");
   }
@@ -555,7 +555,7 @@ test("Agent Chat opens from the menu without reading it on other pages, and an a
   identity = "two@example.com";
   await act(() => readNow(api.me()));
   await screen.findByRole("heading", { name: "Agent Chat" });
-  expect(screen.getByText("Discuss repo decisions with your agents.")).toBeTruthy();
+  expect(screen.getByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
   expect(document.body.textContent).not.toContain("Old post");
   expect(screen.queryByDisplayValue(/Secret/)).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();

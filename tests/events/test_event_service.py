@@ -151,6 +151,29 @@ def test_tail_keeps_going_across_an_event_service_restart(run_id):
     assert reader.streams == 2, "4 to 6 came on a second stream, so the reader reconnected"
 
 
+def test_neither_a_read_nor_the_tail_sends_the_providers_id_for_an_answer(run_id):
+    """The row keeps it. A reader gets the rest of the call, and the gateway's request id finds its record."""
+    call = {"request_id": "a" * 32, "model_version": "claude-haiku-4-5-20251001", "response_id": "msg_1"}
+    kept = {key: value for key, value in call.items() if key != "response_id"}
+    with _Server() as server:
+        tail = server.tail(run_id, pick=lambda e: e["payload"])
+        producer = EventClient(server.url, source="test")
+        producer.emit("model_call", {"latency_ms": 5, **call}, run_id=run_id)
+        producer.emit("review_submitted", {"summary": "Fine.", "call": call}, run_id=run_id)
+        producer.emit("plan_summarized", {"summary": "Two tasks.", "call": call}, run_id=run_id)
+        producer.emit("model_call", {"latency_ms": 6}, run_id=run_id)
+        assert producer.flush(10)
+        _wait_for(lambda: len(tail.received) == 4)
+        read = [e["payload"] for e in producer.read(run_id=run_id)["events"]]
+        producer.close()
+    assert tail.received == read
+    assert read[0] == {"latency_ms": 5, **kept} and read[3] == {"latency_ms": 6}
+    assert [payload["call"] for payload in read[1:3]] == [kept, kept]
+    with db.connect() as conn:
+        rows = conn.execute("SELECT payload::text FROM events.event WHERE run_id = %s", (run_id,)).fetchall()
+    assert sum("msg_1" in payload for (payload,) in rows) == 3
+
+
 def test_a_stream_asked_for_what_changed_sends_only_that_and_one_not_asked_is_as_before(run_id):
     """`shown=true` on the tail: the events that change something a page shows, each with its kinds."""
     with _Server() as server:

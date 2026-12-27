@@ -92,9 +92,9 @@ export function moneyShort(value: Amount): string {
 
 // A price as an admin set it, with the decimal places they gave, up to four: a machine's price per hour can need
 // them. "$0.7231", "$1,250.5", "$30".
-export function moneyAsSet(value: Amount): string {
+export function moneyAsSet(value: Amount, minimumPlaces = 0): string {
   const places = String(amount(value)).split(".")[1]?.length ?? 0;
-  return money(value, Math.min(places, 4));
+  return money(value, Math.min(Math.max(places, minimumPlaces), 4));
 }
 
 // A label on a chart's dollar axis whose top label is `top`: whole dollars once the axis reaches $10, else dollars

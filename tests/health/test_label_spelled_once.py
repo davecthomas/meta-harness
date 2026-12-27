@@ -1,5 +1,5 @@
 """System health's label is spelled in one place, health/settings.py: filing, the Health page's calls and the
-console read it from there (docs/specs/system-health-label-watch.md, "One constant for the label")."""
+console read it from there."""
 
 from pathlib import Path
 

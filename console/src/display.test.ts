@@ -170,6 +170,8 @@ test("a budget drops the cents of a whole amount, and an admin's price keeps its
   expect(moneyAsSet("1250.5")).toBe("$1,250.5");
   expect(moneyAsSet("30")).toBe("$30");
   expect(moneyAsSet("0.123456")).toBe("$0.1235");
+  expect(moneyAsSet("0.042", 2)).toBe("$0.042");
+  expect(moneyAsSet("0", 2)).toBe("$0.00");
 });
 
 test("a chart's dollar axis drops the cents once it reaches $10, and dollar-hours keep two or three figures", () => {

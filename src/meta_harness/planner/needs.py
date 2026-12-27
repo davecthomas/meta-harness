@@ -46,6 +46,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import access_levels, acting, db, github_user, kept, outside, owners
+from meta_harness.config import model_alerts
 from meta_harness.shown import task_name
 from meta_harness import said as plain_words
 from meta_harness.health import destination
@@ -585,6 +586,12 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     # Only a sysadmin changes users, so only a sysadmin is asked, and each one sees every unsent invite.
     if owners.changes_area(access_levels.USERS):
         found += [{**need, "goal": ""} for need in invites_part()]
+    if owners.changes_area("ai_models"):
+        try:
+            found += [{**need, "goal": ""} for need in actions.for_models(model_alerts.in_use())]
+        except Exception as err:  # noqa: BLE001 - the rest of the list still stands
+            _missed("models in use")
+            log.warning("could not check which models need replacing: %s", err, extra={"problem": "defect"})
     # Only a sysadmin adds and removes servers, on the Scale and cost page.
     if owners.changes_area(access_levels.SCALE):
         found += [{**need, "goal": ""} for need in servers_part()]

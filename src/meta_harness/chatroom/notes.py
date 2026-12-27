@@ -5,12 +5,12 @@ import re
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
 from psycopg import Connection
 
-from meta_harness import clients, code_hosts, db, errors, owners, shown
+from meta_harness import call_provenance, clients, code_hosts, db, errors, owners, shown
 from meta_harness.chatroom import reports, repos, store, tools, turns
 from meta_harness.events import pages
 from meta_harness.events.client import stable_event_id
@@ -23,7 +23,16 @@ from meta_harness.tasks import store as tasks
 from meta_harness.work import Work, current
 
 START = (*performance.RUN_EVENT_TYPES, run_provenance.EVENT_TYPE)
-SOURCES = (*reports.LIVE, "file_changed", "review_submitted", "pull_request_summary", "plan_summarized")
+SOURCES = (
+    *reports.LIVE,
+    reports.ASKED,
+    "file_changed",
+    "review_submitted",
+    "pull_request_summary",
+    "plan_summarized",
+)
+# Evidence also reads the run's model calls, to say which one is behind each record. No call is a record itself.
+COLLECTED = (*SOURCES, call_provenance.MODEL_CALL)
 # The last tool can finish before its private frame arrives. Use the same window as agents._later.
 GRACE = timedelta(minutes=2)
 # A security review and an already-done check both use kind "review" too.
@@ -201,7 +210,7 @@ def _attempt(task_id: str, run_id: str, target: dict, *, collect: bool = False) 
         or goal.get("repos") != [task["repo"]]
     ):
         return None
-    events = _history([task_id], START + SOURCES if collect else START, run_id=run_id)[task_id, run_id]
+    events = _history([task_id], START + COLLECTED if collect else START, run_id=run_id)[task_id, run_id]
     spans = _spans(events)
     latest = next(reversed(spans), "")
     start = target.get("start_event_id", latest)
@@ -253,7 +262,7 @@ def _sources(events: list[dict], opening: dict, span: performance.RunSpan, uniqu
             # A publish follows the end and names no workflow. Never guess which retry published it.
             if unique and span.ended_at and at >= span.ended_at:
                 yield event
-        elif event["event_type"] in SOURCES and (not span.ended_at or at <= span.ended_at):
+        elif event["event_type"] in COLLECTED and (not span.ended_at or at <= span.ended_at):
             yield event
 
 
@@ -427,6 +436,21 @@ def _plan_items(events: list[dict]) -> Iterator[tuple[dict, str, str]]:
                 yield latest, "", f"Open gap: {gap}"
 
 
+def _summaries(sources: list[dict], pr_url: str | None) -> Iterator[dict]:
+    """The worker's own words on the task's pull request. A fallback summary says nothing beyond the file events."""
+    for event in sources:
+        data = event["payload"]
+        if (
+            event["event_type"] == "pull_request_summary"
+            and data.get("source") == "run"
+            and data.get("pr_url")
+            and data["pr_url"] == pr_url
+            and isinstance(data.get("text"), str)
+            and data["text"].strip()
+        ):
+            yield event
+
+
 def _items(role: str, sources: list[dict], pr_url: str | None) -> Iterator[reports.Item]:
     """Read only the records the verified sender produces. Never open a path or read a draft."""
     if role == "planner":
@@ -444,33 +468,47 @@ def _items(role: str, sources: list[dict], pr_url: str | None) -> Iterator[repor
                     yield event, path, body
         elif role == "worker" and (path := reports.changed_path(event)) and path not in paths:
             paths[path] = event
-            yield event, path, path
+            yield reports.changed_item(event, path)
+    if role != "worker":
+        return
     # A delayed file event can follow the publish. Check the whole path, not a filename
-    # shared by two directories. A fallback summary says nothing beyond the file events.
-    for event in sources:
-        if not paths or event["event_type"] != "pull_request_summary":
-            continue
-        data = event["payload"]
-        if data.get("source") != "run" or not data.get("pr_url") or data["pr_url"] != pr_url:
-            continue
-        text = data.get("text")
-        if not isinstance(text, str):
-            continue
-        for path in paths:
-            if re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text):
-                yield event, path, text
+    # shared by two directories. An edit made through the shell leaves no file event, so a
+    # summary counts without a path.
+    for event in _summaries(sources, pr_url):
+        text = event["payload"]["text"]
+        named = [path for path in paths if re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text)]
+        for path in named or [""]:
+            yield event, path, text
 
 
 def _reports(start: str, role: str, sources: list[dict], pr_url: str | None) -> dict[str, list[reports.Item]]:
-    """A run's result shares the private note's slot. A new plan during the work has its own."""
+    """A run's result shares the private note's slot. A new plan or a change to the repository's rules has its own."""
     found = {}
     if role == "worker":
-        found = reports.work(start, sources)
+        summary = next(reversed([*_summaries(sources, pr_url)]), None)
+        found = reports.work(start, sources) | reports.rules(start, sources, summary)
     elif role == "planner":
         found = reports.planning(start, sources)
     result = [item for item in _items(role, sources, pr_url) if item[0]["event_type"] != "file_changed"]
     if result:
         found[start] = result
+    return found
+
+
+def _calls(sources: list[dict]) -> dict[str, dict]:
+    """The model call behind each record, by the record's event. A review and a plan summary name the call that made
+    them. Any other record comes from the last call answered before it. A run from before the calls had names has none."""
+    found: dict[str, dict] = {}
+    last = None
+    for event in sorted(sources, key=lambda e: datetime.fromisoformat(e["time_utc"])):
+        kind, data = event["event_type"], event["payload"]
+        if kind == call_provenance.MODEL_CALL:
+            if data.get("error") is None:
+                last = call_provenance.read(data)
+            continue
+        call = call_provenance.read(data.get("call")) if kind in call_provenance.MADE_BY_A_CALL else last
+        if call:
+            found[event["event_id"]] = asdict(call)
     return found
 
 
@@ -492,6 +530,7 @@ async def evidence(owner: str, start_event_id: str, *, report_key: str = "") -> 
     found: list[dict] = []
     seen: set[tuple[str, str]] = set()
     pr_url = run.task.get("pr_url")
+    calls = _calls(run.sources)
     items = (
         _reports(run.start, run.role, run.sources, pr_url).get(report_key, [])
         if report_key
@@ -504,6 +543,8 @@ async def evidence(owner: str, start_event_id: str, *, report_key: str = "") -> 
             found.append(
                 {**facts, "path": pair[0], "text": pair[1], "event_id": event["event_id"], "at": event["time_utc"]}
             )
+            if event["event_id"] in calls:
+                found[-1]["call"] = calls[event["event_id"]]
     return found
 
 

@@ -12,7 +12,8 @@ from fastapi.testclient import TestClient
 from psycopg import Connection
 
 from meta_harness import clients, code_hosts, errors, migrations, owners, passes
-from meta_harness.chatroom import agents, changes, jobs, model, notes, repos, tools, voices
+from meta_harness.call_provenance import CallProvenance
+from meta_harness.chatroom import agents, changes, jobs, model, notes, reports, repos, tools, voices
 from meta_harness.events import pages
 from meta_harness.events.client import new_event, stable_event_id
 from meta_harness.outbound import credentials
@@ -27,6 +28,11 @@ REPO = "kite/tickets"
 ABOUT = {"id": 12, "full_name": REPO, "owner": {"id": 9}, "visibility": "private"}
 OPERATOR = "operator@example.org"
 SECRET = "ghp_" + "x" * 36
+
+
+def wrote(answer: dict, call: str = "a") -> tuple[dict, CallProvenance]:
+    """An architect's answer with the model call that wrote it, as model.ask returns them."""
+    return answer, CallProvenance(call * 32, "anthropic", "claude-haiku-4-5-20251001", "claude:claude-haiku-4-5")
 
 
 class Records:
@@ -124,8 +130,33 @@ class Records:
         start["event_id"] = stable_event_id(self.run_id, "run_prompt", made["workflow"])
         return start["event_id"]
 
+    def answer(self, n: int) -> dict:
+        """The run's nth model call answers. Returns the call as its event names it."""
+        call = {
+            "request_id": str(n) * 32,
+            "provider": "anthropic",
+            "model_version": "claude-haiku-4-5-20251001",
+            "served_by": "claude:claude-haiku-4-5",
+            "response_id": f"msg_{n}",
+            "fell_back": False,
+            "at": self.at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        self.add("model_call", {"turn": n, "engine": "claude", "model": "claude-haiku-4-5", **call})
+        return call
+
     def end(self) -> dict:
         return self.add("attempt_finished", {"attempt": 1, "candidate": "sample-model"})
+
+    def ask_for_rules(self, **ask: object) -> dict:
+        """Muxxy asks the run to write rules. In production this follows the run's prompt, as it does here."""
+        about = {"run_id": self.run_id, "file": "AGENTS.md", "missing": False, "learned": [], "standard": []}
+        return self.add("guidance_write_asked", about | ask)
+
+    def opened(self, conn: Connection) -> dict:
+        """The task's pull request opens. Returns what a summary the run wrote for it says besides its text."""
+        conn.execute("UPDATE tasks.task SET pr_url = 'pr:123' WHERE id = %s", (self.task_id,))
+        self.task = tasks.get(conn, self.task_id)
+        return {"source": "run", "pr_url": "pr:123"}
 
     def planning(self, conn: Connection, kind: str) -> None:
         conn.execute("UPDATE tasks.task SET task_type = 'plan', kind = %s WHERE id = %s", (kind, self.task_id))
@@ -168,7 +199,7 @@ async def test_one_redacted_note_per_start_and_one_turn_even_on_repeated_wakes(
     assert conn.execute("SELECT text FROM chatroom.chat_note WHERE owner = %s", (records.owner,)).fetchall() == [
         ("Receipt [redacted]",)
     ]
-    ask = AsyncMock(return_value={"tool": "quiet"})
+    ask = AsyncMock(return_value=wrote({"tool": "quiet"}))
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda _: {"problem": None, "model": "speaker"})
     with records.work.run():
@@ -477,6 +508,8 @@ async def test_a_late_finding_must_have_been_recorded_during_the_review(records:
     records.add("file_changed", {"path": "not-a-finding.py"})
     recorded = records.at
     records.end()
+    records.task["pr_url"] = "pr:123"
+    records.add("pull_request_summary", {"source": "run", "pr_url": "pr:123", "text": "Not a finding."})
     records.add("review_submitted", {"findings": [{"body": "After the review."}]})
     with records.work.run():
         assert not await notes.evidence(records.owner, start)
@@ -537,6 +570,39 @@ async def test_reused_run_id_keeps_each_attempt_and_its_sources_separate_across_
     assert not await notes.evidence(records.owner, first)
 
 
+async def test_each_record_names_the_last_model_call_answered_before_it(records: Records, conn: Connection) -> None:
+    start = records.start()
+    assert await records.offer() and await records.send(start)
+    records.add("file_changed", {"path": "before.py"})
+    first = records.answer(1)
+    during = records.at
+    second = records.answer(2)
+    records.add("model_call", {"turn": 3, "error": "The provider failed.", **first, "request_id": "f" * 32})
+    records.add("file_changed", {"path": "second.py"})
+    # The event service can receive an event late. The time it was recorded decides.
+    records.add("file_changed", {"path": "first.py"})["time_utc"] = during.isoformat()
+    third = records.answer(3)
+    records.end()
+    records.add("pull_request_summary", {**records.opened(conn), "text": "Prints once."})
+    with records.work.run():
+        found = await notes.evidence(records.owner, start)
+        assert {s["path"]: s.get("call") for s in found} == {
+            "before.py": None,
+            "second.py": second,
+            "first.py": first,
+            "": third,
+        }
+        # A retry under the same run ID has made no call yet, so its record names none of the earlier attempt's.
+        conn.execute("UPDATE tasks.task SET retries = 1, status = 'running' WHERE id = %s", (records.task_id,))
+        records.task = tasks.get(conn, records.task_id)
+    retry = records.start()
+    assert await records.offer() and await records.send(retry)
+    records.add("file_changed", {"path": "retry.py"})
+    with records.work.run():
+        [source] = await notes.evidence(records.owner, retry)
+    assert source["path"] == "retry.py" and "call" not in source
+
+
 async def test_recheck_blocks_a_changed_source_or_lost_access(
     records: Records, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -553,9 +619,14 @@ async def test_recheck_blocks_a_changed_source_or_lost_access(
     records.add("pull_request_summary", {**summary, "text": "Changed check.py"})
     with records.work.run():
         items = await notes.evidence(records.owner, start)
-        assert [s["text"] for s in items] == ["check.py", "Changed check.py"]
+        assert [(s["path"], s["text"]) for s in items] == [
+            ("check.py", "check.py"),
+            ("", "No path here."),
+            ("", "Wrong path: lib/check.py."),
+            ("check.py", "Changed check.py"),
+        ]
         prompt, _ = tools.Invitation([], None, "note", items).request()
-        assert [s["number"] for s in json.loads(prompt)["sources"]] == [1, 2]
+        assert [s["number"] for s in json.loads(prompt)["sources"]] == [1, 2, 3, 4]
         records.task["reads"] = ["kite/labels"]
         assert not await notes.evidence(records.owner, start)
         records.task["reads"] = []
@@ -602,7 +673,7 @@ async def test_a_reassigned_task_cannot_bring_a_run_to_another_room(records: Rec
 
 @pytest.fixture
 def listening(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    ask = AsyncMock(return_value={"tool": "quiet"})
+    ask = AsyncMock(return_value=wrote({"tool": "quiet"}))
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda _: {"problem": None, "model": "speaker", "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())
@@ -632,33 +703,171 @@ async def test_planning_can_raise_a_tradeoff_then_a_summary_before_the_attempt_e
     assert "Private draft" not in str(listening.await_args_list)
 
 
-async def test_summary_after_presence_ends_requires_a_run_authored_report_for_the_same_pull_and_path(
-    records: Records, conn: Connection, listening: AsyncMock
+@pytest.mark.parametrize(
+    ("files", "text", "path"),
+    [
+        (["api/receipt.py"], "Keep the receipt ID in api/receipt.py.", "api/receipt.py"),
+        (["api/receipt.py"], "Check receipt.py.", None),
+        ([], "Keep the receipt ID across retries.", None),
+    ],
+)
+async def test_summary_after_presence_ends_requires_a_run_authored_report_for_the_same_pull(
+    records: Records, conn: Connection, listening: AsyncMock, files: list[str], text: str, path: str | None
 ) -> None:
     records.start()
     assert await records.offer()
     wake = passes.Woken(tasks=frozenset({records.task_id}))
-    records.add("file_changed", {"path": "api/receipt.py"})
+    for file in files:
+        records.add("file_changed", {"path": file})
     records.end()
     await jobs.follow(wake)
     with records.work.run():
         assert not notes.active(records.owner)
         assert agents.status(records.owner)["activity"] == "no_report"
-    conn.execute("UPDATE tasks.task SET pr_url = 'pr:123' WHERE id = %s", (records.task_id,))
-    records.task = tasks.get(conn, records.task_id)
-    summary = {"source": "run", "pr_url": "pr:123", "text": "Keep the receipt ID in api/receipt.py."}
+    summary = {**records.opened(conn), "text": text}
     records.add("pull_request_summary", {**summary, "pr_url": "pr:456"})
     records.add("pull_request_summary", {**summary, "source": "files"})
-    records.add("pull_request_summary", {**summary, "text": "Check receipt.py."})
+    records.add("pull_request_summary", {**summary, "text": " "})
     await jobs.follow(wake)
     listening.assert_not_awaited()
     records.add("pull_request_summary", summary)
     await jobs.follow(wake)
     await jobs.follow(wake)
     listening.assert_awaited_once()
-    assert json.loads(listening.call_args.args[4])["sources"][0]["text"] == summary["text"]
+    [source] = json.loads(listening.call_args.args[4])["sources"]
+    assert source["text"] == text and source.get("path") == path
     with records.work.run():
         assert agents.status(records.owner)["activity"] == "quiet"
+
+
+async def test_a_change_to_the_rules_muxxy_asked_for_is_one_report_with_each_rule_and_its_origin(
+    records: Records, conn: Connection, listening: AsyncMock
+) -> None:
+    start = records.start()
+    assert await records.offer()
+    wake = passes.Woken(tasks=frozenset({records.task_id}))
+    learned = [
+        {"text": "Run make check.", "tasks": ["t-3"]},
+        {"text": f"Keep receipts. {SECRET}", "tasks": ["t-4", "t-5", "t-6", "t-7", "t-8"]},
+    ]
+    ask = records.ask_for_rules(missing=True, learned=learned, standard=["Do the whole task.", "Reuse code."])
+    records.add("file_changed", {"path": "receipt.py"})
+    await jobs.follow(wake)
+    listening.assert_not_awaited()
+    file = records.add("file_changed", {"path": "AGENTS.md"})
+    await jobs.follow(wake)
+    await jobs.follow(wake)
+    listening.assert_awaited_once()
+    changed = "The worker changed the repository's rules in AGENTS.md."
+    said = [
+        changed,
+        "The repository had no AGENTS.md or CLAUDE.md. Muxxy asked the worker to add a short AGENTS.md.",
+        "Rule learned from task t-3: Run make check.",
+        "Rule learned from tasks t-4, t-5, t-6 and 2 more: Keep receipts. [redacted]",
+        "Muxxy asked the worker to add 2 of its standard design and scope rules where AGENTS.md lacks them.",
+    ]
+    prompt = json.loads(listening.call_args.args[4])
+    assert prompt["note"] == changed
+    assert [source["text"] for source in prompt["sources"]] == said
+
+    records.end()
+    lines = "Prints once.\n\n- Added AGENTS.md with two rules.\n- See MY_AGENTS.md.\n- Muxxy asked for `AGENTS.md`."
+    summary = records.add("pull_request_summary", {**records.opened(conn), "text": lines})
+    assert await records.send(start)
+    with records.work.run():
+        found = await notes.evidence(records.owner, start, report_key=stable_event_id(start, "rules"))
+        assert [s["text"] for s in found] == [*said, "- Added AGENTS.md with two rules. - Muxxy asked for `AGENTS.md`."]
+        assert [s["event_id"] for s in found] == [file["event_id"], *[ask["event_id"]] * 4, summary["event_id"]]
+        assert {s["path"] for s in found} == {"AGENTS.md"}
+        private = await notes.evidence(records.owner, start)
+    assert [(s["path"], s["text"]) for s in private[:2]] == [("receipt.py", "receipt.py"), ("AGENTS.md", changed)]
+    await jobs.follow(wake)
+    assert listening.await_count == 2, "the note has its own turn, and the rules are never reported twice"
+
+
+@pytest.mark.parametrize(
+    ("path", "counts"),
+    [
+        ("AGENTS.md", True),
+        ("CLAUDE.md", True),
+        ("console/AGENTS.md", True),
+        ("MY_AGENTS.md", False),
+        ("AGENTS.md.bak", False),
+        ("AGENTS.md/receipt.py", False),
+    ],
+)
+async def test_rules_changed_unasked_wait_for_the_workers_own_summary(
+    records: Records, conn: Connection, path: str, counts: bool
+) -> None:
+    start = records.start()
+    assert await records.offer()
+    file = records.add("file_changed", {"path": path})
+    records.end()
+    summary = {**records.opened(conn), "text": f"Prints once.\nSays in {path} to keep receipts."}
+    records.add("pull_request_summary", {**summary, "pr_url": "pr:456"})
+    records.add("pull_request_summary", {**summary, "source": "files"})
+    key = stable_event_id(start, "rules")
+    with records.work.run():
+        assert not await notes.evidence(records.owner, start, report_key=key)
+        own = records.add("pull_request_summary", summary)
+        found = await notes.evidence(records.owner, start, report_key=key)
+    changed = (path, f"The worker changed the repository's rules in {path}.", file["event_id"])
+    said = (path, f"Says in {path} to keep receipts.", own["event_id"])
+    assert [(s["path"], s["text"], s["event_id"]) for s in found] == ([changed, said] if counts else [])
+
+
+async def test_rules_written_through_the_shell_are_reported_once_the_summary_arrives(
+    records: Records, conn: Connection
+) -> None:
+    start = records.start()
+    assert await records.offer()
+    ask = records.ask_for_rules(file="CLAUDE.md", learned=[{"text": "Run make check.", "tasks": []}])
+    records.end()
+    key = stable_event_id(start, "rules")
+    with records.work.run():
+        assert not await notes.evidence(records.owner, start, report_key=key)
+        records.add("pull_request_summary", {**records.opened(conn), "text": "Prints once."})
+        found = await notes.evidence(records.owner, start, report_key=key)
+    assert [(s["path"], s["text"], s["event_id"]) for s in found] == [
+        ("CLAUDE.md", "Muxxy asked the worker to write the repository's rules in CLAUDE.md.", ask["event_id"]),
+        ("CLAUDE.md", "Rule learned from earlier work: Run make check.", ask["event_id"]),
+    ]
+
+
+def test_a_completed_step_backed_by_a_rules_file_says_the_rules_changed() -> None:
+    def event(kind: str, payload: dict) -> dict:
+        return {"event_type": kind, "payload": payload}
+
+    done = event("plan_updated", {"steps": [{"step": "Add the rule", "status": "done"}]})
+    edits = [event("file_changed", {"path": path}) for path in ("AGENTS.md", "receipt.py")]
+    [items] = reports.work("start", [*edits, done]).values()
+    assert [(path, text) for _, path, text in items] == [
+        ("", "Reported complete: Add the rule"),
+        ("AGENTS.md", "The worker changed the repository's rules in AGENTS.md."),
+        ("receipt.py", "receipt.py"),
+    ]
+
+
+@pytest.mark.parametrize("role", ["worker", "planner", "reviewer"])
+async def test_only_a_worker_that_changed_or_was_asked_for_the_rules_reports_them(
+    records: Records, conn: Connection, role: str
+) -> None:
+    if role == "worker":
+        start = records.start()
+    elif role == "reviewer":
+        start = records.start("review", "review-v9")
+    else:
+        records.planning(conn, "")
+        start = records.start("task", "plan-v1")
+    assert await records.offer()
+    if role != "worker":
+        records.ask_for_rules()
+        records.add("file_changed", {"path": "AGENTS.md"})
+    records.add("file_changed", {"path": "receipt.py"})
+    records.end()
+    records.add("pull_request_summary", {**records.opened(conn), "text": "Follows AGENTS.md."})
+    with records.work.run():
+        assert not await notes.evidence(records.owner, start, report_key=stable_event_id(start, "rules"))
 
 
 async def test_an_unanswered_review_distinguishes_a_failed_call_from_a_silent_choice(

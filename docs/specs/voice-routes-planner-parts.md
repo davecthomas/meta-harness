@@ -1,6 +1,6 @@
 # The planner's goal, plan and issue parts say what they do
 
-Part of `docs/specs/voice-everywhere.md`. Needs `docs/specs/voice-routes-declared.md` built first.
+Part of `docs/specs/voice-everywhere.md`. A route declares its words with `src/meta_harness/spoken.py`.
 
 ## Why
 

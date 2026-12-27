@@ -63,14 +63,15 @@ export function candidateParts(pair: string): { profile: string; engine: string;
 }
 
 // Who did the work, as its model and its harness profile; the pair as the configuration writes it is the
-// hover text, for finding it under Configuration.
-export function CandidateName({ pair, size = "xs" }: { pair: string | null | undefined; size?: "xs" | "sm" }) {
+// hover text, for finding it under Configuration. model: the exact version that answered, in place of the pair's model.
+export function CandidateName({ pair, model: answered, size = "xs" }: { pair: string | null | undefined; model?: string; size?: "xs" | "sm" }) {
   if (!pair) return null;
-  const { profile, model } = candidateParts(pair);
+  const { profile, model: asked } = candidateParts(pair);
+  const model = answered || asked;
   if (!profile || !model) return <Text size={size} c="dimmed" ff="monospace">{pair}</Text>;
   return (
     <Text size={size} c="dimmed" title={pair} data-testid="candidate-name">
-      <Text span size={size} ff="monospace">{model}</Text>, profile <Text span size={size} ff="monospace">{profile}</Text>
+      <Text span size={size} ff="monospace" style={{ overflowWrap: "anywhere" }}>{model}</Text>, profile <Text span size={size} ff="monospace">{profile}</Text>
     </Text>
   );
 }

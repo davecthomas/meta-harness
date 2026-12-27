@@ -87,7 +87,7 @@ export function ScalePage() {
       <PageHeader title="Scale and cost" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
       <Stack gap="md" mb="md">
-        <ScaleNow />
+        <ScaleNow headroom={found.headroom} />
         <ScaleServers autoscale={found.autoscale} onStarted={setUnstarted} onChangeLimit={() => setOpens((times) => times + 1)} />
         {found.autoscale && <ScaleAutoscale autoscale={found.autoscale} deploysUrl={found.deploys_url} unstarted={unstarted} onStarted={setUnstarted} opens={opens} />}
         {found.demand && (

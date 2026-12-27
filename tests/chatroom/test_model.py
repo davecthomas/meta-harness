@@ -12,7 +12,7 @@ import pytest
 
 from meta_harness import ai, charter, errors, outbound, prompts, spend, user_keys, work
 from meta_harness.chatroom import model, tools, voices
-from meta_harness.config import ai_models, skills
+from meta_harness.config import ai_models, catalog, skills
 from meta_harness.outbound import credentials, rules
 from meta_harness.planner import user_keys_api
 from meta_harness.run_service import writing
@@ -43,7 +43,7 @@ class Gateway:
 
 
 @pytest.fixture
-def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
+def gateway(monkeypatch: pytest.MonkeyPatch, model_catalog: catalog.Catalog) -> Iterator[Gateway]:
     monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
@@ -68,7 +68,8 @@ async def _turn(owner: str = OWNER, confirmed: str = CONFIRMED) -> dict:
         seat=1,
         sources=[{"kind": "message", "text": "Did the printer send a receipt?"}],
     )
-    return await model.ask(owner, "admin", REPO, confirmed, *invitation.request())
+    data, _ = await model.ask(owner, "admin", REPO, confirmed, *invitation.request())
+    return data
 
 
 async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_prompts(
@@ -88,12 +89,12 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
     assert request.headers[user_keys.PROJECT_HEADER] == REPO
     assert request.headers[user_keys.WORKFLOW_HEADER] == "chatroom"
     body = json.loads(request.content)
-    assert (body["engine"], body["model"], body["max_response_tokens"]) == ("claude", MODEL, 256)
+    assert (body["engine"], body["model"], body["max_response_tokens"]) == ("claude", MODEL, 512)
     architects = "\n".join(f"{voice}: {skills.shipped_text(name)}" for voice, name in voices.VOICES.items())
     turn = prompts.render("chatroom-turn", architects=architects)
     assert body["system_prompt"] == str(rules.after(charter.after(turn)))
     assert "printer" in body["prompt"] and "printer" not in body["system_prompt"]
-    assert len(request.content) <= 8192 and "max_input_tokens" not in body
+    assert len(request.content) <= 10240 and "max_input_tokens" not in body
     [row] = spend_in_memory.rows
     assert row[1:] == ("chatroom", OWNER, f"claude:{MODEL}", Decimal("0.004"))
     assert [p.partition("@")[0] for p in spend_in_memory.prompts[0]] == ["chatroom-turn", "chatroom-input"]
@@ -143,10 +144,10 @@ async def test_only_models_with_personal_keys_are_tried_in_the_approved_order(
 
 
 async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(gateway: Gateway) -> None:
-    schema = tools.Invitation([], None, note="A retry printed two copies.").schema()
+    schema = tools.Invitation([], None, note="A retry printed two copies.", matches=[{"eligible": [1]}] * 5).schema()
     await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * tools.CONTEXT_BYTES, schema)
     [request] = gateway.seen
-    assert len(request.content) <= 8192
+    assert len(request.content) <= 10240
     system = json.loads(request.content)["system_prompt"]
     assert "Skeptic: " + skills.shipped_text("chat-skeptic") in system
     assert "Enthusiast: " + skills.shipped_text("chat-enthusiast") in system
@@ -155,10 +156,16 @@ async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(ga
     assert "Only the owner can settle an ADR" in system
 
 
-async def test_naming_draws_from_the_same_budget_without_a_project(gateway: Gateway) -> None:
+async def test_naming_draws_from_the_same_budget_without_a_project(
+    gateway: Gateway, spend_in_memory: spend.Memory
+) -> None:
     offered = {"names": ["Quill", "Snip"], "voices": ["Historian", "Minimalist"]}
     gateway.body["data"] = offered
-    assert await model.ask(OWNER, "user", "", CONFIRMED, *tools.naming(offered)) == offered
+    data, call = await model.ask(OWNER, "user", "", CONFIRMED, *tools.naming(offered), goal_id="g-1", task_id="t-1")
+    assert data == offered
+    [tried] = spend_in_memory.tries
+    assert tried.call == call and call.request_id == gateway.seen[0].headers[ai.REQUEST_ID]
+    assert (tried.goal_id, tried.task_id) == ("g-1", "t-1")
     [request] = gateway.seen
     assert gateway.profiles[request.headers[user_keys.PROFILE_HEADER]]["completions"]["fallbacks"] == ORDER
     assert user_keys.PROJECT_HEADER not in request.headers
@@ -183,6 +190,29 @@ def test_a_bad_file_stops_startup_by_name(settings: dict, monkeypatch: pytest.Mo
     monkeypatch.setattr(ai_models, "planner_file", lambda: settings)
     with pytest.raises(errors.SettingError, match="planner.json"):
         model.check_settings()
+
+
+def test_an_old_file_model_neither_stops_startup_nor_overrides_saved_chat(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        ai_models, "planner_file", lambda: {"chatroom": {"engine": "claude", "model": "claude-sonnet-4-5"}}
+    )
+    model.check_settings()
+    monkeypatch.setattr(ai_models, "call_models", lambda job: ORDER)
+    assert model._models() == ORDER
+    monkeypatch.setattr(ai_models, "call_models", lambda job: None)
+    with pytest.raises(ai.NoModel, match="choose a model"):
+        model._models()
+
+
+def test_chat_keeps_well_formed_choices_before_the_first_catalog_and_when_unlisted(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ai_models, "call_models", lambda job: ["claude:older-choice"])
+    assert model._models() == ["claude:older-choice"]
+    monkeypatch.setattr(catalog, "current", lambda: None)
+    assert model._models() == ["claude:older-choice"]
 
 
 async def test_losing_the_file_setting_blocks_calls_but_keeps_the_balances(
@@ -351,7 +381,7 @@ async def test_the_deployment_cap_still_counts_other_payers(gateway: Gateway, mo
 
 async def test_an_overlong_input_never_reaches_the_gateway(gateway: Gateway) -> None:
     with pytest.raises(ai.AiError, match="too long"):
-        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * 8192, {})
+        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * 10240, {})
     assert not gateway.seen
 
 
@@ -364,8 +394,10 @@ async def test_a_gateway_refusal_cannot_echo_the_input_or_buy_a_second_turn(gate
 
 async def test_an_invalid_answer_still_costs_one_turn(gateway: Gateway) -> None:
     gateway.body["data"] = {"tool": "decide"}
-    with pytest.raises(ai.AiError, match="invalid answer"):
-        await _turn()
+    answer = await _turn()
+    with pytest.raises(tools.Rejected) as rejected:
+        tools.Invitation([{"seat": 1}], 1).read(answer)
+    assert rejected.value.reason == "tool"
     assert len(gateway.seen) == 1 and model.status(OWNER)["day"]["remaining_usd"] == 0.996
 
 

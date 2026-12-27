@@ -376,6 +376,8 @@ export interface Scale {
   by_servers?: ServersModel | null;
   // What the servers' demand was, day by day.
   demand?: VmDemand;
+  // Null with no recorded day or no limit to count against. A planner from before the figure leaves it out.
+  headroom?: Headroom | null;
   // Where adding and removing servers stands.
   autoscale?: AutoscaleStanding;
   memory?: VmMemory;
@@ -510,6 +512,19 @@ export interface VmDemand extends SlotsNeeded {
   days_read: number;
   days_recorded: number;
   marks: SizeMark[];
+}
+
+// How much room for task sandboxes the busiest of the last `days` days left free (costs/headroom.py). percent: the share
+// of `room`, the most task sandboxes at once now, that `busiest`, the most work wanted in those days, left free. low:
+// the room no longer holds the busiest and the spare Muxxy keeps. per_day: how fast the share moves, in percent per day,
+// null with one day alone.
+export interface Headroom {
+  percent: number;
+  busiest: number;
+  room: number;
+  days: number;
+  low: boolean;
+  per_day: number | null;
 }
 
 // The memory runs used in the days the demand is read from: the most one used, what is kept for each, and how many

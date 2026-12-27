@@ -24,9 +24,8 @@ import httpx
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import outbound
+from meta_harness import goal_repos, outbound, work
 from meta_harness.planner import drafting, enrich, specs
-from meta_harness.run_service import writing
 
 SCHEMA = {
     "type": "object",
@@ -59,8 +58,6 @@ class SpecDraft:
     statement: str
     model: str
     usd_cost: str
-    # The writing pass's own record, or None when it looked at nothing.
-    writing: dict[str, Any] | None = None
 
 
 def prompt(name: str, text: str) -> prompts.Prompt:
@@ -80,9 +77,8 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
             answer. The message says why.
     """
     config = drafting.settings()
-    data, result = await drafting._structured(
-        prompts.render("draft-goal-from-spec"), prompt(name, text), SCHEMA, transport
-    )
+    answer = await drafting._structured(prompts.render("draft-goal-from-spec"), prompt(name, text), SCHEMA, transport)
+    data = answer.data
     title = " ".join(str(data.get("title") or "").split()).rstrip(".")
     statement = str(data.get("statement") or "").strip()
     if not title or not statement:
@@ -99,8 +95,7 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
         title=" ".join(str(checked[0]).split())[: drafting.TITLE_CHARS],
         statement=enrich.fitted(str(checked[1])),
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
-        writing=writing.record("enrich", outbound.writing_outcomes(list(checked))),
+        usd_cost=answer.usd,
     )
 
 
@@ -137,11 +132,10 @@ def register(
                 f"{name} has nothing to draft from: write the specification there, or write the title and description yourself"
             )
         try:
-            made = await write(name, text)
+            with work.current().about(goal_repos.item_repo(body.repos)).run():
+                made = await write(name, text)
         except drafting.DraftError as err:
             raise errors.OutsideError(f"could not draft the goal from {name}: {err}. {REMEDY}") from err
-        proposal = enrich.Proposal(made.statement, [], [], made.model, made.usd_cost, made.writing)
-        await asyncio.to_thread(enrich.record_costs, enrich.costs_of(proposal, None, body.repos, who))
         return {
             "title": made.title,
             "statement": made.statement,

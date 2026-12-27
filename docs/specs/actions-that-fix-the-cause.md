@@ -62,18 +62,10 @@ separate deployed service. The check at the press writes in the same transaction
 to another service cannot do. The task's page, Needs you, the Task Manager and the scheduler all need its answer, so a
 service that did not answer would leave every page with no buttons.
 
-| Module | Holds |
-|---|---|
-| `table.py` | The table below: each reading of a failure, its condition, and its steps in order. |
-| `conditions.py` | Each condition: how Muxxy checks it, what ends it, and the steps that act on it. |
-| `steps.py` | Each step: its label, who may press it, what it may spend, where its run starts, and the route that does it. |
-| `stops.py` | The record of each stop, and which stop stands. |
-| `decide.py` | `offered(stop, facts)`: pure, no reads. |
+`stop_steps.of(tasks)` gives each stopped task the stop that stands, who has the task and its steps in order. The
+pages, the routes and the Task Manager still choose steps by rules of their own. The parts below make each of them
+use this answer, and add the check at the press:
 
-The interface has two calls, and both take lists where a page shows many tasks:
-
-- `of(tasks) -> dict[id, Next]`. The stop that stands, its sentence's key, who has the task, and the steps offered in
-  order. For a wait it names what is waited for.
 - `check(conn, task_id, step, who, seen) -> Checked`. Called inside the transaction that acts. For a step not offered
   now it raises `NotOffered`, an `errors.NotNow` (409). `errors.body` gains `next`, which holds the current steps.
 
@@ -125,320 +117,17 @@ choice, `unstick_api.STEPS`, `store.RETRYABLE`, and the console's `Remedies.tsx`
 
 The name is new because `planner/next_steps.py`, its table and its route already mean what a goal does after it is met.
 
-## What is recorded
+## Two questions still asked in more than one way
 
-### `tasks.stop`
-
-A stop is one row, written in the same transaction as the status it goes with. A write that keeps the task's status adds
-none, such as when an approver sends a change back. It updates the newest row's `cause`, `reason_kind`, `reason_facts`,
-`reason` and `reads_as`. Otherwise only `reads_as`, when a model settles it, and the columns from `answered_by` down are
-written later.
-
-| Column | Holds |
-|---|---|
-| `id`, `task_id`, `at`, `status` | `failed`, `review_unresolved` or `canceled` |
-| `cause`, `reason_kind`, `reason_facts`, `reason` | As the task records them now |
-| `reads_as` | The row of the table this stop falls in (see Reading a stop) |
-| `error_key` | The cause and its recorded line, with ids, paths and numbers removed. Two stops with one key are the same error. |
-| `ended_by`, `ended_who` | For a cancel: `person`, `goal`, `issue_closed`, `switch`, `pull_request` or `muxxy`, and who |
-| `runs` | The runs it stopped, a list because attempts can run in parallel: id, tier, model, turns, minutes, spend, base commit |
-| `limits` | What each run was allowed: turns, minutes, dollars, disk |
-| `words` | The hash of the issue's words this task ran from |
-| `work_sha` | The pull request's last commit that changed the work. One that only brings the base in does not count: the workflow knows those (`MergeResult.same_diff`), and sends the last other head with the status. |
-| `answered_by`, `answered_who`, `answered_at` | The step that answered it, and who pressed it: `muxxy` or a person |
-| `pressed_step`, `pressed_at` | A step a person pressed that starts the task later, such as Edit the issue |
-| `splitting_at`, `splitting_id` | When a split of its issue began, and the id of that split |
-| `splits_ended` | The ids of the splits that ended on it (part 5) |
-| `fixed_at` | When a sysadmin said this error is fixed |
-
-The table names a task, so it goes in `row_rules.BY_TASK`. The migration only adds. Three new Task API routes write the
-later columns, and each sends `task_stop_changed` once its write is saved:
-
-- `POST /v1/tasks/{id}/pressed` notes a step a person pressed, as the console opens the tracker, Settings or the page
-  that reconnects GitHub. A need that covers several tasks notes it for each. Opening a pull request is never noted.
-- `POST /v1/tasks/{id}/splitting` starts, finishes and ends a split, each with the split's id, which the planner gives
-  it. A start is refused while the stop has another, however old. Any of them sent again gives its first answer.
-- `POST /v1/stops/fixed` takes an `error_key` from a sysadmin.
-
-A task that stopped before the table existed has no row, and `stops.py` builds one from the task's columns. For a
-canceled task it reads the last `task_status_changed` event that names a cause. It does the same when the newest row is
-older than the task's `status_changed_at`, and logs an error, since a writer was missed.
-
-### Five other additions
-
-- **A cancel says who and why.** `POST /v1/tasks/{id}/cancel` takes `ended_by`. A running task only gets a flag today,
-  so `tasks.task` gains nullable `cancel_by` and `cancel_who`, which the stop reads once the run has ended.
-- **A canceled run says what it used.** Its turns are not recorded today, and no run records its start or base commit.
-  `cleanup_run` returns the turns, `_record_canceled` writes them, and `run_service.run` gains nullable `started_at` and
-  `base_sha`. For an older run they come from its `turn_finished`, `run_prompt` and `run_guidance` events, and may be
-  missing.
-- **The issue's words.** `tasks.task` gains nullable `words`: `copies.words_hash` of the title and body as the tracker
-  returned them, with checkbox marks left out. The planner sends it whenever it sends the text. The task's own text
-  cannot serve, since `task_text` cuts it and adds to it.
-- **Muxxy's own edits.** `issue_link` gains nullable `muxxy_words`. Two tracker calls change an issue's text, `rewrite`
-  and `add_section`. Their callers read the issue again after the write and save its hash there. They save it only when
-  the words before the write were ones Muxxy knew, so a person's edit just before it still counts. A write whose
-  `outbound` context says a person wrote the text saves nothing. Fix with AI is such a write, because a person accepted
-  it.
-- **Where Muxxy moved an issue.** `issue_link` gains nullable `moved_to`, the tracker status Muxxy last moved it to.
-  `set_status` in the tracker's adapter picks that status and answers only yes or no today.
-
-The same activities run in the same order, so no `workflow.patched` is needed. One event is new, and two gain a version
-(see How a change reaches a stopped task).
-
-## Reading a stop
-
-`CAUSES` covers a stop recorded with a cause. A failure read from its words has none, and still says what it is. So the
-table is keyed on the whole record, in this order:
-
-1. **Its kind, when a person has to decide on the pull request.** These keep today's steps until part 8:
-   `held_for_operator`, `improve_held`, `held_for_approval` and `sent_back` (`failures.HELD_KINDS`), `security_refused`
-   and `unreviewed`. They have no cause, so without this line each would read as `unknown`.
-2. **Its kind, when it stopped after a merge:** the six `merge_checks_*` kinds.
-3. its `cause`;
-4. else its `permission`: `github_connection`, `model_key`, `github_app`, `github_app_permission`, `sandbox`;
-5. else the outside system it names;
-6. else a transient failure;
-7. else its diagnosis (`said.STOPS`), such as `grant_refused` or `config`;
-8. else `unknown`.
-
-Some records need more than their cause:
-
-- One that only the model can settle is `unread` until it has. After an hour it is `unknown`.
-- `fix_changed_nothing` from a run that was resolving a conflict reads as `conflict_unresolved`.
-- `no_attempt_finished` names parallel attempts that all stopped. The workflow records the cause they share. When they
-  differ, it is an outage only if each one was, and otherwise the cause of the attempt that used the most turns.
-- `merge_fix_unresolved` is a stop on the fix of a change that already merged. It reads as the cause it records, on the
-  fix's own pull request. With none recorded it reads as `check_stopped`. It never offers `start_over`, since the
-  issue's work has merged.
-
-## Which stop stands
-
-The task has stopped, so its newest stop is why. There is one exception, a cancel, which says only that someone ended
-it.
-
-- **The newest stop stands** when it is not a cancel.
-- **When it is a cancel, the stop before it stands,** unless a run since that stop got past it. When that one is a
-  cancel too, the one before it is read by the same test.
-- **With none left, nothing is in the way.** The task was healthy when it was canceled.
-
-Every run since the stop counts:
-
-| The stop | A run got past it when |
-|---|---|
-| `too_big` or `issue_text`, with no pull request | It opened one |
-| Any other stop with no pull request, such as an outage or a key | It took a turn, and did not stop the same way |
-| `findings`, `check_failing`, `conflict`, `fix_unfinished` | A review passed, the checks passed or the conflict cleared at a newer `work_sha` |
-| Any other stop on a pull request, such as money or a key | It pushed a fix or gave a review's verdict |
-| Any stop | The task was started over after it |
-
-So a solved stop is never brought back. A stop's condition decides which steps are offered. It does not decide whether
-the stop stands.
-
-## What was tried
-
-A **streak** is every stop on the same condition since the task last got past it. An outage neither counts in nor breaks
-the streak of another condition. In its own row it counts. An edit of the issue starts a new streak for the conditions
-that words can change (below). A split ends the task.
-
-- **A change was tried** when a run with it ended on the same condition. It was also tried when that run was canceled
-  after using at least as much of what ran out (turns, minutes or dollars) as the run before it. So a person who cancels
-  a stronger model after two minutes is offered it again, and one who cancels it at 152 turns is not. When neither is
-  known, it counts as tried, because the next step is always there and a wrong button costs a run.
-- **A start canceled before it was tried is offered again, first.** Its change still stands, such as a new text or a new
-  key.
-- **A stronger model** is there to try while the router has a tier above the streak's strongest tried run, within the
-  task's `max_tier` and pin. `stronger` and `fix_stronger` are one change.
-- **Once** means once in a streak. For a step on a pull request it means once at each `work_sha`, so a set of fixes that
-  pushed nothing is not offered again, and neither is one after a commit that only brought the base in.
-
-These are read from the runs, never from which button was pressed.
-
-## Conditions
-
-Each condition answers `holds`, `over` or `unreadable`. "Ends with" is its entry in the registry of waits
-(`src/meta_harness/waits.py`): the event that says it may be over, and whose. The Task Manager wakes on that event. Its
-timer finds what no event says, such as a merge made outside Muxxy.
-
-A condition is judged against the stop that stands: its base commit, its limits, its time. So a task that starts and
-stops the same way is waiting again.
-
-| Condition | Over when | Ends with | Steps that act on it |
-|---|---|---|---|
-| `nothing` | At once: a one-off | | `run_again`, `review_again`, `ask_again` |
-| `system_down` | The system answers again. A status page Muxxy could not read is `unreadable`, never up. | `outside_observed` | `run_again`, `rerun_check` |
-| `change_not_merged` | Every issue in the task's `waits_on` closed. Once the planner found no issue that makes the change, the default branch moved past the run's base. | `issue_closed`, of those issues. `pull_request_merged`, in the task's repo. | `find_change`, `run_again`, `review_again`, `edit_issue`, `run_new_text`, `open_goal` |
-| `check_limit_low` | The default branch changed a workflow file | `issue_closed`, of the issue that raises the limit. `pull_request_merged`, in the task's repo. | `rerun_check` |
-| `too_big` | Only an edit or a split | `task_stop_changed`: new words | `stronger`, `split`, `edit_issue`, `run_new_text` |
-| `issue_text` | Only an edit | `task_stop_changed`: new words | `stronger`, `split`, `edit_issue`, `run_new_text` |
-| `disk_full` | Disk per run is above the stop's `limits`, or an edit | `config_changed` | `raise_disk`, `edit_issue`, `run_new_text` |
-| `no_model_key` | The payer has a key for a provider the task's tier can use | `user_key_set`, by the payer | `add_model_key` |
-| `no_github` | The person's connection works | `github_connected`, by that person | `reconnect_github` |
-| `app_missing` | The App reaches the repo with the permission the error named | the timer | `install_app` |
-| `sandbox_refuses` | A sysadmin says so, or an edit. The refusal is free text, so Muxxy cannot check it. | `task_stop_changed`: fixed, or new words | `allow_in_sandbox`, `setting_fixed`, `edit_issue`, `run_new_text` |
-| `not_a_muxxy_dev` | The goal's owner is one | `user_role_changed`, of the owner | `make_muxxy_dev` |
-| `setting_wrong`, `muxxy_failed` | A sysadmin says so. Muxxy cannot check every setting an error may name. | `task_stop_changed`: fixed | `setting_fixed` |
-| `money_task` | A person gives the task money | a person | `spend_again`, `spend_more`, `split` |
-| `money_goal` | The goal has room (below) | `goal_changed`, when its budget changed. The timer finds room that other tasks gave back. | `raise_goal_budget` |
-| `findings` | A review passes at the pull request's commit | the timer | `fix_stronger`, `fix_again`, `merge_as_is`, `start_over` |
-| `fix_unfinished` | A review passes at a newer commit | the timer | `fix_stronger`, `review_again`, `merge_as_is`, `start_over` |
-| `conflict` | The pull request does not conflict | the timer | `resolve_and_merge`, `start_over` |
-| `check_failing` | The commit's checks pass | the timer | `rerun_check`, `fix_stronger`, `fix_again`, `merge_as_is` |
-| `pull_closed` | The pull request is open | the timer | `reopen_pull_request`, `start_over` |
-| `merged` | At once: the work is done | | `end_merged` |
-
-**Words can change** five of these: `too_big`, `issue_text`, `disk_full`, `sandbox_refuses` and `change_not_merged`. An
-edit of the issue starts a task that one of them stopped, and no other.
-
-A page never reads GitHub, a tracker or a provider to draw buttons. The Task Manager reads those conditions on its pass
-and saves the answers in a new nullable column of the task's standing, canceled tasks included.
-
-**The change a task needs first** is found as today. A run, a fix run or a review can say that the work needs another
-change merged first. The planner then finds the open issue that makes it, or files one, once per issue
-(`remedies.first_change`), and writes it in `waits_on`. The task waits for that issue and for nothing else, so an
-unrelated merge never pays for a run that would stop the same way.
-
-An empty `waits_on` can also mean that the planner has not looked at this stop yet. So the default branch counts only
-once the planner has looked and found no issue. Until then the condition holds: while `first_change.due` is true, and
-while an open goal has an open issue that the task's own issue or its plan names. Both are today's rules.
-
-For a task a person canceled, the planner finds and files nothing, so `due` is false for it. The sweep still takes a
-closed issue off its `waits_on`, which today it does only for a failed or unresolved task. Without that, a wait on an
-issue no goal has would never end. A cancel clears the reason from the task's row, so the sweep and `due` read the stop
-that stands.
-
-**Room in the goal's budget** is one function, `budget_request.room(goal, need)`. The goal's share for this task must
-cover what its next run needs: what its last run of that kind cost, and at least $0.10. `_grant` asks this now, and
-admission asks a weaker question, so a task can be started only to be held. Both call the one function.
-
-**Too big** keeps the test of `too_large.py` and drops its need for the status `failed`, so a cancel does not hide it.
-The task has no pull request, and one of these is true:
-
-- it stopped on turns or time. It is also of high complexity, or its last run was on the strongest tier it may use, or
-  it used more turns than its size allows;
-- it is the second stop of its streak on `spend_limit` or `cut_off`.
-
-`sizing_api.outgrown`, `auto_split.splittable` and the Split dialog ask this one test of the stop that stands.
-
-## How a change reaches a stopped task
-
-Muxxy records an event for each change its pages and passes act on, and an event wakes the Task Manager. For a stopped
-task three links are missing:
-
-- **It does not hear every change that can help.** A model key, a GitHub connection, a person's role and a goal's budget
-  all have events. None of them wakes the Task Manager.
-- **It can look at the task and read an old answer.** It keeps each repo's newest commit for 5 minutes
-  (`loop.BASE_SECONDS`), and whether a person has a model key for 30 seconds (`user_keys_api.HELD_SECONDS`).
-- **It can hear a change and not look at the task.** `waits.py` says a merge ends the wait of a task that needs a change
-  no issue makes. `pull_request_merged` does wake the Task Manager. But it names only the task that merged, so
-  `loop.reached` leaves the waiting one out, and the timer finds it later. `tests/test_waits.py` checks that an event
-  wakes the pass. Nothing checks that the pass then looks at the task.
-
-### One path
-
-1. A change is saved, and its event says what changed: a task, a goal, an issue, a repo or a person.
-2. The event wakes the Task Manager. Its turn drops what it kept about that thing, and looks at each stopped task whose
-   condition waits on it.
-3. It reads the condition, saves the answer, and works out the steps with `decide.offered`.
-4. When the condition is over and Muxxy may start the task, it does, through `check`.
-5. Otherwise, when the steps differ from the ones it saved last, it records `task_standing`. Every page that shows the
-   task, and Needs you, then read `of` again. Today that event is sent only when the task's situation changes.
-6. The timer's turn does the same for every stopped task.
-
-For example, a task stopped for want of a model key. Its owner presses Add a model key, which is noted on the stop, and
-saves the key in Settings. `user_key_set` names them. The Task Manager looks at the tasks that wait on that person's
-key, finds the condition over, and starts them. Nobody goes back to the task to press anything.
-
-### One rule for which tasks an event reaches
-
-A task's standing gains two nullable columns: `condition`, and `about`, the things it waits on. By the condition,
-`about` holds:
-
-| Condition | `about` |
-|---|---|
-| `no_model_key` | The email of whoever pays for the task |
-| `no_github` | The email of whoever the goal acts as (`acting.of_task_row`), who may not be the payer |
-| `not_a_muxxy_dev` | The email of the goal's owner |
-| `change_not_merged` | The issues it waits for, and the repo |
-| `check_limit_low` | The issue that raises the limit, and the repo |
-| `money_goal` | The goal |
-
-`loop.reached` takes a stopped task in three cases:
-
-- The event names the task or its own issue, whatever the event's type.
-- The event names something in `about`, and its type is in the condition's entry.
-- The event is `task_status_changed` or `change_found`, and it names an issue in `about` or that issue's task. The first
-  says the blocker stopped or started. The second finds a close whose event was lost.
-
-A goal's changed status still reaches every task of that goal, and `base_check_ran` every task in its repo, as today.
-
-So a waiting task's page shows at once that a person canceled the issue it waits for. When that issue's task fails, the
-page shows it at the timer's next turn, because `dependency` reads where the other task stood before this turn.
-
-An event that names nothing, such as `config_changed`, reaches every task but an `unread` one, as today: each look at
-that one asks a model, so only the timer looks again.
-
-This replaces the code in `reached` that handles one kind of wait by itself, and `left_to_timer` for the other stopped
-tasks. A new condition is a row in the table and an entry in `waits.py`, with no code in the Task Manager. `nothing` and
-`merged` are over at once. They are no wait, so they have no entry.
-
-### What changes in the events
-
-| Event | Change |
-|---|---|
-| `task_stop_changed` | New. It names the task and its stop, and says `what`: `pressed`, `splitting`, `split_ended`, `fixed`, `new_words` or `waits`, when a stopped task's `waits_on` changed. That write sends nothing today. It changes `task` and `needs`. |
-| `user_key_set`, `github_connected`, `user_role_changed` | Each wakes the Task Manager. `passes.Woken` gains `people`: who did it, for an event whose `CHANGES` names a kind in `types.OWN`, and the payload's `email` for a role. Without it such an event names nothing, and one new key would make the Task Manager read every open task. `user_keys_api` forgets what it kept of that person before it sends `user_key_set`. Today it does so later, and not at all when the gateway fails. |
-| `goal_changed` | It wakes the Task Manager for a changed budget too. Today it does only for a changed status (`wakes.status_changed`). |
-| `pull_request_merged` | Version 2 names the repo. `reached` takes a repo's every task only for `base_check_ran`, so a merge reaches just the tasks that wait for one. The turn reads that repo's newest commit again. |
-| `pull_request_closed`, `issue_added`, `issue_dropped`, `issue_split`, `issue_split_undone` | Each wakes the Task Manager for the one task or issue it names, since a rule under Before any step reads it. A goal that takes an issue sends `issue_added`. `issue_joined` comes only once it makes the task. |
-| `kill_switch_changed` | It wakes the Task Manager, except as a drain starts. |
-| `task_stopped` | Version 2 says who has the first step, the owner or a sysadmin (see Muxxy's own failures). When the task has a row in `tasks.stop`, the event's id comes from that row, so the stop is told once. A blocked or ready task has none and keeps an id of its own. |
-
-**The stop's own columns are announced.** `announced.FIELDS` gains `pressed_step`, `splitting_at` and `fixed_at` of
-`tasks.stop`, with `task_stop_changed` and the functions that write them. The row and its answer are written with a
-status, which `task_status_changed` tells. The watch reads the newest stop of each stopped task in an open goal. Today
-it stops reading a task that failed or was canceled, so a later change to one that sent no event is never found.
-
-The watch matches a row to its event by the row's name, and knows only tasks, goals and issues. So a stop's row goes by
-the stop's own id, and `_said` reads that id from the event. By the task's id, each new stop would look like a press
-that was taken back. `_read` keeps the stops it read for the next reading, and `_report` names the stop's task, so
-`change_found` reaches it.
-
-**An event says where to look, never what to do.** Each turn reads the records again. A lost event costs a wait for the
-timer's next turn, about a minute. One sent twice starts nothing twice, since `check` locks the row and the stop is
-answered. The caps below hold however a turn began.
+- **Is the task too big for one run?** `sizing_api.outgrown`, `auto_split.splittable` and the Split dialog ask
+  `too_large.py`, which needs the status `failed`, so a cancel hides the answer. They ask the test `stop_steps` uses,
+  of the stop that stands.
+- **Has the goal room for the next run?** Admission asks a weaker question than `budget_request.room`, so a task can
+  be started only to be held. Both call the one function.
 
 ## Steps
 
-A run starts from one of three places: **the work** the last run left, **the pull request**, or **the base**. The step
-says which, where `failures.goes_on` guesses it from the status today.
-
-| Step | Label | What it changes | Starts from | Uses |
-|---|---|---|---|---|
-| `run_again` | Run again | Nothing: what stopped it is over | The work, or the pull request. For `needs_work` with no pull request the base, since the old work lacks the change that merged. | `requeue` retry |
-| `run_from_start` | Run again from the start | Sets the last run's work aside | The base | `requeue` retry |
-| `stronger` | Run on a stronger model | The tier | The base | `requeue`, `complexity: high` |
-| `split` | Split into smaller issues | The issue | No run of this task | the Split dialog |
-| `edit_issue` | Edit the issue | The issue's words | The base, once they change | the tracker's page, then `run_new_text` |
-| `run_new_text` | Run again with the new text | The issue's words, already changed | The base | `requeue` retry |
-| `spend_again` | Run again with another $25 | The count of what it spent | The work, or the pull request | `requeue` |
-| `spend_more` | Run again with up to $50 | The task's limit: twice what it was, up to the task ceiling. Not offered at the ceiling. | The work, or the pull request | `requeue`, `max_usd` |
-| `open_goal` | Open the goal | What holds the issue this one waits for: set aside, in no open goal, or waiting for this one | No run by itself | the goal's page |
-| `raise_goal_budget` | Raise the goal's budget | The goal's budget | No run by itself | the goal's budget form |
-| `add_model_key`, `reconnect_github`, `install_app` | As today | What only that person can give | No run by itself | Settings, GitHub |
-| `allow_in_sandbox`, `raise_disk`, `make_muxxy_dev` | Allow it in the sandbox, Raise Disk per run, Make the owner a Muxxy dev | A sysadmin's setting | No run by itself | its settings page |
-| `setting_fixed` | It's fixed, run it again | A sysadmin says so, for every task with the same `error_key` | The work, or the pull request | `requeue` for each |
-| `fix_stronger` | Fix it with a stronger model | The model that fixes | The pull request | `requeue`, `complexity: high` |
-| `fix_again` | Try another set of fixes | A new set of fix rounds | The pull request | `requeue` retry |
-| `review_again` | Review it again | The review run | The pull request | `requeue` retry |
-| `rerun_check` | Run the check again | The check's run | The pull request | `requeue` retry |
-| `ask_again` | Ask for approval again | The approval's day | The work | `requeue` retry |
-| `find_change` | None: Muxxy's own | The issue the task waits for | No run of this task | `first_changes.look` |
-| `end_merged` | None: Muxxy's own | The task ends as merged | No run | `closed` |
-| `resolve_and_merge`, `merge`, `merge_as_is`, `open_pull_request`, `reopen_pull_request`, `start_over` | As today | As today | The pull request, or the base for `start_over` | as today |
-| `cancel` | Cancel the task | Ends the work. Never counted as a fix. | No run | as today |
-
-The table names the route a person's press takes. Muxxy's own steps go through `drive`, which keeps the count of what
+`steps.py` names the route a person's press takes. Muxxy's own steps go through `drive`, which keeps the count of what
 the task spent and adds one to its sends. On a failed task `drive` sends `retry`. On a parked one it sends `review`, for
 `resolve_and_merge` too, and `merge` only when a review passed at that commit and the goal merges by itself. `requeue`
 starts both counts from nothing, so Muxxy uses it only for a start that a person's earlier press asked for.
@@ -466,125 +155,22 @@ an outage is not today. Two rules bound it:
   its person's steps: a busy branch moves during any run, and an issue can close without the change.
 - After 5 such starts since a person last pressed a step, Muxxy stops starting it and offers `run_again`.
 
-## The table
+**When a condition is over,** Muxxy starts the task through `check`, as `decide.py` says. At Ask, or after a person's
+cancel, it does so only when a press asked for it. Otherwise it offers the start as a step.
 
-Each row lists every reading that shares its condition and steps. Muxxy's own steps run at the levels of autonomy that
-allow them today. A person's steps are in order, best first. Each list ends where it says: nothing is added after it.
+**A press asks for a start** when it is noted on the newest stop. So a cancel after a press withdraws it, and Cancel on
+a canceled task that waits on a press does the same. A sysadmin's press does not start a task that a person canceled.
+A drain for a deploy or a resize of the VM is not the kill switch: a press then queues the task, and it starts once the
+drain ends.
 
-"Back to its review" in the last column means `merge` when a review passed at the pull request's current commit and the
-goal merges by itself, and `review_again` otherwise.
-
-| Reading | Condition | Muxxy's own steps | A person's steps, in order | When it is over |
-|---|---|---|---|---|
-| `WorkerShutdown`, `TimeoutError`, `PlannerUnavailable`, `BudgetUnavailable`, `sandbox_broke`; a transient failure read from words | `nothing` | `run_again`, with today's tries and waits | Once those are used, off, or too old: `run_again` once, then `muxxy_failed` | |
-| `SandboxUnavailable`, `HarnessUnavailable`, `ServiceLost`, `harness_error`, `server_shutdown`, `GatewayUnavailable`, `model_error`, `every_candidate_failed`, `no_attempt_finished`; any other outside system | `system_down` | Wait. With no outage seen, `run_again` with today's tries and waits. | While it is down, none, and the page names it. Once it is up and those are used: `run_again` once, then `muxxy_failed` | Muxxy: `run_again` |
-| `checks_stopped_outside` | `system_down` (GitHub Actions) | Wait | While it is down, none. Then `rerun_check` once, `open_pull_request` | Muxxy: `rerun_check` |
-| `needs_work`, from a run, a fix run or a review | `change_not_merged` | `find_change` once, then wait | While an issue makes the change, none. When nothing will close that issue (`rules.IN_THE_WAY`), a link to the first step of that issue's own stopped task. When there is no such task, or it has no step, today's sentence and `open_goal`. With no issue, after a day or with no tries left: `edit_issue`, then `run_again` labeled "The change it needs is merged, run it again" | Muxxy: `run_again`, or with a pull request `review_again`, which brings the base in first |
-| `check_limit_low` | `check_limit_low` | Wait | None on the task. The repo's one need raises the limit, as today. | Muxxy: `rerun_check` |
-| `check_limit_unknown`, `check_stopped`, `merge_refused_check_stopped` | `check_failing` | `rerun_check` | `rerun_check` once, `merge_as_is` when its review passed, `open_pull_request` | Muxxy: back to its review |
-| `max_turns`, `turn_limit`, `max_minutes`, `time_limit`; diagnosis `limit`; no pull request | `too_big` | `stronger`, then `split` | `stronger` when there is one to try and the run was within its size's turns; else `split`, `edit_issue` | An edit starts it |
-| The same, on a run that fixes an open pull request | `fix_unfinished` | `fix_stronger` | `fix_stronger` when there is one to try, `open_pull_request`, `merge_as_is` when a review left findings, `start_over` | Muxxy: back to its review |
-| `cut_off` | `issue_text`, or `too_big` | None | `stronger` when there is one to try, `split` when it is `too_big`, `edit_issue` | An edit starts it |
-| `nothing_changed`; diagnosis `no_change` | `issue_text` | `stronger` | `stronger` when there is one to try, else `edit_issue` | An edit starts it |
-| `workflow_change_insecure` | `issue_text` | `stronger` | `stronger` when there is one to try, else `edit_issue` | An edit starts it |
-| `DiskLimit` | `disk_full` | None | `edit_issue`; a sysadmin's `raise_disk` | Muxxy: `run_again` |
-| `NoModelKey`; permission `model_key` | `no_model_key` | None | `add_model_key` | Muxxy: `run_again` |
-| Permission `github_connection` | `no_github` | None | `reconnect_github` | Muxxy: `run_again` |
-| `GrantMissing`, `RepoNotInstalled`; permissions `github_app`, `github_app_permission` | `app_missing` | None | A sysadmin's: `install_app` | Muxxy: `run_again` |
-| `sandbox_blocked`; permission `sandbox` | `sandbox_refuses` | None | `edit_issue`; a sysadmin's `allow_in_sandbox`, then `setting_fixed` | An edit starts it |
-| `HarnessConfigError`, `ImageMissing`; diagnoses `config`, `grant_refused` | `setting_wrong` | None | A sysadmin's: the setting's page when the error names one, `setting_fixed` | The press starts it |
-| `NotAMuxxyDev`; diagnosis `not_held` | `not_a_muxxy_dev` | None | A sysadmin's: `make_muxxy_dev` | Muxxy: `run_again` |
-| `spend_limit`, `spend_limit_used`, `fix_spend_used`; diagnosis `spend_limit` | `money_task` | None | `spend_again` once, `split` when it is `too_big`, `spend_more`, `open_pull_request` when there is one | The press starts it |
-| `run_cleanup_failed` | `money_task` | None | `spend_again` once, then `muxxy_failed` | The press starts it |
-| `goal_budget_ended` | `money_goal` | None | `raise_goal_budget` | Muxxy: `run_again` |
-| `fix_rounds_used`, `fix_changed_nothing`, `insecure_no_round`; diagnosis `fix_rounds` | `findings` | `fix_stronger`, then `start_over` where today's rules allow it | `fix_stronger` when there is one to try, `fix_again` once, `merge_as_is`, `open_pull_request`, `start_over` | Muxxy: back to its review |
-| `checks_still_fail` | `check_failing` | `fix_stronger` | `fix_stronger` when there is one to try, `open_pull_request`, `rerun_check` once, `merge_as_is` | Muxxy: back to its review |
-| `conflict_unresolved`, `clean_conflict_no_round`; diagnosis `clean_conflict` | `conflict` | `resolve_and_merge`, then `start_over` for `conflict_unresolved` | `resolve_and_merge` once, `open_pull_request`, `start_over` | Muxxy: back to its review |
-| `pull_left_closed` | `pull_closed` | None | `reopen_pull_request`, `start_over` | Muxxy: `rerun_check` |
-| `reviewer_limit`, `reviewer_disk_limit`, `reviewer_cut_off`, `reviewer_no_verdict`; diagnosis `no_verdict` | `nothing` | `review_again`, with today's tries and waits | `review_again` once, `open_pull_request` | |
-| The same, with no pull request: the security review of a change to a workflow file | `nothing` | `run_again`, with today's tries and waits | `run_again` once, then `muxxy_failed` | |
-| `workflow_change_not_approved` | `nothing` | None | `ask_again` | |
-| `merge_checks_pending`, `merge_checks_no_output`, `merge_checks_fix_nothing`, `merge_checks_rounds_used`, `merge_checks_spend_used`, `merge_checks_fix_unfinished` | `merged` | `end_merged` | None on the task. The default branch's own repair has the failure (below). | |
-| `unknown`; diagnosis `grant_spend_limit` | `nothing` | None | `run_again` once, then `muxxy_failed` | |
-| `muxxy_failed` | `muxxy_failed` | None | None for the owner. A sysadmin's: `setting_fixed`. | The press starts it |
-
-`muxxy_failed` is no recorded cause: it is where a row sends a task once its list is used. The diagnoses `model` and
-`infrastructure` read as the outage row.
+**A step pressed in a met goal** reopens the goal in the same action, as `aside_api` does today, and takes the issue
+back.
 
 **After a merge.** The six `merge_checks_*` kinds stop once the pull request has merged. The issue's work is done, and
 the failure belongs to the default branch. `end_merged` first calls `base_repair.look` for the repo, which runs failed
 checks on the branch's newest commit again. Then it closes the task as merged. From an active goal's sweep,
 `planner/base_fix.py` starts one fix task or asks once. Without that call nobody would look at a commit whose checks
 never finished, until another task did.
-
-### Before any step
-
-`decide.py` applies these to every row. When two of them name a first step, the earlier one wins. The goal's room is
-decided last, since it depends on which step came first.
-
-**The goal**
-
-- **The task's issue left it** (`membership.gone`). No steps, whatever the goal's status. `gone` reads which goal has
-  the issue as `store.HOLDS`. Today it reads as the person asking, whom the row rules keep from another person's goal.
-  When another goal has the issue now, the page links to that goal, or says "another person's goal" to someone who may
-  not see it. Otherwise it says the issue was removed. A run from here would work on an issue this goal no longer
-  decides about.
-- **It was canceled.** No steps. The page says to reopen the goal.
-- **It was met.** An issue it set aside keeps its steps. Pressing one reopens the goal in the same action, as
-  `aside_api` does today, and takes the issue back.
-- **It is paused, stalled, planning or reviewing.** Steps that start a run are left out, and the page names the goal's
-  own step. Split, Edit the issue and a sysadmin's settings stay.
-- **It has no room for the first step's run** (decided last). The steps that start a run are left out.
-  `raise_goal_budget` takes their place when the goal is below the most a goal may spend (`max_goal_usd`). At that
-  ceiling the page says so, and a sysadmin gets the setting's page. When the first step starts no run, it stays first,
-  and the page adds one line on what the goal has left.
-
-**The system**
-
-- **The kill switch is on, or a system a run needs is down.** No step that starts a run. The page says why. A drain
-  for a deploy or a resize of the VM is not the switch. A press then queues the task, and it starts once the drain ends.
-
-**The issue and its pull request**
-
-- **The issue is split, or being split.** No steps. Its card offers Undo split when that applies (see A split).
-- **The pull request merged.** `end_merged`.
-- **A person closed the pull request.** `start_over`, when the task may start over.
-- **A security finding stands.** No `merge` and no `merge_as_is`. Such a stop is over only when a security review
-  passes. A code review can have passed at the same commit, because the security review runs after it.
-- **A review passed at the current commit.** `merge` comes first. It does not when a conflict, a failing check or
-  missing GitHub access still stands: then the row decides.
-- **Someone pushed since the stop.** `review_again` comes first, unless a missing key, setting or connection still
-  stands.
-- **A pull request is open.** `stronger` becomes `fix_stronger`, and `split` is left out. `edit_issue` gives way to
-  `open_pull_request` and `start_over`, since a run after an edit would go on at its review with the old change.
-- **The task is failed or canceled.** Its pull request cannot be merged from there, since `store.MERGEABLE` is `ready`
-  and `review_unresolved`. `run_again` stands in for `merge` and takes it back to its review. `merge_as_is` is left out.
-
-The Task Manager reads the pull request of every stopped task that has one. Today it skips most failed ones.
-
-**The step and the person**
-
-- **The step cannot apply.** `split` and `edit_issue` need an open issue in a goal the sweep reads. `start_over` needs a
-  pull request Muxxy opened. A review-only task is never merged.
-- **The step is not this person's.** They see who has it, and no button.
-- **No step is left, and nobody else has it.** The page says "Start a new task with a smaller or clearer request", and
-  offers Cancel. This happens to a task with no issue.
-- **What stopped it is over.** The table's last column applies. At Ask, or after a person's cancel, Muxxy starts the
-  task only when a press asked for it. Otherwise it offers the start as a step.
-
-**A press asks for a start** when it is noted on the newest stop. So a cancel after a press withdraws it, and Cancel on
-a canceled task that waits on a press does the same. A sysadmin's press does not start a task that a person canceled.
-
-### What VL-16755 gets
-
-Its newest stop is a person's cancel, so the stop before it is read: `max_turns`, at 81 turns, answered by Muxxy with
-`stronger`. The canceled run opened no pull request, so it did not get past that stop, which stands. It used 152 turns,
-more than 81, on the strongest tier, so the stronger model was tried. The task is too big by the test.
-
-The page says "The task ran out of turns, and a stronger model did not finish it either." It offers **Split into smaller
-issues**, then **Edit the issue**. Neither starts a run of this task. The goal has $2.14 of its $100 left, which is the
-most a goal may spend by default. So one line says the smaller issues wait until the goal has more, and that a sysadmin
-can raise that limit.
 
 ## Canceled by a person
 
@@ -603,6 +189,10 @@ A person who cancels a task has decided. Muxxy does not start it again unless th
   too, as one its goal set aside before it was met, and then the page links to it the same way. The rest have no stopped
   task whose step could help: an issue set aside before it had a task, one no goal has, and two that wait on each other.
   They keep today's sentence and offer Open the goal.
+- **A canceled task that waits for another change** keeps a true `waits_on`. `first_changes.look` reads only failed and
+  unresolved tasks today, so a canceled one's wait on an issue no goal has would never end. It also takes a closed issue
+  off that list for a canceled task. A cancel clears the reason from the task's row, so it reads the stop that stands.
+  It finds and files nothing for such a task.
 - **A healthy run that was canceled** offers `run_again`, from the work it left, then `run_from_start`. Muxxy keeps a
   canceled run's folder for 2 days by default (`closed_run_days`). After that, only `run_from_start` is offered.
 - **One canceled before it ran** offers the same step labeled Run it. `requeue` then sends it to `blocked` when it has a
@@ -648,7 +238,7 @@ Each of these calls it, and does what it answers:
   holds it and before it locks the task's areas. So an edit made while the task waits for a sandbox counts too, and the
   areas are the new ones.
 
-When the tracker does not answer, the press is refused, as for any system a run needs (see Before any step), and a
+When the tracker does not answer, the press is refused, as for any system a run needs, and a
 queued task waits.
 
 So a stronger model, a start over or a key that arrives later all run the new words, where today they run the old ones.
@@ -865,6 +455,9 @@ Run again gives them work that is not theirs.
 - **A sysadmin is told once.** Today `task_stopped` puts every stop in another user's goal in each sysadmin's Inbox.
   When a sysadmin has the first step, as here or for a setting, the need tells them, and `informs._task_stopped` leaves
   that stop out. A stop whose first step is the owner's stays in the Inbox.
+- `task_stopped` gains version 2, which says who has the first step, the owner or a sysadmin. When the task has a row
+  in `tasks.stop`, the event's id comes from that row, so the stop is told once. A blocked or ready task has none and
+  keeps an id of its own.
 - An `unknown` that arrives here is how a missing row is found.
 
 ## Error cases
@@ -899,33 +492,28 @@ Each surface draws `of`, and decides nothing:
 
 A group's "all" button is drawn only when the first step is the same for every task in it.
 
+When another goal has the task's issue now, the page links to that goal, or says "another person's goal" to someone who
+may not see it. When the goal has no room for the next run, the page adds one line on what the goal has left. When no
+step is left and nobody else has the task, it says "Start a new task with a smaller or clearer request" and offers
+Cancel.
+
+For VL-16755, the page says "The task ran out of turns, and a stronger model did not finish it either." It offers
+**Split into smaller issues**, then **Edit the issue**. One line says the smaller issues wait until the goal has more
+money, and that a sysadmin can raise that limit.
+
 Some actions on other records can start a stopped task. An accept of Fix with AI is an edit. An approver's review again
 (`approval_api.py`) goes through `check`. Undo split and Improve again on a document start new work that a person asked
 for, and take no `Checked`. A goal's resume and reopen start only what the rules above let start.
 
-`said.py` keeps one sentence for each stop and one label for each step, as `docs/specs/needs-one-place.md` asks. Its
-sentences that end in "then retry the task" are rewritten to say what happens after the step, such as "The task starts
-by itself once you add the key."
+`said.py` keeps one sentence for each stop and one label for each step, as AGENTS.md asks. Its sentences
+that end in "then retry the task" are rewritten to say what happens after the step, such as "The task starts by itself
+once you add the key."
 
 ## Build plan
 
-Each part is one pull request, merged in order. Part 5 is two.
+Each part is one pull request, merged in order. Part 5 is two. The numbers start at 4 because the code and the pull
+requests name the parts by them.
 
-1. **Record.** `tasks.stop`, its writers and answers, `stops.standing`, the five other additions, `task_stop_changed`
-   and the announced columns. No page changes.
-2. **Decide.** The package and `of`. Add `mh stop-steps`, which reads production's stopped tasks and prints, for each,
-   what today's rules offer, what `of` offers, and how its next run ended. It writes nothing. For each cause it counts
-   the past retries the new rules would have refused, what those that failed the same way cost, and how many went on to
-   pass. It reads closed tasks too, since a retry that passed ends in one. An old record may lack what a decision needs,
-   such as the issue's words at that time. Those are counted apart, never as agreeing. From this part on, the Task API
-   also works out `of` before each retry changes the task, a person's or Muxxy's. It notes on the stop whether `of`
-   offered that step (nullable `was_offered`), and the command says how the run after it ended. Part 6 waits until both
-   have been read: a row that would have refused retries that passed is corrected first. It also counts stops where a
-   provider refused the payer's own key or credit, which read as an outage today and would need their own reading.
-3. **Events find the stopped task.** The standing's `condition` and `about`, `Woken.people`, the wakes in the table of
-   events, the one rule in `reached`, the conditions in `waits.py`, and `task_standing` when the steps change. The Task
-   Manager still acts by today's rules. `task_stopped` keeps version 1 until part 6 adds a sysadmin's needs. From this
-   part on, a task that waits for a merge goes on at the merge.
 4. **Every start is checked under the lock.** `Checked` in the store. It refuses a start when the task or its stop
    changed since they were read, or while its issue is being split. It does not yet refuse a step the table leaves out.
    `refresh` and its callers.
@@ -933,13 +521,18 @@ Each part is one pull request, merged in order. Part 5 is two.
    The first adds what nothing uses yet: `start`, `finish` and `end` by the planner's id, `splits_ended`, the store's
    refusals for a marked task, the one renewal after an undo, and the adapters' search among closed issues. The second
    adds `planner.split`, the pass, Undo, `splits.missing`, the need, the card and what a new lead does once. Part 5
-   needs parts 1 and 4 only.
+   needs part 4 only.
 6. **Muxxy acts from it.** The optional `step` on the retry route, `NotOffered`, and `pressed`; the Task Manager's and
    `auto_split`'s own steps; the start once a condition is over, or after an edit; version 2 of `task_stopped`;
    `end_merged`; a person's cancel; a sysadmin's need for each stop whose first step is theirs. Those are the stops
    version 2 leaves out of the Inbox. Steps on a `ready` task pass as they do today until part 8. This comes before the
    pages, because their sentences promise it. A page from before part 7 sends no step, and is answered by the rule for a
-   caller that sends none (see Steps).
+   caller that sends none (see Steps). Before Muxxy starts anything from this answer, it also closes these gaps:
+   - Muxxy's own `start_over` needs what is left of the task's money to cover a coding run, and its own merge that still
+     needs a security review costs a review. A task that makes several attempts at once needs room for one at least.
+   - The activities that clone, publish and merge turn `GrantMissing` into a plain `CodeHostError`, so their stops do
+     not say which permission the App lacked.
+   - `mh stop-steps` and `was_offered` are read first. A row that would have refused retries that passed is corrected.
 7. **Every page reads it.** The surfaces above, the new labels, and the deletions they allow.
 8. **Holds and merges.** A held task's step (`holds.LIFTED_BY`), a held issue's (`actions.LIFTS`) and a ready pull
    request's moves (the rest of `moves.ranked`) move in with their rows as they are, and `moves.py` goes.
@@ -953,32 +546,10 @@ A part that adds a wake or an event also adds its row to `signals.ROWS` and writ
 
 No test calls a model, a tracker or GitHub.
 
-- **Every reading in every state.** Each cause, permission, outside system and diagnosis, with and without a pull
-  request: the first stop; the same stop after each step in turn; canceled early, late and before it ran; the condition
-  over and unreadable; no room in the goal, below and at its ceiling; the goal paused, met and canceled; a system down;
-  the issue split. The steps are checked against one recorded file, so a changed row shows as a change to that file.
-- **Nothing merges unreviewed.** For each row on a pull request, its checks pass or its conflict clears with no review
-  at that commit, and Muxxy sends it to review. One whose code review passed and whose security review did not offers no
-  Merge.
-- **No wrong step,** over all of those. Each offered step is one its condition lists, or its condition is over or
-  nothing is in the way, or it is `open_pull_request` or `cancel`, or a rule under Before any step names it. None is
-  offered after it was tried. None starts a run with no room or a needed system down. None is one its route would
-  refuse, such as a merge of a failed task.
-- **Every start Muxxy makes is bounded,** over all of those: repeated until it stops, by its caps, its 5 starts by a
-  condition or its 3 by an edit. A `needs_work` task on a branch that moves during every run ends at its person's steps,
-  not with a sysadmin.
-- **No dead end,** over all of those: a step this person may press, a named owner, or a named wait.
-- **No old stop comes back.** These never show the old stop's steps: a review stop, start over, cancel; a money stop, a
-  pushed fix, cancel; a turn stop, a run that opens a pull request, cancel, run again, cancel.
+- **Every start Muxxy makes is bounded,** over every reading in `tests/stop_steps/every_reading.json`: repeated until it
+  stops, by its caps, its 5 starts by a condition or its 3 by an edit. A `needs_work` task on a branch that moves during
+  every run ends at its person's steps, not with a sysadmin.
 - **Every surface agrees** on the first step: the page, the needs list, the card, Unstick and the tracker's comment.
-- **An event reaches the task.** For each condition and each event in its entry: a task that waits on it, and one like
-  it that waits on another person, issue, repo or goal. The event alone, with the timer an hour away, moves the first
-  and leaves the second as it was. A condition whose event cannot name what it waits on fails. So does a rule under
-  Before any step that names neither an event nor the timer.
-- **The watch.** A press with its event reports nothing, and neither does a second stop of the same task. A press with
-  no event is found once, and `change_found` names the task.
-- **Pages hear of new steps.** Each change that alters the steps records one `task_standing`. One that alters nothing
-  records none.
 - **The change it needs first.** A branch that moved starts nothing before the planner has looked at the stop. An
   unrelated merge starts nothing while an issue makes the change. That issue's close starts the task once. With no
   issue, a merge in its repo starts it, also when the branch was read a moment before. A merge in another repo does not.
@@ -1021,10 +592,8 @@ No test calls a model, a tracker or GitHub.
   goal open.
 - **Splits from before.** One with no row reads as before, one the intake began is finished, and an empty claim is let
   go as the planner takes the lead. A page from before reads the answers of both routes.
-- **VL-16755** as a recorded case gives the steps above.
-- **Guards.** `tests/stop_steps/test_one_home.py` fails code outside the package that picks a step from a cause, a store
-  call with no `Checked` outside those named, a cause, permission or diagnosis with no row, and a console file that
-  chooses a stopped task's buttons.
+- **Guards.** `tests/stop_steps/test_one_home.py` also fails code outside the package that picks a step from a cause, a
+  store call with no `Checked` outside those named, and a console file that chooses a stopped task's buttons.
 
 These change with it: `tests/test_principles.py`; in `tests/supervisor/`, `test_one_wording`, `test_causes`,
 `test_cause_lifts`, `test_every_ending`, `test_served_moves`, `test_too_large`, `test_goes_on`, `test_moves` and

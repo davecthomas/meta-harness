@@ -1,0 +1,134 @@
+# Created by Muxxy in run t-0cfdf34512da:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
+
+"""spoken.py: the entries a route declares, the hash, the sysadmin mark and the phrase rules."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi import Depends, FastAPI
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+from meta_harness import access_levels, spoken
+from meta_harness.spoken import Input, Spoken, Unspoken
+
+PHRASES = ("pause {goal}", "hold off on {goal}", "stop starting tasks on {goal}")
+PAUSE = Spoken("Pauses the goal.", PHRASES, takes={"goal_id": Input.goal()})
+
+
+def _admin_path() -> str:
+    """A path the table gives to the admin alone, found in the table so the test follows it."""
+    for path in access_levels.PATHS:
+        asked = access_levels.asks("GET", path)
+        if asked and spoken._sysadmins_only("GET", path):
+            return path
+    raise AssertionError("no admin-only path")
+
+
+def _app(says: str = "Pauses the goal.") -> FastAPI:
+    app = FastAPI()
+
+    @app.post("/v1/goals/{goal_id}/pause", openapi_extra=spoken.route(Spoken(says, PHRASES, {"goal_id": Input.goal()})))
+    def pause(goal_id: str) -> dict:
+        return {}
+
+    @app.get("/v1/signin", openapi_extra=spoken.route(Unspoken("Signing in is not spoken.")))
+    def signin() -> dict:
+        return {}
+
+    @app.get("/v1/plain")
+    def plain() -> dict:
+        return {}
+
+    @app.post("/v1/flagged", openapi_extra=spoken.route(Spoken("Does a thing.", PHRASES, admin=True)))
+    def flagged() -> dict:
+        return {}
+
+    @app.get(_admin_path(), openapi_extra=spoken.route(Spoken("Reads a thing.", PHRASES)))
+    def table_admin() -> dict:
+        return {}
+
+    spoken.register(app, "planner")
+    return app
+
+
+def _by_id(found: list[dict]) -> dict[str, dict]:
+    return {each["id"]: each for each in found}
+
+
+def test_spoken_route_is_listed_with_its_words() -> None:
+    body = TestClient(_app()).get("/v1/spoken").json()
+    pause = _by_id(body["entries"])["planner.pause"]
+    assert (pause["method"], pause["path"], pause["phrases"]) == ("POST", "/v1/goals/{goal_id}/pause", list(PHRASES))
+    assert pause["takes"] == {"goal_id": {"kind": "goal"}}
+    assert pause["changes"] is True
+    assert body["entries"] == spoken.entries(_app(), "planner")
+
+
+def test_unspoken_and_wordless_routes_are_left_out() -> None:
+    ids = set(_by_id(spoken.entries(_app(), "planner")))
+    assert {"planner.signin", "planner.plain", "planner.spoken"}.isdisjoint(ids)
+
+
+def test_sysadmin_mark() -> None:
+    found = _by_id(spoken.entries(_app(), "planner"))
+    assert found["planner.flagged"]["admin"] is True
+    assert found["planner.table_admin"]["admin"] is True
+    assert found["planner.pause"]["admin"] is False
+
+
+def test_hash_is_stable_and_follows_the_words() -> None:
+    first = TestClient(_app()).get("/v1/spoken").json()["hash"]
+    assert first == TestClient(_app()).get("/v1/spoken").json()["hash"]
+    assert first != TestClient(_app("Pauses it.")).get("/v1/spoken").json()["hash"]
+
+
+def test_service_dependency_is_not_callable() -> None:
+    def service_only() -> None:
+        return None
+
+    def service() -> None:
+        return None
+
+    app = FastAPI()
+
+    @app.get("/a")
+    def a(who: None = Depends(service_only)) -> dict:
+        return {}
+
+    @app.get("/b")
+    def b(who: None = Depends(service)) -> dict:
+        return {}
+
+    @app.get("/c")
+    def c() -> dict:
+        return {}
+
+    by_name = {one.endpoint.__name__: spoken.callable(one) for one in app.routes if isinstance(one, APIRoute)}
+    assert (by_name["a"], by_name["b"], by_name["c"]) == (False, False, True)
+
+
+def _entry(**over: object) -> dict:
+    return {"says": "Pauses the goal.", "phrases": list(PHRASES)} | over
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"phrases": ["pause {goal}", "hold {goal}"]},
+        {"phrases": [f"say {n}" for n in range(7)]},
+        {"says": ""},
+        {"phrases": ["pause {goal}", "hold {goal}", "x" * 81]},
+        {"phrases": ["pause {goal}", "hold {goal}", "pause g-0123456789ab"]},
+        {"phrases": ["pause {goal}", "hold {goal}", "open /v1/goals"]},
+        {"phrases": ["pause {goal}", "hold {goal}", "open https://example.com"]},
+        {"phrases": ["pause {goal}", "hold {goal}", "stop fix/the-bug"]},
+    ],
+)
+def test_phrase_rules_refuse(change: dict) -> None:
+    assert spoken.problems(_entry(**change))
+
+
+def test_phrase_rules_pass_a_valid_entry() -> None:
+    assert spoken.problems(_entry()) == []
+    assert spoken.problems(_entry(phrases=["x" * 80, "a", "b"])) == []

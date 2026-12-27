@@ -154,10 +154,10 @@ async def configure(
     return status(owner)
 
 
-def invite(conn: Connection, owner: str, entry: dict) -> None:
+def invite(conn: Connection, owner: str, entry: dict, *, ask_any: bool = False) -> None:
     """Called only in the transaction adding a new human entry."""
     if entry.get("seat") is None:
-        turns.invite(conn, owner, entry)
+        turns.invite(conn, owner, entry, ask_any=ask_any)
 
 
 def _current(conn: Connection, t: dict) -> bool:
@@ -269,7 +269,7 @@ async def _name(t: dict, role: str) -> None:
         offered = voices.choices(conn, owner)
         prompt, schema = tools.naming(offered)
         _dispatch(conn, t)
-    answer = await model.ask(owner, role, "", t["model"], prompt, schema)
+    answer, _ = await model.ask(owner, role, "", t["model"], prompt, schema)
     settings = model.status(owner)
     with db.session() as conn:
         _room(conn, owner, settings)
@@ -334,7 +334,8 @@ async def _speak(t: dict, role: str) -> None:
         prompt, schema = invitation.request()
         _dispatch(conn, t)
     repo = scopes[0]["repo_name"] if len(scopes) == 1 else ""
-    answer = await model.ask(owner, role, repo, t["model"], prompt, schema)
+    about = {"goal_id": evidence[0].get("goal_id") or "", "task_id": t["task_id"]} if evidence else {}
+    answer, made_by = await model.ask(owner, role, repo, t["model"], prompt, schema, **about)
     fields = invitation.read(answer)
     if fields:
         with db.session() as conn:
@@ -359,7 +360,7 @@ async def _speak(t: dict, role: str) -> None:
         if fields:
             if scopes != turns.access(conn, t):
                 raise errors.NotNow()
-            turns.publish(conn, t, scopes, invitation, answer, fields)
+            turns.publish(conn, t, scopes, invitation, answer, fields, made_by)
         _finish(conn, t, "answered" if fields else "quiet")
 
 
@@ -370,7 +371,9 @@ async def _job(t: dict, role: str) -> None:
         else:
             await _speak(t, role)
     except Exception as err:  # A provider, writing check or database error may contain the private text.
-        log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__, extra={"problem": "work"})
+        # The class name stays inside the log call: it is for the log and never for a person.
+        code = f" ({err.reason})" if isinstance(err, tools.Rejected) else ""
+        log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__ + code, extra={"problem": "work"})
         with db.session() as conn:
             if _current(conn, t):
                 _finish(conn, t, "failed")

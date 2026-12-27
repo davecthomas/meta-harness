@@ -1,5 +1,5 @@
 """A pull request goal: one pull request Muxxy did not open, which its one task reviews, and fixes unless the goal stops
-after comment (goal_types.PULL_REQUEST, docs/specs/review-and-fix-a-pull-request.md).
+after comment (goal_types.PULL_REQUEST).
 
     GET /v1/repos/{owner}/{name}/pulls   the repo's open pull requests, each with whether it can be picked and why not
 

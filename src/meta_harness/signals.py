@@ -153,6 +153,7 @@ ROWS = (
         (
             "issue_planned",
             "plan_summarized",
+            "guidance_write_asked",
             "file_changed",
             "review_submitted",
             "pull_request_summary",
@@ -174,6 +175,16 @@ ROWS = (
             LABEL_WATCH: "looks for new issues at the pace now set",
             TASK_MANAGER: "decides each open task by what was saved",
         },
+    ),
+    Row(
+        "The gateway's model list changes",
+        ("model_catalog_changed",),
+        also="The planner checks the models in use against the new list",
+    ),
+    Row(
+        "A provider plans to withdraw a model in use, the date passes or the provider withdraws it",
+        ("model_standing_changed",),
+        owes="Every sysadmin once the model stops working or has 30 days or fewer left",
     ),
     Row(
         "The kill switch goes on or off, or a deploy ends",

@@ -126,6 +126,10 @@ suite("terminal lines", () => {
     expect(facts.usd).toBeCloseTo(0.005);
     expect(facts.model).toBe("claude:haiku");
     expect(facts.status).toBe("ready");
+    // The exact version that answered, once an event names it: on the tile and on the call's line.
+    const exact = event("model_call", { engine: "claude", model: "haiku", model_version: "haiku-20251001" });
+    expect(fold(facts, exact).model).toBe("haiku-20251001");
+    expect(describe(exact)?.text).toContain(" model haiku-20251001  ");
   });
 });
 

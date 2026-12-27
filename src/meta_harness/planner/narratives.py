@@ -272,12 +272,12 @@ async def write(
     decides what to leave out (a product manager's leaves out code), and an instruction buried under the rules
     was ignored: the Product narrative talked about code. Returns (text, model, cost)."""
     config = settings()
-    result = await overview._structured(system, prompt, SCHEMA, transport, SPEND, config, last=reader)
-    text = str(result["data"].get("narrative") or "").strip()
+    answer = await overview._structured(system, prompt, SCHEMA, transport, SPEND, config, last=reader)
+    text = str(answer.data.get("narrative") or "").strip()
     if not text:
         raise NarrativeError("the model wrote nothing")
     where = outbound.for_console()
-    return str(await outbound.prepare(text, where)), str(config["model"]), str(result.get("usd_cost") or "0")
+    return str(await outbound.prepare(text, where)), str(config["model"]), answer.usd
 
 
 class Writing:
@@ -377,14 +377,17 @@ class Narratives:
         """Writes and stores one narrative. A failure is kept for the next read to say."""
         scope, name = key
         started = time.monotonic()
+        about = "" if scope.startswith(OVERVIEW) else scope
         try:
-            text, model, cost = await self.writer(system, prompt, reader)
+            # The Overview has its goals' narratives written, and its request names none of them.
+            with work.current().on(about).run():
+                text, model, cost = await self.writer(system, prompt, reader)
             replaced = await asyncio.to_thread(_save, scope, name, digest, text, model, cost)
             self.events.emit(
                 "narrative_written",
                 {"scope": scope, "persona": name, "digest": digest, "model": model, "usd_cost": cost},
                 actor="planner",
-                tags={} if scope.startswith(OVERVIEW) else {"goal_id": scope},
+                tags={"goal_id": about} if about else {},
                 event_id=stable_event_id("narrative_written", scope, name, digest, since=replaced),
             )
             log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)

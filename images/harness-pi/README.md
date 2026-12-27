@@ -143,14 +143,15 @@ Each event has `id`, `type`, `run_id`, `time` and `data`.
 | `type` | `data` |
 |---|---|
 | `turn_started` | `turn` |
-| `model_call` | The served `engine` and `model`, `served_by_fallback`, `finish_reason`, `tool_calls`, input, output, cached and cache-write tokens, `usd`, the run's `run_spent_usd` and `run_spend_limit_usd` from its grant, `cache_hit`, `latency_ms`. A failed call has `error`, the gateway's `error_code` and `aborted` |
+| `model_call` | The served `engine` and `model`, `served_by_fallback`, `finish_reason`, `tool_calls`, input, output, cached and cache-write tokens, `usd`, the run's `run_spent_usd` and `run_spend_limit_usd` from its grant, `cache_hit`, `latency_ms`, and which call it was (below). A failed call has `error`, the gateway's `error_code`, `aborted` and which call it was |
 | `tool_call` | `tool_call_id`, `tool`, `args` |
 | `tool_result` | `tool_call_id`, `tool`, `is_error`, `output`, `duration_ms` |
 | `file_changed` | `path`, `tool`, after a `write` or `edit` that succeeded |
 | `compacted` | `reason` |
 | `model_text` | `turn`, the assistant `text` as its model call returns, before the turn's tools run |
 | `turn_finished` | `turn`, `stop_reason`, the assistant `text`, the number of `tool_calls`, and `text_shown` when `model_text` already sent that text |
-| `review_submitted` | A review run's `verdict` (`clean` or `changes`), `summary`, `findings`, each a `path`, `line`, `body` and `blocking`, and `previous`, each earlier finding's `id` with `fixed` true or false, from `submit_review` |
+| `review_submitted` | A review run's `verdict` (`clean` or `changes`), `summary`, `findings`, each a `path`, `line`, `body` and `blocking`, and `previous`, each earlier finding's `id` with `fixed` true or false, from `submit_review`. Also `call`: the model call that submitted it |
+| `plan_summarized` | A planning run's `summary`, `gaps`, `choices` and `notes`, from `plan_summary`. Also `call`: the model call that wrote it |
 | `run_blocked` | `what` and `needs`, from `blocked` |
 | `run_needs_work` | `what`, from `needs_work` |
 | `heartbeat` | `turns`, `elapsed_ms` |
@@ -158,6 +159,21 @@ Each event has `id`, `type`, `run_id`, `time` and `data`.
 
 Text, arguments and tool output over 2,000 characters arrive as
 `{truncated, chars, preview}`.
+
+A `model_call` event says which call it was, and `call` holds the same fields:
+
+| Field | Meaning |
+|---|---|
+| `request_id` | The gateway's id for the request, from the answer or the error, else from the `X-Request-Id` header. The harness never sends one |
+| `provider` | The company whose model answered |
+| `model_version` | The exact model the provider reported, such as `claude-haiku-4-5-20251001` |
+| `served_by` | The `engine:model` that answered |
+| `response_id` | The provider's own id for the answer |
+| `fell_back` | Whether a fallback model answered |
+| `at` | When the call ended, in UTC |
+
+A field the gateway did not give is an empty string. A failed call has only
+`request_id` and `at`.
 
 ## What pi gets
 

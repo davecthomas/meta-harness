@@ -1,6 +1,7 @@
 """Invitations, scoped context and the single append a speaker can make. All writes hold the room lock."""
 
 from collections import defaultdict
+from dataclasses import asdict
 from typing import LiteralString
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import errors
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import store, tools, voices
 from meta_harness.planner import muxxy_devs
 
@@ -121,16 +123,22 @@ def _proposal(conn: Connection, owner: str, parent: dict) -> dict | None:
     return found[0] if found else None
 
 
-def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False) -> None:
-    """Invite a named speaker or reserve one automatic slot. Prose never requests a turn."""
+def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False, ask_any: bool = False) -> None:
+    """Invite the speaker the owner asked for or reserve one automatic slot. Prose never requests a turn.
+
+    With ask_any, the agent the owner replied to answers. For any other message the model picks who does.
+    """
     room = store.lock(conn, owner)
     if not room["enabled"] or len(voices.seats(conn, owner)) != 4:
         return
     pair = entry.get("pair")
     if (pair and pair.get("stopped_at")) or entry["kind"] == "decision":
         return
-    if not entry.get("seat") and entry.get("ask") and entry["kind"] == "message":
-        queue(conn, room, "direct", f"direct:{entry['id']}", entry["ask"], entry)
+    if not entry.get("seat") and (entry.get("ask") or ask_any) and entry["kind"] == "message":
+        seat = entry["ask"]
+        if not seat and entry["parent_id"]:
+            seat = store.get(conn, owner, entry["parent_id"])["seat"]
+        queue(conn, room, "direct", f"direct:{entry['id']}", seat, entry)
         return
     if not successor and entry["kind"] == "message" and (not pair or entry.get("parent_id")):
         return
@@ -312,16 +320,30 @@ def attribution(t: dict, cited: list[dict]) -> tuple[dict, list[str]]:
     }
     if t["title"] and not source.get("task"):
         source["task"] = tools.excerpt(t["title"], 120)
+    if cited[0].get("call"):
+        source["call"] = cited[0]["call"]
     source["files"] = list(dict.fromkeys(tools.excerpt(s["path"], 300) for s in cited if s.get("path")))
     ids = list(dict.fromkeys(str(s["event_id"]) for s in cited if s.get("event_id")))
     source["event_ids"] = ids
     return source, ids or [t["start_event_id"]]
 
 
+def _cites(entry: dict) -> dict:
+    """What a saved post cites, less the call that wrote it, which no two posts share."""
+    return {key: value for key, value in entry["source"].items() if key != store.MADE_BY}
+
+
 def publish(
-    conn: Connection, t: dict, scopes: list[dict], invitation: tools.Invitation, answer: dict, fields: dict
+    conn: Connection,
+    t: dict,
+    scopes: list[dict],
+    invitation: tools.Invitation,
+    answer: dict,
+    fields: dict,
+    made_by: CallProvenance,
 ) -> dict:
-    """Check the exact destination and remaining slots again, then save the post and successor together."""
+    """Check the exact destination and remaining slots again, then save the post and successor together. made_by: the
+    model call that wrote the post, kept in its source beside the call of the run it cites."""
     owner, scope = t["owner"], scopes[0]
     parent_id, root_id = t["parent_id"], t["root_id"]
     if t["kind"] == "note" and "parent" in answer:
@@ -351,7 +373,7 @@ def publish(
     cited = [invitation.sources[i - 1] for i in answer["sources"]]
     source, ids = attribution(t, cited)
     if any(
-        tools.words(e["text"]) == tools.words(fields["text"]) and (e["root_id"] == root_id or e["source"] == source)
+        tools.words(e["text"]) == tools.words(fields["text"]) and (e["root_id"] == root_id or _cites(e) == source)
         for e in history
     ):
         raise errors.NotNow()
@@ -361,7 +383,7 @@ def publish(
         {
             **scope,
             **fields,
-            "source": source,
+            "source": {**source, store.MADE_BY: asdict(made_by)},
             "parent_id": parent_id,
             "request_id": f"turn:{t['id']}",
             "start_event_id": t["start_event_id"],

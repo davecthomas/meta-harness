@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from psycopg import Connection, errors as pg_errors, sql
 
-from meta_harness import db, errors, inbound, migrations, outbound, row_rules
+from meta_harness import call_provenance, db, errors, inbound, migrations, outbound, row_rules
 from meta_harness.chatroom import store
 from meta_harness.planner import muxxy_devs
 from meta_harness.work import Work
@@ -193,7 +193,7 @@ def test_note_attribution_requires_the_exact_attempt_and_keeps_internal_ids_priv
     entry = _post(room, owner, "insight", **note)
     assert (entry["source_role"], entry["task_id"], entry["seat"]) == ("worker", "task", 2)
     assert entry["source"] == {"files": ["print.py"], "run_id": "run"}
-    assert "start_event_id" not in entry
+    assert "start_event_id" not in entry and entry["provenance"] is None
     for change in (
         {"source": {**source, "role": "reviewer"}},
         {"source": {**source, "task_id": "different"}},
@@ -206,6 +206,33 @@ def test_note_attribution_requires_the_exact_attempt_and_keeps_internal_ids_priv
     room.execute("UPDATE chatroom.chat_room SET generation = generation + 1 WHERE owner = %s", (owner,))
     with pytest.raises(errors.NotNow):
         _post(room, owner, "insight", **note)
+
+
+def test_a_post_serves_the_call_that_wrote_it_and_the_runs_call_and_nothing_more_of_its_source(
+    room: Connection, owner: str
+) -> None:
+    def call(n: int) -> dict:
+        return {
+            "model_version": f"claude-haiku-4-5-2025100{n}",
+            "served_by": "claude:claude-haiku-4-5",
+            "at": "2026-12-26T15:04:05Z",
+            "request_id": str(n) * 32,
+            "response_id": f"msg_{n}",
+            "prompt": "Private prompt",
+        }
+
+    _agents(room, owner)
+    _run(room, owner)
+    run = {"role": "worker", "task_id": "task", "run_id": "run", "files": [], "event_ids": ["hidden"]}
+    note = {"start_event_id": "start", "seat": 2, "note_type": "discovery"}
+    entry = _post(room, owner, "insight", source={**run, "call": call(1), "made_by": call(2)}, **note)
+    assert entry["provenance"] == call_provenance.shown(call(2))
+    assert entry["source"] == {"files": [], "run_id": "run", "provenance": call_provenance.shown(call(1))}
+    # A reply cites posts and no run. It still names the call that wrote it.
+    reply = _post(room, owner, parent_id=entry["id"], seat=3, source={"entries": [entry["id"]], "made_by": call(3)})
+    assert reply["provenance"] == call_provenance.shown(call(3)) and "source" not in reply
+    served = str([entry, reply])
+    assert not [word for word in ("msg_", "Private prompt", "hidden", "made_by") if word in served]
 
 
 async def test_only_the_redacted_text_is_stored_and_searchable(room: Connection, owner: str) -> None:

@@ -542,7 +542,7 @@ async def rewrite(
     written = str(data.get("text") or "").strip()
     if not written:
         raise WritingError("the model wrote nothing")
-    return written, str(result.get("usd_cost") or "0")
+    return written, answer.usd
 
 
 def _last_step(outcome: Outcome, original: str, reader: str) -> Outcome:

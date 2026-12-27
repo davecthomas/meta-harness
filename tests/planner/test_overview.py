@@ -17,7 +17,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, display, outbound
+from meta_harness import ai, db, display, outbound
 from meta_harness.config import kinds
 from meta_harness.costs import model_source
 from meta_harness.planner import overview, planning, updates
@@ -38,6 +38,8 @@ class Gateway:
 
     def __init__(self):
         self.calls: list[dict] = []
+        # The id each call came under.
+        self.ids: list[str] = []
         self.goal_ids: list[str] = []
         # The goals the report says need the operator.
         self.needs: list[str] = []
@@ -48,6 +50,7 @@ class Gateway:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         self.calls.append(body)
+        self.ids.append(request.headers[ai.REQUEST_ID])
         if "answer" in body["response_schema"]["properties"]:
             data = {"answer": "Its plan is being drafted.", "in_record": True, "suggests": self.suggests}
             return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": self.answer_cost})
@@ -162,7 +165,11 @@ class Writer:
     async def __call__(self, found, before):
         self.calls += 1
         return overview.Written(
-            headline=f"Report {self.calls}", spend="Spend is low.", model="claude:m", usd_cost="0.60"
+            headline=f"Report {self.calls}",
+            spend="Spend is low.",
+            model="claude:m",
+            usd_cost="0.60",
+            request_id="a" * 32,
         )
 
 
@@ -193,6 +200,10 @@ def test_past_max_usd_no_model_call_is_made_and_the_last_report_is_returned(worl
     restarted = overview.Overview(events, tasks, writer)
     kept = asyncio.run(restarted.report(since))
     assert writer.calls == 1 and kept["report"]["headline"] == "Report 1" and kept["note"]
+    # The report's event names the call that wrote it. The page is not given it, before a restart or after.
+    [stored] = [e[1] for e in events.events if e[0] == overview.EVENT]
+    assert stored["request_id"] == "a" * 32
+    assert "request_id" not in kept["report"] and "request_id" not in written["report"]
 
 
 def test_a_report_is_built_from_the_goals_recorded_updates(world, monkeypatch):
@@ -403,6 +414,7 @@ def test_a_question_is_answered_from_the_facts_and_the_named_goals_events(world,
     payload = event["payload"]
     assert payload["model"] == overview.settings()["model"] and payload["usd_cost"] == "0.0030"
     assert payload["question"] == question and event["actor"] == "dave"
+    assert payload["request_id"] == gateway.ids[0] and "request_id" not in body
     assert client.app.state.overview.mine().spent_today() == Decimal("0.0030")
 
     class Log:

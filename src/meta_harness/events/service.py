@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from meta_harness import passes
 from meta_harness import inbound
 from meta_harness import said
-from meta_harness import auth, db
+from meta_harness import auth, db, spoken
 from meta_harness.events import store
 from meta_harness import work
 
@@ -212,6 +212,8 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache"},
         )
+
+    spoken.register(app, "events")
 
     return app
 

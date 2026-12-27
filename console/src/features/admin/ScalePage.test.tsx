@@ -40,6 +40,7 @@ const SCALE: Scale = {
   },
   memory: { runs: 0, most_bytes: null, kept_bytes: 8 * 1024 ** 3, at_limit: 0 },
   resizes: [],
+  headroom: { percent: 0, busiest: 22, room: 14, days: 7, low: true, per_day: 0 },
 };
 
 const NOW: VmNow = { sandboxes: 3, limit: 14, waiting: 0, longest_wait_since: null, tasks_in_flight: 9, drain: null };
@@ -93,11 +94,22 @@ test("there is a row for each number, with now and Muxxy's pick, and its bar in 
   expect((await screen.findByRole("button", { name: /^1 added server,/ })).textContent).toContain("Now, Muxxy's pick");
 });
 
-test("the servers are under the three tiles, before the rest", async () => {
+test("the servers are under the tiles, before the rest", async () => {
   show();
   const servers = await screen.findByTestId("scale-servers");
   expect(servers.previousElementSibling).toBe(screen.getByTestId("scale-now"));
   expect(servers.nextElementSibling).toBe(screen.getByTestId("scale-autoscale"));
+});
+
+test("the first tile is the headroom the page's own read gives, and there is none when that read has none", async () => {
+  show();
+  await screen.findByTestId("scale-servers");
+  await waitFor(() => expect(screen.getByTestId("scale-now").textContent).toMatch(/^Headroom0%FlatBusiest in 7 days: 22 wanted, 14 fitTask sandboxes in use3 of 14/));
+  cleanup();
+  forget();
+  show({ ...SCALE, headroom: null });
+  await screen.findByTestId("scale-servers");
+  await waitFor(() => expect(screen.getByTestId("scale-now").textContent).toMatch(/^Task sandboxes in use3 of 14/));
 });
 
 test("one who may only read the page models a number and is offered nothing that changes anything", async () => {

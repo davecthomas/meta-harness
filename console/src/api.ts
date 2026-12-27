@@ -85,6 +85,8 @@ export interface Goal {
   // it, as the planner says them.
   ending?: Ending | null;
   ending_said?: string;
+  // The goal's type name (planner/goal_types.py give). Absent from a planner older than it.
+  type?: string;
   // Its type's stages in order, the stage it is in, and the one it stops after (planner/goal_types.py give).
   stages?: Stage[];
   // Each stage's name as the goal's type says it (said.TYPE_STAGE_LABELS): read through stageLabel.
@@ -287,6 +289,8 @@ export interface TookIn {
 
 export interface IssueLink {
   ref: string;
+  // A person picked it for the goal by hand; false for one the goal's label took in.
+  picked?: boolean;
   // Why the planner chose the issue's repo, for an issue that named none.
   repo_reason?: string | null;
   task_id: string | null;

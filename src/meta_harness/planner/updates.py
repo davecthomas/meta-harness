@@ -121,7 +121,7 @@ CLAIMS_DONE = re.compile(
 )
 
 
-def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0") -> "Written":
+def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0", request_id: str = "") -> "Written":
     """An update written from the facts alone, with no model: how many issues are left and where each stands.
     Used when the model's update twice says the goal is done while issues are open, so the operator still reads
     where the goal is, and never an error about the model."""
@@ -139,7 +139,7 @@ def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0") -> "
         for each in found.get("left_out_of_plan") or []
     )
     body = " ".join(part for part in (body, set_out) if part)
-    return Written(headline=headline, body=body or headline, model=model, usd_cost=usd_cost)
+    return Written(headline=headline, body=body or headline, model=model, usd_cost=usd_cost, request_id=request_id)
 
 
 def written_true(written: "Written", found: dict[str, Any]) -> None:
@@ -176,6 +176,8 @@ class Written:
     next: str = ""
     model: str = ""
     usd_cost: str = "0"
+    # The model call that cost it (ai.Answer.call).
+    request_id: str = ""
 
 
 # Writes an update from the facts and the update before it.
@@ -555,7 +557,8 @@ async def write_update(
         ],
         next=str(data.get("next") or "").strip(),
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
+        request_id=answer.call.request_id,
     )
 
 
@@ -777,7 +780,7 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
                 again,
                 extra={"problem": "outside"},
             )
-            written = from_facts(found, written.model, written.usd_cost)
+            written = from_facts(found, written.model, written.usd_cost, written.request_id)
     if not written.headline or not written.body:
         raise UpdateError("the model wrote an empty update")
     from meta_harness.planner import needs
@@ -793,7 +796,13 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     written.needs_you += ready.needs(found.get("not_moved"), written.needs_you)
     passed = await _checked(written)
     saved = await asyncio.to_thread(_save, goal["id"], state, written, (plan or {}).get("version"))
-    payload = {"goal_id": goal["id"], "number": saved["number"], "model": written.model, "usd_cost": written.usd_cost}
+    payload = {
+        "goal_id": goal["id"],
+        "number": saved["number"],
+        "model": written.model,
+        "usd_cost": written.usd_cost,
+        "request_id": written.request_id,
+    }
     # Only a pass that did something is recorded: a clean update's event stays as it was.
     if writing.worth_recording(passed):
         payload["writing"] = passed

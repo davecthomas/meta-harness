@@ -42,8 +42,16 @@ OF_EVENT = {
     "failure_diagnosed": "report",
     "writing_checked": "clean_up",
 }
-# What the gateway's records call a job that is not the job's key.
-OF_WORKFLOW = {"speech": "talk", "embed": "similar_goals", "classifier": CLASSIFY, "router": CLASSIFY}
+# What a call is counted as, or the gateway's records name it as, when that is not its job's key.
+OF_WORKFLOW = {
+    "speech": "talk",
+    "embed": "similar_goals",
+    "classifier": CLASSIFY,
+    "router": CLASSIFY,
+    "writing": "clean_up",
+    "lessons": "write",
+    "narratives": "report",
+}
 
 
 def of_run(task: dict | None, tier: str | None) -> str:
@@ -60,6 +68,7 @@ def of_run(task: dict | None, tier: str | None) -> str:
 
 
 def of_workflow(workflow: str) -> str:
-    """The activity of a call the gateway recorded under a workflow, or none for a workflow that names no job."""
+    """The activity of a call by its purpose (ai.py), or by the workflow the gateway recorded it under. None for one
+    that names no job."""
     found = OF_WORKFLOW.get(workflow, workflow)
     return found if found in NAMES else ""

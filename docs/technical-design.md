@@ -173,10 +173,31 @@ first versions.
   browser that blocks storage opens the first tab, with no error.
 - `ai_models` holds every model and the `router` section. Services take the coding tiers from it, not from `tiers`, so a
   save or rollback of `tiers` is refused (409) while `ai_models` has a router, and says to save in AI models.
-- The classifiers, each coding tier and each other AI job have their own `allowed` list (`config/ai_models.py`). A save
-  is refused if one of them uses a model outside its list, or a list has a model the library doesn't know for that
-  work. An older version's single list is converted when read. Each new list gets the models already in use there.
-  The router that services read has no `allowed` lists.
+- The planner reads `GET /v1/catalog` when it takes the lead, then hourly. Until it has a complete answer it tries
+  every minute. `config/catalog.py` keeps the last complete answer in `config.model_catalog`. A changed answer
+  sends `model_catalog_changed`. Other harnesses still compares prices from the installed library.
+- `GET /v1/config/catalog` adds `provider_setup` to the gateway list. The planner checks the deployment keys
+  that `deploy/vm/boot.sh` gives it and the gateway. It reports the setting name and whether the key is set,
+  never its value. It uses the gateway's provider ID, since an engine name can point to another provider.
+  A provider without a key stays visible but can't supply new choices or count toward a required kind.
+  **Google Cloud → Model providers** links sysadmins to those keys in Secret Manager.
+- Jobs, coding tiers and classifiers pick from one `allowed` list (`config/ai_models.py`). Older lists and the models
+  in use become that list on read. Only the order saved for each job decides what runs. A save, rollback or
+  replacement cannot remove the last usable text model, embedding model, voice model or classifier. It cannot
+  give a retired model a new use. A missing name or a passed sunset date alone does not mean a model has retired.
+- A coding tier needs a limit for each model's reply, including fallbacks. `run_service/routing.py` reads
+  `config/output_limits.json` for the worker and the catalog. The default still covers other jobs and older runs.
+  The tier picker, replacements, saves and rollbacks require the model's own entry. The catalog shows
+  `coding_output_limit` as null for a text model without one. Other jobs can still choose it.
+  When adding a limit, check the provider's maximum for that model. Muxxy uses
+  [Anthropic's recommended 64,000 for coding](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence),
+  [Google's synchronous limit](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) and
+  [OpenAI's per-model maximum](https://developers.openai.com/api/docs/models).
+- The same pass checks the models in use even after a failed read. When a provider deprecates a model, its sunset
+  passes or it retires, `config/model_alerts.py` sends `model_standing_changed` to the event service before recording
+  what it told sysadmins in `config.model_told`. Sysadmins get an Inbox notice and, from 30 days before sunset
+  or on retirement, a need. In AI models they choose which replacements to make. `config/replacements.py` checks
+  them against the latest version under its lock and `config/store.py` saves one version for the whole change.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
 - A saved version is active at once and records `config_changed` with who saved it. Routing uses the
@@ -311,8 +332,9 @@ holds the keys and gives each run limited access in their place.
   from the secret store, and keeps them in memory for five minutes by default. A grant fixes the profile's version.
   If a key is missing, the call fails and never uses the deployment's key. Embeddings and classifying always use the
   deployment's keys.
-- **A cost for each result.** Turns and structured calls return their usage, and their cost when a price is known. The
-  gateway also writes cost events to the data disk. It does not start if nothing would record them.
+- **A cost for each result.** Turns and structured calls return their usage, and their cost when a price is known. A
+  request that failed after it reached a provider returns its cost too. The gateway also writes cost events to the data
+  disk. It does not start if nothing would record them.
 - **Repeated requests answered from memory.** An exact repeat can come from the gateway's response cache at no cost.
 - **Separate rate limits.** Each run and each API key has its own, so one run cannot use up another's.
 
@@ -407,6 +429,17 @@ Muxxy gets typed events from pi and has no terminal output to parse.
 - **The model's words** come as `model_text` when each model call returns, before its tools run. The server asks the
   agent, in pi's system prompt, to say in one line what it does next and why. A task's Terminal shows those words, each
   command as typed, and each output as text with the rest folded under its first lines.
+- **The model call behind each decision.** Each `model_call` event has the gateway's request ID, the provider, the exact
+  model version the provider reported, the engine and model that answered, and the provider's response ID. It also says
+  whether the call fell back and when it ended. A failed call has its request ID and time. `review_submitted` and
+  `plan_summarized` hold the same fields under `call`, for the call that made them. The worker checks them before it
+  stores the event (`call_provenance.py`). A text that does not read as an identifier is stored empty, so these fields
+  hold no prompt, answer or error message.
+- **What an API serves of a call.** A review round, a plan and an Agent Chat post each carry `provenance`: the call that
+  made it. `call_provenance.shown` gives the exact version, the model, the provider, the time, the request ID and
+  whether a fallback answered. It is null when the call is not known. A plan's comes from the planning run its version
+  names, so a version a person edited has none. The provider's response ID is stored and never served, in these or in
+  an event (`call_provenance.served`).
 
 **Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
 and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the
@@ -729,18 +762,49 @@ A proposal can stay open indefinitely. Only the owner can settle it in the threa
 sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
 changing the original record. No proposal creates a need or blocks a task.
 
-Speakers start off. Turning them on gives the room four lasting names and voices. A direct question requests one
-answer. A thread has room for three automatic replies and two more after a proposal. A speaker sees one repo.
+Speakers start off. Turning them on gives the room four lasting names and voices. A message can ask
+for one answer, from a named agent or from any agent. The console starts at any agent, and the person can pick a name
+or "Nobody" instead. When a message to any agent replies to an agent's post, that agent answers. Otherwise the model
+picks the speaker. A thread has room for three automatic replies and two more after a proposal. Answers to messages
+use none of that room. A speaker sees one repo.
 A comparison lets speakers read just the two selected insights together and reply in a separate thread.
 Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
 
 `chatroom/intake.py` takes offers and notes only from services. `notes.py` checks the owner, repo, run and attempt
 against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
-It must cite evidence from the attempt. The room checks access again before saving. `jobs.py` recovers missed wakes.
+It posts whenever the evidence gives it a point to make, and must cite that evidence. A pull request summary the
+worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
+A post's saved `source` keeps the model call behind the first record it cites, under `call`. A review or a plan summary
+names the call that made it. Any other record takes the last call answered before it. Under `made_by`, `source` keeps
+the architect's own call, which wrote the post. The API serves `made_by` as the post's `provenance` and `call` as
+`source.provenance`. The architects get the exact model version and the time of the call behind the records they are
+given. These never shorten a record. Older history gets them last, in the room that is left.
+The room checks access again before saving. `jobs.py` recovers missed wakes.
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
 
+A worker's change to a rules file, an `AGENTS.md` or `CLAUDE.md` in any folder, is a report of its own. It buys at most
+one turn per attempt. Its records come in this order:
+
+- the file the worker changed, or the file Muxxy asked it to write
+- that the repo had no rules file, when Muxxy asked the run to add one
+- each rule Muxxy learned, with the tasks it came from
+- the number of standard rules Muxxy asked it to add
+- the lines of the worker's summary that name a rules file
+
+A run that Muxxy asked to write rules reports when it changes a rules file. An edit through the shell leaves no file
+event, so that run reports once its summary arrives. So does a run that changed a rules file unasked. The architects
+read these records and never the file.
+
+`tools.py` holds the rules for an answer. A note can join a thread only when a speaker there still has a turn left.
+Otherwise the model can open a thread or stay quiet. When a message asks any agent, the answer must name its speaker.
+The room drops fields a choice has no use for and rejects an answer with any other mistake. The log gives the reason
+as a short code and none of the answer's words.
+
 `run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
-clone ends can enable `chat_note` on `update_plan` or `submit_review` in a new sandbox. The pi server removes
+clone ends can enable `chat_note` in a new sandbox. A worker's note goes on `update_plan`, `edit` or `write`, a
+planner's on `plan_summary` and a reviewer's on `submit_review`. The offer asks for a design choice, a surprise
+or a question. It also asks for the rule and the reason when the work changes the repo's `AGENTS.md` or
+`CLAUDE.md`, goes against a rule there, was decided by one or goes past what the file covers. The pi server removes
 the field before saving the call. The first valid note on a successful call travels in a private frame.
 The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
 events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
@@ -3091,7 +3155,9 @@ accept a new key before it replaces an old one.
 - Every model call to the gateway names who pays: a goal's owner (`work.Work.for_goal`), the console user asking,
   or the deployment (`work.Work.for_deployment`, or a service's own request). `user_keys.stamp` refuses a call that names
   nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
-- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. The
+- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. It also
+  names the goal and the task the work is about, which only a model call's record reads: `Work.for_goal`,
+  `Work.for_task` and a request whose path names one set them, and `Work.on` sets them for a step. The
   code host (`code_hosts/`) reads whose access to use from `Work.acts_as` and from nothing else. Only
   `Work.from_request`, `Work.for_goal`, `Work.for_task` (in an activity), `Work.as_user` and
   `Work.for_deployment(reason)` make one. `work.run()` is the only code that sets those values, and
@@ -3308,9 +3374,11 @@ bytes, and everything else as the gateway's frames.
   again. At a limit it ends the conversation, and `Conversation.stopped` holds the limit's error. The gateway's
   last report comes with its `session.ended` frame, and leaving a conversation asks for it and waits up to five
   seconds. A conversation whose socket is lost keeps what was recorded and loses the cost since its last report.
+  Every row of a conversation holds its one request ID, from `session.started`. One that fails or is lost adds a row
+  at no cost that says so.
 - **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
-  conversation cannot move to another model halfway. It picks from the models that take and give speech
-  (`speech_catalog` in `config/models.py`): the library's own list, for the providers a user can hold a key for.
+  conversation cannot move to another model halfway. It picks from allowed models that take and give speech
+  through an engine Muxxy supports (`config/catalog.py`).
   No coding tier and no other job is offered one. `config/planner.json` ships the job with
   `openai-realtime:gpt-realtime-2.1`. A models document with no entry for the job uses that one, and one that
   lists no model for it turns talking off.
@@ -4510,6 +4578,9 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   or CLAUDE.md the run read, under one heading. It leaves out any the file's own rules contradict. Muxxy gives them
   again to each later run of that task. Muxxy then keeps or removes each as it does a learned rule, and the goal of
   the task that added it pays for the check.
+- `guidance_write_asked` records what Muxxy asks a run to write: the file, whether the repo had none, each learned
+  rule with the tasks it came from, and the standard rules. When it can't be recorded, the run is still asked and the
+  worker logs a warning. Chatroom reads it to say which rules a change to the file came from.
 - An hourly pass, `repo lessons`, learns once a day per repo. It sends the `lessons` model the day's evidence:
   review findings the next round judged fixed, findings a person dismissed (which the repo does not want), checks
   that failed and then passed after a fix, with the end of the failed job's log, and a person's messages to running
@@ -4588,10 +4659,33 @@ isn't counted.
   that ends between the two is missed.
 
 **Calls outside every run, task and goal limit:** task classification, single calls by the planner and supervisor,
-writing-pass rewrites, embeddings, and a spoken conversation ([Talk with Muxxy](#talk-with-muxxy)). Muxxy records
-no cost for embeddings. Cap on Muxxy's model calls in 24 hours, on Configuration's Advanced tab
-(`model_calls_day_usd`, $1 to $1,000), caps them together (`spend.py`). Its default is `MH_MODEL_CALLS_DAY_USD`, else
-$100.
+writing-pass rewrites, embeddings, and a spoken conversation ([Talk with Muxxy](#talk-with-muxxy)). Cap on Muxxy's
+model calls in 24 hours, on Configuration's Advanced tab (`model_calls_day_usd`, $1 to $1,000), caps them together
+(`spend.py`). Its default is `MH_MODEL_CALLS_DAY_USD`, else $100.
+
+`ai.py` records what each structured call, embedding and transcription cost, whether it answered or failed. The cost
+is the gateway's `usd_total`: every provider call the request made, those before a fallback answered included. When
+one of them has no known price, it is `usd_cost`, the answering call alone.
+
+Muxxy keeps a row in `planner.model_spend` for each try it sends, so a call sent again (`retrying.py`) counts what
+every try cost. The spend limits are checked before every try, and before each batch of texts to embed. So a failed try
+that reaches a limit is the last. A try that never reached the gateway has no row. The spend limits and the Costs page
+([Errors and costs](#errors-and-costs)) both count these rows. Each row holds:
+
+- **`status`:** `answered`, `failed` (the gateway answered with an error) or `lost` (no answer came). An answer the
+  feature then rejects is still `answered`. A lost try's row holds no cost, though the provider may charge for it.
+- **`request_id`:** Muxxy makes a new ID for each try and sends it in `X-Request-Id`. The row keeps the ID the gateway
+  returns, or Muxxy's own when none comes back. The gateway keeps one cost record for each request, so two tries never
+  share an ID.
+- **What answered:** `provider`, `model_version` (the exact version the provider reported), `served_by` (the engine and
+  model), `response_id` and `fell_back`. An answer from a gateway that names none of these leaves them empty.
+- **What it was for:** `purpose`, `event` (the event Muxxy made the call for), `goal_id`, `task_id` and `repo`. A call
+  about several goals or repos, or about none yet, names none.
+
+No column holds a prompt, an answer, an error message or a goal or task name. `call_provenance.py` empties a text that
+does not read as an identifier. `payer` is the email of the user whose key paid. `ai.Answer.call`
+gives a feature the same fields for the try that answered. The events for a goal's title, draft and update, an issue's
+size, an Overview report or answer, and an answer about a task hold its `request_id` beside `usd_cost`.
 
 `tasks/performance.py` defines the cost measures.
 
@@ -5214,7 +5308,7 @@ direct writes to another package's tables, or joins between schemas. Existing ex
 - The task service reads `supervisor.standing` and `scheduler.task_hold`. The scheduler reads
   `run_service.goal_grant`.
 - The supervisor reads the scheduler's locks, and planner data through its store.
-- The planner uses owner modules for supervisor records, `auto_split` remedies, enrichment costs and base repairs.
+- The planner uses owner modules for supervisor records, `auto_split` remedies and base repairs.
   `planner/sysadmin.py` reads other schemas directly. `trackers/own.py` stores Muxxy's tracker in the `planner`
   schema.
 - Services read configuration through its store, which can save a first version.
@@ -5230,7 +5324,8 @@ works as the owner (`db.as_owner`). After each run it makes the role, grants it 
 row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals and the goals their role
 reads ([Users](#users)), and a sysadmin every goal while their work reads widely. A table that names a goal or a
 task shows the rows of the goals and tasks its reader may see. A table of what a goal spent or may spend
-(`SPEND_BY_GOAL`) shows only the goals whose spend its reader sees. A
+(`SPEND_BY_GOAL`) shows only the goals whose spend its reader sees. The spend limits count every user's model calls, so
+`spend.Ledger` reads `planner.model_spend` as the deployment, whoever's work asks. The cost harvest does too. A
 table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations or their
 notices, shows each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
 System health or an admin's costs, reads as `Work.for_deployment`. A person's save that must look at every user's
@@ -5351,9 +5446,11 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | On `plan_updated`, the Chatroom recovery checks for a new approach in the worker's plan. An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
-| A run reports work or ends | `issue_planned`, `plan_summarized`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
+| A run reports work or ends | `issue_planned`, `plan_summarized`, `guidance_write_asked`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
+| The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
+| A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
 | A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | On `user_key_set`, `github_connected`, the Task Manager looks at the stopped tasks that wait for the user's key or connection. | The user, in Needs you. |
@@ -5367,7 +5464,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, model catalog, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5642,7 +5739,7 @@ both raises an error.
   the scheduler not draining. The month's spend is, for each sysadmin goal open or changed this UTC month, the larger
   of its harvested costs and what the planner recorded it spent; the System line's other costs; what open goals may
   still spend; and System health's own model calls in `planner.health_spend` (each draft when paid, filed or not, a
-  $0.50 margin for a failed draft, whose cost the gateway does not give, the writing pass over a drafted title
+  $0.50 margin for a failed draft, the writing pass over a drafted title
   and body, and each summary, a failed one at $0.05). These limits bind automatic starts alone; every start, a sysadmin's Fix it too, holds one advisory lock
   while it counts the open sysadmin goals (one waiting on its plan counts) against `system_parallel`, and an
   automatic start reads its other limits under that lock. A problem that regressed or was filed again after a merged fix that never deployed, was ever dismissed
@@ -5676,10 +5773,19 @@ both raises an error.
   it is ready, as any goal's. No API key and no caller may be
   named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
   sysadmin, and the console says "a System health goal" there.
-- **Costs:** each model cost event is counted once (`costs/model_source.py`). That includes the router's classifier:
-  each `task_routed` event's `classifier_usd` is a cost of the task's goal, under the classifier's model, read by
-  harvests of their own (`ROUTES`, `ROUTE_HOURS`) from the first event. Run spend comes from the
-  [grant counter](#spend), not the gateway's cost log.
+- **Costs:** a run's cost comes from its `attempt_finished` event (`costs/model_source.py`), which holds what the
+  [grant counter](#spend) counted. The router's classifier comes from `task_routed`: its `classifier_usd` is a cost of
+  the task's goal, under the classifier's model, read by harvests of their own (`ROUTES`, `ROUTE_HOURS`).
+- **Costs of Muxxy's own model calls:** `costs/call_source.py` counts each row of `planner.model_spend` ([Spend](#spend))
+  once, so a failed try's cost counts too.
+  - The event a row names gives the cost its kind and activity. A row that names none takes them from its purpose
+    (`KINDS`). A rewrite is always a writing cost, even inside another call. A test fails on a call whose purpose has no
+    kind or no activity.
+  - The cost belongs to the goal and task the row names, with their repo and user. A call about neither has its own repo,
+    and its user is whoever paid for it.
+  - The rows count from one moment, kept in `costs.calls_counted_from`. A planner that has run for an hour (`SETTLED`)
+    sets it once, ten minutes ahead. A call saved before that moment counts from the event that holds its cost, or else
+    from the gateway's cost file (`costs/gateway_source.py`).
 - **Cloud costs** come from the billing account's usage cost export in BigQuery (`costs/cloud_source.py`), by billed
   service. The export holds every project on the billing account, so the query keeps the rows whose `project.id` is
   the deployment's own (`MH_PROJECT`). It runs in that project wherever the table or view is, because the VM may run queries
@@ -5693,14 +5799,15 @@ both raises an error.
   the Costs page says why in place of the cloud numbers.
 - **Activity:** each model cost row records the job Muxxy was doing (`costs.daily_cost.activity`, and the hourly
   table's), named as the AI models page names its jobs (`costs/activity.py`): a run is coding, a pull request
-  review, a plan, or a review or fix of a document; a single call is its event's job (sizing, writing, reporting);
-  a writing pass is clean up; a gateway record names its job as its workflow. A row harvested before the column has
-  none and counts as Other. `GET /v1/costs` takes `group_by=activity` and an `activity` filter, and `labels` names
+  review, a plan, or a review or fix of a document; a single call is its event's job (sizing, writing, reporting), or
+  its purpose's when it names no event; a writing pass is clean up. A row harvested before the column has none and
+  counts as Other.
+  `GET /v1/costs` takes `group_by=activity` and an `activity` filter, and `labels` names
   each activity. The Performance page's legend entries are chips that hide or show their series in the chart and
   in Where the money went. The hidden keys are the `hide` parameter of the page's URL, and Show all clears them.
-- **Costs by the hour:** model costs are kept by the hour too (`costs.hourly_cost`), filled by a harvest of the
-  same events under its own position (`model_source.HOURS`). It began at the first event, so the hours of costs
-  counted before the table existed are there. The cloud bill has days alone. `GET /v1/costs?bucket=hour` gives AI
+- **Costs by the hour:** the cost store keeps model costs by the hour too (`costs.hourly_cost`). Each source fills
+  that table with a harvest of its own position, such as `call_source.HOURS`, and counts the same costs in it as in the
+  daily one. The cloud bill has days alone. `GET /v1/costs?bucket=hour` gives AI
   costs by the hour over 7 days at most, and refuses more, or the cloud bill, with what to pick instead. For AI costs
   per day over a month at most, `hourly` gives the line at every hour: what the 24 hours up to each hour's end cost
   (`series.trailing`). The chart draws the Day view's areas through it, so the line moves through the day and meets
@@ -5763,6 +5870,10 @@ both raises an error.
   on by one; the daily average moves by that over the days; the month at the trend moves by the slope times 30 over
   the bucket's days. The cost per delivered task moves at the slope through each bucket's cost per merged task, over
   the buckets with one. Under half a cent either way reads Flat.
+  - The arrow is one part, `Rate` in `console/src/components/StatTile.tsx`, which a tile draws from its `rate`. A
+    figure counted over days carries it, and a count of right now carries none. Headroom on Scale and cost draws the
+    same arrow with green and red turned around, since more headroom is the good way. A rate that would be written as
+    zero reads Flat, whatever the figure is counted in.
 - **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
   table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
 - **Changes of the servers:** both cost charts and the demand chart on Scale and cost draw a line at each change of the
@@ -5811,6 +5922,18 @@ both raises an error.
   page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
   says the most memory a run used of what is kept for it and how many
   sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`).
+- **Headroom:** the first figure of that row (`costs/headroom.py`, served as `headroom` on `GET /v1/costs/scale`) is the
+  share of task sandboxes still free when work wanted the most in the last 7 days. It is the highest demand of those
+  days against the most that may be alive now, the limit the count beside it reads. The tile says both: "92%" and
+  "Busiest in 7 days: 1 of 12".
+  - It reads the days the demand chart draws, so a burst shorter than the rule's minutes leaves it as it was. Work that
+    wanted more than fits leaves 0%, and the tile says "15 wanted, 12 fit".
+  - The number is red once the room no longer holds the busiest and the spare Muxxy keeps (`sizing.with_spare`, the
+    count the servers are sized by), or once none is free.
+  - Its arrow is the slope of the line that best fits each day's free share of that day's own room, in percent per day
+    (`series.slope`). A day's own room counts there, so an added server shows as headroom that rises. More headroom is
+    the good way: a rising arrow is green and a falling one red, the reverse of a cost.
+  - With no recorded day among the 7, or no limit to read, the server sends none and the row has no such tile.
 - **Servers added and removed** (`ScaleChanges.tsx`, served as `resizes`, `costs/resizes.py`) lists what was asked for
   and each change of the servers in the last 90 days: "Added Server 1", "Removed Server 2" or "Replaced Server 1 with
   Server 3", with who asked and how it went. An ask and the change it led to are one line. A change of the main server's
@@ -6125,6 +6248,11 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).
   The board reads the version the run saved (`GET /v1/goals/{id}/plan/versions/{version}`), so a later version
   leaves it as it was. The timeline's cost line names the planner's sizing and writing pass apart from the runs'.
+- **Model calls:** `components/ModelCall.tsx` draws the call behind a review, a plan, an Agent Chat post and a call in a
+  run's timeline. It shows the exact model version, the time and the request ID, with a button that copies the ID. A
+  fallback says "A fallback model answered". With no version it shows the model's name and "Version not reported". A
+  call that is not known draws nothing. Under a post, "Evidence" names two calls: the run's, such as "Reviewer's model",
+  and "This post's model". `modelName` (`toolCalls.ts`) gives the Terminal and the task page's tile the exact version.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Numbers, money and dates:** the services write each number, amount, date and time for people with
   `display.py`, and the console with `console/src/display.ts`. Each has one function for each kind of value: an
@@ -6749,7 +6877,9 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `AppConfig` | none (dataclass) | Identifies one owner's GitHub App and its key file. |
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
+| `CallProvenance` | none (dataclass) | Names one model call: its request ID, the model that answered and its exact version. |
 | `Conversation` | none | Holds one spoken conversation with a model open: passes sound and frames, records its cost as it grows and ends it at a spend limit. |
+| `EachTry` | `Protocol` | Signs each try of a call to another system, and hears what came of it. |
 | `Ends` | none (dataclass) | Says what ends one kind of wait: an event, a time, a person or a question asked again. |
 | `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
 | `Migration` | none (dataclass) | Identifies a component's database migration file. |

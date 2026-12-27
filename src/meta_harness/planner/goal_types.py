@@ -422,12 +422,13 @@ def stage_and_ending(goal: Mapping[str, Any]) -> dict[str, str | None]:
 
 
 def give(goals: list[dict[str, Any]]) -> None:
-    """Make each goal row ready to serve: put on it the type's stages in order (`stages`), the stage the goal is in and
+    """Make each goal row ready to serve: put on it the type's name (`type`), its stages in order (`stages`), the stage the goal is in and
     how it ended (stage_and_ending), the stage it stops after (`stop`) and the words for its ending (`ending_said`),
     and take off the type columns, which no page reads. The console shows them in place of working them out. The rows
     change in place, so the planner gives a row only as it answers with it, and asks no question of it after."""
     for goal in goals:
         kept = kept_in(goal)
+        goal["type"] = type_from(goal, kept).name
         goal["stages"] = runs(goal, kept)
         goal["stage_labels"] = said.stage_labels(type_from(goal, kept).name, goal["stages"])
         goal["stop"] = stop_from(goal, kept)

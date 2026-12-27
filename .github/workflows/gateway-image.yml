@@ -1,8 +1,8 @@
 # The HTTP Gateway's image. The VM runs the image deploy/vm/gateway.ref names, by version and digest, and only an
 # operator's merge changes it (deploy/README.md, "The HTTP Gateway's image").
 #
-# - A pull request that changes the image, its unit or its launcher starts the image as the VM does and checks it
-#   (deploy/gateway_image.sh smoke).
+# - A pull request that changes the image, its unit, its launcher or the shipped models starts the image as the
+#   VM does (deploy/gateway_image.sh smoke) and checks the models against its catalog.
 # - Once a day, and by hand, a newer release that passes the same check is offered: a branch that names it, and an
 #   issue with a link that opens its pull request. The pull request's checks run once a person opens it. A workflow
 #   cannot open one here, and one it opened would run no checks.
@@ -16,6 +16,11 @@ on:
       - src/meta_harness/handover.py
       - deploy/vm/units/mh-gateway@.service
       - deploy/gateway_image.sh
+      - deploy/shipped_models.py
+      - config/models.json
+      - config/planner.json
+      - config/task_policy.json
+      - config/other_harnesses.json
       - .github/workflows/gateway-image.yml
   schedule:
     - cron: "17 14 * * *"
@@ -35,6 +40,11 @@ jobs:
         with:
           persist-credentials: false
       - run: deploy/gateway_image.sh smoke "$(tr -d '[:space:]' <deploy/vm/gateway.ref)"
+      - name: Check the shipped models
+        run: |
+          ref=$(tr -d '[:space:]' <deploy/vm/gateway.ref)
+          docker run --rm --network none "$ref" python -m ai_api_unified_http.catalog >"$RUNNER_TEMP/pinned.json"
+          python3 deploy/shipped_models.py "$RUNNER_TEMP/pinned.json"
 
   newer:
     name: offer a newer gateway image
@@ -57,6 +67,15 @@ jobs:
         env:
           REF: ${{ steps.newest.outputs.ref }}
         run: deploy/gateway_image.sh smoke "$REF"
+      - name: List the models that change
+        if: steps.newest.outputs.newer == 'true'
+        env:
+          REF: ${{ steps.newest.outputs.ref }}
+        run: |
+          pinned=$(tr -d '[:space:]' <deploy/vm/gateway.ref)
+          docker run --rm --network none "$pinned" python -m ai_api_unified_http.catalog >"$RUNNER_TEMP/pinned.json"
+          docker run --rm --network none "$REF" python -m ai_api_unified_http.catalog >"$RUNNER_TEMP/newest.json"
+          python3 deploy/shipped_models.py "$RUNNER_TEMP/newest.json" --since "$RUNNER_TEMP/pinned.json" >"$RUNNER_TEMP/models.md"
       - name: Offer it
         if: steps.newest.outputs.newer == 'true'
         env:
@@ -90,8 +109,13 @@ jobs:
 
           It starts with Muxxy's launcher, answers on both ports and serves every gateway route Muxxy calls: $RUN
           $major
+          ## Models that change
+
+          $(<"$RUNNER_TEMP/models.md")
+
           To take it:
           1. Read what changed: $changes
-          2. Open the pull request: $open
-          3. Merge it once its checks pass. The merge deploys the new gateway.
+          2. Compare Models that change with Configuration → AI models. Check every job, coding tier and classifier, even for models the shipped files don't name. A model the new image retires can stop work as soon as you merge.
+          3. Open the pull request: $open
+          4. Merge it once its checks pass. The merge deploys the new gateway.
           EOF

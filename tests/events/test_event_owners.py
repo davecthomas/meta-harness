@@ -209,6 +209,30 @@ def test_a_change_every_console_shows_reaches_every_user_and_tells_them_nothing_
     assert [e["payload"]["note"] for e in _read(run, _user("root"), admin=True)] == ["the admin's own words"]
 
 
+def test_a_catalog_change_refreshes_every_console_but_only_admins_hear_the_model_notice() -> None:
+    run = f"run-{uuid.uuid4().hex[:8]}"
+    catalog = {"service_version": "3.3", "library_version": "4.22", "from_service_version": None}
+    notice = {
+        "model": "engine:old",
+        "standing": "deprecated",
+        "was": None,
+        "sunset_date": None,
+        "replacement": None,
+        "used_by": ["Plan a goal"],
+    }
+    _record(
+        new_event("model_catalog_changed", "planner", catalog, run_id=run),
+        new_event("model_standing_changed", "planner", notice, run_id=run),
+    )
+    ana, admin = _user("ana"), _user("root")
+    [change] = _changed(run, ana)
+    assert set(change) == LINE
+    assert (change["event_type"], change["changes"]) == ("model_catalog_changed", ["config", "needs"])
+    assert _read(run, ana) == []
+    assert [e["changes"] for e in _changed(run, admin, admin=True)] == [["config", "needs"], ["needs"]]
+    assert [e["payload"] for e in _read(run, admin, admin=True)] == [catalog, notice]
+
+
 def test_what_only_a_sysadmin_sees_is_told_to_a_sysadmin_alone():
     run = f"run-{uuid.uuid4().hex[:8]}"
     moved = {"signature": "meta_harness.planner:abc", "state": "filed", "from": "fixing", "reason": "x"}
