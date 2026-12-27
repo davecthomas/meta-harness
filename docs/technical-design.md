@@ -807,9 +807,10 @@ A run that Muxxy asked to write rules reports when it changes a rules file. An e
 event, so that run reports once its summary arrives. So does a run that changed a rules file unasked. The architects
 read these records and never the file.
 
-Each answer goes through the speaking architect's voice and then the plain-language skill. The request tells that skill
-that the room's owner reads the answer, and which tone they chose. Both run in the turn's one call, as a skill chain
-([Skills](#skills)).
+The architects speak directly to the developer. Their records include the developer's first name when available,
+never a guess based on an email or login. The plain-language skill uses the developer's chosen tone, then the
+speaking architect's voice sets the wording. Both run in one call ([Skills](#skills)). The ADR agent has its own
+skills: it writes the decision and rule without carrying the conversation's greetings into the repo.
 
 `tools.py` holds the rules for an answer. A note can join a thread only when a speaker there still has a turn left.
 Otherwise the model can open a thread or stay quiet. When a message asks any agent, the answer must name its speaker.

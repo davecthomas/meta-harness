@@ -134,6 +134,7 @@ class Invitation:
     required: int = 1
     # The post before this one is owed a reply, so the speaker can't stay quiet.
     owed: bool = False
+    developer: str = ""
 
     def request(self) -> tuple[str, dict]:
         """Number only records that fit. Keep the parent, root and proposal ahead of optional history. Which model made
@@ -162,6 +163,12 @@ class Invitation:
                 break
         else:
             raise errors.OutsideError()
+        # A first name is optional, quoted data. Never let it displace a required record or stand in for a seat.
+        name = self.developer.strip()
+        if re.fullmatch(r"[^\W\d_]+(?:[ ’'-][^\W\d_]+)*", name) and credentials.redact(name)[0] == name:
+            data["developer"] = name
+            if not fits():
+                del data["developer"]
         name_calls(0)
         # Reserve room for matching threads even when an attempt has many file events.
         for key, rows, limit in (("sources", self.sources, 240), ("matches", self.matches, 100)):
