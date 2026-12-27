@@ -23,7 +23,7 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from meta_harness import errors, passes, remote
+from meta_harness import errors, goal_repos, passes, remote
 from meta_harness import said as plain_words
 from meta_harness import work as works
 from meta_harness.planner import talk_catalog, talk_tools, talk_yes
@@ -264,7 +264,7 @@ def _plain(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text.casefold()).strip()
 
 
-def _tiers(*tiers: list[str]) -> list[str]:
+def _tiers[T](*tiers: list[T]) -> list[T]:
     """The first tier that has any: the closest way a name fits."""
     return next((one for one in tiers if one), [])
 
@@ -378,7 +378,7 @@ class _Lookups:
         said = str(value or "").strip()
         if len(self.repos) != 1:
             return None, self.refuse("Say which repo the spec is in.")
-        owner, _, name = self.repos[0].partition("/")
+        owner, _, name = goal_repos.item_repo(self.repos).partition("/")
         answer, instead = await self.read(
             f"/v1/repos/{urllib.parse.quote(owner)}/{urllib.parse.quote(name)}/spec-files"
         )
@@ -438,7 +438,7 @@ class _Lookups:
             elif ISSUE_OF_REPO.match(text):
                 ref = f"{scheme}:{text}"
             elif (found := ISSUE_NUMBER.match(text)) and len(self.repos) == 1:
-                ref = f"{scheme}:{self.repos[0]}#{found[1]}"
+                ref = f"{scheme}:{goal_repos.item_repo(self.repos)}#{found[1]}"
             elif found:
                 return None, self.refuse(f"Say which repo issue {found[1]} is in.")
             else:
