@@ -297,11 +297,12 @@ async def test_most_recent_task_reads_the_persons_open_tasks(session, monkeypatc
     tasks = [
         {"id": "t-a", "title": "Early", "status": "running", "created_at": "2025-01-01", "work_began_at": "2025-02-01"},
         {"id": "t-b", "title": "Late", "status": "running", "created_at": "2025-03-01", "work_began_at": "2025-02-05"},
+        {"id": "t-e", "title": "First run", "status": "running", "created_at": "2025-02-20", "work_began_at": None, "updated_at": "2025-02-21"},
         {"id": "t-c", "title": "Queued", "status": "queued", "created_at": "2025-04-01", "work_began_at": None},
         {"id": "t-d", "title": "Over", "status": "canceled", "created_at": "2025-05-01", "work_began_at": "2025-05-02"},
     ]  # fmt: skip
     _dated(session, monkeypatch, [], tasks)
-    assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "Late"
+    assert (await talk_tools.task(session, {"name": "most recent started"}))["title"] == "First run"
     assert (await talk_tools.task(session, {"name": "most recent created"}))["title"] == "Queued"
 
 

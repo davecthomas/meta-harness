@@ -291,8 +291,16 @@ async def meant(session: Session, given: dict[str, Any], kind: str) -> tuple[dic
 
 
 RECENT = ("most recent started", "most recent created", "most recent")
-# Where a goal's and a task's start is written on its row.
-STARTED = {"goal": "started_at", "task": "work_began_at"}
+
+
+def _start(kind: str, one: dict) -> str:
+    """When a goal or a task started, or "" if it has not. A task has started once it is past queued. Its
+    work_began_at is set only by a send-back, so a first run falls back to the row's other times."""
+    if kind == "goal":
+        return str(one.get("started_at") or "")
+    if shown.stage(one) == shown.QUEUED:
+        return ""
+    return str(one.get("work_began_at") or one.get("updated_at") or one.get("created_at") or "")
 
 
 async def _most_recent(session: Session, kind: str, which: str) -> tuple[dict | None, dict[str, Any] | None]:
@@ -303,10 +311,10 @@ async def _most_recent(session: Session, kind: str, which: str) -> tuple[dict | 
     else:
         rows = await asyncio.to_thread(session.tasks.list, None, None, None)
     rows = [one for one in rows if not _ended(kind, one)]
-    started, created = STARTED[kind], "created_at"
+    created = "created_at"
     pick = None
     if which != "most recent created":
-        pick = max((one for one in rows if one.get(started)), key=lambda one: str(one[started]), default=None)
+        pick = max((one for one in rows if _start(kind, one)), key=lambda one: _start(kind, one), default=None)
     if pick is None and which != "most recent started":
         pick = max((one for one in rows if one.get(created)), key=lambda one: str(one[created]), default=None)
     if pick is None:
