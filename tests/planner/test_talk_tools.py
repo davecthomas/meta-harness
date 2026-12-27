@@ -238,7 +238,7 @@ async def test_a_conversation_with_no_reads_says_so_as_a_fault(session):
 
 
 def test_every_tool_is_declared_to_the_model_and_offers_at_most_four_things_to_say():
-    assert [tool.name for tool in talk_tools.TOOLS] == ["needs", "goals", "goal", "plan", "task"]
+    assert [tool.name for tool in talk_tools.TOOLS] == ["needs", "goals", "goal", "plan", "task", "find"]
     for tool in talk_tools.TOOLS:
         assert set(tool.schema) == {"name", "description", "input_schema"}
         assert all(spec["type"] == "string" for spec in tool.schema["input_schema"]["properties"].values())

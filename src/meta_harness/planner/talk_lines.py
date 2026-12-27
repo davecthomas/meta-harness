@@ -38,7 +38,14 @@ TOOLS = (*(tool.name for tool in talk_tools.TOOLS), talk_commands.TOOL)
 # How many of a person's conversations the log serves, and the longest reason a line keeps.
 CONVERSATIONS, REASON_MOST = 50, 300
 # What a person asked about, by the tool that answered, and by the goal's or the task's title once it is known.
-TOPICS = {"needs": "what needs you", "goals": "your goals", "goal": "a goal", "plan": "a goal's plan", "task": "a task"}
+TOPICS = {
+    "needs": "what needs you",
+    "goals": "your goals",
+    "goal": "a goal",
+    "plan": "a goal's plan",
+    "task": "a task",
+    "find": "what Muxxy can do for you",
+}
 NAMED = {"goal": "the goal '{}'", "plan": "the plan for '{}'", "task": "the task '{}'"}
 # The end of a command's sentence, by how it ended.
 ENDS = {RAN: "Done.", ASKED: "Asked you first.", UNCLEAR: "Asked you for more."}

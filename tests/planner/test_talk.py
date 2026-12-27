@@ -182,7 +182,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     assert gateway.words == [talk.OPENING, "Next."] and gateway.sound == [b"\x05\x06"]
     [start] = gateway.started
     assert (start["engine"], start["model"], start["history"]) == ("openai-realtime", "gpt-talk", [])
-    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task"]
+    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "find"]
     assert skills.shipped_text(talk.SKILL) in start["system_prompt"] and "Tone:" in start["system_prompt"]
     first, second = gateway.results
     assert (first["tool_call_id"], first["is_error"]) == ("c-1", False)

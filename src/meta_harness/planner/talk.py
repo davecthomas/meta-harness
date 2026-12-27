@@ -25,7 +25,6 @@ import functools
 import json
 import logging
 import time
-import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -43,6 +42,8 @@ log = logging.getLogger("meta_harness.planner.talk")
 
 # The locked skill that is the model's instructions. The prompt `talk` holds it.
 SKILL = "talk-with-muxxy"
+# The tool that searches the catalog of spoken entries.
+FIND = "find"
 # What the model is told of the person's role (config/prompts/talk_role.txt).
 SYSADMIN = "The person is a sysadmin."
 NOT_SYSADMIN = "The person is not a sysadmin, so what only a sysadmin can do is not theirs to do."
@@ -121,7 +122,7 @@ class _Held:
     runs: set[asyncio.Task[Any]] = field(default_factory=set)
     # The conversation's own id, which its lines of what Muxxy understood are kept by, and the person's work they
     # are kept under.
-    conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
+    conversation: str = ""
     work: works.Work = field(default_factory=works.current)
     # Whether the person has spoken in this conversation: what Muxxy does to open it is nothing they said, so it
     # has no line. And whether they have spoken with no tool called since: a turn that ends so was a reply with no
@@ -132,6 +133,7 @@ class _Held:
     turns: talk_turns.Turns = field(default_factory=talk_turns.Turns)
 
     def __post_init__(self) -> None:
+        self.conversation = self.session.conversation
         self.console = talk_commands.Console(functools.partial(_to, self.person))
 
     def spoke(self, words: str | None = None) -> None:
@@ -248,6 +250,18 @@ async def _does(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> Non
         pass
 
 
+async def _finds(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
+    """Answers one call to `find`. It runs beside the model's frames, as a command does, so a slow search never holds
+    the model's voice."""
+    took = talk_tools.Took()
+    result, failed = await talk_tools.answer(held.session, FIND, call.get("input"), took)
+    try:
+        await _answered(held, talk, call, FIND, result, failed, took)
+    except ai.AiError:
+        # The model's side went while the search ran. Nothing is lost: the person can ask again.
+        pass
+
+
 async def _from_model(held: _Held, talk: ai.Conversation) -> None:
     """Passes the model's sound and frames to the person, and answers its tool calls, until its side ends."""
     async for frame in talk:
@@ -279,6 +293,11 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 run = passes.once("talk: a command", _does(held, talk, frame), everywhere=True)
                 held.runs.add(run)
                 run.add_done_callback(held.runs.discard)
+                continue
+            if name == FIND:
+                search = passes.once("talk: find", _finds(held, talk, frame), everywhere=True)
+                held.runs.add(search)
+                search.add_done_callback(held.runs.discard)
                 continue
             took = talk_tools.Took()
             result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)
@@ -368,6 +387,8 @@ async def hold(
         if model and not can.get("enabled"):
             held.reason, held.says = OFF, needs_key(can)
         else:
+            if session.catalog is not None:
+                await asyncio.to_thread(session.catalog.refresh)
             await _run(held, model, transport)
     except errors.MuxxyError as err:
         # No model, a spend limit reached before it opened, no key, or the gateway's failure: each says what to
@@ -378,6 +399,8 @@ async def hold(
             "talk: a conversation failed: %s: %s", type(err).__name__, err, exc_info=err, extra={"problem": "defect"}
         )
         held.reason, held.says = FAILED, BROKE
+    if session.catalog is not None:
+        session.catalog.drop_pages(session.conversation)
     reason = held.reason or FAILED
     await person.send(talk_frames.ended(reason, held.says or SAYS.get(reason, ENDED_BY_MODEL), str(held.usd)))
     await person.close()

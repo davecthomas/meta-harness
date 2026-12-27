@@ -17,17 +17,22 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import re
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import errors, owners, passes, shown
+from meta_harness import ai, errors, owners, passes, shown
 from meta_harness import said as plain_words
+from meta_harness import work as works
 from meta_harness.planner import membership
 from meta_harness.planner import goal_moves
 from meta_harness.planner import needs as needs_list
+from meta_harness.planner import talk_catalog
+from meta_harness.planner.similar_goals import cosine
 
 log = logging.getLogger("meta_harness.planner.talk")
 
@@ -85,6 +90,12 @@ class Session:
     # Whether the console of this conversation runs commands (talk_commands.py). Then what a need or a plan
     # says the person can do leads the things to say, since saying it does it.
     runs: bool = False
+    # What `find` searches, which only a conversation the planner opens has (talk_api.py), and the conversation's id,
+    # which holds its own pages in the catalog.
+    catalog: talk_catalog.Catalog | None = None
+    conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # The ids `find` returned in this conversation: `ask`, `do` and `open` take no other.
+    found: set[str] = field(default_factory=set)
 
     def on(self, goal: str = "", task: str = "") -> None:
         """The conversation is on this goal, this task, or the task and its goal."""
@@ -420,6 +431,163 @@ async def task(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+FIND_SCHEMA = _schema(
+    "find",
+    "Finds what Muxxy can answer, change or show for a request no other tool answers. Give `what` in the person's "
+    "words, without names. It returns the best matches, each with its id, its kind, what it says, what it takes and "
+    "whether it runs at once. `found` is 0 when nothing fits. A match marked `only_sysadmin` is not the person's to use.",
+    what="What the person wants, in their own words, such as `pause this goal`.",
+)
+# A word a request and a phrase share too often to say what they are about.
+COMMON = frozenset(
+    (
+        "a",
+        "an",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "my",
+        "our",
+        "your",
+        "me",
+        "i",
+        "we",
+        "you",
+        "it",
+        "its",
+        "to",
+        "of",
+        "for",
+        "on",
+        "in",
+        "at",
+        "by",
+        "with",
+        "and",
+        "or",
+        "please",
+        "can",
+        "could",
+        "would",
+        "will",
+        "do",
+        "does",
+        "is",
+        "are",
+        "be",
+        "show",
+        "tell",
+        "give",
+        "let",
+        "get",
+        "want",
+        "need",
+        "now",
+    )
+)
+# A phrase matched by words needs at least this share of the request's words.
+WORD_SHARE = 0.5
+Scored = list[tuple[float, dict[str, Any]]]
+
+
+def _words(text: str) -> set[str]:
+    """The less common words of a text, in lower case."""
+    return {word for word in re.findall(r"[a-z0-9]+", text.casefold()) if word not in COMMON}
+
+
+def _by_words(what: str, entries: list[dict[str, Any]]) -> Scored:
+    """Each entry scored by the share of the request's words that its best phrase holds."""
+    asked = _words(what)
+    if not asked:
+        return []
+    return [
+        (max((len(asked & _words(text)) / len(asked) for text in talk_catalog.phrases_of(one)), default=0.0), one)
+        for one in entries
+    ]
+
+
+async def _by_meaning(session: Session, chosen: str, what: str, entries: list[dict[str, Any]]) -> Scored:
+    """Each entry scored by the closeness of its best phrase to the request, both as vectors."""
+    catalog = session.catalog
+    assert catalog is not None
+    await catalog.embed(chosen, session.conversation)
+    [mine] = await ai.embed(works.current(), talk_catalog.JOB, chosen, [what])
+    scored: Scored = []
+    for one in entries:
+        near = [cosine(mine, v) for t in talk_catalog.phrases_of(one) if (v := catalog.vector(chosen, t)) is not None]
+        scored.append((max(near, default=0.0), one))
+    return scored
+
+
+def _kind(entry: dict[str, Any]) -> str:
+    if entry.get("kind") == "page":
+        return "page"
+    return "question" if entry.get("question") or not entry.get("changes") else "change"
+
+
+def _answer_of(entry: dict[str, Any], by_words: bool) -> dict[str, Any]:
+    """One match as the model is given it: its id, kind, words, inputs and whether it runs at once."""
+    return {
+        "id": entry["id"],
+        "kind": _kind(entry),
+        "says": entry.get("says") or "",
+        "takes": entry.get("takes") or {},
+        "at_once": bool(entry.get("at_once")),
+        **({"by_words": True} if by_words else {}),
+    }
+
+
+async def find(session: Session, given: dict[str, Any]) -> dict[str, Any]:
+    """The entries that fit what the person said: the `most` best above the cutoff, held to what they may use. A
+    sysadmin's entry that fits better than any they may use comes back with its words and no id. With no usable
+    embedding the request is matched by its words, and each match says so."""
+    what = str(given.get("what") or "").strip()[:NAME_MOST]
+    if session.catalog is None or not what:
+        return {"found": 0}
+    entries = session.catalog.entries(session.conversation)
+    chosen, by_words = talk_catalog.model(), False
+    scored: Scored | None = None
+    if chosen:
+        try:
+            scored = await _by_meaning(session, chosen, what, entries)
+        except errors.MuxxyError as err:
+            log.warning(
+                "talk: find matched by words, as embedding failed: %s: %s",
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
+            )
+    if scored is None:
+        scored, by_words = _by_words(what, entries), True
+    settings = talk_catalog.settings()
+    need = WORD_SHARE if by_words else settings.cutoff
+    admin = works.current().is_admin
+    mine = [(score, one) for score, one in scored if admin or not one.get("admin")]
+    # Pages the person may not open are left out, with no answer that says so.
+    mine = [(score, one) for score, one in mine if _kind(one) != "page" or one.get("may_open", True)]
+    best = max((score for score, _ in mine), default=-1.0)
+    matches = [(score, _answer_of(one, by_words)) for score, one in mine if score >= need]
+    if not admin:
+        barred = [(score, one) for score, one in scored if one.get("admin") and _kind(one) != "page" and score >= need]
+        top = max(barred, key=lambda each: each[0], default=None)
+        if top is not None and top[0] > best:
+            matches.append((top[0], {"says": top[1].get("says") or "", "only_sysadmin": True}))
+    matches.sort(key=lambda each: each[0], reverse=True)
+    kept = [answer for _, answer in matches[: settings.most]]
+    session.found.update(str(answer["id"]) for answer in kept if "id" in answer)
+    return {"found": len(kept), "matches": kept} if kept else {"found": 0}
+
+
+def _after_find(result: dict[str, Any]) -> list[str]:
+    """With several matches, their sentences, shortened, for the person to say."""
+    matches = result.get("matches") or []
+    if len(matches) < 2:
+        return [NEEDS]
+    return [plain_words.capped(str(each.get("says") or ""), NAMED) for each in matches if each.get("says")]
+
+
 def _after_needs(result: dict[str, Any]) -> list[str]:
     return [MORE, NEXT] if result.get("need") else [GOALS]
 
@@ -436,6 +604,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool(GOAL_SCHEMA, goal, lambda result: [ITS_PLAN, NEEDS]),
     Tool(PLAN_SCHEMA, plan, lambda result: [NEEDS, GOALS]),
     Tool(TASK_SCHEMA, task),
+    Tool(FIND_SCHEMA, find, _after_find),
 )
 BY_NAME = {tool.name: tool for tool in TOOLS}
 # Said to the model when a tool failed in a way that has no words of its own.
