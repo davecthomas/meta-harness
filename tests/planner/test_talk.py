@@ -182,7 +182,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     assert gateway.words == [talk.OPENING, "Next."] and gateway.sound == [b"\x05\x06"]
     [start] = gateway.started
     assert (start["engine"], start["model"], start["history"]) == ("openai-realtime", "gpt-talk", [])
-    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "find", "ask"]
+    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "find", "ask", "do"]
     assert skills.shipped_text(talk.SKILL) in start["system_prompt"] and "Tone:" in start["system_prompt"]
     first, second = gateway.results
     assert (first["tool_call_id"], first["is_error"]) == ("c-1", False)
@@ -425,7 +425,7 @@ def test_the_conversations_instructions_are_a_locked_skill_and_every_tool_is_dec
     assert talk.SKILL in skills.locked()
     told = talk.instructions()
     assert told.name == "talk_role" and "Say only what a tool returned" in told.text
-    assert [tool["name"] for tool in talk_tools.schemas()] == [*talk_tools.BY_NAME, "ask"]
+    assert [tool["name"] for tool in talk_tools.schemas()] == [*talk_tools.BY_NAME, "ask", "do"]
     for tool in talk_tools.schemas():
         assert tool["description"] and tool["input_schema"]["type"] == "object"
         # The model is told of every tool the skill names, and the skill names every tool.
@@ -436,3 +436,60 @@ def test_the_conversations_instructions_are_a_locked_skill_and_every_tool_is_dec
 def test_the_instructions_tell_the_model_the_persons_role(role: str, says: str):
     with works.Work.as_user("ana@example.test", role=role).run():
         assert says in talk.instructions().text
+
+
+class _Model:
+    """The model's side of a conversation: it makes one `do` call, then sends sound, then ends."""
+
+    id = "s-1"
+
+    def __init__(self, frames: list) -> None:
+        self.frames, self.sent = frames, []
+
+    def __aiter__(self):
+        return self._frames()
+
+    async def _frames(self):
+        for frame in self.frames:
+            yield frame
+
+    async def send(self, frame) -> None:
+        self.sent.append(frame)
+
+
+async def test_a_slow_change_never_holds_the_models_sound(monkeypatch, spend_in_memory, talk_lines_in_memory):
+    import asyncio
+    import threading
+
+    from meta_harness.planner import talk_catalog
+    from planner.test_talk_actions import STOP, Screen, Writes
+
+    release, started = threading.Event(), threading.Event()
+
+    class Slow(Writes):
+        def call(self, work, method, path, query=None, body=None):
+            started.set()
+            release.wait(5)
+            return super().call(work, method, path, query, body)
+
+    monkeypatch.setattr(talk_tools.needs_list, "gather", lambda tasks, events: [])
+    catalog = talk_catalog.Catalog(
+        {"planner": lambda: {"hash": "h", "entries": [{**STOP, "takes": {}, "path": "/v1/x"}]}}
+    )
+    catalog.refresh()
+    session = talk_tools.Session(None, catalog=catalog, services={"planner": Slow({})}, found={STOP["id"]})
+    person = Person()
+    held = talk._Held(person, session)
+    held.console = Screen().console
+    held.spoke("Pause it")
+    call = {"type": "tool_call", "tool_call_id": "c-1", "name": "do", "input": {"id": STOP["id"]}}
+    model = _Model([call, b"\x07", {"type": "turn_end"}])
+    with works.Work.as_user("ana@example.test").run():
+        await talk._from_model(held, model)
+        # The model's sound went through while the change was still in its call.
+        assert await asyncio.to_thread(started.wait, 5) and b"\x07" in person.got and model.sent == []
+        release.set()
+        await asyncio.gather(*held.runs)
+    [result] = [frame for frame in model.sent if frame.get("type") == "tool_result"]
+    assert result["tool_call_id"] == "c-1" and result["result"]["ran"] and not result["is_error"]
+    assert [line.tool for _, line in talk_lines_in_memory] == ["do"]

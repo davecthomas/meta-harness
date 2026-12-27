@@ -395,3 +395,31 @@ def test_an_ask_line_says_what_the_route_does_and_holds_no_words(result, failed,
     line = talk_lines.called(str(uuid.uuid4()), "ask", result, failed, took)
     assert (line.tool, line.says) == ("ask", says)
     assert (line.has_amount, line.has_words) == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("result", "failed", "took", "says"),
+    [
+        (
+            {"ran": "Cancels the goal."},
+            False,
+            talk_tools.Took(label="Cancels the goal.", found=talk_tools.Found("goal", "g-1", "Export")),
+            "Understood: Cancels the goal, 'Export'. Done.",
+        ),
+        (
+            {"ask": {"does": "Cancels the goal."}},
+            False,
+            talk_tools.Took(label="Cancels the goal.", carried=("words",)),
+            "Understood: Cancels the goal. Asked you first.",
+        ),
+        (
+            {"error": "x"},
+            True,
+            talk_tools.Took(label="Cancels the goal.", refused="You said no."),
+            "Understood: Cancels the goal. Not done: You said no.",
+        ),
+    ],
+)
+def test_a_do_line_says_what_the_change_does_and_why_it_did_not_run(result, failed, took, says):
+    line = talk_lines.called(str(uuid.uuid4()), "do", result, failed, took)
+    assert (line.tool, line.says) == ("do", says)

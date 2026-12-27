@@ -19,12 +19,14 @@ import json
 import math
 import re
 import urllib.parse
+import uuid
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from meta_harness import errors, passes, remote
 from meta_harness import said as plain_words
 from meta_harness import work as works
-from meta_harness.planner import talk_catalog, talk_tools
+from meta_harness.planner import talk_catalog, talk_tools, talk_yes
 
 if TYPE_CHECKING:
     from meta_harness.planner.talk_commands import Console
@@ -192,11 +194,44 @@ def _kind_of(takes: dict[str, Any], name: str) -> str:
     return str((takes.get(name) or {}).get("kind") or "")
 
 
+def _choice(wanted: Any, value: Any) -> Any:
+    """The value of the choice a person's words name, or None for words that name none. An input with no list of
+    choices takes what it is given."""
+    choices = wanted.get("choices") or []
+    if not choices:
+        return value
+    said = str(value).strip().casefold()
+    for one in choices:
+        if said == str(one.get("value")).casefold() or said in (
+            str(word).casefold() for word in one.get("words") or []
+        ):
+            return one.get("value")
+    return None
+
+
+def _nested(flat: dict[str, Any]) -> dict[str, Any]:
+    """Inputs with a dotted name, such as `spec.path`, placed inside the body."""
+    body: dict[str, Any] = {}
+    for name, value in flat.items():
+        parts = name.split(".")
+        here = body
+        for part in parts[:-1]:
+            here = here.setdefault(part, {})
+        here[parts[-1]] = value
+    return body
+
+
 async def _query(
-    session: talk_tools.Session, entry: dict[str, Any], given: dict[str, Any], took: talk_tools.Took
+    session: talk_tools.Session,
+    entry: dict[str, Any],
+    given: dict[str, Any],
+    took: talk_tools.Took,
+    body: bool = False,
+    seen: dict[str, dict[str, str]] | None = None,
 ) -> tuple[str, dict[str, Any], tuple[dict[str, Any], bool] | None]:
     """The path with its holes filled and the query, or the answer to refuse the call with. A goal or a task an
-    input takes, or a hole of the path names, is the one the call's `goal` or `task` found."""
+    input takes, or a hole of the path names, is the one the call's `goal` or `task` found. body: the inputs are
+    a change's, kept as they are given and placed by their names. seen: gets each goal or task found."""
     takes: dict[str, Any] = entry.get("takes") or {}
     path = str(entry["path"])
     holes = set(_HOLE.findall(path))
@@ -210,6 +245,8 @@ async def _query(
             if found is None:
                 return path, {}, (instead or {}, False)
             ids[kind] = found["id"]
+            if seen is not None:
+                seen[kind] = found
     query: dict[str, Any] = {}
     for name, kind in ((name, _kind_of(takes, name)) for name in takes):
         if kind in ids:
@@ -220,9 +257,12 @@ async def _query(
                 value = amount(value)
             elif kind == WORDS:
                 value = words(value)
-            if isinstance(value, bool):
+            elif kind == "choice":
+                value = _choice(takes[name], value)
+            if isinstance(value, bool) and not body:
                 value = "true" if value else "false"
-            if value is None or not isinstance(value, str | int | float):
+            usable = (str, int, float, bool, list, dict) if body else (str, int, float)
+            if value is None or not isinstance(value, usable):
                 return path, {}, _refuse(took, WHY_INPUT, f"The {name} given was not usable.")
             query[name] = value
             took.carried = (*took.carried, kind) if kind in (AMOUNT, WORDS) else took.carried
@@ -232,7 +272,7 @@ async def _query(
             return path, {}, _refuse(took, WHY_INPUT, f"The {hole} is missing.")
         path = path.replace("{" + hole + "}", urllib.parse.quote(str(value), safe=""))
     query = {name: value for name, value in query.items() if name not in holes}
-    return path, query, None
+    return path, _nested(query) if body else query, None
 
 
 async def _ask(
@@ -276,6 +316,232 @@ async def ask(
     with talk_tools.taking(took):
         try:
             return await passes.run("talk: the ask tool", lambda: _ask(session, work, taken, took))
+        except errors.MuxxyError as err:
+            took.failed = plain_words.scrub_detail(str(err))
+            return {"error": took.failed}, True
+        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
+            took.failed = talk_tools.WHY_NOT_READ
+            return {"error": talk_tools.NOT_NOW}, True
+
+
+# The tool that makes a change, as the model calls it.
+DO = "do"
+# Said to the model in place of a change that is asked first, and after an answer that was no clear yes.
+ASK_FIRST = (
+    "Not done yet. Ask the person this in one short question. Call `do` again with only the question's id once "
+    "they say yes."
+)
+NOT_CLEAR = (
+    "Not done. The person's answer was no clear yes. Ask again in one short question, and tell them to say yes or no."
+)
+SAID_NO = "Not done, because the person said no. Say that you left it as it is."
+CHANGED = "Not done. The question's id takes no inputs. Call `do` again with only the id, or ask for the change anew."
+NOT_A_CHANGE = "That does not change anything, so `do` cannot call it. Use `ask` for a question."
+# The console's own words for a change that got no answer (CHECK_FIRST in console/src/action.ts).
+CHECK_FIRST = (
+    "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: "
+    "check it before you try again."
+)
+WHY_NOT_A_CHANGE = "Muxxy tried to change something that is a question. Ask again."
+WHY_NO = "You said no."
+WHY_CHANGED = "Muxxy sent other inputs than the ones you were asked about. Say it again."
+WHY_NO_ANSWER = "The change got no answer. Check the page to see whether it was made."
+# The id of the stand-in command a question of `do` is kept under (talk_commands.Asked takes a command).
+QUESTION = "talk: do"
+SAYS_MOST = 300
+
+
+@dataclass(frozen=True)
+class Stored:
+    """A change asked about and not yet answered: the call it runs on a yes, with the body whole. It holds the
+    goal and the task it is about as the planner found them, and the inputs as the person was shown them."""
+
+    method: str
+    path: str
+    body: dict[str, Any]
+    service: str
+    says: str
+    about: dict[str, dict[str, str]]
+    inputs: dict[str, Any]
+    # What the call was given, to know a second call that repeats other inputs, and the amount or the words read back.
+    sent: dict[str, Any]
+    read: dict[str, Any]
+
+    @property
+    def title(self) -> str:
+        return next((one["title"] for one in reversed(list(self.about.values()))), "")
+
+
+def _asked(call: str, stored: Stored) -> Any:
+    """The question as the console's conversation keeps it, so a spoken answer reaches it as a command's does."""
+    from meta_harness.planner import talk_commands  # noqa: PLC0415 - it imports this module
+
+    command = talk_commands.Command(QUESTION, stored.says[: talk_commands.LABEL_MOST] or DO, stored.says or DO)
+    return talk_commands.Asked(call, command, {"stored": stored})
+
+
+def _stored_of(console: Console, wanted: str) -> Any:
+    """The question the person has yet to answer, when `wanted` is its id."""
+    asked = console.asked
+    if asked is not None and asked.id == wanted and isinstance(asked.given.get("stored"), Stored):
+        return asked
+    return None
+
+
+def _inputs(given: dict[str, Any], seen: dict[str, dict[str, str]]) -> dict[str, Any]:
+    """Every input as the person is shown it: the goal and the task by title, the rest as given."""
+    shown = {name: value for name, value in given.items() if name not in (*OWN, *seen)}
+    return {**{kind: one["title"] for kind, one in seen.items()}, **shown}
+
+
+def _ask_frame(call: str, entry: dict[str, Any], stored: Stored) -> dict[str, Any]:
+    return {"id": call, "command": entry["id"], "says": stored.says, "about": stored.title, "given": stored.inputs}
+
+
+def _question(call: str, stored: Stored, tell: str) -> dict[str, Any]:
+    """What the model is told to ask before a change is made: its id and words, and the title of what it is
+    about. Never the body."""
+    shown = {"id": call, "does": stored.says, "about": stored.title, **stored.read}
+    return {"ask": {k: v for k, v in shown.items() if v != ""}, "tell": tell}
+
+
+async def _make(
+    session: talk_tools.Session,
+    console: Console,
+    work: works.Work,
+    stored: Stored,
+    took: talk_tools.Took,
+) -> tuple[dict[str, Any], bool]:
+    """Calls the stored route as the person and tells Muxxy what it answered. The console is told of the change
+    whether or not an answer came, since a change with no answer may have been saved."""
+    client = session.client(stored.service)
+    if client is None:
+        return _refuse(took, WHY_NOT_FOUND, NOT_FOUND)
+    about = {kind: one["id"] for kind, one in stored.about.items()}
+    try:
+        answer = await asyncio.to_thread(client.call, work, stored.method, stored.path, None, stored.body)
+    except (remote.Unreachable, TimeoutError):
+        took.failed = WHY_NO_ANSWER
+        await console.send("changed", goal=about.get("goal", ""), task=about.get("task", ""))
+        return {"error": CHECK_FIRST}, True
+    except remote.Refused as err:
+        return _refuse(took, _reason(err), _reason(err))
+    await console.send("changed", goal=about.get("goal", ""), task=about.get("task", ""))
+    done = {"ran": stored.says, **({"about": stored.title} if stored.title else {}), "answer": fit(answer)}
+    return {**done, **await after(session, True, about)}, False
+
+
+async def _reply(
+    session: talk_tools.Session,
+    console: Console,
+    work: works.Work,
+    asked: Any,
+    given: dict[str, Any],
+    took: talk_tools.Took,
+) -> tuple[dict[str, Any], bool]:
+    """The second call: the person's answer to a question decides whether its stored change is made."""
+    stored: Stored = asked.given["stored"]
+    took.label = stored.says
+    for kind, one in stored.about.items():
+        talk_tools.note(talk_tools.Found(kind, one["id"], one["title"]))
+    if any(name != "id" and stored.sent.get(name) != value for name, value in given.items()):
+        return _refuse(took, WHY_CHANGED, CHANGED)
+    if not has_spoken(console):
+        return unspoken(console, took)
+    answer = await asked.answer()
+    if not has_spoken(console) or console.asked is not asked:
+        return unspoken(console, took)
+    console.spoke = False
+    if answer is talk_yes.Answer.UNCLEAR:
+        asked.again()
+        return _question(asked.id, stored, NOT_CLEAR), False
+    console.asked = None
+    await console.send("answered", id=asked.id)
+    if answer is talk_yes.Answer.NO:
+        took.refused = WHY_NO
+        return {"tell": SAID_NO}, False
+    return await _make(session, console, work, stored, took)
+
+
+def _entry_of(session: talk_tools.Session, wanted: str) -> dict[str, Any] | None:
+    if wanted in session.found and session.catalog is not None:
+        return next((one for one in session.catalog.entries(session.conversation) if one.get("id") == wanted), None)
+    return None
+
+
+async def _do(
+    session: talk_tools.Session,
+    console: Console,
+    work: works.Work,
+    given: dict[str, Any],
+    took: talk_tools.Took,
+) -> tuple[dict[str, Any], bool]:
+    wanted = str(given.get("id") or "")
+    asked = _stored_of(console, wanted)
+    if asked is not None:
+        return await _reply(session, console, work, asked, given, took)
+    entry = _entry_of(session, wanted)
+    if entry is None:
+        return _refuse(took, WHY_NOT_FOUND, NOT_FOUND)
+    took.label = str(entry.get("says") or "")
+    if talk_tools._kind(entry) != "change":
+        return _refuse(took, WHY_NOT_A_CHANGE, NOT_A_CHANGE)
+    if not has_spoken(console):
+        return unspoken(console, took)
+    seen: dict[str, dict[str, str]] = {}
+    path, body, instead = await _query(session, entry, given, took, body=True, seen=seen)
+    if instead is not None:
+        return instead
+    service = str(entry.get(talk_catalog.SERVICE) or "")
+    if not has_spoken(console):
+        return unspoken(console, took)
+    # What the person said is spent on this change, whether it is asked or made.
+    console.spoke = False
+    takes: dict[str, Any] = entry.get("takes") or {}
+    read = {
+        name: plain_words.capped(str(value), SAYS_MOST)
+        for name, value in given.items()
+        if _kind_of(takes, name) in (AMOUNT, WORDS)
+    }
+    stored = Stored(
+        str(entry["method"]).upper(),
+        path,
+        body,
+        service,
+        str(entry.get("says") or ""),
+        seen,
+        _inputs(given, seen),
+        {name: value for name, value in given.items() if name != "id"},
+        read,
+    )
+    if console.asked is not None:
+        await console.send("answered", id=console.asked.id)
+        console.asked = None
+    first = not entry.get("at_once") or bool(took.carried) or stored.method == "DELETE" or wanted in session.by_words
+    if not first:
+        return await _make(session, console, work, stored, took)
+    call = f"q-{uuid.uuid4().hex[:12]}"
+    console.asked = _asked(call, stored)
+    await console.send("ask", **_ask_frame(call, entry, stored))
+    return _question(call, stored, ASK_FIRST), False
+
+
+async def do(
+    session: talk_tools.Session,
+    console: Console,
+    work: works.Work,
+    given: Any,
+    took: talk_tools.Took | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """A `do` call's result and whether it is an error, as the gateway's `tool_result` takes them. Nothing is
+    raised: the gateway ends a conversation whose call goes unanswered. work: the conversation's, which the
+    route is called as. took: where to note what the planner made of the call."""
+    taken = given if isinstance(given, dict) else {}
+    session.called.append(DO)
+    took = talk_tools.Took() if took is None else took
+    with talk_tools.taking(took):
+        try:
+            return await passes.run("talk: the do tool", lambda: _do(session, console, work, taken, took))
         except errors.MuxxyError as err:
             took.failed = plain_words.scrub_detail(str(err))
             return {"error": took.failed}, True
