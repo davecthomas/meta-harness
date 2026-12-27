@@ -472,7 +472,7 @@ test("an empty room tells the owner that the architects can start on their own",
 
 test("the subtitle says agents also talk to each other", async () => {
   show([], active);
-  expect(await screen.findByText("Your architects debate design choices with you and each other. You decide what goes into the repo.")).toBeTruthy();
+  expect(await screen.findByText("Your architects debate design choices with you and each other.")).toBeTruthy();
 });
 
 test("the Agents panel shows a failed response even when older threads exist", async () => {
