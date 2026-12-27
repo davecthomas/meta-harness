@@ -20,6 +20,7 @@ one goal. So pressing Start twice, in two tabs or on two services at once, makes
 records nothing.
 """
 
+from meta_harness import spoken
 import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -225,14 +226,30 @@ def register(app: FastAPI, operator: Callable[..., str], load: store.Load, start
     """Adds the routes. load(goal_id, wanted) reads the goal or answers 404, and 403 for one the caller may only read:
     a start takes items of the goal, each of which starts one goal (started_items.py), so it changes the goal."""
 
-    @app.post("/v1/goals/{goal_id}/whats-left/goal", status_code=201)
+    @app.post(
+        "/v1/goals/{goal_id}/whats-left/goal",
+        status_code=201,
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It starts a goal from items ticked in a goal's What's left list, and a person ticks them on the goal page."
+            )
+        ),
+    )
     async def start_from_items(goal_id: str, body: StartIn, who: str = Depends(operator)) -> dict:
         """Starts one goal from one or more items of the goal's What's left. The same items again answer with the
         goal they started."""
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         return await starts.start(goal, body.items, body.stops_after, who)
 
-    @app.post("/v1/goals/{goal_id}/next-steps/{step}/goal", status_code=201)
+    @app.post(
+        "/v1/goals/{goal_id}/next-steps/{step}/goal",
+        status_code=201,
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It starts a goal from one next step, and a person presses Start on that step on the goal page."
+            )
+        ),
+    )
     async def start_from_step(goal_id: str, step: str, who: str = Depends(operator)) -> dict:
         """Starts a goal from one next step, planned and built. A step starts one goal: asking again answers with
         it."""

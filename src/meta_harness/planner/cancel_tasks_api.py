@@ -8,6 +8,7 @@ deploys, so there the sysadmin may end the work too: the goal stops as at a Stop
 stays open, and the goal stays its owner's, who may resume it. goal_moves.may_cancel_tasks says for whom and when.
 """
 
+from meta_harness import spoken
 import asyncio
 import logging
 from collections.abc import Callable
@@ -47,7 +48,20 @@ def register(
 ) -> None:
     """Adds the route. lock: the goal's sweep lock, so a sweep in progress makes no task after these are ended."""
 
-    @app.post("/v1/goals/{goal_id}/cancel-tasks")
+    @app.post(
+        "/v1/goals/{goal_id}/cancel-tasks",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Stops the goal and cancels every task of it that has not ended, for the reason you give.",
+                (
+                    "stop {goal} and cancel its tasks",
+                    "cancel all the tasks of {goal}",
+                    "end every task on {goal}",
+                ),
+                takes={"goal_id": spoken.Input.goal(), "reason": spoken.Input.words()},
+            )
+        ),
+    )
     async def cancel_tasks(goal_id: str, body: ReasonIn, who: str = Depends(operator)) -> dict:
         """Stops the goal for the reason given and cancels every task of it that has not ended. Answers the goal, with
         `tasks`: the ids canceled and stopping."""

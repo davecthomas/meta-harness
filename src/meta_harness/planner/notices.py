@@ -15,6 +15,7 @@ Each kind says the line that names it and whether the console celebrates it, wit
 closes it. The console draws what it is served and decides nothing.
 """
 
+from meta_harness import spoken
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -161,12 +162,24 @@ class Seen(BaseModel):
 def register(app: FastAPI, operator: Callable[..., str]) -> None:
     """Adds the routes of the signed-in person's own notices."""
 
-    @app.get("/v1/me/notices")
+    @app.get(
+        "/v1/me/notices",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The console shows a notice as a banner when it is due, so a person never asks for the list."
+            )
+        ),
+    )
     async def my_notices(who: str = Depends(operator)) -> dict:
         """The caller's notices that are due, oldest first, each with its line and whether it is celebrated."""
         return {"notices": await asyncio.to_thread(due, works.current())}
 
-    @app.post("/v1/me/notices/seen")
+    @app.post(
+        "/v1/me/notices/seen",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("The console marks a notice seen when the person closes its banner.")
+        ),
+    )
     async def seen(body: Seen, who: str = Depends(operator)) -> dict:
         """Marks one of the caller's notices seen, so no page on any device shows it again, and answers the
         notices still due."""

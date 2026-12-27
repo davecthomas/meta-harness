@@ -11,6 +11,7 @@ The access table gives every path under /v1/admin/users to the sysadmin alone (a
 Muxxy dev get 403 on each, from the edge and from here. `with_levels` puts each dev's level on the list of users.
 """
 
+from meta_harness import spoken
 import asyncio
 import logging
 from collections.abc import Callable
@@ -96,13 +97,23 @@ def record_of(conn: psycopg.Connection, dev: str) -> dict[str, Any]:
 def register(app: FastAPI, operator: Callable[..., str], events: Any, tracker: Tracker) -> None:
     """Adds the trust routes. tracker: reads any issue by its ref, for who changed its words."""
 
-    @app.get("/v1/admin/users/{email}/trust")
+    @app.get(
+        "/v1/admin/users/{email}/trust",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin reads a dev's trust record on the Users page, beside its chart.")
+        ),
+    )
     def dev_record(email: str, who: str = Depends(operator)) -> dict:
         """A Muxxy dev's trust record, with the share and the bar."""
         with app.state.pool.connection() as conn:
             return record_of(conn, _dev(conn, email))
 
-    @app.post("/v1/admin/users/{email}/trust/start-over")
+    @app.post(
+        "/v1/admin/users/{email}/trust/start-over",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin starts a dev's record over on the Users page, after a confirmation.")
+        ),
+    )
     def start_over(email: str, who: str = Depends(operator)) -> dict:
         """Starts the dev's record over: they are New again. Answers the record as it is now."""
         with app.state.pool.connection() as conn:
@@ -114,7 +125,12 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any, tracker: T
             events.emit("trust_started_over", {"email": dev}, actor=who)
         return answer
 
-    @app.post("/v1/admin/users/{email}/trust/reverts/{task}")
+    @app.post(
+        "/v1/admin/users/{email}/trust/reverts/{task}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin marks a revert on the Users page, by picking one of the dev's merged changes.")
+        ),
+    )
     def mark(email: str, task: str, who: str = Depends(operator)) -> dict:
         """Marks one of the dev's merged changes as reverted, reviewed or not. A second mark adds nothing. Answers the
         record as it is now."""
@@ -125,7 +141,12 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any, tracker: T
         _said(added, "trust_change_marked_reverted", answer, task, who)
         return answer
 
-    @app.delete("/v1/admin/users/{email}/trust/reverts/{task}")
+    @app.delete(
+        "/v1/admin/users/{email}/trust/reverts/{task}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin removes a revert mark on the Users page, by picking it from the record.")
+        ),
+    )
     def unmark(email: str, task: str, who: str = Depends(operator)) -> dict:
         """Removes the mark. The removal is an entry too. Answers the record as it is now."""
         with app.state.pool.connection() as conn:
@@ -142,7 +163,19 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any, tracker: T
             change = next(e["change"] for e in answer["entries"] if e["task_id"] == task)
             events.emit(kind, {"email": answer["email"], "change": change}, actor=who)
 
-    @app.get("/v1/me/trust")
+    @app.get(
+        "/v1/me/trust",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Tells you your own trust level.",
+                (
+                    "what is my trust level",
+                    "what trust level do I have",
+                    "am I trusted",
+                ),
+            )
+        ),
+    )
     def my_level(who: str = Depends(operator)) -> dict:
         """The caller's own trust level, for Settings: New, Reviewed or Trusted for a Muxxy dev, and None for anyone
         else. A sysadmin viewing Muxxy as a Muxxy dev reads New, whatever record they have from before. Nothing else of
@@ -153,7 +186,12 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any, tracker: T
         with app.state.pool.connection() as conn:
             return {"level": trust.level(dev, conn) if users.role_of(conn, dev) == "muxxy_dev" else trust.NEW}
 
-    @app.get("/v1/trust/changes/{task_id}")
+    @app.get(
+        "/v1/trust/changes/{task_id}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Only Muxxy's own services ask who wrote a change and who must approve it.")
+        ),
+    )
     async def change_standing(task_id: str, who: str = Depends(operator)) -> dict:
         """Who wrote a task's change to Muxxy's own repo and who must approve it, for the merge and the presses that
         allow one (change_authors.py). Muxxy's own services alone ask it."""

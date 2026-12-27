@@ -20,6 +20,7 @@ The turns and these routes take what they need from the planner as one record (s
 document is told to the improve stage once the routes are added (`register`, document_improve.was_read).
 """
 
+from meta_harness import spoken
 import asyncio
 from collections.abc import Callable
 
@@ -157,14 +158,40 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
             raise errors.NotNow(said.NOT_REVIEWING)
         return goal
 
-    @app.get("/v1/goals/{goal_id}/document-review")
+    @app.get(
+        "/v1/goals/{goal_id}/document-review",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Shows a goal's document review with each finding.",
+                (
+                    "show the document review for {goal}",
+                    "what did the document review find on {goal}",
+                    "read the review of {goal}'s document",
+                ),
+                takes={"goal_id": spoken.Input.goal()},
+            )
+        ),
+    )
     def document_review_read(goal_id: str, who: str = Depends(operator)) -> dict:
         """The goal's document review, with every finding, as its page shows it, and what the document went through:
         each review, what it found and what Muxxy did about it (document_story.of)."""
         deps.load(goal_id)
         return {"review": document_review.current(goal_id), "story": document_story.of(goal_id, deps.tasks)}
 
-    @app.post("/v1/goals/{goal_id}/document-review")
+    @app.post(
+        "/v1/goals/{goal_id}/document-review",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Reviews the goal's document again.",
+                (
+                    "review the document again for {goal}",
+                    "review {goal}'s document again",
+                    "run the document review again on {goal}",
+                ),
+                takes={"goal_id": spoken.Input.goal()},
+            )
+        ),
+    )
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
         """Review again: Muxxy reads the document where it lives and reviews it, however many reviews it has had. A
         version whose review finished is reviewed again as its next round (Document.may_review). A goal whose fix
@@ -179,7 +206,20 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
             raise errors.NotNow(said.DOCUMENT_REVIEW_RUNNING)
         return {"review": await asyncio.to_thread(document_review.current, goal_id)}
 
-    @app.post("/v1/goals/{goal_id}/document-review/accept")
+    @app.post(
+        "/v1/goals/{goal_id}/document-review/accept",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Accepts the document as it is, with its open findings, and lets the goal go on.",
+                (
+                    "accept the document for {goal}",
+                    "accept {goal}'s document as it is",
+                    "go on with {goal}'s document",
+                ),
+                takes={"goal_id": spoken.Input.goal()},
+            )
+        ),
+    )
     async def accept(goal_id: str, who: str = Depends(operator)) -> dict:
         """Accept as it is: the review's open findings stay open, and the goal goes on, leaving a fix of its document
         that ended without landing. One that stops after its review or its improvement ends "Accepted with N open
@@ -218,7 +258,20 @@ def register(app: FastAPI, operator: Callable[..., str], deps: Deps) -> None:
             await deps.planned(moved, who)
         return await deps.served(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/document-improve")
+    @app.post(
+        "/v1/goals/{goal_id}/document-improve",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Has Muxxy improve the goal's document to fix what the review found.",
+                (
+                    "improve the document for {goal}",
+                    "fix {goal}'s document",
+                    "improve {goal}'s document",
+                ),
+                takes={"goal_id": spoken.Input.goal()},
+            )
+        ),
+    )
     async def improve_route(goal_id: str, who: str = Depends(operator)) -> dict:
         """Improve the document, on a review that blocks and waits on its owner with no fix of its own yet
         (document_improve.improvable), and Improve again, after a fix that ended without landing: Muxxy fixes the

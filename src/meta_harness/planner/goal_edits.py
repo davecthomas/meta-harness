@@ -9,6 +9,7 @@ The Change goal page shows the answer first. `what_happens` is the one function 
 reads only: it changes no row, records no event and calls no model.
 """
 
+from meta_harness import spoken
 import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -206,7 +207,14 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
         with db.session(autocommit=True) as conn:
             return store.held(conn, goal_id, wanted)
 
-    @app.get("/v1/goals/{goal_id}/change")
+    @app.get(
+        "/v1/goals/{goal_id}/change",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It previews a change from the Edit goal form's fields, and that page asks it as the form fills in."
+            )
+        ),
+    )
     async def preview(
         goal_id: str,
         repos: str = Query(""),
@@ -231,7 +239,10 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
                 unreachable = str(err)
         return owners.spend_shown(goal, await asyncio.to_thread(read, goal_id, change, unreachable))
 
-    @app.post("/v1/goals/{goal_id}/repos/pick")
+    @app.post(
+        "/v1/goals/{goal_id}/repos/pick",
+        openapi_extra=spoken.route(spoken.Unspoken("It picks repos for a description typed in the Edit goal form.")),
+    )
     async def pick_again(goal_id: str, body: PickIn, who: str = Depends(operator)) -> dict:
         """Pick the goal's repos again for the description sent, and save nothing. Answers {repos: {name:
         reason, said}; `said` is the no_repo_found sentence, set only when Muxxy found none. 409 for a met or canceled goal.

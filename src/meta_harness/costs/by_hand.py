@@ -16,6 +16,7 @@ off, or Muxxy would undo what the person chose. A deploy a person starts does no
 
 from __future__ import annotations
 
+from meta_harness import spoken
 import asyncio
 import logging
 from collections.abc import Callable
@@ -57,7 +58,14 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
     """Adds the route above, which only whoever changes Scale and cost reaches (access_levels.SCALE, held by every
     service's app: auth.held_to_table). events: the event client, told when a setting changes."""
 
-    @app.post("/v1/costs/scale/servers")
+    @app.post(
+        "/v1/costs/scale/servers",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It adds or removes servers and sets the limit, and a sysadmin does that on the Scale page after seeing its cost."
+            )
+        ),
+    )
     async def change_servers(body: ServersIn, who: str = Depends(operator)) -> dict:
         """Adds, removes or keeps a server, starts the deploy for what is asked for, or sets or raises the limit. Answers
         whether a deploy started, and why GitHub would not start it when it would not."""
