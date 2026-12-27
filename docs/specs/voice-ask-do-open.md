@@ -22,14 +22,23 @@ meets.
 - **A call goes to the route as the person.** Each service's client (`clients.py`) gains
   `call(method, path, query, body)`. The planner's own routes are called the same way, through
   `clients.planner()`, so a spoken call meets the same row rules, sysadmin checks and refusals a console's call
-  meets. The services read who a call is for from different headers (`inbound.identify`), so `call` sends both:
-  - `X-MH-Actor` with the person and `X-MH-Role` with `admin` for a sysadmin and `user` for anyone else, which
-    the planner reads;
-  - `X-MH-For` and, for a sysadmin, `X-MH-For-Admin`, which the task service reads (`owners.for_headers`).
+  meets. Build the headers from the conversation's `Work`. Do not read them from whatever work is current:
+  the task client already adds `owners.for_headers()` for the work in effect, and that is the wrong work when
+  the conversation's is not.
+  A call whose `Work` names no person is refused before it is sent. With the service key alone, a service reads
+  every user's rows.
+  Send the role that `Work` holds. The roles are `admin`, `muxxy_dev` and `user` (`access_levels.ROLES`). Do not
+  rewrite a Muxxy dev as `user`. A spoken call would then be weaker than the same person's console call. The
+  services read who a call is for from different headers (`inbound.identify`), so `call` sends both styles:
+  - `X-MH-Actor` with the person and `X-MH-Role` with that role. The planner reads these (`always_a_user`).
+  - `X-MH-For` with the person. `X-MH-For-Admin: 1` only when the role is `admin`. `X-MH-For-Role: muxxy_dev`
+    when the role is neither `admin` nor `user`. This is what `owners.for_headers` sends. The task service reads
+    these when no `X-MH-Role` is present.
+  - On a read that `inbound.reads_every_goal` treats as wide (it names one goal or task, or it lists every goal),
+    also send `X-MH-For-Reading: 1`. A service that ignores `X-MH-Role` then still reads as widely as the console.
 
-  A call whose `Work` names no person is refused before it is sent: with the service key alone, a service reads
-  every user's rows. The role comes from the conversation's `Work`, so a sysadmin's call to a sysadmin's route
-  is not refused for a missing role.
+  A sysadmin's call to a sysadmin's route is not refused for a missing role. A Muxxy dev's call is not refused
+  for a missing `X-MH-For-Role`.
 - **Inputs.** A goal or a task is found by name, as the talk tools find one (`talk_tools.meant`): by title, by
   the only one the search finds, or as the one the conversation is on. When several fit, Muxxy asks which. Its
   id fills the route's path. Other inputs go in the query for a question and in the body for a change, by the
@@ -68,6 +77,21 @@ meets.
     so does any change given an amount or words. A DELETE always asks. It runs on a second call, the same way,
     once the person's own words are a clear yes (`talk_yes.py`), as now. The console shows the question in the
     `ask` frame, as now.
+  - an entry `find` marked `by_words` asks first even when it says `at_once` (`voice-find.md`).
+- **Entries the console already runs at once.** `do` trusts `at_once` on the entry. The console's list is
+  `AT_ONCE` in `console/src/features/speech/spoken.ts`. These entries already have words and leave `at_once`
+  off, so "Pause the export goal" would ask first and the key case would fail. This build sets `at_once` on:
+  - `POST /v1/goals/{goal_id}/pause`
+  - `POST /v1/goals/{goal_id}/resume`
+  - `POST /v1/goals/{goal_id}/sweep`
+  - `POST /v1/goals/{goal_id}/updates`
+
+  These commands are in `AT_ONCE` and have no words yet. The route spec that gives them words sets `at_once`:
+  - `goals.watch` and `goals.stop_watching`, `POST /v1/goals/{goal_id}/watch`
+  - `goals.review_plan`, `POST /v1/goals/{goal_id}/plan/review`
+  - `goals.rerun_base`, `POST /v1/goals/{goal_id}/base-rerun`
+  - `tasks.check_budget`, `POST /v1/tasks/{task_id}/budget` when the call carries no amount. An amount still
+    asks first, as every amount does.
 - **What Muxxy is told.**
   - `ask`: the route's answer, made fit to say. A list is cut to eight, with how many more. A key that holds an
     id, a link, a path, a branch or a commit is dropped, as the talk tools keep out of answers now. A string is
@@ -81,6 +105,9 @@ meets.
   still brings the events the route recorded.
 - **`open`** sends the console an `open` frame with the page's address, its goal or task filled in, and waits
   up to 30 seconds for an `opened` frame. Muxxy is told the page is open, or that the console didn't say.
+  This spec does not build the console's `pages` frame, or its handling of `open` and `changed`.
+  `voice-pages.md` does. Until a conversation sends pages, `find` returns no page entries. `ask` and `do`
+  still run.
 - **Each call is one `understood` line** (`talk_lines.py`): the entry's `says`, what it was about, which inputs it
   carried and why it did not run, as for a command now. No words are kept.
 - **`run` stays.** Until every route has its words, some commands the console sends have no spoken route, and
@@ -98,7 +125,7 @@ meets.
 
 Paths: src/meta_harness/clients.py, src/meta_harness/planner/talk_actions.py, src/meta_harness/planner/talk_commands.py,
 src/meta_harness/planner/talk.py, src/meta_harness/planner/talk_tools.py, src/meta_harness/planner/talk_lines.py,
-config/skills/talk-with-muxxy, tests/planner, tests/test_clients.py
+src/meta_harness/planner/service.py, config/skills/talk-with-muxxy, tests/planner, tests/test_clients.py
 
 ## Tests
 
@@ -109,13 +136,19 @@ The services are fakes, and so is the model's side of the conversation.
   and nothing else runs.
 - `do` on an entry that isn't `at_once` asks first, and calls the route only after a clear yes.
 - `do` runs an `at_once` entry at once, and refuses a second `do` before the person speaks again.
+- `do` on an entry `find` marked `by_words` asks first even when the entry says `at_once`.
+- The pause, resume, sweep and ask-for-update entries are `at_once`. "Pause the export goal" runs at once.
 - A DELETE asks first even when its entry says `at_once`.
 - An id `find` didn't return is refused.
 - An amount of zero, a choice not on the list and an input the entry doesn't take are refused before any call.
 - After `do`, the console gets a `changed` frame with the goal or the task.
-- A call to the planner sends `X-MH-Actor` and `X-MH-Role: admin` for a sysadmin, and a call to the task
-  service sends `X-MH-For` and `X-MH-For-Admin`. A sysadmin's call to a sysadmin's route is answered, and a
-  call with no person in its work is refused before it is sent.
+- A call to the planner sends `X-MH-Actor` and `X-MH-Role` with the conversation's role. For a sysadmin that
+  role is `admin`. For a Muxxy dev it is `muxxy_dev`, and the call also sends `X-MH-For-Role: muxxy_dev` and
+  no `X-MH-For-Admin`. For anyone else the role is `user`, with `X-MH-For` and neither admin header.
+- A call to the task service sends `X-MH-For` and, for a sysadmin, `X-MH-For-Admin`. A read of one goal or
+  task also sends `X-MH-For-Reading: 1`.
+- A sysadmin's call to a sysadmin's route is answered, and a call with no person in its work is refused before
+  it is sent.
 - `open` sends the page's address with the goal filled in, and tells Muxxy whether the console opened it.
 - A command the console sent still runs through `run`, as now.
 - `most recent started` finds the person's open goal that started last. `most recent created` finds the one
