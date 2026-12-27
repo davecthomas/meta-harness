@@ -740,3 +740,25 @@ def test_a_statement_the_draft_route_wrote_is_stored_whole_up_to_4000_characters
     assert len(drafted) > talk_actions.WORDS_MOST and service.bodies == [{"statement": drafted}]
     # What the person says is still cut at 2000.
     assert len(talk_actions.words(drafted + drafted, talk_actions.DRAFT_MOST) or "") == talk_actions.DRAFT_MOST
+
+
+def test_a_statement_the_draft_route_wrote_reaches_the_goal_whole_through_ask_then_do():
+    drafted = "word " * 799 + "end."
+    draft_from_spec = {
+        **DRAFT,
+        "id": "POST /v1/goals/draft-from-spec",
+        "path": talk_actions.DRAFT_PATH,
+        "says": "Drafts a goal.",
+        "takes": {},
+        "changes": False,
+        "question": True,
+    }
+    service, screen = Writes({"title": "T", "statement": drafted}), Screen()
+    session = _session(service, draft_from_spec, DRAFT)
+    result, failed, _ = _ask(session, id=draft_from_spec["id"])
+    assert not failed and result["statement"] == drafted.strip()
+    screen.console.speaks("Create it")
+    question = _do(session, screen, id=DRAFT["id"], statement=result["statement"])[0]["ask"]
+    screen.console.speaks("Yes")
+    _do(session, screen, id=question["id"])
+    assert service.bodies[-1] == {"statement": drafted.strip()}

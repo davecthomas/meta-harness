@@ -78,6 +78,10 @@ def words(value: Any, most: int = WORDS_MOST) -> str | None:
     return (value.strip()[:most] or None) if isinstance(value, str) else None
 
 
+# The route whose answer holds a statement it wrote.
+DRAFT_PATH = "/v1/goals/draft-from-spec"
+
+
 def note_draft(session: talk_tools.Session, text: str) -> None:
     """Notes text the draft route wrote in this conversation, so a call that gives it back keeps it whole up to
     DRAFT_MOST characters, not the WORDS_MOST of what a person says."""
@@ -579,7 +583,13 @@ async def _ask(
         return {"error": NOT_READ}, True
     except remote.Refused as err:
         return _refuse(took, _reason(err), _reason(err))
-    return fit(answer), False
+    made = fit(answer)
+    if entry.get("path") == DRAFT_PATH and isinstance(answer, dict) and isinstance(answer.get("statement"), str):
+        # The drafted statement goes to the model whole, and `do` keeps it whole when it is given back.
+        whole = plain_words.capped(answer["statement"], DRAFT_MOST)
+        note_draft(session, whole)
+        made["statement"] = whole
+    return made, False
 
 
 async def ask(
