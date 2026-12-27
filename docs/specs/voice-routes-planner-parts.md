@@ -23,9 +23,15 @@ specs and narratives. Each needs its words before Muxxy can find it by voice.
   as the goal's Work tab lists them, and refuses a name that fits none or several, with a reason that lists
   those that fit. A route that can't take an issue that way is `Unspoken`, and its reason names the page that
   does it.
-- **A spec or an uploaded file** can't be said. The routes that take one are `Unspoken`. The exception is
-  `POST /v1/goals/draft-from-spec`, which takes a spec file by repo and path, so a person hears the draft first.
+- **A spec or an uploaded file** can't be said. The routes in `spec_files.py` that return a file's text are
+  `Unspoken`. `POST /v1/goals/draft-from-spec` is already spoken, in `spec_draft.py`, and it is a `question`.
+  This spec does not change that file.
 - **A next step** is said by its title, as the Overview lists the goal's next steps.
+- **These entries run at once.** They are in `AT_ONCE` (`console/src/features/speech/spoken.ts`), and they have
+  no words yet. Set `at_once` on each:
+  - `POST /v1/goals/{goal_id}/watch`, both turning the watch on and stopping it
+  - `POST /v1/goals/{goal_id}/plan/review`
+  - `POST /v1/goals/{goal_id}/base-rerun`
 - This spec empties `tests/spoken_waiting/planner_parts.txt` and deletes it.
 
 Paths: src/meta_harness/planner/acts_as_api.py, src/meta_harness/planner/aside_api.py,
@@ -45,4 +51,6 @@ tests/spoken_waiting/planner_parts.txt, tests/planner
 - Every route in these modules that a person can call is spoken or `Unspoken`, once the list is gone.
 - A route that takes an issue by `words` finds it by ref and by title, and refuses a name that fits none or
   several, with the issues that fit.
-- A route that takes a spec file's text is `Unspoken`. The draft from a spec file by repo and path is a `question`.
+- A route that takes a spec file's text is `Unspoken`. `POST /v1/goals/draft-from-spec` stays a `question`, and
+  this spec does not edit `spec_draft.py`.
+- The watch, plan-review and base-rerun entries are `at_once`.

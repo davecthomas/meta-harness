@@ -6,24 +6,22 @@ would say for it. When a person speaks, Muxxy matches their words against those 
 page they mean, and calls it as them. Muxxy knows whether the person is a sysadmin, so it never offers what they
 can't use, and it tells them so when they ask for it.
 
-Eight specs build it. Each row links to one, in the order to build them.
+Six builds, in this order. `ask`, `do` and `open` are part of `voice-find.md`.
 
-| Spec | What it adds | Needs first |
-|---|---|---|
-| [The planner's goal routes say what they do](voice-routes-planner.md) | The words and phrases for the routes in `planner/service.py` | Nothing |
-| [The planner's goal, plan and issue parts say what they do](voice-routes-planner-parts.md) | The same for the planner's modules about goals, plans and issues | Nothing |
-| [The planner's people, keys and health routes say what they do](voice-routes-planner-admin.md) | The same for the planner's modules about people, keys, costs and System health | Nothing |
-| [The task service and the other services say what they do](voice-routes-tasks.md) | The same for the task service, the scheduler, the event service and the edge | Nothing |
-| [Muxxy finds what the person means](voice-find.md) | The catalog of routes and pages, the `find` tool, and the person's role in Muxxy's instructions | Nothing |
-| [Muxxy asks, does and opens through the API](voice-ask-do-open.md) | The `ask`, `do` and `open` tools, which call a route or open a page as the person | Muxxy finds what the person means |
-| [Every page says what it shows](voice-pages.md) | Words and phrases for each page and tab, and the console's side of `open` and `changed` | Muxxy asks, does and opens through the API |
-| [Muxxy stops running the console's commands](voice-run-retired.md) | Removes the `run` tool and the console's `commands` frame, once every command's route is spoken | The four route specs, and every page says what it shows |
+| Order | Spec | What it adds | Needs first |
+|---|---|---|---|
+| 1 | [Muxxy finds what the person means, then asks, does and opens](voice-find.md) | The catalog, `find`, `ask`, `do` and `open`, and the person's role | Nothing |
+| 2 | [Every page says what it shows](voice-pages.md) | Words and phrases for each page and tab, and the console's side of `open`, `changed` and `ask` | 1 |
+| 3 | [The planner's goal, plan and issue parts say what they do](voice-routes-planner-parts.md) | Words for the planner's modules about goals, plans and issues | Nothing |
+| 4 | [The planner's people, keys and health routes say what they do](voice-routes-planner-admin.md) | Words for people, keys, costs, System health, and the Configuration and pickup routes the planner includes from another router | Nothing |
+| 5 | [The task service and the other services say what they do](voice-routes-tasks.md) | Words for the task service, the scheduler, the event service, the edge and Agent Chat | Nothing |
+| 6 | [Muxxy stops running the console's commands](voice-run-retired.md) | Removes the `run` tool and the console's `commands` frame | 2, 3, 4 and 5 |
 
-The four specs that fill in routes touch different files, so they can be built at the same time, and each one leaves
-Muxxy working. One overlap: the planner's goal routes and its goal parts both touch `spec_files.py` and
-`spec_draft.py`, so those two run one after the other. A route that has no words yet is left out of the catalog, so
-it can't be found, and nothing else changes. Muxxy can find a route by voice once both the route's spec and
-`voice-find.md` are built.
+Rows 3, 4 and 5 touch different files and do not depend on each other. They stay three builds. Each waiting list
+is about as long as the goal-routes build that already shipped, and one combined build would be the three lists
+across the planner, costs, tasks, the scheduler, events and the edge. A route that has no words yet is left out
+of the catalog, so it can't be found, and nothing else changes. Muxxy can find a route by voice once that route's
+spec and `voice-find.md` are built.
 
 ## Why
 
@@ -62,7 +60,7 @@ described too, so one description serves both.
    that fit best, held to what the person may use. An entry only a sysadmin may use comes back marked, so Muxxy
    can say so.
 5. **Muxxy acts through the API.** It calls `ask` to read a route, `do` to change something, and `open` to show a
-   page (`voice-ask-do-open.md`). `ask` and `do` call the route as the person, through the service's client, so
+   page (`voice-find.md`). `ask` and `do` call the route as the person, through the service's client, so
    every check a console's call meets, this call meets too. `open` tells the console which page to show.
 6. **Muxxy knows the role.** Its instructions say whether the person is a sysadmin. The role is the one in
    effect: a sysadmin viewing the console as a user is a user here too, as the edge already decides
@@ -78,11 +76,11 @@ Muxxy understood.
 
 | The person says | Muxxy fills in | Muxxy asks, then does |
 |---|---|---|
-| "Create a new goal based on the spec called voice everywhere in the meta-harness repo, running in YOLO mode" | First `ask`, `POST /v1/goals/draft-from-spec` with `spec`: `docs/specs/voice-everywhere.md` in `davecthomas/meta-harness`, found by name among `GET /v1/repos/davecthomas/meta-harness/spec-files`. Then `repos`, `spec`, the drafted `title` and `statement`, and `autonomy`: `yolo` | Muxxy reads back the drafted title and statement: "Create 'Talk with Muxxy can do whatever the API can' from voice-everywhere.md in meta-harness, at YOLO? It will …" The goal is created only after a yes to those words. When YOLO isn't one of the person's levels, the route refuses, and Muxxy says why. |
-| "Start a goal for the Jira label muxxy-bug in the web app repo" | `tracker`: `jira`. `label`: `muxxy-bug`. `repos`: the web app's full name | "Create a goal for the issues labeled muxxy-bug in acme/web-app?" |
-| "Watch the Jira label muxxy-ux and work on each issue as it comes in" | `tracker`: `jira`. `label`: `muxxy-ux`. `watch`: on, with no repos, so the issues' own repos are used | "Create a goal that watches the label muxxy-ux?" |
-| "Make a goal to fix VL-1523 and VL-1530" | `tracker`: `jira`. `refs`: `jira:VL-1523`, `jira:VL-1530`. No repos, so Muxxy picks them | "Create a goal for VL-1523 and VL-1530? Muxxy picks the repos." |
-| "Create a goal from the Jira epic VL-1400 in the web app repo" | `tracker`: `jira`. `spec.ref`: `jira:VL-1400`. `repos`: the web app | "Create a goal from the epic VL-1400 in acme/web-app?" |
+| "Create a new goal based on the spec called voice everywhere in the meta-harness repo, running in YOLO mode" | First `ask`, `POST /v1/goals/draft-from-spec` with `spec`: `{source: file, repo: davecthomas/meta-harness, path: docs/specs/voice-everywhere.md}`, found by name among `GET /v1/repos/davecthomas/meta-harness/spec-files`, and `repos`. Then create with the same `spec`, `repos`, the drafted `title` and `statement`, and `autonomy`: `yolo` | Muxxy reads back the drafted title and statement: "Create 'Talk with Muxxy can do whatever the API can' from voice-everywhere.md in meta-harness, at YOLO? It will …" The goal is created only after a yes to those words. When YOLO isn't one of the person's levels, the route refuses, and Muxxy says why. |
+| "Start a goal for the Jira label muxxy-bug in the web app repo" | `tracker`: `jira`. `label`: `muxxy-bug`. `repos`: the web app's full name. `statement`: what the person says the goal should do. Muxxy asks for that when they did not say | "Create a goal for the issues labeled muxxy-bug in acme/web-app, to …?" |
+| "Watch the Jira label muxxy-ux and work on each issue as it comes in" | `tracker`: `jira`. `label`: `muxxy-ux`. `watch`: on. `title` and `statement` from `watch.title` and `watch.statement`. `max_usd`: the budget the person names when asked. No repos | "Watch muxxy-ux, at the budget you named?" |
+| "Make a goal to fix VL-1523 and VL-1530" | `tracker`: `jira`. `refs`: `jira:VL-1523`, `jira:VL-1530`. `statement`: the person's words. No repos, so Muxxy picks them | "Create a goal for VL-1523 and VL-1530? Muxxy picks the repos." |
+| "Create a goal from the Jira epic VL-1400 in the web app repo" | `spec`: `{source: issue, ref: jira:VL-1400}`, one ref. `repos`: the web app. `title` and `statement` from the draft | "Create a goal from the epic VL-1400 in acme/web-app?" |
 | "New goal: add dark mode to the settings page, in the web app repo, chill mode" | `statement`: the words. `repos`: the web app. `autonomy`: `ask` (Chill) | "Create a goal to add dark mode to the settings page in acme/web-app, at Chill?" |
 
 **Finding a goal or a task without its name.**
@@ -111,14 +109,15 @@ Muxxy understood.
 
 | The person says | A sysadmin gets | Anyone else hears |
 |---|---|---|
-| "How are the System health goals doing?" | `ask`, `GET /v1/goals?system_health=true&status=open` | "Only a sysadmin can see System health goals." |
-| "Take me to Muxxy Health" | `open`, `/sysadmin/health` | "Only a sysadmin can open Muxxy Health." |
+| "How are the System health goals doing?" | `ask`, `GET /v1/goals?system_health=true` | "Only a sysadmin can see System health goals." |
+| "Take me to Logs" | `open`, `/sysadmin/logs` | "Only a sysadmin can open Logs." |
 | "File an issue for the stuck task problem" | `do`, `POST /v1/sysadmin/health/{signature}/file`, the problem found by its title. Asks first | "Only a sysadmin can do that." |
 | "Turn on the kill switch" | `do`, `POST /v1/kill-switch`. Always asks first | "Only a sysadmin can do that." |
 
 **What the cases need.** These cases add to the specs below:
 - The draft and create routes take a spec by its repo and path, so its text never passes through the model.
-  Muxxy drafts first and reads the title and statement back before the yes (`voice-routes-planner.md`).
+  Muxxy drafts first and reads the title and statement back before the yes (`voice-find.md`). The body of each
+  Creating goals row is the one `voice-find.md` checks against `GoalIn`.
 - An input can name a field inside the body, such as `spec.path`. New input kinds cover what the cases need:
   - `spec`: a file in a named repo, found by name;
   - `issues`: keys such as VL-1523, given the tracker's prefix;
@@ -126,10 +125,17 @@ Muxxy understood.
   - a `choice` labeled with the words people use, such as Chill, Standard, Assertive and YOLO
     (`src/meta_harness/spoken.py`).
 - A goal or a task can be named by when it started or was created: "the most recent goal", "the goal I just
-  made" (`voice-ask-do-open.md`).
+  made" (`voice-find.md`).
 
-The tests for each row sit in the spec that builds its route, and in `voice-ask-do-open.md` for finding a goal
-without its name.
+## Which build tests which rows
+
+- **`voice-find.md`:** every Creating goals row, every Finding row except opening the Work tab, and the Everyday
+  rows for what needs the person, pause, cost, budget and adding an issue. Also "How are the System health
+  goals doing?"
+- **`voice-pages.md`:** opening the Work tab, "Show me the goals", and "Take me to Logs".
+- **`voice-routes-planner-admin.md`:** "File an issue for the stuck task problem".
+- **`voice-routes-tasks.md`:** retry, merge, and the kill switch.
+- **`voice-run-retired.md`:** the whole table, after `run` is gone.
 
 ## Keeping the catalog current
 
@@ -166,7 +172,7 @@ deployment, and runs by hand, since no test calls a model (`voice-find.md`).
   - The `understood` lines (`talk_lines.py`).
 - **Goes, last:** the `run` tool, the console's `commands` frame and the console's side of running a command for
   a conversation (`features/speech/spoken.ts`). `do` replaces them, since every command a conversation could
-  run calls one route. They stay until the four route specs are built, so no command goes quiet while its route
+  run calls one route. They stay until builds 3, 4 and 5 are built, so no command goes quiet while its route
   has no words yet (`voice-run-retired.md`).
 - **Not changed:** the command palette and the keyboard shortcuts keep the console's command list
   (`console/src/commands.ts`).
@@ -185,6 +191,7 @@ for. While both are on, Muxxy uses `run` for a command the console listed and `f
 - A phrase names a goal or task with `{goal}` or `{task}`, such as "pause {goal}". The catalog reads each one as
   "this goal" or "this task" when it makes a phrase's vector.
 - A command in `AT_ONCE` (`console/src/features/speech/spoken.ts`) has `at_once` on its entry.
-  `voice-ask-do-open.md` names those routes and sets the flag on the entries that already have words.
+  `voice-find.md` sets the flag on the entries that already have words. The route spec that gives the others
+  their words sets it too, and each of those specs names its routes.
 - Each build's pull request says, in its design notes, what changes in the design doc's "Talk with Muxxy"
   section.

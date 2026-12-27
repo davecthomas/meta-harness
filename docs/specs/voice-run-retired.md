@@ -1,8 +1,8 @@
 # Muxxy stops running the console's commands
 
-Part of `docs/specs/voice-everywhere.md`. Needs the four route specs (`voice-routes-planner.md`,
-`voice-routes-planner-parts.md`, `voice-routes-planner-admin.md`, `voice-routes-tasks.md`) and
-`voice-pages.md` built first.
+Part of `docs/specs/voice-everywhere.md`. Needs `voice-find.md`, `voice-pages.md`,
+`voice-routes-planner-parts.md`, `voice-routes-planner-admin.md` and `voice-routes-tasks.md` built first.
+`ask`, `do` and `open` have to be in place before `run` goes, or a command loses its voice path.
 
 ## Why
 
@@ -37,5 +37,6 @@ src/meta_harness/planner/talk_actions.py, config/skills/talk-with-muxxy, console
 
 - Every command the console sent before this change reaches its route or page through `find`, by one of the
   command's own words.
+- Every row of the key cases table in `voice-everywhere.md` reaches the route or page in its row.
 - A `commands` frame from an older console is ignored, and the conversation goes on.
 - The console sends no `commands` frame, and the planner offers no `run` tool.
