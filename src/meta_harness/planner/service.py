@@ -273,6 +273,148 @@ GOAL_LIST_SPOKEN = spoken.Spoken(
     },
 )
 
+# What a person can say to make a goal: each input New goal asks for that a person can say. The levels have the
+# words the console shows for them.
+AUTONOMY_WORDS = (
+    spoken.Choice(("chill", "ask"), "ask"),
+    spoken.Choice(("standard",), "standard"),
+    spoken.Choice(("assertive", "full"), "full"),
+    spoken.Choice(("yolo",), "yolo"),
+)
+GOAL_CREATE_SPOKEN = spoken.Spoken(
+    "Creates a goal from a description, with its repos, issues, label, level and budget. Muxxy asks before it saves.",
+    (
+        "create a goal to {statement}",
+        "start a new goal",
+        "make a goal from the issues {refs}",
+        "watch the label {label} with a new goal",
+        "create a goal from the spec {spec}",
+    ),
+    takes={
+        "statement": spoken.Input.words(),
+        "title": spoken.Input.words(),
+        "repos": spoken.Input.repos(),
+        "spec.path": spoken.Input.spec(),
+        "spec.ref": spoken.Input.issues(),
+        "label": spoken.Input.words(),
+        "watch": spoken.Input.switch(),
+        "refs": spoken.Input.issues(),
+        "tracker": spoken.Input.choice(*(spoken.Choice((scheme,), scheme) for scheme in tracker_registry.SUPPORTED)),
+        "autonomy": spoken.Input.choice(*AUTONOMY_WORDS),
+        "max_usd": spoken.Input.amount(),
+    },
+)
+GOAL_CHANGE_SPOKEN = spoken.Spoken(
+    "Changes only what you name on a goal: its title, description, label, repos, level or budget.",
+    (
+        "rename the goal {goal} to {title}",
+        "change the description of {goal}",
+        "set the budget of {goal} to {max_usd}",
+        "change the level of {goal}",
+    ),
+    takes={
+        "goal_id": spoken.Input.goal(),
+        "title": spoken.Input.words(),
+        "statement": spoken.Input.words(),
+        "label": spoken.Input.words(),
+        "repos": spoken.Input.repos(),
+        "autonomy": spoken.Input.choice(*AUTONOMY_WORDS),
+        "max_usd": spoken.Input.amount(),
+    },
+)
+GOAL_CANCEL_SPOKEN = spoken.Spoken(
+    "Cancels the goal and ends the work it has not finished.",
+    ("cancel {goal}", "cancel the goal {goal}", "end the goal {goal}"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+GOAL_ADD_ISSUES_SPOKEN = spoken.Spoken(
+    "Adds the issues you name to the goal. Say a key such as VL-1531 and the goal's tracker is assumed.",
+    ("add the issue {refs} to {goal}", "put these issues in {goal}", "add issues to the goal {goal}"),
+    takes={"goal_id": spoken.Input.goal(), "refs": spoken.Input.issues()},
+)
+
+
+def goal_read(says: str, *phrases: str) -> spoken.Spoken:
+    """The words of a route that is about one goal and takes nothing else."""
+    return spoken.Spoken(says, phrases, takes={"goal_id": spoken.Input.goal()})
+
+
+GOAL_SPOKEN = goal_read(
+    "Shows one goal: where it stands, its tasks and what happened on it.",
+    "how is {goal} doing",
+    "show me the goal {goal}",
+    "what is the state of {goal}",
+)
+PAUSE_SPOKEN = goal_read(
+    "Pauses the goal, so no new task starts until it is resumed.",
+    "pause {goal}",
+    "hold {goal}",
+    "pause the goal {goal}",
+)
+RESUME_SPOKEN = goal_read(
+    "Makes the goal active again, so its tasks start.", "resume {goal}", "start {goal} again", "carry on with {goal}"
+)
+REOPEN_SPOKEN = goal_read(
+    "Reopens the goal, which makes new tasks for its open issues.",
+    "reopen {goal}",
+    "open {goal} again",
+    "bring back the goal {goal}",
+)
+COMPLETE_SPOKEN = goal_read(
+    "Marks the goal met, since every part of it is already done.",
+    "finish {goal}",
+    "mark {goal} as met",
+    "{goal} is done",
+)
+SWEEP_SPOKEN = goal_read(
+    "Reads the goal's issues from its tracker now, without waiting for its next regular read.",
+    "check for new issues on {goal}",
+    "look for new issues in {goal}",
+    "read the issues of {goal} now",
+)
+UPDATE_ASK_SPOKEN = goal_read(
+    "Has the planner write an update on the goal now.",
+    "ask for an update on {goal}",
+    "update me on {goal}",
+    "write a new update for {goal}",
+)
+STOP_SPOKEN = spoken.Spoken(
+    "Pauses another user's goal and tells its owner your reason.",
+    ("stop the goal {goal} for its owner", "stop {goal} and tell why", "stop the goal {goal} because {reason}"),
+    takes={"goal_id": spoken.Input.goal(), "reason": spoken.Input.words()},
+    admin=True,
+)
+UPDATES_SPOKEN = goal_read(
+    "Lists the planner's updates on the goal, newest first.",
+    "what are the updates on {goal}",
+    "read me the updates for {goal}",
+    "what has the planner said about {goal}",
+)
+ISSUES_SPOKEN = goal_read(
+    "Lists the goal's issues, each with its task, pull request and checks.",
+    "which issues are in {goal}",
+    "list the issues of {goal}",
+    "how are the issues of {goal} doing",
+)
+CANCEL_EFFECTS_SPOKEN = goal_read(
+    "Says what canceling the goal would do to each of its tasks.",
+    "what would canceling {goal} do",
+    "what happens to the tasks if I cancel {goal}",
+    "which tasks would stop if {goal} is canceled",
+)
+SPEND_SPOKEN = goal_read(
+    "Shows where the goal's money went, task by task, against its budget.",
+    "how much has {goal} spent",
+    "what did {goal} cost",
+    "where did the money of {goal} go",
+)
+REMOVED_SPOKEN = goal_read(
+    "Lists the issues taken out of the goal, which you can add back.",
+    "which issues were removed from {goal}",
+    "what left the goal {goal}",
+    "show the removed issues of {goal}",
+)
+
 log = logging.getLogger("meta_harness.planner")
 
 # The goals a timed sweep covers, whose record of their issues' states it keeps current.
@@ -350,6 +492,14 @@ class GoalIn(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
+    def _watch_switch(cls, data: Any) -> Any:
+        """A spoken request turns a watch on or off with true or false: true is a watch with no limits."""
+        if isinstance(data, dict) and isinstance(data.get("watch"), bool):
+            return {**data, "watch": {} if data["watch"] else None}
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
     def _preset_statement(cls, data: Any) -> Any:
         """A preset's statement is the server's, so its request may leave it out (self_healing.with_statement)."""
         return self_healing.with_statement(data)
@@ -381,6 +531,12 @@ class LineCommentIn(BaseModel):
 
 class RefsIn(BaseModel):
     refs: list[str] = Field(min_length=1, max_length=500)
+
+
+def with_tracker(refs: list[str], scheme: str) -> list[str]:
+    """Refs as the planner holds them: a key said without its tracker, such as VL-1531, gets the goal's tracker in
+    front. A ref that names a tracker stays as it is, so planner/refs.py still refuses another tracker's."""
+    return [ref if ":" in ref else f"{scheme}:{ref}" for ref in refs]
 
 
 class TitleIn(BaseModel):
@@ -2815,7 +2971,14 @@ def create_app(
             ],
         }
 
-    @app.post("/v1/goals/scope-need")
+    @app.post(
+        "/v1/goals/scope-need",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It checks a workflow-file need for a goal being made, and the New goal page asks it as the form fills in."
+            )
+        ),
+    )
     async def new_goal_needs(body: DraftIn, who: str = Depends(operator)) -> dict:
         """What the New goal page asks before the goal starts: the GitHub permission need, when an issue's Paths
         name a workflow file and the connection the goal will act as lacks the scope. Nothing is saved."""
@@ -2841,7 +3004,14 @@ def create_app(
             by_ref = {ref: i for ref, i in by_ref.items() if ref in set(picked)}
         return {"needs": actions.for_new_goal({ref: list(i.paths) for ref, i in by_ref.items()}, missing, who)}
 
-    @app.post("/v1/goals/title")
+    @app.post(
+        "/v1/goals/title",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The New goal page writes the title as the description is typed, and the person edits it there."
+            )
+        ),
+    )
     async def title_from(body: TitleIn, who: str = Depends(operator)) -> dict:
         """The title a goal with this description would get, saved nowhere: the New goal page shows it as the
         page's title before the goal is saved, as the title the goal is then created with."""
@@ -2866,7 +3036,14 @@ def create_app(
         )
         return {"title": titled.title}
 
-    @app.post("/v1/goals/draft")
+    @app.post(
+        "/v1/goals/draft",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The New goal page drafts a goal from a label's issues and shows it for the person to edit."
+            )
+        ),
+    )
     async def draft_goal(body: DraftIn, who: str = Depends(operator)) -> dict:
         """A goal drafted by a model from the open issues of one label or of several. Nothing is saved: the
         operator edits it first. A goal takes one label, so a draft from several comes back with `label` null
@@ -3021,8 +3198,11 @@ def create_app(
             )
         return picked
 
-    @app.post("/v1/goals", status_code=201)
+    @app.post("/v1/goals", status_code=201, openapi_extra=spoken.route(GOAL_CREATE_SPOKEN))
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
+        if any(":" not in ref for ref in body.refs):
+            scheme = getattr(tracker_named(body.tracker), "scheme", "") or body.tracker or tracker_registry.default()
+            body.refs = with_tracker(body.refs, scheme)
         return await make_goal(body, who)
 
     async def make_goal(body: GoalIn, who: str, record: start_items.Record | None = None) -> dict:
@@ -3406,7 +3586,7 @@ def create_app(
             checked[goal["id"]] = last
         return {"states_checked_at": last[1], "states_complete": last[2]}
 
-    @app.get("/v1/goals/{goal_id}")
+    @app.get("/v1/goals/{goal_id}", openapi_extra=spoken.route(GOAL_SPOKEN))
     async def read(goal_id: str, who: str = Depends(operator)) -> dict:
         return await served(goal_id)
 
@@ -3472,7 +3652,7 @@ def create_app(
         tasks, events, lambda goal: goal_tracker(tracker, goal), load, plan_asked, served, document_failures
     )
 
-    @app.get("/v1/goals/{goal_id}/updates")
+    @app.get("/v1/goals/{goal_id}/updates", openapi_extra=spoken.route(UPDATES_SPOKEN))
     async def goal_updates(goal_id: str, who: str = Depends(operator)) -> dict:
         """The planner's updates on the goal, newest first, whether it writes them, why the latest could
         not be written when it could not, and where a planning goal's plan stands now."""
@@ -3582,7 +3762,7 @@ def create_app(
         }
         return owners.spend_shown(goal, answer)
 
-    @app.post("/v1/goals/{goal_id}/updates")
+    @app.post("/v1/goals/{goal_id}/updates", openapi_extra=spoken.route(UPDATE_ASK_SPOKEN))
     async def ask_for_update(goal_id: str, who: str = Depends(operator)) -> dict:
         """Has the planner write an update now, whether or not anything has changed since its last. The goal's owner
         pays for it, so it is a change of the goal."""
@@ -3604,7 +3784,7 @@ def create_app(
         app.state.update_errors.pop(goal_id, None)
         return {"update": written}
 
-    @app.get("/v1/goals/{goal_id}/issues")
+    @app.get("/v1/goals/{goal_id}/issues", openapi_extra=spoken.route(ISSUES_SPOKEN))
     async def goal_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """Each of the goal's issues with its task's status, pull request URL, pull request state and checks,
         the goal's status, `moved` (the issues another goal took from it, newest first, each with the goal that has it
@@ -3633,7 +3813,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             return store.moved_from(conn, goal_id)
 
-    @app.get("/v1/goals/{goal_id}/cancel-effects")
+    @app.get("/v1/goals/{goal_id}/cancel-effects", openapi_extra=spoken.route(CANCEL_EFFECTS_SPOKEN))
     def goal_cancel_effects(goal_id: str, who: str = Depends(operator)) -> dict:
         """What canceling the goal would do to each of its tasks, by the rule the cancel applies: the ids of
         those canceled, those stopped, and those left with a pull request open (goal_moves.cancel_effect)."""
@@ -3719,7 +3899,7 @@ def create_app(
             row["stage"] = board.own_stage(task)
         return board.place(goal, rows, found, asked), board.place(goal, own, mine, asked)
 
-    @app.get("/v1/goals/{goal_id}/spend")
+    @app.get("/v1/goals/{goal_id}/spend", openapi_extra=spoken.route(SPEND_SPOKEN))
     def goal_spend(goal_id: str, who: str = Depends(operator)) -> dict:
         """Where the goal's money went: each of its tasks with what its runs spent, in all and by kind of run
         (the task's own runs, reviews, fixes), most expensive first, and the goal's total against its budget. Only for
@@ -3759,14 +3939,15 @@ def create_app(
         total = str(sum((Decimal(r["usd"]) for r in rows), Decimal(0)))
         return {"goal_id": goal_id, "max_usd": goal["max_usd"], "usd": total, "by_kind": by_kind, "tasks": rows}
 
-    @app.post("/v1/goals/{goal_id}/issues")
+    @app.post("/v1/goals/{goal_id}/issues", openapi_extra=spoken.route(GOAL_ADD_ISSUES_SPOKEN))
     async def add_issues(goal_id: str, body: RefsIn, who: str = Depends(operator)) -> dict:
         """Hold issues for the goal by ref. An active goal takes them in at once."""
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         said: list[str] = []
-        added = await asyncio.to_thread(add, goal, who, body.refs, said)
+        refs = with_tracker(body.refs, goal.get("tracker") or "github")
+        added = await asyncio.to_thread(add, goal, who, refs, said)
         # Each to its pick-up status first, so the goal takes it in as it takes an issue that is ready.
         said += await take_back.pick_up(goal_tracker(tracker, goal), added)
         if added and goal["status"] == "active":
@@ -3779,13 +3960,20 @@ def create_app(
         load(goal_id, access_levels.CHANGE)
         return membership.leave(goal_id, ref, force, who, tasks, events)
 
-    @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
+    @app.delete(
+        "/v1/goals/{goal_id}/issues/{ref:path}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "Removing an issue by its tracker path is done with the x button on an issue in the Work tab of the Goal page."
+            )
+        ),
+    )
     def drop_issue(goal_id: str, ref: str, force: bool = False, who: str = Depends(operator)) -> dict:
         """Remove an issue from the goal, whether or not it has a task yet (membership.leave says what that
         does). A task with a pull request open is refused (409) unless `force` is set."""
         return drop(goal_id, ref, force, who)
 
-    @app.get("/v1/goals/{goal_id}/removed")
+    @app.get("/v1/goals/{goal_id}/removed", openapi_extra=spoken.route(REMOVED_SPOKEN))
     def removed_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """The issues taken out of the goal, newest first, for its page to offer each one back
         (`POST /v1/goals/{goal_id}/issues` holds it again)."""
@@ -3856,7 +4044,7 @@ def create_app(
         activity.zone_of(tz)
         return await activity_answer(mine, who, lambda found: activity.merged(found, tz=tz))
 
-    @app.patch("/v1/goals/{goal_id}")
+    @app.patch("/v1/goals/{goal_id}", openapi_extra=spoken.route(GOAL_CHANGE_SPOKEN))
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:
         """Change only the fields sent. A field that may be empty (label, max_usd, max_parallel, provenance) is
         cleared when sent as null; any other sent as null is left as it is. A change to the budget takes effect at
@@ -3979,7 +4167,7 @@ def create_app(
                     extra={"problem": "outside"},
                 )
 
-    @app.post("/v1/goals/{goal_id}/pause")
+    @app.post("/v1/goals/{goal_id}/pause", openapi_extra=spoken.route(PAUSE_SPOKEN))
     async def pause(goal_id: str, who: str = Depends(operator)) -> dict:
         """Pause the goal: no task of it starts, and each coding or fix run in progress stops after its current
         turn, keeping its work, until it resumes. Reviews, checks and merges in progress go on."""
@@ -3987,7 +4175,7 @@ def create_app(
         await asyncio.to_thread(tell_running, goal_id, "pause", who)
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/stop")
+    @app.post("/v1/goals/{goal_id}/stop", openapi_extra=spoken.route(STOP_SPOKEN))
     async def stop(goal_id: str, body: StopIn, who: str = Depends(operator)) -> dict:
         """A sysadmin stops another user's goal that reviews, plans or runs, for the reason they write: the one change
         a sysadmin may make to a goal they may not change (goal_moves.stop). The goal pauses, its tasks are told as at
@@ -3998,7 +4186,7 @@ def create_app(
             await asyncio.to_thread(tell_running, goal_id, "pause", who)
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/resume")
+    @app.post("/v1/goals/{goal_id}/resume", openapi_extra=spoken.route(RESUME_SPOKEN))
     async def resume(goal_id: str, body: NextIn | None = None, who: str = Depends(operator)) -> dict:
         """Make the goal active, but not a met or canceled one: that is reopen. Its first start, for a goal
         saved without starting, sweeps it at once. A goal that plans its own issues, with no approved plan
@@ -4058,7 +4246,7 @@ def create_app(
             look_at_once(goal)
         return {**goal_types.as_served(goal), **({"said": said} if said else {})}
 
-    @app.post("/v1/goals/{goal_id}/cancel")
+    @app.post("/v1/goals/{goal_id}/cancel", openapi_extra=spoken.route(GOAL_CANCEL_SPOKEN))
     async def cancel(goal_id: str, body: CancelIn | None = None, who: str = Depends(operator)) -> dict:
         """Cancel the goal, and end its work: its queued and blocked tasks with no pull request are canceled,
         and its running tasks are asked to stop, whether they have a pull request or not. A parked task with a
@@ -4091,7 +4279,7 @@ def create_app(
             )
         return {**goal_types.as_served(goal), "tasks": done, "issues": closed}
 
-    @app.post("/v1/goals/{goal_id}/complete")
+    @app.post("/v1/goals/{goal_id}/complete", openapi_extra=spoken.route(COMPLETE_SPOKEN))
     def complete(goal_id: str, who: str = Depends(operator)) -> dict:
         """Set a goal met by hand, for one whose remaining issues no longer matter, or whose plan finds every part
         already done (plans.all_done). A goal that stopped after a stage
@@ -4120,7 +4308,7 @@ def create_app(
             )
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/reopen")
+    @app.post("/v1/goals/{goal_id}/reopen", openapi_extra=spoken.route(REOPEN_SPOKEN))
     async def reopen(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make a met or canceled goal active again, and take in its label's open issues at once."""
         goal = await asyncio.to_thread(move, goal_id, who, "active", {"met", "canceled", "active"})
@@ -4135,7 +4323,7 @@ def create_app(
         passes.once("sweep of one goal", sweep_one(goal))
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/sweep")
+    @app.post("/v1/goals/{goal_id}/sweep", openapi_extra=spoken.route(SWEEP_SPOKEN))
     async def sweep_now(goal_id: str, who: str = Depends(operator)) -> dict:
         """Sweeps the goal now: it takes in its new issues and makes their tasks, a change of the goal."""
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
