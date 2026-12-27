@@ -23,7 +23,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import errors, passes, shown
+from meta_harness import errors, owners, passes, shown
 from meta_harness import said as plain_words
 from meta_harness.planner import membership
 from meta_harness.planner import goal_moves
@@ -174,7 +174,11 @@ def _schema(tool: str, description: str, /, **takes: str) -> dict[str, Any]:
     }
 
 
-SCHEMA_NO_NAME = "Call it with no name for the one the conversation is on: the one last spoken of, or the one on the person's open page."
+SCHEMA_NO_NAME = (
+    "Call it with no name for the one the conversation is on: the one last spoken of, or the one on the person's "
+    "open page. In place of a name, `most recent started` is the person's open one that started last, `most recent "
+    "created` is the one created last, and `most recent` is the one that started last, else the one created last."
+)
 NEEDS_SCHEMA = _schema(
     "needs",
     "What needs the person now: how many things, and one of them. Call it with no input for the first. Call it "
@@ -267,6 +271,8 @@ async def meant(session: Session, given: dict[str, Any], kind: str) -> tuple[dic
     has ended; several are offered by title to ask the person which. With no name: the one the conversation is
     on."""
     name = str(given.get("name") or "").strip()[:NAME_MOST]
+    if name.casefold() in RECENT:
+        return await _most_recent(session, kind, name.casefold())
     if not name:
         on = session.goal if kind == "goal" else session.task
         if on:
@@ -282,6 +288,38 @@ async def meant(session: Session, given: dict[str, Any], kind: str) -> tuple[dic
     if not fits:
         return None, {"found": 0, "tell": f"No {kind} fits that name. Ask the person to say it another way."}
     return None, {"found": len(fits), "which": [str(one.get("title") or "") for one in fits[:SUGGESTED]]}
+
+
+RECENT = ("most recent started", "most recent created", "most recent")
+
+
+def _start(kind: str, one: dict) -> str:
+    """When a goal or a task started, or "" if it has not. A task has started once it is past queued. Its
+    work_began_at is set only by a send-back, so a first run falls back to the row's other times."""
+    if kind == "goal":
+        return str(one.get("started_at") or "")
+    if shown.stage(one) == shown.QUEUED:
+        return ""
+    return str(one.get("work_began_at") or one.get("updated_at") or one.get("created_at") or "")
+
+
+async def _most_recent(session: Session, kind: str, which: str) -> tuple[dict | None, dict[str, Any] | None]:
+    """The person's open goal or task that started last, was created last, or both in that order, from the rows
+    the goal list and the task list serve them. Another person's row is never in those lists."""
+    if kind == "goal":
+        rows = await asyncio.to_thread(reads(session).goals)
+    else:
+        rows = await asyncio.to_thread(session.tasks.list, None, None, None)
+    rows = [one for one in rows if not _ended(kind, one)]
+    created = "created_at"
+    pick = None
+    if which != "most recent created":
+        pick = max((one for one in rows if _start(kind, one)), key=lambda one: _start(kind, one), default=None)
+    if pick is None and which != "most recent started":
+        pick = max((one for one in rows if one.get(created)), key=lambda one: str(one[created]), default=None)
+    if pick is None:
+        return None, {"found": 0, "tell": f"No open {kind} fits that. Ask the person which {kind} they mean."}
+    return pick, None
 
 
 def _ended(kind: str, one: dict) -> bool:
@@ -300,6 +338,8 @@ def _standing(goal: dict) -> dict[str, Any]:
         "status": goal.get("status") or "",
         "standing": stands.get("state") or "",
         "why": stands.get("reason") or "",
+        # Marked so Muxxy can tell them apart when a sysadmin asks about their goals.
+        **({"system_health": True} if owners.for_sysadmin(goal) else {}),
     }
 
 
