@@ -29,7 +29,8 @@ from meta_harness.tasks.service import create_app as tasks_app
 WAITING = Path(__file__).parent / "spoken_waiting"
 PLANNER_SERVICE, PLANNER_PARTS = "planner_service", "planner_parts"
 PLANNER_ADMIN, OTHERS = "planner_admin", "tasks_and_others"
-LISTS = (PLANNER_SERVICE, PLANNER_PARTS, PLANNER_ADMIN, OTHERS)
+# The planner's own routes have no list: the route test checks them directly.
+LISTS = (PLANNER_PARTS, PLANNER_ADMIN, OTHERS)
 
 # The modules `docs/specs/voice-routes-planner-parts.md` and `voice-routes-planner-admin.md` name. Every other
 # planner module, and `costs/by_hand.py`, is in the planner's own list.

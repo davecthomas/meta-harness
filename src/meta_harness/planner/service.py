@@ -2412,14 +2412,31 @@ def create_app(
     app.include_router(pickup_api.router(operator, bound_tracker))
     app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, _config_saved))
 
-    @app.get("/health")
+    @app.get(
+        "/health",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Service probes call it to see the planner is up, and a person has nothing to ask.")
+        ),
+    )
     def health() -> dict[str, Any]:
         with app.state.pool.connection() as conn:
             conn.execute("SELECT 1")
         # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
         return {"status": "ok", "leads": passes.leads()}
 
-    @app.get("/v1/repos")
+    @app.get(
+        "/v1/repos",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the repos Muxxy works on.",
+                (
+                    "which repos do you work on",
+                    "list the repos",
+                    "show me the repos",
+                ),
+            )
+        ),
+    )
     async def registered_repos(
         pushable_too: bool = Query(False, alias="pushable"), who: str = Depends(operator)
     ) -> dict:
@@ -2469,7 +2486,12 @@ def create_app(
 
     restart_checks_api.register(app, operator, pull_to_change, events, retry=retry_as)
 
-    @app.get("/v1/pulls/{task_id}/attempts")
+    @app.get(
+        "/v1/pulls/{task_id}/attempts",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It compares a task's attempts side by side, and the Task page's Attempts tab does that.")
+        ),
+    )
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:
         """A task's attempts side by side: each one's candidate, how it ended, its cost, and its changes from its own
         workspace. waiting says the task waits for an operator to pick one, and pickable which ones it waits on."""
@@ -2513,7 +2535,12 @@ def create_app(
             )
         return {"task_id": task_id, "waiting": waiting, "attempts": found}
 
-    @app.get("/v1/pulls/{task_id}/diff")
+    @app.get(
+        "/v1/pulls/{task_id}/diff",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It returns a pull request's patches, and the Task page's Changes tab shows them.")
+        ),
+    )
     async def pull_diff(task_id: str, who: str = Depends(operator)) -> dict:
         """The files the task's pull request changes against its base, with their patches, and its head commit.
         Served here with run service code, as the configuration API is, until the run service has an HTTP API."""
@@ -2559,7 +2586,12 @@ def create_app(
             "title": commit.get("title", ""),
         }
 
-    @app.get("/v1/pulls/{task_id}/checks")
+    @app.get(
+        "/v1/pulls/{task_id}/checks",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It reads the code host's checks for the Task page, which asks it again as they run.")
+        ),
+    )
     async def pull_checks(task_id: str, sha: str | None = Query(None), who: str = Depends(operator)) -> dict:
         """The code host's checks on the commit the task waits on, for an operator to watch: its pull request's
         head, or its merge commit once merged (`of`). Each check has its state, how it ended (`ended`: passed, failed
@@ -2664,7 +2696,13 @@ def create_app(
             "checks": checks,
         }
 
-    @app.post("/v1/pulls/{task_id}/comments", status_code=201)
+    @app.post(
+        "/v1/pulls/{task_id}/comments",
+        status_code=201,
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It posts a comment on lines of a pull request, and the Task page's Changes tab does that.")
+        ),
+    )
     async def pull_comment(task_id: str, body: LineCommentIn, who: str = Depends(operator)) -> dict:
         """A review comment on lines of the pull request, posted as the GitHub App, its text naming the operator."""
         _, repo, number = await pull_to_change(task_id)
@@ -2691,7 +2729,20 @@ def create_app(
         events.emit("pull_request_commented", {**comment, "provenance": payload(signed)}, task_id=task_id, actor=who)
         return comment
 
-    @app.get("/v1/search")
+    @app.get(
+        "/v1/search",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Finds goals and tasks whose text holds the words you say.",
+                (
+                    "search for {q}",
+                    "find goals about {q}",
+                    "look up {q}",
+                ),
+                takes={"q": spoken.Input.words()},
+            )
+        ),
+    )
     def search(q: str = Query(min_length=1, max_length=200), who: str = Depends(operator)) -> dict:
         """Goals and tasks whose text holds q, for the console's command palette. Issues come in as their tasks:
         a task's title is its issue's. The planner reads its own goals and asks the Task API for tasks."""
@@ -2730,13 +2781,30 @@ def create_app(
         with app.state.pool.connection() as conn:
             return settings.read(conn, who).planner.plan_review
 
-    @app.get("/v1/me/settings")
+    @app.get(
+        "/v1/me/settings",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Reads your own settings.",
+                (
+                    "show my settings",
+                    "what are my settings",
+                    "read my settings",
+                ),
+            )
+        ),
+    )
     def my_settings(who: str = Depends(operator)) -> dict:
         """The signed-in user's own settings, or the defaults when they have saved none."""
         with app.state.pool.connection() as conn:
             return settings.read(conn, who).model_dump(mode="json")
 
-    @app.put("/v1/me/settings")
+    @app.put(
+        "/v1/me/settings",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It saves the whole Settings form at once, and the Settings page does that.")
+        ),
+    )
     async def save_my_settings(body: settings.UserSettings, who: str = Depends(operator)) -> dict:
         """Save the signed-in user's own settings. Each user writes only their own row. A default repo is one a
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
@@ -2767,7 +2835,10 @@ def create_app(
         held to."""
         return config_store.current_document("planning"), config_store.task_spend_ceiling()
 
-    @app.get("/v1/me/defaults")
+    @app.get(
+        "/v1/me/defaults",
+        openapi_extra=spoken.route(spoken.Unspoken("It gives the Settings page the default shown beside each field.")),
+    )
     def my_defaults(who: str = Depends(operator)) -> dict:
         """The sysadmin's defaults for what a user may override, for the Settings page to show beside each
         field: the planner's voice, the spend limit of a task of each size, the planning spend limits, and the
@@ -2806,7 +2877,12 @@ def create_app(
             },
         }
 
-    @app.get("/v1/repos/{owner}/{name}/checks")
+    @app.get(
+        "/v1/repos/{owner}/{name}/checks",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It fills the list a sysadmin picks a repo's deploy check from, on the Repos page.")
+        ),
+    )
     async def repo_checks(owner: str, name: str, who: str = Depends(operator)) -> dict:
         """The names of the checks on the newest commit of the repo's default branch: what a setting that names
         one of them (a repo's deploy check) is picked from. 502, saying why, when the code host cannot be read."""
@@ -2816,7 +2892,19 @@ def create_app(
             names = await code_hosts.of().check_names(repo)
         return {"repo": repo, "checks": names}
 
-    @app.get("/v1/repos/available")
+    @app.get(
+        "/v1/repos/available",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the repos Muxxy's GitHub apps can reach that are not registered yet.",
+                (
+                    "which repos can I add",
+                    "what repos are available",
+                    "list repos I could register",
+                ),
+            )
+        ),
+    )
     async def available_repos(who: str = Depends(operator)) -> dict:
         """The repos the deployment's GitHub Apps are installed on and the registry does not list yet, and where
         to install an app on more."""
@@ -2842,7 +2930,19 @@ def create_app(
             "install_urls": sorted({r["install_url"] for r in installed}),
         }
 
-    @app.get("/v1/trackers")
+    @app.get(
+        "/v1/trackers",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the trackers Muxxy supports and whether each one is set up and signed in.",
+                (
+                    "which trackers are set up",
+                    "list the trackers",
+                    "show me the trackers",
+                ),
+            )
+        ),
+    )
     def list_trackers(who: str = Depends(operator)) -> dict:
         """Every tracker the meta-harness supports, as its adapter describes it: its settings, for the console's
         form; whether it is set up and signed in; and where its issues are read, for a link to one. `default` is
@@ -2887,7 +2987,12 @@ def create_app(
             )
         return {"default": tracker_registry.default(), "trackers": found}
 
-    @app.get("/v1/trackers/{scheme}/choices/{setting}")
+    @app.get(
+        "/v1/trackers/{scheme}/choices/{setting}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It fills the pick lists for a tracker's settings, on New goal and the Trackers page.")
+        ),
+    )
     async def tracker_choices(scheme: str, setting: str, request: Request, who: str = Depends(operator)) -> dict:
         """What the console offers for one of a tracker's settings, as value and label, so a name is picked and
         not typed. The query says what the setting belongs to, which the adapter reads: Jira's `projects` (every
@@ -2905,7 +3010,7 @@ def create_app(
         mine = await asyncio.to_thread(assignees.account_of, who, scheme)
         return {"choices": found, "suggested": assignees.suggested(found, who), "mine": mine}
 
-    @app.get("/v1/labels")
+    @app.get("/v1/labels", openapi_extra=spoken.route(spoken.Unspoken("It fills the label pick list on New goal.")))
     async def labels(
         repo: str | None = None,
         tracker: str | None = None,
@@ -2932,7 +3037,12 @@ def create_app(
         held = await asyncio.to_thread(holding, [i.ref for found in issues.values() for i in found])
         return {"repos": names, "labels": self_healing.offered(drafting.count_labels(issues, held))}
 
-    @app.get("/v1/repos/{owner}/{name}/issues")
+    @app.get(
+        "/v1/repos/{owner}/{name}/issues",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It fills the issue picker on New goal, and a person cannot page through it by voice.")
+        ),
+    )
     async def repo_issues(
         owner: str,
         name: str,
@@ -4016,7 +4126,20 @@ def create_app(
         answer = await asyncio.to_thread(count, found)
         return {**answer, "renewing": True} if renewing else answer
 
-    @app.get("/v1/activity")
+    @app.get(
+        "/v1/activity",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Shows the pull requests Muxxy opened and merged over a year. Say mine to count only yours.",
+                (
+                    "show the pull request activity",
+                    "how many pull requests were merged",
+                    "show my pull request activity",
+                ),
+                takes={"mine": spoken.Input.switch(), "year": spoken.Input.number()},
+            )
+        ),
+    )
     @inbound.lists_every_goal
     async def pull_request_activity(
         year: int | None = None,
@@ -4036,7 +4159,20 @@ def create_app(
         activity.check_year(year, zone)
         return await activity_answer(mine, who, lambda found: activity.activity(found, tz=tz, year=year))
 
-    @app.get("/v1/activity/merged")
+    @app.get(
+        "/v1/activity/merged",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Counts the pull requests Muxxy has merged in every repo. Say mine to count only yours.",
+                (
+                    "how many pull requests has Muxxy merged",
+                    "show the merged pull requests",
+                    "show my merged pull requests",
+                ),
+                takes={"mine": spoken.Input.switch()},
+            )
+        ),
+    )
     @inbound.lists_every_goal
     async def merged_pull_requests(tz: str | None = None, mine: bool = False, who: str = Depends(operator)) -> dict:
         """The pull requests Muxxy has merged, in every repo and all time, for the chart on the Repos page's Activity
@@ -4085,7 +4221,19 @@ def create_app(
                 log.warning("goal %s: could not look at its new budget: %s", goal_id, err, extra={"problem": "outside"})
         return await served(goal_id)
 
-    @app.get("/v1/supervisor")
+    @app.get(
+        "/v1/supervisor",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Shows what the supervisor found on its last pass and what it fixed.",
+                (
+                    "what did the supervisor find",
+                    "how is the supervisor doing",
+                    "show the supervisor",
+                ),
+            )
+        ),
+    )
     def supervised(who: str = Depends(operator)) -> dict:
         """What the supervisor's last pass found: when it ran, how many tasks each owner has, what it
         recovered, ended and canceled, and what it could not do. `every_seconds` is how often it runs (0: it
@@ -4112,7 +4260,20 @@ def create_app(
             ),
         }
 
-    @app.get("/v1/supervisor/remedies")
+    @app.get(
+        "/v1/supervisor/remedies",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the fixes the supervisor applied, for one goal or one task if you name it.",
+                (
+                    "what has the supervisor fixed",
+                    "list the supervisor's fixes",
+                    "show the supervisor fixes for {goal}",
+                ),
+                takes={"goal_id": spoken.Input.goal(), "task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def remedies_applied(
         task_id: str | None = None,
         goal_id: str | None = None,
@@ -4123,7 +4284,19 @@ def create_app(
         try of one remedy, with why it was needed, what was done and what happens next (supervisor/ledger.py)."""
         return {"remedies": ledger.read(task_id, goal_id, limit)}
 
-    @app.get("/v1/limits")
+    @app.get(
+        "/v1/limits",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Shows the most task sandboxes that can run at once and what the servers can hold.",
+                (
+                    "what are the task sandbox limits",
+                    "how many task sandboxes can run",
+                    "show the limits",
+                ),
+            )
+        ),
+    )
     def limits(who: str = Depends(operator)) -> dict:
         """The most sandboxes at once, across all goals, and what the servers hold, the ceiling on it. A goal's own
         limit counts its tasks, so neither bounds it."""

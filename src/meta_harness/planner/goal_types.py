@@ -43,6 +43,7 @@ PLANNED from its plan's approval. Its next stage's button (`next_stage`, STAGE_B
 and runs that stage.
 """
 
+from meta_harness import spoken
 import dataclasses
 import json
 from collections.abc import Callable, Mapping
@@ -609,7 +610,10 @@ def served(kind: GoalType) -> dict[str, Any]:
 def register(app: FastAPI, operator: Callable[..., str]) -> None:
     """Adds the route."""
 
-    @app.get("/v1/goals/types")
+    @app.get(
+        "/v1/goals/types",
+        openapi_extra=spoken.route(spoken.Unspoken("It lists the goal types New goal offers, in its order.")),
+    )
     def goal_types(who: str = Depends(operator)) -> dict:
         """Every goal type, in the order New goal offers them."""
         return {"types": [served(kind) for kind in TYPES]}

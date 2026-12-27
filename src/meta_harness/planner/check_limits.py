@@ -20,6 +20,7 @@ at one (`too_low`, through `apart`, which the default branch's own need asks: pl
 which open issue raises it (`raising`, which the Task Manager asks to name what a task waits for).
 """
 
+from meta_harness import spoken
 import asyncio
 import logging
 import math
@@ -368,7 +369,20 @@ async def start(goal: dict, entry: TooLow, tracker: Any, events: Any, who: str) 
 
 
 def register(app: FastAPI, operator: Any, load: store.Load, tracker: Any, events: Any) -> None:
-    @app.post("/v1/goals/{goal_id}/check-limit")
+    @app.post(
+        "/v1/goals/{goal_id}/check-limit",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Starts the task that raises the time limit a goal's repos need.",
+                (
+                    "raise the check limit for {goal}",
+                    "fix the time limit on {goal}",
+                    "raise the time limit for {goal}",
+                ),
+                takes={"goal_id": spoken.Input.goal()},
+            )
+        ),
+    )
     async def raise_check_limit(goal_id: str, who: str = Depends(operator)) -> dict:
         """Start the task that raises each repo's time limit this goal's need names (needs_of)."""
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)

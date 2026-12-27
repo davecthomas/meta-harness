@@ -21,6 +21,7 @@ it, so the list shows what that access shows.
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from meta_harness import spoken
 import psycopg
 from fastapi import Depends, FastAPI
 
@@ -266,7 +267,20 @@ def register(
     """Adds the route. readable(names, who) gives each repo's name if the caller may read it, or answers 404, and
     names whose access the call uses."""
 
-    @app.get("/v1/repos/{owner}/{name}/pulls")
+    @app.get(
+        "/v1/repos/{owner}/{name}/pulls",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the open pull requests of a repo and says which ones a goal can work on.",
+                (
+                    "which pull requests are open in {repo}",
+                    "list the open pull requests in {repo}",
+                    "show open pull requests for {repo}",
+                ),
+                takes={"repo": spoken.Input.repo()},
+            )
+        ),
+    )
     async def open_pulls(owner: str, name: str, who: str = Depends(operator)) -> dict:
         """The repo's open pull requests, the most recently changed first, each with whether a pull request goal can
         work on it and why not. A local repo has none."""
