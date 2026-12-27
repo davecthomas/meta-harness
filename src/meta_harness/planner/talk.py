@@ -36,7 +36,7 @@ from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
 from meta_harness import talk_frames
 from meta_harness import work as works
 from meta_harness.config import skills as shipped_skills
-from meta_harness.planner import planning, talk_commands, talk_lines, talk_tools, talk_turns, voice
+from meta_harness.planner import planning, talk_actions, talk_commands, talk_lines, talk_tools, talk_turns, voice
 
 log = logging.getLogger("meta_harness.planner.talk")
 
@@ -262,6 +262,18 @@ async def _finds(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> No
         pass
 
 
+async def _asks(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
+    """Answers one call to `ask`: a found question route, called as the person the conversation is for. It runs
+    beside the model's frames, as `find` does."""
+    took = talk_tools.Took()
+    result, failed = await talk_actions.ask(held.session, held.work, call.get("input"), took)
+    try:
+        await _answered(held, talk, call, talk_actions.TOOL, result, failed, took)
+    except ai.AiError:
+        # The model's side went while the route answered. Nothing is lost: the person can ask again.
+        pass
+
+
 async def _from_model(held: _Held, talk: ai.Conversation) -> None:
     """Passes the model's sound and frames to the person, and answers its tool calls, until its side ends."""
     async for frame in talk:
@@ -298,6 +310,11 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 search = passes.once("talk: find", _finds(held, talk, frame), everywhere=True)
                 held.runs.add(search)
                 search.add_done_callback(held.runs.discard)
+                continue
+            if name == talk_actions.TOOL:
+                question = passes.once("talk: ask", _asks(held, talk, frame), everywhere=True)
+                held.runs.add(question)
+                question.add_done_callback(held.runs.discard)
                 continue
             took = talk_tools.Took()
             result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)

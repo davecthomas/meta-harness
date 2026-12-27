@@ -182,7 +182,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     assert gateway.words == [talk.OPENING, "Next."] and gateway.sound == [b"\x05\x06"]
     [start] = gateway.started
     assert (start["engine"], start["model"], start["history"]) == ("openai-realtime", "gpt-talk", [])
-    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "find"]
+    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "find", "ask"]
     assert skills.shipped_text(talk.SKILL) in start["system_prompt"] and "Tone:" in start["system_prompt"]
     first, second = gateway.results
     assert (first["tool_call_id"], first["is_error"]) == ("c-1", False)
@@ -425,7 +425,7 @@ def test_the_conversations_instructions_are_a_locked_skill_and_every_tool_is_dec
     assert talk.SKILL in skills.locked()
     told = talk.instructions()
     assert told.name == "talk_role" and "Say only what a tool returned" in told.text
-    assert [tool["name"] for tool in talk_tools.schemas()] == list(talk_tools.BY_NAME)
+    assert [tool["name"] for tool in talk_tools.schemas()] == [*talk_tools.BY_NAME, "ask"]
     for tool in talk_tools.schemas():
         assert tool["description"] and tool["input_schema"]["type"] == "object"
         # The model is told of every tool the skill names, and the skill names every tool.
