@@ -20,6 +20,12 @@ JOB = "chatroom"
 NO_MODEL = "Ask a sysadmin to choose a model for Agent Chat in Configuration."
 MODEL_CHANGED = "The Agent Chat model list changed. Check the new order before turning agents on again."
 PURPOSES = (JOB, "writing.chatroom")
+# The most tokens one answer may be. A full proposal is about 500, and a model that cannot stop thinking spends
+# the rest on that.
+MOST_TOKENS = 2048
+# How much the model thinks first, as the gateway's own level, which it applies to each provider. An architect
+# restates a run's records, so none: thinking counts toward the answer's limit, and once used all of it.
+THINKING = "off"
 DAY = spend.limit(
     spend.Limit(
         name="chatroom day",
@@ -190,13 +196,16 @@ async def ask(
                     schema,
                     purpose=JOB,
                     max_input_tokens=10240,
-                    max_tokens=512,
+                    max_tokens=MOST_TOKENS,
+                    extra={"thinking": THINKING},
                 )
         except ai.AiError as err:
             # The gateway can repeat part of a private prompt in its refusal.
             if not err.sent:
                 raise
-            raise ai.AiError("The Agent Chat model couldn't answer.", status=err.status) from None
+            # Why the model stopped is one word of the gateway's, such as "length". Anything else could be private.
+            finish = err.finish if err.finish.isidentifier() else ""
+            raise ai.AiError("The Agent Chat model couldn't answer.", finish=finish, status=err.status) from None
         return answer.data, answer.call
 
 
