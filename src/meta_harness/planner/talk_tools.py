@@ -96,6 +96,8 @@ class Session:
     conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
     # The ids `find` returned in this conversation: `ask`, `do` and `open` take no other.
     found: set[str] = field(default_factory=set)
+    # Which of them `find` returned matched by words only: `do` asks first for one, whatever it says.
+    by_words: set[str] = field(default_factory=set)
     # The client of each service a found route is called through, by the name the catalog gives the service. A
     # service with none here is called as `clients` gives it.
     services: dict[str, Any] = field(default_factory=dict)
@@ -469,6 +471,25 @@ ASK_SCHEMA: dict[str, Any] = {
         "additionalProperties": True,
     },
 }
+DO_SCHEMA: dict[str, Any] = {
+    "name": "do",
+    "description": (
+        "Makes a change with a route `find` returned, whose kind is `change`. Call it only for something the person "
+        "asked for, once for each thing they say. Give its `id`, and the goal's or the task's title when it is about "
+        "one, and each input it takes by the name `find` gave. A change that does not run at once comes back as a "
+        "question with its own `id`. Ask the person, then call `do` again with only that `id` once they say yes."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The id `find` returned for the change, or the question's id."},
+            "goal": {"type": "string", "description": "The goal's title, or the words the person called it by."},
+            "task": {"type": "string", "description": "The task's title, or the words the person called it by."},
+        },
+        "required": ["id"],
+        "additionalProperties": True,
+    },
+}
 # A word a request and a phrase share too often to say what they are about.
 COMMON = frozenset(
     (
@@ -608,6 +629,9 @@ async def find(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     matches.sort(key=lambda each: each[0], reverse=True)
     kept = [answer for _, answer in matches[: settings.most]]
     session.found.update(str(answer["id"]) for answer in kept if "id" in answer)
+    for answer in kept:
+        if "id" in answer:
+            (session.by_words.add if by_words else session.by_words.discard)(str(answer["id"]))
     return {"found": len(kept), "matches": kept} if kept else {"found": 0}
 
 
@@ -647,7 +671,7 @@ WHY_NOT_READ = "Muxxy could not read it. Ask again."
 
 def schemas() -> list[dict[str, Any]]:
     """Every tool as the model is told of it."""
-    return [*(tool.schema for tool in TOOLS), ASK_SCHEMA]
+    return [*(tool.schema for tool in TOOLS), ASK_SCHEMA, DO_SCHEMA]
 
 
 def _can(result: dict[str, Any]) -> list[str]:

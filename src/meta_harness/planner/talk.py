@@ -274,6 +274,18 @@ async def _asks(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> Non
         pass
 
 
+async def _makes(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
+    """Answers one call to `do`: a found change, asked about first unless it runs at once. It runs beside the
+    model's frames, so a slow route never holds the model's voice or a spoken yes."""
+    took = talk_tools.Took()
+    result, failed = await talk_actions.do(held.session, held.console, held.work, call.get("input"), took)
+    try:
+        await _answered(held, talk, call, talk_actions.DO, result, failed, took)
+    except ai.AiError:
+        # The model's side went while the route answered. The change stands, and the page shows it.
+        pass
+
+
 async def _from_model(held: _Held, talk: ai.Conversation) -> None:
     """Passes the model's sound and frames to the person, and answers its tool calls, until its side ends."""
     async for frame in talk:
@@ -315,6 +327,11 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 question = passes.once("talk: ask", _asks(held, talk, frame), everywhere=True)
                 held.runs.add(question)
                 question.add_done_callback(held.runs.discard)
+                continue
+            if name == talk_actions.DO:
+                change = passes.once("talk: do", _makes(held, talk, frame), everywhere=True)
+                held.runs.add(change)
+                change.add_done_callback(held.runs.discard)
                 continue
             took = talk_tools.Took()
             result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)

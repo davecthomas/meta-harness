@@ -8,9 +8,9 @@ import json
 
 import pytest
 
-from meta_harness import remote
+from meta_harness import ai, remote
 from meta_harness import work as works
-from meta_harness.planner import talk_actions, talk_catalog, talk_tools
+from meta_harness.planner import talk_actions, talk_catalog, talk_commands, talk_tools
 
 GOALS = {
     "id": "GET /v1/goals",
@@ -184,3 +184,294 @@ def test_an_amount_is_above_zero(value: object, kept: float | None):
 @pytest.mark.parametrize(("value", "kept"), [(" hi ", "hi"), ("   ", None), (3, None), ("x" * 3000, "x" * 2000)])
 def test_words_are_not_empty_and_at_most_2000_characters(value: object, kept: str | None):
     assert talk_actions.words(value) == kept
+
+
+# `do`: a found change, made as the person, asked first unless it runs at once.
+CANCEL = {
+    "id": "POST /v1/goals/{goal_id}/cancel",
+    "method": "POST",
+    "path": "/v1/goals/{goal_id}/cancel",
+    "says": "Cancels the goal.",
+    "phrases": ["cancel {goal}"],
+    "takes": {"goal_id": {"kind": "goal"}, "close_issues": {"kind": "switch"}},
+    "changes": True,
+}
+STOP = {**PAUSE, "at_once": True, "path": "/v1/goals/{goal_id}/pause", "takes": {"goal_id": {"kind": "goal"}}}
+DRAFT = {
+    "id": "POST /v1/goals",
+    "method": "POST",
+    "path": "/v1/goals",
+    "says": "Creates a goal.",
+    "phrases": ["create a goal"],
+    "takes": {"statement": {"kind": "words"}},
+    "changes": True,
+}
+RAISE = {
+    **DRAFT,
+    "id": "POST /v1/budget",
+    "path": "/v1/budget",
+    "says": "Sets the budget.",
+    "takes": {"max_usd": {"kind": "amount"}},
+    "at_once": True,
+}
+EXPORT = {"id": "g-7", "title": "Export"}
+
+
+class Writes(Service):
+    """A service that keeps the body of each call too."""
+
+    def call(self, work, method, path, query=None, body=None):
+        self.bodies = [*getattr(self, "bodies", []), body]
+        return super().call(work, method, path, query, body)
+
+
+class Screen:
+    """The console's side: each frame the planner sent it."""
+
+    def __init__(self) -> None:
+        self.frames: list[tuple[str, dict]] = []
+        self.console = talk_commands.Console(self.send)
+
+    async def send(self, kind: str, **fields: object) -> None:
+        self.frames.append((kind, fields))
+
+    def kinds(self) -> list[str]:
+        return [kind for kind, _ in self.frames]
+
+
+@pytest.fixture(autouse=True)
+def standing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the goal or the task stands, and what needs the person, are read by the tools' own tests."""
+
+    async def now(session, given):
+        return {"title": "Export", "status": "active"}
+
+    async def next_need(session):
+        return {"count": 0, "need": None}
+
+    monkeypatch.setattr(talk_tools, "goal", now)
+    monkeypatch.setattr(talk_tools, "task", now)
+    monkeypatch.setattr(talk_tools, "first_need", next_need)
+
+
+@pytest.fixture
+def goal_is_export(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def meant(session, given, kind):
+        return {"id": "g-7", "title": "Export"}, None
+
+    monkeypatch.setattr(talk_tools, "meant", meant)
+
+
+def _do(session: talk_tools.Session, screen: Screen, **given: object) -> tuple[dict, bool, talk_tools.Took]:
+    took = talk_tools.Took()
+    result, failed = asyncio.run(talk_actions.do(session, screen.console, ANA, given, took))
+    return result, failed, took
+
+
+def test_a_change_that_does_not_run_at_once_is_stored_and_asked_then_made_on_a_clear_yes(goal_is_export):
+    service, screen = Writes({"ok": True}), Screen()
+    session = _session(service, CANCEL)
+    screen.console.speaks("Cancel the most recent goal")
+    result, failed, took = _do(session, screen, id=CANCEL["id"], goal="most recent")
+    assert not failed and service.calls == []
+    question = result["ask"]
+    assert (question["does"], question["about"]) == ("Cancels the goal.", "Export")
+    assert "body" not in json.dumps(result)
+    assert screen.frames[0] == (
+        "ask",
+        {
+            "id": question["id"],
+            "command": CANCEL["id"],
+            "says": "Cancels the goal.",
+            "about": "Export",
+            "given": {"goal": "Export"},
+        },
+    )
+    # The second call sends the question's id and no inputs. The stored call runs on a clear yes.
+    screen.console.speaks("Yes")
+    done, failed, took = _do(session, screen, id=question["id"])
+    assert not failed and done["ran"] == "Cancels the goal." and done["about"] == "Export"
+    assert service.calls == [(ANA, "POST", "/v1/goals/g-7/cancel", None)] and service.bodies == [{}]
+    assert [kind for kind, _ in screen.frames] == ["ask", "answered", "changed"]
+    assert screen.frames[-1] == ("changed", {"goal": "g-7", "task": ""})
+    assert took.found == talk_tools.Found("goal", "g-7", "Export")
+
+
+def test_cancel_and_close_its_issues_sends_close_issues_true(goal_is_export):
+    service, screen = Writes({}), Screen()
+    session = _session(service, CANCEL)
+    screen.console.speaks("Cancel it and close its issues")
+    question = _do(session, screen, id=CANCEL["id"], goal="most recent", close_issues=True)[0]["ask"]
+    screen.console.speaks("Yes")
+    _do(session, screen, id=question["id"])
+    assert service.bodies == [{"close_issues": True}]
+
+
+def test_a_no_leaves_the_change_and_an_unclear_answer_asks_again(goal_is_export):
+    service, screen = Writes({}), Screen()
+    session = _session(service, CANCEL)
+    screen.console.speaks("Cancel it")
+    question = _do(session, screen, id=CANCEL["id"], goal="x")[0]["ask"]
+    screen.console.speaks("Maybe?")
+    again, failed, _ = _do(session, screen, id=question["id"])
+    assert again["ask"]["id"] == question["id"] and again["tell"] == talk_actions.NOT_CLEAR and not failed
+    screen.console.speaks("No")
+    result, _, took = _do(session, screen, id=question["id"])
+    assert result == {"tell": talk_actions.SAID_NO} and took.refused == talk_actions.WHY_NO
+    assert service.calls == []
+
+
+def test_a_second_call_that_repeats_changed_inputs_runs_nothing(goal_is_export):
+    service, screen = Writes({}), Screen()
+    session = _session(service, DRAFT)
+    screen.console.speaks("Create a goal to speed up the build")
+    question = _do(session, screen, id=DRAFT["id"], statement="Speed up the build")[0]["ask"]
+    screen.console.speaks("Yes")
+    result, failed, took = _do(session, screen, id=question["id"], statement="Something else entirely")
+    assert failed and result == {"error": talk_actions.CHANGED}
+    assert took.refused == talk_actions.WHY_CHANGED and service.calls == []
+    # The question stands, and the same yes still runs the stored body.
+    _do(session, screen, id=question["id"])
+    assert service.bodies == [{"statement": "Speed up the build"}]
+
+
+def test_a_second_entry_call_with_a_changed_description_asks_anew_and_runs_nothing():
+    service, screen = Writes({}), Screen()
+    session = _session(service, DRAFT)
+    screen.console.speaks("Create a goal")
+    first = _do(session, screen, id=DRAFT["id"], statement="One")[0]["ask"]
+    screen.console.speaks("Yes")
+    second = _do(session, screen, id=DRAFT["id"], statement="Two")[0]["ask"]
+    assert second["id"] != first["id"] and service.calls == []
+
+
+def test_the_body_stored_on_a_question_is_whole():
+    service, screen = Writes({}), Screen()
+    session = _session(service, DRAFT)
+    long = "word " * 380
+    screen.console.speaks("Create it")
+    question = _do(session, screen, id=DRAFT["id"], statement=long)[0]["ask"]
+    # What Muxxy is told to read back is cut, and the stored body is not.
+    assert len(question["statement"]) <= talk_actions.SAYS_MOST
+    screen.console.speaks("Yes")
+    _do(session, screen, id=question["id"])
+    assert service.bodies == [{"statement": long.strip()}]
+
+
+def test_an_at_once_change_runs_at_once_and_a_second_is_refused_before_the_person_speaks(goal_is_export):
+    service, screen = Writes({"ok": True}), Screen()
+    session = _session(service, STOP)
+    screen.console.speaks("Pause the export goal")
+    result, failed, _ = _do(session, screen, id=STOP["id"], goal="Export")
+    assert not failed and result["ran"] == "Lists the goals." and service.calls[0][2] == "/v1/goals/g-7/pause"
+    assert screen.kinds() == ["changed"]
+    again, failed, took = _do(session, screen, id=STOP["id"], goal="Export")
+    assert failed and again == {"error": talk_actions.NOT_ASKED} and took.refused == talk_actions.WHY_NOT_ASKED
+    assert len(service.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("entry", "method", "loose"),
+    [(STOP, "DELETE", False), (STOP, "POST", True)],
+    ids=["a DELETE", "found by words"],
+)
+def test_a_delete_and_a_weak_match_ask_first_even_when_the_entry_runs_at_once(goal_is_export, entry, method, loose):
+    service, screen = Writes({}), Screen()
+    session = _session(service, {**entry, "method": method})
+    if loose:
+        session.by_words.add(entry["id"])
+    screen.console.speaks("Pause it")
+    result, _, _ = _do(session, screen, id=entry["id"], goal="Export")
+    assert "ask" in result and service.calls == [] and screen.kinds() == ["ask"]
+
+
+def test_an_at_once_change_given_an_amount_or_words_asks_first():
+    service, screen = Writes({}), Screen()
+    session = _session(service, RAISE)
+    screen.console.speaks("Set the budget to ten dollars")
+    result, _, took = _do(session, screen, id=RAISE["id"], max_usd=10)
+    assert result["ask"]["max_usd"] == "10" and service.calls == [] and took.carried == ("amount",)
+
+
+@pytest.mark.parametrize("value", [0, -3, "lots"])
+def test_an_amount_that_is_not_above_zero_is_refused_before_any_call(value: object):
+    service, screen = Writes({}), Screen()
+    session = _session(service, RAISE)
+    screen.console.speaks("Set the budget")
+    result, failed, took = _do(session, screen, id=RAISE["id"], max_usd=value)
+    assert failed and took.refused == talk_actions.WHY_INPUT and service.calls == [] and screen.frames == []
+    # What the person said is not spent on a call that was refused.
+    assert screen.console.spoke
+
+
+def test_an_id_find_did_not_return_and_a_question_entry_are_refused_by_do(goal_is_export):
+    service, screen = Writes({}), Screen()
+    screen.console.speaks("Go")
+    result, failed, took = _do(_session(service, STOP, found=False), screen, id=STOP["id"])
+    assert failed and result == {"error": talk_actions.NOT_FOUND} and took.refused == talk_actions.WHY_NOT_FOUND
+    result, failed, took = _do(_session(service, GOALS), screen, id=GOALS["id"])
+    assert failed and result == {"error": talk_actions.NOT_A_CHANGE} and took.refused == talk_actions.WHY_NOT_A_CHANGE
+    assert service.calls == []
+
+
+def test_a_choice_not_on_the_list_is_refused_and_a_word_of_one_is_sent_by_its_value():
+    pick = {
+        **DRAFT,
+        "takes": {"autonomy": {"kind": "choice", "choices": [{"words": ["careful"], "value": "assertive"}]}},
+    }
+    service, screen = Writes({}), Screen()
+    session = _session(service, {**pick, "at_once": True})
+    screen.console.speaks("Go")
+    result, failed, _ = _do(session, screen, id=pick["id"], autonomy="reckless")
+    assert failed and service.calls == []
+    _do(session, screen, id=pick["id"], autonomy="Careful")
+    assert service.bodies == [{"autonomy": "assertive"}]
+
+
+def test_a_route_that_refuses_gives_its_reason(goal_is_export):
+    body = json.dumps({"detail": "That goal has ended. Start a new one."})
+    refusal = remote.Refused("planner", "POST x", 409, "That goal has ended. Start a new one.", body)
+    service, screen = Writes(fails=refusal), Screen()
+    screen.console.speaks("Pause it")
+    result, failed, took = _do(_session(service, STOP), screen, id=STOP["id"], goal="Export")
+    assert failed and result == {"error": "That goal has ended. Start a new one."}
+    assert took.refused == result["error"] and screen.frames == []
+
+
+@pytest.mark.parametrize("fails", [remote.Unreachable("planner", "POST x"), TimeoutError()])
+def test_a_change_with_no_answer_tells_muxxy_it_may_have_been_saved(goal_is_export, fails: Exception):
+    service, screen = Writes(fails=fails), Screen()
+    screen.console.speaks("Pause it")
+    result, failed, took = _do(_session(service, STOP), screen, id=STOP["id"], goal="Export")
+    assert failed and result == {"error": talk_actions.CHECK_FIRST} and "check it before" in result["error"]
+    assert took.failed == talk_actions.WHY_NO_ANSWER
+    # The page is told to read again, since the change may have been made.
+    assert screen.frames == [("changed", {"goal": "g-7", "task": ""})]
+
+
+def test_pause_the_export_goal_runs_at_once_through_the_pause_entry_found_by_meaning(
+    goal_is_export, monkeypatch: pytest.MonkeyPatch
+):
+    async def embed(work, job, model, texts, **_):
+        return [[float("pause" in text.lower()), float("goal" in text.lower())] for text in texts]
+
+    monkeypatch.setattr(ai, "embed", embed)
+    monkeypatch.setattr(talk_catalog, "model", lambda: "fake:m")
+    monkeypatch.setattr(talk_catalog, "settings", lambda: talk_catalog.Settings(cutoff=0.5, most=2))
+    pause = {**STOP, "phrases": ["pause {goal}"]}
+    service, screen = Writes({}), Screen()
+    session = _session(service, pause, found=False)
+    with ANA.run():
+        found = asyncio.run(talk_tools.find(session, {"what": "pause the export goal"}))
+    assert found["matches"][0]["id"] == pause["id"] and pause["id"] not in session.by_words
+    screen.console.speaks("Pause the export goal")
+    result, failed, _ = _do(session, screen, id=pause["id"], goal="Export")
+    assert not failed and result["ran"] and service.calls[0][2] == "/v1/goals/g-7/pause"
+
+
+def test_an_entry_found_by_words_is_remembered_as_a_weak_match(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(talk_catalog, "model", lambda: "")
+    session = _session(Writes(), {**STOP, "phrases": ["pause {goal}"]}, found=False)
+    with ANA.run():
+        asyncio.run(talk_tools.find(session, {"what": "pause goal"}))
+    assert session.by_words == {STOP["id"]}
