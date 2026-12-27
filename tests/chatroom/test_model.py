@@ -4,14 +4,13 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
-from functools import partial
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
-from meta_harness import ai, charter, errors, outbound, prompts, spend, user_keys, work
-from meta_harness.chatroom import model, tools, voices
+from meta_harness import ai, charter, errors, outbound, overrides, prompts, remote, skill_chain, spend, user_keys, work
+from meta_harness.chatroom import model, service, tools, voices
 from meta_harness.config import ai_models, catalog, skills
 from meta_harness.outbound import credentials, rules
 from meta_harness.planner import user_keys_api
@@ -53,7 +52,7 @@ def gateway(monkeypatch: pytest.MonkeyPatch, model_catalog: catalog.Catalog) -> 
     fake = Gateway()
     monkeypatch.setattr(user_keys_api, "_registered", {})
     monkeypatch.setattr(user_keys_api, "job_transport", httpx.MockTransport(fake.register))
-    monkeypatch.setattr(ai, "ask", partial(ai.ask, transport=httpx.MockTransport(fake)))
+    monkeypatch.setattr(remote, "_Upgrades", lambda proxy: httpx.MockTransport(fake))
     before = user_keys._resolve, user_keys._job_profile, user_keys._providers
     model.check_settings()
     try:
@@ -96,14 +95,17 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
         2048,
         "off",
     )
-    architects = "\n".join(f"{voice}: {skills.shipped_text(name)}" for voice, name in voices.VOICES.items())
-    turn = prompts.render("chatroom-turn", architects=architects)
-    assert body["system_prompt"] == str(rules.after(charter.after(turn)))
+    turn = rules.after(charter.after(prompts.render("chatroom-turn-v2")))
+    assert body["system_prompt"] == str(skill_chain.after(turn, model.chain()))
     assert "printer" in body["prompt"] and "printer" not in body["system_prompt"]
-    assert len(request.content) <= 10240 and "max_input_tokens" not in body
+    assert "max_input_tokens" not in body
     [row] = spend_in_memory.rows
     assert row[1:] == ("chatroom", OWNER, f"claude:{MODEL}", Decimal("0.004"))
-    assert [p.partition("@")[0] for p in spend_in_memory.prompts[0]] == ["chatroom-turn", "chatroom-input"]
+    assert [p.partition("@")[0] for p in spend_in_memory.prompts[0]] == [
+        "chatroom-turn-v2",
+        "skill-chain",
+        "chatroom-input",
+    ]
     assert model.status(OWNER)["day"]["remaining_usd"] == 0.996
 
 
@@ -149,17 +151,42 @@ async def test_only_models_with_personal_keys_are_tried_in_the_approved_order(
     assert gateway.profiles[request.headers[user_keys.PROFILE_HEADER]]["completions"]["fallbacks"] == ORDER[::-1]
 
 
-async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(gateway: Gateway) -> None:
-    schema = tools.Invitation([], None, note="A retry printed two copies.", matches=[{"eligible": [1]}] * 5).schema()
-    await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * tools.CONTEXT_BYTES, schema)
+async def test_the_largest_request_holds_every_voice_then_the_plain_skill_told_the_owner_reads_it(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A note any seat may answer, five threads any seat may join and records that fill their room. A prompt or a skill
+    that grows past the limit fails here, before it refuses a turn."""
+    monkeypatch.setattr(overrides, "of", lambda who: {"voice": {"tone": "formal"}} if who == OWNER else {})
+    matches = [{"eligible": list(voices.SEATS)}] * 5
+    schema = tools.Invitation([], None, note="A retry printed two copies.", matches=matches).schema()
+    # The records' room counts the two quotes around them.
+    await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * (tools.CONTEXT_BYTES - 2), schema)
     [request] = gateway.seen
-    assert len(request.content) <= 10240
+    assert len(request.content) <= model.MOST_REQUEST_BYTES
     system = json.loads(request.content)["system_prompt"]
-    assert "Skeptic: " + skills.shipped_text("chat-skeptic") in system
-    assert "Enthusiast: " + skills.shipped_text("chat-enthusiast") in system
-    assert "Historian: " + skills.shipped_text("chat-historian") in system
-    assert "Minimalist: " + skills.shipped_text("chat-minimalist") in system
-    assert "Only the owner can settle an ADR" in system
+    reader = prompts.render("chatroom-reader", tone="formal")
+    parts = [
+        "Only the owner can settle an ADR",
+        rules.block(),
+        *(
+            f'<skill label="{voice}" name="{name}">\n{skills.shipped_text(name)}\n</skill>'
+            for voice, name in voices.VOICES.items()
+        ),
+        f'name="speak-simply">\n{reader}\n\n{skills.shipped_text("speak-simply")}\n</skill>',
+    ]
+    assert sorted(parts, key=system.index) == parts and system.endswith(parts[-1])
+
+
+@pytest.mark.parametrize("unlocked", ["a voice", "the plain-language skill"])
+def test_a_chain_with_a_skill_that_is_not_locked_stops_the_service_at_startup(
+    unlocked: str, gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if unlocked == "a voice":
+        monkeypatch.setitem(voices.VOICES, "Skeptic", "tidy-notes")
+    else:
+        monkeypatch.setattr(writing, "filed", lambda: {"plain_skill": "tidy-notes"})
+    with pytest.raises(RuntimeError, match="tidy-notes must be locked"):
+        service.create_app(service_keys={"test-key": "edge"})
 
 
 async def test_naming_draws_from_the_same_budget_without_a_project(
@@ -175,7 +202,9 @@ async def test_naming_draws_from_the_same_budget_without_a_project(
     [request] = gateway.seen
     assert gateway.profiles[request.headers[user_keys.PROFILE_HEADER]]["completions"]["fallbacks"] == ORDER
     assert user_keys.PROJECT_HEADER not in request.headers
-    assert json.loads(request.content)["system_prompt"].startswith(str(prompts.render("chatroom-name")))
+    # A name is no writing: the call holds no skill chain.
+    named = rules.after(charter.after(prompts.render("chatroom-name")))
+    assert json.loads(request.content)["system_prompt"] == str(named)
     assert model.status(OWNER)["month"]["remaining_usd"] == 4.996
 
 
@@ -387,7 +416,7 @@ async def test_the_deployment_cap_still_counts_other_payers(gateway: Gateway, mo
 
 async def test_an_overlong_input_never_reaches_the_gateway(gateway: Gateway) -> None:
     with pytest.raises(ai.AiError, match="too long"):
-        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * 10240, {})
+        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * model.MOST_REQUEST_BYTES, {})
     assert not gateway.seen
 
 

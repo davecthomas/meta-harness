@@ -7,13 +7,13 @@ under way can take a balance past zero. A writing check never buys another call.
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from meta_harness import ai, charter, errors, outbound, owners, prompts, spend, user_keys
+from meta_harness import ai, charter, errors, outbound, owners, prompts, skill_chain, spend, user_keys
 from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import voices
 from meta_harness.config import ai_models, catalog
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import user_keys_api
-from meta_harness.run_service import routing
+from meta_harness.run_service import routing, writing
 from meta_harness.work import Work
 
 JOB = "chatroom"
@@ -26,6 +26,10 @@ MOST_TOKENS = 2048
 # How much the model thinks first, as the gateway's own level, which it applies to each provider. An architect
 # restates a run's records, so none: thinking counts toward the answer's limit, and once used all of it.
 THINKING = "off"
+# The most UTF-8 bytes one whole request may be (ai.ask's max_input_tokens): the instructions, the charter, the writing
+# rules, the skill chain, the answer's schema and tools.CONTEXT_BYTES of records. The largest is a turn on a note with
+# five matching threads, which the tests hold to this.
+MOST_REQUEST_BYTES = 16384
 DAY = spend.limit(
     spend.Limit(
         name="chatroom day",
@@ -157,6 +161,13 @@ def status(owner: str) -> dict:
     return result
 
 
+def chain() -> list[skill_chain.Link]:
+    """The skills each architect's answer runs, in order: the voice of the seat that speaks, then the plain-language
+    skill, told that the room's owner reads it and the tone the work in effect asks for."""
+    reader = prompts.render("chatroom-reader", tone=writing.tone())
+    return [skill_chain.OneOf(voices.VOICES), skill_chain.Step(writing.filed()["plain_skill"], told=reader)]
+
+
 async def ask(
     owner: str,
     role: str,
@@ -168,8 +179,9 @@ async def ask(
     goal_id: str = "",
     task_id: str = "",
 ) -> tuple[dict, CallProvenance]:
-    """Ask once for a name or a turn, and return the answer with the call that made it. The caller supplies the room's
-    checked records and response schema. goal_id, task_id: what the turn is about, when it is one run's report.
+    """Ask once for a name or a turn, and return the answer with the call that made it. A turn's answer runs the skill
+    chain. A name is no writing, so it runs none. The caller supplies the room's checked records and response schema.
+    goal_id, task_id: what the turn is about, when it is one run's report.
 
     The answer comes back unchecked. voices.pick or Invitation.read holds the rules for it and says what broke.
     """
@@ -179,26 +191,36 @@ async def ask(
         if _confirmation(models) != confirmed_model:
             raise errors.NotNow(MODEL_CHANGED)
         usable = _usable(owner, models)
-        if "names" in schema.get("properties", {}):
-            system = prompts.render("chatroom-name")
-        else:
-            architects = "\n".join(f"{voice}: {voices.instructions(voice)}" for voice in voices.VOICES)
-            system = prompts.render("chatroom-turn", architects=architects)
         records = prompts.render("chatroom-input", records=prompt)
         try:
             with user_keys.confirmed_chat_models(usable):
-                answer = await ai.ask(
-                    work,
-                    JOB,
-                    usable[0],
-                    writing_rules.after(charter.after(system)),
-                    records,
-                    schema,
-                    purpose=JOB,
-                    max_input_tokens=10240,
-                    max_tokens=MOST_TOKENS,
-                    extra={"thinking": THINKING},
-                )
+                if "names" in schema.get("properties", {}):
+                    answer = await ai.ask(
+                        work,
+                        JOB,
+                        usable[0],
+                        writing_rules.after(charter.after(prompts.render("chatroom-name"))),
+                        records,
+                        schema,
+                        purpose=JOB,
+                        max_input_tokens=MOST_REQUEST_BYTES,
+                        max_tokens=MOST_TOKENS,
+                        extra={"thinking": THINKING},
+                    )
+                else:
+                    answer = await skill_chain.ask(
+                        work,
+                        JOB,
+                        usable[0],
+                        writing_rules.after(charter.after(prompts.render("chatroom-turn-v2"))),
+                        records,
+                        schema,
+                        chain=chain(),
+                        purpose=JOB,
+                        max_input_tokens=MOST_REQUEST_BYTES,
+                        max_tokens=MOST_TOKENS,
+                        extra={"thinking": THINKING},
+                    )
         except ai.AiError as err:
             # The gateway can repeat part of a private prompt in its refusal.
             if not err.sent:

@@ -464,14 +464,18 @@ def _calls(tree: ast.Module) -> list[tuple[ast.Call, ast.Module | ast.FunctionDe
 
 # Each way to call a model through ai.py, with the place its job has among its arguments. None: its purpose is ai.py's.
 WAYS: dict[str, int | None] = {"ask": 1, "embed": 1, "hear": None, "converse": None}
+# The module whose own `ask` makes the call through ai.ask for its caller, with the job and the purpose in the same
+# places. Each caller of it counts here, and its one call to ai.ask, which has no purpose of its own, does not.
+FOR_ITS_CALLER = "skill_chain"
 
 
 def _purposes() -> dict[str, str]:
     """Each purpose a call in the code can have, with where the call is."""
     found = {ai.SPEECH: "ai.hear", ai.TALK: "ai.converse"}
+    ways = {f"ai.{way}" for way, job in WAYS.items() if job is not None} | {f"{FOR_ITS_CALLER}.ask"}
     for path, tree in _trees().items():
         for call, inside in _calls(tree):
-            if ast.unparse(call.func) not in {f"ai.{way}" for way, job in WAYS.items() if job is not None}:
+            if path.stem == FOR_ITS_CALLER or ast.unparse(call.func) not in ways:
                 continue
             job = WAYS[_name(call)]
             assert job is not None
@@ -506,9 +510,9 @@ def test_a_call_to_a_model_is_made_in_one_of_the_ways_whose_purposes_are_checked
     imported = [
         str(path.relative_to(SRC))
         for path in _trees()
-        if re.search(r"from meta_harness\.ai import|import meta_harness\.ai", path.read_text(encoding="utf-8"))
+        if re.search(rf"(from|import) meta_harness\.(ai|{FOR_ITS_CALLER})\b", path.read_text(encoding="utf-8"))
     ]
-    assert not imported, "import ai and call ai.ask, so the check above finds the call"
+    assert not imported, "import ai or skill_chain and call its ask, so the check above finds the call"
 
 
 def test_every_event_a_call_is_recorded_on_has_an_activity() -> None:

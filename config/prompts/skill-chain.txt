@@ -1,0 +1,3 @@
+Run these skills in order on the words of your answer that a person will read. Each skill works on what the skills before it gave. Where two disagree about wording, the later skill decides. No skill changes a fact, a name, a number or a choice that the task or an earlier skill settled.
+
+$steps

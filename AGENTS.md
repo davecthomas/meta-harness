@@ -85,6 +85,8 @@ is. Its Classes section lists the main classes.
   makes the call under the payer's keys and records its cost. A feature builds no gateway request and holds no
   spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` fails code that
   calls one another way. A spoken conversation is `ai.converse`, under the same rules.
+- A call that runs more than one skill gives their names, in the order they run, to `skill_chain.ask`
+  (`src/meta_harness/skill_chain.py`), which composes them after the caller's prompt and calls `ai.ask`.
 - A transient failure is retried before anything reports it. Every HTTP client
   is built with `retrying.transport()` or `retrying.async_transport()`
   (`src/meta_harness/retrying.py`): exponential backoff with jitter, a bounded

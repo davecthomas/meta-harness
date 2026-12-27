@@ -1,0 +1,3 @@
+<skill label="$label" name="$name">
+$text
+</skill>

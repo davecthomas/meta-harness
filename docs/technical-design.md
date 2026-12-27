@@ -795,6 +795,10 @@ A run that Muxxy asked to write rules reports when it changes a rules file. An e
 event, so that run reports once its summary arrives. So does a run that changed a rules file unasked. The architects
 read these records and never the file.
 
+Each answer goes through the speaking architect's voice and then the plain-language skill. The request tells that skill
+that the room's owner reads the answer, and which tone they chose. Both run in the turn's one call, as a skill chain
+([Skills](#skills)).
+
 `tools.py` holds the rules for an answer. A note can join a thread only when a speaker there still has a turn left.
 Otherwise the model can open a thread or stay quiet. When a message asks any agent, the answer must name its speaker.
 The room drops fields a choice has no use for and rejects an answer with any other mistake. The log gives the reason
@@ -809,8 +813,9 @@ the field before saving the call. The first valid note on a successful call trav
 The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
 events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
 
-`chatroom/model.py` uses `ai.ask` with the model the owner confirmed and their own provider key. The shared
-spend ledger counts naming and replies across repos. Calls stop at $1 per day or $5 per month, by UTC calendar.
+`chatroom/model.py` asks the model the owner confirmed, with their own provider key: `ai.ask` for a name and
+`skill_chain.ask` for a turn. The shared spend ledger counts naming and replies across repos. Calls stop at $1 per day
+or $5 per month, by UTC calendar.
 Each call asks the Gateway for no thinking and allows 2,048 response tokens, since thinking counts toward that
 limit. When an answer is cut off, the turn fails and its log line says so: `AiError (length)`. The answer's
 schema states each text field's length limit. It requires every field and lets each one but `tool` be null,
@@ -1332,8 +1337,8 @@ whole. In tests, a fixture in `tests/conftest.py` fails a test whose error answe
 ### One charter for every model
 
 Every model that decides something gets the charter (`config/charter.txt`, `src/meta_harness/charter.py`) before the
-writing rules. A call that only writes gets the writing rules alone. The worker and planner stop at startup when the
-charter is missing or empty.
+writing rules. A call that only writes gets the writing rules alone. A skill chain ([Skills](#skills)) comes after both.
+The worker and planner stop at startup when the charter is missing or empty.
 
 ### Prompts in one folder
 
@@ -4525,6 +4530,14 @@ lists them.
 - The control plane uses only shipped files. Scripts get none of its environment.
 - Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
 
+A **skill chain** runs several locked skills on one answer (`src/meta_harness/skill_chain.py`). A caller gives
+`skill_chain.ask` the skills in order. A step can tell its skill who reads the words, or offer several skills of which
+an answer uses one. The chain goes last in the system prompt, after the charter and the writing rules. Each skill works
+on what the ones before it gave, and a later skill decides the wording. No skill changes a fact. The whole chain is one
+call through `ai.ask`, so the spend limits, the payer's keys and the cost record are any call's. A service checks its
+chains at startup with `skill_chain.check`. The words around the skills are the `skill-chain` prompts in
+`config/prompts`.
+
 ### Design and scope
 
 The `design-and-scope` skill holds a change to sound design and to its task's scope, in any repo. The coding, fix
@@ -6890,12 +6903,14 @@ name used more than once in the code has its module beside it.
 | `Migration` | none (dataclass) | Identifies a component's database migration file. |
 | `Down` | none (dataclass) | Names an outside system that is down, since when, and how that is known. |
 | `Health` | `dict` | Holds every outside system's state at one reading. |
+| `OneOf` | none (dataclass) | Is a skill chain's step that holds several skills, of which an answer uses one. |
 | `Pass` (`signals.py`) | none (dataclass) | Holds what a pass's code says wakes it, or why no event can. |
 | `Place` | none (dataclass) | Names one place that makes work wait, the pass that looks at it, its kinds of wait and what ends each. |
 | `Policy` | none (dataclass) | Sets HTTP retry attempts, delays and the overall deadline. |
 | `Row` (`signals.py`) | none (dataclass) | Describes one change, its events, what Muxxy does next and who is told. |
 | `Seen` | none (dataclass) | Records one give-up or success of an outside system. |
 | `State` | none (dataclass) | Says whether one outside system is down, since when, and when it recovered. |
+| `Step` (`skill_chain.py`) | none (dataclass) | Names one skill of a skill chain and what the request tells it. |
 | `System` | none (dataclass) | Names one outside system, what it holds up and its status page. |
 | `Reporter` | `logging.Handler` | Sends reportable log records as `service_problem` events. A library line that Muxxy's code logs again with its cause (`problems.SAID_AGAIN`) is not sent. |
 | `RetryTransport` | `httpx.BaseTransport` | Retries transient failures of synchronous HTTP clients. |

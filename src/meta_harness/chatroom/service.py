@@ -7,16 +7,15 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meta_harness import auth, clients, db, inbound, passes, prompts, said
+from meta_harness import auth, clients, db, inbound, passes, prompts, said, skill_chain
 from meta_harness.chatroom import api, intake, jobs, model, voices
-from meta_harness.config import skills
 from meta_harness.events import following
 from meta_harness.work import Work
 
 
 def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, follow: bool = False) -> FastAPI:
     services = service_keys if service_keys is not None else auth.keys_from_env("MH_SERVICE_KEYS")
-    skills.check_locked(list(voices.VOICES.values()))
+    skill_chain.check(model.chain())
     voices.check_settings()
     model.check_settings()
     prompts.check_settings()
