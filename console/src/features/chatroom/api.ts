@@ -33,8 +33,6 @@ export interface Room {
   month: Balance;
   next_check: string | null;
   problem: string | null;
-  // Why the last posts were lost, while the room keeps losing them.
-  trouble?: string | null;
 }
 
 export interface Pair {

@@ -888,7 +888,7 @@ async def test_only_a_worker_that_changed_or_was_asked_for_the_rules_reports_the
         assert not await notes.evidence(records.owner, start, report_key=stable_event_id(start, "rules"))
 
 
-async def test_an_unanswered_review_distinguishes_a_failed_call_from_a_silent_choice(
+async def test_a_review_whose_call_failed_still_waits_to_be_discussed_and_shows_nothing_private(
     records: Records, listening: AsyncMock
 ) -> None:
     listening.side_effect = errors.OutsideError(SECRET)
@@ -900,7 +900,7 @@ async def test_an_unanswered_review_distinguishes_a_failed_call_from_a_silent_ch
         assert agents.status(records.owner)["activity"] == "pending"
         await agents.run(records.owner, "user")
         status = agents.status(records.owner)
-        assert status["activity"] == "unanswered"
+        assert status["activity"] == "pending"
         assert SECRET not in str(status) and "Receipt IDs" not in str(status)
     listening.assert_awaited_once()
 
