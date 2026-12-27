@@ -104,13 +104,7 @@
 .chat-quote { border-left: 3px solid var(--mantine-color-indigo-4); padding-left: .7rem; }
 .chat-decision { background: var(--chat-quiet); padding: 1rem; border-radius: var(--mantine-radius-md); }
 .chat-new .chat-composer { padding-inline: 0; }
-.chat-story > .chat-composer {
-  border-top: var(--chat-rule);
-  background: var(--chat-quiet);
-  overflow: auto;
-  max-height: 47%;
-  flex-shrink: 0;
-}
+.chat-entry .chat-composer { padding: 0; }
 @media (max-width: 47.99em) {
   .chat-title { flex-wrap: wrap; gap: 0; justify-content: space-between; }
   .chat-heading-copy { flex: 1; padding-right: .5rem; }

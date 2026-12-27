@@ -2,15 +2,13 @@ import { Button, Group, Select, Stack, Text, Textarea, TextInput } from "@mantin
 import { IconSend } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
-import { type Run } from "../../action";
+import { useAction, type Run } from "../../action";
+import { ActionButton } from "../../components/ActionButton";
 import { ConfirmDialog } from "../../components/ConfirmButton";
 import { number } from "../../display";
 import { chatroomApi as api, type Entry, type PostKind, type Room, type Verdict } from "./api";
 
 export const kinds = { message: "Message", insight: "Insight", proposal: "Proposal", decision: "Decision" };
-// The two choices in "Reply from" beside the agents' names. Every name starts with a capital, so none matches.
-const ANY = "any";
-const NOBODY = "nobody";
 const textLabels = { message: "Message", insight: "What did you learn?", proposal: "What do you recommend?" };
 export const choicesUnavailable = "Muxxy couldn't load the choices. Type a value or try again.";
 
@@ -25,10 +23,8 @@ export interface Draft {
   evidence: string;
   alternative: string;
   why: string;
-  // Whether the message asks for a reply. Null until its author chooses or writes: it asks when an agent can reply.
+  // Remember whether agents were on when typing began. Turning them on must not change an existing draft.
   asking: boolean | null;
-  // The agent asked by name. Empty asks any agent.
-  agent: string;
   // A decision's own choices: settle a proposal how, keep it out of the repo's ADR, and what it takes the place of there.
   verdict?: Verdict;
   roomOnly?: boolean;
@@ -38,7 +34,7 @@ export interface Draft {
 export function blank(repo = "", kind: PostKind = "message"): Draft {
   return {
     request: crypto.randomUUID(), kind, repo, text: "", subject: "", category: "", topic: "",
-    evidence: "", alternative: "", why: "", asking: null, agent: "",
+    evidence: "", alternative: "", why: "", asking: null,
   };
 }
 
@@ -58,14 +54,13 @@ interface Form {
   draft: Draft;
   edit: (fields: Partial<Draft>) => void;
   done: (entry: Entry) => void;
-  cancel?: () => void;
+  cancel: () => void;
 }
 
-export function Composer({ room, repos, draft, edit, done, cancel, parent, reply, replace, allowed }: Form & {
+export function Composer({ room, repos, draft, edit, done, cancel, parent, replace, allowed }: Form & {
   room: Room;
   repos: string[] | null;
   parent?: string;
-  reply?: Entry;
   replace?: boolean;
   allowed: boolean;
 }) {
@@ -79,11 +74,11 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
   const staleCategory = root && !!draft.category && !room.categories.includes(draft.category);
   const asking = kind === "message" && (draft.asking ?? allowed);
   const unavailable = asking && !allowed;
-  const agent = asking && allowed ? room.agents.find((a) => a.name === draft.agent) : null;
-  const label = asking && draft.agent ? "Question" : textLabels[kind];
+  const label = textLabels[kind];
+  const inline = !root && kind === "message";
+  const sending = useAction();
   const errors = {
     repo: root && (!repo.trim() || stale) ? stale ? "No longer available" : "Choose a listed repo." : undefined,
-    agent: unavailable || (asking && draft.agent && !agent) ? "No longer available" : undefined,
     subject: root ? fieldError(draft.subject, "Subject", 80, true) : undefined,
     category: staleCategory ? "No longer available" : undefined,
     topic: root ? fieldError(draft.topic, "Topic", 60, true) : undefined,
@@ -92,18 +87,19 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
     alternative: kind === "proposal" ? fieldError(draft.alternative, "Alternative", 300) : undefined,
     why: kind !== "message" ? fieldError(draft.why, kind === "proposal" ? "Why" : "Why it matters", 300) : undefined,
   };
-  const valid = !Object.values(errors).some(Boolean);
+  const valid = !unavailable && !Object.values(errors).some(Boolean);
   const submit = () => {
     setCheck(true);
-    setConfirm(valid);
+    if (!valid) return;
+    if (inline) void sending.act(submitPost);
+    else setConfirm(true);
   };
-  const action = kind === "insight" ? "Save insight" : kind === "proposal" ? "Post proposal" : asking ? agent ? `Ask ${agent.name}` : "Ask an agent" : parent ? "Post reply" : "Post";
-  const says = asking
-    ? `Ask ${agent?.name ?? "an agent"} to answer? Other agents then reply. Each one counts toward both Agent Chat limits.`
-    : "Add this to your room? You can reply later but can't edit it." + (allowed && kind !== "message" ? " Agent replies count toward both Agent Chat limits." : "");
+  const action = kind === "insight" ? "Save insight" : kind === "proposal" ? "Post proposal" : "Post";
+  const says = "Add this to your room? You can reply later but can't edit it."
+    + (allowed && (asking || kind !== "message") ? " Agent replies count toward both Agent Chat limits." : "");
   useEffect(() => {
-    if (reply) input.current?.focus();
-  }, [reply?.id]);
+    if (parent) input.current?.focus();
+  }, [parent]);
   useEffect(() => {
     if (!valid) setConfirm(false);
   }, [valid]);
@@ -114,13 +110,13 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
       ...(kind === "insight" ? { evidence: draft.evidence.trim() } : {}),
       ...(kind === "proposal" ? { alternative: draft.alternative.trim(), replaces_id: replace ? parent : undefined } : {}),
       ...(kind !== "message" ? { why: draft.why.trim() } : {}),
-      ...(agent ? { ask: agent.seat } : asking ? { ask_any: true } : {}),
+      ...(asking ? { ask_any: true } : {}),
     }, draft.request));
     setCheck(false);
     done(entry);
   }
   return (
-    <Stack gap="xs" role="presentation" className="chat-composer" onKeyDown={(e) => shortcut(e, submit)}>
+    <Stack gap="xs" role="presentation" className="chat-composer" onKeyDown={inline ? undefined : (e) => shortcut(e, submit)}>
       {root && (
         <>
           {repos === null ? (
@@ -133,38 +129,36 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
             <Select label="Category" searchable clearable data={room.categories} placeholder="Optional" value={draft.category || null} onChange={(value) => edit({ category: value ?? "" })} error={errors.category} />
             <TextInput label="Topic" placeholder="Optional" value={draft.topic} onChange={(e) => edit({ topic: e.currentTarget.value })} error={errors.topic} />
           </div>
-        </>
-      )}
-      <Group gap="xs" justify="space-between" align="center">
-        {!root && <Text size="sm" fw={600}>{replace ? "Propose a change" : "Reply"} · {repo}</Text>}
-        {!replace && (
-          <Select aria-label="Kind" label={root ? "Kind" : undefined} size="sm" w={150} allowDeselect={false}
+          <Select label="Kind" size="sm" w={150} allowDeselect={false}
             data={Object.keys(textLabels).map((value) => ({ value, label: kinds[value as PostKind] }))}
             value={kind} onChange={(value) => value && edit({ kind: value as PostKind })} />
-        )}
-        {parent && cancel && <Button variant="subtle" color="gray" size="compact-sm" onClick={cancel}>Cancel reply</Button>}
-      </Group>
-      {reply && <Text className="chat-quote" size="sm" lineClamp={2}>{reply.text}</Text>}
-      {kind === "message" && allowed && (
-        <Select label="Reply from" searchable allowDeselect={false}
-          data={[{ value: ANY, label: "Any agent" }, ...room.agents.map((a) => ({ value: a.name, label: `${a.name} · ${a.voice}` })), { value: NOBODY, label: "Nobody" }]}
-          value={asking ? draft.agent || ANY : NOBODY} error={errors.agent}
-          onChange={(value) => value && edit({ asking: value !== NOBODY, agent: value === ANY || value === NOBODY ? "" : value })} />
+        </>
       )}
       {unavailable && (
         <Group gap="xs">
           <Text size="sm">Agent replies are off.</Text>
-          <Button variant="default" size="xs" onClick={() => edit({ asking: false, agent: "" })}>Keep as a message</Button>
+          <Button variant="default" size="xs" onClick={() => edit({ asking: false })}>Keep as a message</Button>
         </Group>
       )}
-      <Textarea ref={input} label={label} minRows={root ? 4 : 2} maxRows={6} autosize value={draft.text}
-        onChange={(e) => edit({ text: e.currentTarget.value, ...(asking ? { asking } : {}) })} error={(check || draft.text) && errors.text} />
+      <Textarea ref={input} label={inline ? undefined : label} aria-label={label} placeholder={inline ? "Write a reply…" : undefined}
+        minRows={root ? 4 : 2} maxRows={6} autosize value={draft.text} disabled={sending.busy}
+        onKeyDown={(e) => {
+          if (inline && e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+        onChange={(e) => edit({ text: e.currentTarget.value, asking: draft.asking ?? allowed })} error={(check || draft.text) && errors.text} />
       {kind === "insight" && <Textarea label="Evidence" value={draft.evidence} onChange={(e) => edit({ evidence: e.currentTarget.value })} error={(check || draft.evidence) && errors.evidence} />}
       {kind === "proposal" && <Textarea label="Alternative" value={draft.alternative} onChange={(e) => edit({ alternative: e.currentTarget.value })} error={(check || draft.alternative) && errors.alternative} />}
       {kind !== "message" && <Textarea label={kind === "proposal" ? "Why" : "Why it matters"} value={draft.why} onChange={(e) => edit({ why: e.currentTarget.value })} error={(check || draft.why) && errors.why} />}
       <Group justify="flex-end" gap="xs">
-        {root && <Button variant="default" onClick={cancel}>Cancel</Button>}
-        {!unavailable && <Button leftSection={<IconSend size={16} />} onClick={submit}>{action}</Button>}
+        <Button variant={inline ? "subtle" : "default"} disabled={sending.busy} onClick={cancel}>Cancel</Button>
+        {inline ? (
+          <ActionButton action={sending} run={submitPost} doing="Sending…" aria-label="Send" disabled={!valid}>
+            <IconSend size={16} />
+          </ActionButton>
+        ) : !unavailable && <Button leftSection={<IconSend size={16} />} onClick={submit}>{action}</Button>}
       </Group>
       <ConfirmDialog opened={confirm && valid} onClose={() => setConfirm(false)} title={`${action}?`} says={says} confirm={action} cancel="Cancel" onConfirm={submitPost} />
     </Stack>

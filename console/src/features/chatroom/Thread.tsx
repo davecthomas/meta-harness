@@ -115,7 +115,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
       const row = document.getElementById(anchor.current.id);
       if (row) list.scrollTop = row.offsetTop - anchor.current.offset;
       anchor.current = null;
-    } else if (!feed.pinned && !ruling) list.scrollTop = list.scrollHeight;
+    } else if (!feed.pinned && !ruling && !reply) list.scrollTop = list.scrollHeight;
   }, [jump, entries[0]?.id, last?.id, feed.loading, feed.pinned, top.refreshing, ruling]);
   const restore = () => opener.current?.focus();
   // A link from another page names a post alone, and its thread is known once it is read.
@@ -247,6 +247,10 @@ export function Thread({ selected, room, drafts, open, back, log }: {
                     )}
                   </Group>
                 )}
+                {mayChange && !ruling && reply?.id === entry.id && (
+                  <ReplyBox key={reply.kind} drafts={drafts} room={room} reply={reply} repo={entry.repo_name}
+                    cancel={() => respond()} done={done} allowed={allowed} />
+                )}
                 {deciding && <DecisionForm drafts={drafts} entry={entry} seen={ruling.seen}
                   changed={!!newer || ruling.seen !== seen || ruling.said !== decide} latest={reviewLatest} done={done} cancel={cancelDecision} />}
               </Stack>
@@ -254,23 +258,17 @@ export function Thread({ selected, room, drafts, open, back, log }: {
           );
         })}
       </div>
-      {mayChange && last && !ruling && (!reply || byId.has(reply.id)) && (
-        <ReplyBox key={reply ? `${reply.id}:${reply.kind}:${!!reply.replace}` : thread}
-          drafts={drafts} last={last} room={room} reply={reply} target={reply ? byId.get(reply.id) : undefined}
-          cancel={() => respond()} done={done} allowed={allowed} />
-      )}
       {first && allowed && <Comparison first={first} close={() => setCompare(undefined)} open={(entry) => open({ thread: entry.root_id })} />}
     </section>
   );
 }
 
-function ReplyBox({ drafts, room, last, reply, target, cancel, done, allowed }: {
-  drafts: Drafts; room: Room; last: Entry; reply?: Reply; target?: Entry; cancel: () => void; done: () => void; allowed: boolean;
+function ReplyBox({ drafts, room, repo, reply, cancel, done, allowed }: {
+  drafts: Drafts; room: Room; repo: string; reply: Reply; cancel: () => void; done: () => void; allowed: boolean;
 }) {
-  const key = reply ? `reply:${reply.id}:${reply.kind}:${!!reply.replace}` : `thread:${last.root_id}`;
-  const form = useDraft(drafts, key, last.repo_name, reply?.kind);
+  const form = useDraft(drafts, `reply:${reply.id}:${reply.kind}:${!!reply.replace}`, repo, reply.kind);
   return (
-    <Composer {...form} room={room} repos={null} parent={reply?.id ?? last.root_id} reply={target} replace={reply?.replace}
-      cancel={reply ? cancel : undefined} done={() => { form.clear(); done(); }} allowed={allowed} />
+    <Composer {...form} room={room} repos={null} parent={reply.id} replace={reply.replace}
+      cancel={cancel} done={() => { form.clear(); done(); }} allowed={allowed} />
   );
 }

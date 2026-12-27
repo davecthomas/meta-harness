@@ -100,7 +100,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("a repo gets a tab with its first discussion and keeps it outside the current results", async () => {
   const service = show([entry], { repos: [ticket] });
-  await screen.findByLabelText("Message");
+  await screen.findByRole("button", { name: "Reply" });
   expect(screen.getByRole("tab", { name: ticket.repo_name })).toBeTruthy();
   expect(screen.queryByRole("tab", { name: parcel.repo_name })).toBeNull();
 
@@ -152,24 +152,29 @@ test("a new thread needs one repo but no labels, and the shortcut still asks fir
   } });
 });
 
-test("switching repos keeps each draft and Reply fixes its parent without moving the original draft", async () => {
+test("switching repos and replying to another post keeps each draft under its own post", async () => {
   const service = show([entry, reply(2), { ...entry, ...parcel, id: "b", root_id: "b", subject: "Shipping" }], { repos: undefined });
-  await screen.findByLabelText("Message");
+  const first = (await screen.findByText(entry.text, { selector: ".chat-text" })).closest("article")!;
+  expect(screen.queryByLabelText("Message")).toBeNull();
+  fireEvent.click(within(first).getByRole("button", { name: "Reply" }));
   fill("Message", "Ticket draft");
   fireEvent.click(screen.getByRole("tab", { name: parcel.repo_name }));
-  await screen.findByText("Reply · kite/parcels");
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
   fill("Message", "Parcel draft");
   fireEvent.click(screen.getByRole("tab", { name: ticket.repo_name }));
   await screen.findByDisplayValue("Ticket draft");
   expect(service.paths.some((path) => new URL(path, "http://console.test").searchParams.get("repo_id") === ticket.repo_id)).toBe(true);
   const row = screen.getByText("Reply number 2").closest("article")!;
   fireEvent.click(within(row).getByRole("button", { name: "Reply" }));
+  expect(within(row).getByLabelText("Message")).toBe(document.activeElement);
   fill("Message", "Answer to the second post");
-  click("Cancel reply");
+  click("Cancel");
+  expect(screen.queryByLabelText("Message")).toBeNull();
+  fireEvent.click(within(screen.getByText(entry.text, { selector: ".chat-text" }).closest("article")!).getByRole("button", { name: "Reply" }));
   expect(screen.getByDisplayValue("Ticket draft")).toBeTruthy();
   fireEvent.click(within(row).getByRole("button", { name: "Reply" }));
-  click("Post reply");
-  await confirm("Post reply");
+  click("Send");
+  await waitFor(() => expect(service.sends).toHaveLength(1));
   expect(service.sends[0].body).toMatchObject({ repo: ticket.repo_name, parent_id: "reply-2", text: "Answer to the second post" });
   expect(service.sends[0].body).not.toHaveProperty("category");
 });
@@ -184,7 +189,7 @@ test("insights require evidence, proposals require an alternative, and each appe
   fill("Evidence", "Reconnect test");
   click("Save insight");
   await confirm("Save insight");
-  await screen.findByLabelText("Message");
+  expect(screen.queryByLabelText("Message")).toBeNull();
   click("Propose");
   fill("What do you recommend?", "Show a warning.");
   fill("Why", "Avoid duplicates.");
@@ -208,15 +213,15 @@ test("text limits count characters and reject only the first one past the bounda
 test("a lost answer keeps the draft, refreshes and uses the original request on retry", async () => {
   const service = show();
   service.writeStatus = 502;
-  await screen.findByLabelText("Message");
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
   fill("Message", "Private reply");
-  click("Post reply");
-  await confirm("Post reply");
-  expect(await screen.findByText(CHECK_FIRST)).toBeTruthy();
+  click("Send");
+  expect((await screen.findByRole("alert")).textContent).toContain(CHECK_FIRST);
   expect(service.sends).toHaveLength(1);
   expect(screen.getByDisplayValue("Private reply")).toBeTruthy();
   service.writeStatus = 200;
-  await confirm("Post reply");
+  click("Send");
+  await waitFor(() => expect(service.sends).toHaveLength(2));
   expect(service.sends[1]).toEqual(service.sends[0]);
 });
 
@@ -238,7 +243,7 @@ test("an optional decision starts unselected, cancels without a send, then settl
   expect(service.sends).toEqual([{ path: "/v1/chatroom/entries/p/decision", body: {
     request_id: expect.any(String), seen: 2, verdict: "accept", text: "Only retry unsent tickets.", why: "The printer forgets.",
   } }]);
-  await screen.findByLabelText("Message");
+  expect(await screen.findAllByRole("button", { name: "Reply" })).toHaveLength(2);
 });
 
 test("an objection during a ruling never silently updates the sequence the owner saw", async () => {
@@ -274,8 +279,10 @@ test("every post but a decision and an open proposal can be made a decision, and
   expect(saved.getByRole("link", { name: "In kite/tickets's ADR" }).getAttribute("href")).toBe("/repos?tab=adr");
 });
 
-test("a post becomes a decision under itself, and the thread's box comes back after the save", async () => {
+test("a post becomes a decision under itself, and its reply draft comes back after the save", async () => {
   const service = show([entry]);
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+  fill("Message", "Ticket draft");
   await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Make this a decision" })); });
   const form = within(screen.getByRole("group", { name: "Make this a decision" }));
   expect(form.getByText(/Turn on agents/).closest("article")?.id).toBe("chat-a");
@@ -285,7 +292,7 @@ test("a post becomes a decision under itself, and the thread's box comes back af
   click("Save decision");
   await confirm("Save decision");
   expect(service.sends[0]).toMatchObject({ path: "/v1/chatroom/entries/a/decision", body: { seen: 1, verdict: "accept", text: "Print once." } });
-  await screen.findByLabelText("Message");
+  await screen.findByDisplayValue("Ticket draft");
 });
 
 test("the ADR tab's link opens a decision's post in its thread, and the address then drops it", async () => {
@@ -478,45 +485,53 @@ test("a partial setup retries only when asked, keeping the same generation", asy
   await waitFor(() => expect(service.sends).toEqual([{ path: "/v1/chatroom/agents/retry", body: { generation: 3, request_id: expect.any(String) } }]));
 });
 
-test.each(["Any agent", "Pip · Enthusiast"])("disabling agents keeps a message to %s private until its author chooses to post it", async (from) => {
+test("disabling agents keeps a draft private until its author chooses to send it", async () => {
   const service = show([entry], active);
-  await choose("Reply from", from);
-  fill(from === "Any agent" ? "Message" : "Question", "Check this?");
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+  fill("Message", "Check this?");
   click("Turn off agents");
   expect(await screen.findByText(/Calls already underway may still cost money/)).toBeTruthy();
   await confirm("Turn off agents");
   expect(service.sends.map((send) => send.body)).toEqual([{ enabled: false, generation: 3 }]);
-  expect(screen.queryByRole("button", { name: /Ask Pip|Ask an agent|Post reply/ })).toBeNull();
-  expect(screen.queryByLabelText("Reply from")).toBeNull();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send" }).disabled).toBe(true);
   fireEvent.keyDown(screen.getByDisplayValue("Check this?"), { key: "Enter", ctrlKey: true });
   expect(screen.queryByText(/to answer\?|Add this to your room/)).toBeNull();
   click("Keep as a message");
   expect(screen.getByDisplayValue("Check this?")).toBe(screen.getByLabelText("Message"));
   expect(service.sends).toHaveLength(1);
-  click("Post reply");
-  await confirm("Post reply");
+  click("Send");
+  await waitFor(() => expect(service.sends).toHaveLength(2));
   expect(service.sends[1].body).not.toHaveProperty("ask_any");
 });
 
-test("a message asks any agent to answer unless its author chooses nobody", async () => {
+test("Reply opens just a message under the post and Enter sends it to the group once", async () => {
   const service = show([entry], active);
-  await screen.findByLabelText("Message");
-  expect((screen.getByLabelText("Reply from", { selector: "input" }) as HTMLInputElement).value).toBe("Any agent");
+  fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+  const message = screen.getByLabelText("Message");
+  expect(message.closest("article")?.id).toBe("chat-a");
+  expect(within(screen.getByRole("article")).queryByRole("combobox")).toBeNull();
   fill("Message", "Is a receipt enough?");
-  click("Ask an agent");
-  expect(await screen.findByText("Ask an agent to answer? Other agents then reply. Each one counts toward both Agent Chat limits.")).toBeTruthy();
-  await confirm("Ask an agent");
+  fireEvent.keyDown(message, { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(message, { key: "Enter", isComposing: true });
+  expect(service.sends).toHaveLength(0);
+  fireEvent.keyDown(message, { key: "Enter" });
+  await waitFor(() => expect(screen.queryByLabelText("Message")).toBeNull());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(service.sends).toHaveLength(1);
   expect(service.sends[0].body).toMatchObject({ kind: "message", ask_any: true, text: "Is a receipt enough?", parent_id: "a" });
   expect(service.sends[0].body).not.toHaveProperty("ask");
-  await choose("Reply from", "Nobody");
-  fill("Message", "Noted.");
-  click("Post reply");
-  expect(await screen.findByText("Add this to your room? You can reply later but can't edit it.")).toBeTruthy();
-  await confirm("Post reply");
-  expect(service.sends[1].body).not.toHaveProperty("ask_any");
-  expect(service.sends[1].body).not.toHaveProperty("ask");
-  fireEvent.click(screen.getByRole("button", { name: "Add insight" }));
-  expect(screen.queryByLabelText("Reply from")).toBeNull();
+});
+
+test("a new discussion goes to the group without picking an agent", async () => {
+  const service = show([], active);
+  fireEvent.click(await screen.findByRole("button", { name: "New thread" }));
+  await choose("Repo", ticket.repo_name);
+  expect(screen.queryByDisplayValue("Any agent")).toBeNull();
+  fill("Message", "How would you handle retries?");
+  click("Post");
+  await confirm("Post");
+  expect(service.sends[0].body).toMatchObject({ kind: "message", ask_any: true, repo: ticket.repo_name });
+  expect(service.sends[0].body).not.toHaveProperty("parent_id");
 });
 
 test("each architect can show the skill from the room without an edit control or another call", async () => {
@@ -604,7 +619,7 @@ test("a post names the run's model call and its own, each once and under its own
   expect(evidence()).toBeNull();
 });
 
-test("sources link to the actual run, and naming an agent in text alone never requests a turn", async () => {
+test("sources link to the run and a reply stays with the author even if the text names another agent", async () => {
   const service = show([{
     ...entry, seat: 1, task_id: "t-1", source_role: "reviewer", note_type: "Discovery", source: {
       task: "Receipt test", run_id: "t-1:run-2", goal_id: "g-1", model: "review-a", at, files: ["print.py"], findings: ["No receipt."],
@@ -616,18 +631,12 @@ test("sources link to the actual run, and naming an agent in text alone never re
   fireEvent.click(screen.getByText("Evidence"));
   expect(screen.getByText("print.py")).toBeTruthy();
   expect(screen.getByText("No receipt.")).toBeTruthy();
-  await choose("Reply from", "Nobody");
-  fill("Message", "Pip, are you sure?");
-  click("Post reply");
-  await confirm("Post reply");
+  click("Reply");
+  fill("Message", "Flint disagrees. Which test?");
+  click("Send");
+  await waitFor(() => expect(service.sends).toHaveLength(1));
+  expect(service.sends[0].body).toMatchObject({ kind: "message", ask_any: true, text: "Flint disagrees. Which test?", parent_id: "a" });
   expect(service.sends[0].body).not.toHaveProperty("ask");
-  await choose("Reply from", "Pip · Enthusiast");
-  fill("Question", "Which test?");
-  click("Ask Pip");
-  expect(await screen.findByText(/Ask Pip to answer/)).toBeTruthy();
-  await confirm("Ask Pip");
-  expect(service.sends[1].body).toMatchObject({ kind: "message", ask: 1, text: "Which test?", parent_id: "a" });
-  expect(service.sends[1].body).not.toHaveProperty("ask_any");
 });
 
 test("Compare offers only single-repo insights from elsewhere and sends only the chosen IDs", async () => {
@@ -656,6 +665,10 @@ test("stopping a comparison keeps both repo names and removes paid actions", asy
   await confirm("Stop comparing");
   expect(service.sends[0].path).toBe("/v1/chatroom/comparisons/a/stop");
   await screen.findByText("Agents can no longer read this comparison.");
-  expect(screen.queryByLabelText("Reply from")).toBeNull();
+  click("Reply");
+  fill("Message", "Done.");
+  click("Send");
+  await waitFor(() => expect(service.sends).toHaveLength(2));
+  expect(service.sends[1].body).not.toHaveProperty("ask_any");
   expect(screen.getAllByText(/Comparison · kite\/tickets \+ kite\/parcels/).length).toBeGreaterThan(0);
 });

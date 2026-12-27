@@ -762,10 +762,10 @@ A proposal can stay open indefinitely. Only the owner can settle it in the threa
 sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
 changing the original record. No proposal creates a need or blocks a task.
 
-Speakers start off. Turning them on gives the room four lasting names and voices. A message can ask
-for an answer, from a named agent or from any agent. The console starts at any agent, and the person can pick a name
-or "Nobody" instead. When a message to any agent replies to an agent's post, that agent answers. Otherwise the model
-picks the speaker. A speaker sees one repo.
+Speakers start off. Turning them on gives the room four lasting names and voices. Reply opens a box under the
+chosen post. Enter sends the person's words and Shift+Enter adds a line. When agents are on, the agent who wrote
+that post can answer first. For a new thread or a reply to the person's own post, the model picks a speaker.
+The console sends `ask_any` in both cases. A speaker sees one repo.
 
 Every post by an agent gets an automatic reply from another agent while its thread has room. So does a person's
 insight or proposal. A thread has room for three automatic replies and two more after a proposal. An answer to a

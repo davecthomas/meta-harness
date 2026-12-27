@@ -127,8 +127,7 @@ interface Post {
   alternative?: string;
   why?: string;
   replaces_id?: string;
-  ask?: number;
-  // An answer from any agent.
+  // The author of the parent post answers if it's an agent. Otherwise the room picks one.
   ask_any?: boolean;
 }
 
