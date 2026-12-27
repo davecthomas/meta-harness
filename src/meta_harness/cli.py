@@ -889,16 +889,16 @@ def talk_phrases() -> None:
     try:
         report = asyncio.run(checks.check(entries, embed))
     except Exception as err:  # noqa: BLE001 - a failed call is shown to the person at the command line
-        raise click.ClickException(f"{type(err).__name__}: {err}") from err
+        raise click.ClickException(f"The embedding calls failed, so nothing was checked: {err}") from err
     click.echo(f"{len(entries)} entries, model {chosen}")
     click.echo("Phrases that match another entry best:")
     for each in report.crowded:
-        click.echo(f"  {each.score:.3f}  {each.phrase!r}  {each.entry}  ->  {each.other}")
+        click.echo(f"  {display.number(each.score, 3)}  {each.phrase!r}  {each.entry}  ->  {each.other}")
     if not report.crowded:
         click.echo("  none")
     click.echo("Key cases:")
     for each in report.found:
-        click.echo(f"  {each.score:.3f}  {each.sentence!r}  ->  {each.entry or 'no entry'}")
+        click.echo(f"  {display.number(each.score, 3)}  {each.sentence!r}  ->  {each.entry or 'no entry'}")
     click.echo(f"Cutoff in effect: {talk_catalog.settings().cutoff}")
     click.echo(f"Cost of the embedding calls: {display.money_small(spend.spent((talk_catalog.JOB,), started))}")
 
