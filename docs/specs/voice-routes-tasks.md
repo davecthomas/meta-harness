@@ -18,7 +18,10 @@ person can call. Each needs its words, or a reason it has none, before Muxxy can
   the task doesn't have, with how many it has.
 - **The scheduler and the event service.** Every route a person can call in `scheduler/service.py` and
   `events/service.py` gets an entry, or an `Unspoken` one with why. The kill switch, a sysadmin's, is spoken and
-  always asks first, whatever its button does.
+  is not `at_once`. It always asks first, whatever its button does.
+- **Checking a task's budget again runs at once.** `POST /v1/tasks/{task_id}/budget` is `at_once` when the call
+  carries no amount. That is `tasks.check_budget` in `AT_ONCE` (`console/src/features/speech/spoken.ts`). A call
+  that sends an amount, such as raising the limit, still asks first, as every amount does.
 - **`POST /v1/slots`** (`scheduler/service.py`) is `Unspoken`: only Muxxy's services call it, to ask for a place to run.
 - **The edge** (`edge/app.py`). Its routes are all `Unspoken` for now, each with why:
   - Signing in and out, and the privacy and terms pages: a conversation needs a signed-in person.
@@ -38,4 +41,6 @@ tests/tasks, tests/scheduler, tests/events, tests/edge
 - Every route a person can call in these services is spoken or `Unspoken`, once the list is gone.
 - Picking an attempt by a number the task doesn't have is refused, with how many attempts it has.
 - The kill switch's entry is a sysadmin's and is not `at_once`.
+- Checking a task's budget again, with no amount, is `at_once`. Raising the limit, which sends an amount, asks
+  first.
 - Every edge route is `Unspoken`, with a reason.

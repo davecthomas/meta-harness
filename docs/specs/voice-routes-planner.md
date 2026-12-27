@@ -60,10 +60,8 @@ before Muxxy can find it by voice.
   those routes gets a `Spoken` or `Unspoken` entry too: `trust_api`, `document_flow`, `stuck_follow_ups`,
   `goal_edits`, `notices`, `start_items`, `goal_types`, `check_limits`, `self_healing`, `goal_save`,
   `person_hold_api`, `pull_request_goal`, `cancel_tasks_api`, `gateway_version_api` and `costs/by_hand`.
-- **The draft route's entry** is written here. This spec takes the `POST /v1/goals/draft-from-spec` line off
-  `tests/spoken_waiting/planner_parts.txt`, since `spec_draft.py` is on that list. The parts spec
-  (`voice-routes-planner-parts.md`) still lists `spec_draft.py` and calls spec routes `Unspoken`. It must drop
-  this route before either spec is built.
+- **The draft route's entry** is written here, in `spec_draft.py`. It is a `question`. The parts spec does not
+  change that file. Its `spec_files.py` routes that return a file's text are `Unspoken`.
 - This spec empties `tests/spoken_waiting/planner_service.txt` and deletes it.
 
 Paths: src/meta_harness/planner/service.py, src/meta_harness/planner/spec_files.py,

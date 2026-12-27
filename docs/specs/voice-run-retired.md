@@ -1,8 +1,9 @@
 # Muxxy stops running the console's commands
 
-Part of `docs/specs/voice-everywhere.md`. Needs the four route specs (`voice-routes-planner.md`,
-`voice-routes-planner-parts.md`, `voice-routes-planner-admin.md`, `voice-routes-tasks.md`) and
-`voice-pages.md` built first.
+Part of `docs/specs/voice-everywhere.md`. Needs `voice-find.md`, `voice-pages.md`, and the route specs
+(`voice-routes-planner.md`, which is built, `voice-routes-planner-parts.md`, `voice-routes-planner-admin.md`
+and `voice-routes-tasks.md`) built first. `ask`, `do` and `open` have to be in place before `run` goes, or a
+command loses its voice path.
 
 ## Why
 

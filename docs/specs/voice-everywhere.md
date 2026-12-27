@@ -6,24 +6,23 @@ would say for it. When a person speaks, Muxxy matches their words against those 
 page they mean, and calls it as them. Muxxy knows whether the person is a sysadmin, so it never offers what they
 can't use, and it tells them so when they ask for it.
 
-Eight specs build it. Each row links to one, in the order to build them.
+The planner's goal routes are built. Six builds remain, in this order. `voice-ask-do-open.md` is not one of them:
+`ask`, `do` and `open` are part of `voice-find.md`.
 
-| Spec | What it adds | Needs first |
-|---|---|---|
-| [The planner's goal routes say what they do](voice-routes-planner.md) | The words and phrases for the routes in `planner/service.py` | Nothing |
-| [The planner's goal, plan and issue parts say what they do](voice-routes-planner-parts.md) | The same for the planner's modules about goals, plans and issues | Nothing |
-| [The planner's people, keys and health routes say what they do](voice-routes-planner-admin.md) | The same for the planner's modules about people, keys, costs and System health | Nothing |
-| [The task service and the other services say what they do](voice-routes-tasks.md) | The same for the task service, the scheduler, the event service and the edge | Nothing |
-| [Muxxy finds what the person means](voice-find.md) | The catalog of routes and pages, the `find` tool, and the person's role in Muxxy's instructions | Nothing |
-| [Muxxy asks, does and opens through the API](voice-ask-do-open.md) | The `ask`, `do` and `open` tools, which call a route or open a page as the person | Muxxy finds what the person means |
-| [Every page says what it shows](voice-pages.md) | Words and phrases for each page and tab, and the console's side of `open` and `changed` | Muxxy asks, does and opens through the API |
-| [Muxxy stops running the console's commands](voice-run-retired.md) | Removes the `run` tool and the console's `commands` frame, once every command's route is spoken | The four route specs, and every page says what it shows |
+| Order | Spec | What it adds | Needs first |
+|---|---|---|---|
+| 1 | [Muxxy finds what the person means, then asks, does and opens](voice-find.md) | The catalog, `find`, `ask`, `do` and `open`, and the person's role | Nothing |
+| 2 | [Every page says what it shows](voice-pages.md) | Words and phrases for each page and tab, and the console's side of `open` and `changed` | 1 |
+| 3 | [The planner's goal, plan and issue parts say what they do](voice-routes-planner-parts.md) | Words for the planner's modules about goals, plans and issues | Nothing |
+| 4 | [The planner's people, keys and health routes say what they do](voice-routes-planner-admin.md) | Words for people, keys, costs and System health | Nothing |
+| 5 | [The task service and the other services say what they do](voice-routes-tasks.md) | Words for the task service, the scheduler, the event service and the edge | Nothing |
+| 6 | [Muxxy stops running the console's commands](voice-run-retired.md) | Removes the `run` tool and the console's `commands` frame | 2, 3, 4 and 5, and the goal routes |
 
-The four specs that fill in routes touch different files, so they can be built at the same time, and each one leaves
-Muxxy working. One overlap: the planner's goal routes and its goal parts both touch `spec_files.py` and
-`spec_draft.py`, so those two run one after the other. A route that has no words yet is left out of the catalog, so
-it can't be found, and nothing else changes. Muxxy can find a route by voice once both the route's spec and
-`voice-find.md` are built.
+Rows 3, 4 and 5 touch different files and do not depend on each other. They stay three builds. Each waiting list
+is about as long as the goal-routes build that already shipped, and one combined build would be the three lists
+across the planner, costs, tasks, the scheduler, events and the edge. A route that has no words yet is left out
+of the catalog, so it can't be found, and nothing else changes. Muxxy can find a route by voice once that route's
+spec and `voice-find.md` are built.
 
 ## Why
 
@@ -62,7 +61,7 @@ described too, so one description serves both.
    that fit best, held to what the person may use. An entry only a sysadmin may use comes back marked, so Muxxy
    can say so.
 5. **Muxxy acts through the API.** It calls `ask` to read a route, `do` to change something, and `open` to show a
-   page (`voice-ask-do-open.md`). `ask` and `do` call the route as the person, through the service's client, so
+   page (`voice-find.md`). `ask` and `do` call the route as the person, through the service's client, so
    every check a console's call meets, this call meets too. `open` tells the console which page to show.
 6. **Muxxy knows the role.** Its instructions say whether the person is a sysadmin. The role is the one in
    effect: a sysadmin viewing the console as a user is a user here too, as the edge already decides
@@ -126,9 +125,9 @@ Muxxy understood.
   - a `choice` labeled with the words people use, such as Chill, Standard, Assertive and YOLO
     (`src/meta_harness/spoken.py`).
 - A goal or a task can be named by when it started or was created: "the most recent goal", "the goal I just
-  made" (`voice-ask-do-open.md`).
+  made" (`voice-find.md`).
 
-The tests for each row sit in the spec that builds its route, and in `voice-ask-do-open.md` for finding a goal
+The tests for each row sit in the spec that builds its route, and in `voice-find.md` for finding a goal
 without its name.
 
 ## Keeping the catalog current
@@ -185,6 +184,7 @@ for. While both are on, Muxxy uses `run` for a command the console listed and `f
 - A phrase names a goal or task with `{goal}` or `{task}`, such as "pause {goal}". The catalog reads each one as
   "this goal" or "this task" when it makes a phrase's vector.
 - A command in `AT_ONCE` (`console/src/features/speech/spoken.ts`) has `at_once` on its entry.
-  `voice-ask-do-open.md` names those routes and sets the flag on the entries that already have words.
+  `voice-find.md` sets the flag on the entries that already have words. The route spec that gives the others
+  their words sets it too, and each of those specs names its routes.
 - Each build's pull request says, in its design notes, what changes in the design doc's "Talk with Muxxy"
   section.
