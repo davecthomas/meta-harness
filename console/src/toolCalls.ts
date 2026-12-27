@@ -116,9 +116,10 @@ export interface CallProvenance {
   fell_back: boolean;
 }
 
-// The same facts of a model_call event, which holds them itself. Null for one from before events held them.
+// The same facts of a model_call event, which holds them itself. Null for one from before events held them. A call that
+// failed can have its time alone.
 export function callOf(p: Record<string, any>): CallProvenance | null {
-  if (!p.model_version && !p.served_by && !p.request_id) return null;
+  if (!p.model_version && !p.served_by && !p.request_id && !p.at) return null;
   const served = String(p.served_by ?? "");
   return {
     model_version: String(p.model_version ?? ""),

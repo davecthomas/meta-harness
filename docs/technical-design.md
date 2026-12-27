@@ -438,7 +438,8 @@ Muxxy gets typed events from pi and has no terminal output to parse.
 - **What an API serves of a call.** A review round, a plan and an Agent Chat post each carry `provenance`: the call that
   made it. `call_provenance.shown` gives the exact version, the model, the provider, the time, the request ID and
   whether a fallback answered. It is null when the call is not known. A plan's comes from the planning run its version
-  names, so a version a person edited has none. The provider's response ID is stored and never served.
+  names, so a version a person edited has none. The provider's response ID is stored and never served, in these or in
+  an event (`call_provenance.served`).
 
 **Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
 and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the

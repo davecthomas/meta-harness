@@ -15,7 +15,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import owners
+from meta_harness import call_provenance, owners
 from meta_harness.events import types
 from meta_harness.tasks import rows as task_rows
 from meta_harness import errors
@@ -235,4 +235,7 @@ def read(
 def _jsonable(row: dict[str, Any]) -> dict[str, Any]:
     row["event_id"] = str(row["event_id"])
     row["time_utc"] = row["time_utc"].isoformat()
+    # A row of `changed` holds no payload.
+    if "payload" in row:
+        row["payload"] = call_provenance.served(row["event_type"], row["payload"])
     return row

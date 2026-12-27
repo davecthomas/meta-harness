@@ -47,6 +47,9 @@ test("a model_call event names the version that answered, and one from before ve
   expect(callOf(event)).toEqual(CALL);
   expect(modelName(event)).toBe("claude-haiku-4-5-20251001");
   expect(callOf({ ...event, served_by: "" })?.model).toBe("claude-haiku-4-5");
+  // A call whose connection dropped before the gateway replied has a time and no request ID.
+  const dropped = callOf({ latency_ms: 5000, error: "fetch failed", served_by: "", model_version: "", request_id: "", at: AT });
+  expect(drawn(dropped)).toEqual([WHEN]);
   const old = { engine: "claude", model: "claude-haiku-4-5" };
   expect(callOf(old)).toBeNull();
   expect(modelName({ ...event, model_version: "" })).toBe("claude:claude-haiku-4-5");
