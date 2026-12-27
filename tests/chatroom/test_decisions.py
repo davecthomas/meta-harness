@@ -151,10 +151,13 @@ def test_the_same_ask_sent_again_makes_no_second_call_and_a_change_sends_the_las
     for _ in range(2):
         form.ask(entry, request_id="ask")
     assert len(form.told) == 1
+    form.conn.execute(
+        "UPDATE chatroom.chat_draft SET started_at = now() + interval '1 hour' WHERE owner = %s", (form.owner,)
+    )
     form.answer = {**ANSWER, "title": "A clerk confirms paper reprints"}
     form.ask(entry, "Say paper.")
     assert form.told[1]["before"]["title"] == ANSWER["title"] and form.told[1]["note"] == "Say paper."
-    assert form.read(entry)["draft"]["title"] == "A clerk confirms paper reprints"
+    assert form.read(entry)["draft"]["title"] == "A clerk confirms paper reprints", "whatever the clock said"
 
 
 @pytest.mark.parametrize(
@@ -292,6 +295,16 @@ def test_a_save_the_planner_refuses_leaves_nothing_in_the_room(
     assert form.save(entry, draft=draft, add=True)["decision"]["decision_id"]
 
 
+def test_a_repo_the_owner_can_no_longer_reach_refuses_the_save_and_does_not_call_the_thread_changed(
+    form: Form, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = form.post()
+    form.ask(entry)
+    monkeypatch.setattr(repos, "check", AsyncMock(side_effect=errors.NotNow(repos.ACCESS)))
+    answer = form.save(entry, status=422, draft=form.read(entry)["draft"]["id"], add=True)
+    assert answer["detail"] == repos.ACCESS and not form.saved
+
+
 def test_a_save_names_only_what_the_adr_agent_named(form: Form) -> None:
     entry = form.post()
     form.answer = {**ANSWER, "against_lines": [4]}
@@ -325,20 +338,26 @@ def test_a_decision_from_before_goes_into_the_adr_and_a_change_of_it_replaces_it
     draft = form.read(old)["draft"]["id"]
     assert form.save(old, status=422, draft=draft)["detail"] == decisions.IN_ROOM
     save = {"request_id": "add", "draft": draft, "add": True}
-    added = form.save(old, **save)["decision"]
-    assert (added["id"], added["text"], added["decision_id"]) == (old["id"], "Ask the clerk.", f"repo-{draft}")
-    assert form.save(old, **save)["decision"] == added and len(form.saved) == 1
-    assert len(form.thread(entry)["entries"]) == 2, "it adds no second decision"
-    assert form.ask(old, status=409)["detail"] == decisions.IN_ADR
+    made = form.save(old, **save)
+    added, [before] = made["decision"], made["affected"]
+    assert (added["text"], added["why"], added["rule"]) == (ANSWER["stands"], ANSWER["why"], ANSWER["rule"])
+    assert (added["decision_id"], added["replaces_id"]) == (f"repo-{draft}", old["id"]) and added["provenance"]
+    assert before == {**old, "replaced_by": added["id"]}, "a post keeps its words, and the new one replaces it"
+    assert form.save(old, **save) == made and len(form.saved) == 1
+    assert len(form.thread(entry)["entries"]) == 3, "the same save sent again adds no other decision"
+    assert form.ask(added, status=409)["detail"] == decisions.IN_ADR
+    assert form.ask(old, status=409)["detail"] == store.CHANGED
 
     current = {"id": f"repo-{draft}", "title": "Ask", "stands": "Ask.", "rule": "Ask.", "decided_at": "2026-12-01"}
     standing = repo_decisions.Standing("AGENTS.md", FILE, [current])
     monkeypatch.setattr(repo_decisions, "standing", lambda repo: standing)
-    change = form.post(kind="proposal", alternative="Retry.", evidence="", parent_id=old["id"], replaces_id=old["id"])
+    change = form.post(
+        kind="proposal", alternative="Retry.", evidence="", parent_id=added["id"], replaces_id=added["id"]
+    )
     form.ask(change)
     assert form.told[-1]["changes"] == 1
     replaced = form.save(change, draft=form.read(change)["draft"]["id"], add=True)["decision"]
-    assert replaced["replaces_id"] == old["id"] and form.saved[-1]["replaces"] == [f"repo-{draft}"]
+    assert replaced["replaces_id"] == added["id"] and form.saved[-1]["replaces"] == [f"repo-{draft}"]
 
 
 def test_a_comparison_needs_both_repos_and_a_stopped_one_is_no_longer_read(

@@ -25,7 +25,6 @@ log = logging.getLogger(__name__)
 OFF = "Turn on agents to have the ADR agent write this decision."
 UNWRITABLE = "The ADR agent couldn't write this decision. Ask it again."
 IN_ADR = "This decision is in the repo's ADR already."
-OLD = "Choose an accepted decision that still stands."
 IN_ROOM = "Agent Chat has this decision already. Add it to the repo's ADR, or cancel."
 OWN_WORDS = "Decline a proposal in your own words."
 NOT_NAMED = "Choose only decisions and lines the ADR agent named."
@@ -120,18 +119,14 @@ async def form(owner: str, entry_id: str) -> dict[str, Any]:
         return _shown(conn, owner, entry_id, agent)
 
 
-def _open(conn: Connection, owner: str, entry_id: str, verdict: str, seen: int | None) -> bool:
-    """Whether the post is a decision of the room that the repo's ADR can still take. Any other post must be one its
-    owner may decide from now. The caller holds the room's lock."""
+def _open(conn: Connection, owner: str, entry_id: str, seen: int | None) -> dict[str, Any]:
+    """The post, which its owner may accept a decision from now. It can be a decision of the room itself, while the
+    repo's ADR doesn't have it. The caller holds the room's lock."""
     entry = store.get(conn, owner, entry_id)
-    if entry["kind"] != "decision":
-        store.links(conn, owner, entry_id, verdict, seen)
-        return False
-    if entry["state"] != "accepted" or entry["replaced_by"]:
-        raise errors.YoursToFix(OLD)
     if entry["decision_id"]:
         raise errors.NotNow(IN_ADR)
-    return True
+    store.links(conn, owner, entry_id, "accept", seen, again=True)
+    return entry
 
 
 def _records(conn: Connection, owner: str, entry_id: str, repo: str, note: str) -> adr.Records:
@@ -165,7 +160,7 @@ async def ask(
             raise errors.YoursToFix(agent.problem)
         if agent.model != shown_model:
             raise errors.YoursToFix(model.ADR_CHANGED)
-        _open(conn, owner, entry_id, "accept", None)
+        _open(conn, owner, entry_id, None)
         records = _records(conn, owner, entry_id, agent.repo, words)
         draft_id = drafts.begin(conn, owner, entry_id, request_id, words)
         store.bump(conn, owner)
@@ -207,11 +202,7 @@ async def recover(owner: str) -> None:
 def _done(conn: Connection, owner: str, entry_id: str, new: Save) -> dict[str, Any] | None:
     """What this same save made before, when it is sent again after its answer was lost. Takes the room's lock."""
     store.lock(conn, owner)
-    if made := store.decided(conn, owner, entry_id, new.verdict, new.request_id):
-        return made
-    if new.draft and drafts.get(conn, owner, new.draft, entry_id)["saved_as"] == entry_id:
-        return store.result(conn, owner, entry_id)
-    return None
+    return store.decided(conn, owner, entry_id, new.verdict, new.request_id)
 
 
 def _to_planner(draft: dict[str, Any], entry_id: str, new: Save) -> dict[str, Any]:
@@ -257,7 +248,7 @@ async def save(owner: str, entry_id: str, new: Save) -> dict[str, Any]:
             return store.decide(conn, owner, entry_id, new.verdict, new.text, new.why, new.seen, new.request_id)
         if new.verdict != "accept":
             raise errors.YoursToFix(OWN_WORDS)
-        if _open(conn, owner, entry_id, new.verdict, new.seen) and not new.add:
+        if _open(conn, owner, entry_id, new.seen)["kind"] == "decision" and not new.add:
             raise errors.YoursToFix(IN_ROOM)
         decision = _to_planner(drafts.to_save(conn, owner, new.draft, entry_id), entry_id, new)
         scope = store.scope(conn, owner, entry_id)
@@ -268,11 +259,7 @@ async def save(owner: str, entry_id: str, new: Save) -> dict[str, Any]:
         draft = drafts.to_save(conn, owner, new.draft, entry_id)
         # Once the repo's ADR has the decision, a reply that arrived meanwhile must not keep it out of the room.
         seen = None if decision_id else new.seen
-        if _open(conn, owner, entry_id, new.verdict, seen):
-            saved_as = entry_id
-            store.bump(conn, owner)
-        else:
-            made = store.decide(conn, owner, entry_id, new.verdict, None, None, seen, new.request_id, draft)
-            saved_as = made["decision"]["id"]
+        made = store.decide(conn, owner, entry_id, new.verdict, None, None, seen, new.request_id, draft)
+        saved_as = made["decision"]["id"]
         drafts.save(conn, owner, new.draft, saved_as, decision_id)
         return store.result(conn, owner, saved_as)

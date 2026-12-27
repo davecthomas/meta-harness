@@ -47,9 +47,9 @@ def form(conn: Connection, owner: str, entry_id: str) -> Form:
     """The asks for a decision on this post since the last one it was saved as."""
     asks = _rows(
         conn,
-        "SELECT * FROM chatroom.chat_draft WHERE owner = %s AND entry_id = %s AND started_at > coalesce(("
-        "SELECT max(started_at) FROM chatroom.chat_draft WHERE owner = %s AND entry_id = %s AND saved_as IS NOT NULL"
-        "), '-infinity') ORDER BY started_at DESC, id",
+        "SELECT * FROM chatroom.chat_draft WHERE owner = %s AND entry_id = %s AND seq > coalesce(("
+        "SELECT max(seq) FROM chatroom.chat_draft WHERE owner = %s AND entry_id = %s AND saved_as IS NOT NULL"
+        "), 0) ORDER BY seq DESC",
         owner,
         entry_id,
         owner,

@@ -347,6 +347,10 @@ def test_a_decision_starts_from_any_post_but_a_decision_and_only_an_open_proposa
 
     proposal = _post(room, owner, "proposal")
     settled = _decide(room, owner, proposal, proposal["seq"])["decision"]
+    declined = _post(room, owner, "proposal")
+    ended = _decide(room, owner, declined, declined["seq"], verdict="decline")["decision"]
+    with pytest.raises(errors.YoursToFix, match="Choose an accepted decision"):
+        store.links(room, owner, ended["id"], "accept", None, again=True)
     again = _decide(room, owner, proposal, settled["seq"])["decision"]
     assert (settled["proposal_id"], again["proposal_id"]) == (proposal["id"], None), "a proposal is settled once"
     assert again["parent_id"] == proposal["id"]

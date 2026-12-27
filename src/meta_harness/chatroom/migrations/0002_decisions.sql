@@ -3,6 +3,8 @@
 CREATE TABLE chat_draft (
     owner text NOT NULL REFERENCES chat_room,
     id text NOT NULL,
+    -- The order of the asks. The clock can step back, so it can't say which one is the last.
+    seq bigint GENERATED ALWAYS AS IDENTITY,
     -- The post the decision is made from.
     entry_id text NOT NULL,
     request_id text NOT NULL,
@@ -26,8 +28,8 @@ CREATE TABLE chat_draft (
     CHECK (decision_id IS NULL OR saved_as IS NOT NULL)
 );
 CREATE UNIQUE INDEX chat_draft_writing ON chat_draft (owner, entry_id) WHERE state = 'writing';
-CREATE INDEX chat_draft_entry ON chat_draft (owner, entry_id, started_at);
-CREATE INDEX chat_draft_saved ON chat_draft (owner, saved_as) WHERE saved_as IS NOT NULL;
+CREATE INDEX chat_draft_entry ON chat_draft (owner, entry_id, seq);
+CREATE UNIQUE INDEX chat_draft_saved ON chat_draft (owner, saved_as) WHERE saved_as IS NOT NULL;
 CREATE INDEX chat_draft_started ON chat_draft (started_at) WHERE state = 'writing';
 
 -- A decision no longer needs a proposal. It answers one, or its parent is any other post of the thread.

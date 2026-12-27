@@ -117,7 +117,8 @@ shows a line of `AGENTS.md` the decision goes against with no button. The build 
   `guidance_write_asked` event, which names the decisions. The report of a change to `AGENTS.md` names each
   decision its rules came from.
 - **An accepted decision from before** that is not in the repo's ADR shows "Add to the repo's ADR", which opens the
-  same form.
+  same form. A post is never rewritten. So the save adds a decision with the ADR agent's words, which replaces the
+  old one in the thread.
 
 ## Decisions
 

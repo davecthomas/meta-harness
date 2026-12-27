@@ -6,7 +6,7 @@ waits on another service. The sequence of an entry is the room revision at
 which it appeared, so even two tabs posting at once see the same order.
 """
 
-from typing import LiteralString
+from typing import Any, LiteralString
 from uuid import uuid4
 
 from psycopg import Connection
@@ -26,6 +26,7 @@ SCOPE = ("repo_id", "repo_name", "account_id", "visibility")
 MADE_BY = "made_by"
 CHANGED = "This thread changed. Read the latest replies or decision before you rule."
 REPLACED = "A newer decision stands. You can still decline this proposal or propose a change to the new decision."
+DECLINED = "Choose an accepted decision."
 REUSED = "This post already exists. Start a new post to change the text."
 STOPPED = "Agents can no longer read this comparison."
 NO_REPLIES = "Agent replies are off. Post without a reply, or turn agents on."
@@ -138,7 +139,8 @@ PUBLIC = """
            run.task_id, run.role AS source_role, run.run_id,
            answer.id AS settled_by, successor.id AS replaced_by, other.id AS target_replaced_by,
            pair.first_id, pair.second_id, pair.second_repo_id, pair.second_repo_name, pair.stopped_at,
-           reply.reply_state, reply.reply_seat, draft.title, draft.rule, draft.decision_id
+           reply.reply_state, reply.reply_seat,
+           draft.answer->>'title' AS title, draft.answer->>'rule' AS rule, draft.decision_id
       FROM chatroom.chat_entry e
       JOIN chatroom.chat_entry root ON (root.owner, root.id) = (e.owner, e.root_id)
       LEFT JOIN chatroom.chat_run run ON (run.owner, run.start_event_id) = (e.owner, e.start_event_id)
@@ -155,13 +157,7 @@ PUBLIC = """
          WHERE owner = e.owner AND parent_id = e.id AND kind = 'direct'
          LIMIT 1
       ) reply ON true
-      LEFT JOIN LATERAL (
-        SELECT answer->>'title' AS title, answer->>'rule' AS rule, decision_id
-          FROM chatroom.chat_draft
-         WHERE owner = e.owner AND saved_as = e.id
-         ORDER BY decision_id IS NULL, started_at DESC
-         LIMIT 1
-      ) draft ON e.kind = 'decision'
+      LEFT JOIN chatroom.chat_draft draft ON (draft.owner, draft.saved_as) = (e.owner, e.id)
 """
 
 
@@ -433,24 +429,34 @@ def result(conn: Connection, owner: str, decision_id: str) -> dict:
         return {"decision": decision, "affected": affected}
 
 
-def links(conn: Connection, owner: str, entry_id: str, verdict: str, seen: int | None) -> dict:
+def links(
+    conn: Connection, owner: str, entry_id: str, verdict: str, seen: int | None, *, again: bool = False
+) -> dict[str, Any]:
     """What a decision on this post would be tied to, when its owner may make one now. The caller holds the room's
-    lock. An open proposal is settled by it. Any other post but a decision only starts it, and only an open proposal
-    can be declined. seen: the last post of the thread the owner read, or None once the repo's ADR has the decision.
+    lock. An open proposal is settled by it, and only an open proposal can be declined. Any other post only starts it.
+    again: the post may be a decision that still stands. A post is never rewritten, so the new one replaces it.
+    seen: the last post of the thread the owner read, or None once the repo's ADR has the decision.
 
     Raises:
         errors.NotNow: The thread, or the decision the proposal replaces, is not as the owner saw it."""
     if verdict not in VERDICTS:
         raise errors.YoursToFix("Choose a listed verdict.")
     entry = _row(conn, owner, entry_id, for_update=True)
-    if entry["kind"] == "decision":
+    decision = entry["kind"] == "decision"
+    if decision and not again:
         raise errors.YoursToFix("This post is a decision already.")
+    if decision and entry["verdict"] != "accept":
+        raise errors.YoursToFix(DECLINED)
+    if decision and entry["replaced_by"]:
+        raise errors.NotNow(CHANGED)
     proposal = entry["kind"] == "proposal" and not entry["settled_by"]
     if verdict == "decline" and not proposal:
         if entry["settled_by"]:
             raise errors.NotNow(CHANGED)
         raise errors.YoursToFix("Choose a proposal to settle.")
     found = {k: entry[k] for k in (*SCOPE, "root_id")} | {"parent_id": entry_id}
+    if decision:
+        found["replaces_id"] = entry_id
     if proposal:
         found["proposal_id"] = entry_id
         if entry["replaces_id"]:
@@ -492,10 +498,10 @@ def decide(
         fields = {"text": text, "why": why}
         words = {key: prose(fields, key, required=True) for key in fields}
     lock(conn, owner)
-    post = {"kind": "decision", "parent_id": entry_id, "verdict": verdict, **words}
+    post: dict[str, Any] = {"kind": "decision", "parent_id": entry_id, "verdict": verdict, **words}
     if previous := _retry(conn, owner, request_id, post):
         return result(conn, owner, previous)
-    post |= links(conn, owner, entry_id, verdict, seen)
+    post |= links(conn, owner, entry_id, verdict, seen, again=bool(draft))
     if draft:
         post["source"] = {MADE_BY: draft["made_by"]}
     decision_id = _insert(conn, owner, request_id, post)
