@@ -1,4 +1,4 @@
-import { Alert, Anchor, Button, Center, Drawer, Group, Loader, Select, Stack, Tabs, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
+import { Anchor, Button, Center, Drawer, Group, Loader, Select, Stack, Tabs, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
 import { IconAdjustmentsHorizontal, IconBook2, IconGitBranch, IconMessages, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -34,7 +34,6 @@ export function ChatroomPage() {
         </div>
         {state.error && <ReadProblem state={state} read={api.chatRoom()} />}
         {state.loading && <Center p="xl">Loading Agent Chat...</Center>}
-        {state.data?.trouble && !state.data.problem && <Alert color="yellow" mb="sm">{state.data.trouble}</Alert>}
         {state.data && <Notebook room={state.data} />}
       </div>
     </Holds>

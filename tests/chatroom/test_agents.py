@@ -722,26 +722,52 @@ async def test_an_answer_with_a_slip_is_still_posted(room: Room, answer: dict, k
     assert post["text"] == OPENING["text"] and {key: post[key] or None for key in kept} == kept
 
 
+def _due(conn: Connection, room: Room) -> None:
+    """Let the wait before a lost update's next try pass."""
+    conn.execute("UPDATE chatroom.chat_turn SET due_at = now() WHERE owner = %s AND state = 'queued'", (room.owner,))
+
+
 @pytest.mark.db
-async def test_posts_lost_in_a_row_raise_an_alert_that_the_next_post_clears(
-    room: Room, caplog: pytest.LogCaptureFixture
+async def test_a_lost_update_is_asked_about_again_after_every_new_one(room: Room, conn: Connection) -> None:
+    await room.enable()
+    room.note("first")
+    room.answers = [{**OPENING, "text": None}]
+    await room.run()
+    await room.run()
+    assert len(room.calls) == 1 and agents.status(room.owner)["activity"] == "pending"
+    _due(conn, room)
+    room.note("second")
+    room.answers = [{"tool": "quiet"}, OPENING]
+    await room.run()
+    ended = conn.execute(
+        "SELECT source_key, outcome FROM chatroom.chat_turn WHERE owner = %s AND kind = 'note' ORDER BY claimed_at",
+        (room.owner,),
+    ).fetchall()
+    assert ended == [("second", "quiet"), ("first", "answered")] and room.latest()["text"] == OPENING["text"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("failure", "outcome", "problem"),
+    [(RuntimeError(), "failed", "defect"), (ai.AiError("No answer."), "unanswered", "outside")],
+)
+async def test_an_update_lost_on_every_try_is_given_up_and_told_to_system_health(
+    room: Room, conn: Connection, caplog: pytest.LogCaptureFixture, failure: Exception, outcome: str, problem: str
 ) -> None:
     await room.enable()
+    room.note("first")
 
-    def alerts() -> list[tuple]:
-        return [r.args for r in caplog.records if r.msg == "Chatroom lost its last %s posts in a row"]
+    async def fail() -> None:
+        raise failure
 
-    for lost in range(1, agents.LOST + 1):
-        assert agents.status(room.owner)["trouble"] is None and not alerts()
-        room.post(f"Where is receipt {lost}?", ask=2)
-        room.answers = [{**REPLY, "text": None}]
+    for _ in range(len(agents.WAITS) + 2):
+        assert not [r for r in caplog.records if r.levelname == "ERROR"] or len(room.calls) > len(agents.WAITS)
+        room.during = fail
         await room.run()
-    assert agents.status(room.owner)["trouble"] == agents.TROUBLE[agents.UNANSWERED].format(n=agents.LOST)
-    assert alerts() == [(agents.LOST,)]
-    room.post("Where is the last receipt?", ask=2)
-    room.answers = [REPLY]
-    await room.run()
-    assert agents.status(room.owner)["trouble"] is None
+        _due(conn, room)
+    assert len(room.calls) == len(agents.WAITS) + 1
+    assert agents.status(room.owner)["activity"] == outcome
+    assert [r.problem for r in caplog.records if r.levelname == "ERROR"] == [problem]
 
 
 @pytest.mark.db

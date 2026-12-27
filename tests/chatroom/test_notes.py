@@ -888,7 +888,7 @@ async def test_only_a_worker_that_changed_or_was_asked_for_the_rules_reports_the
         assert not await notes.evidence(records.owner, start, report_key=stable_event_id(start, "rules"))
 
 
-async def test_an_unanswered_review_distinguishes_a_failed_call_from_a_silent_choice(
+async def test_a_review_whose_call_failed_still_waits_to_be_discussed_and_shows_nothing_private(
     records: Records, listening: AsyncMock
 ) -> None:
     listening.side_effect = errors.OutsideError(SECRET)
@@ -900,9 +900,59 @@ async def test_an_unanswered_review_distinguishes_a_failed_call_from_a_silent_ch
         assert agents.status(records.owner)["activity"] == "pending"
         await agents.run(records.owner, "user")
         status = agents.status(records.owner)
-        assert status["activity"] == "unanswered"
+        assert status["activity"] == "pending"
         assert SECRET not in str(status) and "Receipt IDs" not in str(status)
     listening.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("summary", "generation", "outcome"),
+    [
+        ("The retry keeps one receipt.", 1, "quiet"),
+        # The private note was wiped, and a changed file alone is nothing to discuss.
+        ("", 1, "unverified"),
+        # The room was turned off and on since, so it no longer has consent for this one.
+        ("The retry keeps one receipt.", 0, "failed"),
+    ],
+)
+async def test_an_update_lost_before_there_were_tries_is_discussed_when_its_run_left_a_result(
+    records: Records,
+    conn: Connection,
+    listening: AsyncMock,
+    summary: str,
+    generation: int,
+    outcome: str,
+) -> None:
+    start = records.start()
+    assert await records.offer()
+    assert await records.send(start, "Two copies reached the printer.")
+    records.add("file_changed", {"path": "receipt.py"})
+    records.end()
+    if summary:
+        records.add("pull_request_summary", {**records.opened(conn), "text": summary})
+    with records.work.run():
+        await agents.run(records.owner, "user")
+    listening.reset_mock()
+    # What a lost update left before the migration.
+    conn.execute(
+        "UPDATE chatroom.chat_turn SET state = 'skipped', outcome = 'failed', generation = %s WHERE owner = %s",
+        (generation, records.owner),
+    )
+    conn.execute(
+        "UPDATE chatroom.chat_note SET state = 'skipped', text = NULL WHERE owner = %s",
+        (records.owner,),
+    )
+    repair = (migrations.PACKAGE_DIR / "chatroom" / "migrations" / "0003_lost_updates.sql").read_text()
+    conn.execute("SET search_path TO chatroom, public")
+    conn.execute(repair[repair.index("UPDATE chat_turn") :])
+    conn.execute("RESET search_path")
+    with records.work.run():
+        await agents.run(records.owner, "user")
+    asked = [json.loads(call.args[4]) for call in listening.await_args_list]
+    assert [data["note"] for data in asked] == ([summary] if outcome == "quiet" else [])
+    assert conn.execute("SELECT outcome FROM chatroom.chat_turn WHERE owner = %s", (records.owner,)).fetchall() == [
+        (outcome,)
+    ]
 
 
 async def test_a_live_plan_and_the_private_note_cannot_consume_each_others_turn(

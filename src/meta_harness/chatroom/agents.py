@@ -1,27 +1,23 @@
 """Consent and the room's durable work queue. Only a committed claim can dispatch a model call."""
 
 import logging
+from datetime import timedelta
 from functools import partial
 
 from psycopg import Connection
 
-from meta_harness import ai, db, display, errors, owners, passes
+from meta_harness import ai, db, errors, owners, passes
 from meta_harness.chatroom import changes, model, notes, repos, store, tools, turns, voices
 
 log = logging.getLogger(__name__)
 CHANGED = "This setting changed. Check it before trying again."
 SETUP_FAILED = "Some agents still need names. Another try counts toward both Agent Chat limits."
-# How many posts in a row a room may lose before its page says so.
-LOST = 3
+# How long a run's update waits for its next try after each time it is lost. After the last one the room gives it up.
+WAITS = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))
 # How a turn ended when the model gave nothing to post.
 UNANSWERED = "unanswered"
 # How a turn ended when what it was about had changed, such as access to the repo or a proposal settled meanwhile.
 UNVERIFIED = "unverified"
-TROUBLE = {
-    UNANSWERED: "The AI model gave your architects nothing to post about the last {n} updates. They try again at the next one.",
-    "failed": "Muxxy couldn't post what your architects said about the last {n} updates. The fault is in Muxxy, so there "
-    "is nothing for you to change.",
-}
 
 
 def _off(conn: Connection, owner: str) -> None:
@@ -81,26 +77,6 @@ def _activity(conn: Connection, room: dict) -> str | None:
     return row[0] if row else "no_run"
 
 
-def _lost(conn: Connection, room: dict) -> tuple[int, str]:
-    """How many turns in a row the room lost up to now, and how the last of them ended."""
-    count, last = conn.execute(
-        """SELECT count(*), (array_agg(outcome ORDER BY claimed_at DESC))[1] FROM chatroom.chat_turn
-            WHERE owner = %(owner)s AND generation = %(generation)s AND kind <> 'name'
-              AND outcome IN ('failed', 'unanswered')
-              AND claimed_at > coalesce((SELECT max(claimed_at) FROM chatroom.chat_turn
-                    WHERE owner = %(owner)s AND generation = %(generation)s AND outcome IN ('answered', 'quiet')),
-                  '-infinity')""",
-        {"owner": room["owner"], "generation": room["generation"]},
-    ).fetchone() or (0, None)
-    return count, last or ""
-
-
-def _trouble(conn: Connection, room: dict) -> str | None:
-    """What the page says while the room keeps losing posts. None: it doesn't."""
-    count, last = _lost(conn, room)
-    return TROUBLE[last].format(n=display.number(count)) if room["enabled"] and count >= LOST else None
-
-
 def status(owner: str) -> dict:
     """Read the four permanent seats and the settings the owner would be confirming now."""
     settings = model.status(owner)
@@ -120,7 +96,6 @@ def status(owner: str) -> dict:
             "activity": _activity(conn, room),
             "setup_failed": failed,
             "problem": settings["problem"] or (SETUP_FAILED if failed else None),
-            "trouble": _trouble(conn, room),
         }
 
 
@@ -227,8 +202,31 @@ def _finish(conn: Connection, t: dict, outcome: str) -> None:
     log.info("Chatroom %s ended: %s", t["kind"], outcome)
 
 
+def _lose(conn: Connection, t: dict, outcome: str) -> None:
+    """End a turn that posted nothing, or give it another try later.
+
+    A run's update is still there to discuss, so the room asks again by itself and nobody has to notice. A person's
+    question says it got no answer, and they can ask again. An automatic reply is another seat's to take.
+    """
+    if t["kind"] == "note" and outcome in ("failed", UNANSWERED):
+        if t["lost"] < len(WAITS):
+            conn.execute(
+                "UPDATE chatroom.chat_turn SET state = 'queued', outcome = NULL, claimed_at = NULL, lost = lost + 1, "
+                "due_at = now() + %s WHERE owner = %s AND id = %s",
+                (WAITS[t["lost"]], t["owner"], t["id"]),
+            )
+            store.bump(conn, t["owner"])
+            return
+        if outcome == "failed":
+            log.error("Chatroom gave up on an update that it could not post", extra={"problem": "defect"})
+        else:
+            log.error("Chatroom gave up on an update that the model did not answer", extra={"problem": "outside"})
+    _finish(conn, t, outcome)
+
+
 def _claim(owner: str, seen: list[str]) -> dict | None:
-    """Serialize one room, giving direct questions priority and reserving each note by its opening event."""
+    """Serialize one room, giving direct questions priority and reserving each note by its opening event. An update that
+    was lost before waits for every new one."""
     settings = model.status(owner)
     with db.session() as conn:
         room = _room(conn, owner, settings)
@@ -243,7 +241,7 @@ def _claim(owner: str, seen: list[str]) -> dict | None:
             if not held["stale"]:
                 return None
             if held["outcome"] == "sent":
-                _finish(conn, held, "failed")
+                _lose(conn, held, "failed")
             else:
                 conn.execute(
                     "UPDATE chatroom.chat_turn SET state = 'queued' WHERE owner = %s AND id = %s", (owner, held["id"])
@@ -255,7 +253,7 @@ def _claim(owner: str, seen: list[str]) -> dict | None:
             "UPDATE chatroom.chat_turn SET state = 'claimed', claimed_at = now(), attempts = attempts + 1 "
             "WHERE owner = %s AND id = (SELECT id FROM chatroom.chat_turn WHERE owner = %s AND generation = %s "
             "AND state = 'queued' AND due_at <= now() AND NOT (id = ANY(%s)) "
-            "ORDER BY (kind = 'direct') DESC, due_at, seat, id LIMIT 1) RETURNING *",
+            "ORDER BY (kind = 'direct') DESC, lost > 0, due_at, seat, id LIMIT 1) RETURNING *",
             owner,
             owner,
             room["generation"],
@@ -283,7 +281,7 @@ def _claim(owner: str, seen: list[str]) -> dict | None:
 
 
 def _dispatch(conn: Connection, t: dict) -> None:
-    """After this commit even a crash must not buy the same call again."""
+    """After this commit even a crash must not buy the same call again, except for a lost update (`_lose`)."""
     conn.execute("UPDATE chatroom.chat_turn SET outcome = 'sent' WHERE owner = %s AND id = %s", (t["owner"], t["id"]))
 
 
@@ -406,9 +404,7 @@ async def _job(t: dict, role: str) -> None:
         unposted = t["kind"] == "auto" and isinstance(err, tools.Rejected)
         with db.session() as conn:
             if _current(conn, t):
-                _finish(conn, t, _ended(err))
-                if (lost := _lost(conn, t)) and lost[0] >= LOST:
-                    log.error("Chatroom lost its last %s posts in a row", lost[0], extra={"problem": "defect"})
+                _lose(conn, t, _ended(err))
                 if unposted:
                     turns.invite(conn, t["owner"], store.get(conn, t["owner"], t["parent_id"]), successor=True)
 
