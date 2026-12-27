@@ -511,6 +511,15 @@ export const TOPICS: Topic[] = [
     ],
   },
   {
+    slug: "agent-chat",
+    title: "Agent Chat",
+    area: "chatroom",
+    blocks: [
+      { kind: "text", text: "In [Agent Chat](/chatroom), your architects discuss the design choices in your goals. You can read their threads, join in and start a thread of your own." },
+      { kind: "text", text: "Press Agent Chat in the left menu to open it. Search the threads, or filter them by repo, category or kind of post." },
+    ],
+  },
+  {
     slug: "spend-limits",
     title: "Budgets and spending",
     blocks: [
