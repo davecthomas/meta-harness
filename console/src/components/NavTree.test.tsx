@@ -8,6 +8,7 @@ import { AccessProvider, accessOf } from "../access";
 import { feature as tasks } from "../features/tasks";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { AdminMenu } from "./AdminMenu";
+import { HelpNav } from "../features/help/HelpNav";
 import { theme } from "../theme";
 
 // The left pane lists every goal and task, current and past, and folds the admin pages into one entry.
@@ -244,4 +245,31 @@ test("a split issue whose own task is still running shows in the pane", async ()
   });
   show(<GoalHistory />, "/goals/g-1");
   expect(await screen.findByText("Task t-1")).toBeTruthy();
+});
+
+const helpList = (roles: string[], path: string) =>
+  show(<AccessProvider value={accessOf({ roles })}><HelpNav /></AccessProvider>, path);
+
+test("Help's list marks the section being read", () => {
+  helpList(["admin"], "/help/issues");
+  expect(screen.getByRole("link", { name: "Issues" }).getAttribute("aria-current")).toBe("page");
+  expect(screen.getByRole("link", { name: "Get started" }).getAttribute("aria-current")).toBeNull();
+});
+
+test("Help's list leaves out a section the person can read no topic of, as the Contents list does", () => {
+  helpList([], "/help");
+  expect(screen.getByRole("link", { name: "Get started" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "For Muxxy devs" })).toBeNull();
+});
+
+test("For sysadmins starts closed, opens when pressed, and opens by itself under one of its pages", () => {
+  const closed = helpList(["admin"], "/help");
+  expect(screen.queryByText("Setup and users")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /For sysadmins/ }));
+  // The rows are in the page at once; the Collapse hides them from the accessibility tree while it opens.
+  expect(screen.getByText("Setup and users").closest("a")?.getAttribute("href")).toBe("/help/setup-and-users");
+  expect(screen.getByText("Health and logs")).toBeTruthy();
+  closed.unmount();
+  helpList(["admin"], "/help/health-and-logs");
+  expect(screen.getByText("Setup and users")).toBeTruthy();
 });

@@ -69,7 +69,7 @@ function Shown({ block, under }: { block: Block; under: 1 | 2 }) {
 const BY_SLUG = new Map(TOPICS.map((t) => [t.slug, t]));
 
 // The topics of a section the reader may see, in the section's order.
-function readable(section: Section, reads: (area: string) => boolean): Topic[] {
+export function readable(section: Section, reads: (area: string) => boolean): Topic[] {
   return section.topics.flatMap((slug) => {
     const topic = BY_SLUG.get(slug);
     return topic && (!topic.area || reads(topic.area)) ? [topic] : [];

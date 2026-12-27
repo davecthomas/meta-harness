@@ -207,9 +207,9 @@ test("no topic calls the product the meta-harness", () => {
   expect(JSON.stringify(TOPICS)).not.toMatch(/meta-harness/i);
 });
 
-test("the left pane has one Help entry, with no list under it", () => {
+test("the left pane has one Help entry, with the list of sections under it", () => {
   expect(feature.nav).toHaveLength(1);
-  expect(feature.nav[0].history).toBeUndefined();
+  expect(feature.nav[0].history).toBeDefined();
 });
 
 test.each([
