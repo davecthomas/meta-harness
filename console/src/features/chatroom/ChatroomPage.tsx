@@ -1,13 +1,15 @@
-import { Button, Center, Drawer, Group, Loader, Select, Stack, Tabs, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
+import { Anchor, Button, Center, Drawer, Group, Loader, Select, Stack, Tabs, Text, TextInput, Title, UnstyledButton } from "@mantine/core";
 import { IconAdjustmentsHorizontal, IconBook2, IconGitBranch, IconMessages, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Holds, useMayChange } from "../../access";
 import { api } from "../../api";
+import { ReadFailed } from "../../components/ReadFailed";
 import { PageHeader, usePageTitle, usePhone } from "../../components/ui";
 import { readNow, useData } from "../../data";
 import { dateTimeWithZone } from "../../display";
 import { Activity, Agents, ready, speaker } from "./Agents";
-import { Composer, kinds, NoRepos } from "./Composer";
+import { Composer, kinds, NoRepos, type Draft } from "./Composer";
 import { Drafts, useDraft } from "./drafts";
 import { Newer, ReadProblem, usePages } from "./pages";
 import { Swimmer } from "./Swimmer";
@@ -50,7 +52,11 @@ function Notebook({ room }: { room: Room }) {
   const [filters, setFilters] = useState<Filters>({ view: "discussions" });
   const [words, setWords] = useState("");
   const [panel, setPanel] = useState(false);
-  const [picked, setPicked] = useState<Pick>();
+  // The ADR tab of Repos links here: `post` opens that post, and `change` proposes a change to that decision of the
+  // repo's ADR. The address drops it once that post's thread is open, or the person picks something else.
+  const [params, setParams] = useSearchParams();
+  const [post, change] = [params.get("post"), params.get("change")];
+  const [picked, setPicked] = useState<Pick | undefined>(post ? { thread: post, focus: post } : change ? "new" : undefined);
   const list = usePages(filters);
   const previous = useRef<HTMLElement | null>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -91,15 +97,19 @@ function Notebook({ room }: { room: Room }) {
       (target ?? results.current)?.focus({ preventScroll: true });
     } else if (phone && detail) content.current?.focus();
   }, [picked, phone]);
-  const back = () => setPicked("list");
+  const choose = (choice?: Pick) => {
+    setPicked(choice);
+    if (post || change) setParams({}, { replace: true });
+  };
+  const back = () => choose("list");
   const open = (choice: Pick) => {
     previous.current = document.activeElement as HTMLElement;
-    setPicked(choice);
+    choose(choice);
   };
   const filter = (next: Filters) => {
     previous.current = null;
     setFilters(next);
-    setPicked(undefined);
+    choose(undefined);
     if (results.current) results.current.scrollTop = 0;
   };
   const narrow = (id: string | null) => filter({ ...filters, repo_id: !id || id === ALL ? undefined : id });
@@ -131,6 +141,14 @@ function Notebook({ room }: { room: Room }) {
     </Stack>
   );
   const noRepos = !registered.loading && names?.length === 0;
+  const starting: Starting = {
+    names, drafts, room, back,
+    done: (entry) => {
+      if (entry.repo_id !== active && active !== ALL) filter({ ...filters, repo_id: entry.repo_id });
+      list.latest();
+      choose({ thread: entry.root_id });
+    },
+  };
   return (
     <Tabs value={active} onChange={narrow} keepMounted={false}>
       <Tabs.List aria-label="Repo" className="mh-tab-scroll">
@@ -188,15 +206,12 @@ function Notebook({ room }: { room: Room }) {
             </div>
           </section>
           <div className="chat-detail" hidden={phone && !detail} ref={content} tabIndex={-1}>
-            {newThread && mayChange ? (
-              <NewThread key={active} name={active} repo={repo} names={names} drafts={drafts} room={room} back={back}
-                done={(entry) => {
-                  if (entry.repo_id !== active && active !== ALL) filter({ ...filters, repo_id: entry.repo_id });
-                  list.latest();
-                  setPicked({ thread: entry.root_id });
-                }} />
+            {newThread && mayChange && change ? (
+              registered.loading ? <Loader m="md" size="sm" /> : <ChangeThread key={change} id={change} {...starting} />
+            ) : newThread && mayChange ? (
+              <NewThread key={active} name={active} repo={repo} {...starting} />
             ) : shown ? (
-              <Thread key={shown.focus ?? shown.thread} selected={shown} room={room} drafts={drafts} open={setPicked} back={back} log={log} />
+              <Thread key={shown.focus ?? shown.thread} selected={shown} room={room} drafts={drafts} open={choose} back={back} log={log} />
             ) : (
               <Center h="100%" p="lg">
                 <Stack gap="xs" align="center" c="dimmed">
@@ -227,10 +242,35 @@ function Result({ room, entry, log, selected, open }: { room: Room; entry: Entry
   );
 }
 
-function NewThread({ name, repo, names, room, drafts, back, done }: {
-  name: string; repo: string; names: string[] | null; room: Room; drafts: Drafts; back: () => void; done: (entry: Entry) => void;
-}) {
-  const form = useDraft(drafts, `new:${name}`, repo);
+// What each form that starts a thread takes.
+interface Starting {
+  names: string[] | null;
+  room: Room;
+  drafts: Drafts;
+  back: () => void;
+  done: (entry: Entry) => void;
+}
+
+// A proposal to change a decision of a repo's ADR. It starts a thread of its own, since the one the decision came from
+// is private to the person who made it.
+function ChangeThread({ id, ...starting }: Starting & { id: string }) {
+  const { data, error, more } = useData(api.decisions());
+  const repo = data?.find((one) => one.decisions.some((decision) => decision.id === id));
+  const title = repo?.decisions.find((decision) => decision.id === id)?.title;
+  if (repo && title) {
+    return <NewThread name={`change:${id}`} repo={repo.repo} start={{ kind: "proposal", subject: title, text: `Change this decision: ${title}\n\n` }} {...starting} />;
+  }
+  return (
+    <div className="chat-new">
+      {data ? (
+        <Text size="sm">Another decision replaced this one, or you can't read it now. <Anchor component={Link} to="/repos?tab=adr" inherit>See the current decisions</Anchor></Text>
+      ) : error ? <ReadFailed what="the decision" error={error} more={more} /> : <Loader size="sm" />}
+    </div>
+  );
+}
+
+function NewThread({ name, repo, start, names, room, drafts, back, done }: Starting & { name: string; repo: string; start?: Partial<Draft> }) {
+  const form = useDraft(drafts, `new:${name}`, repo, "message", start);
   return (
     <div className="chat-new">
       <Title order={2} size="h4">New thread</Title>

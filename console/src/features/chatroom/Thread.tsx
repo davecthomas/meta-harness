@@ -1,6 +1,7 @@
 import { Anchor, Avatar, Badge, Button, Group, Loader, Stack, Text, Title } from "@mantine/core";
 import { IconArrowLeft, IconCornerUpLeft, IconUser } from "@tabler/icons-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMayChange } from "../../access";
 import { Said } from "../../components/Said";
 import { dateTimeWithZone } from "../../display";
@@ -117,6 +118,10 @@ export function Thread({ selected, room, drafts, open, back, log }: {
     } else if (!feed.pinned && !ruling) list.scrollTop = list.scrollHeight;
   }, [jump, entries[0]?.id, last?.id, feed.loading, feed.pinned, top.refreshing, ruling]);
   const restore = () => opener.current?.focus();
+  // A link from another page names a post alone, and its thread is known once it is read.
+  useEffect(() => {
+    if (last && last.root_id !== thread) open({ ...selected, thread: last.root_id });
+  }, [last?.root_id]);
   const respond = (value?: Reply) => {
     if (value) {
       drafts.replies.set(thread, value);
@@ -205,7 +210,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
                 {entry.alternative && <Text size="sm" className="chat-text"><strong>Alternative: </strong>{entry.alternative}</Text>}
                 {entry.why && <Text size="sm" className="chat-text"><strong>{entry.kind === "insight" ? "Why it matters" : "Why"}: </strong><Said inline raw={entry.why} /></Text>}
                 {entry.rule && <Text size="sm" className="chat-text chat-quote">{entry.rule}</Text>}
-                {entry.decision_id && <Text size="xs" c="dimmed">In {entry.repo_name}'s ADR</Text>}
+                {entry.decision_id && <Anchor component={Link} to="/repos?tab=adr" size="xs">In {entry.repo_name}'s ADR</Anchor>}
                 <Source entry={entry} />
                 <AnswerState entry={entry} room={room} />
                 {entry.pair && !entry.parent_id && (

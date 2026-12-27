@@ -15,8 +15,9 @@ export class Drafts {
 }
 
 // Each editor is keyed by its target. An unchanged retry keeps the same request ID.
-export function useDraft(drafts: Drafts, key: string, repo: string, kind: PostKind = "message") {
-  const [draft, setDraft] = useState(() => drafts.text.get(key) ?? blank(repo, kind));
+// start: what a new draft already says.
+export function useDraft(drafts: Drafts, key: string, repo: string, kind: PostKind = "message", start: Partial<Draft> = {}) {
+  const [draft, setDraft] = useState(() => drafts.text.get(key) ?? { ...blank(repo, kind), ...start });
   const edit = (fields: Partial<Draft>) => {
     const next = { ...draft, ...fields, request: crypto.randomUUID() };
     drafts.text.set(key, next);

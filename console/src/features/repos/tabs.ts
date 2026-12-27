@@ -2,7 +2,7 @@ import { useSearchParams } from "react-router-dom";
 import { useAccess, type Area } from "../../access";
 
 export interface RepoTab {
-  value: "health" | "activity" | "settings";
+  value: "health" | "activity" | "adr" | "settings";
   label: string;
   to: string;
   // The area of the access table the tab shows (access.ts): it shows to whoever reads it.
@@ -15,6 +15,7 @@ export interface RepoTab {
 const TABS: RepoTab[] = [
   { value: "health", label: "Health", to: "/repos" },
   { value: "activity", label: "Activity", to: "/repos?tab=activity" },
+  { value: "adr", label: "ADR", to: "/repos?tab=adr" },
   { value: "settings", label: "Settings", to: "/repos?tab=settings", area: "repos" },
 ];
 

@@ -8,6 +8,7 @@ import { ErrorAlert, PageHeader, PartTitle, StatusBadge, usePageTitle } from "..
 import { KindPanel } from "../config/ConfigPage";
 import { issueUrl } from "../trackers/refs";
 import { Activity } from "./Activity";
+import { Adr } from "./Adr";
 import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
@@ -16,7 +17,7 @@ import { READS_AGAIN, useData } from "../../data";
 import { dateTimeWithZone, duration } from "../../display";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
-// the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
+// the pull requests Muxxy opened in each (Activity), what people decided about it (ADR), and the settings Muxxy keeps for it (Settings). Goals stay
 // the unit of work, and this page starts none. The code host shows the code, and every repo's name links there.
 
 // What a repo with no result says. A result is kept for the base branch's newest commit, so a repo has none
@@ -228,6 +229,7 @@ export function ReposPage() {
           <Health />
         </Tabs.Panel>
         <Tabs.Panel value="activity"><Activity /></Tabs.Panel>
+        <Tabs.Panel value="adr"><Adr /></Tabs.Panel>
         {tabs.some((t) => t.value === "settings") && <Tabs.Panel value="settings"><Settings /></Tabs.Panel>}
       </Tabs>
     </>
