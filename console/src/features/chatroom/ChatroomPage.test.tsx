@@ -1,6 +1,6 @@
 import { MantineProvider } from "@mantine/core";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST } from "../../action";
 import { changed, streamIs } from "../../data";
@@ -43,7 +43,12 @@ const confirm = async (name: string) => {
   await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name })); });
 };
 
-function show(rows: Entry[] = [entry], options: Partial<Room> = {}) {
+function Where() {
+  const here = useLocation();
+  return <div data-testid="where">{here.pathname + here.search}</div>;
+}
+
+function show(rows: Entry[] = [entry], options: Partial<Room> = {}, from = "/chatroom") {
   const state = { ...room, ...options };
   const paths: string[] = [];
   const sends: { path: string; body: Record<string, unknown> }[] = [];
@@ -57,6 +62,7 @@ function show(rows: Entry[] = [entry], options: Partial<Room> = {}) {
       const body = JSON.parse(String(init.body ?? "{}"));
       if (url.pathname === "/v1/repos") return json({ repos: [ticket, parcel].map((repo) => ({ name: repo.repo_name })) });
       if (url.pathname === "/v1/chatroom/room") return service.down ? json({}, 404) : json(state);
+      if (url.pathname === "/v1/repo-decisions") return json({ repos: [{ repo: ticket.repo_name, file: "AGENTS.md", decisions: [{ id: "d-3", title: "Print once" }] }] });
       if (url.pathname.endsWith("/draft") && !init.method) return json(service.form);
       const search = url.pathname === "/v1/chatroom/search";
       if (search) searches.push(body);
@@ -86,7 +92,7 @@ function show(rows: Entry[] = [entry], options: Partial<Room> = {}) {
     },
   };
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => service.respond(path, init));
-  render(<MantineProvider theme={theme} env="test"><MemoryRouter><ChatroomPage /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme} env="test"><MemoryRouter initialEntries={[from]}><ChatroomPage /><Where /></MemoryRouter></MantineProvider>);
   return service;
 }
 
@@ -265,7 +271,7 @@ test("every post but a decision and an open proposal can be made a decision, and
   const saved = within(screen.getByText("In the ADR.").closest("article")!);
   expect(saved.getByText("Print once")).toBeTruthy();
   expect(saved.getByText("Ask the clerk before a second print.")).toBeTruthy();
-  expect(saved.getByText("In kite/tickets's ADR")).toBeTruthy();
+  expect(saved.getByRole("link", { name: "In kite/tickets's ADR" }).getAttribute("href")).toBe("/repos?tab=adr");
 });
 
 test("a post becomes a decision under itself, and the thread's box comes back after the save", async () => {
@@ -280,6 +286,34 @@ test("a post becomes a decision under itself, and the thread's box comes back af
   await confirm("Save decision");
   expect(service.sends[0]).toMatchObject({ path: "/v1/chatroom/entries/a/decision", body: { seen: 1, verdict: "accept", text: "Print once." } });
   await screen.findByLabelText("Message");
+});
+
+test("the ADR tab's link opens a decision's post in its thread, and the address then drops it", async () => {
+  const other: Entry = { ...entry, id: "z", root_id: "z", seq: 9, subject: "Newest thread", text: "Another thread." };
+  show([entry, { ...entry, id: "a-2", seq: 2, parent_id: "a", text: "The post it came from." }, other], {}, "/chatroom?post=a-2");
+  const post = await screen.findByText("The post it came from.", { selector: ".chat-text" });
+  await waitFor(() => expect(document.activeElement).toBe(post.closest("article")));
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/chatroom"));
+  expect(screen.getByRole("button", { current: true }).textContent).toContain(entry.subject);
+});
+
+test("the ADR tab's link starts a proposal that names the decision, in its repo", async () => {
+  const service = show([entry], {}, "/chatroom?change=d-3");
+  expect((await screen.findByLabelText<HTMLTextAreaElement>("What do you recommend?")).value).toBe("Change this decision: Print once\n\n");
+  expect(screen.getByLabelText<HTMLInputElement>("Subject").value).toBe("Print once");
+  expect(screen.getByRole<HTMLInputElement>("combobox", { name: "Repo" }).value).toBe(ticket.repo_name);
+  fill("Alternative", "Keep it.");
+  fill("Why", "Paper costs.");
+  click("Post proposal");
+  await confirm("Post proposal");
+  expect(service.sends[0]).toMatchObject({ path: "/v1/chatroom/entries", body: { kind: "proposal", repo: ticket.repo_name, subject: "Print once", text: "Change this decision: Print once" } });
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/chatroom"));
+});
+
+test("a link to a decision that no longer stands says so and leads to the current ones", async () => {
+  show([entry], {}, "/chatroom?change=gone");
+  expect(await screen.findByText(/Another decision replaced this one/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "See the current decisions" }).getAttribute("href")).toBe("/repos?tab=adr");
 });
 
 test("a replaced target offers only decline, and the next proposal names the current decision", async () => {

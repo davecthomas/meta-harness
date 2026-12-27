@@ -170,8 +170,8 @@ test.each([
 });
 
 test.each([
-  [["operator", "admin"], ["/repos", "/repos?tab=activity", "/repos?tab=settings"]],
-  [["operator"], ["/repos", "/repos?tab=activity"]],
+  [["operator", "admin"], ["/repos", "/repos?tab=activity", "/repos?tab=adr", "/repos?tab=settings"]],
+  [["operator"], ["/repos", "/repos?tab=activity", "/repos?tab=adr"]],
 ])("roles %j: Repos opens in the pane to its page's tabs, with the open one marked", async (roles, addresses) => {
   forgetRepoHealth();
   vi.stubGlobal("fetch", (url: string) => {
