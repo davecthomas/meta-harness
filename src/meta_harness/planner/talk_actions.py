@@ -548,3 +548,96 @@ async def do(
         except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
             took.failed = talk_tools.WHY_NOT_READ
             return {"error": talk_tools.NOT_NOW}, True
+
+
+# The tool that opens a found page in the console, as the model calls it.
+OPEN = "open"
+# How long the console has to say whether it opened a page before the model is told it did not say.
+OPENED_WITHIN = 30.0
+NOT_A_PAGE = "That is not a page. Use `ask` for a question and `do` for a change."
+NO_OPENED_WORD = (
+    "The console has not said whether the page opened. Tell the person it may not have, and that they can open it "
+    "from the menu."
+)
+NOT_OPENED = "The console could not open that page. Tell the person to open it from the menu."
+WHY_NOT_A_PAGE = "Muxxy tried to open something that is not a page. Ask again."
+WHY_NOT_OPENED = "The console did not open the page. Open it from the menu."
+WHY_NO_OPENED_WORD = "The console did not say whether the page opened. Check the screen."
+OPEN_SCHEMA: dict[str, Any] = {
+    "name": OPEN,
+    "description": (
+        "Opens a page `find` returned, whose kind is `page`, in the person's console. Give its `id`, and the goal's "
+        "or the task's title when the page is about one."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The id `find` returned for the page."},
+            "goal": {"type": "string", "description": "The goal's title, or the words the person called it by."},
+            "task": {"type": "string", "description": "The task's title, or the words the person called it by."},
+        },
+        "required": ["id"],
+    },
+}
+_PLACE = re.compile(r":(goal|task)\b")
+
+
+def opened(console: Console, frame: dict[str, Any]) -> None:
+    """Takes the console's word on a page it was asked to open (its `opened` frame)."""
+    waits = console.waits.get(str(frame.get("id") or ""))
+    if waits is not None and not waits.done():
+        waits.set_result(frame)
+
+
+async def _open(
+    session: talk_tools.Session, console: Console, given: dict[str, Any], took: talk_tools.Took
+) -> tuple[dict[str, Any], bool]:
+    entry = _entry_of(session, str(given.get("id") or ""))
+    if entry is None:
+        return _refuse(took, WHY_NOT_FOUND, NOT_FOUND)
+    took.label = str(entry.get("says") or "")
+    address = str(entry.get("address") or "")
+    if talk_tools._kind(entry) != "page" or not address:
+        return _refuse(took, WHY_NOT_A_PAGE, NOT_A_PAGE)
+    about, title = {}, ""
+    for kind in dict.fromkeys(_PLACE.findall(address)):
+        one, instead = await thing(session, kind, given.get(kind))
+        if one is None and instead is not None:
+            return instead, False
+        if one is not None:
+            about[kind], title = one["id"], one["title"]
+    where = _PLACE.sub(lambda hole: urllib.parse.quote(about[hole.group(1)], safe=""), address)
+    call = f"o-{uuid.uuid4().hex[:12]}"
+    waits = console.waits[call] = asyncio.get_running_loop().create_future()
+    try:
+        await console.send("open", id=call, address=where)
+        said = await asyncio.wait_for(waits, OPENED_WITHIN)
+    except TimeoutError:
+        took.failed = WHY_NO_OPENED_WORD
+        return {"error": NO_OPENED_WORD}, True
+    finally:
+        console.waits.pop(call, None)
+    if not said.get("ok"):
+        took.refused = WHY_NOT_OPENED
+        return {"error": NOT_OPENED}, True
+    return {"opened": took.label, **({"about": title} if title else {})}, False
+
+
+async def open_page(
+    session: talk_tools.Session, console: Console, given: Any, took: talk_tools.Took | None = None
+) -> tuple[dict[str, Any], bool]:
+    """An `open` call's result and whether it is an error, as the gateway's `tool_result` takes them. The page is
+    one `find` returned in this conversation. Its address has the goal or the task filled in, and the console is
+    asked to open it. Nothing is raised: the gateway ends a conversation whose call goes unanswered."""
+    taken = given if isinstance(given, dict) else {}
+    session.called.append(OPEN)
+    took = talk_tools.Took() if took is None else took
+    with talk_tools.taking(took):
+        try:
+            return await passes.run("talk: the open tool", lambda: _open(session, console, taken, took))
+        except errors.MuxxyError as err:
+            took.failed = plain_words.scrub_detail(str(err))
+            return {"error": took.failed}, True
+        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
+            took.failed = talk_tools.WHY_NOT_READ
+            return {"error": talk_tools.NOT_NOW}, True

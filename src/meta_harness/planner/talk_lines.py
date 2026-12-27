@@ -34,7 +34,13 @@ from meta_harness.work import Work
 # no tool call; the answer asked the person for more.
 RAN, ASKED, REFUSED, FAILED, ANSWERED, UNCLEAR = "ran", "asked", "refused", "failed", "answered", "unclear"
 # The tools a line names. A tool the model made up is named by none.
-TOOLS = (*(tool.name for tool in talk_tools.TOOLS), talk_commands.TOOL, talk_actions.TOOL, talk_actions.DO)
+TOOLS = (
+    *(tool.name for tool in talk_tools.TOOLS),
+    talk_commands.TOOL,
+    talk_actions.TOOL,
+    talk_actions.DO,
+    talk_actions.OPEN,
+)
 # How many of a person's conversations the log serves, and the longest reason a line keeps.
 CONVERSATIONS, REASON_MOST = 50, 300
 # What a person asked about, by the tool that answered, and by the goal's or the task's title once it is known.
@@ -140,6 +146,12 @@ def _says(line: Line) -> str:
         named = f", '{line.about_title}'" if line.about_title else ""
         what = f"Understood: {line.label.rstrip('.')}{named}." if line.label else "Understood a change."
         refused = "Not done:"
+    elif line.tool == talk_actions.OPEN:
+        named = f", '{line.about_title}'" if line.about_title else ""
+        what, refused = (
+            (f"Understood: {line.label.rstrip('.')}{named}." if line.label else "Understood a page."),
+            "Not opened:",
+        )
     elif line.tool == talk_commands.TOOL:
         named = f", '{line.about_title}'" if line.about_title else ""
         what, refused = (f"Understood: {line.label}{named}." if line.label else "Understood a command."), "Not run:"
