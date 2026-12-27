@@ -115,6 +115,7 @@ const JOBS: [string, string][] = [
   ["similar_goals", "Find similar goals"],
   ["talk", "Talk with Muxxy"],
   ["chatroom", "Agent Chat"],
+  ["decision", "Write an architecture decision"],
 ];
 
 export function jobName(key: string): string {

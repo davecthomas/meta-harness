@@ -92,8 +92,9 @@ def text(chain: Sequence[Link]) -> prompts.Prompt:
 
 def after(prompt: prompts.Prompt, chain: Sequence[Link]) -> prompts.Prompt:
     """A prompt with the chain after it. It goes last, after the charter and the writing rules, so the chain's last
-    skill has the final word. The call's cost record names the chain's prompt beside the caller's."""
-    return prompts.joined("\n\n", [prompt, text(chain)])
+    skill has the final word. The call's cost record names the chain's prompt beside the caller's. An answer that runs
+    no skill, such as a list of names, has an empty chain, and its prompt stays as it is."""
+    return prompts.joined("\n\n", [prompt, text(chain)]) if chain else prompt
 
 
 async def ask(

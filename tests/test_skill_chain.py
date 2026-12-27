@@ -91,3 +91,7 @@ async def test_a_chain_is_one_call_with_the_skills_last_and_the_rest_as_the_call
     assert (first, prompt, sent, named) == ([work, "report", "openai:m"], PROMPT, schema, given)
     assert str(system) == f"{SYSTEM}\n\n{skill_chain.text(chain)}"
     assert [use.partition("@")[0] for use in system.uses] == ["chatroom-name", "skill-chain"]
+
+
+def test_an_empty_chain_leaves_the_prompt_as_it_is() -> None:
+    assert skill_chain.after(SYSTEM, []) is SYSTEM

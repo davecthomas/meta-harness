@@ -6,7 +6,7 @@ import { CHECK_FIRST } from "../../action";
 import { changed, streamIs } from "../../data";
 import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
-import { chatroomApi as api, type Entry, type Room } from "./api";
+import { chatroomApi as api, type DecisionDraft, type Entry, type Room } from "./api";
 import { ChatroomPage } from "./ChatroomPage";
 import { fieldError } from "./Composer";
 
@@ -48,14 +48,16 @@ function show(rows: Entry[] = [entry], options: Partial<Room> = {}) {
   const paths: string[] = [];
   const sends: { path: string; body: Record<string, unknown> }[] = [];
   const searches: Record<string, unknown>[] = [];
+  const form: DecisionDraft = { problem: "Turn on agents to have the ADR agent write this decision.", model: "model-a", adds: true, file: "AGENTS.md", draft: null, writing: false, failed: null };
   const service = {
-    rows, paths, sends, searches, state, down: false, writeStatus: 200,
+    rows, paths, sends, searches, state, form, down: false, writeStatus: 200,
     respond(path: string, init: RequestInit) {
       paths.push(path);
       const url = new URL(path, "http://console.test");
       const body = JSON.parse(String(init.body ?? "{}"));
       if (url.pathname === "/v1/repos") return json({ repos: [ticket, parcel].map((repo) => ({ name: repo.repo_name })) });
       if (url.pathname === "/v1/chatroom/room") return service.down ? json({}, 404) : json(state);
+      if (url.pathname.endsWith("/draft") && !init.method) return json(service.form);
       const search = url.pathname === "/v1/chatroom/search";
       if (search) searches.push(body);
       if (init.method && !search) {
@@ -222,11 +224,12 @@ test("an optional decision starts unselected, cancels without a send, then settl
   expect(service.sends).toEqual([]);
   click("Settle proposal");
   fireEvent.click(screen.getByRole("radio", { name: "Accept" }));
+  await screen.findByText("Turn on agents to have the ADR agent write this decision.");
   fill("What stands now?", "Only retry unsent tickets.");
   fill("Why", "The printer forgets.");
   click("Save decision");
   await confirm("Save decision");
-  expect(service.sends).toEqual([{ path: "/v1/chatroom/proposals/p/decision", body: {
+  expect(service.sends).toEqual([{ path: "/v1/chatroom/entries/p/decision", body: {
     request_id: expect.any(String), seen: 2, verdict: "accept", text: "Only retry unsent tickets.", why: "The printer forgets.",
   } }]);
   await screen.findByLabelText("Message");
@@ -236,6 +239,7 @@ test("an objection during a ruling never silently updates the sequence the owner
   const service = show([entry, proposal]);
   const settle = await screen.findByRole("button", { name: "Settle proposal" });
   await act(async () => { fireEvent.click(settle); });
+  fireEvent.click(screen.getByRole("radio", { name: "Decline" }));
   fill("Why", "My reasons");
   service.rows.push(reply(3));
   await act(() => changed({ kinds: ["chatroom"] }));
@@ -246,6 +250,36 @@ test("an objection during a ruling never silently updates the sequence the owner
   click("Settle proposal");
   expect(await screen.findByDisplayValue("My reasons")).toBeTruthy();
   expect(service.sends).toEqual([]);
+});
+
+test("every post but a decision and an open proposal can be made a decision, and an old one can go into the ADR", async () => {
+  const decision: Entry = { ...entry, kind: "decision", id: "d", seq: 5, state: "accepted", verdict: "accept" };
+  show([entry, proposal, { ...proposal, id: "settled", seq: 3, state: "settled", verdict_choices: [] },
+    { ...decision, id: "old", seq: 4, decision_id: null, text: "Only in the room." },
+    { ...decision, decision_id: "repo-1", title: "Print once", rule: "Ask the clerk before a second print.", text: "In the ADR." },
+    { ...decision, id: "no", seq: 6, state: "declined", verdict: "decline", decision_id: null, text: "Turned down." }]);
+  await screen.findByText("In the ADR.");
+  const button = (words: string) => within(screen.getByText(words).closest("article")!).queryByRole("button", { name: /decision|Settle|ADR/ })?.textContent;
+  expect([entry.text, "Only in the room.", "In the ADR.", "Turned down."].map(button)).toEqual(["Make this a decision", "Add to the repo's ADR", undefined, undefined]);
+  expect(screen.getAllByText(proposal.text).map((post) => within(post.closest("article")!).getByRole("button", { name: /decision|Settle/ }).textContent)).toEqual(["Settle proposal", "Make this a decision"]);
+  const saved = within(screen.getByText("In the ADR.").closest("article")!);
+  expect(saved.getByText("Print once")).toBeTruthy();
+  expect(saved.getByText("Ask the clerk before a second print.")).toBeTruthy();
+  expect(saved.getByText("In kite/tickets's ADR")).toBeTruthy();
+});
+
+test("a post becomes a decision under itself, and the thread's box comes back after the save", async () => {
+  const service = show([entry]);
+  await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Make this a decision" })); });
+  const form = within(screen.getByRole("group", { name: "Make this a decision" }));
+  expect(form.getByText(/Turn on agents/).closest("article")?.id).toBe("chat-a");
+  expect(screen.queryByLabelText("Message")).toBeNull();
+  fill("What stands now?", "Print once.");
+  fill("Why", "Paper costs.");
+  click("Save decision");
+  await confirm("Save decision");
+  expect(service.sends[0]).toMatchObject({ path: "/v1/chatroom/entries/a/decision", body: { seen: 1, verdict: "accept", text: "Print once." } });
+  await screen.findByLabelText("Message");
 });
 
 test("a replaced target offers only decline, and the next proposal names the current decision", async () => {

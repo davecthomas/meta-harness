@@ -6,7 +6,8 @@ import { Said } from "../../components/Said";
 import { dateTimeWithZone } from "../../display";
 import { AnswerState, ready, Source, speaker } from "./Agents";
 import { Comparison, StopComparison } from "./Comparison";
-import { Composer, DecisionForm, kinds } from "./Composer";
+import { Composer, kinds } from "./Composer";
+import { DecisionForm, decides } from "./DecisionForm";
 import { useDraft, type Drafts, type Reply } from "./drafts";
 import { Newer, usePages } from "./pages";
 import type { Entry, Room } from "./api";
@@ -38,6 +39,8 @@ export interface Selection {
 interface Ruling {
   id: string;
   seen: number;
+  // The button that opened the form. When the post no longer has it, the thread changed.
+  said: string;
 }
 
 export function Thread({ selected, room, drafts, open, back, log }: {
@@ -128,7 +131,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
     if (seen == null) return;
     settleButton.current = button;
     feed.pin();
-    setRuling({ id: entry.id, seen });
+    setRuling({ id: entry.id, seen, said: decides(entry) ?? "" });
   };
   const cancelDecision = () => {
     setRuling(undefined);
@@ -176,6 +179,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
           const proposal = entry.kind === "proposal" && entry.state === "open";
           const replaced = proposal && entry.replaces_id && !entry.verdict_choices.includes("accept");
           const current = entry.state === "accepted" && !entry.replaced_by;
+          const decide = decides(entry);
           const deciding = ruling && entry.id === ruling.id;
           const link = (id: string, label: string) => <Anchor component="button" type="button" size="sm" onClick={() => setJump(id)}>{label}</Anchor>;
           return (
@@ -196,9 +200,12 @@ export function Thread({ selected, room, drafts, open, back, log }: {
                     {link(entry.parent_id, `In reply to ${parent ? speaker(room, parent) : "earlier post"}`)}
                   </Group>
                 )}
+                {entry.title && <Text fw={600}>{entry.title}</Text>}
                 <div className="chat-text">{entry.text}</div>
                 {entry.alternative && <Text size="sm" className="chat-text"><strong>Alternative: </strong>{entry.alternative}</Text>}
                 {entry.why && <Text size="sm" className="chat-text"><strong>{entry.kind === "insight" ? "Why it matters" : "Why"}: </strong><Said inline raw={entry.why} /></Text>}
+                {entry.rule && <Text size="sm" className="chat-text chat-quote">{entry.rule}</Text>}
+                {entry.decision_id && <Text size="xs" c="dimmed">In {entry.repo_name}'s ADR</Text>}
                 <Source entry={entry} />
                 <AnswerState entry={entry} room={room} />
                 {entry.pair && !entry.parent_id && (
@@ -230,13 +237,13 @@ export function Thread({ selected, room, drafts, open, back, log }: {
                       <Button variant="subtle" size="compact-sm" onClick={() => respond({ id: entry.id, kind: "proposal", replace: current })}>{current ? "Propose a change" : "Propose"}</Button>
                     )}
                     {allowed && entry.kind === "insight" && !entry.pair && <Button variant="subtle" size="compact-sm" onClick={() => setCompare(entry.id)}>Compare</Button>}
-                    {proposal && entry.verdict_choices.length > 0 && (
-                      <Button variant="default" size="compact-sm" disabled={!!newer || seen == null || !!feed.notice || top.refreshing} onClick={(e) => settle(entry, e.currentTarget)}>Settle proposal</Button>
+                    {decide && (
+                      <Button variant="default" size="compact-sm" disabled={!!newer || seen == null || !!feed.notice || top.refreshing} onClick={(e) => settle(entry, e.currentTarget)}>{decide}</Button>
                     )}
                   </Group>
                 )}
-                {deciding && <Decide drafts={drafts} proposal={entry} ruling={ruling}
-                  changed={!!newer || ruling.seen !== seen || !proposal} latest={reviewLatest} done={done} cancel={cancelDecision} />}
+                {deciding && <DecisionForm drafts={drafts} entry={entry} seen={ruling.seen}
+                  changed={!!newer || ruling.seen !== seen || ruling.said !== decide} latest={reviewLatest} done={done} cancel={cancelDecision} />}
               </Stack>
             </article>
           );
@@ -260,21 +267,5 @@ function ReplyBox({ drafts, room, last, reply, target, cancel, done, allowed }: 
   return (
     <Composer {...form} room={room} repos={null} parent={reply?.id ?? last.root_id} reply={target} replace={reply?.replace}
       cancel={reply ? cancel : undefined} done={() => { form.clear(); done(); }} allowed={allowed} />
-  );
-}
-
-function Decide({ drafts, proposal, ruling, changed, latest, done, cancel }: {
-  drafts: Drafts; proposal: Entry; ruling: Ruling; changed: boolean; latest: () => void; done: () => void; cancel: () => void;
-}) {
-  const form = useDraft(drafts, `decision:${proposal.id}`, proposal.repo_name);
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    ref.current?.scrollIntoView({ block: "nearest" });
-    ref.current?.querySelector("input")?.focus({ preventScroll: true });
-  }, []);
-  return (
-    <div ref={ref}>
-      <DecisionForm {...form} seen={ruling.seen} proposal={proposal} changed={changed} latest={latest} cancel={cancel} done={() => { form.clear(); done(); }} />
-    </div>
   );
 }

@@ -34,6 +34,7 @@ KINDS = {
     "talk": "talk",
     "speech": "talk",
     "chatroom": "chatroom",
+    "decision": "chatroom",
     "clean_up": "writing",
     "writing": "writing",
     "plan": "planning",

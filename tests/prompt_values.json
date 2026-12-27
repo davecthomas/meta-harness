@@ -1,4 +1,7 @@
 {
+ "adr-decision": [],
+ "adr-input": ["records"],
+ "adr-reader": ["tone"],
  "already-done-said-nothing": [],
  "already-done-v2": ["answer", "base", "checks", "description", "repo", "title", "writing_rules"],
  "chatroom-input": ["records"],

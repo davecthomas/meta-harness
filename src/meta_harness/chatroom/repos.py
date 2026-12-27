@@ -83,8 +83,9 @@ async def _renamed(scope: dict) -> dict:
     raise errors.NotNow(ACCESS)
 
 
-async def check(scope: dict) -> None:
-    """Recheck a saved source. A rename keeps its identity, a transfer or visibility change ends access."""
+async def check(scope: dict) -> dict:
+    """Recheck a saved source, and return it under its current name. A rename keeps its identity, a transfer or
+    visibility change ends access."""
     name = scope.get("repo_name") if isinstance(scope, dict) else None
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise errors.NotNow(ACCESS)
@@ -96,3 +97,4 @@ async def check(scope: dict) -> None:
         current = await _renamed(scope)
     if any(scope.get(key) != current[key] for key in ("repo_id", "account_id", "visibility")):
         raise errors.NotNow(ACCESS)
+    return current

@@ -138,11 +138,19 @@ JOBS: tuple[Job, ...] = (
         optional=True,
         many=True,
     ),
+    Job(
+        "decision",
+        "Write an architecture decision",
+        "The ADR agent in Agent Chat writes a decision, and the rule it puts into the repo's AGENTS.md. With no model, "
+        "a person types each decision",
+        optional=True,
+        many=True,
+    ),
 )
 BY_KEY = {job.key: job for job in JOBS}
 # The jobs added after documents were saved: a saved document may lack them, and `upgraded` adds each with the
 # default model config/planner.json names. Every other job must be in a document.
-ADDED_LATER = ("health_issue", "health_check", "talk", "chatroom")
+ADDED_LATER = ("health_issue", "health_check", "talk", "chatroom", "decision")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -182,18 +190,13 @@ def _with_fallbacks(key: str, models: list[str], planner: dict[str, Any]) -> lis
     return [*models, *(str(m) for m in more if str(m) not in models)]
 
 
-def _defaults(key: str, planner: dict[str, Any]) -> list[str]:
+def defaults(key: str, planner: dict[str, Any]) -> list[str]:
     """The order a job uses with files or a saved version from before the job existed."""
     section = planner.get(key)
     if not isinstance(section, dict):
         return []
     first = _calls(_model(section.get("engine"), section.get("model")))
     return _with_fallbacks(key, first["models"], planner)
-
-
-def chatroom_defaults(planner: dict[str, Any]) -> list[str]:
-    """Use the same Agent Chat order for file-only deployments as for older saved versions."""
-    return _defaults("chatroom", planner)
 
 
 def classifiers(router: dict[str, Any]) -> list[str]:
@@ -227,7 +230,7 @@ def _with_added_jobs(jobs: dict[str, Any]) -> dict[str, Any]:
     if not missing:
         return jobs
     planner = planner_file()
-    return {**jobs, **{key: {"models": _defaults(key, planner)} for key in missing}}
+    return {**jobs, **{key: {"models": defaults(key, planner)} for key in missing}}
 
 
 def inherits_embedding(document: dict[str, Any]) -> bool:
@@ -290,6 +293,7 @@ def derive(
             "health_check": _calls(filed("health_check")),
             "talk": _calls(filed("talk")),
             "chatroom": _calls(filed("chatroom")),
+            "decision": _calls(filed("decision")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _embedding(planning, planner),
         },

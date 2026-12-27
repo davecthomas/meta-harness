@@ -9,7 +9,7 @@ import pytest
 from psycopg import Connection, errors as pg_errors, sql
 
 from meta_harness import call_provenance, db, errors, inbound, migrations, outbound, row_rules
-from meta_harness.chatroom import store
+from meta_harness.chatroom import drafts, store
 from meta_harness.planner import muxxy_devs
 from meta_harness.work import Work
 
@@ -115,6 +115,7 @@ def test_every_room_table_is_private_even_on_a_wide_read(conn: Connection, room:
     proposal = _post(room, owner, "proposal", parent_id=first["id"])
     _run(room, owner)
     room.execute("INSERT INTO chatroom.chat_note (owner, start_event_id, text) VALUES (%s, 'start', 'note')", (owner,))
+    drafts.begin(room, owner, proposal["id"], "ask", "Keep it to paper tickets.")
     room.commit()
     for role in ("user", "admin"):
         other = f"{role}-{uuid4().hex}@example.com"
@@ -324,11 +325,35 @@ def test_a_decision_needs_the_last_objection_but_no_activity_in_another_thread(r
     with pytest.raises(errors.NotNow, match="already exists"):
         _decide(room, owner, proposal, objection["seq"], verdict="decline", request_id="rule")
     with pytest.raises(errors.NotNow, match="latest replies"):
-        _decide(room, owner, proposal, correction["seq"])
+        _decide(room, owner, proposal, correction["seq"], verdict="decline")
     for statement in ("UPDATE chatroom.chat_entry SET text = 'edited'", "DELETE FROM chatroom.chat_entry"):
         with pytest.raises(pg_errors.CheckViolation), room.transaction():
             room.execute(statement + " WHERE owner = %s AND id = %s", (owner, proposal["id"]))
     assert store.get(room, owner, proposal["id"]) == settled
+
+
+def test_a_decision_starts_from_any_post_but_a_decision_and_only_an_open_proposal_can_be_declined(
+    room: Connection, owner: str
+) -> None:
+    insight = _post(room, owner, "insight")
+    with pytest.raises(errors.YoursToFix, match="Choose a proposal"):
+        _decide(room, owner, insight, insight["seq"], verdict="decline")
+    made = _decide(room, owner, insight, insight["seq"])
+    ruling = made["decision"]
+    assert (ruling["parent_id"], ruling["proposal_id"], ruling["state"]) == (insight["id"], None, "accepted")
+    assert made["affected"] == [], "the post it came from stays as it was"
+    with pytest.raises(errors.YoursToFix, match="a decision already"):
+        _decide(room, owner, ruling, ruling["seq"])
+
+    proposal = _post(room, owner, "proposal")
+    settled = _decide(room, owner, proposal, proposal["seq"])["decision"]
+    declined = _post(room, owner, "proposal")
+    ended = _decide(room, owner, declined, declined["seq"], verdict="decline")["decision"]
+    with pytest.raises(errors.YoursToFix, match="Choose an accepted decision"):
+        store.links(room, owner, ended["id"], "accept", None, again=True)
+    again = _decide(room, owner, proposal, settled["seq"])["decision"]
+    assert (settled["proposal_id"], again["proposal_id"]) == (proposal["id"], None), "a proposal is settled once"
+    assert again["parent_id"] == proposal["id"]
 
 
 @pytest.mark.overlapping

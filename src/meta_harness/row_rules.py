@@ -87,6 +87,7 @@ BY_TASK = (
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
 # Knowing a task, even as its operator, gives no access to its owner's room.
 BY_OWNER = (
+    "chatroom.chat_draft",
     "chatroom.chat_entry",
     "chatroom.chat_note",
     "chatroom.chat_pair",

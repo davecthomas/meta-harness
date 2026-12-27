@@ -170,7 +170,7 @@ async def test_a_rename_keeps_the_scope_and_leaves_the_posting_name_alone(host: 
     if not keep_old_name:
         host.offers.clear()
     host.offers.append({"id": 12, "name": "kiteyard/receipts", "access": "write"})
-    assert await repos.check(saved) is None
+    assert await repos.check(saved) == {**SCOPE, "repo_name": "Kiteyard/Receipts"}
     assert host.reads[-1] == (OWNER, NAME if keep_old_name else "kiteyard/receipts")
     assert saved == SCOPE
     assert await repos.resolve("kiteyard/receipts") == {**SCOPE, "repo_name": "Kiteyard/Receipts"}

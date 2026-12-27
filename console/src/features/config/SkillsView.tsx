@@ -211,6 +211,8 @@ export const USED_BY_MUXXY: Record<string, string> = {
   "chat-enthusiast": "The Enthusiast in Agent Chat explains what a change enables",
   "chat-historian": "The Historian in Agent Chat checks earlier decisions",
   "chat-minimalist": "The Minimalist in Agent Chat looks for a simpler design",
+  "adr-review": "The ADR agent in Agent Chat follows it when it writes a decision",
+  "agents-md-rule": "The ADR agent in Agent Chat follows it when it writes the decision's rule",
   "review-core": "Every review Muxxy runs follows it first: of a plan, a document or a pull request",
   "pull-request-review": "Every review of a pull request follows it",
 };

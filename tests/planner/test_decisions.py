@@ -197,6 +197,16 @@ def test_a_replaced_decisions_rule_reaches_no_run_and_the_new_rule_takes_its_lin
 
 
 @pytest.mark.db
+def test_a_new_decision_is_weighed_against_the_file_a_run_last_read_and_the_decisions_that_stand(repo):  # noqa: F811
+    assert decisions.standing(repo) == decisions.Standing("AGENTS.md", None, []), "no run has read it"
+    lessons.seen(repo, uuid.uuid4().hex, "# Rules", "", "CLAUDE.md")
+    old = decisions.save(_new(repo, OLD, title="Receipts go"))
+    new = decisions.save(_new(repo, replaces=[old]))
+    found = decisions.standing(repo.upper())
+    assert (found.file, found.text, [one["id"] for one in found.decisions]) == ("CLAUDE.md", "# Rules", [new])
+
+
+@pytest.mark.db
 def test_a_decision_is_replaced_once(repo):  # noqa: F811
     old = decisions.save(_new(repo, OLD))
     decisions.save(_new(repo, replaces=[old]))

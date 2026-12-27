@@ -162,7 +162,7 @@ async def test_the_largest_request_holds_every_voice_then_the_plain_skill_told_t
     # The records' room counts the two quotes around them.
     await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * (tools.CONTEXT_BYTES - 2), schema)
     [request] = gateway.seen
-    assert len(request.content) <= model.MOST_REQUEST_BYTES
+    assert len(request.content) <= model.TURN.max_bytes
     system = json.loads(request.content)["system_prompt"]
     reader = prompts.render("chatroom-reader", tone="formal")
     parts = [
@@ -231,7 +231,9 @@ def test_an_old_file_model_neither_stops_startup_nor_overrides_saved_chat(
     gateway: Gateway, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        ai_models, "planner_file", lambda: {"chatroom": {"engine": "claude", "model": "claude-sonnet-4-5"}}
+        ai_models,
+        "planner_file",
+        lambda: dict.fromkeys(user_keys.OWN_KEYS, {"engine": "claude", "model": "claude-sonnet-4-5"}),
     )
     model.check_settings()
     monkeypatch.setattr(ai_models, "call_models", lambda job: ORDER)
@@ -416,7 +418,7 @@ async def test_the_deployment_cap_still_counts_other_payers(gateway: Gateway, mo
 
 async def test_an_overlong_input_never_reaches_the_gateway(gateway: Gateway) -> None:
     with pytest.raises(ai.AiError, match="too long"):
-        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * model.MOST_REQUEST_BYTES, {})
+        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * model.TURN.max_bytes, {})
     assert not gateway.seen
 
 

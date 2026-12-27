@@ -11,6 +11,8 @@
     "chat-enthusiast",
     "chat-historian",
     "chat-minimalist",
+    "adr-review",
+    "agents-md-rule",
     "review-core",
     "pull-request-review"
   ],

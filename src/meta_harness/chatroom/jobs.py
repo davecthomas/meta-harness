@@ -4,7 +4,7 @@ import asyncio
 from functools import partial
 
 from meta_harness import db, owners, passes
-from meta_harness.chatroom import agents, changes, notes
+from meta_harness.chatroom import agents, changes, decisions, drafts, notes
 from meta_harness.planner import users
 from meta_harness.work import Work
 
@@ -27,8 +27,9 @@ def _due(start: str | None, tasks: frozenset[str]) -> list[tuple[str, str]]:
                 """SELECT owner FROM chatroom.chat_room WHERE revision > announced_revision
                    UNION SELECT owner FROM chatroom.chat_turn WHERE state IN ('queued', 'claimed')
                    UNION SELECT owner FROM chatroom.chat_note WHERE state = 'pending'
+                   UNION SELECT owner FROM chatroom.chat_draft WHERE state = 'writing' AND started_at < now() - %s
                    UNION SELECT owner FROM chatroom.chat_run WHERE ended_at IS NULL OR ended_at >= now() - %s""",
-                (notes.GRACE,),
+                (drafts.CUT_OFF, notes.GRACE),
             ).fetchall()
         if not rows:
             return []
@@ -62,6 +63,7 @@ async def resume(start: str | None = None, *, replies: bool = True, tasks: froze
         with Work.as_user(owner, role).run():
             if not start:
                 await passes.part("check Chatroom tasks", partial(notes.refresh, owner, tasks))
+                await passes.part("end decisions cut off", partial(decisions.recover, owner))
             if replies:
                 await passes.part("Chatroom replies", partial(agents.run, owner, role))
             await passes.part("announce Chatroom", partial(changes.announce, owner))
