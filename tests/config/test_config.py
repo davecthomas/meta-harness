@@ -1178,7 +1178,7 @@ def test_only_a_sysadmin_can_apply_a_choice_from_the_panel(expiring, as_planner)
     assert as_planner.get("/v1/config/catalog", headers=_as("user")).json()["service_version"] == "3.3.0"
     rows = as_planner.get(PAGE, headers=_as("user")).json()["to_replace"]
     assert [row["model"]["name"] for row in rows] == [VOICE, SEARCH]
-    assert rows[1]["used_by"] == ["Find similar goals"]
+    assert rows[1]["used_by"] == ["Find similar goals", "Match what a person asks for"]
     assert rows[1]["choices"][0]["name"] == NEXT_SEARCH
     body = {"replacements": {SEARCH: NEXT_SEARCH}}
     assert as_planner.post(REPLACE, json=body, headers=_as("user")).status_code == 403

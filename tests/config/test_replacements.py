@@ -139,7 +139,7 @@ def test_the_inherited_embedding_model_is_in_use_and_the_swap_becomes_the_jobs_o
         {"jobs": {"similar_goals": {"models": []}}}, planning={"similar_goals": {"model": EMBED}}
     )
     row = next(row for row in to_replace(document, model_catalog) if row["model"]["name"] == EMBED)
-    assert row["used_by"] == ["Find similar goals"]
+    assert row["used_by"] == ["Find similar goals", "Match what a person asks for"]
 
     changed, _ = replaced(document, {EMBED: "openai:text-embedding-3-large"}, model_catalog)
 

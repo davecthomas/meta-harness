@@ -113,6 +113,7 @@ const JOBS: [string, string][] = [
   ["health_issue", "Summarize System health problems"],
   ["health_check", "Check a System health problem"],
   ["similar_goals", "Find similar goals"],
+  ["talk_find", "Match what a person asks for"],
   ["talk", "Talk with Muxxy"],
   ["chatroom", "Agent Chat"],
   ["decision", "Write an architecture decision"],

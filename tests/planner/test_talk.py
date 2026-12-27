@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketDenialResponse
 
 from meta_harness import inbound, owners, remote, said, spend, user_keys
+from meta_harness import work as works
 from meta_harness.config import skills
 from meta_harness.planner import talk, talk_api, talk_tools
 from talk_people import Person
@@ -423,9 +424,15 @@ def test_the_conversations_instructions_are_a_locked_skill_and_every_tool_is_dec
     talk.check_settings()
     assert talk.SKILL in skills.locked()
     told = talk.instructions()
-    assert told.name == "talk" and "Say only what a tool returned" in told.text
+    assert told.name == "talk_role" and "Say only what a tool returned" in told.text
     assert [tool["name"] for tool in talk_tools.schemas()] == list(talk_tools.BY_NAME)
     for tool in talk_tools.schemas():
         assert tool["description"] and tool["input_schema"]["type"] == "object"
         # The model is told of every tool the skill names, and the skill names every tool.
         assert f"`{tool['name']}`" in skills.shipped_text(talk.SKILL)
+
+
+@pytest.mark.parametrize(("role", "says"), [("admin", talk.SYSADMIN), ("user", talk.NOT_SYSADMIN)])
+def test_the_instructions_tell_the_model_the_persons_role(role: str, says: str):
+    with works.Work.as_user("ana@example.test", role=role).run():
+        assert says in talk.instructions().text

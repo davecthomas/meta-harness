@@ -44,6 +44,7 @@ KINDS = {
     "lessons": "planning",
     "embed": "planning",
     "similar_goals": "planning",
+    "talk_find": "talk",
     "report": "narratives",
     "narratives": "narratives",
     "pr_review": "review",

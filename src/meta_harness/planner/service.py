@@ -176,6 +176,7 @@ from meta_harness.planner import (
     suggestions,
     updates,
     similar_goals,
+    talk_catalog,
     sizing_api,
     spec_draft,
     spec_files,
@@ -2267,6 +2268,7 @@ def create_app(
     overview.check_settings()
     narratives.check_settings()
     similar_goals.check_settings()
+    talk_catalog.check_settings()
     writing_rules.check_settings()
     charter.check_settings()
     prompts.check_settings()

@@ -122,6 +122,16 @@ JOBS: tuple[Job, ...] = (
         fallback=False,
         catalog="embedding",
     ),
+    # One model: two embedding models' numbers cannot be compared. optional: with none, a request is matched by
+    # its words. The deployment pays for it (user_keys_api.DEPLOYMENT_PAYS).
+    Job(
+        "talk_find",
+        "Match what a person asks for",
+        "Turns what a person asks Muxxy for, and the phrases it can match, into numbers to compare",
+        fallback=False,
+        optional=True,
+        catalog="embedding",
+    ),
     # One model and no second: a conversation cannot move to another model halfway. optional: with none,
     # nobody can talk.
     Job(
@@ -150,7 +160,7 @@ JOBS: tuple[Job, ...] = (
 BY_KEY = {job.key: job for job in JOBS}
 # The jobs added after documents were saved: a saved document may lack them, and `upgraded` adds each with the
 # default model config/planner.json names. Every other job must be in a document.
-ADDED_LATER = ("health_issue", "health_check", "talk", "chatroom", "decision")
+ADDED_LATER = ("health_issue", "health_check", "talk", "talk_find", "chatroom", "decision")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -292,6 +302,7 @@ def derive(
             "health_issue": _calls(filed("health_issue")),
             "health_check": _calls(filed("health_check")),
             "talk": _calls(filed("talk")),
+            "talk_find": _calls(filed("talk_find")),
             "chatroom": _calls(filed("chatroom")),
             "decision": _calls(filed("decision")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
