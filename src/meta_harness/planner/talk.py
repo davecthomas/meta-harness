@@ -36,7 +36,16 @@ from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
 from meta_harness import talk_frames
 from meta_harness import work as works
 from meta_harness.config import skills as shipped_skills
-from meta_harness.planner import planning, talk_actions, talk_commands, talk_lines, talk_tools, talk_turns, voice
+from meta_harness.planner import (
+    planning,
+    talk_actions,
+    talk_catalog,
+    talk_commands,
+    talk_lines,
+    talk_tools,
+    talk_turns,
+    voice,
+)
 
 log = logging.getLogger("meta_harness.planner.talk")
 
@@ -112,6 +121,8 @@ class _Held:
     id: str = ""
     usd: Decimal = Decimal(0)
     opened: bool = False
+    # Set once Muxxy's opening words are sent: a frame the person sent before that waits for it, so it is a reply.
+    greeted: asyncio.Event = field(default_factory=asyncio.Event)
     # The last things said, for a conversation opened again to go on from. Kept only while it runs.
     said: list[dict[str, str]] = field(default_factory=list)
     # Why it ended and what the person reads, once it has.
@@ -168,6 +179,8 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
             held.session.on(goal=str(sent.get("goal") or "")[:ID_MOST], task=str(sent.get("task") or "")[:ID_MOST])
         elif kind == "ran":
             talk_commands.ran(held.console, sent)
+        elif kind == "opened":
+            talk_actions.opened(held.console, sent)
         elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
             # Words typed or a suggestion pressed, such as Yes: the person has spoken.
             held.spoke(str(sent["text"]))
@@ -179,29 +192,41 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
 
 
 async def _first(held: _Held) -> tuple[bool, str | bytes | None]:
-    """Takes what a console sends before the conversation opens: the commands it can run for the person.
-    Returns whether the person is still there, and their first frame when it is something else, for
-    `_from_person` to take: a console from before commands sends its open page first, and has none."""
-    try:
-        frame = await asyncio.wait_for(held.person.receive(), COMMANDS_WITHIN)
-    except TimeoutError:
-        return True, None
-    if frame is None:
-        return False, None
-    try:
-        sent = json.loads(frame) if isinstance(frame, str) else None
-    except ValueError:
-        sent = None
-    if not isinstance(sent, dict) or sent.get("type") != "commands":
-        return True, frame
-    held.console.commands = talk_commands.sent(sent)
-    held.session.runs = bool(held.console.commands)
+    """Takes what a console sends before the conversation opens: the commands it can run for the person, then its
+    pages. Returns whether the person is still there, and their first frame when it is something else, for
+    `_from_person` to take: a console from before commands sends its open page first, and has none. A console
+    that sends one of the two, or none, is waited for no longer than `COMMANDS_WITHIN` in all."""
+    deadline = time.monotonic() + COMMANDS_WITHIN
+    seen: set[str] = set()
+    while len(seen) < 2:
+        try:
+            frame = await asyncio.wait_for(held.person.receive(), max(deadline - time.monotonic(), 0))
+        except TimeoutError:
+            return True, None
+        if frame is None:
+            return False, None
+        try:
+            sent = json.loads(frame) if isinstance(frame, str) else None
+        except ValueError:
+            sent = None
+        kind = sent.get("type") if isinstance(sent, dict) else None
+        if kind not in ("commands", "pages") or kind in seen:
+            return True, frame
+        seen.add(kind)
+        if kind == "commands":
+            held.console.commands = talk_commands.sent(sent)
+            held.session.runs = bool(held.console.commands)
+        elif held.session.catalog is not None:
+            # This conversation's own pages: no other conversation finds them.
+            held.session.catalog.set_pages(held.conversation, talk_catalog.pages_sent(sent))
     return True, None
 
 
 async def _from_person(held: _Held, first: str | bytes | None = None) -> None:
     """Passes what the person sends to the model until they end the conversation or leave. first: a frame
     they sent before the model's side opened."""
+    if first is not None:
+        await held.greeted.wait()
     frame = first if first is not None else await held.person.receive()
     while frame is not None and await _taken(held, frame):
         frame = await held.person.receive()
@@ -274,6 +299,18 @@ async def _asks(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> Non
         pass
 
 
+async def _opens(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
+    """Answers one call to `open`: a found page, shown in the person's console. It runs beside the model's frames,
+    since the console may take a while to say it opened."""
+    took = talk_tools.Took()
+    result, failed = await talk_actions.open_page(held.session, held.console, call.get("input"), took)
+    try:
+        await _answered(held, talk, call, talk_actions.OPEN, result, failed, took)
+    except ai.AiError:
+        # The model's side went while the console opened the page. The page stands.
+        pass
+
+
 async def _makes(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
     """Answers one call to `do`: a found change, asked about first unless it runs at once. It runs beside the
     model's frames, so a slow route never holds the model's voice or a spoken yes."""
@@ -307,6 +344,7 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 )
                 held.turns.asked()
                 await talk.send({"type": "text", "text": OPENING})
+                held.greeted.set()
         elif kind == "tool_call":
             # What the person said led to a call, and the call's own line says what Muxxy understood.
             held.heard = False
@@ -332,6 +370,11 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 change = passes.once("talk: do", _makes(held, talk, frame), everywhere=True)
                 held.runs.add(change)
                 change.add_done_callback(held.runs.discard)
+                continue
+            if name == talk_actions.OPEN:
+                page = passes.once("talk: open", _opens(held, talk, frame), everywhere=True)
+                held.runs.add(page)
+                page.add_done_callback(held.runs.discard)
                 continue
             took = talk_tools.Took()
             result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)
@@ -367,7 +410,10 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
         held.reason = YOU
         return
     commands = held.console.commands
-    system, tools = instructions(), [*talk_tools.schemas(), *([talk_commands.schema(commands)] if commands else [])]
+    system, tools = (
+        instructions(),
+        [*talk_tools.schemas(), talk_actions.OPEN_SCHEMA, *([talk_commands.schema(commands)] if commands else [])],
+    )
     mine = works.current()
     # What the person sends is read from the first opening to the end, across every opening after it.
     up: asyncio.Task[None] | None = None

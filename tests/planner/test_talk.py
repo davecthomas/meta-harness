@@ -15,7 +15,7 @@ from starlette.testclient import WebSocketDenialResponse
 from meta_harness import inbound, owners, remote, said, spend, user_keys
 from meta_harness import work as works
 from meta_harness.config import skills
-from meta_harness.planner import talk, talk_api, talk_tools
+from meta_harness.planner import talk, talk_api, talk_catalog, talk_tools
 from talk_people import Person
 
 MODEL = {"engine": "openai-realtime", "model": "gpt-talk"}
@@ -182,7 +182,17 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     assert gateway.words == [talk.OPENING, "Next."] and gateway.sound == [b"\x05\x06"]
     [start] = gateway.started
     assert (start["engine"], start["model"], start["history"]) == ("openai-realtime", "gpt-talk", [])
-    assert [tool["name"] for tool in start["tools"]] == ["needs", "goals", "goal", "plan", "task", "find", "ask", "do"]
+    assert [tool["name"] for tool in start["tools"]] == [
+        "needs",
+        "goals",
+        "goal",
+        "plan",
+        "task",
+        "find",
+        "ask",
+        "do",
+        "open",
+    ]
     assert skills.shipped_text(talk.SKILL) in start["system_prompt"] and "Tone:" in start["system_prompt"]
     first, second = gateway.results
     assert (first["tool_call_id"], first["is_error"]) == ("c-1", False)
@@ -493,3 +503,33 @@ async def test_a_slow_change_never_holds_the_models_sound(monkeypatch, spend_in_
     [result] = [frame for frame in model.sent if frame.get("type") == "tool_result"]
     assert result["tool_call_id"] == "c-1" and result["result"]["ran"] and not result["is_error"]
     assert [line.tool for _, line in talk_lines_in_memory] == ["do"]
+
+
+def _pages(*ids: str) -> str:
+    pages = [{"id": one, "says": f"Opens {one}.", "phrases": [f"open {one}"], "address": f"/{one}"} for one in ids]
+    return _frame("pages", pages=pages)
+
+
+async def test_a_pages_frame_after_commands_gives_pages_to_that_conversation_alone():
+    catalog = talk_catalog.Catalog({})
+    first = talk._Held(
+        Person(_frame("commands", commands=[]), _pages("goals")),
+        talk_tools.Session(None, catalog=catalog, conversation="c1"),
+    )
+    second = talk._Held(Person(), talk_tools.Session(None, catalog=catalog, conversation="c2"))
+    assert await talk._first(first) == (True, None)
+    assert await talk._first(second) == (False, None)
+    assert [one["id"] for one in catalog.entries("c1")] == ["goals"]
+    assert catalog.entries("c2") == []
+
+
+async def test_a_console_that_sends_only_commands_or_a_page_first_works_as_before():
+    catalog = talk_catalog.Catalog({})
+    only = talk._Held(
+        Person(_frame("commands", commands=[])), talk_tools.Session(None, catalog=catalog, conversation="c1")
+    )
+    assert await talk._first(only) == (False, None)
+    page = _frame("page", goal="g-1")
+    other = talk._Held(Person(page, _pages("goals")), talk_tools.Session(None, catalog=catalog, conversation="c2"))
+    assert await talk._first(other) == (True, page)
+    assert catalog.entries("c1") == [] and catalog.entries("c2") == []

@@ -94,6 +94,37 @@ def model() -> str:
     return f"{engine}:{name}" if name and engine != "none" else ""
 
 
+# What a console's `pages` frame is cut to: pages, phrases of a page, characters of a phrase, and of the other texts.
+PAGES_MOST, PHRASES_MOST, PHRASE_CHARS, TEXT_CHARS = 300, 6, 80, 300
+
+
+def pages_sent(frame: dict[str, Any]) -> list[dict[str, Any]]:
+    """The page entries a console's `pages` frame holds, cut to the limits. A page with no id, sentence or address\n    is left out, and so is one that is not a dict."""
+    listed = frame.get("pages")
+    found: list[dict[str, Any]] = []
+    for one in listed if isinstance(listed, list) else []:
+        if not isinstance(one, dict):
+            continue
+        name, says, address = (str(one.get(key) or "").strip() for key in ("id", "says", "address"))
+        if not name or not says or not address:
+            continue
+        phrases = [str(each).strip()[:PHRASE_CHARS] for each in one.get("phrases") or [] if str(each).strip()]
+        found.append(
+            {
+                "id": name[:TEXT_CHARS],
+                "kind": PAGE,
+                "says": says[:TEXT_CHARS],
+                "phrases": phrases[:PHRASES_MOST],
+                "address": address[:TEXT_CHARS],
+                "may_open": bool(one.get("may_open", True)),
+                **({"takes": one["takes"]} if isinstance(one.get("takes"), dict) else {}),
+            }
+        )
+        if len(found) == PAGES_MOST:
+            break
+    return found
+
+
 def said(phrase: str) -> str:
     """A phrase as it is embedded: `{goal}` and `{task}` read as "this goal" and "this task"."""
     return phrase.replace("{goal}", "this goal").replace("{task}", "this task")
