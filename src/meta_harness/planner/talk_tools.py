@@ -301,7 +301,7 @@ async def _most_recent(session: Session, kind: str, which: str) -> tuple[dict | 
     if kind == "goal":
         rows = await asyncio.to_thread(reads(session).goals)
     else:
-        rows = await asyncio.to_thread(session.tasks.list, None, "", None)
+        rows = await asyncio.to_thread(session.tasks.list, None, None, None)
     rows = [one for one in rows if not _ended(kind, one)]
     started, created = STARTED[kind], "created_at"
     pick = None
