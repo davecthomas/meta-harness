@@ -27,7 +27,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from meta_harness import display, kept, owners, passes, remote, retrying
+from meta_harness import display, kept, owners, passes, remote, retrying, spoken_calls
+from meta_harness.work import Work
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.events.client")
@@ -145,6 +146,19 @@ class EventClient:
         self._lost_lock = threading.Lock()
 
     # Producers
+
+    def spoken(self) -> dict[str, Any]:
+        """The service's spoken entries: `{hash, entries}`."""
+        return spoken_calls.spoken(self.http)
+
+    def call(self, work: Work, method: str, path: str, query: dict[str, Any] | None = None, body: Any = None) -> Any:
+        """A route's answer, called as the person `work` is for (spoken_calls.call).
+
+        Raises:
+            spoken_calls.NamesNobody: The work names no person.
+            remote.Unreachable, remote.Refused: As the service answers.
+        """
+        return spoken_calls.call(self.http, work, method, path, query, body)
 
     def append(self, events: list[dict[str, Any]]) -> list[int]:
         """Append now and return the positions. Raises on any failure; most producers use `emit`."""
