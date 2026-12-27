@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import quote
 
-from meta_harness import environment, fallback, remote, retrying, said
+from meta_harness import environment, fallback, remote, retrying, said, spoken_calls
+from meta_harness.work import Work
 from meta_harness.run_service.sandbox import Server
 
 # The longest reason for a failed start that the scheduler takes and keeps.
@@ -31,6 +33,19 @@ class SchedulerClient:
     def __init__(self, base_url: str | None = None, api_key: str = "") -> None:
         self.base_url = (base_url or fallback.address(environment.MH_SCHEDULER_URL)).rstrip("/")
         self.http = remote.connect_sync("scheduler", self.base_url, remote.bearer(api_key), repeat=retrying.always)
+
+    def spoken(self) -> dict[str, Any]:
+        """The service's spoken entries: `{hash, entries}`."""
+        return spoken_calls.spoken(self.http)
+
+    def call(self, work: Work, method: str, path: str, query: dict[str, Any] | None = None, body: Any = None) -> Any:
+        """A route's answer, called as the person `work` is for (spoken_calls.call).
+
+        Raises:
+            spoken_calls.NamesNobody: The work names no person.
+            remote.Unreachable, remote.Refused: As the service answers.
+        """
+        return spoken_calls.call(self.http, work, method, path, query, body)
 
     def ask_slot(
         self,
