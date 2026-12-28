@@ -29,6 +29,9 @@ person can call. Each needs its words, or a reason it has none, before Muxxy can
   raise` with no amount is `at_once`. That is `tasks.check_budget` in `AT_ONCE`
   (`console/src/features/speech/spoken.ts`). `action: end` always asks first, even with no amount: it ends the
   task. A call that sends an amount still asks first, as every amount does. `voice-find.md` says the same.
+  `Spoken.at_once` is one flag for the whole entry, so one choice value must be able to force a question: the
+  entry names `end` as a value that asks first, and `planner/talk_actions.py` asks first when the call carries
+  such a value, even on an `at_once` entry.
 - **`POST /v1/slots`**, `POST /v1/slots/{run_id}/release` and `POST /v1/slots/{run_id}/start-failed`
   (`scheduler/service.py`) are `Unspoken`. Only Muxxy's services call them, to get a place to run, give it back
   or report a failed start.
@@ -58,7 +61,7 @@ person can call. Each needs its words, or a reason it has none, before Muxxy can
 Paths: src/meta_harness/tasks/service.py, src/meta_harness/tasks/questions.py,
 src/meta_harness/tasks/approval_api.py, src/meta_harness/scheduler/service.py,
 src/meta_harness/events/service.py, src/meta_harness/edge/app.py, src/meta_harness/chatroom/api.py,
-src/meta_harness/chatroom/service.py, src/meta_harness/spoken.py, tests/test_spoken_routes.py, tests/spoken_waiting/tasks_and_others.txt,
+src/meta_harness/chatroom/service.py, src/meta_harness/spoken.py, src/meta_harness/planner/talk_actions.py, tests/test_spoken_routes.py, tests/spoken_waiting/tasks_and_others.txt,
 tests/tasks, tests/scheduler, tests/events, tests/edge, tests/chatroom
 
 ## Tests
