@@ -119,6 +119,10 @@ export interface CleanupThread extends Pick<Entry, "root_id" | "repo_name" | "at
   subject: string;
   seen: number;
   posts: number;
+  personal: boolean;
+  decision: boolean;
+  draft: string;
+  second_repo_name: string | null;
 }
 
 interface Post {
@@ -192,6 +196,7 @@ export type Ruling = { seen: number } & (
 const base = "/v1/chatroom";
 const on = ["chatroom"] as const;
 const changes = [{ kinds: on }];
+const decisionChanges = [...changes, { kinds: ["decision"] as const }];
 const room = () => read<Room>(`${base}/room`, { on: ["chatroom", "account", "config"] });
 const setting = { changes, shows: shows(room(), (answer: Room) => answer) };
 const of = (entry: string) => `${base}/entries/${encodeURIComponent(entry)}`;
@@ -201,8 +206,8 @@ const post = (body: object) => ({ method: "POST", body: JSON.stringify(body) });
 export const chatroomApi = {
   chatRoom: room,
   chatCleanup: (repo_id?: string) => read<{ threads: CleanupThread[] }>(`${base}/cleanup${query({ repo_id })}`, { on }),
-  deleteChatThreads: (threads: Pick<CleanupThread, "root_id" | "seen">[]) =>
-    send<{ deleted: string[] }>(`${base}/cleanup`, post({ threads, confirm: true }), { changes }),
+  deleteChatThreads: (threads: Pick<CleanupThread, "root_id" | "seen" | "draft" | "personal" | "decision">[]) =>
+    send<{ deleted: string[] }>(`${base}/cleanup`, post({ threads, confirm: true }), { changes: decisionChanges }),
   chatEntries: (filters: Filters, through?: number, before?: number) => {
     const { view, repo_id, category, kind, thread_of } = filters;
     const page = { view, repo_id, category, kind, thread_of, through, before };
@@ -217,7 +222,7 @@ export const chatroomApi = {
   askAdrAgent: (entry: string, note: string, model: string, request_id: string) =>
     send<DecisionDraft>(`${of(entry)}/draft`, post({ note, model, request_id }), { changes, shows: shows(draft(entry), (answer: DecisionDraft) => answer) }),
   decideInChat: (entry: string, ruling: Ruling, request_id: string) =>
-    send<{ decision: Entry; affected: Entry[] }>(`${of(entry)}/decision`, post({ ...ruling, request_id }), { changes: [...changes, { kinds: ["decision"] }] }),
+    send<{ decision: Entry; affected: Entry[] }>(`${of(entry)}/decision`, post({ ...ruling, request_id }), { changes: decisionChanges }),
   setChatAgents: (generation: number, model: string | null, request_id: string) =>
     send<Room>(`${base}/agents`, { method: "PUT", body: JSON.stringify(model ? { enabled: true, generation, model, request_id } : { enabled: false, generation }) }, setting),
   retryChatSetup: (generation: number, request_id: string) =>

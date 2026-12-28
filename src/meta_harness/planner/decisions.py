@@ -88,6 +88,14 @@ def changed(events: Any, repo: str) -> None:
     events.emit(CHANGED, {"repo": repo})
 
 
+def unlink_posts(conn: Connection, owner: str, posts: list[str]) -> None:
+    """Keep repo decisions and their rules when the owner deletes the private discussion they link to."""
+    conn.execute(
+        "UPDATE planner.repo_decision SET post = '' WHERE decided_by = %s AND post = ANY(%s)",
+        (owner, posts),
+    )
+
+
 def places(conn: Connection, repo: str) -> list[tuple]:
     """Where the rule of each of the repo's decisions is, to tell whether any moved."""
     return conn.execute(

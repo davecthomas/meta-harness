@@ -6,13 +6,24 @@ export class Drafts {
   text = new Map<string, Draft & { root?: string }>();
   replies = new Map<string, string>();
 
-  // Cancel closes an editor but keeps its words, even on a reply far back in a thread.
-  unsent(): Set<string> {
-    const roots = new Set<string>();
-    for (const draft of this.text.values()) {
-      if (draft.root && (draft.text || draft.why || draft.alternative || draft.evidence || draft.verdict)) roots.add(draft.root);
+  // A new request ID on each edit lets cleanup detect changes even in a closed editor.
+  unsent(): Map<string, string[]> {
+    const roots = new Map<string, string[]>();
+    for (const { root, text, why, alternative, evidence, verdict, roomOnly, replaces, request } of this.text.values()) {
+      if (!root || !(text || why || alternative || evidence || verdict || roomOnly || replaces?.length)) continue;
+      const ids = roots.get(root) ?? [];
+      ids.push(request);
+      roots.set(root, ids);
     }
     return roots;
+  }
+
+  discard(deleted: string[]): void {
+    const roots = new Set(deleted);
+    for (const [key, draft] of this.text) {
+      if (draft.root && roots.has(draft.root)) this.text.delete(key);
+    }
+    for (const root of roots) this.replies.delete(root);
   }
 }
 

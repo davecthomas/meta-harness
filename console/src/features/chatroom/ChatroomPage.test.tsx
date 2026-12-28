@@ -9,7 +9,9 @@ import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
 import { chatroomApi as api, type CleanupThread, type DecisionDraft, type Entry, type Room } from "./api";
 import { ChatroomPage } from "./ChatroomPage";
-import { fieldError } from "./Composer";
+import { Cleanup } from "./Cleanup";
+import { blank, fieldError } from "./Composer";
+import { Drafts } from "./drafts";
 
 const at = "2026-12-02T10:00:00Z";
 const ticket = { repo_id: "github:12", repo_name: "kite/tickets" };
@@ -119,10 +121,11 @@ afterEach(() => vi.unstubAllGlobals());
 const printer: CleanupThread = {
   root_id: "a", repo_name: ticket.repo_name, subject: "Printing tickets", at, seen: 4, posts: 2, text: entry.text,
   kind: "proposal", alternative: "Retry at the counter.", why: "A late receipt could print twice.",
+  personal: false, decision: false, draft: "", second_repo_name: null,
 };
 const shipping: CleanupThread = {
   root_id: "b", repo_name: parcel.repo_name, subject: "Shipping", at, seen: 3, posts: 1, text: "Check shipping labels.",
-  kind: "message", alternative: "", why: "",
+  kind: "message", alternative: "", why: "", personal: false, decision: false, draft: "", second_repo_name: null,
 };
 
 test("cleanup is absent with read-only access and never loads a preview in the background", async () => {
@@ -144,7 +147,7 @@ test("cleanup previews the active repo without search filters and opens replies 
   expect(screen.getByRole("button", { name: "About Clean up" })).toBeTruthy();
   click("Clean up");
   const preview = within(await screen.findByRole("dialog"));
-  expect(preview.getByText(/keeps threads with your posts, decisions, drafts or pending work/)).toBeTruthy();
+  expect(preview.getByText(/every post, including yours, and all drafts, even unsent replies/)).toBeTruthy();
   expect(await preview.findByText(entry.text)).toBeTruthy();
   expect(preview.getByText(printer.alternative)).toBeTruthy();
   expect(preview.getByText(printer.why)).toBeTruthy();
@@ -168,7 +171,7 @@ test("cleanup asks separately for the exact count, then deletes only the checked
   expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
   click("Delete 2 threads");
   const question = await screen.findByRole("dialog", { name: "Permanently delete 2 threads?" });
-  expect(within(question).getByText(/can't undo/)).toBeTruthy();
+  expect(within(question).getByText(/cancels pending replies and deletes decisions saved only in chat\. Repo ADRs stay\. You can't undo/)).toBeTruthy();
   fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
   click("Select none");
   expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
@@ -177,55 +180,103 @@ test("cleanup asks separately for the exact count, then deletes only the checked
   expect(service.sends).toEqual([]);
   click("Delete permanently");
   await screen.findByText("Choose a discussion or start a new thread.");
-  expect(service.sends).toEqual([{ path: "/v1/chatroom/cleanup", body: { threads: [{ root_id: "a", seen: 4 }], confirm: true } }]);
+  expect(service.sends).toEqual([{ path: "/v1/chatroom/cleanup", body: {
+    threads: [{ root_id: "a", seen: 4, draft: "", personal: false, decision: false }], confirm: true,
+  } }]);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("button", { name: /Printing tickets/ })).toBeNull();
   expect(screen.getByRole("button", { name: /Shipping/ })).toBeTruthy();
 });
 
-test("cleanup skips drafts even after closing the reply under a non-root post", async () => {
+test("Select all includes comparisons, personal posts, decisions and drafts without sending local text", async () => {
   const service = show([{ ...entry, seat: 1 }, { ...reply(4), seat: 2 }]);
-  service.threads = [printer, shipping];
+  service.threads = [
+    { ...printer, personal: true, decision: true, draft: "stamp" },
+    { ...shipping, second_repo_name: ticket.repo_name },
+  ];
   const post = await screen.findByText("Reply number 4");
   fireEvent.click(within(post.closest("article")!).getByRole("button", { name: "Reply" }));
-  fill("Message", "Don't lose this.");
+  fill("Message", "Private reply.");
   click("Cancel");
   click("Clean up");
   fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
-  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: printer.subject }).disabled).toBe(true);
-  expect(screen.getByRole("checkbox", { checked: true })).toBe(screen.getByLabelText(shipping.subject));
+  expect(screen.getByRole("checkbox", { name: printer.subject, checked: true, description: /Your posts · Decision · ADR draft · Unsent draft/ })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: shipping.subject, checked: true, description: /Comparison · kite\/parcels \+ kite\/tickets/ })).toBeTruthy();
+  click("Delete 2 threads");
+  click("Delete permanently");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(service.sends[0].body.threads).toEqual([
+    { root_id: "b", seen: 3, draft: "", personal: false, decision: false },
+    { root_id: "a", seen: 4, draft: "stamp", personal: true, decision: true },
+  ]);
+});
+
+test("cleanup refreshes decisions as well as chat", () => {
+  const change = api.deleteChatThreads([{ root_id: "a", seen: 4, draft: "", personal: true, decision: true }]);
+  expect(change.about.changes?.flatMap(({ kinds }) => kinds)).toEqual(expect.arrayContaining(["chatroom", "decision"]));
+});
+
+test("cleanup discards drafts only for the threads the server deleted", async () => {
+  const drafts = new Drafts();
+  drafts.text.set("reply:x", { ...blank(), root: "a", text: "Reply to a reply" });
+  drafts.text.set("decision:a", { ...blank(), root: "a", why: "Audit trail" });
+  drafts.text.set("reply:b", { ...blank(), root: "b", text: "Keep this" });
+  drafts.text.set("new:all", { ...blank(), text: "New discussion" });
+  drafts.replies.set("a", "x");
+  drafts.replies.set("b", "b");
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => json(init.method === "POST" ? { deleted: ["a"] } : { threads: [printer, shipping] }));
+  render(<MantineProvider theme={theme} env="test">
+    <AccessProvider value={accessOf({ areas: { chatroom: "change" } })}>
+      <Cleanup scope="All repos" room={room} drafts={drafts} done={vi.fn()} />
+    </AccessProvider>
+  </MantineProvider>);
+  click("Clean up");
+  fireEvent.click(await screen.findByRole("checkbox", { name: printer.subject }));
   click("Delete 1 thread");
   click("Delete permanently");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(service.sends[0].body.threads).toEqual([{ root_id: "b", seen: 3 }]);
-  fireEvent.click(within(post.closest("article")!).getByRole("button", { name: "Reply" }));
-  expect(screen.getByDisplayValue("Don't lose this.")).toBeTruthy();
+  expect([...drafts.text.keys()]).toEqual(["reply:b", "new:all"]);
+  expect([...drafts.replies]).toEqual([["b", "b"]]);
 });
 
-test("cleanup protects an unsent decision on an agent's insight", async () => {
+test("a refused cleanup keeps an unsent decision on an agent's insight", async () => {
   const service = show([{ ...entry, kind: "insight", seat: 1 }]);
   service.threads = [printer];
+  service.writeStatus = 409;
   fireEvent.click(await screen.findByRole("button", { name: "Log ADR" }));
   await screen.findByLabelText("Why");
   fill("Why", "We need an audit trail.");
   click("Cancel");
   click("Clean up");
-  const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: printer.subject });
-  expect(box.disabled).toBe(true);
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Select all" }).disabled).toBe(true);
+  fireEvent.click(await screen.findByRole("checkbox", { name: printer.subject, description: /Unsent draft/ }));
+  click("Delete 1 thread");
+  click("Delete permanently");
+  await screen.findByText("A thread changed. Nothing was deleted.");
+  click("Cancel");
+  click("Log ADR");
+  expect(await screen.findByDisplayValue("We need an audit trail.")).toBeTruthy();
 });
 
-test("cleanup drops a pending confirmation when a checked thread changes or leaves the list", async () => {
+test.each([
+  { seen: 6, posts: 3 }, { draft: "new-stamp" }, { personal: true }, { decision: true },
+])("cleanup drops a pending confirmation when a checked thread changes: %j", async (change) => {
   const service = show();
   service.threads = [printer, shipping];
   fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
   fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
   click("Delete 2 threads");
-  service.threads = [{ ...printer, seen: 6, posts: 3 }, shipping];
+  service.threads = [{ ...printer, ...change }, shipping];
   await act(() => changed({ kinds: ["chatroom"] }));
   expect(screen.queryByRole("button", { name: "Delete permanently" })).toBeNull();
   expect(screen.queryByRole("checkbox", { checked: true })).toBeNull();
-  click("Select all");
+  expect(service.sends).toEqual([]);
+});
+
+test("cleanup clears the whole selection when a checked thread leaves the list", async () => {
+  const service = show();
+  service.threads = [printer, shipping];
+  fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
   service.threads = [shipping];
   await act(() => changed({ kinds: ["chatroom"] }));
   service.threads = [printer, shipping];
@@ -276,17 +327,19 @@ test("a lost cleanup response clears the selection and tells the owner to check 
   expect(service.sends).toHaveLength(1);
 });
 
-test("bulk cleanup caps the selection at the 500 least recently active threads", async () => {
+test("bulk cleanup sends all 501 previewed threads in one confirmed request", async () => {
   const service = show();
   service.threads = Array.from({ length: 501 }, (_, i) => ({ ...shipping, root_id: `t-${i}`, subject: `Thread ${i}`, seen: 501 - i }));
   fireEvent.click(await screen.findByRole("button", { name: "Clean up" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Select oldest 500" }));
-  expect(screen.getByText("Delete 500 threads")).toBeTruthy();
-  const newest = screen.getByLabelText<HTMLInputElement>("Thread 0");
-  expect(newest.disabled).toBe(true);
-  expect(newest.checked).toBe(false);
-  fireEvent.click(screen.getByLabelText("Thread 500"));
-  expect(newest.disabled).toBe(false);
+  fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Thread 0").checked).toBe(true);
+  expect(screen.getByLabelText<HTMLInputElement>("Thread 500").checked).toBe(true);
+  click("Delete 501 threads");
+  expect(await screen.findByRole("dialog", { name: "Permanently delete 501 threads?" })).toBeTruthy();
+  expect(service.sends).toEqual([]);
+  click("Delete permanently");
+  await waitFor(() => expect(service.sends).toHaveLength(1));
+  expect(service.sends[0].body.threads).toHaveLength(501);
 });
 
 test("a repo gets a tab with its first discussion and keeps it outside the current results", async () => {

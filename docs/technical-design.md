@@ -759,13 +759,15 @@ even when several share a thread. Opening a result shows the post in context. Se
 so the words stay out of URLs. An account change clears the console's cached reads and drafts.
 `chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
 
-Clean up previews whole threads where only architects posted. A comparison, a citation from another thread,
-an ADR draft or a pending reply keeps a thread off the list. The console also protects unsent drafts in that tab.
-Nothing starts selected. The owner can select up to 500 threads and must confirm permanent deletion separately.
-`chatroom/cleanup.py` checks the same rules and the last post of each selected thread under the room lock.
-If one changed, it deletes nothing. Otherwise it removes the posts and replies together. It keeps the run's
-source keys so a repeated event can't bring the discussion back. A database trigger still blocks edits and
-deletes outside that transaction.
+Clean up previews every thread on the current repo tab, including comparisons on either repo. Search and other
+filters don't apply. Nothing starts selected. Select all checks the whole preview. The owner confirms the count
+before deleting posts, drafts and decisions saved only in chat. Deletion cancels pending replies. Repo ADRs and
+their rules stay, without links to deleted posts.
+
+`chatroom/cleanup.py` checks the selected posts and drafts again under the room lock. If one changed, it deletes
+nothing. Threads that cite each other can go together. A thread the owner keeps still protects the posts it cites
+or compares. Cleanup keeps the run's source keys so a repeated event can't bring the discussion back.
+A database trigger still blocks edits and deletes outside that transaction.
 
 Log ADR opens the decision form under the post. The owner can ask the ADR agent to weigh the discussion before
 accepting a proposal. The service checks the last sequence the person read so a new objection gets a hearing.

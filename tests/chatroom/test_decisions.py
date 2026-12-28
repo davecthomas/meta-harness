@@ -14,7 +14,7 @@ from psycopg import Connection
 
 from meta_harness import ai, call_provenance, clients, db, errors, owners, prompts, skill_chain
 from meta_harness.call_provenance import CallProvenance
-from meta_harness.chatroom import changes, decisions, drafts, jobs, model, repos, store
+from meta_harness.chatroom import changes, cleanup, decisions, drafts, jobs, model, repos, store
 from meta_harness.planner import decisions as repo_decisions
 from meta_harness.planner.decisions_api import DecisionIn
 from meta_harness.tasks.client import TaskApiError
@@ -262,6 +262,25 @@ def test_a_save_with_the_box_clear_reaches_no_other_service(form: Form) -> None:
     form.ask(entry)
     made = form.save(entry, draft=form.read(entry)["draft"]["id"])["decision"]
     assert made["state"] == "accepted" and made["decision_id"] is None and not form.saved
+
+
+def test_cleanup_while_the_planner_saves_leaves_no_broken_adr_link(form: Form, monkeypatch: pytest.MonkeyPatch) -> None:
+    entry = form.post()
+    form.ask(entry)
+    draft = form.read(entry)["draft"]["id"]
+    repo = f"org/{entry['id']}"
+
+    async def late_save(owner: str, scope: dict, decision: dict) -> str:
+        with db.session() as conn:
+            [row] = cleanup.candidates(conn, owner)
+        selected = cleanup.Thread(**{key: row[key] for key in cleanup.Thread.model_fields})
+        cleanup.delete(owner, cleanup.Selection(threads=[selected], confirm=True))
+        return repo_decisions.save(repo_decisions.New(**decision, repo=repo, decided_by=owner))
+
+    monkeypatch.setattr(decisions, "_add", late_save)
+    assert "repo saved the ADR" in form.save(entry, status=409, draft=draft, add=True)["detail"]
+    [saved] = repo_decisions.listed([repo], form.owner)[0]["decisions"]
+    assert saved["post"] == ""
 
 
 def test_the_same_save_sent_again_makes_one_decision(form: Form) -> None:
