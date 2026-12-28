@@ -16,7 +16,7 @@ from typing import Any
 
 from psycopg import Connection
 
-from meta_harness import ai, clients, db, errors, outbound, passes
+from meta_harness import ai, clients, db, errors, inbound, outbound, passes
 from meta_harness.chatroom import adr, changes, drafts, model, repos, store, tools, turns, voices
 from meta_harness.planner import decisions as repo_decisions
 from meta_harness.tasks.client import TaskApiError
@@ -256,7 +256,17 @@ async def save(owner: str, entry_id: str, new: Save) -> dict[str, Any]:
     with db.session() as conn:
         if made := _done(conn, owner, entry_id, new):
             return made
-        draft = drafts.to_save(conn, owner, new.draft, entry_id)
+        try:
+            draft = drafts.to_save(conn, owner, new.draft, entry_id)
+        except inbound.Missing:
+            # Cleanup may have committed while the planner was saving the ADR. Its link didn't exist yet.
+            if not decision_id:
+                raise
+            repo_decisions.unlink_posts(conn, owner, [entry_id])
+            conn.commit()
+            raise errors.NotNow(
+                "The repo saved the ADR, but the discussion is gone. See the ADR on the Repos page."
+            ) from None
         # Once the repo's ADR has the decision, a reply that arrived meanwhile must not keep it out of the room.
         seen = None if decision_id else new.seen
         made = store.decide(conn, owner, entry_id, new.verdict, None, None, seen, new.request_id, draft)
