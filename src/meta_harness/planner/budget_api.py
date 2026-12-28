@@ -12,6 +12,7 @@ line is above what it has spent: an operator raised the budget, switched it to `
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
+from meta_harness import spoken
 from meta_harness import inbound
 from meta_harness import errors
 import asyncio
@@ -154,6 +155,22 @@ async def changed(goal: dict, tasks: Any, events: Any, who: str) -> None:
         await wake_held(await asyncio.to_thread(tasks.list, None, goal["id"], None), tasks, who)
 
 
+CEILING_SPOKEN = spoken.Spoken(
+    "Says the most one goal may spend.",
+    ("what is the goal budget ceiling", "what is the most a goal can spend", "show the budget ceiling"),
+)
+
+RESUME_BUDGET_SPOKEN = spoken.Spoken(
+    "Raises the goal's budget so its tasks start and carry on. With no amount, the planner works it out.",
+    (
+        "raise the goal's budget",
+        "raise the budget by {add_usd} and carry on",
+        "carry on with the goal and raise its budget",
+    ),
+    takes={"goal_id": spoken.Input.goal(), "add_usd": spoken.Input.amount(), "to_usd": spoken.Input.amount()},
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -165,7 +182,7 @@ def register(
     """Adds the resume route. change_with(goal_id, who, event_extra, **fields) changes a goal and records
     goal_changed, as the service's other routes do."""
 
-    @app.get("/v1/goals/budget-ceiling")
+    @app.get("/v1/goals/budget-ceiling", openapi_extra=spoken.route(CEILING_SPOKEN))
     async def budget_ceiling(who: str = Depends(operator)) -> dict:
         """The most one goal may spend (the task policy's max_goal_usd), so New goal and Change goal can hold a
         budget to it before Save. The same amount a saved goal's `budget_ceiling` says."""
@@ -176,7 +193,7 @@ def register(
     # id: this route goes in front of it.
     app.router.routes.insert(0, app.router.routes.pop())
 
-    @app.post("/v1/goals/{goal_id}/resume-budget")
+    @app.post("/v1/goals/{goal_id}/resume-budget", openapi_extra=spoken.route(RESUME_BUDGET_SPOKEN))
     async def resume_budget(goal_id: str, body: ResumeIn | None = None, who: str = Depends(operator)) -> dict:
         """Raise the budget of a goal that is over it or stopped by it, so the goal can go on: to a worked-out
         budget, or by add_usd. A budget_exhausted goal becomes active, and its running tasks held for the
