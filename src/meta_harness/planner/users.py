@@ -384,7 +384,6 @@ def register(
                         spoken.Choice(("admin", "sysadmin"), "admin"),
                     ),
                 },
-                at_once=True,
             )
         ),
     )
@@ -494,7 +493,6 @@ def register(
                         spoken.Choice(("admin", "sysadmin"), "admin"),
                     ),
                 },
-                at_once=True,
             )
         ),
     )
@@ -530,7 +528,6 @@ def register(
                 "Ends a person's access and their work on Muxxy.",
                 ("remove a user", "end someone's access", "deprovision a user", "take away a person's access"),
                 takes={"email": spoken.Input.words()},
-                at_once=True,
             )
         ),
     )
