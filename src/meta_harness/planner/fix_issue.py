@@ -32,7 +32,7 @@ accept that writes the issue clears it. A draft the model cannot give answers 50
 Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness calls.
 """
 
-from meta_harness import spend
+from meta_harness import spend, spoken
 from meta_harness import shown
 from meta_harness import inbound
 import asyncio
@@ -45,7 +45,17 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import access_levels, db, outbound
-from meta_harness.planner import completing, issue_builder, issue_fix, plan_view, plans, sizing, store, taking_in
+from meta_harness.planner import (
+    completing,
+    issue_builder,
+    issue_fix,
+    issue_words,
+    plan_view,
+    plans,
+    sizing,
+    store,
+    taking_in,
+)
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.provenance import Provenance
@@ -189,8 +199,18 @@ class Fixer:
         return record, None
 
 
-class FixDraftIn(BaseModel):
-    ref: str = Field(min_length=1, max_length=300)
+FIX_DRAFT_SPOKEN = spoken.Spoken(
+    "Drafts what the issue's size check found missing or unclear, for you to edit. Writes nothing to the tracker. "
+    "Name the issue by its number or its title.",
+    ("fix the issue {words} with AI", "draft what the issue {words} lacks", "draft the missing parts of {words}"),
+    takes={"goal_id": spoken.Input.goal(), "words": spoken.Input.words()},
+)
+FIX_ACCEPT_UNSPOKEN = spoken.Unspoken(
+    "Accepting a fix sends the text of each part, which no one says. Edit the drafts and accept them on the Work tab of the Goal page."
+)
+
+
+class FixDraftIn(issue_words.Named):
     # True: draft again with the model, past a draft kept while the issue's task ran.
     fresh: bool = False
 
@@ -200,8 +220,7 @@ class FixPartIn(BaseModel):
     text: str = Field(min_length=1, max_length=20000)
 
 
-class FixAcceptIn(BaseModel):
-    ref: str = Field(min_length=1, max_length=300)
+class FixAcceptIn(issue_words.Named):
     parts: list[FixPartIn] = Field(min_length=1, max_length=len(completing.PARTS))
 
 
@@ -237,25 +256,26 @@ def register(
             )
         return goal, link
 
-    @app.post("/v1/goals/{goal_id}/issues/fix-draft")
+    @app.post("/v1/goals/{goal_id}/issues/fix-draft", openapi_extra=spoken.route(FIX_DRAFT_SPOKEN))
     @spend.records("issue_fix_drafted")
     async def fix_draft(goal_id: str, body: FixDraftIn, who: str = Depends(operator)) -> dict:
         """Each part the issue's sizing marks missing or doubted, as a model drafts it, for the operator to edit.
         Writes nothing to the tracker."""
-        goal, link = await asyncio.to_thread(held_link, goal_id, body.ref)
+        ref = await issue_words.ref_of(goal_id, body.ref, body.words)
+        goal, link = await asyncio.to_thread(held_link, goal_id, ref)
         parts = completing.marked_parts(link.get("sizing"))
-        kept = await asyncio.to_thread(issue_fix.kept, goal_id, body.ref)
+        kept = await asyncio.to_thread(issue_fix.kept, goal_id, ref)
         if not parts and not (kept and not body.fresh):
             raise errors.NotNow(
-                f"Muxxy found nothing missing or unclear in {body.ref}, so there is nothing to fix. Reload the page"
+                f"Muxxy found nothing missing or unclear in {ref}, so there is nothing to fix. Reload the page"
             )
         if why := await running(link):
             later = "Its kept draft is offered once the task ends" if kept else "Fix with AI once the task ends"
             raise IssueInRun(f"{why}. {later}")
-        issue = await open_issue(goal, body.ref)
+        issue = await open_issue(goal, ref)
         if kept and not body.fresh:
             return {
-                "ref": body.ref,
+                "ref": ref,
                 "kept": True,
                 "drafts": [
                     {
@@ -272,7 +292,7 @@ def register(
         offered = await asyncio.to_thread(planned_parts, goal_id, issue, parts)
         drafts = dict(offered)
         if asked := {part: reason for part, reason in parts.items() if part not in offered}:
-            asking = dataclasses.replace(issue, ref=body.ref, repo=issue.repo or link["repo"])
+            asking = dataclasses.replace(issue, ref=ref, repo=issue.repo or link["repo"])
             try:
                 more = await completing.complete(asking, asked, goal_id, events, who)
             except completing.FixError as err:
@@ -280,7 +300,7 @@ def register(
             drafts.update(more)
             drafts = {part: drafts[part] for part in parts if part in drafts}
         return {
-            "ref": body.ref,
+            "ref": ref,
             "kept": False,
             "drafts": [
                 {
@@ -294,10 +314,11 @@ def register(
             ],
         }
 
-    @app.post("/v1/goals/{goal_id}/issues/fix-accept")
+    @app.post("/v1/goals/{goal_id}/issues/fix-accept", openapi_extra=spoken.route(FIX_ACCEPT_UNSPOKEN))
     async def fix_accept(goal_id: str, body: FixAcceptIn, who: str = Depends(operator)) -> dict:
         """Write each part the operator accepted to the issue, label it as the meta-harness's and size it again."""
-        goal, link = await asyncio.to_thread(held_link, goal_id, body.ref)
+        ref = await issue_words.ref_of(goal_id, body.ref, body.words)
+        goal, link = await asyncio.to_thread(held_link, goal_id, ref)
         if len({p.part for p in body.parts}) != len(body.parts):
             raise errors.YoursToFix("each part may be given once")
         try:
@@ -307,24 +328,24 @@ def register(
             raise errors.YoursToFix(str(err)) from err
         if why := await running(link):
             parts = [{"part": p.part, "text": p.text} for p in body.parts]
-            await asyncio.to_thread(issue_fix.keep, goal_id, body.ref, parts, who)
+            await asyncio.to_thread(issue_fix.keep, goal_id, ref, parts, who)
             raise IssueInRun(
                 f"{why}. The draft is kept: once the task ends, Fix with AI offers it again and you can accept it"
             )
-        issue = await open_issue(goal, body.ref)
+        issue = await open_issue(goal, ref)
         sections: list[tuple[str, str]] = []
         try:
             for given in body.parts:
                 heading = completing.heading_for(given.part, issue)
-                check_section(body.ref, issue.body, heading)
+                check_section(ref, issue.body, heading)
                 sections.append((heading, completing.section_text(given.part, given.text)))
         except ValueError as err:
             raise errors.YoursToFix(str(err)) from err
         except TrackerError as err:
             raise errors.NotNow(str(err)) from err
-        added = await fixer.write(goal, body.ref, sections, outbound.PERSON, issue_builder.signed_in(goal_id, who))
-        await asyncio.to_thread(issue_fix.clear, goal_id, body.ref)
-        sized, error = await size_again(goal, link, body.ref)
+        added = await fixer.write(goal, ref, sections, outbound.PERSON, issue_builder.signed_in(goal_id, who))
+        await asyncio.to_thread(issue_fix.clear, goal_id, ref)
+        sized, error = await size_again(goal, link, ref)
         if goal["status"] == "active":
             passes.once("sweep of one goal", swept(goal))
-        return {"goal_id": goal_id, "ref": body.ref, "added": added, "sizing": sized, "sizing_error": error}
+        return {"goal_id": goal_id, "ref": ref, "added": added, "sizing": sized, "sizing_error": error}

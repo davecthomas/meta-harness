@@ -27,7 +27,7 @@ the split ends.
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
 
-from meta_harness import spend
+from meta_harness import spend, spoken
 from meta_harness import inbound
 from meta_harness import errors
 import asyncio
@@ -43,6 +43,7 @@ from meta_harness.planner import (
     auto_split,
     copies,
     fix_issue,
+    issue_words,
     link_changes,
     ready,
     sizing,
@@ -56,9 +57,23 @@ from meta_harness.planner.sweep import goal_tracker
 
 MAX_SPLIT_ISSUES = 20
 
+RUN_ANYWAY_SPOKEN = spoken.Spoken(
+    "Makes the held issue a task, whatever its size and gaps. Name the issue by its number or its title.",
+    ("run the held issue {words} anyway", "run anyway the issue {words}", "make the held issue {words} a task"),
+    takes={"goal_id": spoken.Input.goal(), "words": spoken.Input.words()},
+)
+SPLIT_DRAFTS_SPOKEN = spoken.Spoken(
+    "Drafts the smaller issues a held issue could split into, for you to edit. Name the issue by its number or its title.",
+    ("draft a split of the issue {words}", "draft the parts of the held issue {words}", "suggest how to split {words}"),
+    takes={"goal_id": spoken.Input.goal(), "words": spoken.Input.words()},
+)
+SPLIT_UNSPOKEN = spoken.Unspoken(
+    "A split sends the text of each smaller issue, which no one says. Edit the drafts and split on the Work tab of the Goal page."
+)
 
-class HeldIn(BaseModel):
-    ref: str = Field(min_length=1, max_length=300)
+
+class HeldIn(issue_words.Named):
+    pass
 
 
 class SplitIssueIn(BaseModel):
@@ -66,8 +81,7 @@ class SplitIssueIn(BaseModel):
     body: str = Field(default="", max_length=60000)
 
 
-class SplitIn(BaseModel):
-    ref: str = Field(min_length=1, max_length=300)
+class SplitIn(issue_words.Named):
     issues: list[SplitIssueIn] = Field(min_length=1, max_length=MAX_SPLIT_ISSUES)
 
 
@@ -173,56 +187,59 @@ def register(
         if goal["status"] == "active":
             passes.once("sweep of one goal", swept(goal))
 
-    @app.post("/v1/goals/{goal_id}/issues/run-anyway")
+    @app.post("/v1/goals/{goal_id}/issues/run-anyway", openapi_extra=spoken.route(RUN_ANYWAY_SPOKEN))
     async def run_anyway(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
         """Make a held issue a task at the goal's next sweep, which an active goal runs at once. One the goal's plan
         did not take in goes to its pick-up status first (ready.move_in): one that did not move stays held, and the
         error says why. The task of one that has a task takes the issue's words as they are now."""
-        goal, link, issue = await held_open(goal_id, body.ref)
+        ref = await issue_words.ref_of(goal_id, body.ref, body.words)
+        goal, link, issue = await held_open(goal_id, ref)
         read = copies.text_hash(issue.title, issue.body)
         if not any(link.get(key) for key in ready.SETTLED):
-            await ready.move_in(goal_tracker(tracker, goal), body.ref)
+            await ready.move_in(goal_tracker(tracker, goal), ref)
 
         def release() -> dict:
             with db.session(autocommit=True) as conn:
-                return store.run_anyway(conn, goal_id, body.ref, read)
+                return store.run_anyway(conn, goal_id, ref, read)
 
         was = await asyncio.to_thread(release)
         events.emit(
             "issue_released",
-            {"ref": body.ref, "goal_id": goal_id, "held_reason": was["held_reason"]},
+            {"ref": ref, "goal_id": goal_id, "held_reason": was["held_reason"]},
             actor=who,
             tags={"goal_id": goal_id},
         )
         sweep_if_active(goal)
-        return {"goal_id": goal_id, "ref": body.ref, "run_anyway": True}
+        return {"goal_id": goal_id, "ref": ref, "run_anyway": True}
 
-    @app.post("/v1/goals/{goal_id}/issues/split", status_code=201)
+    @app.post("/v1/goals/{goal_id}/issues/split", status_code=201, openapi_extra=spoken.route(SPLIT_UNSPOKEN))
     async def split(goal_id: str, body: SplitIn, who: str = Depends(operator)) -> dict:
         """Create the smaller issues a held one splits into, each a complete issue with the goal's label. An issue
         whose failed task outgrew one run is split the same way, and its task closes once the parts exist."""
-        goal, link, failed_task = await to_split(goal_id, body.ref)
+        ref = await issue_words.ref_of(goal_id, body.ref, body.words)
+        goal, link, failed_task = await to_split(goal_id, ref)
         parts = [(i.title, i.body) for i in body.issues]
         created = await split_issue(goal, link, parts, tracker, events, who, failed_task)
         if failed_task:
-            await close_replaced(tasks, goal_id, body.ref, failed_task, created)
+            await close_replaced(tasks, goal_id, ref, failed_task, created)
         sweep_if_active(goal)
-        return {"goal_id": goal_id, "ref": body.ref, "created": created}
+        return {"goal_id": goal_id, "ref": ref, "created": created}
 
-    @app.post("/v1/goals/{goal_id}/issues/split-drafts")
+    @app.post("/v1/goals/{goal_id}/issues/split-drafts", openapi_extra=spoken.route(SPLIT_DRAFTS_SPOKEN))
     @spend.records("split_drafted")
     async def split_drafts(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
         """The parts of a held issue as a model drafts them, each a complete issue to edit before splitting.
         502 when the issue cannot be read or the model cannot draft them, saying what to do."""
-        goal, link, _ = await to_split(goal_id, body.ref)
-        with inbound.reading(body.ref, "Try Split again"):
-            issue = await goal_tracker(tracker, goal).read(body.ref)
+        ref = await issue_words.ref_of(goal_id, body.ref, body.words)
+        goal, link, _ = await to_split(goal_id, ref)
+        with inbound.reading(ref, "Try Split again"):
+            issue = await goal_tracker(tracker, goal).read(ref)
             titles = list(((link.get("sizing") or {}).get("split")) or [])
             drafts, model, cost = await splits.draft(issue, titles)
         events.emit(
             "split_drafted",
-            {"goal_id": goal_id, "ref": body.ref, "parts": len(drafts), "model": model, "usd_cost": cost},
+            {"goal_id": goal_id, "ref": ref, "parts": len(drafts), "model": model, "usd_cost": cost},
             actor=who,
             tags={"goal_id": goal_id},
         )
-        return {"ref": body.ref, "drafts": drafts}
+        return {"ref": ref, "drafts": drafts}

@@ -1419,3 +1419,24 @@ def test_the_sizing_pace_is_checked_at_startup(monkeypatch):
         sizing.check_settings()
     monkeypatch.setattr(sizing, "settings", lambda: {k: v for k, v in shipped.items() if k != "max_per_minute"})
     sizing.check_settings()
+
+
+def test_run_anyway_takes_words_that_name_the_issue_and_uses_ref_when_given_both(world, held_large, unplanned):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = held_large(goal)
+    _sweep(client, goal)
+    url = f"/v1/goals/{goal['id']}/issues/run-anyway"
+    number = ref.rsplit("#", 1)[-1]
+
+    neither = client.post(url, json={}, headers=OPERATOR)
+    nothing_fits = client.post(url, json={"words": "issue 7"}, headers=OPERATOR)
+    assert neither.status_code == nothing_fits.status_code == 422
+    assert _payloads(events, "issue_released") == []
+
+    both = client.post(url, json={"ref": ref, "words": "issue 7"}, headers=OPERATOR)
+    assert both.status_code == 200 and both.json()["ref"] == ref
+
+    again = client.post(url, json={"words": f"issue {number}"}, headers=OPERATOR)
+    assert again.status_code == 409, "the words found the issue, which is released already"
+    assert ref in again.json()["detail"]
