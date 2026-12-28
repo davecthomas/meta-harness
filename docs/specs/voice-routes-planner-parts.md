@@ -18,11 +18,16 @@ specs and narratives. Each needs its words before Muxxy can find it by voice.
   `unstick_api.py` and `watch.py`, all under `src/meta_harness/planner`.
 - **`says` uses the console's words**, starting from the sentence of the console command that runs the route
   (`console/src/features/goals/goalCommands.ts`, `planCommands.ts`, `issueCommands.ts` and `needCommands.ts`).
-- **An issue is said by its ref or its title.** A route that acts on one of a goal's issues takes it as `words`,
-  such as "issue 12 in the web app" or "the export button issue". The route finds the issue among the goal's,
+- **An issue is said by its ref or its title.** Each route that acts on one of a goal's issues (run-anyway, split,
+  split-drafts, set-aside/retry, undo-split, fix-draft and fix-accept) takes it as a new optional `words` field,
+  such as "issue 12 in the web app" or "the export button issue". The field is declared with `Input.words()`, since
+  it holds a ref or a title. `ref` stays as the console sends it, and a route that gets both uses `ref`. The route
+  resolves `words` to a ref. It finds the issue among the goal's,
   as the goal's Work tab lists them, and refuses a name that fits none or several, with a reason that lists
   those that fit. A route that can't take an issue that way is `Unspoken`, and its reason names the page that
-  does it.
+  does it. `close` in `close_removed.py` takes the issue in its path, which can't hold free words, so it is
+  `Unspoken`. `POST /v1/goals/{goal_id}/issues/statuses` takes lists in `include` and `leave_out`, so this rule
+  does not cover it.
 - **A spec or an uploaded file** can't be said. The routes in `spec_files.py` that return a file's text are
   `Unspoken`. `POST /v1/goals/draft-from-spec` is already spoken, in `spec_draft.py`, and it is a `question`.
   This spec does not change that file.
