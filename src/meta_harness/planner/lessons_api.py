@@ -39,7 +39,10 @@ def _service_only() -> None:
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
-    @app.post("/v1/repo-guidance/seen")
+    @app.post(
+        "/v1/repo-guidance/seen",
+        openapi_extra=spoken.route(spoken.Unspoken("A coding run calls this for itself, never a person.")),
+    )
     async def seen(body: SeenIn, who: str = Depends(operator)) -> dict:
         """Keeps the repo's root AGENTS.md as a coding run read it at its base commit, and returns the rules
         waiting to go into it, with the ones already proposed with the run's task: `{rules: [{id, text}]}`."""
@@ -49,7 +52,10 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
         rules = await asyncio.to_thread(lessons.seen, body.repo, body.blob, body.text, body.task_id, body.path)
         return {"rules": rules}
 
-    @app.post("/v1/repo-guidance/take")
+    @app.post(
+        "/v1/repo-guidance/take",
+        openapi_extra=spoken.route(spoken.Unspoken("A coding run calls this for itself, never a person.")),
+    )
     async def take(body: TakeIn, who: str = Depends(operator)) -> dict:
         """Proposes these waiting rules with the task whose run adds them to AGENTS.md:
         `{rules: [{id, text, tasks, origin}]}`, the ones no other task took first. origin is `learned`, `standard` or

@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness.work import Work
-from meta_harness import access_levels, inbound, kept, owners, shown
+from meta_harness import access_levels, inbound, kept, owners, shown, spoken
 from meta_harness.config import store as config_store
 from meta_harness.costs import store as cost_store
 from meta_harness.planner import activity, goal_types, store, trust_over_time, user_activity
@@ -190,10 +190,22 @@ ACTIVITY_KINDS = ("goal", "task", "users", "spend")
 ACTIVITY_SECONDS = 60.0
 
 
+STATISTICS_SPOKEN = spoken.Spoken(
+    "Says how many users there are, how many goals and tasks and how much they spent, and how full the sandboxes are.",
+    ("how many users are there", "show the user statistics", "how full are the sandboxes", "how much have users spent"),
+)
+
+ACTIVITY_SPOKEN = spoken.Spoken(
+    "Shows how each user and System used Muxxy over time.",
+    ("show the user activity", "how active are the users", "how has use of muxxy changed"),
+    takes={"tz": spoken.Input.words()},
+)
+
+
 def register(app: FastAPI, operator: Callable[..., str], events: EventReader) -> None:
     """Adds the sysadmin routes, which the access table holds (access_levels.USER_STATISTICS, USER_ACTIVITY)."""
 
-    @app.get("/v1/sysadmin/users")
+    @app.get("/v1/sysadmin/users", openapi_extra=spoken.route(STATISTICS_SPOKEN))
     def user_statistics(who: str = Depends(operator)) -> dict:
         """Each user with their last sign-in, how many goals and tasks they have, what their work has spent,
         which providers they have a key for and their GitHub login. Counts only: nothing of a user's work. Read as
@@ -226,7 +238,7 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
 
     answers = kept.Answers()
 
-    @app.get("/v1/sysadmin/users/activity")
+    @app.get("/v1/sysadmin/users/activity", openapi_extra=spoken.route(ACTIVITY_SPOKEN))
     def users_over_time(tz: str | None = None, who: str = Depends(operator)) -> dict:
         """Each user's use of Muxxy over time, and System's, for the User activity tab: each figure per bucket from
         the first record to today, dated in the time zone tz names (user_activity.answer). Counts and sums only:

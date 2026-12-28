@@ -22,7 +22,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import acting, code_hosts, db, kept, owners, said, work
+from meta_harness import acting, code_hosts, db, kept, owners, said, spoken, work
 from meta_harness.shown import task_name
 from meta_harness.planner import goal_standing, membership
 from meta_harness.planner import base_fix, goal_types, reach, repos, store
@@ -332,6 +332,12 @@ LAST_READ_SECONDS = 600.0
 EVERY_CALLER = "every caller"
 
 
+REPO_HEALTH_SPOKEN = spoken.Spoken(
+    "Says how healthy each repo's base branch is and which repos fail.",
+    ("how healthy are my repos", "which repos are failing", "how is the base branch of each repo"),
+)
+
+
 def register(
     app: FastAPI,
     operator: Any,
@@ -413,7 +419,7 @@ def register(
         failing = sum(1 for r in found if r["base"] and r["base"]["state"] == FAILING and not r["held_by"])
         return {"repos": found, "failing": failing}, True
 
-    @app.get("/v1/repos/health")
+    @app.get("/v1/repos/health", openapi_extra=spoken.route(REPO_HEALTH_SPOKEN))
     async def repos_health(who: str = Depends(operator)) -> dict:
         """Each repo with an open goal or a registry entry, a failing base first: how its base stands, how long
         its checks usually take and which were re-run for failing by chance, the work there, the last change

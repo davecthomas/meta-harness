@@ -638,6 +638,21 @@ def test_a_problem_that_matches_none_is_refused_before_any_change():
     assert not any(call[1] == "POST" for call in service.calls)
 
 
+def test_a_title_that_fits_two_problems_is_refused_with_both_titles_and_nothing_is_posted():
+    both = {
+        "problems": [
+            {"signature": "sig-1", "summary": "The queue is slow at night.", "message": "slow night"},
+            {"signature": "sig-2", "summary": "The queue is full at noon.", "message": "full noon"},
+        ],
+        "quiet": [],
+    }
+    service = Reads({**READS, "/v1/sysadmin/health": both})
+    result, failed = _go(FILE_IT, service, signature="the queue problem")
+    assert not failed and result["found"] == 2
+    assert result["which"] == ["The queue is slow at night.", "The queue is full at noon."]
+    assert not any(call[1] == "POST" for call in service.calls)
+
+
 def test_a_spec_said_by_its_words_finds_its_file_and_a_name_fitting_two_asks_which():
     service = Reads(READS)
     _go(NEW_GOAL, service, repos=["web"], **{"spec.path": "voice everywhere"})
