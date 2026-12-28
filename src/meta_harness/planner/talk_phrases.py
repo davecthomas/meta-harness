@@ -12,24 +12,25 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from meta_harness.planner import talk_catalog
-from meta_harness.planner.similar_goals import cosine
+from meta_harness.planner import talk_catalog, talk_tools
 
 # The voice-find rows of docs/specs/voice-everywhere.md, as a person says them.
 KEY_CASES = (
+    "Create a new goal based on the spec called voice everywhere in the meta-harness repo, running in YOLO mode",
+    "Start a goal for the Jira label muxxy-bug in the web app repo",
+    "Watch the Jira label muxxy-ux and work on each issue as it comes in",
+    "Make a goal to fix VL-1523 and VL-1530",
+    "Create a goal from the Jira epic VL-1400 in the web app repo",
+    "New goal: add dark mode to the settings page, in the web app repo, chill mode",
+    "Cancel the most recent goal",
+    "Cancel it and close its issues",
+    "How is the goal I just made doing?",
     "What needs me?",
     "Pause the export goal",
     "What has the export goal cost so far?",
     "Raise the export goal's budget to 50 dollars",
     "Add VL-1531 to the export goal",
-    "Retry the export button task",
-    "Merge the export button task",
-    "Show me the goals",
-    "Cancel the most recent goal",
     "How are the System health goals doing?",
-    "Take me to Logs",
-    "File an issue for the stuck task problem",
-    "Turn on the kill switch",
 )
 
 # Turns texts into vectors, in the texts' order.
@@ -62,10 +63,13 @@ class Report:
 
 
 def _best(vector: list[float], held: list[tuple[str, list[float]]]) -> tuple[str, float]:
-    """The id of the entry holding the closest vector, and its score; ("", 0.0) with none."""
-    best, score = "", 0.0
+    """The id of the entry `find` would rank first for the vector, and its score; ("", 0.0) with none."""
+    by_entry: dict[str, list[list[float]]] = {}
     for entry, other in held:
-        near = cosine(vector, other)
+        by_entry.setdefault(entry, []).append(other)
+    best, score = "", 0.0
+    for entry, vectors in by_entry.items():
+        near = talk_tools.closeness(vector, vectors)
         if not best or near > score:
             best, score = entry, near
     return best, score

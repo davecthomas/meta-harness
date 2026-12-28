@@ -11,6 +11,7 @@ from click.testing import CliRunner
 
 from meta_harness import ai, cli, spend
 from meta_harness.planner import talk_catalog, talk_phrases
+from meta_harness.planner.similar_goals import cosine
 
 WORDS = ["pause", "cost", "goal", "retry"]
 PAUSE = {"id": "POST /pause", "phrases": ["pause {goal}", "pause the goal"]}
@@ -32,7 +33,7 @@ def test_a_phrase_closer_to_another_entry_is_listed_with_both():
     report = asyncio.run(talk_phrases.check(ENTRIES, _embed, CASES))
     [one] = [each for each in report.crowded if each.phrase == "pause the cost"]
     assert (one.entry, one.other) == ("GET /spend", "POST /pause")
-    assert one.score == pytest.approx(talk_phrases.cosine(_vector("pause the cost"), _vector("pause the goal")))
+    assert one.score == pytest.approx(cosine(_vector("pause the cost"), _vector("pause the goal")))
     assert all(each.phrase != "pause {goal}" for each in report.crowded)
 
 
@@ -42,7 +43,7 @@ def test_each_key_case_reports_the_entry_closest_to_it():
         ("Pause the export goal", "POST /pause"),
         ("What is the cost?", "GET /spend"),
     ]
-    assert report.found[0].score == pytest.approx(talk_phrases.cosine(_vector(CASES[0]), _vector("pause the goal")))
+    assert report.found[0].score == pytest.approx(cosine(_vector(CASES[0]), _vector("pause the goal")))
 
 
 def test_the_key_cases_hold_the_spec_sentences():
