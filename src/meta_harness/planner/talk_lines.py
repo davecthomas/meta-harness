@@ -26,17 +26,20 @@ from psycopg.rows import dict_row
 
 from meta_harness import db, passes
 from meta_harness import said as plain_words
-from meta_harness.planner import talk_actions, talk_commands, talk_tools
+from meta_harness.planner import talk_actions, talk_tools
 from meta_harness.work import Work
 
 # How a line ended: a command ran or a page opened; a command came back as a question; the planner or the
 # console refused it; a tool failed or the console said nothing in time; a tool answered, or Muxxy replied with
 # no tool call; the answer asked the person for more.
 RAN, ASKED, REFUSED, FAILED, ANSWERED, UNCLEAR = "ran", "asked", "refused", "failed", "answered", "unclear"
+# The tool a kept line may name that the planner no longer offers, and what a line says a command was given:
+# an amount or words.
+TOOL, AMOUNT, WORDS = "run", talk_actions.AMOUNT, talk_actions.WORDS
 # The tools a line names. A tool the model made up is named by none.
 TOOLS = (
     *(tool.name for tool in talk_tools.TOOLS),
-    talk_commands.TOOL,
+    TOOL,
     talk_actions.TOOL,
     talk_actions.DO,
     talk_actions.OPEN,
@@ -152,7 +155,7 @@ def _says(line: Line) -> str:
             (f"Understood: {line.label.rstrip('.')}{named}." if line.label else "Understood a page."),
             "Not opened:",
         )
-    elif line.tool == talk_commands.TOOL:
+    elif line.tool == TOOL:
         named = f", '{line.about_title}'" if line.about_title else ""
         what, refused = (f"Understood: {line.label}{named}." if line.label else "Understood a command."), "Not run:"
     else:
@@ -186,8 +189,8 @@ def called(conversation: str, tool: str, result: dict[str, Any], failed: bool, t
             about_id=found.id if found else "",
             about_title=found.title if found else "",
             reason=plain_words.capped(took.refused or took.failed, REASON_MOST) if how in (REFUSED, FAILED) else "",
-            has_amount=talk_commands.AMOUNT in took.carried,
-            has_words=talk_commands.WORDS in took.carried,
+            has_amount=AMOUNT in took.carried,
+            has_words=WORDS in took.carried,
         )
     )
 

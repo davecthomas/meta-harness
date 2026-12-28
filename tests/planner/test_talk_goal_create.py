@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from meta_harness import work as works
-from meta_harness.planner import talk_actions, talk_catalog, talk_commands, talk_tools, watch
+from meta_harness.planner import talk_actions, talk_catalog, talk_tools, watch
 from meta_harness.planner.service import GoalIn
 from meta_harness.planner.spec_draft import DraftFromSpecIn
 from meta_harness.planner import specs
@@ -80,7 +80,7 @@ class Service:
 
 class Screen:
     def __init__(self) -> None:
-        self.console = talk_commands.Console(self.send)
+        self.console = talk_actions.Console(self.send)
 
     async def send(self, kind: str, **fields: object) -> None:
         return None
