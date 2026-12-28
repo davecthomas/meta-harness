@@ -224,16 +224,17 @@ def _learned_at(repo: str) -> datetime | None:
 @pytest.mark.db
 async def test_an_answer_cut_at_its_length_limit_is_asked_again_with_the_newest_half_of_the_evidence(repo, goal_id):
     lessons.seen(repo, "", "")
-    events = Events(
-        _rounds("t-1", 0, *[f"a{n}" for n in range(30)]) + _rounds("t-2", 1000, *[f"b{n}" for n in range(30)])
-    )
+    # The two tasks' events overlap in time, so the newest half holds the end of each task's findings.
+    events = Events(_rounds("t-1", 0, *[f"a{n}" for n in range(30)]) + _rounds("t-2", 5, *[f"b{n}" for n in range(30)]))
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
     model = LongModel(30, {"supports": [], "new": [{"text": "Keep functions short.", "items": [1, 2]}]})
 
     await lessons.learn(events, tasks, NoHost(), model, now=NOW)
 
     assert model.listed == [60, 30]
-    assert "b29" in model.prompts[0] and "a0" not in model.prompts[0], "the newest half is sent"
+    sent = model.prompts[0]
+    assert all(f'a{n}"' in sent and f'b{n}"' in sent for n in range(15, 30)), "the newest half is sent"
+    assert not any(f'a{n}"' in sent or f'b{n}"' in sent for n in range(15)), "the oldest half is left out"
     assert [r[:2] for r in _rules(repo)] == [("Keep functions short.", "candidate")]
     assert _learned_at(repo) == NOW
 
@@ -314,6 +315,18 @@ def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
         ("t-3", "a review finding a person dismissed", "src/a.py: rename it (why: we like the name)"),
         ("t-4", "a check that failed, then passed after a fix run", "lint"),
         ("t-5", "a person's message to the running task", "keep the old API"),
+    ]
+
+
+def test_the_evidence_is_in_the_order_of_its_events_across_tasks():
+    """A task whose first event is oldest can hold the newest evidence, so the items follow the events' order
+    and a cut that keeps the end keeps the newest."""
+    history = sorted(_rounds("t-1", 0, "old", "newest") + _rounds("t-2", 3, "middle"), key=lambda e: e["position"])
+    found = lessons._evidence(Events(history), NOW)
+    assert [(i["task_id"], i["text"]) for i in found] == [
+        ("t-1", "src/a.py: old"),
+        ("t-2", "src/a.py: middle"),
+        ("t-1", "src/a.py: newest"),
     ]
 
 

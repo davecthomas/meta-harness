@@ -207,10 +207,11 @@ def _read(events: Any, **filters: str) -> list[dict[str, Any]]:
 
 
 def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
-    """What the work since then said about its repos, each item {task_id, kind, text}: a review finding the next
+    """What the work since then said about its repos, each item {task_id, kind, text, at}: a review finding the next
     round judged fixed, a finding a person dismissed (which the repo does not want), checks that failed and then
     passed after a fix, and a person's message to a running task. A finding unjudged, or judged not fixed, says
-    nothing yet."""
+    nothing yet. The items are in the order of the events that made them (`at`, the event's position), oldest
+    first, so a cut that keeps the end keeps the newest evidence whatever task it came from."""
     window = _read(events, event_type=EVIDENCE_TYPES, since=since.isoformat())
     by_task: dict[str, list[dict[str, Any]]] = {}
     for event in window:
@@ -222,16 +223,23 @@ def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
         for event in mine:
             text = str((event.get("payload") or {}).get("text") or "").strip()
             if event.get("event_type") == "operator_message" and text:
-                found.append({"task_id": task_id, "kind": "a person's message to the running task", "text": text})
+                kind = "a person's message to the running task"
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": _position(event)})
         found += _judged_findings(events, task_id, mine)
         found += _repaired_checks(task_id, mine)
+    found.sort(key=lambda item: item["at"])
     return found
+
+
+def _position(event: dict[str, Any]) -> int:
+    """Where the event sits in the event log, which orders events by when they happened."""
+    return int(event.get("position") or 0)
 
 
 def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The task's findings that were judged fixed or dismissed in the window, with their text."""
     judged = {
-        (p.get("round"), p.get("finding"))
+        (p.get("round"), p.get("finding")): _position(e)
         for e in mine
         if (p := e.get("payload") or {}) and (e.get("event_type") == "finding_dismissed" or p.get("outcome") == "fixed")
     }
@@ -244,12 +252,15 @@ def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> l
             if (shown["round"], finding["n"]) not in judged or not str(finding["body"]).strip():
                 continue
             text = f"{finding['path']}: {finding['body']}" if finding.get("path") else str(finding["body"])
+            at = judged[(shown["round"], finding["n"])]
             if finding["outcome"] == "dismissed":
                 why = str((finding.get("dismissed") or {}).get("reason") or "").strip()
                 kind = "a review finding a person dismissed: the repository does not want this"
-                found.append({"task_id": task_id, "kind": kind, "text": f"{text} (why: {why})" if why else text})
+                text = f"{text} (why: {why})" if why else text
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": at})
             elif finding["outcome"] == "fixed":
-                found.append({"task_id": task_id, "kind": "a review finding the next round judged fixed", "text": text})
+                kind = "a review finding the next round judged fixed"
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": at})
     return found
 
 
@@ -267,7 +278,8 @@ def _repaired_checks(task_id: str, mine: list[dict[str, Any]]) -> list[dict[str,
         elif payload.get("state") == "passed" and failed:
             kind = "a check that failed, then passed after a fix run"
             found += [
-                {"task_id": task_id, "kind": kind, "text": name, "check": (name, sha)} for name, sha in failed.items()
+                {"task_id": task_id, "kind": kind, "text": name, "check": (name, sha), "at": _position(event)}
+                for name, sha in failed.items()
             ]
             failed = {}
     return found
@@ -404,7 +416,8 @@ async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict],
         except ai.AiError as err:
             if err.finish != "length":
                 raise
-            # The answer ran past its length limit: the newest half of the evidence asks for a shorter one.
+            # The answer ran past its length limit: the newest half of the evidence asks for a shorter one. The
+            # items are oldest first (_evidence), so the newest half is the end.
             items = items[len(items) // 2 :]
             try:
                 answer = await ask(
