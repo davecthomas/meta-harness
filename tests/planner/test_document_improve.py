@@ -736,6 +736,8 @@ def test_a_merged_fix_leaves_a_blocking_question_it_did_not_answer_open(world, h
         # Only the skill's form is an answer: "chose", then the answer.
         ("d1-2: kept the `text` entry as words and left the check to `_choosable`, since a route adds scope", False),
         ("d1-2: chose", False),
+        # A question the summary both answers and lists as left is left: its author sees the two.
+        ("d1-2: chose CSV, since the export reads it\nLeft for the author: d1-2, since this adds a user", False),
         ("I left d1-2 open: it is scope.", False),
         ("- d1-2: left for the author, it changes scope", False),
         ("Left for the author: d1-2, since the route is outside Paths", False),
@@ -809,6 +811,11 @@ def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
         ("d1-2: chose __not__ to decide.", set()),
         ("d1-2: chose: nothing", set()),
         ("d1-2: chosen", set()),
+        ("d1-2: chose TBD, pending approval.", set()),
+        ("d1-2: chose CSV, pending approval", set()),
+        # The list of what is left for the author counts over an answer to the same finding.
+        ("d1-2: chose CSV, since the export reads it.\nLeft for the author: d1-2, since this adds a user", set()),
+        ("d1-2 and d1-3: chose CSV\n- **Left for the author:** `d1-3`", {"d1-2"}),
         ("d1-2: chose **CSV**, since the export reads it", {"d1-2"}),
         ("d1-2: chose CSV, or should it be JSON?", set()),
         ("d1-2: chose CSV for now and left it open", set()),
@@ -818,6 +825,17 @@ def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
 def test_a_summarys_choices_are_the_findings_a_line_names_before_a_colon_then_chose_and_an_answer(line, ids):
     summary = f"Wrote who may export.\n\n{line}\nChecked the rest.\n"
     assert document_improve.chosen(summary) == ids
+
+
+def test_a_finding_left_for_the_author_under_any_of_its_ids_is_not_answered():
+    """A later review that repeated a finding gave it a second id (review_run.ids_of), and a summary may use either."""
+    finding = {"id": "d1-2", "repeats": ["d2-2"]}
+    read = document_improve.read
+
+    assert read("d1-2: chose CSV").answered(finding) and read("d2-2: chose CSV").answered(finding)
+    assert not read("d1-2: chose CSV\nLeft for the author: d2-2, since this adds a user").answered(finding)
+    assert not read("d2-2: chose CSV\nLeft for the author: d1-2").answered(finding)
+    assert not read("d1-3: chose CSV").answered(finding)
 
 
 def test_the_forms_the_locked_skill_and_the_prompt_give_read_as_they_say():

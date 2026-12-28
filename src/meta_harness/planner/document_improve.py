@@ -107,16 +107,19 @@ _ANSWERS = re.compile(
 # answer is not one.
 # The first word after "chose" is found past any spacing and formatting, so neither hides a word that is no answer.
 _CHOSE = re.compile(r"^[\W_]*chose(?![^\W_])[\W_]*([^\W_]+)", re.IGNORECASE)
-_NO_ANSWER = frozenset({"to", "not", "no", "nothing", "none", "neither"})
+_NO_ANSWER = frozenset({"to", "not", "no", "nothing", "none", "neither", "tbd", "pending", "later", "unknown"})
 # The words of a line in that form that still chose nothing: it names the author, whose choice it then is, or says the
 # finding is left or kept open, put off or unanswered. A line that starts with no id, such as "Left for the author:
 # d1-1, a new route is about scope", names no choice either.
 _LEFT = re.compile(
     r"\bauthor\b"
     r"|\b(?:left|leave|leaving|kept|keep|keeps|keeping)\b(?:\s+\S+){0,4}?\s+(?:open|unanswered)\b"
-    r"|\b(?:defer|defers|deferred|deferring|postpone|postpones|postponed|undecided|unanswered)\b",
+    r"|\b(?:defer|defers|deferred|deferring|postpone|postpones|postponed|undecided|unanswered|pending|tbd)\b",
     re.IGNORECASE,
 )
+# A line that names the author: the locked skill's "Left for the author: d1-3 and d1-4, since each would add a user".
+# Every finding such a line names is left, whatever another line says of it.
+_AUTHORS = re.compile(r"^.*\bauthor\b.*$", re.MULTILINE | re.IGNORECASE)
 # The summary of each merged fix's run, by its task, which no later run changes: `settle_answered` asks at every turn.
 _summaries = kept.Answers()
 
@@ -601,10 +604,30 @@ async def _let_go(
         )
 
 
-def chosen(summary: str) -> set[str]:
-    """The ids of the findings a fix run's summary says it chose an answer for: those each line names before a colon
-    (_ANSWERS), when the line then says "chose" and an answer (_CHOSE), does not say they are left open or for the
-    author (_LEFT), and does not end in a question of its own. The one reading of a summary's choices."""
+@dataclass(frozen=True)
+class Choices:
+    """What a fix run's summary says of the questions (`read`). chose: the ids it chose an answer for. left: the ids
+    it left for the author."""
+
+    chose: frozenset[str] = frozenset()
+    left: frozenset[str] = frozenset()
+
+    def answered(self, finding: dict[str, Any]) -> bool:
+        """Whether the run answered the finding, under any id the reviews gave it (review_run.ids_of). One it also
+        left for the author, under any of them, is not answered: the two disagree, and the author sees the question."""
+        ids = review_run.ids_of(finding)
+        return bool(ids & self.chose) and not ids & self.left
+
+
+def _ids(text: str) -> frozenset[str]:
+    return frozenset(i.lower() for i in re.findall(r"d\d+-\d+", text, re.IGNORECASE))
+
+
+def read(summary: str) -> Choices:
+    """What a fix run's summary says of the questions. It chose an answer for the findings a line names before a colon
+    (_ANSWERS), when the line then says "chose" and an answer (_CHOSE), does not say they are left open (_LEFT), and
+    does not end in a question of its own. It left for the author each finding a line that names the author names
+    (_AUTHORS). The one reading of a summary's choices."""
 
     def chose(words: str) -> bool:
         said = _CHOSE.match(words)
@@ -612,24 +635,30 @@ def chosen(summary: str) -> set[str]:
             return False
         return not _LEFT.search(words) and not words.rstrip(" \t*_`").endswith("?")
 
-    lines = [named for named, words in _ANSWERS.findall(summary) if chose(words)]
-    return {i.lower() for named in lines for i in re.findall(r"d\d+-\d+", named, re.IGNORECASE)}
+    named = "\n".join(named for named, words in _ANSWERS.findall(summary) if chose(words))
+    return Choices(_ids(named), _ids("\n".join(_AUTHORS.findall(summary))))
 
 
-def _answered(goal: dict[str, Any], fix: document_fix.Fix, events: Any) -> set[str]:
-    """The ids of the questions the goal's fix answered in the document, by its run's summary (`chosen`): none on a goal
-    that is not YOLO, where the author answers each one."""
+def chosen(summary: str) -> set[str]:
+    """The ids of the findings a fix run's summary chose an answer for and did not also leave for the author (`read`)."""
+    found = read(summary)
+    return set(found.chose - found.left)
+
+
+def _answered(goal: dict[str, Any], fix: document_fix.Fix, events: Any) -> Choices:
+    """What the goal's fix says it did about the questions, by its run's summary (`read`): nothing on a goal that is
+    not YOLO, where the author answers each one."""
     task_id = fix.task_id
     if not task_id or not is_yolo(goal):
-        return set()
+        return Choices()
     if fix.state != document_fix.LANDED:
-        return chosen(_summary(events, task_id))
+        return read(_summary(events, task_id))
 
-    def read() -> tuple[str, bool]:
+    def summary() -> tuple[str, bool]:
         text = _summary(events, task_id)
         return text, bool(text)
 
-    return chosen(_summaries.answer(("summary", task_id), goal["id"], read))
+    return read(_summaries.answer(("summary", task_id), goal["id"], summary))
 
 
 def _summary(events: Any, task_id: str) -> str:
@@ -686,7 +715,7 @@ async def _ask_on_pull(goal: dict[str, Any], fix: document_fix.Fix, task: dict[s
         asked = questions(await asyncio.to_thread(_given, goal["id"], fix))
         if asked:
             answered = await asyncio.to_thread(_answered, goal, fix, events)
-            asked = [f for f in asked if not review_run.ids_of(f) & answered]
+            asked = [f for f in asked if not answered.answered(f)]
         if not asked:
             return True
         lines = [said.question_left(f["id"], f.get("line"), f["change"]) for f in asked]
@@ -743,7 +772,7 @@ def _revise(goal: dict[str, Any], fix: document_fix.Fix, events: Any) -> bool:
             extra={"problem": "outside"},
         )
         return False
-    applied = [f["id"] for f in _given(goal["id"], fix) if not f.get("asks") or review_run.ids_of(f) & answered]
+    applied = [f["id"] for f in _given(goal["id"], fix) if not f.get("asks") or answered.answered(f)]
     if applied:
         review_run.settle(document_review.DOCUMENT, goal["id"], applied, review_run.REVISED)
     return True
