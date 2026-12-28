@@ -17,8 +17,11 @@ person can call. Each needs its words, or a reason it has none, before Muxxy can
   of the console command that runs the route (`console/src/features/tasks/commands.ts` and the task commands
   it gathers). A round and a finding are the numbers in **Picking one** below.
 - **Picking one of a task's attempts, or a round of its review,** is said by its number: "use the second
-  attempt", "send round two's findings to be fixed". Those inputs are a `number`, and the route refuses a number
-  the task doesn't have, with how many it has.
+  attempt", "send round two's findings to be fixed". Picking an attempt goes through
+  `POST /v1/tasks/{task_id}/messages` with `when: choose`. That entry keeps `text` as words, and no new route is
+  added. `_choosable` in `tasks/service.py` refuses a number the task doesn't have, and its refusal says how many
+  attempts the task has. The review-round routes take `round_no` as an int path value and refuse a round the
+  task doesn't have.
 - **The scheduler and the event service.** Every route a person can call in `scheduler/service.py` and
   `events/service.py` gets an entry, or an `Unspoken` one with why. The kill switch, a sysadmin's, is spoken and
   is not `at_once`. It always asks first, whatever its button does.
@@ -61,7 +64,8 @@ tests/tasks, tests/scheduler, tests/events, tests/edge, tests/chatroom
 ## Tests
 
 - Every route a person can call in these services is spoken or `Unspoken`, once the list is gone.
-- Picking an attempt or a review round by a number the task doesn't have is refused, with how many it has.
+- Picking an attempt or a review round by a number the task doesn't have is refused. The attempt refusal says
+  how many attempts the task has.
 - The kill switch's entry is a sysadmin's and is not `at_once`.
 - Checking a task's budget again, `action: raise` with no amount, is `at_once`. `action: end` asks first.
   Raising the limit, which sends an amount, asks first.
