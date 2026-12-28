@@ -191,7 +191,7 @@ ACTIVITY_SECONDS = 60.0
 
 
 STATISTICS_SPOKEN = spoken.Spoken(
-    "Says how many users there are, how many goals and tasks and how much they spent, and how full the sandboxes are.",
+    "Says how many users there are, how many goals and tasks and how much they spent, and how full the task sandboxes are.",
     ("how many users are there", "show the user statistics", "how full are the sandboxes", "how much have users spent"),
 )
 
