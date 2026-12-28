@@ -21,8 +21,9 @@ what every review run needs, and never asks which subject it has:
   later review says of the question, and dropped when a review after that fix says it is still open;
 - canceling a running review, which keeps the findings it recorded;
 - where a version's review stands (standing, in one vocabulary for every subject), which findings block (blocking),
-  how a page groups them (groups), the review as a page shows it (current), and the three plain lines each new
-  finding opens with (written, by the one rule in outbound/findings.py), its evidence kept as the reviewer wrote it.
+  how a page groups them (groups), the review as a page shows it (current), and what a finding the review raised
+  lacks (written, by the one rule in outbound/findings.py): the three plain lines it opens with, and the answers of a
+  question that offers none. Its evidence is kept as the reviewer wrote it.
 
 The subject says the rest: which versions make one run of reviews, when a version may be reviewed and is owed a
 review, its reviewers, its prompt, how a finding reads, and its own log lines.
@@ -63,9 +64,10 @@ PLANNER = "planner"
 # a finding that blocks is open across this run of reviews. PASSED: it ended with nothing that blocks open.
 NONE, DUE, RUNNING, UNFINISHED, BLOCKED, PASSED = "", "due", "running", "unfinished", "blocked", "passed"
 # The fields of a finding that say one thing together, so a finding said again takes each group whole from one review
-# (_said_again): its three plain lines with whether they passed, and a question's answers with the best one's place.
+# (_said_again): its three plain lines with whether they passed, and a question's answers with the best one's place and
+# why it is the best.
 LINES = (*plain_lines.FIELDS, plain_lines.PASSED)
-CHOICES = ("options", "recommended")
+CHOICES = plain_lines.CHOICES
 # A finding's kind, in square brackets at the start of what the reviewer wrote.
 _KIND = re.compile(r"^\s*\[(\w+)\]\s*")
 # How a finding opens, after its kind, when it says an earlier one is still open: "Still open from d1-1." It is that
@@ -277,7 +279,7 @@ def parse_findings(
         if lines := plain_lines.of(raw, body):
             finding.update(lines.fields())
         if finding.get("asks"):
-            finding.update(plain_lines.options(raw))
+            finding.update(plain_lines.options(raw, body))
         found.append(finding)
     return found
 
@@ -771,7 +773,7 @@ def cancel(subject: Subject, goal_id: str, tasks: Any, events: Any, who: str, re
     review = submitted(events, running["task_id"])
     found = subject.parse(review, running["round"]) if review else []
     ended = {"state": "canceled", "summary": str((review or {}).get("summary") or "").strip()}
-    kept = _keep(subject, goal_id, running["version"], found, {}, **ended)
+    kept = _keep(subject, goal_id, running["version"], found, {}, {}, **ended)
     _ended(subject, events, goal_id, running["version"], running["round"], "canceled", kept.new, who)
     return {**running, **ended, "findings": kept.findings}
 
@@ -787,23 +789,46 @@ class _Kept:
     again: list[dict[str, Any]]
 
 
-def _keep(
-    subject: Subject, goal_id: str, version: Any, recorded: list[dict[str, Any]], fixed: dict[str, bool], **ended: Any
-) -> _Kept:
-    """Writes what the version's review recorded: its new findings on the version's row, with `ended` (the review's
-    state and summary), and what it says of its earlier findings on the rows that hold them, this run's other versions
-    among them. fixed: what it says of each in `previous`, by id. A finding that says an earlier one is still open
-    opens that one again, whatever `previous` says of it, and adds none (once)."""
+def _judged(
+    subject: Subject,
+    goal_id: str,
+    found: list[dict],
+    version: Any,
+    recorded: list[dict[str, Any]],
+    fixed: dict[str, bool],
+) -> list[dict]:
+    """This run of reviews' rows as the version's review leaves them, that version's last: its new findings on its own
+    row, and what it says of its earlier findings on the rows that hold them. fixed: what it says of each in
+    `previous`, by id. A finding that says an earlier one is still open opens that one again, whatever `previous` says
+    of it, and adds none (once)."""
     named = [_STILL_OPEN.match(str(f.get("says") or "")) for f in recorded]
     fixed = fixed | {still[1].lower(): False for still in named if still}
-    found = _rows_to_change(subject, goal_id)
     others = [row for row in subject.this_run(goal_id, found) if row["version"] != version]
     own = next(row for row in found if row["version"] == version)
     judged = [{**row, "findings": _marked(row["findings"], fixed)} for row in (*others, own)]
     judged[-1]["findings"] += recorded
-    *earlier, mine = once(judged)
-    for was, now in zip(others, earlier, strict=True):
-        if now["findings"] != was["findings"]:
+    return once(judged)
+
+
+def _keep(
+    subject: Subject,
+    goal_id: str,
+    version: Any,
+    recorded: list[dict[str, Any]],
+    fixed: dict[str, bool],
+    worded: dict[str, dict[str, Any]],
+    **ended: Any,
+) -> _Kept:
+    """Writes what the version's review recorded (_judged) on the rows it changed, with what was written for its
+    findings (worded: `written`), and `ended` (the review's state and summary) on the version's own."""
+    found = _rows_to_change(subject, goal_id)
+    held = {row["version"]: row["findings"] for row in found}
+    *earlier, mine = [
+        {**row, "findings": [{**f, **worded.get(f["id"], {})} for f in row["findings"]]}
+        for row in _judged(subject, goal_id, found, version, recorded, fixed)
+    ]
+    for now in earlier:
+        if now["findings"] != held[now["version"]]:
             write(subject, goal_id, now["version"], findings=now["findings"])
     write(subject, goal_id, version, findings=mine["findings"], **ended)
     given = {f["id"] for f in recorded}
@@ -844,15 +869,15 @@ async def collect(
         await asyncio.to_thread(write, subject, goal["id"], running["version"], state=state)
         _ended(subject, events, goal["id"], running["version"], running["round"], state, [], PLANNER)
         return {**running, "state": state}
-    parsed = await asyncio.to_thread(subject.parse, review, running["round"])
-    recorded = await written(subject, goal, running["version"], parsed)
+    recorded = await asyncio.to_thread(subject.parse, review, running["round"])
     fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
+    worded = await written(subject, goal, running["version"], recorded, fixed)
     state = "done" if task["status"] == "closed" else "canceled" if task["status"] == "canceled" else "partial"
     summary = str(review.get("summary") or "").strip()
     # The summary is the reviewer's own words, shown with its findings: through the writing pass, which they skip.
     [summary] = [str(s).strip() or summary for s in await outbound.plain([summary])] if summary else [summary]
     ended = {"state": state, "summary": summary}
-    kept = await asyncio.to_thread(_keep, subject, goal["id"], running["version"], recorded, fixed, **ended)
+    kept = await asyncio.to_thread(_keep, subject, goal["id"], running["version"], recorded, fixed, worded, **ended)
     _ended(subject, events, goal["id"], running["version"], running["round"], state, kept.new, PLANNER)
     # The step is given the earlier findings this review raised again too, wherever they are held: they are what it
     # found, though it adds none.
@@ -956,24 +981,48 @@ def evidence(finding: dict[str, Any]) -> str:
     return " ".join(part for part in (str(finding.get("says") or ""), ends) if part)
 
 
-async def written(subject: Subject, goal: dict, version: Any, recorded: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A new review's findings with the three plain lines each opens with, and whether they passed (plain_lines.worded):
-    the reviewer's own, or written from its evidence for whoever the goal is for. The evidence stays as the reviewer
-    wrote it: the subject's next step and the next review read it, and a page shows it (served). A finding that only
-    says an earlier one is still open has nothing to write lines from, and keeps the earlier one's (_said_again)."""
-    if not recorded:
-        return []
-    passages = await asyncio.to_thread(subject.passages, goal["id"], version, recorded)
+def _raised(
+    subject: Subject, goal_id: str, version: Any, recorded: list[dict[str, Any]], fixed: dict[str, bool]
+) -> dict[str, plain_lines.Finding]:
+    """The open findings the version's review raised, by id, as whoever writes their lines and answers reads them: its
+    new ones, and each earlier one it says is still open, in `previous` or as a finding, as they read once it is
+    recorded (_judged). Each with its evidence, whichever review wrote it, and the passage of the version it is about.
+
+    Answers are written only for a question that blocks. No page asks a suggestion's question of anyone, so answers
+    for one would be paid for and shown on no button."""
+    named = {f["id"] for f in recorded} | {i for i, is_fixed in fixed.items() if not is_fixed}
+    if not named:
+        return {}
+    about: dict[Any, list[dict[str, Any]]] = {}
+    for row in _judged(subject, goal_id, rows(subject, goal_id), version, recorded, fixed):
+        for f in row["findings"]:
+            if f["status"] == OPEN and ids_of(f) & named:
+                about.setdefault(f.get("version") or row["version"], []).append(f)
+    return {
+        f["id"]: plain_lines.Finding(
+            f,
+            evidence({**f, "says": _STILL_OPEN.sub("", str(f["says"]))}),
+            passage,
+            asks=bool(f.get("change") and asked([f]) and blocking([f])),
+        )
+        for of_version, found in about.items()
+        for f, passage in zip(found, subject.passages(goal_id, of_version, found), strict=True)
+    }
+
+
+async def written(
+    subject: Subject, goal: dict, version: Any, recorded: list[dict[str, Any]], fixed: dict[str, bool]
+) -> dict[str, dict[str, Any]]:
+    """What each finding the version's review raised opens with, by its id (_raised): its three plain lines and whether
+    they passed, and the answers of a question that offered none (plain_lines.worded). They are the reviewer's own, or
+    written from its evidence for whoever the goal is for. So a review that only says an earlier finding is still open
+    gives that one what it lacks. A question that has an answer gets no others to pick. The evidence stays as the
+    reviewer wrote it: the subject's next step and the next review read it, and a page shows it (served)."""
+    raised = await asyncio.to_thread(_raised, subject, goal["id"], version, recorded, fixed)
     found = await plain_lines.worded(
-        [
-            plain_lines.Finding(f, evidence({**f, "says": _STILL_OPEN.sub("", str(f["says"]))}), passage)
-            for f, passage in zip(recorded, passages, strict=True)
-        ],
-        subject.noun,
-        f"goal {goal['id']}'s {subject.noun} review",
-        Work.for_goal(goal),
+        list(raised.values()), subject.noun, f"goal {goal['id']}'s {subject.noun} review", Work.for_goal(goal)
     )
-    return [{**f, **one.lines.fields()} for f, one in zip(recorded, found, strict=True)]
+    return {name: one.fields() for name, one in zip(raised, found, strict=True)}
 
 
 def served(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:

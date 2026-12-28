@@ -8,8 +8,10 @@ from http.server import ThreadingHTTPServer
 
 import httpx
 import pytest
+from jsonschema import Draft202012Validator
 
 from meta_harness import ai, environment, issue_text, spend
+from meta_harness.outbound import findings
 from meta_harness.planner import completing, sizing
 from meta_harness.run_service import fake_gateway
 from meta_harness.work import Work
@@ -161,6 +163,14 @@ def test_a_structured_answer_is_the_least_its_schema_allows():
         "count": 1,
         "done": False,
     }
+
+
+def test_a_findings_writer_gets_its_lines_and_no_answers():
+    """The writer of a finding's plain lines must fill each field of its schema, and may say null for the answers."""
+    answer = fake_gateway.structured(findings.SCHEMA)
+
+    Draft202012Validator(findings.SCHEMA).validate(answer)
+    assert answer == {"purpose": "Fake purpose", "problem": "Fake problem", "fix": "Fake fix", "options": None}
 
 
 def test_a_sizing_answer_is_small_so_the_issue_builder_splits_none_of_a_planned_goals_tasks():

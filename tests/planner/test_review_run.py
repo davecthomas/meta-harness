@@ -519,7 +519,10 @@ LINES = {**PLAIN, "plain_ok": True}
 CHOICES = {
     "options": [{"answer": "A", "changes": "One.", "keeps": True}, {"answer": "B", "changes": "Two.", "keeps": False}],
     "recommended": 1,
+    "recommended_why": "Nobody loses a record.",
 }
+# The same answers, with the other one the best and why.
+OTHER = {**CHOICES, "recommended": 2, "recommended_why": "It ships this week."}
 
 
 @pytest.mark.parametrize(
@@ -528,6 +531,7 @@ CHOICES = {
         ({"plain_ok": False}, {**LINES, **CHOICES}),
         ({"problem": "It got worse.", "plain_ok": False}, {"problem": "It got worse.", "plain_ok": False, **CHOICES}),
         ({"options": CHOICES["options"][::-1]}, {**LINES, "options": CHOICES["options"][::-1]}),
+        (OTHER, {**LINES, **OTHER}),
         # New evidence with no lines of its own: the earlier lines would say what the finding no longer does, so the
         # card opens on the evidence. The earlier answers stay only for the earlier question.
         ({"change": "Say A.", "asks": False}, {"change": "Say A.", "asks": False}),
@@ -549,6 +553,7 @@ CHOICES = {
         "none of either",
         "its own lines",
         "its own answers",
+        "its own best answer and why",
         "a fix, so no question",
         "a new fix and no lines",
         "a new question and no answers",
@@ -580,6 +585,31 @@ def test_a_finding_that_only_says_an_earlier_one_is_still_open_asks_for_no_lines
     writer.assert_not_awaited()
     [finding] = [f for row in run.rows() for f in row["findings"]]
     assert PLAIN.items() <= finding.items() and finding["repeats"] == [run.id(2, 1)]
+
+
+@pytest.mark.parametrize("says", ["in `previous`", "as a finding", "in both"])
+def test_an_earlier_finding_with_no_plain_lines_gets_them_once_a_later_review_says_it_is_still_open(
+    run, writer, says: str
+):
+    """Its writer had not answered, or it is from before findings had lines. A later review brings no new words, so the
+    lines come from the evidence the earlier one holds."""
+    writer.side_effect = ai.AiError("The HTTP Gateway answered 503")
+    evidence = "The order is wrong in step 4."
+    run.ends(run.start(1), {"summary": "", "findings": [{"body": evidence}, {"body": "It names no owner."}]})
+    assert not any(PLAIN.keys() & f.keys() for f in run.rows()[0]["findings"])
+    writer.reset_mock(side_effect=True)
+
+    previous = [{"id": run.id(1, 1), "fixed": False}, {"id": run.id(1, 2), "fixed": True}]
+    again = [{"body": f"Still open from {run.id(1, 1)}."}]
+    review = {"summary": "", "findings": again if says != "in `previous`" else []}
+    collected, _ = run.ends(run.start(2), {**review, "previous": previous if says != "as a finding" else []})
+
+    writer.assert_awaited_once()
+    assert evidence in str(writer.await_args_list[-1].args[4]), "one call, from the earlier finding's evidence"
+    first, second = run.rows()[0]["findings"]
+    assert PLAIN.items() <= first.items() and first["plain_ok"] is True and first["says"] == evidence
+    assert not PLAIN.keys() & second.keys(), "the later review said nothing of it, or that it is fixed"
+    assert run.rows()[1]["findings"] == [] and collected is not None
 
 
 def test_a_finding_keeps_every_sentence_the_reviewer_wrote(run):

@@ -313,11 +313,16 @@ def _with_passage(finding: dict, found: list[dict], spec: dict | None, text: str
 
 
 def _with_answer(finding: dict) -> dict:
-    """A finding with the answer its question was given and who gave it, in words (`answered`)."""
+    """A finding with the answer its question was given and who gave it, in words (`answered`). Muxxy's own, the best
+    one, comes with why the review recommends it."""
     said_as = review_run.answer_of(finding)
     if not said_as:
         return finding
-    return {**finding, "answered": said.answered(finding["answer"]["by"] == MUXXY, said_as)}
+    given = finding["answer"]
+    by_muxxy = given["by"] == MUXXY
+    if by_muxxy and given["option"] == finding.get("recommended") and finding.get("recommended_why"):
+        said_as = f"{said_as} {finding['recommended_why']}"
+    return {**finding, "answered": said.answered(by_muxxy, said_as)}
 
 
 def current(goal_id: str) -> dict | None:

@@ -123,6 +123,8 @@ The `submit_review` fields, for a document:
       document. Otherwise false.
   - `recommended`: the number of the option that keeps what the document promises best, counting from 1.
     It is advice, and the author still chooses. Leave it out when no option keeps it all.
+  - `recommended_why`: with `recommended`, why you chose that option, in one plain sentence. Say what the author keeps
+    by it, or what it costs them, such as "Support can still help a locked-out user, at the cost of one more role."
 - `previous`: on a second review, each earlier finding's id with whether the document now settles it.
 
 ## On a second review
