@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { NotSent, unsent, type Failure } from "../../action";
-import { ApiError, retries } from "../../client";
+import { ApiError, KINDS, retries } from "../../client";
 import { opens, sending, sends, type Command, type Given } from "../../commands";
 import { fakeTime, pass } from "../../testClock";
 import { LAST_FRAME_MS, talkAddress, type Barred } from "./conversation";
@@ -437,4 +437,17 @@ test("a question goes when the conversation ends, however it ends", async () => 
   byPlanner.hear(asks);
   byPlanner.hear({ type: "ended", reason: "time", says: "The conversation reached its time limit.", usd: "0.1" });
   expect(byPlanner.conversation.shown()).toMatchObject({ state: "ended", asked: null });
+});
+
+test("a changed frame tells the store of the goal or the task it names with every kind, and an empty one tells it nothing", async () => {
+  const changed = vi.fn();
+  const { conversation, started } = fakeTalk({ changed });
+  conversation.press();
+  const socket = await started();
+  socket.hears.frame(JSON.stringify({ type: "changed", goal: "g-1", task: "" }));
+  socket.hears.frame(JSON.stringify({ type: "changed", goal: "", task: "t-2" }));
+  socket.hears.frame(JSON.stringify({ type: "changed", goal: "", task: "" }));
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenNthCalledWith(1, { kinds: KINDS, goal: "g-1", task: null });
+  expect(changed).toHaveBeenNthCalledWith(2, { kinds: KINDS, goal: null, task: "t-2" });
 });
