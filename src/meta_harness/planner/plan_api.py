@@ -100,7 +100,6 @@ REVIEW_SETTING_SPOKEN = _says(
 APPROVE_SPOKEN = _says(
     "Approves the plan and starts the goal, adding its new tasks to the goal's tracker as issues.",
     ("approve the plan", "approve the plan and start the goal", "start the goal from the plan"),
-    True,
 )
 REPLAN_SPOKEN = _says(
     "Asks the planner for a new plan, which replaces this one. Say what to change.",
