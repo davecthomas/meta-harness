@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, db, overrides, owners
+from meta_harness import access_levels, db, overrides, owners, spoken
 from meta_harness import said as plain_words
 from meta_harness.said import capped
 from meta_harness.config import advanced
@@ -63,6 +63,87 @@ log = logging.getLogger("meta_harness.planner")
 # How long a read of the plan waits for an ended planning task's plan to be collected before it answers with
 # what stands.
 PLAN_WAIT_SECONDS = 2.0
+
+
+def _says(says: str, phrases: tuple[str, ...], at_once: bool = False, **takes: spoken.Input) -> spoken.Spoken:
+    """A plan route's words: it always takes the goal, plus what else it reads."""
+    return spoken.Spoken(says, phrases, takes={"goal_id": spoken.Input.goal(), **takes}, at_once=at_once)
+
+
+PLAN_SPOKEN = _says(
+    "Reads the goal's plan as it stands: its tasks, sizes, open questions and review.",
+    ("show the plan", "what is the plan for the goal", "read the goal's plan"),
+)
+EARLIER_SPOKEN = _says(
+    "Lists the issues that the goal's earlier plans decided on, with the last decision on each.",
+    ("show the earlier plans", "what did the earlier plans decide", "list the issues planned before"),
+)
+VERSIONS_SPOKEN = _says(
+    "Lists the plan's versions, oldest first, with who made each and when.",
+    ("show the plan versions", "list the versions of the plan", "who changed the plan"),
+)
+VERSION_UNSPOKEN = spoken.Unspoken(
+    "A version is picked by its number, which no one says. Open the version from the plan's History on the Plan page."
+)
+LEFT_OUT_SPOKEN = _says(
+    "Lists what the goal goes on without beside its issues, such as what YOLO left out of the plan.",
+    ("what was left out of the goal", "show what the goal left out", "what does the goal go on without"),
+)
+SAVE_PLAN_UNSPOKEN = spoken.Unspoken(
+    "A saved plan sends the text of every task, which no one says. Edit the plan and save it on the Plan page."
+)
+REVIEW_SETTING_SPOKEN = _says(
+    "Turns the adversarial review of the goal's plan on or off.",
+    ("turn on the plan review", "turn off the plan review", "switch the plan review {on}"),
+    on=spoken.Input.switch(),
+)
+APPROVE_SPOKEN = _says(
+    "Approves the plan and starts the goal, adding its new tasks to the goal's tracker as issues.",
+    ("approve the plan", "approve the plan and start the goal", "start the goal from the plan"),
+    True,
+)
+REPLAN_SPOKEN = _says(
+    "Asks the planner for a new plan, which replaces this one. Say what to change.",
+    ("plan the goal again", "make a new plan with {note}", "replan the goal"),
+    note=spoken.Input.words(),
+)
+ACCEPT_FIX_SPOKEN = _says(
+    "Makes the planner's fix the plan's next version. You still approve the plan before any task runs.",
+    ("update the plan with the planner's fix", "accept the planner's fix", "take the suggested fix"),
+)
+DISMISS_FIX_SPOKEN = _says(
+    "Leaves the planner's fix behind, so the plan stands as it is.",
+    ("dismiss the planner's fix", "ignore the suggested fix", "keep the plan as it is"),
+)
+REVIEW_SPOKEN = _says(
+    "Has a second model review the plan as it stands now.",
+    ("review the plan", "have the plan reviewed", "run a plan review"),
+    True,
+)
+FIX_FINDINGS_SPOKEN = _says(
+    "Sends the planner back for the review's open findings that block the plan.",
+    ("fix the plan's findings", "fix what the plan review found", "send the planner back on the findings"),
+)
+FINDING_UNSPOKEN = spoken.Unspoken(
+    "A finding is picked by its id, which no one says. Dismiss it beside the finding on the Plan page."
+)
+GAP_UNSPOKEN = spoken.Unspoken(
+    "A gap is sent as its full text with the version it was read on, which no one says. Dismiss it beside the gap on the Plan page."
+)
+UNDO_FIX_SPOKEN = _says(
+    "Puts back the plan the planner's fix replaced.",
+    ("undo the planner's fix", "put back the old plan", "undo the plan fix"),
+)
+ADD_WAITED_SPOKEN = _says(
+    "Adds an issue the plan's tasks wait for to the goal, so the goal does it first. Name the issue by its key or number.",
+    ("add the issue {ref} the plan waits for", "add {ref} to this goal", "let the goal do {ref} first"),
+    ref=spoken.Input.issues(),
+)
+START_WITHOUT_SPOKEN = _says(
+    "Starts the plan's tasks without an issue they wait for. Name the issue by its key or number.",
+    ("start without the issue {ref}", "start the plan without {ref}", "do not wait for {ref}"),
+    ref=spoken.Input.issues(),
+)
 
 
 class ApprovalRunning(errors.NotNow):
@@ -385,14 +466,14 @@ def register(
         though the goal changed while the send ran."""
         return shown(load(goal_id))
 
-    @app.get("/v1/goals/{goal_id}/plan/versions")
+    @app.get("/v1/goals/{goal_id}/plan/versions", openapi_extra=spoken.route(VERSIONS_SPOKEN))
     def plan_versions(goal_id: str, who: str = Depends(operator)) -> dict:
         """The plan's versions, oldest first: who or what made each, when, and how many tasks it had."""
         goal = load(goal_id)
         with db.session(autocommit=True) as conn:
             return owners.spend_shown(goal, {"goal_id": goal["id"], "versions": plan_view.versions(conn, goal["id"])})
 
-    @app.get("/v1/goals/{goal_id}/plan/earlier")
+    @app.get("/v1/goals/{goal_id}/plan/earlier", openapi_extra=spoken.route(EARLIER_SPOKEN))
     def planned_earlier(goal_id: str, who: str = Depends(operator)) -> dict:
         """The issues the goal's plans before the newest decided on, the newest plan's first, each once with the last
         decision on it (plan_view.earlier). The goal's plan and these together are every issue it has planned."""
@@ -400,7 +481,7 @@ def register(
         with db.session(autocommit=True) as conn:
             return {"goal_id": goal["id"], "issues": plan_view.earlier(conn, goal["id"])}
 
-    @app.get("/v1/goals/{goal_id}/plan/versions/{version}")
+    @app.get("/v1/goals/{goal_id}/plan/versions/{version}", openapi_extra=spoken.route(VERSION_UNSPOKEN))
     def plan_version(goal_id: str, version: int, who: str = Depends(operator)) -> dict:
         """One version of the plan as Muxxy saved it: each task with the words and the size it was saved with. A
         planning task's page reads the version its run made, which a later version does not replace, and reading
@@ -411,7 +492,7 @@ def register(
         found = inbound.found(plan, f"version {version} of this goal's plan")
         return owners.spend_shown(goal, {"goal_id": goal["id"], "plan": found})
 
-    @app.get("/v1/goals/{goal_id}/plan")
+    @app.get("/v1/goals/{goal_id}/plan", openapi_extra=spoken.route(PLAN_SPOKEN))
     async def read_plan(goal_id: str, who: str = Depends(operator)) -> dict:
         """The goal's plan as it stands. An ended planning task's drafts become the plan when it is first asked
         for, not only at the next sweep. Sizing a plan's tasks can take a minute, so the answer waits a moment
@@ -435,7 +516,7 @@ def register(
             goal = load(goal_id)
         return owners.spend_shown(goal, await asyncio.to_thread(shown, goal))
 
-    @app.put("/v1/goals/{goal_id}/plan")
+    @app.put("/v1/goals/{goal_id}/plan", openapi_extra=spoken.route(SAVE_PLAN_UNSPOKEN))
     async def save_plan(goal_id: str, body: PlanIn, who: str = Depends(operator)) -> dict:
         def save() -> None:
             goal = planning_goal(goal_id)
@@ -451,7 +532,7 @@ def register(
         await look(goal_id)
         return await asyncio.to_thread(shown_now, goal_id)
 
-    @app.post("/v1/goals/{goal_id}/replan", status_code=202)
+    @app.post("/v1/goals/{goal_id}/replan", status_code=202, openapi_extra=spoken.route(REPLAN_SPOKEN))
     async def replan(goal_id: str, body: ReplanIn | None = None, who: str = Depends(operator)) -> dict:
         """Start a new planning task for the goal, with a note. For a goal whose plan is being made
         (plan_pass.planning), its plan is made again. For a planned goal that is under way, the goal goes back to
@@ -506,7 +587,7 @@ def register(
         answer = await asyncio.to_thread(shown_now, goal_id)
         return {**answer, "said": said} if said else answer
 
-    @app.post("/v1/goals/{goal_id}/suggestion/accept")
+    @app.post("/v1/goals/{goal_id}/suggestion/accept", openapi_extra=spoken.route(ACCEPT_FIX_SPOKEN))
     def accept_suggestion(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make the planner's suggested fix the goal's next plan version, for the operator to approve."""
         goal = planning_goal(goal_id)
@@ -515,7 +596,7 @@ def register(
         suggestions.accept(goal, who, events)
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/review")
+    @app.post("/v1/goals/{goal_id}/plan/review", openapi_extra=spoken.route(REVIEW_SPOKEN))
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
         """Have a second model review the plan as it stands now, whatever the goal's setting and however many
         reviews it has had: the operator asked."""
@@ -530,7 +611,7 @@ def register(
             )
         return await asyncio.to_thread(shown_now, goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/review/fix")
+    @app.post("/v1/goals/{goal_id}/plan/review/fix", openapi_extra=spoken.route(FIX_FINDINGS_SPOKEN))
     async def fix_findings(goal_id: str, who: str = Depends(operator)) -> dict:
         """Send the planner back for the review's findings that block and are still open. Its result is the
         plan's next version, which changes only what the findings name."""
@@ -560,7 +641,9 @@ def register(
         )
         return await asyncio.to_thread(shown_now, goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/review/findings/{finding_id}/dismiss")
+    @app.post(
+        "/v1/goals/{goal_id}/plan/review/findings/{finding_id}/dismiss", openapi_extra=spoken.route(FINDING_UNSPOKEN)
+    )
     def dismiss_finding(goal_id: str, finding_id: str, who: str = Depends(operator)) -> dict:
         """Say a review's finding is not a problem: it stops asking, and the plan's history keeps who said so."""
         planning_goal(goal_id)
@@ -574,7 +657,7 @@ def register(
         )
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/gaps/dismiss")
+    @app.post("/v1/goals/{goal_id}/plan/gaps/dismiss", openapi_extra=spoken.route(GAP_UNSPOKEN))
     def dismiss_gap(goal_id: str, body: GapDismissIn, who: str = Depends(operator)) -> dict:
         """Say one of the plan's open questions is not a problem: it leaves the newest version's gaps, and the
         version keeps who dismissed it. A fix the planner suggested only for dismissed questions goes with them."""
@@ -597,7 +680,7 @@ def register(
             events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/waits/add")
+    @app.post("/v1/goals/{goal_id}/plan/waits/add", openapi_extra=spoken.route(ADD_WAITED_SPOKEN))
     async def add_waited(goal_id: str, body: WaitIn, who: str = Depends(operator)) -> dict:
         """Add an issue the plan's tasks wait on to the goal, which takes it in at once: its label goes on the issue,
         and the plan runs it. No planning run starts. Answers with `said` when the issue could not be moved to its
@@ -607,7 +690,7 @@ def register(
         answer = await asyncio.to_thread(shown_now, goal_id)
         return {**answer, "said": said} if said else answer
 
-    @app.post("/v1/goals/{goal_id}/plan/waits/without")
+    @app.post("/v1/goals/{goal_id}/plan/waits/without", openapi_extra=spoken.route(START_WITHOUT_SPOKEN))
     def start_without(goal_id: str, body: WaitIn, who: str = Depends(operator)) -> dict:
         """Start the plan's tasks without an issue they wait on, whatever their own text says. No planning run
         starts."""
@@ -618,7 +701,7 @@ def register(
     class ReviewSettingIn(BaseModel):
         on: bool
 
-    @app.put("/v1/goals/{goal_id}/plan/review-setting")
+    @app.put("/v1/goals/{goal_id}/plan/review-setting", openapi_extra=spoken.route(REVIEW_SETTING_SPOKEN))
     async def review_setting(goal_id: str, body: ReviewSettingIn, who: str = Depends(operator)) -> dict:
         """Turn the goal's adversarial plan review on or off. On, a plan waiting for approval is reviewed at the
         planner's next pass. Answers the goal as its own read serves it, so a page shows it at once in every
@@ -634,7 +717,7 @@ def register(
         await asyncio.to_thread(turn)
         return await served(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/undo-fix")
+    @app.post("/v1/goals/{goal_id}/plan/undo-fix", openapi_extra=spoken.route(UNDO_FIX_SPOKEN))
     def undo_fix(goal_id: str, who: str = Depends(operator)) -> dict:
         """Put back the plan the planner's applied fix replaced: a person can always decide differently."""
         goal = planning_goal(goal_id)
@@ -644,7 +727,7 @@ def register(
         planning.emit_saved(events, plan, who)
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/suggestion/dismiss")
+    @app.post("/v1/goals/{goal_id}/suggestion/dismiss", openapi_extra=spoken.route(DISMISS_FIX_SPOKEN))
     def dismiss_suggestion(goal_id: str, who: str = Depends(operator)) -> dict:
         """Leave the planner's suggested fix behind: the current plan stands."""
         goal = planning_goal(goal_id)
@@ -652,7 +735,7 @@ def register(
         events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/approve")
+    @app.post("/v1/goals/{goal_id}/approve", openapi_extra=spoken.route(APPROVE_SPOKEN))
     async def approve(goal_id: str, body: ApproveIn | None = None, who: str = Depends(operator)) -> dict:
         goal = planning_goal(goal_id)
         track = body.track if body else True
@@ -912,7 +995,7 @@ def register(
             return await asyncio.to_thread(keep_sound, goal_id, who)
         raise ValueError(f"{action} is not a step the planner takes for a goal")
 
-    @app.get("/v1/goals/{goal_id}/left-out")
+    @app.get("/v1/goals/{goal_id}/left-out", openapi_extra=spoken.route(LEFT_OUT_SPOKEN))
     def left_out(goal_id: str, who: str = Depends(operator)) -> dict:
         """What the goal goes on without beside its issues: what YOLO left out of its plan, each with why
         (sound.py), and each default branch whose repair did not work, as the action that repairs it."""
