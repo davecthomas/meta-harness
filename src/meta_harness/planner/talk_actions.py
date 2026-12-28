@@ -283,8 +283,10 @@ def _watch_body(body: dict[str, Any], took: talk_tools.Took) -> tuple[dict[str, 
     if body.get("watch") is not True or not label:
         return body, None
     title, statement = watching.title(label), watching.statement(label)
-    if body.get("title", title).strip() != title or body.get("statement", statement).strip() != statement:
-        return body, _refuse(took, WHY_INPUT, watching.OWN_WORDS.format(title=title, statement=statement))
+    try:
+        watching.refuse_text(label, body.get("title"), body.get("statement", statement))
+    except errors.YoursToFix as err:
+        return body, _refuse(took, WHY_INPUT, str(err))
     made = {**body, "title": title, "statement": statement}
     if made.get("max_usd") is None:
         return made, ({"tell": NO_BUDGET}, False)
