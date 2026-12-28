@@ -165,7 +165,12 @@ def create_app(
     async def operator(who: inbound.Caller = Depends(inbound.identify(services, operators))) -> str:
         return who.actor
 
-    @app.get("/health")
+    @app.get(
+        "/health",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Only probes call it, to see that this copy of the scheduler answers and whether it leads.")
+        ),
+    )
     def health() -> dict:
         # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
         return {"status": "ok", "leads": passes.leads(), **state}

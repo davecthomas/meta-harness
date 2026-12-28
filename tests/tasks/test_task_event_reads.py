@@ -61,6 +61,7 @@ def held(api) -> Iterator[list[int]]:  # noqa: F811
 def _running(api) -> dict:  # noqa: F811
     """A running task that waits for a pick between attempts 1 and 2."""
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{task['id']}/attempts", json={"count": 2}, headers=_as(CALLER_KEY))
     waiting = {"status": "running", "reason_kind": "attempts_to_pick", "reason_facts": {"count": 2, "attempts": [1, 2]}}
     api.post(f"/v1/tasks/{task['id']}/status", json=waiting, headers=_as(SERVICE_KEY))
     return task
