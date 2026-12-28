@@ -54,6 +54,10 @@ MIN_TASKS = 2
 # The most new candidates one pass takes for a repo, and the most evidence items it sends.
 MAX_NEW = 3
 MAX_ITEMS = 60
+# The most item numbers the model is asked to cite under one candidate, and the most kept candidates it is asked to
+# cite new evidence under. They keep its answer inside max_response_tokens.
+MAX_CITED = 6
+MAX_SUPPORTS = 10
 # How many events one read returns; the reads go on until one returns fewer.
 READ_PAGE = 1000
 # What the day's work said: a finding judged or dismissed, a pull request's checks, and a person's message.
@@ -61,22 +65,31 @@ EVIDENCE_TYPES = "finding_resolved,finding_dismissed,pull_request_checks,operato
 # A task in one of these has ended without its pull request merging: the rules it proposed go back.
 UNMERGED = ("failed", "canceled")
 
+# The answer's bounds are in the descriptions: the model provider refuses a schema with maxItems
+# (planner/next_steps.py). _apply keeps no more than MAX_NEW new candidates.
+_CITED: dict[str, Any] = {
+    "type": "array",
+    "description": f"The evidence item numbers that support it, at most {MAX_CITED}.",
+    "items": {"type": "integer"},
+}
 LEARN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "supports": {
             "type": "array",
+            "description": f"Kept candidates the new evidence supports, at most {MAX_SUPPORTS}.",
             "items": {
                 "type": "object",
-                "properties": {"id": {"type": "integer"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "properties": {"id": {"type": "integer"}, "items": _CITED},
                 "required": ["id", "items"],
             },
         },
         "new": {
             "type": "array",
+            "description": f"New candidate rules, at most {MAX_NEW}.",
             "items": {
                 "type": "object",
-                "properties": {"text": {"type": "string"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "properties": {"text": {"type": "string"}, "items": _CITED},
                 "required": ["text", "items"],
             },
         },
@@ -381,9 +394,35 @@ async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict],
         log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
         return
     with work.Work.for_goal(goal).run():
-        answer = await ask(
-            work.current(), prompts.render("learn-rules"), _learn_prompt(guidance, rules, items, chars), LEARN_SCHEMA
-        )
+        try:
+            answer = await ask(
+                work.current(),
+                prompts.render("learn-rules"),
+                _learn_prompt(guidance, rules, items, chars),
+                LEARN_SCHEMA,
+            )
+        except ai.AiError as err:
+            if err.finish != "length":
+                raise
+            # The answer ran past its length limit: the newest half of the evidence asks for a shorter one.
+            items = items[len(items) // 2 :]
+            try:
+                answer = await ask(
+                    work.current(),
+                    prompts.render("learn-rules"),
+                    _learn_prompt(guidance, rules, items, chars),
+                    LEARN_SCHEMA,
+                )
+            except ai.AiError as again:
+                if again.finish != "length":
+                    raise
+                # The same evidence would be cut the same way next hour, so the repo waits a day (learn).
+                log.warning(
+                    "lessons: the answer about %s's work was cut at its length limit twice; trying again in a day",
+                    repo,
+                    extra={"problem": "work"},
+                )
+                return
         # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
         # A rule a person removed is matched by the words the model gave, so that check comes first.
         removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
