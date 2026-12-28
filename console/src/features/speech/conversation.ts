@@ -1,6 +1,6 @@
 import { failureText, NotSent, unsent, type Failure } from "../../action";
 import type { Ticket } from "../../api";
-import { refused, retries, waitBefore } from "../../client";
+import { KINDS, refused, retries, waitBefore, type Change } from "../../client";
 import type { Command, Given } from "../../commands";
 import { errorMore, errorText } from "../../errorText";
 import { commandFrame, givenIn, missing } from "./spoken";
@@ -144,6 +144,8 @@ export interface Parts {
   ticket: () => Promise<Ticket>;
   socket: (address: string, hears: Hears) => Socket;
   sound: (playing: (now: boolean) => void) => Sound;
+  // Tells the store that a goal or a task changed, so every view of it reads again (`changed` in data.ts).
+  changed: (what: Change) => void;
 }
 
 export interface Conversation {
@@ -328,6 +330,14 @@ export function converse(parts: Parts): Conversation {
     tellPage();
   }
 
+  // Muxxy changed a goal or a task. The frame has no kinds, and a read skips a change that shares none of its
+  // kinds, so it names them all. A frame that names neither changes nothing.
+  function changedBy(frame: Record<string, unknown>): void {
+    const goal = typeof frame.goal === "string" ? frame.goal : "";
+    const task = typeof frame.task === "string" ? frame.task : "";
+    if (goal || task) parts.changed({ kinds: KINDS, goal: goal || null, task: task || null });
+  }
+
   function hear(mine: number, data: unknown): void {
     if (typeof data !== "string") {
       // Muxxy's voice. After the person ended the conversation, nothing more plays.
@@ -343,6 +353,7 @@ export function converse(parts: Parts): Conversation {
     if (!frame || typeof frame !== "object") return;
     if (frame.type === "ended") return over({ ended: { reason: String(frame.reason ?? ""), says: String(frame.says ?? ""), usd: String(frame.usd ?? "") } });
     if (frame.type === "started") return shown.state === "opening" ? started(mine, frame) : undefined;
+    if (frame.type === "changed") return changedBy(frame);
     if (frame.type === "run") return void (runs = runs.then(() => run(mine, frame)));
     if (!on()) return;
     if (frame.type === "transcript" && (frame.role === "user" || frame.role === "assistant") && typeof frame.text === "string") said(frame.role, frame.text, frame.final === true);

@@ -5,6 +5,7 @@ import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
+import { fakeTalk } from "./features/speech/fakeTalk";
 import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
@@ -209,6 +210,29 @@ test("changes heard in the same turn as a read make no second read", async () =>
   await waitFor(() => expect(text("a")).toBe('"s"'));
   await act(() => Promise.all([changed({ kinds: ["config"] }), changed({ kinds: ["config"] }), readNow(SETTINGS)]));
   expect(times("/settings")).toBe(2);
+});
+
+test("a changed frame for a goal reads again the goal's page and the goal list", async () => {
+  const goal = read<string>("/goals/g-1", { on: ["goal"], goal: "g-1", row: "goal" });
+  const goals = read<string>("/goals", { on: ["goal"] });
+  answers.set("/goals/g-1", () => "one");
+  answers.set("/goals", () => "list");
+  render(
+    <MantineProvider theme={theme}>
+      <Shows name="page" of={goal} />
+      <Shows name="list" of={goals} />
+    </MantineProvider>,
+  );
+  await waitFor(() => expect(text("page")).toContain("one"));
+  await waitFor(() => expect(text("list")).toContain("list"));
+  expect([times("/goals/g-1"), times("/goals")]).toEqual([1, 1]);
+  const { conversation, started } = fakeTalk({ changed: (what) => void changed(what) });
+  conversation.press();
+  const socket = await started();
+  await act(async () => {
+    socket.hears.frame(JSON.stringify({ type: "changed", goal: "g-1", task: "" }));
+  });
+  await waitFor(() => expect([times("/goals/g-1"), times("/goals")]).toEqual([2, 2]));
 });
 
 function ShowsEach({ of }: { of: Read<any>[] }) {
