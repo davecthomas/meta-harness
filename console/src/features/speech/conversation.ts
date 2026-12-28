@@ -3,6 +3,7 @@ import type { Ticket } from "../../api";
 import { KINDS, refused, retries, waitBefore, type Change } from "../../client";
 import type { Command, Given } from "../../commands";
 import { errorMore, errorText } from "../../errorText";
+import type { PageEntry } from "./pages";
 import { commandFrame, givenIn, missing } from "./spoken";
 
 // A spoken conversation with Muxxy, as the console holds it: one socket to the planner (WS /v1/me/talk), the
@@ -12,7 +13,7 @@ import { commandFrame, givenIn, missing } from "./spoken";
 //
 // What goes over the socket is the planner's contract (src/meta_harness/planner/talk.py). The console sends the
 // ticket first and the commands it can run second, then sound as bytes the whole time, `text` for a suggestion or
-// an answer pressed, `page` when the open page changes, `ran` for each command it was told to run and `end`. The
+// an answer pressed, `page` when the open page changes, `pages` right after the commands, `opened` for each page it was told to open, `ran` for each command it was told to run and `end`. The
 // planner sends `started`, the words of both sides, whose turn it is, what to say next, Muxxy's voice as bytes,
 // `understood` for what it took each thing said to mean, `ask` and `answered` around a question about a command,
 // `run` for a command to run now, and last `ended`.
@@ -64,10 +65,14 @@ export const YES = "Yes";
 export const NO = "No";
 
 // What the console can do for the person. commands: the ones Muxxy is told of as a conversation opens (spoken.ts).
-// run: runs one as its button does, and resolves why it did not happen, or null once it has.
+// run: runs one as its button does, and resolves why it did not happen, or null once it has. pages: the pages Muxxy
+// may open, told with the commands (pages.ts). open: goes to the page at an address the planner names, and resolves
+// whether it opened.
 export interface Can {
   commands: readonly Command[];
   run: (command: Command, given: Given) => Promise<Failure | null>;
+  pages: readonly PageEntry[];
+  open: (address: string) => Promise<boolean>;
 }
 
 // The planner's last frame: why the conversation ended, one sentence to show as it is, and what it cost in
@@ -218,7 +223,7 @@ export function converse(parts: Parts): Conversation {
   let page: Page | null = null;
   let told = "";
   // What the console can do now, and the commands Muxxy was told of on this socket: the ones it may name.
-  let can: Can = { commands: [], run: () => Promise.resolve(CANNOT) };
+  let can: Can = { commands: [], run: () => Promise.resolve(CANNOT), pages: [], open: () => Promise.resolve(false) };
   let offered: readonly Command[] = [];
   // Ends once every command Muxxy has named so far has run: they run one at a time, in the order they came.
   let runs: Promise<void> = Promise.resolve();
@@ -250,6 +255,21 @@ export function converse(parts: Parts): Conversation {
   function tellCommands(): void {
     offered = can.commands;
     socket?.send(JSON.stringify({ type: "commands", commands: offered.map(commandFrame) }));
+    socket?.send(JSON.stringify({ type: "pages", pages: can.pages }));
+  }
+
+  // Opens the page at an address Muxxy named and tells it whether it opened. Every `open` frame is answered, since
+  // the planner waits on it.
+  async function openPage(mine: number, frame: Record<string, unknown>): Promise<void> {
+    let ok = false;
+    if (mine === which && on() && typeof frame.address === "string") {
+      try {
+        ok = await can.open(frame.address);
+      } catch (err) {
+        console.error("Talk with Muxxy: a page could not be opened", err);
+      }
+    }
+    if (mine === which) socket?.send(JSON.stringify({ type: "opened", id: frame.id, ok }));
   }
 
   // Tells Muxxy the open page: at the start, and whenever the page changes.
@@ -358,6 +378,7 @@ export function converse(parts: Parts): Conversation {
     if (frame.type === "started") return shown.state === "opening" ? started(mine, frame) : undefined;
     if (frame.type === "changed") return changedBy(frame);
     if (frame.type === "run") return void (runs = runs.then(() => run(mine, frame)));
+    if (frame.type === "open") return void openPage(mine, frame);
     if (!on()) return;
     if (frame.type === "transcript" && (frame.role === "user" || frame.role === "assistant") && typeof frame.text === "string") said(frame.role, frame.text, frame.final === true);
     else if (frame.type === "user_speech_started") show({ you: true });

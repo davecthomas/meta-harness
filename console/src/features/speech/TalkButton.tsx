@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { useLocation } from "react-router-dom";
+import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import { ActionIcon, Popover, Tooltip } from "@mantine/core";
 import { useAccess } from "../../access";
 import { unsent } from "../../action";
@@ -11,6 +11,7 @@ import { COMMANDS, FEATURES } from "../index";
 import { approvedOnItsPage } from "../tasks/shownChange";
 import { APPROVE_CHANGE } from "../tasks/taskCommands";
 import { speechApi } from "./api";
+import { pagesOf } from "./pages";
 import { talkCommand } from "./commands";
 import type { Conversation } from "./conversation";
 import { spoken } from "./spoken";
@@ -79,7 +80,20 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
     },
     [runCommand],
   );
-  useEffect(() => conversation.can({ commands, run }), [conversation, commands, run]);
+  // Muxxy is told the pages this person may open, and opens one by its address as a link does, keeping `?tab=`.
+  const navigate = useNavigate();
+  const pages = useMemo(() => pagesOf(FEATURES, access), [access]);
+  const openPage = useCallback(
+    async (address: string) => {
+      const [path, query = ""] = address.split("?");
+      const route = FEATURES.flatMap((f) => f.routes).find((r) => matchPath({ path: r.path, end: true }, path));
+      if (!route || (route.area && !access.reads(route.area))) return false;
+      navigate(query ? `${path}?${query}` : path);
+      return true;
+    },
+    [access, navigate],
+  );
+  useEffect(() => conversation.can({ commands, run, pages, open: openPage }), [conversation, commands, run, pages, openPage]);
 
   // Muxxy is told the open page, and told again when the page or its title changes: a goal's page takes its
   // title once the goal is read.
