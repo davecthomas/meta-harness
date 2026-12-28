@@ -135,5 +135,5 @@ async def ref_of(goal_id: str, ref: str | None, words: str | None) -> str:
 
     listed = await asyncio.to_thread(links)
     if not said:
-        raise errors.YoursToFix("No issue was named.", "Give the issue's ref, or say its number or title.")
+        raise errors.YoursToFix("Name an issue.", "Give the issue's ref, or say its number or title.")
     return pick(said, listed)["ref"]
