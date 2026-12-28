@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../../api";
@@ -33,6 +33,11 @@ const NO_MODEL: Talk = { enabled: false, chosen: false, providers: [] };
 
 const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
+function Where() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
+}
+
 function Go({ to }: { to: string }) {
   const navigate = useNavigate();
   return <button onClick={() => navigate(to)}>go</button>;
@@ -60,7 +65,8 @@ function show(
         <FromMe><TalkButton conversation={fake.conversation} /></FromMe>
         <Routes>
           <Route path="/" element={<Go to="/goals/g-1" />} />
-          <Route path="/goals/:goalId" element={<p>the goal</p>} />
+          <Route path="/goals/:goalId" element={<><p>the goal</p><Where /></>} />
+          <Route path="/sysadmin/logs" element={<Where />} />
           <Route path="/tasks/:taskId" element={<p>the task</p>} />
           <Route path="/settings" element={<p>settings</p>} />
           <Route path="/config" element={<p>configuration</p>} />
@@ -374,4 +380,33 @@ test("a command that opens a page opens it, says what it opened and tells Muxxy 
   await waitFor(() => expect(lines()).toEqual([["done", "OpenedThe goal's settings: Speed up the build"]]));
   expect(ranAs(socket.sent)).toEqual([{ type: "ran", id: "c-1", ok: true, says: "" }]);
   expect(sent(socket.sent).filter((frame) => frame.type === "page").at(-1)).toMatchObject({ goal: "g-1" });
+});
+
+test("an open frame opens a console route as a link does, tab included, and answers whether it opened", async () => {
+  const fake = show();
+  const socket = await turnOn(fake);
+  const opened = () => sent(socket.sent).filter((frame) => frame.type === "opened");
+  const ask = async (id: string, address: string) => {
+    hear(fake, { type: "open", id, address });
+    await waitFor(() => expect(opened().find((frame) => frame.id === id)).toBeDefined());
+    return opened().find((frame) => frame.id === id);
+  };
+  expect(await ask("o-1", "/goals/g-1?tab=plan")).toEqual({ type: "opened", id: "o-1", ok: true });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=plan");
+  expect(await ask("o-2", "/goals/g-1?tab=work")).toEqual({ type: "opened", id: "o-2", ok: true });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
+  expect(await ask("o-3", "/nowhere/at/all")).toEqual({ type: "opened", id: "o-3", ok: false });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
+  // Logs is an area this person lacks.
+  expect(await ask("o-4", "/sysadmin/logs")).toEqual({ type: "opened", id: "o-4", ok: false });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
+});
+
+test("an open frame opens Logs for a sysadmin", async () => {
+  const fake = show(CAN, ["operator", "admin"]);
+  await waitFor(() => expect(shown(api.me())?.roles).toContain("admin"));
+  const socket = await turnOn(fake);
+  hear(fake, { type: "open", id: "o-1", address: "/sysadmin/logs" });
+  await waitFor(() => expect(sent(socket.sent).filter((frame) => frame.type === "opened")).toEqual([{ type: "opened", id: "o-1", ok: true }]));
+  expect(screen.getByTestId("where").textContent).toBe("/sysadmin/logs");
 });

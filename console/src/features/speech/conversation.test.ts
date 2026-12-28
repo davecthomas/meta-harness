@@ -16,7 +16,7 @@ test("a press opens the socket on the edge's address with the ticket as its firs
   expect(conversation.shown().state).toBe("opening");
   const socket = await open();
   expect(socket.address).toBe("wss://edge.test/v1/me/talk");
-  expect(texts(socket.sent)).toEqual([{ type: "ticket", ticket: "ticket-1" }, { type: "commands", commands: [] }]);
+  expect(texts(socket.sent)).toEqual([{ type: "ticket", ticket: "ticket-1" }, { type: "commands", commands: [] }, { type: "pages", pages: [] }]);
   socket.hears.frame(STARTED);
   expect(conversation.shown().state).toBe("listening");
   expect(sounds[0].listening?.rate).toBe(16000);
@@ -113,7 +113,7 @@ test("Muxxy is told the open page at the start and at each change, once each", a
   const pages = () => texts(socket.sent).filter((frame) => frame.type === "page");
   expect(pages()).toEqual([{ type: "page", title: "Overview", goal: "", task: "" }]);
   // It goes before Muxxy has answered, right after the ticket and the commands, which the planner waits for.
-  expect(texts(socket.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
+  expect(texts(socket.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "pages", "page"]);
   conversation.page({ title: "Overview" });
   expect(pages()).toHaveLength(1);
   conversation.page({ title: "Speed up the build · Goal", goal: "g-1" });
@@ -279,6 +279,8 @@ async function runner(run: (command: Command, given: Given) => Promise<Failure |
       ran.push([command.id, given]);
       return run(command, given);
     },
+    pages: [],
+    open: () => Promise.resolve(true),
   });
   fake.conversation.press();
   const socket = await fake.started();
@@ -292,10 +294,10 @@ test("Muxxy is told the commands the console can run as the first frame after th
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const { conversation, sockets, open } = fakeTalk();
   conversation.page({ title: "Overview" });
-  conversation.can({ commands: [RAISE, TASKS], run: () => Promise.resolve(null) });
+  conversation.can({ commands: [RAISE, TASKS], run: () => Promise.resolve(null), pages: [], open: () => Promise.resolve(true) });
   conversation.press();
   const first = await open();
-  expect(texts(first.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
+  expect(texts(first.sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "pages", "page"]);
   expect(texts(first.sent)[1].commands).toEqual([
     { id: "test.raise", label: "Raise the task's spend limit", says: "Raises it.", takes: ["task", "amount"], may: [], asks: true, changes: true },
     { id: "test.tasks", label: "Tasks", says: "Opens the Tasks page.", takes: [], may: [], asks: false, changes: false },
@@ -303,7 +305,7 @@ test("Muxxy is told the commands the console can run as the first frame after th
   first.hears.closed();
   await vi.waitFor(() => expect(sockets).toHaveLength(2));
   sockets[1].hears.open();
-  expect(texts(sockets[1].sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "page"]);
+  expect(texts(sockets[1].sent).map((frame) => frame.type)).toEqual(["ticket", "commands", "pages", "page"]);
 });
 
 test("a command Muxxy names runs at once with what it was given, and its line stands where it ran among the words", async () => {
@@ -461,4 +463,35 @@ test("a changed frame tells the store of the goal or the task it names with ever
   expect(changed).toHaveBeenCalledTimes(2);
   expect(changed).toHaveBeenNthCalledWith(1, { kinds: KINDS, goal: "g-1", task: null });
   expect(changed).toHaveBeenNthCalledWith(2, { kinds: KINDS, goal: null, task: "t-2" });
+});
+
+test("an open frame is answered with whether the page opened, and with false when the call throws or the conversation has ended", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const { conversation, started } = fakeTalk();
+  const opened: string[] = [];
+  conversation.can({
+    commands: [],
+    run: () => Promise.resolve(null),
+    pages: [],
+    open: (address) => {
+      opened.push(address);
+      if (address === "/boom") return Promise.reject(new Error("no"));
+      return Promise.resolve(address !== "/nowhere");
+    },
+  });
+  conversation.press();
+  const socket = await started();
+  const answers = () => texts(socket.sent).filter((frame) => frame.type === "opened");
+  for (const [id, address] of [["o-1", "/goals"], ["o-2", "/nowhere"], ["o-3", "/boom"]]) socket.hears.frame(JSON.stringify({ type: "open", id, address }));
+  await vi.waitFor(() => expect(answers()).toHaveLength(3));
+  expect(answers()).toEqual([
+    { type: "opened", id: "o-1", ok: true },
+    { type: "opened", id: "o-2", ok: false },
+    { type: "opened", id: "o-3", ok: false },
+  ]);
+  conversation.end();
+  socket.hears.frame(JSON.stringify({ type: "open", id: "o-4", address: "/goals" }));
+  await vi.waitFor(() => expect(answers()).toHaveLength(4));
+  expect(answers()[3]).toEqual({ type: "opened", id: "o-4", ok: false });
+  expect(opened).toEqual(["/goals", "/nowhere", "/boom"]);
 });
