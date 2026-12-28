@@ -1,10 +1,8 @@
-import { failureText, NotSent, unsent, type Failure } from "../../action";
+import { NotSent, unsent, type Failure } from "../../action";
 import type { Ticket } from "../../api";
 import { KINDS, refused, retries, waitBefore, type Change } from "../../client";
-import type { Command, Given } from "../../commands";
 import { errorMore, errorText } from "../../errorText";
 import type { PageEntry } from "./pages";
-import { commandFrame, givenIn, missing } from "./spoken";
 
 // A spoken conversation with Muxxy, as the console holds it: one socket to the planner (WS /v1/me/talk), the
 // microphone's sound going up and Muxxy's voice coming down. Nothing here draws: TalkButton shows what `shown`
@@ -12,11 +10,11 @@ import { commandFrame, givenIn, missing } from "./spoken";
 // the console can do for the person (Can).
 //
 // What goes over the socket is the planner's contract (src/meta_harness/planner/talk.py). The console sends the
-// ticket first and the commands it can run second, then sound as bytes the whole time, `text` for a suggestion or
-// an answer pressed, `page` when the open page changes, `pages` right after the commands, `opened` for each page it was told to open, `ran` for each command it was told to run and `end`. The
-// planner sends `started`, the words of both sides, whose turn it is, what to say next, Muxxy's voice as bytes,
-// `understood` for what it took each thing said to mean, `ask` and `answered` around a question about a command,
-// `run` for a command to run now, and last `ended`.
+// ticket first and the pages it can open second, then sound as bytes the whole time, `text` for a suggestion or
+// an answer pressed, `page` when the open page changes, `opened` for each page it was told to open and `end`. It
+// sends no `commands` frame: Muxxy reaches routes and pages without one. The planner sends `started`, the words of
+// both sides, whose turn it is, what to say next, Muxxy's voice as bytes, `understood` for what it took each thing
+// said to mean, `ask` and `answered` around a question, `open` for a page to open, and last `ended`.
 
 // off: no conversation, and nothing to show. opening: the press was made and Muxxy has not answered yet.
 // listening, speaking: the conversation is on, and Muxxy's voice is silent or playing. ended: it is over, or the
@@ -30,32 +28,18 @@ export interface Line {
   final: boolean;
 }
 
-// A command Muxxy had the console run, in its place among what was said. doing: it is under way. failure: why it
-// did not happen, once it has not.
-export interface Did {
-  role: "did";
-  // The id of Muxxy's call to run it.
-  call: string;
-  command: Command;
-  given: Given;
-  doing: boolean;
-  failure: Failure | null;
-}
-
 // What Muxxy took something the person said to mean, in the planner's one sentence, in its place among what was
-// said. A command the console ran has its own line (Did) in place of this one.
+// said.
 export interface Understood {
   role: "understood";
   says: string;
 }
 
 // A question of Muxxy's: whether to go on with what it was given. says: the question's words. about: the title of
-// the goal or the task it is for, "" when it is for neither. given: every input as the planner sent it. command:
-// the console's own command it is about, when it is one.
+// the goal or the task it is for, "" when it is for neither. given: every input as the planner sent it.
 export interface Asked {
   id: string;
   says: string;
-  command?: Command;
   given: Record<string, unknown>;
   about: string;
 }
@@ -64,13 +48,10 @@ export interface Asked {
 export const YES = "Yes";
 export const NO = "No";
 
-// What the console can do for the person. commands: the ones Muxxy is told of as a conversation opens (spoken.ts).
-// run: runs one as its button does, and resolves why it did not happen, or null once it has. pages: the pages Muxxy
-// may open, told with the commands (pages.ts). open: goes to the page at an address the planner names, and resolves
+// What the console can do for the person. pages: the pages Muxxy
+// may open, told as a conversation opens (pages.ts). open: goes to the page at an address the planner names, and resolves
 // whether it opened.
 export interface Can {
-  commands: readonly Command[];
-  run: (command: Command, given: Given) => Promise<Failure | null>;
   pages: readonly PageEntry[];
   open: (address: string) => Promise<boolean>;
 }
@@ -105,7 +86,7 @@ export interface Shown {
   // Whether the person is speaking now, as the planner hears it.
   you: boolean;
   // What both sides said, what Muxxy understood and what it had done, oldest first.
-  words: readonly (Line | Did | Understood)[];
+  words: readonly (Line | Understood)[];
   // The question Muxxy waits on an answer to.
   asked: Asked | null;
   // Up to four things the person can say next.
@@ -190,10 +171,6 @@ const AGAIN = "Press Talk to try again.";
 const NOT_OPENED = unsent("Muxxy could not open the conversation.", "Check your connection, then press Talk again. If it keeps failing, reload the page.");
 const LOST = unsent("The connection to Muxxy was lost, so the conversation ended.", "Press Talk to start another.");
 const UNREAD = unsent("The console could not read Muxxy's answer.", "Reload the page, then press Talk again.");
-// Why a command Muxxy named did not run: the console has none by that name or could not make it out, or the person
-// ended the conversation first.
-const CANNOT = unsent("Muxxy cannot do that from a conversation.", "Do it on the page.");
-const TOO_LATE = unsent("The conversation ended before this was done.", "Do it on the page.");
 // Shown when the person ended the conversation and the planner's last frame, with the cost, never came.
 const YOU_ENDED: Ended = { reason: "you", says: "You ended the conversation.", usd: "" };
 
@@ -222,11 +199,8 @@ export function converse(parts: Parts): Conversation {
   let ready = false;
   let page: Page | null = null;
   let told = "";
-  // What the console can do now, and the commands Muxxy was told of on this socket: the ones it may name.
-  let can: Can = { commands: [], run: () => Promise.resolve(CANNOT), pages: [], open: () => Promise.resolve(false) };
-  let offered: readonly Command[] = [];
-  // Ends once every command Muxxy has named so far has run: they run one at a time, in the order they came.
-  let runs: Promise<void> = Promise.resolve();
+  // What the console can do now.
+  let can: Can = { pages: [], open: () => Promise.resolve(false) };
   let wait: ReturnType<typeof setTimeout> | undefined;
 
   const on = () => shown.state === "listening" || shown.state === "speaking";
@@ -250,11 +224,8 @@ export function converse(parts: Parts): Conversation {
     show({ state: "ended", you: false, asked: null, say: [], ...why });
   }
 
-  // Tells Muxxy what the console can run for the person. The planner waits for it before it opens the model's side,
-  // so it goes before anything but the ticket.
-  function tellCommands(): void {
-    offered = can.commands;
-    socket?.send(JSON.stringify({ type: "commands", commands: offered.map(commandFrame) }));
+  // Tells Muxxy the pages the console can open for the person. It goes before anything but the ticket.
+  function tellPages(): void {
     socket?.send(JSON.stringify({ type: "pages", pages: can.pages }));
   }
 
@@ -295,11 +266,9 @@ export function converse(parts: Parts): Conversation {
     show({ words });
   }
 
-  // What Muxxy understood of one thing the person said. The line of a command the console ran says the same, and
-  // what came of it.
-  function understood(call: unknown, says: unknown): void {
+  // What Muxxy understood of one thing the person said.
+  function understood(says: unknown): void {
     if (typeof says !== "string" || !says.trim()) return;
-    if (shown.words.some((line) => line.role === "did" && line.call === call)) return;
     show({ words: [...shown.words, { role: "understood", says }] });
   }
 
@@ -309,37 +278,10 @@ export function converse(parts: Parts): Conversation {
     show({ say: say.filter((words): words is string => typeof words === "string" && words.trim() !== "" && !(asking && (words === YES || words === NO))).slice(0, 4) });
   }
 
-  // A question about a change. One about a command the console has shows that command's own words; one from the
-  // planner's `do` tool shows its own.
+  // A question about a change, in the planner's own words.
   function ask(frame: Record<string, unknown>): void {
-    const command = offered.find((one) => one.id === frame.command);
     const given = frame.given && typeof frame.given === "object" && !Array.isArray(frame.given) ? (frame.given as Record<string, unknown>) : {};
-    show({ asked: { id: String(frame.id), says: String(frame.says ?? ""), command, given, about: String(frame.about ?? "") } });
-  }
-
-  // Runs a command Muxxy named and tells it what happened. The person has already said yes to it, so nothing is
-  // asked. Every `run` frame is answered, since the planner waits on it.
-  async function run(mine: number, frame: Record<string, unknown>): Promise<void> {
-    const answer = (why: Failure | null) => {
-      if (mine === which) socket?.send(JSON.stringify({ type: "ran", id: frame.id, ok: !why, says: why ? failureText(why) : "" }));
-    };
-    // The conversation ended while this waited for the command before it.
-    if (mine !== which || !on()) return answer(TOO_LATE);
-    const command = offered.find((one) => one.id === frame.command);
-    if (!command) return answer(CANNOT);
-    const given = givenIn(frame.given);
-    const did: Did = { role: "did", call: String(frame.id), command, given, doing: true, failure: null };
-    show({ words: [...shown.words, did] });
-    let failure = missing(command, given);
-    try {
-      failure ??= await can.run(command, given);
-    } catch (err) {
-      console.error(`Talk with Muxxy: the command ${command.id} could not run`, err);
-      failure = CANNOT;
-    }
-    // Its line says what happened after the conversation has ended too, until the panel closes.
-    if (shown.words.includes(did)) show({ words: shown.words.map((line) => (line === did ? { ...did, doing: false, failure } : line)) });
-    answer(failure);
+    show({ asked: { id: String(frame.id), says: String(frame.says ?? ""), given, about: String(frame.about ?? "") } });
   }
 
   function started(mine: number, frame: { input_rate?: unknown; output_rate?: unknown }): void {
@@ -377,7 +319,6 @@ export function converse(parts: Parts): Conversation {
     if (frame.type === "ended") return over({ ended: { reason: String(frame.reason ?? ""), says: String(frame.says ?? ""), usd: String(frame.usd ?? "") } });
     if (frame.type === "started") return shown.state === "opening" ? started(mine, frame) : undefined;
     if (frame.type === "changed") return changedBy(frame);
-    if (frame.type === "run") return void (runs = runs.then(() => run(mine, frame)));
     if (frame.type === "open") return void openPage(mine, frame);
     if (!on()) return;
     if (frame.type === "transcript" && (frame.role === "user" || frame.role === "assistant") && typeof frame.text === "string") said(frame.role, frame.text, frame.final === true);
@@ -386,7 +327,7 @@ export function converse(parts: Parts): Conversation {
     // The person talked over Muxxy: its voice stops now, with what waited to play.
     else if (frame.type === "interrupted") sound?.stop();
     else if (frame.type === "suggest" && Array.isArray(frame.say)) suggest(frame.say);
-    else if (frame.type === "understood") understood(frame.call, frame.says);
+    else if (frame.type === "understood") understood(frame.says);
     else if (frame.type === "ask") ask(frame);
     else if (frame.type === "answered" && shown.asked?.id === String(frame.id)) show({ asked: null });
   }
@@ -410,7 +351,7 @@ export function converse(parts: Parts): Conversation {
           if (mine !== which || socket !== opened) return;
           opened.send(JSON.stringify({ type: "ticket", ticket }));
           ready = true;
-          tellCommands();
+          tellPages();
           tellPage();
         },
         frame: (data) => mine === which && socket === opened && hear(mine, data),

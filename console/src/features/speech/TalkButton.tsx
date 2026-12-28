@@ -2,19 +2,14 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import { ActionIcon, Popover, Tooltip } from "@mantine/core";
 import { useAccess } from "../../access";
-import { unsent } from "../../action";
 import { api } from "../../api";
-import { givenBy, keysShown, type Command, type Given } from "../../commands";
-import { fresh, useData } from "../../data";
-import { useCommandRunner } from "../../runCommand";
-import { COMMANDS, FEATURES } from "../index";
-import { approvedOnItsPage } from "../tasks/shownChange";
-import { APPROVE_CHANGE } from "../tasks/taskCommands";
+import { givenBy, keysShown } from "../../commands";
+import { useData } from "../../data";
+import { FEATURES } from "../index";
 import { speechApi } from "./api";
 import { pagesOf } from "./pages";
 import { talkCommand } from "./commands";
 import type { Conversation } from "./conversation";
-import { spoken } from "./spoken";
 import { talk, whyNot } from "./talk";
 import { TalkPanel } from "./TalkPanel";
 
@@ -54,9 +49,6 @@ export function TalkPicture({ faint, height = 20 }: { faint: "person" | "robot" 
   );
 }
 
-const NOT_READ = unsent("Muxxy could not read the task, so it did not merge it.", "Ask again.");
-const ON_ITS_PAGE = unsent("A change to Muxxy is approved on its task's page, which is open now.", "Read the change there.");
-
 // conversation: the console's one, unless a test holds another.
 export function TalkButton({ conversation = talk }: { conversation?: Conversation }) {
   const now = useSyncExternalStore(conversation.watch, conversation.shown);
@@ -66,20 +58,6 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const { pathname } = useLocation();
   const access = useAccess();
 
-  // Muxxy is told the commands this person can run, and has the console run them as the palette does. A send under
-  // way shows as its line in the panel. No press makes these runs.
-  const { runCommand } = useCommandRunner({ pressed: false });
-  const commands = useMemo(() => spoken(COMMANDS, access), [access]);
-  // A person approves a change on its task's page, where they read it, so asking for its merge aloud opens the page.
-  const run = useCallback(
-    async (command: Command, given: Given) => {
-      if (!command.merges || !given.task) return runCommand(command, given);
-      const task = await fresh(api.task(given.task)).catch(() => null);
-      if (!task) return NOT_READ;
-      return approvedOnItsPage(task) ? ((await runCommand(APPROVE_CHANGE, given)) ?? ON_ITS_PAGE) : runCommand(command, given);
-    },
-    [runCommand],
-  );
   // Muxxy is told the pages this person may open, and opens one by its address as a link does, keeping `?tab=`.
   const navigate = useNavigate();
   const pages = useMemo(() => pagesOf(FEATURES, access), [access]);
@@ -93,7 +71,7 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
     },
     [access, navigate],
   );
-  useEffect(() => conversation.can({ commands, run, pages, open: openPage }), [conversation, commands, run, pages, openPage]);
+  useEffect(() => conversation.can({ pages, open: openPage }), [conversation, pages, openPage]);
 
   // Muxxy is told the open page, and told again when the page or its title changes: a goal's page takes its
   // title once the goal is read.
