@@ -52,7 +52,7 @@ import psycopg
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
-from meta_harness import db, fallback
+from meta_harness import db, fallback, spoken
 from meta_harness.costs import (
     activity,
     added,
@@ -322,6 +322,23 @@ def _asked(name: str, **params: Any) -> tuple:
     return (name, tuple(sorted((k, str(v)) for k, v in params.items())))
 
 
+COSTS_SPOKEN = spoken.Spoken(
+    "Tells what Muxxy cost over the last 30 days, split by source, with the trend and the most expensive tasks.",
+    ("what did Muxxy cost", "show me the costs", "how much have I spent lately"),
+)
+GOAL_COSTS_SPOKEN = spoken.Spoken(
+    "Tells what each goal cost over the last 30 days, most expensive first, split by kind of work.",
+    ("what did each goal cost", "which goal cost the most", "show the cost of my goals"),
+)
+HARVEST_SPOKEN = spoken.Spoken(
+    "Reads the latest costs from every source right away.",
+    ("refresh the costs", "read the costs again now", "pull the latest cost numbers"),
+)
+SIZES_UNSPOKEN = spoken.Unspoken(
+    "A size record needs two machine types and the task sandboxes each runs. It also needs the exact time from Google Cloud's audit log, which no one says."
+)
+
+
 class SizeChange(BaseModel):
     """A change of the VM's size an admin records: when it took effect, the size after and the size before."""
 
@@ -420,11 +437,11 @@ def register(
     async def harvest_turn() -> None:
         await asyncio.to_thread(harvest_now)
 
-    @app.post("/v1/costs/harvest")
+    @app.post("/v1/costs/harvest", openapi_extra=spoken.route(HARVEST_SPOKEN))
     def harvest(who: str = Depends(operator)) -> dict:
         return {"harvested": harvest_now(force=True)}
 
-    @app.post("/v1/costs/sizes")
+    @app.post("/v1/costs/sizes", openapi_extra=spoken.route(SIZES_UNSPOKEN))
     def add_size(body: SizeChange, who: str = Depends(operator)) -> dict:
         """Records a change of the VM's size that took effect before the planner recorded sizes, as Google
         Cloud's audit log shows it, so the cost charts draw its line. Returns the change as a chart's mark."""
@@ -452,7 +469,7 @@ def register(
         answers.clear()
         return {"recorded": recorded, "marks": found}
 
-    @app.get("/v1/costs/goals")
+    @app.get("/v1/costs/goals", openapi_extra=spoken.route(GOAL_COSTS_SPOKEN))
     def goal_costs(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),
@@ -492,7 +509,7 @@ def register(
             "goals": sorted(found.values(), key=lambda g: -g["total"]),
         }
 
-    @app.get("/v1/costs")
+    @app.get("/v1/costs", openapi_extra=spoken.route(COSTS_SPOKEN))
     def costs(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),

@@ -1,11 +1,3 @@
-GET /v1/costs
-GET /v1/costs/goals
-GET /v1/costs/harnesses
-GET /v1/costs/scale
-GET /v1/costs/scale/now
-GET /v1/costs/scale/servers
-POST /v1/costs/harvest
-POST /v1/costs/sizes
 GET /v1/trackers/{scheme}/pickup
 GET /v1/config
 GET /v1/display
