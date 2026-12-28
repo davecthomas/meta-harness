@@ -1,21 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ActionIcon, Box, Button, Group, Loader, Stack, Text } from "@mantine/core";
-import { IconExclamationCircle, IconMicrophone, IconVolume, IconX } from "@tabler/icons-react";
-import { failureText } from "../../action";
-import { api } from "../../api";
-import { buttonLabel, type Given } from "../../commands";
+import { IconMicrophone, IconVolume, IconX } from "@tabler/icons-react";
 import { Failed } from "../../components/Failed";
-import { useData } from "../../data";
 import { money } from "../../display";
-import { NO, YES, type Asked, type Did, type Line, type Shown } from "./conversation";
+import { NO, YES, type Asked, type Line, type Shown } from "./conversation";
 import { inputsOf } from "./spoken";
 
 // What shows under the Talk button while a conversation is on and after it ends: whose turn it is, what both
-// sides said and what Muxxy did, the question Muxxy waits on, what the person can say next, and at the end why it
+// sides said, the question Muxxy waits on, what the person can say next, and at the end why it
 // ended and what it cost.
 
-// The heading of a question the planner asks on its own, with no console command behind it.
+// The heading of a question the planner asks.
 const ASKS = "Muxxy asks";
 
 const WHO: Record<Line["role"], string> = { user: "You", assistant: "Muxxy" };
@@ -41,37 +37,7 @@ function Begins({ children }: { children: ReactNode }) {
   return <Text size="xs" fw={650} c="dimmed" w={48} pt={2} style={{ flexShrink: 0 }}>{children}</Text>;
 }
 
-// The title of the goal or the task a command was for, from the row every page shows, "" for neither.
-function useTitle({ goal, task }: Given): string {
-  const ofGoal = useData(goal ? api.goal(goal) : null).data?.title;
-  const ofTask = useData(task ? api.task(task) : null).data?.title;
-  return ofTask ?? ofGoal ?? "";
-}
-
-// One thing Muxxy did for the person: the command and what it was for, and why when it did not happen. A command
-// that opens a page says what it opened, so one that opens a form never reads as the form's work done.
-function DidLine({ did }: { did: Did }) {
-  const { command, given, doing, failure } = did;
-  const title = useTitle(given);
-  const opened = !doing && !failure && !command.changes;
-  const what = opened ? command.label.replace(/^(?:Open|Show) (.)/, (_, first: string) => first.toUpperCase()) : command.label;
-  return (
-    <Group gap={8} wrap="nowrap" align="flex-start" data-role="did" data-state={doing ? "doing" : failure ? "failed" : "done"}>
-      <Begins>{doing ? <Loader size={12} aria-label="Working" /> : failure ? "Failed" : opened ? "Opened" : "Done"}</Begins>
-      <Box style={{ minWidth: 0 }}>
-        <Text size="sm" fw={500}>{title ? `${what}: ${title}` : what}</Text>
-        {failure && (
-          <Group gap={4} wrap="nowrap" align="flex-start">
-            <IconExclamationCircle size={16} color="var(--mantine-color-red-7)" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-            <Text size="sm">{failureText(failure)}</Text>
-          </Group>
-        )}
-      </Box>
-    </Group>
-  );
-}
-
-// What both sides said, what Muxxy understood and what it did, oldest first, kept scrolled to the newest. It is in no live region:
+// What both sides said, what Muxxy understood, oldest first, kept scrolled to the newest. It is in no live region:
 // Muxxy says its words aloud, and a screen reader reading them too would talk over it.
 function Words({ words }: { words: Shown["words"] }) {
   const box = useRef<HTMLDivElement>(null);
@@ -82,9 +48,7 @@ function Words({ words }: { words: Shown["words"] }) {
     // The keyboard reaches the box, so it can be scrolled with no mouse.
     <Stack ref={box} tabIndex={0} role="group" aria-label="What was said" gap={6} mah={230} p="xs" style={{ overflowY: "auto", border: "1px solid var(--mantine-color-default-border)", borderRadius: "var(--mantine-radius-sm)" }} data-testid="talk-words">
       {words.map((line, at) =>
-        line.role === "did" ? (
-          <DidLine key={at} did={line} />
-        ) : line.role === "understood" ? (
+        line.role === "understood" ? (
           <Text key={at} size="xs" c="dimmed" pl={56} data-role="understood" style={{ overflowWrap: "anywhere" }}>{line.says}</Text>
         ) : (
           <Group key={at} gap={8} wrap="nowrap" align="flex-start" data-role={line.role}>
@@ -97,11 +61,11 @@ function Words({ words }: { words: Shown["words"] }) {
   );
 }
 
-// Muxxy's question about a command: what will happen, what it is for, and the amount or the words it was given, with
+// Muxxy's question about a change: what will happen, what it is for, and the amount or the words it was given, with
 // the words its button asks with. The two buttons answer as the person's own yes and no would. It is in no live
 // region: Muxxy asks it aloud.
 function Question({ asked, say }: { asked: Asked; say: (words: string) => void }) {
-  const { command, given, about, says } = asked;
+  const { given, about, says } = asked;
   // The answer pressed. A second press would answer whatever Muxxy asks next, so both buttons wait until Muxxy takes
   // the question off.
   const [pressed, setPressed] = useState("");
@@ -113,8 +77,8 @@ function Question({ asked, say }: { asked: Asked; say: (words: string) => void }
     say(answer);
   };
   return (
-    <Stack gap={8} p="xs" role="group" aria-label={command?.label ?? ASKS} style={{ border: "1px solid var(--mantine-primary-color-filled)", borderRadius: "var(--mantine-radius-sm)" }} data-testid="talk-question">
-      <Text size="sm" fw={650}>{command?.label ?? ASKS}</Text>
+    <Stack gap={8} p="xs" role="group" aria-label={ASKS} style={{ border: "1px solid var(--mantine-primary-color-filled)", borderRadius: "var(--mantine-radius-sm)" }} data-testid="talk-question">
+      <Text size="sm" fw={650}>{ASKS}</Text>
       {rows.length > 0 && (
         <Stack gap={4} mah={140} style={{ overflowY: "auto" }}>
           {rows.map(([name, value]) => (
@@ -125,9 +89,9 @@ function Question({ asked, say }: { asked: Asked; say: (words: string) => void }
           ))}
         </Stack>
       )}
-      <Text size="sm">{command ? (command.asks?.says ?? command.says) : says}</Text>
+      <Text size="sm">{says}</Text>
       <Group gap="xs">
-        <Button size="compact-sm" loading={pressed === YES} disabled={pressed === NO} onClick={() => press(YES)}>{command ? (command.asks?.confirm ?? buttonLabel(command)) : YES}</Button>
+        <Button size="compact-sm" loading={pressed === YES} disabled={pressed === NO} onClick={() => press(YES)}>{YES}</Button>
         <Button size="compact-sm" variant="default" loading={pressed === NO} disabled={pressed === YES} onClick={() => press(NO)}>{NO}</Button>
       </Group>
     </Stack>
