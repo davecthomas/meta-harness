@@ -8,5 +8,5 @@ export const feature: Feature = {
     { path: "/help", element: <HelpPage /> },
     { path: "/help/:slug", element: <HelpSection /> },
   ],
-  nav: [{ section: "Help", label: "Help", to: "/help", icon: IconHelpCircle, history: HelpNav }],
+  nav: [{ section: "Help", label: "Help", says: "Topics that explain how Muxxy and the console work.", phrases: ["open help", "show the help topics", "how does this work", "I need help"], to: "/help", icon: IconHelpCircle, history: HelpNav }],
 };
