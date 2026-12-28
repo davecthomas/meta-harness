@@ -137,7 +137,8 @@ class Spoken:
     says: one sentence on what the route does or answers. phrases: three to six things a person would say for it.
     takes: what a person can give it, by the name the route reads it by (`spec.path` points inside the body).
     at_once: a change that runs as soon as it is said. admin: only a sysadmin may call it, checked in the route's own
-    code. question: a route that saves nothing though its method is not GET.
+    code. question: a route that saves nothing though its method is not GET. asks_first: an input name and the values
+    of it that ask first even when the entry is `at_once`, such as `end` for an action that ends a task.
     """
 
     says: str
@@ -146,6 +147,12 @@ class Spoken:
     at_once: bool = False
     admin: bool = False
     question: bool = False
+    asks_first: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in self.asks_first:
+            if name not in self.takes:
+                raise BadEntry(f"asks_first names {name!r}, which is not in takes.", "Name an input the entry takes.")
 
 
 @dataclass(frozen=True)
@@ -228,6 +235,7 @@ def entries(app: FastAPI, service: str) -> list[dict[str, Any]]:
                     "takes": {name: kind.as_data() for name, kind in entry.takes.items()},
                     "at_once": entry.at_once,
                     "question": entry.question,
+                    "asks_first": {name: list(values) for name, values in entry.asks_first.items()},
                     "changes": method != "GET",
                     "admin": entry.admin or _sysadmins_only(method, one.path),
                 }

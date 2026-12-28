@@ -155,3 +155,20 @@ def test_a_route_of_an_included_router_is_listed() -> None:
     app = FastAPI()
     app.include_router(router)
     assert [each["id"] for each in spoken.entries(app, "planner")] == ["GET /v1/inc"]
+
+
+def test_asks_first_is_served_and_part_of_the_hash() -> None:
+    def served(asks: dict) -> list[dict]:
+        app = FastAPI()
+        entry = Spoken("Ends it.", PHRASES, {"action": Input.words()}, at_once=True, asks_first=asks)
+        app.post("/v1/x", openapi_extra=spoken.route(entry))(lambda: {})
+        return spoken.entries(app, "planner")
+
+    found, plain = served({"action": ("end",)}), served({})
+    assert found[0]["asks_first"] == {"action": ["end"]} and plain[0]["asks_first"] == {}
+    assert spoken.hash_of(found) != spoken.hash_of(plain)
+
+
+def test_an_asks_first_name_that_is_not_taken_is_refused() -> None:
+    with pytest.raises(spoken.BadEntry):
+        Spoken("Ends it.", PHRASES, {"goal_id": Input.goal()}, asks_first={"action": ("end",)})
