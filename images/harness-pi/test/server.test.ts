@@ -275,10 +275,10 @@ function checkNoteOffer(request: FakeGateway["requests"][number], ...noteTools: 
 		assert.deepEqual(tool.input_schema.properties.chat_note, { type: "string", minLength: 1, maxLength: 300, description: "Plain text only." });
 		assert.ok(!tool.input_schema.required?.includes("chat_note"));
 		assert.ok(tool.description.endsWith(
-			"If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
-			"The repository's AGENTS.md or CLAUDE.md is worth a note too: when your work changes it, goes against a rule there, " +
-			"was decided by one or goes past what it covers, name the rule and say why. " +
-			"Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.",
+			"Add a chat note only for an architectural choice that will guide future work. " +
+			"Name the options, what each costs and what future developers would do differently. " +
+			"Skip progress, routine fixes and edits to AGENTS.md or CLAUDE.md that make no such choice. " +
+			"Send at most one note in a run. Never make another call just to send a note.",
 		));
 	}
 }

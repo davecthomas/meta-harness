@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from meta_harness import db, errors, inbound, outbound, owners
-from meta_harness.chatroom import agents, decisions, jobs, notes, repos, store, voices
+from meta_harness.chatroom import agents, cleanup, decisions, jobs, notes, repos, store, voices
 from meta_harness.chatroom.categories import CATEGORIES
 
 Key = Annotated[str, Field(min_length=1, max_length=128)]
@@ -170,6 +170,20 @@ def search(page: Search) -> dict:
     return _page(page)
 
 
+def preview(repo_id: Key | None = None) -> dict:
+    name = owner()
+    with db.session() as conn:
+        threads = cleanup.candidates(conn, name, repo_id)
+    return {"threads": [{**t, "at": t["at"].isoformat()} for t in threads]}
+
+
+async def remove(body: cleanup.Selection) -> dict:
+    name = owner()
+    deleted = await asyncio.to_thread(cleanup.delete, name, body)
+    jobs.wake(name)
+    return {"deleted": deleted}
+
+
 def _scope(name: str, entry_id: str) -> dict:
     with db.session() as conn:
         return store.scope(conn, name, entry_id)
@@ -268,6 +282,8 @@ def routes(caller: Callable) -> APIRouter:
 
     router = APIRouter(prefix="/v1/chatroom", dependencies=[Depends(signed_in)])
     router.get("/room")(room)
+    router.get("/cleanup")(preview)
+    router.post("/cleanup")(remove)
     router.get("/entries")(entries)
     router.post("/search")(search)
     router.post("/entries")(post)

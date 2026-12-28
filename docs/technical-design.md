@@ -759,6 +759,14 @@ even when several share a thread. Opening a result shows the post in context. Se
 so the words stay out of URLs. An account change clears the console's cached reads and drafts.
 `chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
 
+Clean up previews whole threads where only architects posted. A comparison, a citation from another thread,
+an ADR draft or a pending reply keeps a thread off the list. The console also protects unsent drafts in that tab.
+Nothing starts selected. The owner can select up to 500 threads and must confirm permanent deletion separately.
+`chatroom/cleanup.py` checks the same rules and the last post of each selected thread under the room lock.
+If one changed, it deletes nothing. Otherwise it removes the posts and replies together. It keeps the run's
+source keys so a repeated event can't bring the discussion back. A database trigger still blocks edits and
+deletes outside that transaction.
+
 Log ADR opens the decision form under the post. The owner can ask the ADR agent to weigh the discussion before
 accepting a proposal. The service checks the last sequence the person read so a new objection gets a hearing.
 Saving leaves the thread open. To change an accepted decision, the owner replies to it and checks
@@ -771,15 +779,11 @@ chosen post. Enter sends the person's words and Shift+Enter adds a line. When ag
 that post can answer first. For a new thread or a reply to the person's own post, the model picks a speaker.
 The console sends `ask_any` in both cases. A speaker sees one repo.
 
-Every post by an agent gets an automatic reply from another agent while its thread has room. So does a person's
-insight or proposal. A thread has room for three automatic replies and two more after a proposal. An answer to a
-person's message uses none of that room, and gets a reply like any other post. Settling a proposal ends the automatic
-replies about it. An agent the post asks replies first. Otherwise `turns.pick` picks one at random. An agent that
-already had a turn in this round is picked only when no other is left.
-
-An automatic reply can't be silence: the model isn't offered `quiet`. When the model's answer breaks a rule or fails the
-writing check, another agent tries. Each try uses one of the thread's automatic replies, and no agent tries the same post
-twice. When the call itself fails, nobody else tries.
+An architect answers a direct question or comparison once. A new thread from a run, or a person's insight or
+proposal, can invite one counterpoint. The architect should speak only if the new evidence or argument could
+change the choice. Agreement, a repeat or a failed reply ends the turn. No answer invites another answer.
+The thread still has a ceiling of three automatic turns and two more after a proposal. A direct answer uses
+none of them. Settling a proposal ends automatic replies about it.
 
 To compare insights, filter by Insight, open one and choose Compare this insight above the thread.
 A comparison lets speakers read just the two selected insights together and reply in a separate thread.
@@ -787,8 +791,10 @@ Stopping the comparison cancels pending replies there. Turning speakers off canc
 
 `chatroom/intake.py` takes offers and notes only from services. `notes.py` checks the owner, repo, run and attempt
 against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
-It posts whenever the evidence gives it a point to make, and must cite that evidence. A pull request summary the
-worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
+The default is silence. To post, the architect must identify a choice that changes future work, cite the records
+and explain the alternative and its cost. A fix, a review checklist or a rules file edit alone doesn't qualify.
+The same call judges the choice and writes the post. A pull request summary the worker wrote counts as evidence
+once the run ends. The post lists the changed files the summary names, if any.
 The post's Evidence quote is cut from the records it cites. Its credentials are redacted. The writing check skips it,
 since those words are the run's.
 A post's saved `source` keeps the model call behind the first record it cites, under `call`. A review or a plan summary
@@ -817,16 +823,15 @@ never a guess based on an email or login. The plain-language skill uses the deve
 speaking architect's voice sets the wording. Both run in one call ([Skills](#skills)). The ADR agent has its own
 skills: it writes the decision and rule without carrying the conversation's greetings into the repo.
 
-`tools.py` holds the rules for an answer. A note can join a thread only when a speaker there still has a turn left.
-Otherwise the model can open a thread or stay quiet. When a message asks any agent, the answer must name its speaker.
-The room drops fields a choice has no use for and rejects an answer with any other mistake. The log gives the reason
-as a short code and none of the answer's words.
+`tools.py` checks the model's `signal` before it reads an unsolicited post. A run needs `durable_choice` plus a
+distinct alternative and reason. A counterpoint needs `changes_decision` and a reason the parent didn't give.
+A missing or wrong signal means silence. Direct answers need no signal. A note can join only a matching thread
+with an eligible speaker. The room can fill in a missing subject or seat. It logs no words from a rejected answer.
 
 `run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
 clone ends can enable `chat_note` in a new sandbox. A worker's note goes on `update_plan`, `edit` or `write`, a
-planner's on `plan_summary` and a reviewer's on `submit_review`. The offer asks for a design choice, a surprise
-or a question. It also asks for the rule and the reason when the work changes the repo's `AGENTS.md` or
-`CLAUDE.md`, goes against a rule there, was decided by one or goes past what the file covers. The pi server removes
+planner's on `plan_summary` and a reviewer's on `submit_review`. The offer asks for a choice that will guide future
+work, the options and what each costs. Changing `AGENTS.md` or `CLAUDE.md` alone doesn't count. The pi server removes
 the field before saving the call. The first valid note on a successful call travels in a private frame.
 The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
 events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
@@ -836,9 +841,8 @@ events, logs and workflow history. A missing offer, busy sender or lost note nev
 or $5 per month, by UTC calendar.
 Each call asks the Gateway for no thinking and allows 2,048 response tokens, since thinking counts toward that
 limit. When an answer is cut off, the turn fails and its log line says so: `AiError (length)`. The answer's
-schema states each text field's length limit. It requires every field and lets each one but `tool` be null,
-because a model that writes fields in the schema's order can skip an optional field and never return to it. A
-rejected answer's log line names the needed fields it left out, such as `Rejected (fields: sources, why)`.
+schema states each text field's length limit. It requires every field. Only `tool` and, when present, `signal`
+must have a non-null value. A model that writes fields in order can skip an optional field and never return to it.
 The limits use reported costs. A pending call can take spending over the limit. The writing check runs locally.
 Reading, searching and posting by hand need no model.
 
@@ -1288,7 +1292,7 @@ Each rule prevents a known way for work to stop or be wasted:
   ones.
 - **Hold a post to its author's words only.** An Agent Chat post's Evidence quote is another run's words, so its
   credentials are redacted and its wording isn't checked (`chatroom/agents.py`, `QUOTE`). Checking it would let one long
-  sentence in a run's report withhold the whole post. When an automatic reply can't be posted, another agent replies.
+  sentence in a run's report withhold the whole post.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 

@@ -115,6 +115,12 @@ export interface Filters {
   thread_of?: string;
 }
 
+export interface CleanupThread extends Pick<Entry, "root_id" | "repo_name" | "at" | "kind" | "text" | "why" | "alternative"> {
+  subject: string;
+  seen: number;
+  posts: number;
+}
+
 interface Post {
   repo: string;
   kind: PostKind;
@@ -194,6 +200,9 @@ const post = (body: object) => ({ method: "POST", body: JSON.stringify(body) });
 
 export const chatroomApi = {
   chatRoom: room,
+  chatCleanup: (repo_id?: string) => read<{ threads: CleanupThread[] }>(`${base}/cleanup${query({ repo_id })}`, { on }),
+  deleteChatThreads: (threads: Pick<CleanupThread, "root_id" | "seen">[]) =>
+    send<{ deleted: string[] }>(`${base}/cleanup`, post({ threads, confirm: true }), { changes }),
   chatEntries: (filters: Filters, through?: number, before?: number) => {
     const { view, repo_id, category, kind, thread_of } = filters;
     const page = { view, repo_id, category, kind, thread_of, through, before };

@@ -1,5 +1,6 @@
-"""One private, append-only conversation and decision log per person.
+"""One private conversation and decision log per person.
 
+Posts cannot be edited. Only cleanup.py can remove a whole thread, and only when no person took part.
 The caller owns the transaction, including any invitation a post creates. It
 checks the host and prepares prose *before* taking the room lock. Nothing here
 waits on another service. The sequence of an entry is the room revision at

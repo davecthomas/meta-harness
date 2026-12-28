@@ -53,6 +53,19 @@
 .chat-fields { display: grid; gap: .5rem; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 .chat-results, .chat-feed, .chat-new { overflow: auto; min-height: 0; flex: 1; }
 .chat-results, .chat-feed { overflow-anchor: none; scrollbar-width: thin; }
+.chat-cleanup {
+  max-height: 50dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-block: 1px solid var(--mantine-color-default-border);
+  scroll-padding-block: .75rem;
+  font-size: var(--mantine-font-size-sm);
+}
+.chat-candidate { padding: .75rem .5rem .75rem 2.25rem; }
+.chat-candidate + .chat-candidate { border-top: 1px solid var(--mantine-color-default-border); }
+.chat-candidate label { display: flex; gap: .5rem; align-items: start; margin-left: -2rem; cursor: pointer; }
+.chat-candidate input { margin: 0; width: 1.5rem; height: 1.5rem; flex: none; accent-color: var(--mantine-primary-color-filled); }
+.chat-candidate summary { padding-top: .25rem; color: var(--mantine-color-anchor); }
 .chat-result {
   display: grid;
   width: 100%;
