@@ -29,9 +29,9 @@ from meta_harness.tasks.service import create_app as tasks_app
 
 WAITING = Path(__file__).parent / "spoken_waiting"
 PLANNER_SERVICE, PLANNER_PARTS = "planner_service", "planner_parts"
-PLANNER_ADMIN, OTHERS = "planner_admin", "tasks_and_others"
+OTHERS = "tasks_and_others"
 # The planner's own routes have no list: the route test checks them directly.
-LISTS = (PLANNER_PARTS, PLANNER_ADMIN, OTHERS)
+LISTS = (PLANNER_PARTS, OTHERS)
 
 # The modules `docs/specs/voice-routes-planner-parts.md` and `voice-routes-planner-admin.md` name. Every other
 # planner module, and `costs/by_hand.py`, is in the planner's own list.
@@ -110,8 +110,6 @@ def group_of(service: str, route: APIRoute) -> str:
     module = route.endpoint.__module__
     if module in PARTS_MODULES:
         return PLANNER_PARTS
-    if module in ADMIN_MODULES:
-        return PLANNER_ADMIN
     return PLANNER_SERVICE
 
 
@@ -193,6 +191,7 @@ FILLERS = {
     "round_no": "number",
     "finding": "number",
     "email": "words",
+    "scheme": "choice",
 }
 
 
