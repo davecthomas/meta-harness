@@ -48,12 +48,14 @@ export interface Understood {
   says: string;
 }
 
-// A question of Muxxy's: whether to run this command with what it was given. about: the title of the goal or the
-// task it is for, "" when it is for neither.
+// A question of Muxxy's: whether to go on with what it was given. says: the question's words. about: the title of
+// the goal or the task it is for, "" when it is for neither. given: every input as the planner sent it. command:
+// the console's own command it is about, when it is one.
 export interface Asked {
   id: string;
-  command: Command;
-  given: Given;
+  says: string;
+  command?: Command;
+  given: Record<string, unknown>;
   about: string;
 }
 
@@ -287,11 +289,12 @@ export function converse(parts: Parts): Conversation {
     show({ say: say.filter((words): words is string => typeof words === "string" && words.trim() !== "" && !(asking && (words === YES || words === NO))).slice(0, 4) });
   }
 
-  // A question about a command. One Muxxy was not told of has nothing to show: the planner's own Yes and No stand
-  // among what the person can say.
+  // A question about a change. One about a command the console has shows that command's own words; one from the
+  // planner's `do` tool shows its own.
   function ask(frame: Record<string, unknown>): void {
     const command = offered.find((one) => one.id === frame.command);
-    show({ asked: command ? { id: String(frame.id), command, given: givenIn(frame.given), about: String(frame.about ?? "") } : null });
+    const given = frame.given && typeof frame.given === "object" && !Array.isArray(frame.given) ? (frame.given as Record<string, unknown>) : {};
+    show({ asked: { id: String(frame.id), says: String(frame.says ?? ""), command, given, about: String(frame.about ?? "") } });
   }
 
   // Runs a command Muxxy named and tells it what happened. The person has already said yes to it, so nothing is
