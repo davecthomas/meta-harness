@@ -884,7 +884,7 @@ def test_an_answer_is_kept_on_its_question_and_the_first_one_stands(run):
     assert review_run.findings_of(run.rows()) == [first, other]
 
 
-@pytest.mark.parametrize("says", ["in `previous`", "as a finding"])
+@pytest.mark.parametrize("says", ["in `previous`", "as a finding", "as a finding `previous` calls fixed"])
 @pytest.mark.parametrize("applied", [True, False])
 def test_a_question_still_open_after_its_answer_was_written_in_is_asked_again(run, applied: bool, says: str):
     question, goal_id = _question(run), run.goal["id"]
@@ -892,8 +892,8 @@ def test_a_question_still_open_after_its_answer_was_written_in_is_asked_again(ru
     if applied:
         review_run.settle(run.subject, goal_id, [question], review_run.REVISED)
 
-    previous = [{"id": question, "fixed": False}] if says == "in `previous`" else []
-    findings = [{"body": f"Still open from {question}."}] if says == "as a finding" else []
+    previous = [] if says == "as a finding" else [{"id": question, "fixed": says.endswith("fixed")}]
+    findings = [] if says == "in `previous`" else [{"body": f"Still open from {question}."}]
     run.ends(run.start(2, asked_by="dave"), {"summary": "", "findings": findings, "previous": previous})
 
     [held] = [f for f in review_run.findings_of(run.rows()) if f["id"] == question]
@@ -920,21 +920,70 @@ def test_a_record_that_gives_no_clear_answer_leaves_its_question_open(unclear: d
     assert review_run.answered([{**question, "answer": {"option": None, "words": "B."}}]), "a clear one answers it"
 
 
-@pytest.mark.parametrize("given", [ANSWERED, {**ANSWERED, "option": None, "words": "A."}], ids=["picked", "typed"])
-def test_an_answer_goes_with_the_question_as_it_was_asked(given: dict):
-    """A later review may ask something else under the same finding, with other answers or none: an answer to the
-    earlier question never settles that one."""
-    asked = {"id": "d1-1", "says": "Who?", "change": "A or B?", "asks": True, "status": "open", "answer": given}
+TYPED = {**ANSWERED, "option": None, "words": "A."}
+IN_WORDS = {**ANSWERED, "option": None, "words": "A. One."}
+
+
+def _asked_again(given: dict, status: str = "open", **later: Any) -> dict:
+    """An answered question of this status, as it reads once a later review said it is still open, with these fields."""
+    asked = {"id": "d1-1", "says": "Who?", "change": "A or B?", "asks": True, "status": status, "answer": given}
     again = {"id": "d2-1", "says": "Still open from d1-1.", "change": "", "asks": False, "status": "open"}
+    rows = [
+        {"version": "a", "findings": [{**asked, **LINES, **CHOICES}]},
+        {"version": "b", "findings": [again | later]},
+    ]
+    return review_run.once(rows)[0]["findings"][0]
 
-    def held(**later: Any) -> dict:
-        rows = [{"version": "a", "findings": [{**asked, **CHOICES}]}, {"version": "b", "findings": [again | later]}]
-        return review_run.once(rows)[0]["findings"][0]
 
-    assert held()["answer"] == given
-    assert "answer" not in held(change="A, B or C?", asks=True), "another question"
-    assert "answer" not in held(options=CHOICES["options"][::-1]), "a number names another answer"
-    assert "answer" not in held(change="Say A.", asks=False), "a fix, so no question"
+# What a later review may bring with a question it says is still open, and whether its answers are the earlier ones.
+RESTATED = [
+    ({}, True),
+    ({"says": "Still open from d1-1. Step 2 too."}, True),
+    ({**LINES, "problem": "It got worse."}, True),
+    ({"options": CHOICES["options"], "recommended": 2}, True),
+    ({"options": CHOICES["options"][::-1], "recommended": 1}, False),
+    ({"change": "C or D?", "asks": True, "options": [{"answer": "C", "changes": "Three.", "keeps": True}]}, False),
+    ({"change": "A, B or C?", "asks": True}, False),
+]
+
+
+@pytest.mark.parametrize(
+    ("later", "same_answers"),
+    RESTATED,
+    ids=["nothing", "words", "lines", "the best one", "its answers turned round", "another question", "no answers"],
+)
+def test_an_answer_no_fix_has_written_stays_whatever_a_later_review_brings(later: dict, same_answers: bool):
+    """2026-12-28: a person answered a question, and the review that ran next said it again with answers to pick from.
+    Their answer was dropped, and the goal asked them again."""
+    typed, picked = _asked_again(TYPED, **later), _asked_again(ANSWERED, **later)
+
+    assert typed["answer"] == TYPED
+    # A number stays only while it names the answer the person picked. Else what they picked stays, in its words.
+    assert picked["answer"] == (ANSWERED if same_answers else IN_WORDS)
+    for held in (typed, picked):
+        assert (review_run.asked([held]), review_run.answered([held])) == ([], [held])
+    assert review_run.answer_of(picked) == "A. One.", "what the fix writes is what they picked"
+
+
+@pytest.mark.parametrize("given", [TYPED, ANSWERED], ids=["typed", "picked"])
+@pytest.mark.parametrize("status", ["revised", "fixed", "dismissed"])
+def test_an_answer_a_fix_wrote_goes_once_a_later_review_says_the_question_is_still_open(given: dict, status: str):
+    for later, _ in RESTATED:
+        held = _asked_again(given, status, **later)
+        assert "answer" not in held and held["status"] == ("dismissed" if status == "dismissed" else "open")
+
+
+@pytest.mark.parametrize("given", [TYPED, ANSWERED], ids=["typed", "picked"])
+def test_a_fix_a_later_review_brings_never_takes_the_place_of_the_answer_a_person_gave(given: dict):
+    fix = {"says": "Still open from d1-1. It needs B.", "change": "Say B.", "asks": False, "line": 9}
+
+    held = _asked_again(given, **fix)
+
+    assert held == {**_asked_again(given), "repeats": ["d2-1"]}, "the question stays as they answered it"
+    written = _asked_again(given, "revised", **fix)
+    assert (written["change"], written["asks"], "answer" in written) == ("Say B.", False, False), (
+        "a fix, so no question"
+    )
 
 
 def test_settling_a_finding_leaves_an_earlier_runs_finding_of_the_same_id(world, registered):  # noqa: F811

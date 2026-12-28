@@ -240,7 +240,24 @@ def test_an_answer_is_kept_and_its_fix_starts_at_once_with_the_answer_in_its_pro
     assert _needs(client, goal) == []
 
 
-def test_an_answered_questions_fix_leaves_it_revised_and_the_next_review_is_the_answerers(world, host, monkeypatch):  # noqa: F811
+# The first review's question as a later review says it again: in plain lines, with two answers that are not the first
+# review's.
+MEMBERS = {"answer": "Every member", "changes": "The document names every member.", "keeps": True}
+NOBODY = {"answer": "Nobody yet", "changes": "The export waits for a later release.", "keeps": False}
+SAID_AGAIN = {
+    **_asked([MEMBERS, NOBODY], 1),
+    **LINES,
+    "body": "[completeness] Still open from d1-1. The new text names no role. Question: Which role may export it?",
+}
+
+
+@pytest.mark.parametrize("again", [(), (SAID_AGAIN,)], ids=["in `previous` alone", "with other answers"])
+def test_an_answered_questions_fix_leaves_it_revised_and_the_next_review_is_the_answerers(
+    world,  # noqa: F811
+    host,  # noqa: F811
+    monkeypatch,
+    again: tuple,
+):
     client, events, _, tasks = world
     monkeypatch.setattr(goal_types, "round_limit", lambda: 1)
     goal = _waits(world, host)
@@ -252,7 +269,7 @@ def test_an_answered_questions_fix_leaves_it_revised_and_the_next_review_is_the_
     assert _statuses(goal) == {"d1-1": review_run.REVISED}
     first, second = document_review.rows(goal["id"])
     assert (first["asked_by"], second["asked_by"]) == ("", who), "past the limit of one: this one is not Muxxy's own"
-    still = _review(previous=[{"id": "d1-1", "fixed": False}])
+    still = _review(*again, previous=[{"id": "d1-1", "fixed": False}])
     document_reviews.ends(client, events, tasks, goal, still)
     [need] = _needs(client, goal)
     assert need["action"] == "answer_document" and _given(goal) is None, "it did not settle it: asked again"
@@ -289,6 +306,57 @@ def test_an_answer_on_a_document_that_changed_since_is_kept_for_the_fix_after_it
     document_reviews.ends(client, events, tasks, goal, _review(previous=[{"id": "d1-1", "fixed": False}]))
     assert len(tracker.created) == 1 and "Answer: Only the data's owner." in _fix_task(tasks, goal)["description"]
     assert _fix(goal).asked_by == who
+    assert client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("asked", "body", "words"),
+    [
+        (_asked(), {"words": "Anyone who is signed in"}, "Anyone who is signed in"),
+        (_asked([ADMINS, OWNERS], 1), {"option": 2}, "Only the data's owner. The document names one role."),
+    ],
+    ids=["their own words", "the second answer"],
+)
+def test_an_answer_is_kept_when_the_review_after_it_asks_the_question_again_in_other_words(
+    world,  # noqa: F811
+    host,  # noqa: F811
+    yolo_offered,  # noqa: F811
+    asked: dict,
+    body: dict,
+    words: str,
+):
+    """2026-12-28: two reviews had run, each with a fix that merged, so no review had read the newest document and one
+    question was open. Its owner answered it, the review that followed said it again with two answers, and the goal
+    asked them again."""
+    client, events, tracker, tasks = world
+    goal = _waits(world, host, _review(asked, BLOCKS["findings"][0]), autonomy="yolo")
+    _merged(client, tasks, host, goal)
+    second = {**BLOCKS["findings"][0], "body": "[quality] Name the format. Fix: The format is CSV."}
+    settled = [{"id": "d1-1", "fixed": False}, {"id": "d1-2", "fixed": True}]
+    document_reviews.ends(client, events, tasks, goal, _review(second, previous=settled))
+    _merged(client, tasks, host, goal, FIXED + "\nThe format is CSV.\n")
+    assert len(document_review.rows(goal["id"])) == len(tracker.created) == 2
+    [need] = _needs(client, goal)
+    assert (need["action"], need["question"]["finding"]) == ("answer_document", "d1-1")
+
+    assert _answer(client, goal, **body).status_code == 200
+
+    who = _who(goal)
+    assert document_review.rows(goal["id"])[-1]["state"] == "running" and _needs(client, goal) == []
+    standing = _read(client, goal)["standing"]
+    assert (standing["reason"], standing["ask"]) == said.stage("review", "again"), "its last fix did merge"
+
+    document_reviews.ends(client, events, tasks, goal, _review(SAID_AGAIN, previous=[{"id": "d1-1", "fixed": False}]))
+
+    assert _by(_given(goal)) == (None, words, "person", who, 2)
+    assert _needs(client, goal) == [], "nobody is asked what they answered"
+    assert _read(client, goal)["stage"] == "improve" and len(tracker.created) == 3
+    assert _fix(goal).round == 3 and _fix(goal).asked_by == who
+    assert f"Question: Which role may export it?\n  Answer: {words}\n" in _fix_task(tasks, goal)["description"]
+    page = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
+    assert page["findings"][0]["answered"] == f"Answered: {words}"
+    _merged(client, tasks, host, goal, FIXED + "\nThe format is CSV. Its reader is named.\n")
+    assert _statuses(goal)["d1-1"] == review_run.REVISED
     assert client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR).status_code == 200
 
 
