@@ -1776,10 +1776,12 @@ The document is the shared review run's second subject (`document_review.Documen
   `review_document`. When the review also leaves a fix Muxxy starts by itself, Muxxy runs that fix first and asks the
   question after the next review. The need holds one question in the shape of a plan's question, kind `document`
   (`planner/document_questions.py` `question`), and says how many more there are. The question has a button for each
-  answer the review offers, the recommended one first, with what the answer changes. Something else opens a field for
-  the owner's own words, and a question with no offered answers has only that button, labeled Answer it. Review again
-  and Accept as it is stand beside them, and so does Improve the document when there is something to fix. The goal's
-  page and every list of needs draw the same buttons (`QuestionButtons.tsx`, which draws a plan's questions too).
+  answer, with what the answer changes. The one the review recommends comes first, marked Recommended, with why. When
+  the reviewer offered no answers, Muxxy writes them and recommends none ([How a finding reads](#how-a-finding-reads)).
+  Something else opens a field for the owner's own words, and a question that still has no answers has only that button,
+  labeled Answer it. Review again and Accept as it is stand beside them, and so does Improve the document when there is
+  something to fix. The goal's page and every list of needs draw the same buttons (`QuestionButtons.tsx`, which draws a
+  plan's questions too).
   An answer goes to `POST /v1/goals/{id}/document-review/answers`, with the finding's id and either the option's
   number or the words. The finding keeps it (`review_run.answer`): the option, the words, who gave it, after which
   round, and when. That record alone settles a question. One that names no option the question offers, or holds no
@@ -2498,8 +2500,10 @@ finding's alone, and a status given by it changes that finding only. It keeps on
 subject's own columns in the insert that starts it (`Subject.extra`), and cancels. It also says where a version's
 review stands (`standing`), which findings block (`blocking`), how a page groups them (`groups`: blocking, advice,
 fixed, dismissed), and serves the review as a page shows it (`current`), with what it found in one line
-(`said.review_line`). It gives each new finding its plain lines (`written`), and serves every finding with its reviewer's
-own words ([How a finding reads](#how-a-finding-reads), `served`). Each subject keeps its own two log lines in its own
+(`said.review_line`). It gives each finding a review raised its plain lines, and a question its answers when it has none
+(`written`). It writes them for the findings as they read once the review is recorded, so a later review that only says
+an earlier finding is still open gives that one what it lacks. It serves every finding with its reviewer's own words
+([How a finding reads](#how-a-finding-reads), `served`). Each subject keeps its own two log lines in its own
 file, since System health knows a problem by its file and words. `plan_review.py` holds what only a plan
 has: its prompt, when a plan is owed a review (`owed`), when it is about to start one (`standing`'s `due`), and
 revising the plan for the findings. The console draws both reviews with one component
@@ -4303,14 +4307,23 @@ for, the problem, and the fix or the choice. The reviewer's evidence stays whole
 
 - **Who writes the lines:** the reviewer, as `purpose`, `problem` and `fix` in `submit_review`. The locked skill
   `plain-finding` says how, and `review-core` builds on it, so every review skill holds its text. `body` holds the
-  evidence. A question about a document may also carry `options`, two to four answers, and `recommended`, the one that
-  keeps the most of what the document promises. The review run stores and serves both.
+  evidence. A question about a document may also carry `options`, two to four answers, `recommended`, the one that
+  keeps the most of what the document promises, and `recommended_why`, the reason in one plain sentence. The review run
+  stores and serves all three.
 - **The check:** `broken` (`outbound/findings.py`) checks the lines with no model. All three must be there. No sentence
   passes 25 words. No line holds a code span, a code name, a path, a line number or a finding's id.
+  The reason for a recommended answer follows the same rules. `options` leaves out one that breaks a rule, and its answer
+  stays recommended.
 - **One rewrite:** `worded` keeps lines that pass. When a line is missing or breaks a rule, one model call writes
   all three from the evidence, with the skill chain `plain-finding` then `speak-simply`. The review's payer pays for it,
   under the writing pass's model, switch and daily cap. Lines that fail again stay, marked as not passed (`plain_ok`), and
   one warning names the rules they break.
+- **Answers for a question that has none:** when a question waits for the document's author and its reviewer offered
+  no answers, the same call writes two to four, each with what it changes. One call writes the lines and the answers,
+  and lines that passed stay the reviewer's. The answers follow the same rules. When one breaks a rule, `worded` keeps
+  none of them and logs a warning that names the rule, and the author types an answer. The writer never read the
+  document's repo, so it recommends no answer, and Muxxy never picks one of these by itself
+  (`document_questions.itself`). A question that has an answer gets no others.
 - **The evidence** goes out as the reviewer wrote it (`outbound.AS_WRITTEN`), so no rewrite can lose a sentence. On
   GitHub its mentions and closing references do nothing, and it is cut to fit. Posts and Muxxy's own pages
   (`outbound.as_written`) redact its credentials when `credential_redaction` is on. The pages show an older finding's own
@@ -7086,7 +7099,7 @@ name used more than once in the code has its module beside it.
 | `Checked` | `str` | Marks text that came through `prepare`, with its context. |
 | `Context` (`outbound/__init__.py`) | none (dataclass) | Tells stages a text's destination, kind, source and provenance. |
 | `Deslop` | `Stage` | Runs the writing pass on model-written text, titles included. |
-| `Finding` (`outbound/findings.py`) | none (dataclass) | Holds one finding of a new review: what the reviewer recorded, its evidence and the passage it is about. |
+| `Finding` (`outbound/findings.py`) | none (dataclass) | Holds one finding a review raised: what the reviewer recorded, its evidence, the passage it is about, and whether it waits for an answer. |
 | `Fit` | `Stage` | Cuts text to the destination's limit. |
 | `Inert` | `Stage` | Stops GitHub mentions and issue-closing references from acting. |
 | `Lines` (`outbound/findings.py`) | none (dataclass) | Holds a finding's three plain lines and whether they passed the check. |
@@ -7094,7 +7107,7 @@ name used more than once in the code has its module beside it.
 | `Result` | none (dataclass) | Returns a stage's text and what it did. |
 | `StageOutcome` | none (dataclass) | Records what one stage did, for the caller's report. |
 | `Stamp` | `Stage` | Adds the provenance line last. |
-| `Worded` (`outbound/findings.py`) | none (dataclass) | Returns a finding's lines, who wrote them and what the writer did. |
+| `Worded` (`outbound/findings.py`) | none (dataclass) | Returns a finding's lines, who wrote them, the answers written for its question and what the writer did. |
 
 #### `planner`
 

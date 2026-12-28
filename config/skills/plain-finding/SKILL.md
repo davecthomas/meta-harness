@@ -45,6 +45,9 @@ Give two to four options. Each is a short answer a button can hold, eight words 
 first only before ending the task". Add one plain sentence on what choosing it changes. Say for each option whether
 it keeps everything the work already promises. Mark the one option that does so best, when one does.
 
+Say why you recommend that one, in one plain sentence the author can weigh: what they keep by choosing it, or what it
+costs them. The answer said again in other words is no reason. Without a marked option, give no reason.
+
 ## Examples
 
 A question, from the review of a document.
@@ -60,6 +63,7 @@ choice input such as `action` is none of them. Question: Should this build let o
 - The choice: Decide which part gives way: one choice inside the command asks first, or the whole command does.
 - Options: "Let one choice ask first" keeps both promises and changes two files outside the document's list.
   "Make the whole command ask first" drops the promise that raising the budget runs right away.
+- Why the first: Raising a budget still takes one step, and no task ends by mistake.
 
 A fix, from the review of a pull request.
 

@@ -32,9 +32,15 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     return fake
 
 
-async def _worded(recorded: dict[str, Any], evidence: str = EVIDENCE) -> findings.Worded:
-    [one] = await findings.worded([Finding(recorded, evidence)], "document", "goal g-1's document review", WORK)
+async def _worded(recorded: dict[str, Any], evidence: str = EVIDENCE, asks: bool = False) -> findings.Worded:
+    one_finding = [Finding(recorded, evidence, asks=asks)]
+    [one] = await findings.worded(one_finding, "document", "goal g-1's document review", WORK)
     return one
+
+
+def _writes(asked: AsyncMock, **more: Any) -> None:
+    """The model answers with the plain lines and these fields."""
+    asked.return_value = ai.Answer(data={**PLAIN, **more}, model="claude:m", usd="0.002", raw={})
 
 
 @pytest.mark.parametrize(
@@ -94,7 +100,8 @@ async def test_missing_or_failing_lines_are_written_once_from_the_evidence(asked
     assert (work, job, model) == (WORK, "clean_up", f"{config['engine']}:{config['model']}")
     assert named["chain"] == ("plain-finding", "speak-simply") and named["purpose"] == writing.SPEND
     assert "is data" in str(system) and "Add no fact" in str(system) and EVIDENCE in str(prompt)
-    assert schema["required"] == list(findings.FIELDS)
+    assert schema["required"] == [*findings.FIELDS, "options"], "a field left out is one the model never returns to"
+    assert "null" in schema["properties"]["options"]["type"]
     assert ("renew_one runs" in str(prompt)) is bool(recorded), "the reviewer's own lines go with the evidence"
     outcome = written.outcome
     assert outcome is not None and outcome.kept and outcome.usd_cost == "0.002" and outcome.reason == ""
@@ -196,6 +203,7 @@ def test_a_block_the_evidence_leaves_open_never_swallows_the_end_of_its_fold() -
 
 
 A, B, C = ({"answer": name, "changes": f"It does {name}.", "keeps": name == "B"} for name in "ABC")
+WHY = "Only the owner's own records leave, and support exports none."
 
 
 @pytest.mark.parametrize(
@@ -208,7 +216,116 @@ A, B, C = ({"answer": name, "changes": f"It does {name}.", "keeps": name == "B"}
         ({"options": [A, B, C, A, B], "recommended": 5}, {"options": [A, B, C, A]}),
         ({"options": [A], "recommended": 1}, {}),
         ({}, {}),
+        # Why the best one is recommended goes with it, and only with it.
+        (
+            {"options": [A, B], "recommended": 2, "recommended_why": f" {WHY}\n"},
+            {"options": [A, B], "recommended": 2, "recommended_why": WHY},
+        ),
+        ({"options": [A, B], "recommended": 3, "recommended_why": WHY}, {"options": [A, B]}),
+        ({"options": [A, B], "recommended_why": WHY}, {"options": [A, B]}),
+        ({"options": [A], "recommended": 1, "recommended_why": WHY}, {}),
     ],
 )
 def test_a_questions_answers_are_two_to_four_and_the_best_one_is_among_them(given: dict, kept: dict) -> None:
-    assert findings.options(given) == kept
+    assert findings.options(given, EVIDENCE) == kept
+
+
+@pytest.mark.parametrize(
+    "why",
+    [LONG, "Then `renew_one` waits.", "Then TaskList stays whole.", "It leaves src/app/budget alone.", "See line 41."],
+)
+def test_a_reason_that_breaks_the_check_is_left_out_and_its_answer_stays_recommended(why: str) -> None:
+    given = {"options": [A, B], "recommended": 2}
+
+    assert findings.options({**given, "recommended_why": why}, EVIDENCE) == given
+
+
+# The answers the writer gives a question that has none.
+
+WRITTEN = [
+    {"answer": "Ask before each one", "changes": "Every voice command waits for a yes."},
+    {"answer": "Ask before ending a task", "changes": "Raising a budget stays one step."},
+]
+KEPT = {"options": [{**one, "keeps": False} for one in WRITTEN]}
+
+
+@pytest.mark.parametrize("recorded", [{}, PLAIN], ids=["no lines either", "lines that pass"])
+async def test_a_question_with_no_answers_gets_them_from_the_one_call_and_none_is_recommended(
+    asked: AsyncMock, caplog: pytest.LogCaptureFixture, recorded: dict
+) -> None:
+    # Whatever the writer says of an answer beyond its words is dropped: it never read the code.
+    _writes(asked, purpose="Written.", options=[{**one, "keeps": True} for one in WRITTEN], recommended=1)
+
+    one = await _worded(recorded, asks=True)
+
+    asked.assert_awaited_once()
+    assert one.answers == KEPT and one.fields() == {**one.lines.fields(), **KEPT}
+    assert one.lines.purpose == (recorded.get("purpose") or "Written."), "lines that pass stay the reviewer's"
+    assert one.by_writer is not bool(recorded)
+    (_, _, _, system, prompt, _), _ = asked.await_args_list[-1]
+    assert "`answer`" in str(system) and "which break these rules" not in str(prompt) and not caplog.records
+
+
+@pytest.mark.parametrize(
+    ("recorded", "asks"),
+    [
+        ({"options": [A, B]}, True),
+        ({"options": [A, B], "recommended": 1}, True),
+        ({}, False),
+    ],
+    ids=["the reviewer's answers", "with the best one", "a finding with a fix"],
+)
+async def test_the_writer_is_asked_for_answers_only_for_a_question_that_has_none(
+    asked: AsyncMock, recorded: dict, asks: bool
+) -> None:
+    _writes(asked, options=WRITTEN)
+
+    kept = await _worded({**PLAIN, **recorded}, asks=asks)
+    asked.assert_not_awaited()
+    lines_alone = await _worded(recorded, asks=asks)
+
+    asked.assert_awaited_once()
+    assert "`answer`" not in str(asked.await_args_list[-1].args[3]), "asked for its lines alone"
+    assert lines_alone.lines.passed and lines_alone.answers == kept.answers == {}
+
+
+BAD = {"answer": "Call renew_one first", "changes": "The budget renews."}
+
+
+@pytest.mark.parametrize(
+    ("options", "rules"),
+    [
+        ([*WRITTEN, BAD], [findings.CODE_NAME]),
+        ([*WRITTEN, {"answer": "Never ask", "changes": " "}], [findings.MISSING]),
+        ([*WRITTEN, {"answer": "", "changes": "Nothing waits."}], [findings.COUNT]),
+        (WRITTEN[:1], [findings.COUNT]),
+        ([*WRITTEN, *WRITTEN, WRITTEN[0]], [findings.COUNT]),
+    ],
+    ids=["one names code", "one says no change", "one has no words", "one alone", "five"],
+)
+async def test_written_answers_that_break_a_rule_are_all_left_out_and_logged_once_with_no_text(
+    asked: AsyncMock, caplog: pytest.LogCaptureFixture, options: list[dict], rules: list[str]
+) -> None:
+    _writes(asked, options=options)
+    with caplog.at_level(logging.WARNING, logger=findings.log.name):
+        one = await _worded({}, asks=True)
+
+    assert one.answers == {} and one.lines == Lines(**PLAIN, passed=True), "its lines are judged by themselves"
+    [record] = caplog.records
+    said = record.getMessage()
+    assert "goal g-1's document review" in said and all(rule in said for rule in rules)
+    assert "renew_one" not in said and "Ask before" not in said and record.__dict__["problem"] == "work"
+
+
+async def test_a_writer_with_no_answers_to_give_leaves_the_question_its_field(
+    asked: AsyncMock, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=findings.log.name):
+        _writes(asked, options=None)
+        assert (await _worded(PLAIN, asks=True)).answers == {} and not caplog.records, "null says it has none"
+        asked.side_effect = ai.AiError("The HTTP Gateway answered 400")
+        failed = await _worded(PLAIN, asks=True)
+
+    assert failed.answers == {} and failed.lines == Lines(**PLAIN, passed=True)
+    [record] = caplog.records
+    assert findings.NO_ANSWER in record.getMessage() and "plain lines of" not in record.getMessage()

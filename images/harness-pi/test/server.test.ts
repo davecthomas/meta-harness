@@ -639,6 +639,8 @@ test("a review's findings carry their plain lines and options, and one that is n
 	const option = (n: number) => ({ answer: `Answer ${n}`, changes: `What ${n} changes.`, keeps: n === 1 });
 	const two = [option(1), option(2)];
 	const padded = { answer: "  Answer 1 ", changes: " What 1 changes.\n", keeps: true };
+	const why = "Raising a budget stays one step.";
+	const long = "Raising a budget stays one step. ".repeat(12);
 	// What the reviewer gives beside a finding's body, and what the review records of it.
 	const rows: [given: Record<string, unknown>, recorded: Record<string, unknown>][] = [
 		[{ ...lines, options: two, recommended: 1 }, { ...lines, options: two, recommended: 1 }],
@@ -649,6 +651,13 @@ test("a review's findings carry their plain lines and options, and one that is n
 		[{ options: two, recommended: 3 }, { options: two }],
 		[{ options: two, recommended: 0 }, { options: two }],
 		[{ recommended: 1 }, {}],
+		// Why it is recommended is trimmed, kept to its limit at a whole word, and goes with the option it is about.
+		[{ options: two, recommended: 1, recommended_why: `  ${why}\n` }, { options: two, recommended: 1, recommended_why: why }],
+		[{ options: two, recommended: 1, recommended_why: " " }, { options: two, recommended: 1 }],
+		[{ options: two, recommended: 1, recommended_why: long }, { options: two, recommended: 1, recommended_why: `${why} `.repeat(9) + "…" }],
+		[{ options: two, recommended: 3, recommended_why: why }, { options: two }],
+		[{ options: two, recommended_why: why }, { options: two }],
+		[{ options: [option(1)], recommended: 1, recommended_why: why }, {}],
 		// One answer is no choice, and a fifth has no button.
 		[{ options: [option(1)], recommended: 1 }, {}],
 		[{ options: [1, 2, 3, 4, 5].map(option), recommended: 5 }, { options: [1, 2, 3, 4].map(option) }],
