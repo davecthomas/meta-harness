@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import code_hosts, db, migrations, work
+from meta_harness import ai, code_hosts, db, migrations, work
 from meta_harness.config import skills
 from meta_harness.planner import lessons, lessons_api
 from meta_harness.planner import store as planner_store
@@ -201,6 +201,87 @@ async def test_a_removed_rule_is_never_learned_again(repo, goal_id):
     assert "Use tabs." in model.prompts[0].split("Removed by a person")[1], "the model is told it was removed"
 
 
+class LongModel(Model):
+    """A model whose answer runs past its length limit when the prompt lists more than `most` evidence items."""
+
+    def __init__(self, most: int, *answers: dict) -> None:
+        super().__init__(*answers)
+        self.most = most
+        self.listed: list[int] = []
+
+    async def __call__(self, asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
+        self.listed.append(prompt.text.count('"item":'))
+        if self.listed[-1] > self.most:
+            raise ai.AiError("The model did not finish (length).", finish="length")
+        return await super().__call__(asking, system, prompt, schema)
+
+
+def _learned_at(repo: str) -> datetime | None:
+    with db.connect() as conn:
+        return conn.execute("SELECT learned_at FROM planner.repo_guidance WHERE repo = %s", (repo,)).fetchone()[0]
+
+
+@pytest.mark.db
+async def test_an_answer_cut_at_its_length_limit_is_asked_again_with_the_newest_half_of_the_evidence(repo, goal_id):
+    lessons.seen(repo, "", "")
+    # The two tasks' events overlap in time, so the newest half holds the end of each task's findings.
+    events = Events(_rounds("t-1", 0, *[f"a{n}" for n in range(30)]) + _rounds("t-2", 5, *[f"b{n}" for n in range(30)]))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    model = LongModel(30, {"supports": [], "new": [{"text": "Keep functions short.", "items": [1, 2]}]})
+
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    assert model.listed == [60, 30]
+    sent = model.prompts[0]
+    assert all(f'a{n}"' in sent and f'b{n}"' in sent for n in range(15, 30)), "the newest half is sent"
+    assert not any(f'a{n}"' in sent or f'b{n}"' in sent for n in range(15)), "the oldest half is left out"
+    assert [r[:2] for r in _rules(repo)] == [("Keep functions short.", "candidate")]
+    assert _learned_at(repo) == NOW
+
+
+@pytest.mark.db
+async def test_an_answer_cut_twice_waits_a_day_before_the_next_try(repo, goal_id):
+    lessons.seen(repo, "", "")
+    events = Events(_rounds("t-1", 0, "a", "b") + _rounds("t-2", 100, "c", "d"))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    model = LongModel(0)
+
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    assert model.listed == [4, 2]
+    assert _learned_at(repo) == NOW, "the next hourly pass does not send the same evidence again"
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW + timedelta(hours=1))
+    assert model.listed == [4, 2]
+
+
+@pytest.mark.db
+async def test_a_failed_call_that_was_not_cut_at_its_length_limit_is_tried_again_next_pass(repo, goal_id):
+    lessons.seen(repo, "", "")
+    events = Events(_rounds("t-1", 0, "a") + _rounds("t-2", 100, "b"))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+
+    async def refused(asking: work.Work, system: str, prompt: Any, schema: dict) -> dict:
+        raise ai.AiError("The HTTP Gateway did not answer, so the model was not asked.")
+
+    await lessons.learn(events, tasks, NoHost(), refused, now=NOW)
+
+    assert _learned_at(repo) is None
+
+
+def test_the_learn_schema_bounds_the_answer_in_words_its_provider_takes():
+    """The provider refuses maxItems (planner/next_steps.py), so the bounds are in the descriptions."""
+
+    def keys(node: Any) -> set[str]:
+        if isinstance(node, dict):
+            return set(node) | {k for v in node.values() for k in keys(v)}
+        return {k for v in node for k in keys(v)} if isinstance(node, list) else set()
+
+    assert not keys(lessons.LEARN_SCHEMA) & {"maxItems", "minItems", "minLength", "maxLength", "pattern"}
+    new = lessons.LEARN_SCHEMA["properties"]["new"]
+    assert f"at most {lessons.MAX_NEW}" in new["description"]
+    assert f"at most {lessons.MAX_CITED}" in new["items"]["properties"]["items"]["description"]
+
+
 def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
     history = (
         _rounds("t-1", 0, "use the logger")
@@ -234,6 +315,18 @@ def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
         ("t-3", "a review finding a person dismissed", "src/a.py: rename it (why: we like the name)"),
         ("t-4", "a check that failed, then passed after a fix run", "lint"),
         ("t-5", "a person's message to the running task", "keep the old API"),
+    ]
+
+
+def test_the_evidence_is_in_the_order_of_its_events_across_tasks():
+    """A task whose first event is oldest can hold the newest evidence, so the items follow the events' order
+    and a cut that keeps the end keeps the newest."""
+    history = sorted(_rounds("t-1", 0, "old", "newest") + _rounds("t-2", 3, "middle"), key=lambda e: e["position"])
+    found = lessons._evidence(Events(history), NOW)
+    assert [(i["task_id"], i["text"]) for i in found] == [
+        ("t-1", "src/a.py: old"),
+        ("t-2", "src/a.py: middle"),
+        ("t-1", "src/a.py: newest"),
     ]
 
 

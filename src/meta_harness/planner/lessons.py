@@ -54,6 +54,10 @@ MIN_TASKS = 2
 # The most new candidates one pass takes for a repo, and the most evidence items it sends.
 MAX_NEW = 3
 MAX_ITEMS = 60
+# The most item numbers the model is asked to cite under one candidate, and the most kept candidates it is asked to
+# cite new evidence under. They keep its answer inside max_response_tokens.
+MAX_CITED = 6
+MAX_SUPPORTS = 10
 # How many events one read returns; the reads go on until one returns fewer.
 READ_PAGE = 1000
 # What the day's work said: a finding judged or dismissed, a pull request's checks, and a person's message.
@@ -61,22 +65,31 @@ EVIDENCE_TYPES = "finding_resolved,finding_dismissed,pull_request_checks,operato
 # A task in one of these has ended without its pull request merging: the rules it proposed go back.
 UNMERGED = ("failed", "canceled")
 
+# The answer's bounds are in the descriptions: the model provider refuses a schema with maxItems
+# (planner/next_steps.py). _apply keeps no more than MAX_NEW new candidates.
+_CITED: dict[str, Any] = {
+    "type": "array",
+    "description": f"The evidence item numbers that support it, at most {MAX_CITED}.",
+    "items": {"type": "integer"},
+}
 LEARN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "supports": {
             "type": "array",
+            "description": f"Kept candidates the new evidence supports, at most {MAX_SUPPORTS}.",
             "items": {
                 "type": "object",
-                "properties": {"id": {"type": "integer"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "properties": {"id": {"type": "integer"}, "items": _CITED},
                 "required": ["id", "items"],
             },
         },
         "new": {
             "type": "array",
+            "description": f"New candidate rules, at most {MAX_NEW}.",
             "items": {
                 "type": "object",
-                "properties": {"text": {"type": "string"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "properties": {"text": {"type": "string"}, "items": _CITED},
                 "required": ["text", "items"],
             },
         },
@@ -194,10 +207,11 @@ def _read(events: Any, **filters: str) -> list[dict[str, Any]]:
 
 
 def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
-    """What the work since then said about its repos, each item {task_id, kind, text}: a review finding the next
+    """What the work since then said about its repos, each item {task_id, kind, text, at}: a review finding the next
     round judged fixed, a finding a person dismissed (which the repo does not want), checks that failed and then
     passed after a fix, and a person's message to a running task. A finding unjudged, or judged not fixed, says
-    nothing yet."""
+    nothing yet. The items are in the order of the events that made them (`at`, the event's position), oldest
+    first, so a cut that keeps the end keeps the newest evidence whatever task it came from."""
     window = _read(events, event_type=EVIDENCE_TYPES, since=since.isoformat())
     by_task: dict[str, list[dict[str, Any]]] = {}
     for event in window:
@@ -209,16 +223,23 @@ def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
         for event in mine:
             text = str((event.get("payload") or {}).get("text") or "").strip()
             if event.get("event_type") == "operator_message" and text:
-                found.append({"task_id": task_id, "kind": "a person's message to the running task", "text": text})
+                kind = "a person's message to the running task"
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": _position(event)})
         found += _judged_findings(events, task_id, mine)
         found += _repaired_checks(task_id, mine)
+    found.sort(key=lambda item: item["at"])
     return found
+
+
+def _position(event: dict[str, Any]) -> int:
+    """Where the event sits in the event log, which orders events by when they happened."""
+    return int(event.get("position") or 0)
 
 
 def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The task's findings that were judged fixed or dismissed in the window, with their text."""
     judged = {
-        (p.get("round"), p.get("finding"))
+        (p.get("round"), p.get("finding")): _position(e)
         for e in mine
         if (p := e.get("payload") or {}) and (e.get("event_type") == "finding_dismissed" or p.get("outcome") == "fixed")
     }
@@ -231,12 +252,15 @@ def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> l
             if (shown["round"], finding["n"]) not in judged or not str(finding["body"]).strip():
                 continue
             text = f"{finding['path']}: {finding['body']}" if finding.get("path") else str(finding["body"])
+            at = judged[(shown["round"], finding["n"])]
             if finding["outcome"] == "dismissed":
                 why = str((finding.get("dismissed") or {}).get("reason") or "").strip()
                 kind = "a review finding a person dismissed: the repository does not want this"
-                found.append({"task_id": task_id, "kind": kind, "text": f"{text} (why: {why})" if why else text})
+                text = f"{text} (why: {why})" if why else text
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": at})
             elif finding["outcome"] == "fixed":
-                found.append({"task_id": task_id, "kind": "a review finding the next round judged fixed", "text": text})
+                kind = "a review finding the next round judged fixed"
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": at})
     return found
 
 
@@ -254,7 +278,8 @@ def _repaired_checks(task_id: str, mine: list[dict[str, Any]]) -> list[dict[str,
         elif payload.get("state") == "passed" and failed:
             kind = "a check that failed, then passed after a fix run"
             found += [
-                {"task_id": task_id, "kind": kind, "text": name, "check": (name, sha)} for name, sha in failed.items()
+                {"task_id": task_id, "kind": kind, "text": name, "check": (name, sha), "at": _position(event)}
+                for name, sha in failed.items()
             ]
             failed = {}
     return found
@@ -381,9 +406,36 @@ async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict],
         log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
         return
     with work.Work.for_goal(goal).run():
-        answer = await ask(
-            work.current(), prompts.render("learn-rules"), _learn_prompt(guidance, rules, items, chars), LEARN_SCHEMA
-        )
+        try:
+            answer = await ask(
+                work.current(),
+                prompts.render("learn-rules"),
+                _learn_prompt(guidance, rules, items, chars),
+                LEARN_SCHEMA,
+            )
+        except ai.AiError as err:
+            if err.finish != "length":
+                raise
+            # The answer ran past its length limit: the newest half of the evidence asks for a shorter one. The
+            # items are oldest first (_evidence), so the newest half is the end.
+            items = items[len(items) // 2 :]
+            try:
+                answer = await ask(
+                    work.current(),
+                    prompts.render("learn-rules"),
+                    _learn_prompt(guidance, rules, items, chars),
+                    LEARN_SCHEMA,
+                )
+            except ai.AiError as again:
+                if again.finish != "length":
+                    raise
+                # The same evidence would be cut the same way next hour, so the repo waits a day (learn).
+                log.warning(
+                    "lessons: the answer about %s's work was cut at its length limit twice; trying again in a day",
+                    repo,
+                    extra={"problem": "work"},
+                )
+                return
         # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
         # A rule a person removed is matched by the words the model gave, so that check comes first.
         removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
