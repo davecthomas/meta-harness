@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
+from meta_harness import spoken
 from meta_harness import access_levels, db, owners
 from meta_harness.shown import task_name
 from meta_harness.supervisor import moves, standing
@@ -107,6 +108,19 @@ def take(tasks: Any, task: dict, step: str, who: str) -> None:
         raise ValueError(f"no step {step!r}")
 
 
+WOULD_UNSTICK_SPOKEN = spoken.Spoken(
+    "Says what getting the goal's stuck tasks moving would do, with nothing done.",
+    ("what would unstick the goal", "what would getting the tasks moving do", "preview unsticking the goal"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+UNSTICK_SPOKEN = spoken.Spoken(
+    "Takes the recommended step for each of the goal's tasks that waits on a person.",
+    ("get the goal's tasks moving", "unstick the goal", "unstick the tasks"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+
 def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tasks: Any) -> None:
     """Adds the two routes. load(goal_id, wanted) reads the goal or answers 404, and 403 for an Unstick of a goal the
     caller may only read."""
@@ -121,13 +135,13 @@ def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tasks
             stood = standing.for_tasks(conn, [task["id"] for task in found])
         return [task | {"standing": moves.served(stood.get(task["id"]), task)} for task in found]
 
-    @app.get("/v1/goals/{goal_id}/unstick")
+    @app.get("/v1/goals/{goal_id}/unstick", openapi_extra=spoken.route(WOULD_UNSTICK_SPOKEN))
     async def would_unstick(goal_id: str, who: str = Depends(operator)) -> dict:
         """What getting the goal's stuck tasks moving would do, with nothing done."""
         goal = await asyncio.to_thread(load, goal_id)
         return owners.spend_shown(goal, plan(await asyncio.to_thread(stuck, goal)))
 
-    @app.post("/v1/goals/{goal_id}/unstick")
+    @app.post("/v1/goals/{goal_id}/unstick", openapi_extra=spoken.route(UNSTICK_SPOKEN))
     async def unstick(goal_id: str, who: str = Depends(operator)) -> dict:
         """Take the recommended step for each of the goal's tasks that waits on a person. Answers with each
         task it moved and its step, each it could not move and the Task API's reason, and each it left."""

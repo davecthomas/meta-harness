@@ -8,6 +8,7 @@ Muxxy dev's on Muxxy's own repo, which works as the GitHub App, and a sysadmin's
 
 from __future__ import annotations
 
+from meta_harness import spoken
 from meta_harness import errors
 import asyncio
 from collections.abc import Callable
@@ -57,6 +58,19 @@ def shown(goal: dict, who: str) -> dict[str, Any]:
     }
 
 
+ACTS_AS_SPOKEN = spoken.Spoken(
+    "Says whose GitHub connection the goal uses and whether it may act as you.",
+    ("who does the goal act as", "whose GitHub does the goal use", "does the goal act as me"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+ACT_AS_ME_SPOKEN = spoken.Spoken(
+    "Makes the goal use your GitHub connection from now on.",
+    ("make the goal act as me", "use my GitHub for the goal", "let the goal act as me on GitHub"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -64,11 +78,11 @@ def register(
     events: Any,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> None:
-    @app.get("/v1/goals/{goal_id}/acts-as")
+    @app.get("/v1/goals/{goal_id}/acts-as", openapi_extra=spoken.route(ACTS_AS_SPOKEN))
     def acts_as(goal_id: str, who: str = Depends(operator)) -> dict:
         return shown(load(goal_id), who)
 
-    @app.post("/v1/goals/{goal_id}/act-as-me")
+    @app.post("/v1/goals/{goal_id}/act-as-me", openapi_extra=spoken.route(ACT_AS_ME_SPOKEN))
     async def act_as_me(goal_id: str, who: str = Depends(operator)) -> dict:
         """The goal uses the caller's GitHub connection from now on. 409 when they have none; 422 when the goal may
         not act as them, or they cannot push to one of its repos."""

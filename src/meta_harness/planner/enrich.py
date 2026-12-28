@@ -33,6 +33,7 @@ import httpx
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
+from meta_harness import spoken
 from meta_harness import access_levels, charter, db, goal_repos, outbound
 from meta_harness import prompts
 from meta_harness.outbound import rules as writing_rules
@@ -276,6 +277,20 @@ def known_of(body: EnrichIn, goal: dict | None) -> Known:
     )
 
 
+ENRICH_SPOKEN = spoken.Spoken(
+    "Suggests a richer statement for a goal, with what was added and questions for you. Saves nothing.",
+    ("enrich the goal statement", "suggest a better statement for the goal", "improve the goal's statement"),
+    takes={"statement": spoken.Input.words(), "goal_id": spoken.Input.goal()},
+    question=True,
+)
+
+ACCEPT_ENRICH_SPOKEN = spoken.Spoken(
+    "Saves the richer statement you accepted as the goal's statement.",
+    ("accept the richer statement", "save the suggested statement", "use the enriched statement for the goal"),
+    takes={"goal_id": spoken.Input.goal(), "statement": spoken.Input.words()},
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -287,7 +302,7 @@ def register(
     served(goal_id): the goal as its own read serves it (service.py), which Accept answers."""
     check_settings()
 
-    @app.post("/v1/goals/enrich")
+    @app.post("/v1/goals/enrich", openapi_extra=spoken.route(ENRICH_SPOKEN))
     async def enrich_goal(body: EnrichIn, who: str = Depends(operator)) -> dict:
         """A richer statement for the goal, what was added and why, and questions only the operator can
         answer. Saves nothing. A named goal carries its cost, so only whoever may change that goal asks.
@@ -310,7 +325,7 @@ def register(
             "usd_cost": proposal.usd_cost,
         }
 
-    @app.post("/v1/goals/{goal_id}/enrich/accept")
+    @app.post("/v1/goals/{goal_id}/enrich/accept", openapi_extra=spoken.route(ACCEPT_ENRICH_SPOKEN))
     async def accept(goal_id: str, body: AcceptIn, who: str = Depends(operator)) -> dict:
         """Save the statement the operator accepted and edited, and record goal_changed by them. Answers the goal
         as its own read serves it, so a page shows it at once in every list. 409 for a met or canceled goal, or

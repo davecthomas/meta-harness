@@ -8,6 +8,7 @@ about it. Nothing here blocks a goal from being saved. Every goal shown and ever
 
 from __future__ import annotations
 
+from meta_harness import spoken
 from meta_harness import errors
 import asyncio
 import hashlib
@@ -190,10 +191,27 @@ class AnswerIn(BaseModel):
     new_goal_id: str = ""
 
 
+SIMILAR_SPOKEN = spoken.Spoken(
+    "Lists the open goals close to a description, the closest first. Saves nothing.",
+    ("find goals like this one", "are there similar goals", "look for goals close to {description}"),
+    takes={"description": spoken.Input.words()},
+    question=True,
+)
+
+ANSWER_UNSPOKEN = spoken.Unspoken(
+    "It records what you said of a goal New goal showed, with its score, which New goal sends. No one says it."
+)
+
+SHOWN_SPOKEN = spoken.Spoken(
+    "Lists each goal New goal showed as similar, newest first, with its score and your answer.",
+    ("which goals were shown as similar", "show the similar goals shown before", "list the goals shown as similar"),
+)
+
+
 def register(
     app: FastAPI, operator: Callable[..., str], events: Any, transport: httpx.AsyncBaseTransport | None = None
 ) -> None:
-    @app.post("/v1/goals/similar")
+    @app.post("/v1/goals/similar", openapi_extra=spoken.route(SIMILAR_SPOKEN))
     async def find_similar(body: SimilarIn, who: str = Depends(operator)) -> dict:
         """The open goals close to this description, the closest first. Each one shown is recorded. 502 says
         why the check could not run; the goal can still be saved."""
@@ -202,7 +220,7 @@ def register(
             _record(events, who, goal["goal_id"], goal["score"], "shown", found)
         return found
 
-    @app.post("/v1/goals/similar/answer", status_code=201)
+    @app.post("/v1/goals/similar/answer", status_code=201, openapi_extra=spoken.route(ANSWER_UNSPOKEN))
     def answer(body: AnswerIn, who: str = Depends(operator)) -> dict:
         """What the operator said of a goal they were shown."""
         if body.answer not in ANSWERS or body.answer == "shown":
@@ -217,7 +235,7 @@ def register(
         _record(events, who, body.goal_id, body.score, body.answer, now, body.new_goal_id)
         return {"recorded": body.answer}
 
-    @app.get("/v1/goals/similar/shown")
+    @app.get("/v1/goals/similar/shown", openapi_extra=spoken.route(SHOWN_SPOKEN))
     def shown(who: str = Depends(operator)) -> dict:
         """Each goal New goal showed as similar, newest first, with its score and the last thing said of it:
         what the cut-off is set from."""

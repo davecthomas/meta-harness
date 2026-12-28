@@ -23,6 +23,7 @@ half of that restart, and sends the task back through its checks and review, as 
 a person reopened on GitHub first needs only the send-back.
 """
 
+from meta_harness import spoken
 from meta_harness import errors
 import logging
 from collections.abc import Awaitable, Callable
@@ -47,6 +48,13 @@ class NoPullRequest(errors.NotThere):
         super().__init__("the task has no pull request")
 
 
+RESTART_CHECKS_SPOKEN = spoken.Spoken(
+    "Closes the task's pull request and opens it again, so GitHub runs its checks again.",
+    ("restart the task checks", "run the checks on the task again", "restart the checks"),
+    takes={"task_id": spoken.Input.task()},
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., Any],
@@ -62,7 +70,7 @@ def register(
     on a pull request Muxxy left closed."""
     host = host or code_hosts.of()
 
-    @app.post("/v1/tasks/{task_id}/restart-checks", status_code=202)
+    @app.post("/v1/tasks/{task_id}/restart-checks", status_code=202, openapi_extra=spoken.route(RESTART_CHECKS_SPOKEN))
     async def restart_checks(task_id: str, who: str = Depends(operator)) -> dict:
         """Close and reopen the task's open pull request, so GitHub starts every check on it again. 404 for a
         task the caller may not see, 409 when the task has no open pull request or GitHub Actions is down,

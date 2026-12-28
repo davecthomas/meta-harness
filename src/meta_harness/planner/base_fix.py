@@ -27,6 +27,7 @@ The button on a met goal reopens it. A goal whose watch is on takes the label wa
 reopen does (watch.py). The look runs before Muxxy files the issue, so a refusal files nothing.
 """
 
+from meta_harness import spoken
 from meta_harness import errors
 from meta_harness import errors as errors_mod
 import asyncio
@@ -587,8 +588,22 @@ def _reopen(goal_id: str, status: str, who: str) -> tuple[dict, dict]:
         return store.update(conn, goal_id, only_if="met", status=status)
 
 
+BASE_FIX_SPOKEN = spoken.Spoken(
+    "Starts a fix task for each failing check on the default branch that a task can fix.",
+    ("fix the default branch", "fix the failing checks on the default branch", "start the fix for the failing base"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+BASE_RERUN_SPOKEN = spoken.Spoken(
+    "Runs the default branch's failed checks again.",
+    ("rerun the default branch checks", "run the failed base checks again", "rerun the checks on the default branch"),
+    takes={"goal_id": spoken.Input.goal()},
+    at_once=True,
+)
+
+
 def register(app: FastAPI, operator: Any, load: store.Load, tracker: Any, events: Any) -> None:
-    @app.post("/v1/goals/{goal_id}/base-fix")
+    @app.post("/v1/goals/{goal_id}/base-fix", openapi_extra=spoken.route(BASE_FIX_SPOKEN))
     async def start_base_fix(goal_id: str, who: str = Depends(operator)) -> dict:
         """Start the fix task for each failing base this goal's operator was asked about that a task can fix. A base
         whose every failing check stopped where the code is not to blame gets none (for_a_task), and a time limit
@@ -628,7 +643,7 @@ def register(app: FastAPI, operator: Any, load: store.Load, tracker: Any, events
             goal_moves.record_change(events, reopened, changed, who)
         return {"goal_id": goal_id, "started": refs}
 
-    @app.post("/v1/goals/{goal_id}/base-rerun")
+    @app.post("/v1/goals/{goal_id}/base-rerun", openapi_extra=spoken.route(BASE_RERUN_SPOKEN))
     async def rerun_base_checks(goal_id: str, who: str = Depends(operator)) -> dict:
         """Run the code host's failed checks again on each failing base this goal's operator was asked about."""
         goal = load(goal_id, access_levels.CHANGE)

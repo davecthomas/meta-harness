@@ -109,3 +109,13 @@ def test_create_takes_a_key_said_alone_and_a_watch_switch(jira_world):
 def test_a_watch_of_true_is_a_watch_with_no_limits() -> None:
     assert GoalIn(statement="x", label="mh:a", watch=True).watch == WatchIn()
     assert GoalIn(statement="x", label="mh:a", watch=False).watch is None
+
+
+@pytest.mark.parametrize(
+    ("path", "on"),
+    [("/v1/goals/{goal_id}/watch", True), ("/v1/goals/{goal_id}/base-rerun", False)],
+)
+def test_watch_and_base_rerun_run_at_once(jira_world, path: str, on: bool) -> None:
+    entry = _entry(jira_world[0], "POST", path)
+    assert isinstance(entry, spoken.Spoken) and entry.at_once
+    assert ("on" in entry.takes) is on and (not on or entry.takes["on"].kind == "switch")
