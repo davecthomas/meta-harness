@@ -1,7 +1,7 @@
 # Created by Muxxy in run t-72d47537e0f4:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 """What a spoken call does to a route: `ask` calls a found question route as the person and makes the answer fit to
-say, and the checks `run` shares with it refuse as they always did."""
+say, and the checks `do` shares with it refuse as they always did."""
 
 import asyncio
 import json
@@ -10,7 +10,7 @@ import pytest
 
 from meta_harness import ai, remote
 from meta_harness import work as works
-from meta_harness.planner import talk_actions, talk_catalog, talk_commands, talk_tools
+from meta_harness.planner import talk_actions, talk_catalog, talk_tools
 
 GOALS = {
     "id": "GET /v1/goals",
@@ -230,7 +230,7 @@ class Screen:
 
     def __init__(self) -> None:
         self.frames: list[tuple[str, dict]] = []
-        self.console = talk_commands.Console(self.send)
+        self.console = talk_actions.Console(self.send)
 
     async def send(self, kind: str, **fields: object) -> None:
         self.frames.append((kind, fields))
@@ -809,3 +809,128 @@ def test_a_statement_the_draft_route_wrote_reaches_the_goal_whole_through_ask_th
     screen.console.speaks("Yes")
     _do(session, screen, id=question["id"])
     assert service.bodies[-1] == {"statement": drafted.strip()}
+
+
+async def _make(session: talk_tools.Session, screen: Screen, **given: object) -> dict:
+    return (await talk_actions.do(session, screen.console, ANA, given, talk_tools.Took()))[0]
+
+
+def _says(screen: Screen, words: str) -> None:
+    """The person says something, and its words come in a moment later."""
+    screen.console.speaks()
+    screen.console.hears(words)
+
+
+async def test_a_question_the_person_passed_by_or_that_another_change_replaced_leaves_the_screen(goal_is_export):
+    screen, cancel = Screen(), {"id": CANCEL["id"], "goal": "Export"}
+    session = _session(Writes({}), CANCEL)
+    screen.console.speaks("Cancel it")
+    first = (await _make(session, screen, **cancel))["ask"]["id"]
+    # Muxxy's own turn ends with the question asked: it stands until the person has spoken.
+    await talk_actions.passed_by(screen.console)
+    assert screen.kinds() == ["ask"]
+    # The person says no, and the model's turn ends with nothing done.
+    screen.console.spoke = True
+    await talk_actions.passed_by(screen.console)
+    assert screen.frames[-1] == ("answered", {"id": first}) and screen.console.asked is None
+    # A question that another change follows is over too.
+    screen.console.speaks("Cancel it")
+    second = (await _make(session, screen, **cancel))["ask"]["id"]
+    screen.console.speaks("Cancel it again")
+    third = (await _make(session, screen, **cancel))["ask"]["id"]
+    assert [(kind, fields["id"]) for kind, fields in screen.frames[-3:]] == [
+        ("ask", second),
+        ("answered", second),
+        ("ask", third),
+    ]
+
+
+async def test_a_question_is_made_on_nothing_but_a_clear_yes_whatever_the_model_calls(goal_is_export, monkeypatch):
+    service, screen = Writes({}), Screen()
+    session = _session(service, CANCEL)
+    _says(screen, "Cancel it.")
+    question = (await _make(session, screen, id=CANCEL["id"], goal="Export"))["ask"]["id"]
+    # A noise, words that answer nothing and a yes that holds back: it is asked again, and the question stands.
+    for words in ("", "What does it change?", "Yes, but wait for the checks."):
+        _says(screen, words)
+        result = await _make(session, screen, id=question)
+        assert result["tell"] == talk_actions.NOT_CLEAR and result["ask"]["id"] == question
+        assert talk_tools.said_next(session, "do", result, False) == ["Yes", "No"]
+    # Words that never come are no yes either.
+    monkeypatch.setattr(talk_actions, "WORDS_WITHIN", 0.01)
+    screen.console.speaks()
+    assert (await _make(session, screen, id=question))["tell"] == talk_actions.NOT_CLEAR
+    assert screen.kinds() == ["ask"] and service.calls == []
+    # A no ends the question, and the same call after it is asked afresh.
+    _says(screen, "No")
+    assert await _make(session, screen, id=question) == {"tell": talk_actions.SAID_NO}
+    assert screen.kinds() == ["ask", "answered"] and screen.console.asked is None
+    _says(screen, "Yes")
+    assert "ask" in await _make(session, screen, id=CANCEL["id"], goal="Export") and service.calls == []
+
+
+async def test_a_yes_whose_words_come_after_the_call_still_makes_the_change(goal_is_export):
+    screen = Screen()
+    session = _session(Writes({}), CANCEL)
+    screen.console.speaks()
+    question = (await _make(session, screen, id=CANCEL["id"], goal="Export"))["ask"]["id"]
+    # The words of what they said first come late, and are no answer to the question.
+    screen.console.hears("Yes, cancel it.")
+    screen.console.speaks()
+    call = asyncio.ensure_future(_make(session, screen, id=question))
+    await asyncio.sleep(0.01)
+    assert screen.kinds() == ["ask"]
+    screen.console.hears("Yeah, go ahead.")
+    assert (await call)["ran"] == "Cancels the goal."
+
+
+async def test_words_said_before_a_question_never_answer_it_however_late_they_come(goal_is_export, monkeypatch):
+    screen = Screen()
+    session = _session(Writes({}), CANCEL)
+    screen.console.speaks()
+    question = (await _make(session, screen, id=CANCEL["id"], goal="Export"))["ask"]["id"]
+    # They have already said no when the words of the request come in.
+    screen.console.speaks()
+    screen.console.hears("Yes, cancel it.")
+    screen.console.hears("No.")
+    assert await _make(session, screen, id=question) == {"tell": talk_actions.SAID_NO}
+    # A noise whose words never came does not take the place of a later answer.
+    monkeypatch.setattr(talk_actions, "WORDS_WITHIN", 0.05)
+    screen.console.speaks()
+    question = (await _make(session, screen, id=CANCEL["id"], goal="Export"))["ask"]["id"]
+    await asyncio.sleep(0.06)
+    _says(screen, "Yes.")
+    assert (await _make(session, screen, id=question))["ran"]
+
+
+async def test_a_press_of_yes_counts_at_once_though_a_request_still_waits_for_its_words(goal_is_export):
+    screen = Screen()
+    session = _session(Writes({}), CANCEL)
+    screen.console.speaks()
+    question = (await _make(session, screen, id=CANCEL["id"], goal="Export"))["ask"]["id"]
+    screen.console.speaks("Yes")
+    assert (await _make(session, screen, id=question))["ran"]
+
+
+async def test_two_calls_made_at_once_make_one_change(goal_is_export):
+    service, screen = Writes({}), Screen()
+    session = _session(service, STOP)
+    _says(screen, "Pause it.")
+    made = await asyncio.gather(*(_make(session, screen, id=STOP["id"], goal="Export") for _ in range(2)))
+    assert screen.kinds() == ["changed"] and len(service.calls) == 1
+    assert sorted("ran" in one for one in made) == [False, True]
+
+
+def test_what_the_person_can_do_leads_the_things_to_say_after_an_answer():
+    need = {"count": 2, "position": 1, "need": {"key": "approve_plan:g-1", "can": "Approve the plan"}}
+    plan = {"task_count": 2, "can": ["Approve the plan", "Plan again"]}
+    session = talk_tools.Session(None)
+    assert talk_tools.said_next(session, "needs", need, False) == ["Approve the plan", "Tell me more", "Next"]
+    assert talk_tools.said_next(session, "plan", plan, False) == [
+        "Approve the plan",
+        "Plan again",
+        "What needs me?",
+        "How are my goals doing?",
+    ]
+    goal = {"title": "Export button", "needs": [{"key": "merge:t-1", "can": "Merge"}]}
+    assert talk_tools.said_next(session, "goal", goal, False) == ["Merge", "What is in its plan?", "What needs me?"]

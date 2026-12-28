@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import spoken
 from meta_harness import work as works
-from meta_harness.planner import talk_actions, talk_catalog, talk_commands, talk_tools
+from meta_harness.planner import talk_actions, talk_catalog, talk_tools
 from meta_harness.scheduler.service import create_app
 
 
@@ -57,7 +57,7 @@ def test_turning_on_the_kill_switch_asks_first() -> None:
     async def send(kind: str, **fields: object) -> None:
         sent.append((kind, fields))
 
-    console = talk_commands.Console(send)
+    console = talk_actions.Console(send)
     console.speaks("Turn on the kill switch")
     result, failed = asyncio.run(
         talk_actions.do(

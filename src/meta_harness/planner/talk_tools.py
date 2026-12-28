@@ -88,9 +88,6 @@ class Session:
     # open page since. A tool called with no name answers about these, so "this goal" needs no name.
     goal: str = ""
     task: str = ""
-    # Whether the console of this conversation runs commands (talk_commands.py). Then what a need or a plan
-    # says the person can do leads the things to say, since saying it does it.
-    runs: bool = False
     # What `find` searches, which only a conversation the planner opens has (talk_api.py), and the conversation's id,
     # which holds its own pages in the catalog.
     catalog: talk_catalog.Catalog | None = None
@@ -690,8 +687,7 @@ def _can(result: dict[str, Any]) -> list[str]:
 def said_next(session: Session, name: str, result: dict[str, Any], failed: bool) -> list[str]:
     """Up to four things the person can say after a tool's answer, for the console to offer. After an answer
     that asks which goal or task was meant: their titles. After a command's question: yes and no. After one
-    that failed: what always works. Where the console runs commands, what the answer says the person can do
-    comes first. An answer of no tool here that ends with the next need, as a command's does, is followed as
+    that failed: what always works. What the answer says the person can do comes first, since `do` is always offered and saying it does it. An answer of no tool here that ends with the next need, as a command's does, is followed as
     the needs are."""
     if failed:
         return [NEEDS]
@@ -703,7 +699,7 @@ def said_next(session: Session, name: str, result: dict[str, Any], failed: bool)
         said = BY_NAME[name].say(result)
     else:
         said = _after_needs(result) if "need" in result else [NEEDS]
-    offered: list[str] = [*(_can(result) if session.runs else []), *said]
+    offered: list[str] = [*_can(result), *said]
     # Each thing to say once, in order.
     return [words for at, words in enumerate(offered) if words not in offered[:at]][:SUGGESTED]
 

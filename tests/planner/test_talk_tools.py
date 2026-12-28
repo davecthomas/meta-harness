@@ -121,6 +121,7 @@ async def test_goal_says_where_it_stands_its_tasks_its_cost_and_what_it_needs(se
     }  # fmt: skip
     assert _no_id({k: v for k, v in answer.items() if k != "needs"})
     assert talk_tools.said_next(talk_tools.Session(None), "goal", answer, False) == [
+        "Merge",
         "What is in its plan?",
         "What needs me?",
     ]
@@ -209,7 +210,11 @@ async def test_a_need_puts_the_conversation_on_what_it_is_about(session):
     assert (await talk_tools.goal(session, {}))["title"] == "Speed up the build"
     await talk_tools.needs(session, {"after": "approve_plan:g-1"})
     assert (await talk_tools.task(session, {}))["title"] == "Add the button"
-    assert talk_tools.said_next(talk_tools.Session(None), "needs", first, False) == ["Tell me more", "Next"]
+    assert talk_tools.said_next(talk_tools.Session(None), "needs", first, False) == [
+        "Approve the plan",
+        "Tell me more",
+        "Next",
+    ]
     assert talk_tools.said_next(talk_tools.Session(None), "needs", {"count": 0, "need": None}, False) == [
         "How are my goals doing?"
     ]
