@@ -445,11 +445,11 @@ export function steps(events: MhEvent[]): Step[] {
         break;
       case "review_submitted": {
         const step = runs.get(runId);
-        const found = Array.isArray(p.findings) ? (p.findings as { path?: string; line?: number; body?: string }[]) : [];
+        const found = Array.isArray(p.findings) ? (p.findings as { path?: string; line?: number; problem?: string; body?: string }[]) : [];
         if (step) {
           step.more = [
             ...(p.summary ? [String(p.summary)] : []),
-            ...found.slice(0, 5).map((f) => `${f.path ? `${f.path}${f.line ? `:${f.line}` : ""}: ` : ""}${String(f.body ?? "").slice(0, 160)}`),
+            ...found.slice(0, 5).map((f) => `${f.path ? `${f.path}${f.line ? `:${f.line}` : ""}: ` : ""}${String(f.problem || (f.body ?? "")).slice(0, 160)}`),
             ...(found.length > 5 ? [`and ${found.length - 5} more`] : []),
           ];
         }

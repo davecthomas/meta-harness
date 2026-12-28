@@ -634,6 +634,46 @@ test("submit_review records the verdict and ends the review run", async () => {
 	await gateway.close();
 });
 
+test("a review's findings carry their plain lines and options, and one that is not usable is left out", async () => {
+	const lines = { purpose: "Checking a budget by voice.", problem: "Saying 'end the task' would end it.", fix: "Decide which part asks first." };
+	const option = (n: number) => ({ answer: `Answer ${n}`, changes: `What ${n} changes.`, keeps: n === 1 });
+	const two = [option(1), option(2)];
+	const padded = { answer: "  Answer 1 ", changes: " What 1 changes.\n", keeps: true };
+	// What the reviewer gives beside a finding's body, and what the review records of it.
+	const rows: [given: Record<string, unknown>, recorded: Record<string, unknown>][] = [
+		[{ ...lines, options: two, recommended: 1 }, { ...lines, options: two, recommended: 1 }],
+		[{ purpose: ` ${lines.purpose}\n`, options: [padded, option(2)] }, { purpose: lines.purpose, options: two }],
+		[lines, lines],
+		[{ ...lines, problem: "  " }, { purpose: lines.purpose, fix: lines.fix }],
+		// A recommended that names no option goes, and the options stay.
+		[{ options: two, recommended: 3 }, { options: two }],
+		[{ options: two, recommended: 0 }, { options: two }],
+		[{ recommended: 1 }, {}],
+		// One answer is no choice, and a fifth has no button.
+		[{ options: [option(1)], recommended: 1 }, {}],
+		[{ options: [1, 2, 3, 4, 5].map(option), recommended: 5 }, { options: [1, 2, 3, 4].map(option) }],
+	];
+	const finding = (n: number) => ({ path: "docs/spec.md", line: n + 1, body: `[risk] Evidence ${n}.\nQuestion: Which?`, blocking: true });
+	const review = { verdict: "changes", summary: "One choice is open.", previous: [] };
+	const gateway = await startGateway(() => ({
+		body: turn({
+			finish_reason: "tool_use", token: "tok",
+			tool_calls: [{ id: "review", name: "submit_review", input: { ...review, findings: rows.map(([given], n) => ({ ...finding(n), ...given })) } }],
+		}),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "review", tools: ["submit_review"], max_turns: 2, max_minutes: 1 };
+	await api(server, "POST", "/run", runBody({ profile }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.equal(gateway.requests.length, 1, "none of them costs the review another turn");
+	const recorded = { ...review, findings: rows.map(([, kept], n) => ({ ...finding(n), ...kept })) };
+	const { call: _call, ...submitted } = events.find((e) => e.type === "review_submitted")!.data;
+	assert.deepEqual(submitted, recorded);
+	assert.deepEqual(events.at(-1)!.data.review, recorded);
+	await server.stop();
+	await gateway.close();
+});
+
 test("only a successful review can send a note, separately from its verdict and findings", async () => {
 	const review = {
 		verdict: "changes", summary: "Check the retry.",

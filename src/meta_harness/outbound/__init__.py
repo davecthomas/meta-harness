@@ -9,9 +9,10 @@ the pipeline fails the first time it runs.
     redact   credentials (tokens, keys, passwords) a run or a log may carry become [redacted]; first, so no
              later stage or model sees one. Off unless the task policy turns it on (credentials.py), or the
              text's Context does (`redact`)
-    deslop   model-written text goes through the writing pass (run_service/writing.py); a person's own words
-             and the fixed strings in this code do not. The Context's `audience` decides how: an operator's
-             text loses each sentence that names internals, and an engineer's keeps every sentence
+    deslop   model-written text goes through the writing pass (run_service/writing.py); a person's own words,
+             the fixed strings in this code and a finding's evidence (AS_WRITTEN) do not. The Context's
+             `audience` decides how: an operator's text loses each sentence that names internals, and an
+             engineer's keeps every sentence
     inert    on its way to GitHub, an @mention and an issue a model's text says it closes are put in code
              spans, so the text notifies no one and closes nothing; a person's own words are left alone
     fit      the text is cut to what its destination takes, with a line saying so; the lines Muxxy reads
@@ -33,16 +34,19 @@ deslop stage's rewrite rarely has to run.
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
+
 from meta_harness import errors
 
 # Where a text is going, which decides its limits.
 GITHUB, JIRA, OWN = "github", "jira", "own"
 DESTINATIONS = (GITHUB, JIRA, OWN)
 # Who wrote it. generated: a model did, so the writing pass looks at it. fixed: a string in this code, or one
-# composed of parts already prepared. person: an operator's own words, which are never rewritten.
-GENERATED, FIXED, PERSON = "generated", "fixed", "person"
-SOURCES = (GENERATED, FIXED, PERSON)
+# composed of parts already prepared. person: an operator's own words, which are never rewritten. as_written: a model
+# did, and it goes out as it wrote it, with no writing pass: a finding's evidence, whose names, lines and quotes are
+# its proof. Every other stage treats it as a model's text.
+GENERATED, FIXED, PERSON, AS_WRITTEN = "generated", "fixed", "person", "as_written"
+SOURCES = (GENERATED, FIXED, PERSON, AS_WRITTEN)
 # What it is, for its limit and its record: a body (an issue's, a pull request's, a review's), a comment, or a
 # title, which carries no provenance line.
 BODY, COMMENT, TITLE = "body", "comment", "title"
@@ -198,17 +202,38 @@ async def for_tracker(text: str, where: str, kind: str, source: str, provenance:
     return await prepare(text, Context(destination_of(where), kind, source, provenance))
 
 
+def listed(where: str, text: str) -> str:
+    """A finding in a post's list, after where it is, if anywhere: one item, whose later lines stay inside it. text:
+    a prepared text, or one the post prepares as a whole."""
+    first, *rest = f"{where}: {text}".splitlines() if where else text.splitlines() or [""]
+    return "\n".join([f"- {first}", *(f"  {line}" if line.strip() else "" for line in rest)])
+
+
 def for_console(kind: str = COMMENT, redact: bool = False) -> Context:
     """The context of a text a model wrote for Muxxy's own pages, which an operator reads."""
     return Context(OWN, kind, GENERATED, redact=redact, reader=OPERATOR)
 
 
-def as_written(text: str) -> str:
-    """A text a model wrote, for one of Muxxy's own pages to show where the pipeline left no checked text of it: as it
-    was written, with its credentials redacted when the redact stage would (credentials.enabled)."""
+_Shown = TypeVar("_Shown")
+
+
+def as_written(shown: _Shown) -> _Shown:
+    """What a model wrote, for one of Muxxy's own pages to show as it was written, such as a finding's evidence: with
+    its credentials redacted when the redact stage would (credentials.enabled). shown: a text, or a record or list that
+    holds texts, whose every text is looked at with one read of the policy."""
     from meta_harness.outbound import credentials
 
-    return credentials.redact(text)[0] if text and credentials.enabled() else text
+    if not shown or not credentials.enabled():
+        return shown
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return credentials.redact(value)[0]
+        if isinstance(value, dict):
+            return {key: clean(each) for key, each in value.items()}
+        return [clean(each) for each in value] if isinstance(value, list) else value
+
+    return clean(shown)
 
 
 # How many texts `plain` sends through the writing pass at once.

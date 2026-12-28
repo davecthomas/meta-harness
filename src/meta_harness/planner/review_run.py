@@ -19,8 +19,8 @@ what every review run needs, and never asks which subject it has:
   asked and the subject's own columns written in the same insert (Subject.extra);
 - canceling a running review, which keeps the findings it recorded;
 - where a version's review stands (standing, in one vocabulary for every subject), which findings block (blocking),
-  how a page groups them (groups), the review as a page shows it (current), and the writing pass over what the
-  reviewer wrote, which drops none of its sentences (written).
+  how a page groups them (groups), the review as a page shows it (current), and the three plain lines each new
+  finding opens with (written, by the one rule in outbound/findings.py), its evidence kept as the reviewer wrote it.
 
 The subject says the rest: which versions make one run of reviews, when a version may be reviewed and is owed a
 review, its reviewers, its prompt, how a finding reads, and its own log lines.
@@ -41,7 +41,9 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, errors, goal_repos, outbound, said, shown
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import planning_spend
+from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -58,9 +60,10 @@ PLANNER = "planner"
 # UNFINISHED: it did not start, failed or was canceled, so the version has not been reviewed. BLOCKED: it ended, and
 # a finding that blocks is open across this run of reviews. PASSED: it ended with nothing that blocks open.
 NONE, DUE, RUNNING, UNFINISHED, BLOCKED, PASSED = "", "due", "running", "unfinished", "blocked", "passed"
-# The fields of a finding that the reviewer wrote and people read. Each goes through the writing pass, which keeps
-# the checked text beside it as shown_<field>; the next review reads the reviewer's own.
-WRITTEN = ("says", "change")
+# The fields of a finding that say one thing together, so a finding said again takes each group whole from one review
+# (_said_again): its three plain lines with whether they passed, and a question's answers with the best one's place.
+LINES = (*plain_lines.FIELDS, plain_lines.PASSED)
+CHOICES = ("options", "recommended")
 # A finding's kind, in square brackets at the start of what the reviewer wrote.
 _KIND = re.compile(r"^\s*\[(\w+)\]\s*")
 # How a finding opens, after its kind, when it says an earlier one is still open: "Still open from d1-1." It is that
@@ -132,6 +135,11 @@ class Subject(Protocol):
 
     def parse(self, review: dict[str, Any], round_no: int) -> list[dict[str, Any]]:
         """What the reviewer recorded as findings, each with an id, severity and status (parse_findings)."""
+        ...
+
+    def passages(self, goal_id: str, version: Any, findings: list[dict[str, Any]]) -> list[str]:
+        """The part of the version each finding is about, in its own words, for whoever writes the finding's plain
+        lines (written); "" where the subject has none to give."""
         ...
 
     def extra(self, item: dict, person: str) -> dict[str, Any]:
@@ -242,8 +250,10 @@ def parse_findings(
 
     A finding's `body` is its kind in square brackets (one of kinds, else none is kept), what is wrong, and a line
     `ends` finds, then what would settle it (`change`). Its `path` is what it is about (`tasks`). A finding that does
-    not keep to that is still kept, with what it said. more: the subject's own fields of a finding, from the word
-    `ends` caught (its first group, "" when it has none) and the finding as recorded."""
+    not keep to that is still kept, with what it said. Its three plain lines are kept when the reviewer wrote any
+    (plain_lines.Lines), and a question's answers (plain_lines.options). more: the subject's own fields of a finding, from the
+    word `ends` caught (its first group, "" when it has none) and the finding as recorded; `asks` says that it is a
+    question."""
     found = []
     for n, raw in enumerate(review.get("findings") or [], start=1):
         body = str(raw.get("body") or "").strip()
@@ -262,6 +272,10 @@ def parse_findings(
         }
         if more is not None:
             finding.update(more(split[1] if len(split) == 3 else "", raw))
+        if lines := plain_lines.of(raw, body):
+            finding.update(lines.fields())
+        if finding.get("asks"):
+            finding.update(plain_lines.options(raw))
         found.append(finding)
     return found
 
@@ -311,7 +325,10 @@ def _rows_to_change(subject: Subject, goal_id: str) -> list[dict]:
 def once(found: list[dict]) -> list[dict]:
     """The rows, oldest first, with each problem held once: a finding that says an earlier one is still open
     (_STILL_OPEN) is that earlier finding (_said_again), and its own row no longer holds it. An id names its newest
-    finding, since a plan's rounds, and so its ids, start again after an operator's edit."""
+    finding, since a plan's rounds, and so its ids, start again after an operator's edit. So a finding whose own id an
+    earlier one holds as a repeat's takes it from that one: a review asked for again keeps the round of the canceled
+    one before it (_decide), and that one's repeat had this id. A status given by the id (settle) is then this
+    finding's alone."""
     kept: list[list[dict[str, Any]]] = []
     # Where each id's finding is: its row and its place in it. A repeat's id leads to the finding it repeats.
     held: dict[str, tuple[int, int]] = {}
@@ -321,6 +338,11 @@ def once(found: list[dict]) -> list[dict]:
             named = _STILL_OPEN.match(str(finding.get("says") or ""))
             earlier = held.get(named[1].lower()) if named else None
             if earlier is None:
+                own = str(finding.get("id") or "")
+                if own in held and kept[held[own][0]][held[own][1]].get("id") != own:
+                    of_row, n = held[own]
+                    was = kept[of_row][n]
+                    kept[of_row][n] = {**was, "repeats": [i for i in was.get("repeats") or [] if i != own]}
                 earlier = (at, len(kept[at]))
                 kept[at].append(finding)
             else:
@@ -334,18 +356,28 @@ def _said_again(earlier: dict[str, Any], later: dict[str, Any], version: Any) ->
     """The earlier finding once a later review said it is still open: under its own id, open again, as the later review
     put it, since those words and that line are about the version it read (`version`). What the later review left out
     stays as the earlier one said it. `repeats` holds the ids later reviews gave it (ids_of). One an operator
-    dismissed stays dismissed."""
-    words = {k: _STILL_OPEN.sub("", str(later[k])) for k in ("says", "shown_says") if k in later}
+    dismissed stays dismissed.
+
+    Its plain lines and its answers are the later review's when it gave any. The earlier ones stay only while they still
+    fit what the finding says: the lines when the later review said nothing new, and the answers when it brought no fix
+    or question of its own. Lines kept beside new evidence would say what the finding no longer does."""
+    says = _STILL_OPEN.sub("", str(later["says"]))
     repeats = {"repeats": [*(earlier.get("repeats") or []), *sorted(ids_of(later))]}
     status = earlier["status"] if earlier["status"] == DISMISSED else later["status"]
-    if not words["says"] and not later.get("change"):
-        return {**earlier, **repeats, "status": status}
-    said_now = {**earlier, **later, **words, **repeats, "id": earlier["id"], "status": status, "version": version}
-    if not words["says"]:
-        said_now.update({k: v for k, v in earlier.items() if k in ("says", "shown_says")})
-    if not later.get("change"):
-        said_now.update({k: v for k, v in earlier.items() if k in ("change", "shown_change", "asks")})
-    return said_now
+    nothing_new = not says and not later.get("change")
+    if nothing_new:
+        said_now = {**earlier, **repeats, "status": status}
+    else:
+        said_now = {**earlier, **later, **repeats, "id": earlier["id"], "status": status, "version": version}
+        said_now["says"] = says or earlier["says"]
+        if not later.get("change"):
+            said_now.update({k: v for k, v in earlier.items() if k in ("change", "asks")})
+    for together, earlier_fits in ((LINES, nothing_new), (CHOICES, not later.get("change"))):
+        source = earlier if earlier_fits and not any(later.get(k) for k in together) else later
+        said_now = {k: v for k, v in said_now.items() if k not in together}
+        said_now |= {k: source[k] for k in together if k in source}
+    # A question the later review settled with a fix has no choice left to make.
+    return said_now if said_now.get("asks") else {k: v for k, v in said_now.items() if k not in CHOICES}
 
 
 def ids_of(finding: dict[str, Any]) -> set[str]:
@@ -764,11 +796,12 @@ async def collect(
         await asyncio.to_thread(write, subject, goal["id"], running["version"], state=state)
         _ended(subject, events, goal["id"], running["version"], running["round"], state, [], PLANNER)
         return {**running, "state": state}
-    recorded = await written(await asyncio.to_thread(subject.parse, review, running["round"]))
+    parsed = await asyncio.to_thread(subject.parse, review, running["round"])
+    recorded = await written(subject, goal, running["version"], parsed)
     fixed = {str(p.get("id") or "").strip(): bool(p.get("fixed")) for p in review.get("previous") or []}
     state = "done" if task["status"] == "closed" else "canceled" if task["status"] == "canceled" else "partial"
     summary = str(review.get("summary") or "").strip()
-    # The summary is the reviewer's own words, shown with its findings: through the writing pass like them.
+    # The summary is the reviewer's own words, shown with its findings: through the writing pass, which they skip.
     [summary] = [str(s).strip() or summary for s in await outbound.plain([summary])] if summary else [summary]
     ended = {"state": state, "summary": summary}
     kept = await asyncio.to_thread(_keep, subject, goal["id"], running["version"], recorded, fixed, **ended)
@@ -834,7 +867,7 @@ def current(subject: Subject, goal_id: str, newest: Any = None) -> dict | None:
         # False for a review that could not start: its summary says why.
         "started": bool(latest["task_id"]),
         "summary": said.checked(latest["summary"] or ""),
-        "findings": [served(f) for f in findings],
+        "findings": served(findings),
         "groups": grouped,
         "counts": {
             "found": len(findings),
@@ -855,26 +888,34 @@ def open_blocking(subject: Subject, goal_id: str) -> list[dict]:
     return blocking(review["findings"]) if review and review["counts"]["open"] else []
 
 
-async def written(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The findings as the reviewer wrote them, each written field (WRITTEN) run through the writing pass beside it
-    (`shown_<field>`). The subject's next step and the next review read the reviewer's own text, and a page serves
-    the checked one (served). Each goes through as an engineer's text, which keeps every sentence: a finding names
-    the code it is about, and an operator's text would lose each sentence that does."""
-    made = await outbound.plain([f[k] for f in findings for k in WRITTEN], reader=outbound.ENGINEER)
-    texts = [str(text).strip() for text in made]
-    return [
-        {**f, **{f"shown_{k}": texts[n * len(WRITTEN) + i] for i, k in enumerate(WRITTEN)}}
-        for n, f in enumerate(findings)
-    ]
+def evidence(finding: dict[str, Any]) -> str:
+    """What the reviewer wrote of a finding, as one text: what is wrong, then the fix or the question it ends in."""
+    ends = f"{'Question' if finding.get('asks') else 'Fix'}: {finding['change']}" if finding.get("change") else ""
+    return " ".join(part for part in (str(finding.get("says") or ""), ends) if part)
 
 
-def served(finding: dict[str, Any]) -> dict[str, Any]:
-    """A finding as a page shows it: the checked text where the writing pass stored one. One stored empty where the
-    reviewer wrote something, as a finding from before `written` kept every sentence may be, shows as the reviewer
-    wrote it, with its credentials redacted (outbound.as_written): no page shows a finding with its question or its
-    fix missing."""
-    page = {k: v for k, v in finding.items() if not k.startswith("shown_")}
-    for field in WRITTEN:
-        if f"shown_{field}" in finding:
-            page[field] = finding[f"shown_{field}"] or outbound.as_written(str(finding.get(field) or ""))
-    return page
+async def written(subject: Subject, goal: dict, version: Any, recorded: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A new review's findings with the three plain lines each opens with, and whether they passed (plain_lines.worded):
+    the reviewer's own, or written from its evidence for whoever the goal is for. The evidence stays as the reviewer
+    wrote it: the subject's next step and the next review read it, and a page shows it (served). A finding that only
+    says an earlier one is still open has nothing to write lines from, and keeps the earlier one's (_said_again)."""
+    if not recorded:
+        return []
+    passages = await asyncio.to_thread(subject.passages, goal["id"], version, recorded)
+    found = await plain_lines.worded(
+        [
+            plain_lines.Finding(f, evidence({**f, "says": _STILL_OPEN.sub("", str(f["says"]))}), passage)
+            for f, passage in zip(recorded, passages, strict=True)
+        ],
+        subject.noun,
+        f"goal {goal['id']}'s {subject.noun} review",
+        Work.for_goal(goal),
+    )
+    return [{**f, **one.lines.fields()} for f, one in zip(recorded, found, strict=True)]
+
+
+def served(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The findings as a page shows them: their plain lines and the reviewer's own words, with credentials redacted
+    (outbound.as_written). One stored before findings had plain lines has none. A checked text stored beside its words
+    (`shown_says`, `shown_change`) stays in its row and is read nowhere: it could leave out some of their sentences."""
+    return outbound.as_written([{k: v for k, v in f.items() if not k.startswith("shown_")} for f in findings])

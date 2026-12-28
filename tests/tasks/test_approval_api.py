@@ -8,6 +8,7 @@ import pytest
 
 from meta_harness import code_hosts, db, owners, said, work
 from meta_harness.config import trust as trust_settings
+from meta_harness.outbound import credentials
 from meta_harness.planner import muxxy_devs, trust
 from meta_harness.run_service import change_gate, security_review
 from meta_harness.supervisor import failures
@@ -682,6 +683,18 @@ def test_the_page_shows_the_facts_an_approver_decides_by_and_no_devs_trust(api, 
     assert page["approved"]["by"] == ROOT_USER and PROTECTED in page["approved"]["changed_since"]
     for secret in ("percent", "levels", "score", "reviewed", "spot_check"):
         assert secret not in json.dumps(page), secret
+
+
+def test_the_page_shows_a_security_reviews_own_words_with_credentials_redacted(monkeypatch):
+    monkeypatch.setattr(credentials, "enabled", lambda: True)
+    token = "ghp_" + "a1B2" * 9
+    finding = {"path": "deploy.yml", "line": 12, "body": f"It prints {token}. The log is public."}
+    refused = {"subject": "pull:x", "passed": False, "summary": f"Prints {token}.", "findings": [finding]}
+
+    shown = security_review.for_page([refused], None)
+
+    assert shown is not None and shown["summary"] == "Prints [redacted]."
+    assert shown["findings"] == [{**finding, "body": "It prints [redacted]. The log is public."}]
 
 
 def test_the_page_says_whether_the_security_review_read_the_change_as_it_is_now(api, world):  # noqa: F811

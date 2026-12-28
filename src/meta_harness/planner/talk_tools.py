@@ -28,6 +28,7 @@ from typing import Any
 from meta_harness import ai, clients, errors, owners, passes, shown
 from meta_harness import said as plain_words
 from meta_harness import work as works
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import membership
 from meta_harness.planner import goal_moves
 from meta_harness.planner import needs as needs_list
@@ -423,7 +424,7 @@ async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
         "says": decision.get("says") or "",
         "can": [str(button.get("label") or "") for button in decision.get("buttons") or []],
         "open_findings": len(findings),
-        "findings": [str(f.get("says") or f.get("title") or "") for f in findings[:MOST]],
+        "findings": [plain_lines.brief(f, str(f.get("says") or f.get("title") or "")) for f in findings[:MOST]],
     }
 
 

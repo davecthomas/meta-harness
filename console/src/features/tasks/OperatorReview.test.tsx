@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ReviewRound, Task } from "../../api";
@@ -67,6 +67,9 @@ test("the operator keeps the agent's right findings, adds their own, and submits
   const waits = { ...TASK, review_claimed_by: "dave", waiting_on: "operator_review" } as Task;
   inPage(<OperatorReview task={asServed(waits)} rounds={[ROUND]} />);
   expect(screen.getByTestId("operator-review").textContent).toContain("This review is waiting for dave's verdict");
+  // The agent's findings are drawn as the Reviews tab draws them.
+  const cards = within(screen.getByTestId("operator-review")).getAllByTestId("review-finding");
+  expect(cards.map((card) => card.textContent)).toEqual([expect.stringContaining("Revert the version bump."), expect.stringContaining("Off by one.")]);
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Keep the agent's finding 1" }));
   fireEvent.click(screen.getByRole("button", { name: "Add a finding" }));

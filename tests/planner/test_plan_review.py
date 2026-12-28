@@ -150,6 +150,11 @@ def test_a_reviews_findings_are_read_from_what_the_review_tool_records():
     assert found[1]["change"] == "Add one."
     assert (found[2]["kind"], found[2]["says"], found[2]["change"]) == ("", "No kind given.", "")
 
+    lines = {"purpose": "The api shows saved work.", "problem": "It would start too soon.", "fix": "Make it wait."}
+    offers = {"options": [{"answer": "A"}, {"answer": "B"}], "recommended": 1}
+    [told] = plan_review.PLAN.parse({"findings": [{**ORDER, **lines, **offers}]}, 2)
+    assert told == {**found[0], **lines, "plain_ok": True}, "its plain lines, and no choice: a plan's finding asks none"
+
 
 def test_a_settled_plan_is_reviewed_revised_for_what_blocks_and_looked_at_again(world):  # noqa: F811
     client, events, _, tasks = world
@@ -404,6 +409,9 @@ def test_the_decision_for_an_open_finding_fits_the_bar():
     assert found["says"] == "The review found 3 problems. 1 serious one is still open.", (
         "a long finding stays on its card"
     )
+    review["findings"][0] |= {"problem": "It would start too soon.", "plain_ok": True}
+    said = actions.plan_decision(goal, plan, {"repos": ["o/r"], "may_spend_usd": "9.00"}, review=review)["says"]
+    assert said.endswith("1 serious one is still open. It would start too soon."), "said by its problem line"
     assert found["buttons"][1]["label"] == "Approve with 1 open"
 
 

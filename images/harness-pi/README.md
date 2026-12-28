@@ -150,7 +150,7 @@ Each event has `id`, `type`, `run_id`, `time` and `data`.
 | `compacted` | `reason` |
 | `model_text` | `turn`, the assistant `text` as its model call returns, before the turn's tools run |
 | `turn_finished` | `turn`, `stop_reason`, the assistant `text`, the number of `tool_calls`, and `text_shown` when `model_text` already sent that text |
-| `review_submitted` | A review run's `verdict` (`clean` or `changes`), `summary`, `findings`, each a `path`, `line`, `body` and `blocking`, and `previous`, each earlier finding's `id` with `fixed` true or false, from `submit_review`. Also `call`: the model call that submitted it |
+| `review_submitted` | A review run's `verdict` (`clean` or `changes`), `summary`, `findings`, each a `path`, `line`, `body` and `blocking`, and `previous`, each earlier finding's `id` with `fixed` true or false, from `submit_review`. A finding also holds its plain lines, `purpose`, `problem` and `fix`, when the reviewer gave them. A question may hold `options`, each an `answer`, what it `changes` and whether it `keeps` the work's promises, and `recommended`, the best one's place from 1. Also `call`: the model call that submitted it |
 | `plan_summarized` | A planning run's `summary`, `gaps`, `choices` and `notes`, from `plan_summary`. Also `call`: the model call that wrote it |
 | `run_blocked` | `what` and `needs`, from `blocked` |
 | `run_needs_work` | `what`, from `needs_work` |
@@ -187,7 +187,8 @@ A field the gateway did not give is an empty string. A failed call has only
 - **The profile's tools,** from pi's built-ins: `read`, `write`, `edit`,
   `ls`, `find`, `grep`, and `bash` when allowed. A profile may also name the
   meta-harness's own `submit_review` (`extension/owned-tools.ts`). It ends a
-  review run with a verdict, `clean` or `changes`, a summary and findings. It
+  review run with a verdict, `clean` or `changes`, a summary and findings. A
+  finding opens in three plain lines and keeps its evidence in `body`. It
   refuses `changes` with no finding, and it writes nothing on the code host:
   the meta-harness run service posts the review after the run.
 - **`blocked(what, needs)`** (`extension/owned-tools.ts`) comes with `write`, like

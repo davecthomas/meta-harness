@@ -2,10 +2,11 @@
 (planner/document_review.py, planner/goal_types.py). These tests need Postgres."""
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 
-from meta_harness import db, said
+from meta_harness import ai, db, said, skill_chain
 from meta_harness.config import store as config_store
 from meta_harness.planner import document_lives, document_review, goal_types, planning_spend, review_run, specs, store
 
@@ -17,6 +18,12 @@ from .test_planning import world  # noqa: F401
 pytestmark = pytest.mark.db
 
 SPEC, BLOCKS, ASKS = document_reviews.SPEC, document_reviews.BLOCKS, document_reviews.ASKS
+PLAIN = {
+    "purpose": "People take their own data out of the product.",
+    "problem": "Anyone could export anyone's data.",
+    "fix": "Decide who may export it.",
+    "plain_ok": True,
+}
 _goal, _read, _needs, _reviews = (
     document_reviews.goal,
     document_reviews.read,
@@ -726,6 +733,15 @@ def test_the_findings_an_epic_or_issue_gets_mark_advice_as_a_suggestion_as_the_g
         "- d1-2, Suggestion (Roles, line 4): Vague. Question: Which roles?",
     ]
 
+    collected["findings"][1] |= PLAIN
+    assert document_review.findings_text(collected).splitlines()[2:] == [
+        f"- d1-2, Suggestion (Roles, line 4): **What it is for:** {PLAIN['purpose']}",
+        f"  **The problem:** {PLAIN['problem']}",
+        f"  **Your choice:** {PLAIN['fix']}",
+        "",
+        "  **More detail:** Vague. Question: Which roles?",
+    ], "its plain lines come first, where they are given"
+
 
 def test_a_gap_that_names_a_finding_id_says_the_findings_words_instead(world):  # noqa: F811
     client, events, _, tasks = world
@@ -739,3 +755,29 @@ def test_a_gap_that_names_a_finding_id_says_the_findings_words_instead(world):  
     words = "It never says who may export."
     assert gaps == [f"Review finding {words}: assumed anyone may export", "Other d1-10"]
     assert choices == {f"See {words}": ["a", "b"]}
+
+    [row] = document_review.rows(goal["id"])
+    review_run.write(document_review.DOCUMENT, goal["id"], row["version"], findings=[row["findings"][0] | PLAIN])
+    [gap], _ = document_review.in_words(goal["id"], ["Settle d1-1 first"], {})
+    assert gap == f"Settle {PLAIN['problem']} first", "its problem line, where its lines passed"
+
+
+async def test_a_document_finding_is_served_with_its_lines_its_answers_and_its_evidence_whole(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    goal = _goal(client)
+    asked = AsyncMock(return_value=ai.Answer(data={**PLAIN, "problem": "Written."}, model="m", usd="0", raw={}))
+    monkeypatch.setattr(skill_chain, "ask", asked)
+    body = "[completeness] It never says who may export. Question: Who may export it?"
+    options = [{"answer": who, "changes": f"Only {who} may.", "keeps": who == "owners"} for who in ("owners", "admins")]
+    given = {"path": "exports.md", "line": 3, "body": body, "options": options, "recommended": 1}
+    fix = {"path": "exports.md", "line": 1, "body": "[quality] Name it. Fix: Export.", "options": options}
+
+    document_reviews.ends(client, events, tasks, goal, {"summary": "", "findings": [given | PLAIN, fix]})
+
+    served = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]["findings"]
+    assert {k: served[0][k] for k in PLAIN} == PLAIN and served[0]["options"] == options
+    assert (served[0]["recommended"], served[0]["asks"]) == (1, True)
+    assert (served[0]["says"], served[0]["change"]) == ("It never says who may export.", "Who may export it?")
+    assert served[1]["problem"] == "Written." and "options" not in served[1], "only a question offers a choice"
+    asked.assert_awaited_once()
+    assert "# Exports" in str(asked.await_args_list[-1].args[4]), "the writer reads the passage the finding is about"

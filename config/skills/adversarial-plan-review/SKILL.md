@@ -84,6 +84,10 @@ The `submit_review` fields, for a plan:
     problem about several tasks, give the first here and name the others in the body.
   - `line`: leave it out.
   - `blocking`: true or false, by the test above.
+  - `purpose`: what the task, or the plan as a whole, is meant to deliver for the goal.
+  - `problem`: what a person would see go wrong if the plan ran as written.
+  - `fix`: the one change to the plan that would settle it. Name each task by what it does. Its id stays in
+    `body`.
   - `body`: three parts in this order. First the kind in square brackets, one of `[missing_step]`,
     `[order]`, `[size]`, `[repo]`, `[check]`, `[risk]`, `[scope]`. Then what is wrong, in one or two
     sentences, naming the file, function or spec section that shows it. Then a new line starting

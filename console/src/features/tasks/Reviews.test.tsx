@@ -104,5 +104,25 @@ test("each finding says what became of it: fixed or not by the next reviewer, an
   );
   expect(within(screen.getByTestId("finding-1-1")).getByText("Fixed")).toBeTruthy();
   expect(within(screen.getByTestId("finding-1-2")).getByText("Not fixed")).toBeTruthy();
-  expect(within(screen.getByTestId("finding-1-3")).queryByText(/fixed/i)).toBeNull();
+  expect(within(screen.getByTestId("finding-1-3")).queryByText("Fixed")).toBeNull();
+  expect(within(screen.getByTestId("finding-1-3")).queryByText("Not fixed")).toBeNull();
+});
+
+test("a finding opens in the lines its pull request shows, and its link opens the code the review read", () => {
+  const lines = { purpose: "The change counts every item once.", problem: "The last item is left out.", fix: "Count the last item too.", plain_ok: true };
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Reviews task={TASK} rounds={[{ ...ROUNDS[0], findings: [{ n: 1, path: "a.py", line: 3, body: "`total` skips `items[-1]`.", ...lines }] }]} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const card = screen.getByTestId("finding-1-1");
+  expect(within(card).getAllByTestId("plain-line").map((line) => line.textContent)).toEqual([
+    `What it is for: ${lines.purpose}`, `The problem: ${lines.problem} Read this part of the code`, `Suggested fix: ${lines.fix}`,
+  ]);
+  expect(within(card).getByRole("link", { name: "Read this part of the code" }).getAttribute("href")).toBe("https://github.com/o/r/blob/abc1234ff/a.py#L3");
+  const fold = within(card).getByText("More detail").closest("details") as HTMLDetailsElement;
+  expect(fold.open).toBe(false);
+  expect(fold.textContent).toContain("`total` skips `items[-1]`.");
 });

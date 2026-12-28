@@ -319,6 +319,10 @@ class Plan:
         brackets, what is wrong, and a line starting "Change:" with what would settle it."""
         return review_run.parse_findings(review, round_no, "r", KINDS, _CHANGE)
 
+    def passages(self, goal_id: str, version: Any, findings: list[dict[str, Any]]) -> list[str]:
+        """None: a finding is about whole planned tasks, which its evidence names."""
+        return [""] * len(findings)
+
     def extra(self, item: dict, person: str) -> dict[str, Any]:
         # A plan's table keeps only what every review has.
         return {}

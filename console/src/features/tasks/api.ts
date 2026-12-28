@@ -2,6 +2,7 @@ import { listed, query, read, type Read, type Rows, send, type SendAbout } from 
 import { rowsAre } from "../../data";
 import type { MhEvent, Page, Task, TaskStage } from "../../api";
 import type { Served } from "../../said";
+import type { PlainLines } from "../../plainLines";
 import type { CallProvenance } from "../../toolCalls";
 
 // One review round on a task's pull request, from GET /v1/tasks/{id}/reviews.
@@ -12,8 +13,9 @@ export interface ReviewRound {
   head_sha: string | null;
   summary: string;
   // n numbers a round's findings from 1, and id is round.n. dismissed: who dismissed the finding and why, when an
-  // operator did. outcome: fixed or not_fixed as the next round's reviewer judged it, dismissed, or none yet.
-  findings: {
+  // operator did. outcome: fixed or not_fixed as the next round's reviewer judged it, dismissed, or none yet. Each
+  // opens with the plain lines its pull request shows (PlainLines), and body is the reviewer's evidence as written.
+  findings: (PlainLines & {
     n?: number;
     id?: string;
     path: string | null;
@@ -21,7 +23,7 @@ export interface ReviewRound {
     body: string;
     dismissed?: { by: string | null; reason: string } | null;
     outcome?: "fixed" | "not_fixed" | "dismissed" | null;
-  }[];
+  })[];
   review_url: string | null;
   reviewed_at: string | null;
   // The model call that made the review; null when it is not known.
