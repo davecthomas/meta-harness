@@ -163,7 +163,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
         # So nothing is said to be understood.
         assert _until_turn_end(ws) == [
             # What the person can say next comes with the tool's answer, before Muxxy has finished speaking.
-            {"type": "suggest", "say": ["Tell me more", "Next"]},
+            {"type": "suggest", "say": ["Approve the plan", "Tell me more", "Next"]},
             {"type": "transcript", "role": "assistant", "text": HEARD, "final": True},
             b"\x01\x02",
             {"type": "turn_end"},

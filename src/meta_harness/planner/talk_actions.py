@@ -1,6 +1,6 @@
 # Created by Muxxy in run t-72d47537e0f4:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""What a spoken call does to a route, and the checks `run` and the coming `do` share (docs/specs/voice-find.md).
+"""What a spoken call does to a route, and the checks `do` and `ask` share (docs/specs/voice-find.md).
 
 The checks: the person has spoken since the last change was asked or made, the goal or task is one the person can
 see, an amount is above zero and words are not empty. The answer that says where a goal or task stands now and what
@@ -15,13 +15,15 @@ say: it holds no ids or links, lists are short and text is cut.
 from __future__ import annotations
 
 import asyncio
+import time
+from collections.abc import Awaitable, Callable
 import json
 import math
 import re
 import urllib.parse
 import uuid
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, field
+from typing import Any
 
 from meta_harness import errors, goal_repos, passes, remote
 from meta_harness import said as plain_words
@@ -29,11 +31,12 @@ from meta_harness import work as works
 from meta_harness.planner import talk_catalog, talk_tools, talk_yes
 from meta_harness.planner import watch as watching
 
-if TYPE_CHECKING:
-    from meta_harness.planner.talk_commands import Console
-
 # What a spoken caller can give a route besides the goal or the task: an amount in dollars, or words.
 AMOUNT, WORDS = "amount", "words"
+# The longest label of a question's stand-in command.
+LABEL_MOST = 80
+# How long the planner waits for the words of an answer, which come a moment after the person stops speaking.
+WORDS_WITHIN = 4.0
 # The most characters of words a command is given, and of a statement the draft route wrote (`GoalIn`'s limit).
 WORDS_MOST, DRAFT_MOST = 2000, 4000
 NOT_ASKED = (
@@ -113,6 +116,96 @@ def switch(value: Any) -> bool | None:
         return value
     said = str(value).strip().casefold() if isinstance(value, str) else ""
     return {"yes": True, "true": True, "on": True, "no": False, "false": False, "off": False}.get(said)
+
+
+@dataclass(frozen=True)
+class Command:
+    """What a question waits on, as the conversation keeps it: its id, its name and one sentence that says it."""
+
+    id: str
+    label: str
+    says: str
+
+
+@dataclass
+class Asked:
+    """A question the person has yet to answer: the call that asked it, the command and what it was given."""
+
+    id: str
+    command: Command
+    given: dict[str, Any]
+    # When it was asked, the words the person has said since, and whether all of them are in.
+    at: float = field(default_factory=time.monotonic)
+    said: list[str] = field(default_factory=list)
+    heard: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def answer(self) -> talk_yes.Answer:
+        """What the person answered, once the words are in. Words that do not come are no clear answer."""
+        try:
+            await asyncio.wait_for(self.heard.wait(), WORDS_WITHIN)
+        except TimeoutError:
+            return talk_yes.Answer.UNCLEAR
+        return talk_yes.answer(" ".join(self.said))
+
+    def again(self) -> None:
+        """The question is asked again: what was said so far answered nothing."""
+        self.at, self.said = time.monotonic(), []
+        self.heard.clear()
+
+
+@dataclass
+class Console:
+    """The console's side of one conversation: its questions and the pages it opens."""
+
+    # Sends the console one frame: its type, then its fields.
+    send: Callable[..., Awaitable[None]]
+    # Whether the person has said something since the last command was asked or run.
+    spoke: bool = False
+    # The question the person has yet to answer.
+    asked: Asked | None = None
+    # Each page the console has yet to answer for, by the call's id.
+    waits: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+    # When the person said each thing whose words are still to come, oldest first.
+    unheard: list[float] = field(default_factory=list)
+
+    def speaks(self, words: str | None = None) -> None:
+        """The person said something: a command may run, and a question may have its answer. words: what they
+        typed or the button they pressed. Words said aloud come later (hears)."""
+        self.spoke = True
+        if words is None:
+            self.unheard.append(time.monotonic())
+        elif self.asked is not None:
+            self.asked.said.append(words)
+        self._heard()
+
+    def hears(self, words: str) -> None:
+        """The words of the oldest thing the person said aloud whose words are still to come, "" for a noise.
+        They answer a question only when the person said them after it was asked."""
+        # A noise may never get its words, and then the next words are not its own.
+        self.unheard = [at for at in self.unheard if time.monotonic() - at < WORDS_WITHIN]
+        at = self.unheard.pop(0) if self.unheard else 0.0
+        if self.asked is not None and at > self.asked.at:
+            self.asked.said.append(words)
+        self._heard()
+
+    def _heard(self) -> None:
+        """Notes whether every word said since the question was asked is in."""
+        if self.asked is None:
+            return
+        if self.asked.said and not any(at > self.asked.at for at in self.unheard):
+            self.asked.heard.set()
+        else:
+            self.asked.heard.clear()
+
+
+async def passed_by(console: Console) -> None:
+    """Ends a question the person answered without a yes: they spoke, and the model's answer to that ended with
+    the command not run (talk_turns.py says which turn is the answer). The console takes the question off the
+    screen."""
+    asked = console.asked
+    if asked is not None and console.spoke:
+        console.asked = None
+        await console.send("answered", id=asked.id)
 
 
 def has_spoken(console: Console) -> bool:
@@ -714,7 +807,7 @@ WHY_NOT_A_CHANGE = "Muxxy tried to change something that is a question. Ask agai
 WHY_NO = "You said no."
 WHY_CHANGED = "Muxxy sent other inputs than the ones you were asked about. Say it again."
 WHY_NO_ANSWER = "The change got no answer. Check the page to see whether it was made."
-# The id of the stand-in command a question of `do` is kept under (talk_commands.Asked takes a command).
+# The id of the stand-in command a question of `do` is kept under (`Asked` takes a command).
 QUESTION = "talk: do"
 SAYS_MOST = 300
 
@@ -742,10 +835,8 @@ class Stored:
 
 def _asked(call: str, stored: Stored) -> Any:
     """The question as the console's conversation keeps it, so a spoken answer reaches it as a command's does."""
-    from meta_harness.planner import talk_commands  # noqa: PLC0415 - it imports this module
-
-    command = talk_commands.Command(QUESTION, stored.says[: talk_commands.LABEL_MOST] or DO, stored.says or DO)
-    return talk_commands.Asked(call, command, {"stored": stored})
+    command = Command(QUESTION, stored.says[:LABEL_MOST] or DO, stored.says or DO)
+    return Asked(call, command, {"stored": stored})
 
 
 def _stored_of(console: Console, wanted: str) -> Any:
