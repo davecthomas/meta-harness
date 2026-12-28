@@ -71,6 +71,7 @@ from meta_harness import said, sorting
 from meta_harness import console_links, fallback, outbound
 from meta_harness import charter, prompts
 from meta_harness import said as plain_words
+from meta_harness.outbound import findings
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import access_levels, acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
@@ -2271,6 +2272,7 @@ def create_app(
     similar_goals.check_settings()
     talk_catalog.check_settings()
     writing_rules.check_settings()
+    findings.check_settings()
     charter.check_settings()
     prompts.check_settings()
     health_settings.check_settings()

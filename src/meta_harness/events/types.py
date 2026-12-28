@@ -579,6 +579,23 @@ REGISTRY: list[EventType] = [
             ["round", "finding", "reason"],
         ),
     ),
+    # The plain lines of a finding the writer wrote in place of the reviewer's, which were missing or broke a rule
+    # (outbound/findings.py): what the change is for, the problem and the fix, as the pull request shows them. round
+    # and finding name it, as finding_resolved's do. Its evidence stays in review_submitted.
+    EventType(
+        "finding_worded",
+        1,
+        _object(
+            {
+                "round": {"type": "integer"},
+                "finding": {"type": "integer"},
+                "purpose": {"type": "string"},
+                "problem": {"type": "string"},
+                "fix": {"type": "string"},
+            },
+            ["round", "finding", "purpose", "problem", "fix"],
+        ),
+    ),
     # A finding's outcome as the next round's reviewer judged it: fixed or not. round and finding name it (its
     # round, and its number in that round's list from 1); judged_in is the round that judged it.
     EventType(
@@ -2595,6 +2612,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "file_changed": (),
     "finding_dismissed": ("task",),
     "finding_resolved": ("task",),
+    "finding_worded": ("task",),
     # Each names the goal whose findings the follow-up holds, and a goal's follow-ups are part of what its page
     # shows (docs/technical-design.md, "What's left"). A sweep marks a goal met before it files its last pull
     # request's follow-ups, so one can arrive after the page last read the goal.

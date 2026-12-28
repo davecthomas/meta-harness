@@ -24,7 +24,7 @@ import { useData } from "../../data";
 import { may } from "../goals/moves";
 import { dateTimeWithZone, moneyShort } from "../../display";
 import { WaitSays } from "../goals/WaitButtons";
-import { FindingCard, ReviewFindings } from "./ReviewFindings";
+import { GoalFinding, ReviewFindings } from "./ReviewFindings";
 import { Questions, questionsOf, type Answers } from "./questions";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
@@ -334,6 +334,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
         // decision's box when the decision is about them: not said twice.
         <ReviewFindings
           review={review}
+          of="plan"
           says={[review.says ?? "", review.state === "done" || review.state === "partial" ? changedByReview(plan) : ""].join("")}
           hideOpen={openInDecision}
           action={action}
@@ -476,9 +477,10 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
         </Group>
       )}
       {openFindings.map((f) => (
-        <FindingCard
+        <GoalFinding
           key={f.id}
           finding={f}
+          of="plan"
           action={action}
           onDismiss={dismissFinding(f.id)}
         />

@@ -87,7 +87,7 @@ export function DocumentReview({ goal }: { goal: Goal }) {
     <div id="goal-document-review" data-testid="document-review">
       <SectionTitle>Document review</SectionTitle>
       <Stack gap="xs" mb="md">
-        {review ? <ReviewFindings review={story ? toldOnce(review) : review} says={story?.says}>{around}</ReviewFindings> : around}
+        {review ? <ReviewFindings review={story ? toldOnce(review) : review} of="document" says={story?.says}>{around}</ReviewFindings> : around}
       </Stack>
     </div>
   );

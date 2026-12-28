@@ -1290,7 +1290,7 @@ def create_app(
             task = visible(store.get(conn, task_id), who)
         with inbound.reading("the task's events", "Reload to try again"):
             recorded = pages.every(events.read, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES))
-        return {"task_id": task_id, "rounds": reviews.rounds(task, recorded)}
+        return {"task_id": task_id, "rounds": reviews.shown(task, recorded)}
 
     @app.get("/v1/performance")
     def performance_numbers(

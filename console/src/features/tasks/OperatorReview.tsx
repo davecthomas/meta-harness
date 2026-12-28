@@ -8,6 +8,7 @@ import { useAction, type Run } from "../../action";
 import { useData } from "../../data";
 import { offers } from "./TaskManagerPanel";
 import { Offered } from "../../access";
+import { PullFinding, repoOf } from "./PullFinding";
 
 // An operator's own review of a task's pull request, in place of leaving the round to the agent.
 //
@@ -95,20 +96,26 @@ export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRou
               Keep the findings that are right, add your own, and submit. The fix run works on exactly what you submit. If you submit no findings, the round counts as clean.
             </Text>
             {findings.map((f, i) => (
-              <Checkbox
+              <PullFinding
                 key={i}
-                checked={!dropped.has(i + 1)}
-                onChange={(e) => {
-                  const on = e.currentTarget.checked;
-                  setDropped((now) => {
-                    const next = new Set(now);
-                    if (on) next.delete(i + 1);
-                    else next.add(i + 1);
-                    return next;
-                  });
-                }}
-                label={<Text size="sm">{f.path && <Text span ff="monospace" size="xs">{f.path}{f.line ? `:${f.line}` : ""} </Text>}{f.body}</Text>}
-                aria-label={`Keep the agent's finding ${i + 1}`}
+                finding={f}
+                repo={repoOf(task.pr_url)}
+                commit={agent?.head_sha}
+                lead={(
+                  <Checkbox
+                    checked={!dropped.has(i + 1)}
+                    onChange={(e) => {
+                      const on = e.currentTarget.checked;
+                      setDropped((now) => {
+                        const next = new Set(now);
+                        if (on) next.delete(i + 1);
+                        else next.add(i + 1);
+                        return next;
+                      });
+                    }}
+                    aria-label={`Keep the agent's finding ${i + 1}`}
+                  />
+                )}
               />
             ))}
             {own.map((f, i) => (

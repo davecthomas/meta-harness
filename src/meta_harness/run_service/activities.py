@@ -58,6 +58,7 @@ from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import spend
 from meta_harness import call_provenance, charter, db, display, outbound, outside, said
 from meta_harness.said import capped
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     change_gate,
@@ -1161,47 +1162,60 @@ def _signed(request: PublishRequest) -> provenance.Provenance:
 WITHHELD = "Muxxy left this text out: a check before posting stopped it. The service's log says which check and why."
 
 
-async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra: Any) -> list[outbound.Checked]:
-    """The texts of one post after the outbound pipeline, in order: redacted, and each one's rewrite where the
-    writing pass kept it. What the pass found and changed is recorded on the task as `writing_checked`, once
-    for the same texts however often the activity is retried. repo: the post's, which the pass's model calls
+async def _paid_for(task_id: str, repo: str) -> work.Work:
+    """Who the model calls over a post's texts are for: the keys of the task's goal's owner pay for them. With nobody
+    named they were paid for with the deployment's keys, whoever the work was for. repo: the post's, which the calls
     name to the gateway."""
-    where = outbound.Context(
-        outbound.GITHUB, outbound.COMMENT if kind == "comment" else outbound.BODY, outbound.GENERATED
-    )
-    # The writing pass may call a model to rewrite a text: the keys of the task's goal's owner pay for it. With
-    # nobody named it was paid for with the deployment's keys, whoever the work was for.
     from meta_harness import user_keys
 
     pays = await _who_pays(task_id)
     owner = str((pays or {}).get("owner") or "")
     if owner:
         user_keys.told(owner, (pays or {}).get("profile_id"), (pays or {}).get("job_profiles"))
+    return work.current().paid_by(owner or None).about(repo).on(task_id=task_id)
 
-    @spend.records("writing_checked")
-    async def one(text: str) -> outbound.Checked:
-        # A text a stage stops (outbound.Blocked) is left out. The post goes on with a sentence saying so: a
-        # withheld review summary once stopped the review loop, and 26 tasks ended unresolved for it in a week
-        # (2026-12-04).
-        try:
-            return await outbound.prepare(text, where)
-        except outbound.Blocked as err:
-            activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
-            return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
 
-    with work.current().paid_by(owner or None).about(repo).on(task_id=task_id).run():
-        checked = list(await asyncio.gather(*(one(text) for text in texts)))
-    payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
-    if payload and task_id:
-        if redacted := outbound.redactions(checked):
-            payload["redacted"] = redacted
-        key = hashlib.sha256("\x00".join(texts).encode()).hexdigest()[:16]
-        events.emit(
-            "writing_checked",
-            payload,
-            task_id=task_id,
-            event_id=events.stable_id(task_id, "writing_checked", kind, key),
-        )
+async def _ready(kind: str, text: str, where: outbound.Context) -> outbound.Checked:
+    """One text of a post of this kind after the outbound pipeline. One a stage stops (outbound.Blocked) is left out,
+    and the post goes on with a sentence saying so: a withheld review summary once stopped the review loop, and 26
+    tasks ended unresolved for it in a week (2026-12-04)."""
+    try:
+        return await outbound.prepare(text, where)
+    except outbound.Blocked as err:
+        activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
+        return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
+
+
+def _record_pass(
+    kind: str,
+    task_id: str,
+    texts: list[str],
+    checked: list[outbound.Checked],
+    outcomes: list[writing.Outcome | None],
+    **extra: Any,
+) -> None:
+    """Records on the task, as `writing_checked`, what the writing pass found and changed in a post's texts, once for
+    the same texts however often the activity is retried. texts: as they were written. checked: as they are posted."""
+    payload = writing.record(kind, outcomes, **extra)
+    if not payload or not task_id:
+        return
+    if redacted := outbound.redactions(checked):
+        payload["redacted"] = redacted
+    key = hashlib.sha256("\x00".join(texts).encode()).hexdigest()[:16]
+    events.emit(
+        "writing_checked", payload, task_id=task_id, event_id=events.stable_id(task_id, "writing_checked", kind, key)
+    )
+
+
+async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra: Any) -> list[outbound.Checked]:
+    """The texts of one post after the outbound pipeline, in order: redacted, and each one's rewrite where the
+    writing pass kept it, which is recorded on the task (_record_pass)."""
+    where = outbound.Context(
+        outbound.GITHUB, outbound.COMMENT if kind == "comment" else outbound.BODY, outbound.GENERATED
+    )
+    with (await _paid_for(task_id, repo)).run(), spend.recorded_on("writing_checked"):
+        checked = list(await asyncio.gather(*(_ready(kind, text, where) for text in texts)))
+    _record_pass(kind, task_id, texts, checked, outbound.writing_outcomes(checked), **extra)
     return checked
 
 
@@ -3713,12 +3727,37 @@ async def post_review(request: PostReviewRequest) -> str:
     follow = set(request.follow_ups)
     # A round whose findings are all follow-ups lets the pull request merge: that is its verdict.
     verdict = "clean" if findings and follow >= set(range(len(findings))) else review["verdict"]
-    # The review's own words go through the writing pass before they are posted: its summary and each
-    # finding. The pull request gets the checked text; the fix run still gets the review as the run wrote it.
-    texts = [review.get("summary") or "", *(str(f.get("body") or "") for f in findings)]
-    summary, *bodies = await _written("review", texts, request.task_id, request.repo, round=request.round_no)
-    for n, (finding, text) in enumerate(zip(findings, bodies, strict=True)):
-        finding["body"] = f"Follow-up, not blocking: {text}" if n in follow else text
+    # The review's summary goes through the writing pass before it is posted, while each finding's plain lines are
+    # checked and written where they must be (plain_lines.worded). The finding itself goes out as the reviewer wrote
+    # it, under those lines. The fix run still gets the review as the run wrote it.
+    wrote, evidence = str(review.get("summary") or ""), [str(f.get("body") or "") for f in findings]
+    paid = await _paid_for(request.task_id, request.repo)
+    with paid.run(), spend.recorded_on("writing_checked"):
+        summary, worded = await asyncio.gather(
+            _ready("review", wrote, outbound.Context(outbound.GITHUB, outbound.BODY, outbound.GENERATED)),
+            plain_lines.worded(
+                [plain_lines.Finding(f, text) for f, text in zip(findings, evidence, strict=True)],
+                "change",
+                f"task {request.task_id or request.repo}'s review, round {request.round_no}",
+                paid,
+            ),
+        )
+    placed = [bool(f.get("path") and f.get("line")) for f in findings]
+    for n, (finding, one, text) in enumerate(zip(findings, worded, evidence, strict=True)):
+        drawn = plain_lines.drawn(one.lines, text, purpose="What the change is for")
+        if n in follow:
+            drawn = "Follow-up, not blocking:" + ("\n\n" if one.lines else " ") + drawn
+        # One GitHub shows on its line is a comment of its own; the rest are listed in the review's body.
+        goes = outbound.Context(outbound.GITHUB, outbound.COMMENT if placed[n] else outbound.BODY, outbound.AS_WRITTEN)
+        finding["body"] = await _ready("review", drawn, goes)
+    _record_pass(
+        "review",
+        request.task_id,
+        [wrote, *evidence],
+        [summary, *(f["body"] for f in findings)],
+        [*outbound.writing_outcomes([summary]), *(one.outcome for one in worded)],
+        round=request.round_no,
+    )
     body = "\n".join(
         [
             f"**Muxxy review, round {request.round_no}**: `{verdict}`, by `{request.reviewer}`",
@@ -3735,28 +3774,31 @@ async def post_review(request: PostReviewRequest) -> str:
             else []
         )
         + (
-            [""] + [f"- {_finding_line(f)}" for f in findings if not (f.get("path") and f.get("line"))]
+            [""]
+            + [
+                outbound.listed(f"`{f['path']}`" if f.get("path") else "", f["body"])
+                for f, inline in zip(findings, placed, strict=True)
+                if not inline
+            ]
             if findings
             else []
         )
     )
     comments = [
         {"path": f["path"], "line": f["line"], "side": "RIGHT", "body": f["body"]}
-        for f in findings
-        if f.get("path") and f.get("line")
+        for f, inline in zip(findings, placed, strict=True)
+        if inline
     ]
     signed = provenance.Provenance(
         provenance.REVIEW, task=request.task_id, model=request.reviewer, round=request.round_no
     )
-    # The review as composed here goes out through the pipeline as a whole: its body, and each placed comment.
+    # The body as composed here goes out through the pipeline as a whole.
     body = await _sealed(body)
-    for placed in comments:
-        placed["body"] = await _sealed(placed["body"], outbound.COMMENT)
     if code_hosts.is_local(request.repo):
         ref = ref_for(activity.info().workflow_id)
         path = sandbox.task_dir_for(ref) / f"review-{request.round_no}.md"
-        placed = "\n".join(f"- `{c['path']}` line {c['line']}: {c['body']}" for c in comments)
-        path.write_text(provenance.stamp(f"{body}\n\n{placed}", signed) + "\n", encoding="utf-8")
+        listed = "\n".join(outbound.listed(f"`{c['path']}` line {c['line']}", c["body"]) for c in comments)
+        path.write_text(provenance.stamp(f"{body}\n\n{listed}", signed) + "\n", encoding="utf-8")
         url = f"file://{path}"
     else:
         try:
@@ -3765,6 +3807,21 @@ async def post_review(request: PostReviewRequest) -> str:
         except code_hosts.CodeHostError as err:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if request.task_id:
+        # Before the review itself, so a page that reads again when the review is recorded finds the lines too.
+        for n, one in enumerate(worded, start=1):
+            if one.by_writer:
+                events.emit(
+                    "finding_worded",
+                    {
+                        "round": request.round_no,
+                        "finding": n,
+                        "purpose": one.lines.purpose,
+                        "problem": one.lines.problem,
+                        "fix": one.lines.fix,
+                    },
+                    task_id=request.task_id,
+                    event_id=events.stable_id(request.task_id, "finding_worded", request.round_no, n),
+                )
         events.emit(
             "pull_request_reviewed",
             {
@@ -3852,11 +3909,6 @@ async def review_follow_ups(request: FollowUpsRequest) -> list[int]:
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     return follow_ups(request.findings, request.previous, changed)
-
-
-def _finding_line(finding: dict) -> str:
-    where = finding.get("path") or ""
-    return f"`{where}`: {finding['body']}" if where else finding["body"]
 
 
 async def _branch_of(ref: str, run_id: str) -> str:

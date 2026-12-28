@@ -33,7 +33,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from meta_harness import code_hosts, prompts, said
+from meta_harness import code_hosts, outbound, prompts, said
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import document_fix, document_lives, goal_types, review_run, specs
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds
@@ -196,10 +197,18 @@ class Document:
 
         def more(label: str, raw: dict[str, Any]) -> dict[str, Any]:
             line = raw.get("line")
-            # A question waits on the author's choice; a fix is new text for the lines it names.
+            # A question waits on the author's choice, among the answers it may offer; a fix is new text for the lines
+            # it names.
             return {"asks": label.lower().startswith("question"), "line": line if isinstance(line, int) else None}
 
         return review_run.parse_findings(review, round_no, "d", KINDS, _ENDS, more)
+
+    def passages(self, goal_id: str, version: Any, findings: list[dict[str, Any]]) -> list[str]:
+        """The passage each finding is about (passage_of), while the saved text is the version reviewed."""
+        spec = specs.of(goal_id)
+        text = str(spec["text"]) if spec else ""
+        same = bool(text) and document_lives.version(text) == version
+        return [passage_of(text, f["line"]) if same and f.get("line") else "" for f in findings]
 
     def extra(self, item: dict, person: str) -> dict[str, Any]:
         """Where Muxxy read the version, and who asked for its review: the round limit counts from a person's
@@ -372,11 +381,12 @@ def plan_block(goal_id: str) -> prompts.Prompt | None:
 
 def in_words(goal_id: str, gaps: list[str], choices: dict[str, list[str]]) -> tuple[list[str], dict[str, list[str]]]:
     """The plan's gaps, and each gap's answers kept under its new text, with each open finding's id the planner left
-    in one replaced by the finding's own words: a reader of the plan never sees the review's ids."""
+    in one replaced by the finding in one line (plain_lines.brief): a reader of the plan never sees the review's ids."""
     found = open_findings(rows(goal_id))
     if not found or not any(f.get("id") for f in found):
         return gaps, choices
-    says = {str(f["id"]): str(f["says"]).strip() for f in found if f.get("id") and str(f.get("says") or "").strip()}
+    said_as = {str(f["id"]): plain_lines.brief(f, str(f.get("says") or "").strip()) for f in found if f.get("id")}
+    says = {name: words for name, words in said_as.items() if words}
     if not says:
         return gaps, choices
     ids = re.compile(
@@ -390,14 +400,16 @@ def in_words(goal_id: str, gaps: list[str], choices: dict[str, list[str]]) -> tu
 
 
 def findings_text(collected: dict) -> str:
-    """The review's findings in one text, as an epic or issue gets them: the reviewer's summary, then each finding
-    with its fix or question. A model's words, which outbound.prepare passes through the writing pass."""
+    """The review's findings in one text, as an epic or issue gets them: the reviewer's summary, then each finding with
+    its plain lines first and what the reviewer wrote after them (plain_lines.drawn). A tracker draws no folded
+    section, so More detail is a line of its own."""
     lines = [str(collected.get("summary") or "").strip()]
     for f in collected.get("findings") or []:
+        evidence = review_run.evidence(f)
         where = f" ({', '.join(f['tasks'])}{', line ' + str(f['line']) if f.get('line') else ''})" if f["tasks"] else ""
         mark = "Blocks" if f["severity"] == review_run.BLOCKING else "Suggestion"
-        change = f" {'Question' if f.get('asks') else 'Fix'}: {f['change']}" if f.get("change") else ""
-        lines.append(f"- {f['id']}, {mark}{where}: {f['says']}{change}")
+        text = plain_lines.drawn(plain_lines.of(f, evidence), evidence, asks=bool(f.get("asks")), folds=False)
+        lines.append(outbound.listed(f"{f['id']}, {mark}{where}", text))
     return "\n".join(line for line in lines if line)
 
 

@@ -23,8 +23,9 @@ deploy sets the stored copy to the shipped files (store.sync_locked). Every othe
 and removed as an admin sees fit, and runs only inside a per-run sandbox, which holds no credential.
 
 A skill may build on a locked one: `builds_on: <name>` in its frontmatter. Wherever it reaches a model, in a prompt
-or in a run's skills, the shared skill's text comes first (composed). So rules several skills share are written
-once, such as review-core's for every review.
+or in a run's skills, the shared skill's text comes first (composed). The shared skill may build on another, whose
+text then follows it: every review skill builds on review-core, which builds on plain-finding. So rules several skills
+share are written once.
 
 This module checks a document, reads a skill from a directory or from a git repository, and lists what a
 git repository offers an import: its branches and tags, and its directories that hold a SKILL.md. Nothing
@@ -38,6 +39,7 @@ import re
 import socket
 import subprocess
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -64,7 +66,7 @@ LOCKED_FILE = "locked.json"
 RULES_SKILL = "design-and-scope"
 RULES_FILE = "rules.md"
 # The frontmatter key that names the locked skill a skill builds on: its text comes first wherever the skill reaches
-# a model (composed), so rules several skills share are written once, such as review-core's for every review.
+# a model (composed), so rules several skills share are written once.
 BUILDS_ON = "builds_on"
 _FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
 
@@ -143,38 +145,70 @@ def builds_on(text: str) -> str:
     return frontmatter(text).get(BUILDS_ON, "")
 
 
-def composed(text: str) -> str:
-    """A SKILL.md's text with the text of the skill it builds on put first, after the frontmatter, so whoever reads
-    the skill reads the shared rules too and no skill holds a copy of them. Its own text when it builds on none.
-    The skill it builds on is always the shipped file, never a stored copy: only a locked skill can be one
-    (skill_errors), so a pull request decides what it says. One level: the shared text is taken as written. Both
-    ways a skill reaches a model take it from here: a prompt (shipped_text) and a run's skills (for_run).
+def _shipped(name: str) -> str:
+    """A shipped skill's SKILL.md as written.
 
     Raises:
-        OSError: The skill it builds on cannot be read.
+        OSError: It cannot be read.
     """
-    base = builds_on(text)
-    if not base:
+    return (skills_dir() / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _bases(text: str) -> Iterator[str]:
+    """The skills a SKILL.md builds on, nearest first: the one it names, then the one that skill names, and so on.
+    Each name comes before its file is read, so a caller can refuse one that is not locked.
+
+    Raises:
+        SkillError: The skills build on each other in a circle.
+        OSError: One of them cannot be read.
+    """
+    seen = [frontmatter(text).get("name", "")]
+    while base := builds_on(text):
+        seen.append(base)
+        if base in seen[:-1]:
+            raise SkillError(
+                f"these skills build on each other in a circle: {', '.join(seen)}. Take the {BUILDS_ON} line out of one"
+            )
+        yield base
+        text = _shipped(base)
+
+
+def composed(text: str) -> str:
+    """A SKILL.md's text with the text of each skill it builds on put first, after the frontmatter, so whoever reads
+    the skill reads the shared rules too and no skill holds a copy of them. Its own text when it builds on none.
+    The nearest skill comes first, then the one that builds on, then the skill's own text: a review reads the rules
+    of every review, then how to word a finding, then what to look for in its subject. A skill it builds on is always
+    the shipped file, never a stored copy: only a locked skill can be one (skill_errors), so a pull request decides
+    what it says. Both ways a skill reaches a model take it from here: a prompt (shipped_text) and a run's skills
+    (for_run).
+
+    Raises:
+        SkillError: The skills build on each other in a circle.
+        OSError: A skill it builds on cannot be read.
+    """
+    shared = [_split(_shipped(base))[1] for base in _bases(text)]
+    if not shared:
         return text
     head, own = _split(text)
-    shared = _split((skills_dir() / base / "SKILL.md").read_text(encoding="utf-8"))[1]
-    return f"{head}\n{shared}\n\n{own}\n"
+    return head + "\n" + "\n\n".join([*shared, own]) + "\n"
 
 
 def shipped_text(name: str) -> str:
-    """A shipped skill's text, without its frontmatter, with the text of the skill it builds on first (composed):
+    """A shipped skill's text, without its frontmatter, with the text of each skill it builds on first (composed):
     what a model is given. Never the stored copy: the control plane puts this in a prompt, so a pull request decides
     what it says (the skill is locked).
 
     Raises:
-        OSError: The file, or the one it builds on, cannot be read.
+        SkillError: The skills it builds on build on each other in a circle.
+        OSError: The file, or one it builds on, cannot be read.
     """
-    return _split(composed((skills_dir() / name / "SKILL.md").read_text(encoding="utf-8")))[1]
+    return _split(composed(_shipped(name)))[1]
 
 
 def check_locked(needed: list[str]) -> None:
     """Raises RuntimeError when config/skills/locked.json is unusable, or does not lock a skill the control
-    plane depends on, or the skill one of those builds on. needed: the names of those skills."""
+    plane depends on, or a skill one of those builds on, or when those build on each other in a circle. needed:
+    the names of those skills."""
     path = skills_dir() / LOCKED_FILE
     try:
         names = json.loads(path.read_text(encoding="utf-8")).get("locked")
@@ -195,12 +229,17 @@ def check_locked(needed: list[str]) -> None:
             "prompts. Add the name to the list"
         )
     for name in needed:
-        base = builds_on((skills_dir() / name / "SKILL.md").read_text(encoding="utf-8"))
-        if base and base not in names:
-            raise RuntimeError(
-                f"{path}: {base} must be locked, since {name} builds on it and Muxxy puts {name}'s text in "
-                "prompts. Add the name to the list"
-            )
+        above = name
+        try:
+            for base in _bases(_shipped(name)):
+                if base not in names:
+                    raise RuntimeError(
+                        f"{path}: {base} must be locked, since {above} builds on it and Muxxy puts {above}'s text in "
+                        "prompts. Add the name to the list"
+                    )
+                above = base
+        except SkillError as err:
+            raise RuntimeError(f"{skills_dir()}: {err}") from err
 
 
 def locked_errors(skills: dict[str, Any]) -> list[str]:
@@ -500,11 +539,12 @@ def git_source(url: str, ref: str | None) -> dict[str, Any]:
 
 def for_run(skills: dict[str, Any], names: list[str]) -> list[dict[str, Any]]:
     """The skills a run loads, as the harness server takes them: each one's name and files, its SKILL.md with the
-    text of the skill it builds on first (composed), as a prompt gives it. A renamed skill's old name loads the new
+    text of each skill it builds on first (composed), as a prompt gives it. A renamed skill's old name loads the new
     one (renamed), since a running task keeps the profile it was routed with. A name the document still lacks is
     left out, with an error that names it.
 
     Raises:
+        SkillError: The skills one builds on build on each other in a circle.
         OSError: A skill builds on one that cannot be read.
     """
     moves = renamed()

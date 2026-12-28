@@ -101,14 +101,24 @@ _ANSWERS = re.compile(
     rf"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?({_ID}(?:[ \t]*(?:,[ \t]*and\b|,|&|and\b)[ \t]*{_ID})*)[ \t]*:(.*)$",
     re.MULTILINE | re.IGNORECASE,
 )
-# The words of such a line that say the finding is open and its author answers it, so the run chose nothing: that it was
-# left open, as it was, or for the author, or a line that opens by saying it was not answered. A line that starts with
-# neither an id nor these, such as "Left for the author: d1-1, a new route is about scope", names no choice.
+# How the words of such a line open when the run chose an answer: with a word that says so, as the locked skill has it
+# write ("chose") and as runs write beside it ("kept"). A line that opens any other way names no choice: a blank one, a
+# question, "deferred to the author", "CSV". A question read as answered is asked of nobody and the goal goes on with it
+# open, while one read as open is only asked again, so a line that might be an answer is not one.
+_CHOSE = re.compile(
+    r"^\W*(?:chose|chosen|choose|chooses|picked|kept|keep|keeps|took|went\s+with|selected|decided|answered|settled"
+    r"|opted|used)\b",
+    re.IGNORECASE,
+)
+# The words of a line that opens so and still chose nothing: the finding is left or kept open, or for its author, put
+# off, or not answered. A line that starts with no id, such as "Left for the author: d1-1, a new route is about scope",
+# names no choice either.
+_FOR_AUTHOR = r"(?:for|to)\s+(?:the|its)\s+(?:document's\s+)?author"
 _LEFT = re.compile(
-    r"\b(?:left|leave|leaving)\b(?:\s+\S+){0,4}?\s+"
-    r"(?:open|unanswered|as\s+(?:it|they)\s+(?:is|was|are|were)|(?:for|to)\s+(?:the|its)\s+(?:document's\s+)?author)\b"
-    r"|^\W*(?:(?:still\s+|stays\s+|remains\s+)?open|(?:a\s+question\s+)?for\s+the\s+author|left\s*$|skipped|unchanged"
-    r"|unanswered|no\s+(?:answer|change|choice|decision)|not\s+(?:answered|applied|changed|chosen|decided))\b",
+    rf"\b(?:left|leave|leaving)\b(?:\s+\S+){{0,4}}?\s+(?:open|unanswered|as\s+(?:it|they)\s+(?:is|was|are|were)|{_FOR_AUTHOR})\b"
+    rf"|\b(?:kept|keep|keeps|keeping)\b(?:\s+\S+){{0,4}}?\s+(?:open|unanswered|{_FOR_AUTHOR})\b"
+    r"|\b(?:defer|defers|deferred|deferring|postpone|postpones|postponed)\b"
+    r"|\bnot\s+to\s+(?:answer|choose|decide)\b",
     re.IGNORECASE,
 )
 # The summary of each merged fix's run, by its task, which no later run changes: `settle_answered` asks at every turn.
@@ -597,9 +607,14 @@ async def _let_go(
 
 def chosen(summary: str) -> set[str]:
     """The ids of the findings a fix run's summary says it chose an answer for: those each line names before a colon
-    (_ANSWERS), unless the line says they are left for the author (_LEFT). The one reading of a summary's choices."""
-    lines = [(named, words) for named, words in _ANSWERS.findall(summary) if not _LEFT.search(words)]
-    return {i.lower() for named, _ in lines for i in re.findall(r"d\d+-\d+", named, re.IGNORECASE)}
+    (_ANSWERS), when the line then opens by saying a choice was made (_CHOSE), does not say they are left for the author
+    (_LEFT), and does not end in a question of its own. The one reading of a summary's choices."""
+
+    def chose(words: str) -> bool:
+        return bool(_CHOSE.match(words)) and not _LEFT.search(words) and not words.rstrip(" \t*_`").endswith("?")
+
+    lines = [named for named, words in _ANSWERS.findall(summary) if chose(words)]
+    return {i.lower() for named in lines for i in re.findall(r"d\d+-\d+", named, re.IGNORECASE)}
 
 
 def _answered(goal: dict[str, Any], fix: document_fix.Fix, events: Any) -> set[str]:

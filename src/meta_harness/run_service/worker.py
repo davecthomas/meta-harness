@@ -25,6 +25,7 @@ from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxR
 from meta_harness import charter, clients, environment, errors, fallback, local_repos, prompts
 from meta_harness.config import advanced
 from meta_harness.config import skills as shipped_skills
+from meta_harness.outbound import findings
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
@@ -194,6 +195,7 @@ async def main() -> None:
         sys.exit(1)
     try:
         writing_rules.check_settings()
+        findings.check_settings()
     except RuntimeError as err:
         print(f"[worker] the writing pass's settings are not usable: {err}", flush=True)
         sys.exit(1)

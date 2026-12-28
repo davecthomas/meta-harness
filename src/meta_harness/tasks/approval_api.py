@@ -433,7 +433,7 @@ class Approvals:
             recorded = await asyncio.to_thread(
                 pages.every, self.events.read, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES)
             )
-        rounds = reviews.rounds(task, recorded)
+        rounds = await asyncio.to_thread(reviews.shown, task, recorded)
 
         may = await asyncio.to_thread(presses, need, authors, row) if need.who else []
         # Before it waits only whoever may approve it is told what it will wait for, as on its row (offered).

@@ -1,6 +1,7 @@
 ---
 name: review-core
 description: "The rules every Muxxy review follows, whatever it reviews: a plan, a document or a code change. Each review's own skill builds on them and says what to look for in its subject."
+builds_on: plain-finding
 ---
 
 # Review core
@@ -36,6 +37,21 @@ that shows the problem. Write down only facts you checked, and say so when you c
 
 A finding holds one problem, and fixing it would change what someone builds or merges. Style, tone or taste alone is
 no finding.
+
+## Each finding opens in plain words
+
+A person acts on each finding, so it opens with three plain lines. Write them by the plain-finding skill's rules,
+which come after these. Each line has its own field:
+
+- `purpose`: what this part of the work is for.
+- `problem`: what a person would see go wrong.
+- `fix`: what to change, or the choice the author must make.
+
+`body` holds the evidence. The section above and your review's own skill say how to write it. Give it whole, as if the
+three lines were not there. Never move evidence out of `body`, and never shorten it.
+
+When the speak-simply skill is among your skills, read it and hold the plain lines and any options to it. Do not
+apply it to `body`.
 
 ## One test decides what blocks
 

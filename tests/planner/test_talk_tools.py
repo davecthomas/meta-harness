@@ -38,6 +38,7 @@ PLAN = {
         "findings": [
             {"says": "Task 2 names no test.", "status": "open"},
             {"says": "Task 1 was too large.", "status": "fixed"},
+            {"says": "`e2e.py` is in no task.", "problem": "Nobody tests it.", "plain_ok": True, "status": "open"},
         ]
     },
 }
@@ -161,8 +162,8 @@ async def test_plan_gives_its_tasks_figures_what_it_asks_and_its_open_findings(s
         "open_questions": 1,
         "says": "The plan is ready.",
         "can": ["Approve the plan"],
-        "open_findings": 1,
-        "findings": ["Task 2 names no test."],
+        "open_findings": 2,
+        "findings": ["Task 2 names no test.", "Nobody tests it."],
     }
     assert session.goal == "g-1"
 

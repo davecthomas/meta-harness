@@ -7,6 +7,7 @@ import { sourceQuery, type IssueSource } from "../trackers/api";
 import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
 import { OPEN_GOAL_STATUSES, type Diagnosis, type Goal, type GoalShown, type IssueLink, type MhEvent, type Page, type Stage } from "../../api";
+import type { PlainLines } from "../../plainLines";
 import type { Served } from "../../said";
 import type { CallProvenance } from "../../toolCalls";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
@@ -219,8 +220,10 @@ export interface PlanGlance {
 
 // One thing a review of a goal's plan or its document found (planner/review_run.py): its kind, what is wrong, the
 // change that would settle it, what it is about (a plan's tasks, or the document's path), and its status. A document's
-// finding also says whether its change is a question for the author (asks), and its first line.
-export interface Finding {
+// finding also says whether its change is a question for the author (asks), and its first line. It opens with its plain
+// lines (PlainLines), and says and change are the reviewer's evidence as written. options: the answers a question
+// offers, each with what it changes and whether it keeps all the document promises; recommended names one, from 1.
+export interface Finding extends PlainLines {
   id: string;
   kind: string;
   severity: "blocking" | "advice";
@@ -229,6 +232,8 @@ export interface Finding {
   tasks: string[];
   status: "open" | "fixed" | "revised" | "dismissed";
   asks?: boolean;
+  options?: { answer: string; changes: string; keeps: boolean }[];
+  recommended?: number;
   line?: number | null;
   // A document's finding: the passage it is about, from the version reviewed, and for a file in a repo a link to that
   // line at the reviewed commit (planner/document_review.py current).

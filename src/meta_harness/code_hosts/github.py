@@ -2424,7 +2424,7 @@ class GitHub:
         except CodeHostError as err:
             if not comments or err.status != 422:
                 raise
-            placed = "\n".join(f"- `{c['path']}` line {c['line']}: {c['body']}" for c in comments)
+            placed = "\n".join(outbound.listed(f"`{c['path']}` line {c['line']}", c["body"]) for c in comments)
             payload = {
                 "commit_id": head_sha,
                 "event": "COMMENT",

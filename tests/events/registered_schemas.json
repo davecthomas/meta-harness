@@ -292,6 +292,34 @@
     ],
     "additionalProperties": true
   },
+  "finding_worded v1": {
+    "type": "object",
+    "properties": {
+      "round": {
+        "type": "integer"
+      },
+      "finding": {
+        "type": "integer"
+      },
+      "purpose": {
+        "type": "string"
+      },
+      "problem": {
+        "type": "string"
+      },
+      "fix": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "round",
+      "finding",
+      "purpose",
+      "problem",
+      "fix"
+    ],
+    "additionalProperties": true
+  },
   "goal_budget_reached v1": {
     "additionalProperties": true,
     "properties": {

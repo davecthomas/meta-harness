@@ -26,7 +26,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness.tasks import store as task_store
 from meta_harness.tasks.workflow_changes import MAX_DIFF_CHARS, plainly
-from meta_harness import display, errors, prompts
+from meta_harness import display, errors, outbound, prompts
 
 TEMPLATE = "security-v2"
 # How many fix runs a task gets for what a security review refused, until a person acts on the task. A second
@@ -81,14 +81,15 @@ def verdicts(conn: psycopg.Connection, task_id: str) -> list[dict[str, Any]]:
 def for_page(verdicts: list[dict[str, Any]], files: Sequence[dict[str, Any]] | None) -> dict[str, Any] | None:
     """The verdict a task's page shows: the one on the pull request as it is now, or else the newest. `current` says
     whether it is about the pull request as it is now. It is None when nothing says: GitHub did not answer (files is
-    None), or the review read a workflow change before it was pushed."""
+    None), or the review read a workflow change before it was pushed. The reviewer's words show as written, with
+    credentials redacted (outbound.as_written)."""
     if not verdicts:
         return None
     now = pull_subject(files) if files is not None else ""
     found = next((verdict for verdict in verdicts if now and verdict["subject"] == now), verdicts[-1])
     comparable = bool(now) and found["subject"].startswith(PULL)
     shown = {name: value for name, value in found.items() if name != "subject"}
-    return shown | {"current": found["subject"] == now if comparable else None}
+    return outbound.as_written(shown) | {"current": found["subject"] == now if comparable else None}
 
 
 def keep(conn: psycopg.Connection, task_id: str, subject: str, verdict: Verdict) -> None:

@@ -23,6 +23,7 @@ from meta_harness.config import model_alerts
 from meta_harness.costs import machine
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import (
     aside,
     check_limits,
@@ -901,7 +902,7 @@ def _decision(
         says = (
             f"The review found {_count(found, 'problem')}. {n} serious {'one is' if n == 1 else 'ones are'} still open."
         )
-        first = str(still[0].get("says") or "").strip()
+        first = plain_lines.brief(still[0], str(still[0].get("says") or "").strip())
         if n == 1 and first and len(says) + len(first) < 270:
             says += f" {first}"
         return {

@@ -60,6 +60,7 @@ def test_only_model_written_text_goes_through_the_writing_pass_its_titles_includ
     _prepare("A model wrote this.", source=outbound.GENERATED)
     _prepare("We wrote this.", source=outbound.FIXED)
     _prepare("An operator wrote this.", source=outbound.PERSON)
+    _prepare("A finding's evidence.", source=outbound.AS_WRITTEN)
     _prepare("A model's title", source=outbound.GENERATED, kind=outbound.TITLE)
     _prepare("An operator's title", source=outbound.PERSON, kind=outbound.TITLE)
     assert no_pass == ["A model wrote this.", "A model's title"]
@@ -380,6 +381,7 @@ def test_a_mention_and_an_issue_a_models_text_closes_go_in_code_spans_on_the_way
         "```\n@pytest.fixture\nfixes #3\n```\n"
     )
     made = _prepare(text, source=outbound.GENERATED)
+    assert _prepare(text, source=outbound.AS_WRITTEN) == made, "words shown as written may act on nothing either"
     assert "`@octocat`" in made and "`@acme/platform`" in made
     assert "fixes `#12`" in made and "closes `acme/app#7`" in made
     assert "Resolves: `https://github.com/acme/app/issues/9`" in made
@@ -553,3 +555,12 @@ def test_a_cut_text_keeps_each_line_muxxy_reads_back_from_the_part_cut(no_pass):
 
     assert len(made) < 31200 and made.endswith("characters did not fit here.]\n\n" + lines.replace("\n\n", "\n"))
     assert _prepare("Short.\n\n" + lines, destination=outbound.JIRA, kind=outbound.BODY) == "Short.\n\n" + lines
+
+
+def test_a_cut_inside_a_folded_section_or_a_code_block_closes_it_before_the_note(no_pass):
+    folded = "The problem.\n\n<details><summary>More detail</summary>\n\n```python\n" + "x = 1\n" * 12000
+    made = _prepare(f"{folded}```\n\n</details>")
+
+    assert len(made) < 64200 and made.rpartition("[Cut: the last ")[0].endswith("x = 1\n```\n\n</details>\n\n")
+    whole = "See:\n\n~~~\n<details>\n~~~\n\n<details><summary>More</summary>\n\n`<details>` opens one.\n\n</details>"
+    assert writing.closed(whole) == whole, "a text that closes what it opens is left alone"

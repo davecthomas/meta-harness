@@ -1745,8 +1745,8 @@ The document is the shared review run's second subject (`document_review.Documen
   open." (`document_story.accepted`). It takes the place
   of the review's line and of the count of fixed findings. From an older planner, with no story, the goal's newest
   fix shows beside them with its line (`said.fix_line`, served by `document_improve.shown`). An epic or issue also gets one
-  comment with them through `outbound.prepare`, written as the model's, posted as a decision
-  (`trackers.base.post_decision`) so it reaches every tracker.
+  comment with them through `outbound.prepare`, posted as a decision (`trackers.base.post_decision`) so it reaches every
+  tracker. Each finding opens in plain lines, there and on the page ([How a finding reads](#how-a-finding-reads)).
 - **A finding that blocks.** The goal stays `reviewing` and waits. The need `review_document` (`actions.py`, served in
   `GET /v1/needs`) offers **Review again** (`POST /v1/goals/{id}/document-review`), which reads the document again
   and reviews it, and **Accept as it is** (`POST /v1/goals/{id}/document-review/accept`), which leaves the findings
@@ -1866,9 +1866,10 @@ and the review's round, and so one fix issue, never a second.
   first read since the merge (`read_at`), when it is at a version other than the one the fix's review read, leaves the
   findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`, which `document_lives.read` tells of every read): each one given it that ends
   with a fix, and on a YOLO goal each question its run's summary names as answered. A summary answers a question on a
-  line that names its id, or several ids, before a colon ("d1-2: chose CSV, since the export reads it"). A line that
-  says the question is left for the author answers none (`document_improve.chosen`, in the forms the locked skill
-  `document-improve` gives). The event log keeps the summary, and each turn of the goal's review reads the answers from
+  line that names its id, or several ids, before a colon. Its words must open by saying it chose ("d1-2: chose
+  CSV, since the export reads it"). Any other line answers none: a blank one, a question, one that says the question
+  is left for the author (`document_improve.chosen`, in the forms the locked skill `document-improve` gives). A
+  question read as open is asked again, and one read as answered would be asked of nobody. The event log keeps the summary, and each turn of the goal's review reads the answers from
   it again while the fix's change is the newest (`document_improve.settle_answered`). A later read at another version is
   a later edit, which revises nothing. Nothing blocks on them, no plan lists them, and the next review gets
   them to mark fixed or still open. When the event service cannot give a YOLO run's summary, they stay open and the
@@ -2466,17 +2467,19 @@ and starts a read-only planning task, titled for its subject (`title`) and held 
 reviewer recorded with `submit_review` into findings (`parse_findings`, given each subject's kinds and the line
 that ends a finding). A later review's finding that opens with "Still open from" and an earlier finding's id is that
 earlier finding (`once`): it adds none, and the earlier one is open again, in the later review's words. The rows are
-read this way too, so a repeat stored as a finding of its own counts once. It keeps one row for each version with its round (`rows`), written with who asked and the
+read this way too, so a repeat stored as a finding of its own counts once. A review asked for again after a canceled
+one keeps that one's round. So a new finding can have the id the canceled one's repeat had. The id is then the new
+finding's alone, and a status given by it changes that finding only. It keeps one row for each version with its round (`rows`), written with who asked and the
 subject's own columns in the insert that starts it (`Subject.extra`), and cancels. It also says where a version's
 review stands (`standing`), which findings block (`blocking`), how a page groups them (`groups`: blocking, advice,
 fixed, dismissed), and serves the review as a page shows it (`current`), with what it found in one line
-(`said.review_line`). It runs the findings through the writing pass as an engineer's text, which keeps every sentence
-(`written`), and a finding with no checked text shows as the reviewer wrote it (`served`). Each subject keeps its own two log lines in
-its own file, since System health knows a problem by its file and words. `plan_review.py` holds what only a plan
+(`said.review_line`). It gives each new finding its plain lines (`written`), and serves every finding with its reviewer's
+own words ([How a finding reads](#how-a-finding-reads), `served`). Each subject keeps its own two log lines in its own
+file, since System health knows a problem by its file and words. `plan_review.py` holds what only a plan
 has: its prompt, when a plan is owed a review (`owed`), when it is about to start one (`standing`'s `due`), and
 revising the plan for the findings. The console draws both reviews with one component
 (`console/src/features/plan/ReviewFindings.tsx`): the line, each open finding that blocks as a card, and what is
-fixed, advice or dismissed as counts that open.
+fixed, advice or dismissed as counts that open to the same cards.
 
 A start that finds a review of the version recorded first records nothing and cancels the task it made. A subject
 may let a person have a finished version reviewed again (`Subject.may_review`, given the version's row). That
@@ -4254,6 +4257,36 @@ At Chill and Standard, an operator can dismiss findings during `hold_minutes` (0
 this hold. At any level, an operator can take over one round, and only they can release it. Their verdict replaces the
 agent's. Only findings that remain go to a fix. If none remain, the round is clean.
 
+### How a finding reads
+
+Every finding of a review, whether of a document, a plan or a pull request, opens in three plain lines: what the work is
+for, the problem, and the fix or the choice. The reviewer's evidence stays whole under More detail.
+
+- **Who writes the lines:** the reviewer, as `purpose`, `problem` and `fix` in `submit_review`. The locked skill
+  `plain-finding` says how, and `review-core` builds on it, so every review skill holds its text. `body` holds the
+  evidence. A question about a document may also carry `options`, two to four answers, and `recommended`, the one that
+  keeps the most of what the document promises. The review run stores and serves both.
+- **The check:** `broken` (`outbound/findings.py`) checks the lines with no model. All three must be there. No sentence
+  passes 25 words. No line holds a code span, a code name, a path, a line number or a finding's id.
+- **One rewrite:** `worded` keeps lines that pass. When a line is missing or breaks a rule, one model call writes
+  all three from the evidence, with the skill chain `plain-finding` then `speak-simply`. The review's payer pays for it,
+  under the writing pass's model, switch and daily cap. Lines that fail again stay, marked as not passed (`plain_ok`), and
+  one warning names the rules they break.
+- **The evidence** goes out as the reviewer wrote it (`outbound.AS_WRITTEN`), so no rewrite can lose a sentence. On
+  GitHub its mentions and closing references do nothing, and it is cut to fit. Posts and Muxxy's own pages
+  (`outbound.as_written`) redact its credentials when `credential_redaction` is on. The pages show an older finding's own
+  words too, never the checked text stored beside them.
+- **On GitHub:** each finding shows its lines, then a closed More detail section with the evidence (`drawn`). The section
+  starts open when the lines did not pass. A finding with no lines posts as its evidence. A fix run gets the evidence, not
+  the lines.
+- **In the console:** one card (`console/src/components/FindingCard.tsx`) draws a finding on the goal's page, the plan's
+  page, a task's Reviews tab, the operator's own review and the page that asks for a change's approval. A link after the
+  problem opens that part of the document or the code. More detail starts open when the lines are missing or did not pass.
+- **On the Reviews tab:** the lines are the ones the pull request shows (`tasks/reviews.py`). When the writer replaced a
+  reviewer's lines, the event `finding_worded` holds the new ones, by review round and finding.
+- **In one line:** a place with no room for a card shows the problem line when the lines passed, else the evidence
+  (`brief`).
+
 ### Merging
 
 A merge needs `auto_merge` at that moment, or a direct request from an operator or the Task Manager. The change must
@@ -4461,9 +4494,10 @@ closes the task. Closing it without a merge cancels the task.
   drafts and titles, a planning run's tasks, summary and gaps, plan fix suggestions and review summaries, split
   parts, Fix with AI's outcome, task short names, the supervisor's reading of a failure, and new AGENTS.md rules.
   Text for Muxxy's own pages goes through `outbound.plain`; a text the pass leaves nothing of shows as written. A
-  commit's subject is its pull request's prepared title. The Reviews tab shows each round's words as the pull
-  request does, from the round's `writing_checked` record. `tests/outbound/test_model_text_cleaned.py` fails a
-  module that calls a model and sends nothing through the pass.
+  commit's subject is its pull request's prepared title. The Reviews tab shows each round's summary as the pull
+  request does, from the round's `writing_checked` record. A review's findings are the exception: they go out as written,
+  under their plain lines ([How a finding reads](#how-a-finding-reads)). `tests/outbound/test_model_text_cleaned.py`
+  fails a module that calls a model and sends nothing through the pass.
 - **Fixed text:** a string the code writes for people is held to the same skills before it merges.
   `tests/outbound/test_fixed_strings.py` runs no-ai-slop2's scanner over every such string in `src/` and
   `console/src` and fails on a decided hit. The coding and fix runs run speak-simply and no-ai-slop2 on each string
@@ -4568,6 +4602,9 @@ lists them.
   of a renamed skill until the deploy drops it. Deploys replace changed stored copies.
 - The control plane uses only shipped files. Scripts get none of its environment.
 - Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
+- A skill may build on a locked one (`builds_on` in its frontmatter), and that one on another. Wherever the skill reaches
+  a model, the text of each skill down that line comes first (`skills.composed`). Every review skill builds on
+  `review-core`, which builds on `plain-finding`. Skills that build on each other in a circle stop the service at startup.
 
 A **skill chain** runs several locked skills on one answer (`src/meta_harness/skill_chain.py`). A caller gives
 `skill_chain.ask` the skills in order. A step can tell its skill who reads the words, or offer several skills of which
@@ -5483,7 +5520,7 @@ pass in the `on` of its `passes.every`, and a person in `planner/needs.py`, `inf
 `signals.table()` (`src/meta_harness/signals.py`) reads those declarations and builds this table. An event wakes each
 pass named here, unless the row says the pass finds the change at its next timer turn. A row that says "On" before a
 pass names the events of the row that wake it. A pass may name only some events of a type (`passes.On`): the goal turn
-and the Task Manager wake for a goal change that changes its status. An event that only changes what a page shows is in
+and the Task Manager wake for a goal change that changes its status. An event that only changes what a page shows, such as `finding_worded`, is in
 `CHANGES` alone. `tests/test_signals.py` fails when the table is out of date, and
 `uv run python -m meta_harness.signals` writes it again.
 
@@ -7008,12 +7045,15 @@ name used more than once in the code has its module beside it.
 | `Checked` | `str` | Marks text that came through `prepare`, with its context. |
 | `Context` (`outbound/__init__.py`) | none (dataclass) | Tells stages a text's destination, kind, source and provenance. |
 | `Deslop` | `Stage` | Runs the writing pass on model-written text, titles included. |
+| `Finding` (`outbound/findings.py`) | none (dataclass) | Holds one finding of a new review: what the reviewer recorded, its evidence and the passage it is about. |
 | `Fit` | `Stage` | Cuts text to the destination's limit. |
 | `Inert` | `Stage` | Stops GitHub mentions and issue-closing references from acting. |
+| `Lines` (`outbound/findings.py`) | none (dataclass) | Holds a finding's three plain lines and whether they passed the check. |
 | `Redact` | `Stage` | Redacts credentials when the task policy turns redaction on, or the text's `Context` asks. |
 | `Result` | none (dataclass) | Returns a stage's text and what it did. |
 | `StageOutcome` | none (dataclass) | Records what one stage did, for the caller's report. |
 | `Stamp` | `Stage` | Adds the provenance line last. |
+| `Worded` (`outbound/findings.py`) | none (dataclass) | Returns a finding's lines, who wrote them and what the writer did. |
 
 #### `planner`
 

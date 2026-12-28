@@ -737,6 +737,10 @@ def test_a_merged_fix_leaves_a_blocking_question_it_did_not_answer_open(world, h
         ("I left d1-2 open: it is scope.", False),
         ("- d1-2: left for the author, it changes scope", False),
         ("Left for the author: d1-2, since the route is outside Paths", False),
+        # A line that names the question and no choice: a blocking question it revised would be asked of nobody.
+        ("d1-2:", False),
+        ("d1-2: deferred to the author because this adds scope", False),
+        ("d1-2: CSV or JSON?", False),
     ],
 )
 def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
@@ -768,8 +772,9 @@ def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
         # The forms the locked skill gives, and those a run writes beside them.
         ("- `d1-2`, `d1-3`, and `d2-2`: chose CSV", {"d1-2", "d1-3", "d2-2"}),
         ("**d1-2:** chose CSV", {"d1-2"}),
-        ("2. D1-2 & d1-3: CSV", {"d1-2", "d1-3"}),
-        ("d1-2: left out the header row, since no reader needs it", {"d1-2"}),
+        ("2. D1-2 & d1-3: chose CSV", {"d1-2", "d1-3"}),
+        ("d1-2: chose to leave out the header row, since no reader needs it", {"d1-2"}),
+        ("d1-2: went with CSV", {"d1-2"}),
         ("d1-2 and d2-2: left for the author, since each adds a user", set()),
         ("d1-2: left it open for now", set()),
         ("d1-2: left those lines as they are", set()),
@@ -777,9 +782,23 @@ def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
         ("d1-2: no change, it is about scope", set()),
         ("d1-2: still open", set()),
         ("I chose CSV for d1-2: the export reads it", set()),
+        # A line that does not open by saying a choice was made names none, however it reads: a question read as
+        # answered is asked of nobody, and one read as open is only asked again.
+        ("d1-2:", set()),
+        ("d1-2: deferred to the author because this adds scope", set()),
+        ("d1-2: should the export write CSV or JSON?", set()),
+        ("d1-2: CSV", set()),
+        ("d1-2: left out the header row, since no reader needs it", set()),
+        ("d1-2: needs the author, it is about scope", set()),
+        # One that opens with such a word and then says nobody chose.
+        ("d1-2: chose to leave it for the author", set()),
+        ("d1-2: decided to defer to the author", set()),
+        ("d1-2: kept it open for the author", set()),
+        ("d1-2: chose not to answer, it is about scope", set()),
+        ("d1-2: chose CSV, or should it be JSON?", set()),
     ],
 )
-def test_a_summarys_choices_are_the_findings_a_line_names_before_a_colon_and_does_not_leave(line, ids):
+def test_a_summarys_choices_are_the_findings_a_line_names_before_a_colon_and_says_it_chose(line, ids):
     summary = f"Wrote who may export.\n\n{line}\nChecked the rest.\n"
     assert document_improve.chosen(summary) == ids
 
