@@ -14,18 +14,24 @@ import asyncio
 from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
-from pydantic import BaseModel
 
-from meta_harness import passes
+from meta_harness import passes, spoken
 from meta_harness import access_levels, db
-from meta_harness.planner import ready, store
+from meta_harness.planner import issue_words, ready, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.supervisor import failures, rules
 from meta_harness.tasks.client import StartRefused, TaskApiError
 
 
-class RetryIn(BaseModel):
-    ref: str
+class RetryIn(issue_words.Named):
+    pass
+
+
+RETRY_SPOKEN = spoken.Spoken(
+    "Works again on an issue the goal set aside. Name the issue by its number or its title.",
+    ("run the issue {words} the goal set aside", "try the set aside issue {words} again", "work on {words} again"),
+    takes={"goal_id": spoken.Input.goal(), "words": spoken.Input.words()},
+)
 
 
 def _set(ref: str, goal_id: str, reason: str | None) -> None:
@@ -74,30 +80,31 @@ def register(
     """Adds the route. move changes a goal's status, as its own buttons do. swept(goal) sweeps it at once.
     tracker: the trackers, which move a held issue to its pick-up status before it is released."""
 
-    @app.post("/v1/goals/{goal_id}/set-aside/retry")
+    @app.post("/v1/goals/{goal_id}/set-aside/retry", openapi_extra=spoken.route(RETRY_SPOKEN))
     async def retry(goal_id: str, body: RetryIn, who: str = Depends(operator)) -> dict:
         """Work on an issue the goal set aside, as the module says. 409 when it is not set aside, when the goal
         is not running or met, and when there is nothing of its own to try."""
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
+        ref = await issue_words.ref_of(goal_id, body.ref, body.words)
 
         def link_of() -> dict | None:
             with db.session(autocommit=True) as conn:
-                return store.link(conn, body.ref)
+                return store.link(conn, ref)
 
         link = await asyncio.to_thread(link_of)
         if link is None or link["goal_id"] != goal_id or link.get("dropped") or not link.get("set_aside"):
-            raise errors.NotNow(f"{body.ref} is not set aside in this goal. Reload the page to see its issues")
+            raise errors.NotNow(f"{ref} is not set aside in this goal. Reload the page to see its issues")
         if goal["status"] not in ("active", "met"):
             raise errors.NotNow(f"The goal is {goal['status']}. Resume or reopen it, then try this again")
         if store.started(goal) != "active":
             # No plan, no start (docs/technical-design.md, "Creating a goal"): its work waits for an approved plan.
             raise errors.NotNow("The goal has no approved plan. Reopen it to plan it, then try this again")
         if link["state"] != "open":
-            raise errors.NotNow(f"{body.ref} is {link['state']}. Reopen it in its tracker first")
+            raise errors.NotNow(f"{ref} is {link['state']}. Reopen it in its tracker first")
         was_met = goal["status"] == "met"
         if was_met:
             goal = await asyncio.to_thread(move, goal_id, who, "active", {"met"})
-        await asyncio.to_thread(_set, body.ref, goal_id, None)
+        await asyncio.to_thread(_set, ref, goal_id, None)
         try:
             if link["task_id"]:
                 task = await asyncio.to_thread(tasks.get, link["task_id"])
@@ -105,16 +112,16 @@ def register(
             elif link["held_reason"]:
                 # As Run anyway does: to its pick-up status first, unless the goal's plan took it in.
                 if not any(link.get(key) for key in ready.SETTLED):
-                    await ready.move_in(goal_tracker(tracker, goal), body.ref)
+                    await ready.move_in(goal_tracker(tracker, goal), ref)
 
                 def release() -> dict:
                     with db.session(autocommit=True) as conn:
-                        return store.run_anyway(conn, goal_id, body.ref)
+                        return store.run_anyway(conn, goal_id, ref)
 
                 was = await asyncio.to_thread(release)
                 events.emit(
                     "issue_released",
-                    {"ref": body.ref, "goal_id": goal_id, "held_reason": was["held_reason"]},
+                    {"ref": ref, "goal_id": goal_id, "held_reason": was["held_reason"]},
                     actor=who,
                     tags={"goal_id": goal_id},
                 )
@@ -123,7 +130,7 @@ def register(
                 did = "looks at it again now"
         except (TaskApiError, errors.MuxxyError) as err:
             # Nothing was started, so everything is put back as it was.
-            await asyncio.to_thread(_set, body.ref, goal_id, link["set_aside"])
+            await asyncio.to_thread(_set, ref, goal_id, link["set_aside"])
             if was_met:
                 await asyncio.to_thread(move, goal_id, who, "met", {"active"})
             # The person's own refusal answers as itself; another system's failure is said as nothing started.
@@ -131,8 +138,8 @@ def register(
                 raise
             raise errors.NotNow(str(getattr(err, "detail", "") or err)) from err
         # A sweep that looked just before the work started may have set it aside again, and met the goal.
-        await asyncio.to_thread(_set, body.ref, goal_id, None)
+        await asyncio.to_thread(_set, ref, goal_id, None)
         if (await asyncio.to_thread(load, goal_id))["status"] == "met":
             goal = await asyncio.to_thread(move, goal_id, who, "active", {"met"})
         passes.once("sweep of one goal", swept(goal))
-        return {"goal_id": goal_id, "ref": body.ref, "did": did, "reopened": was_met}
+        return {"goal_id": goal_id, "ref": ref, "did": did, "reopened": was_met}

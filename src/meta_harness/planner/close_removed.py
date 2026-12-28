@@ -20,7 +20,7 @@ from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import access_levels, db, outbound
+from meta_harness import access_levels, db, outbound, spoken
 from meta_harness.events.client import Events
 from meta_harness.planner import closing, link_changes, own_edits, person_steps, store
 from meta_harness.trackers.base import DONE, TrackerError, post_decision
@@ -101,7 +101,14 @@ def register(app: FastAPI, operator: Callable[..., str], load: store.Load, track
     """Adds the route that closes an issue removed from a goal."""
     from meta_harness.planner.sweep import goal_tracker
 
-    @app.post("/v1/goals/{goal_id}/issues/{ref:path}/close")
+    @app.post(
+        "/v1/goals/{goal_id}/issues/{ref:path}/close",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The issue is in the path, which can't hold free words. Close it with the Close button on a removed issue in the Work tab of the Goal page."
+            )
+        ),
+    )
     async def close_removed(goal_id: str, ref: str, who: str = Depends(operator)) -> dict:
         """Close, as won't do, an issue the goal removed. Answers whether the issue changed: false when it was
         closed already. 404 for an issue the goal never held, 409 for one it still holds, 502 when the tracker

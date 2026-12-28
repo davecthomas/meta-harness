@@ -33,11 +33,6 @@ POST /v1/goals/{goal_id}/base-rerun
 POST /v1/goals/{goal_id}/changes
 POST /v1/goals/{goal_id}/close-left-open
 POST /v1/goals/{goal_id}/enrich/accept
-POST /v1/goals/{goal_id}/issues/run-anyway
-POST /v1/goals/{goal_id}/issues/split
-POST /v1/goals/{goal_id}/issues/split-drafts
-POST /v1/goals/{goal_id}/issues/statuses
-POST /v1/goals/{goal_id}/issues/{ref:path}/close
 POST /v1/goals/{goal_id}/plan/gaps/dismiss
 POST /v1/goals/{goal_id}/plan/review
 POST /v1/goals/{goal_id}/plan/review/findings/{finding_id}/dismiss
@@ -47,7 +42,6 @@ POST /v1/goals/{goal_id}/plan/waits/add
 POST /v1/goals/{goal_id}/plan/waits/without
 POST /v1/goals/{goal_id}/replan
 POST /v1/goals/{goal_id}/resume-budget
-POST /v1/goals/{goal_id}/set-aside/retry
 POST /v1/goals/{goal_id}/suggestion/accept
 POST /v1/goals/{goal_id}/suggestion/dismiss
 POST /v1/goals/{goal_id}/unstick

@@ -67,12 +67,16 @@ class _NoEvents:
         return "e"
 
 
+class _NoTasks:
+    """A task client that is never called: the planner adds the routes that need one only when it has one."""
+
+
 @functools.cache
 def apps() -> dict[str, FastAPI]:
     """Each service's app, built as its own tests build it."""
     return {
         "planner": planner_app(
-            _NoEvents(), None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0
+            _NoEvents(), None, _NoTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0
         ),  # type: ignore[arg-type]
         "tasks": tasks_app(_NoEvents(), caller_keys={"key": "ops"}, service_keys={}),  # type: ignore[arg-type]
         "scheduler": scheduler_app(None, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={}),  # type: ignore[arg-type]
