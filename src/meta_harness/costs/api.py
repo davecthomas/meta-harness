@@ -331,7 +331,7 @@ GOAL_COSTS_SPOKEN = spoken.Spoken(
     ("what did each goal cost", "which goal cost the most", "show the cost of my goals"),
 )
 HARVEST_SPOKEN = spoken.Spoken(
-    "Reads the latest costs from every source now, instead of waiting for the next scheduled read.",
+    "Reads the latest costs from every source right away.",
     ("refresh the costs", "read the costs again now", "pull the latest cost numbers"),
 )
 SIZES_UNSPOKEN = spoken.Unspoken(
