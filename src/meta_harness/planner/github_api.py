@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from psycopg.rows import TupleRow, dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db, github_user
+from meta_harness import db, github_user, spoken
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -177,11 +177,31 @@ def register(
             raise errors.NotNow(OFF)
         return config
 
-    @app.get("/v1/github/connection")
+    @app.get(
+        "/v1/github/connection",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says whether your GitHub is connected, as which account, and which owners it is limited to.",
+                (
+                    "is my github connected",
+                    "which github account am I using",
+                    "check my github connection",
+                    "what github account is connected",
+                ),
+            )
+        ),
+    )
     def connection(who: str = Depends(operator)) -> dict:
         return shown(who)
 
-    @app.post("/v1/github/connect")
+    @app.post(
+        "/v1/github/connect",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It starts a sign-in that needs a browser, so a person uses Connect GitHub on the GitHub page under their settings."
+            )
+        ),
+    )
     def connect(who: str = Depends(operator)) -> dict:
         """Start a sign-in for the caller. Returns where to send their browser. A sign-in started again replaces
         the one before it, and leaves a working connection in place until the new one finishes."""
@@ -195,7 +215,14 @@ def register(
             )
         return {"url": github_user.authorize_url(config, nonce)}
 
-    @app.post("/v1/github/connection")
+    @app.post(
+        "/v1/github/connection",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It finishes the connection with a code from GitHub, which a person must not read aloud, so the GitHub page under their settings does it."
+            )
+        ),
+    )
     async def finish(body: FinishIn, who: str = Depends(operator)) -> dict:
         """Finish the caller's sign-in with what GitHub sent back."""
         config = config_or_409()
@@ -218,7 +245,14 @@ def register(
         log.info("%s connected GitHub as %s", who, login)
         return shown(who)
 
-    @app.put("/v1/github/connection/owners")
+    @app.put(
+        "/v1/github/connection/owners",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A person picks the accounts and organizations from a list on the GitHub page under their settings."
+            )
+        ),
+    )
     async def choose_owners(body: OwnersIn, who: str = Depends(operator)) -> dict:
         """Limit the caller's connection to these accounts and organizations; none for all they can reach.
         422 for a name their connection cannot reach."""
@@ -241,7 +275,20 @@ def register(
             )
         return shown(who)
 
-    @app.delete("/v1/github/connection")
+    @app.delete(
+        "/v1/github/connection",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Disconnects your GitHub, so your goals stop where they next need it.",
+                (
+                    "disconnect my github",
+                    "remove my github connection",
+                    "forget my github account",
+                    "sign out of github",
+                ),
+            )
+        ),
+    )
     def disconnect(who: str = Depends(operator)) -> dict:
         """Forget the caller's connection. Their goals then stop where they next need GitHub as them."""
         with db.session(autocommit=True) as conn:

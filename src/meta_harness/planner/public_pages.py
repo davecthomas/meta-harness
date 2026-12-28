@@ -23,6 +23,8 @@ from typing import Any
 
 import psycopg
 from fastapi import Depends, FastAPI
+
+from meta_harness import spoken
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -223,13 +225,25 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
     """Adds the routes. Every user reads the pages' text under /v1/admin, and only a sysadmin changes it or
     previews a change (access_levels.PUBLIC_PAGES)."""
 
-    @app.get("/v1/admin/pages")
+    @app.get(
+        "/v1/admin/pages",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin reads the pages' text on the Public pages page in the admin area.")
+        ),
+    )
     def read(who: str = Depends(operator)) -> dict:
         """Both pages' text."""
         with app.state.pool.connection() as conn:
             return {"pages": [current(conn, name) for name in PAGES], "max_chars": MAX_CHARS}
 
-    @app.put("/v1/admin/pages/{name}")
+    @app.put(
+        "/v1/admin/pages/{name}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The page is named in the path and no spoken input fills it, so a sysadmin uses the Public pages page in the admin area."
+            )
+        ),
+    )
     def save(name: str, body: PageIn, who: str = Depends(operator)) -> dict:
         """Save a page's text. Visitors see it from the next time they open the page."""
         _known(name)
@@ -246,7 +260,14 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
         events.emit("public_page_changed", {"name": name, "shipped": False}, actor=who)
         return saved
 
-    @app.delete("/v1/admin/pages/{name}")
+    @app.delete(
+        "/v1/admin/pages/{name}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The page is named in the path and no spoken input fills it, so a sysadmin uses the Public pages page in the admin area."
+            )
+        ),
+    )
     def reset(name: str, who: str = Depends(operator)) -> dict:
         """Go back to the text Muxxy ships with. With none saved, nothing changes."""
         _known(name)
@@ -257,12 +278,26 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
             events.emit("public_page_changed", {"name": name, "shipped": True}, actor=who)
         return now
 
-    @app.post("/v1/admin/pages/{name}/preview")
+    @app.post(
+        "/v1/admin/pages/{name}/preview",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The page is named in the path and no spoken input fills it, so a sysadmin uses the Public pages page in the admin area."
+            )
+        ),
+    )
     def preview(name: str, body: PageIn, who: str = Depends(operator)) -> dict:
         """The page as a visitor would see it with this text, which is not saved."""
         return {"html": document(_known(name), body.body)}
 
-    @app.get("/v1/pages/{name}")
+    @app.get(
+        "/v1/pages/{name}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A conversation needs a signed-in person and visitors read these pages signed out, so they open the page from the edge."
+            )
+        ),
+    )
     def shown(name: str, who: str = Depends(operator)) -> dict:
         """The page as a visitor sees it. The edge asks for it and serves it to anyone."""
         _known(name)
