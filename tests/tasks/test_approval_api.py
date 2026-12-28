@@ -782,3 +782,27 @@ def test_a_press_on_a_change_whose_task_was_started_meanwhile_starts_no_second_r
     refused = _press(api, task, press, ROOT_USER)
     assert refused.status_code == 409 and "next" in refused.json(), refused.text
     assert (_stored(world, task, "status"), _stored(world, task, "retries")) == ("ready", 1)
+
+
+APPROVAL_ROUTES = {
+    ("GET", "/v1/tasks/{task_id}/approval"),
+    ("POST", "/v1/tasks/{task_id}/approval/review"),
+    ("POST", "/v1/tasks/{task_id}/approval/send-back"),
+    ("POST", "/v1/tasks/{task_id}/approval/yolo"),
+}
+
+
+def test_each_approval_route_says_what_it_does_and_none_that_changes_runs_at_once(api):  # noqa: F811
+    from meta_harness import spoken
+
+    routes = {
+        (method, one.path): spoken._entry_of(one)
+        for one in spoken.api_routes(api.app)
+        for method in (one.methods or set()) - {"HEAD", "OPTIONS"}
+        if (method, one.path) in APPROVAL_ROUTES
+    }
+    assert set(routes) == APPROVAL_ROUTES
+    for (method, _), entry in routes.items():
+        assert isinstance(entry, spoken.Spoken | spoken.Unspoken)
+        if method != "GET" and isinstance(entry, spoken.Spoken):
+            assert not entry.at_once
