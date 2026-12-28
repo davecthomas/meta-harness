@@ -492,18 +492,20 @@ def _choosable(task: dict, number: int) -> None:
     lists its earlier attempts, and a pick of one of them would leave the task waiting.
 
     Raises:
-        YoursToFix: The number is below 1 or above the task's attempts, or the task waits on a pick and names its
-            attempts, and number is not one of them.
+        YoursToFix: The task waits on a pick and names its attempts, and number is not one of them. With none named,
+            the number is below 1 or above the task's attempts.
     """
+    facts = task.get("reason_facts") or {}
+    waiting = facts.get("attempts") if task.get("reason_kind") == "attempts_to_pick" else None
+    if isinstance(waiting, list) and waiting:
+        if number not in waiting:
+            *rest, last = [str(n) for n in waiting]
+            listed = f"{', '.join(rest)} and {last}" if rest else last
+            raise errors.YoursToFix(f"the task waits on attempts {listed}. Pick one of those")
+        return
     have = task.get("attempts") or 1
     if not 1 <= number <= have:
         raise errors.YoursToFix(f"the task has {_count(have, 'attempt')}. Pick a number from 1 to {have}")
-    facts = task.get("reason_facts") or {}
-    waiting = facts.get("attempts") if task.get("reason_kind") == "attempts_to_pick" else None
-    if isinstance(waiting, list) and waiting and number not in waiting:
-        *rest, last = [str(n) for n in waiting]
-        listed = f"{', '.join(rest)} and {last}" if rest else last
-        raise errors.YoursToFix(f"the task waits on attempts {listed}. Pick one of those")
 
 
 def _has_round(task: dict, recorded: list[dict], round_no: int) -> None:

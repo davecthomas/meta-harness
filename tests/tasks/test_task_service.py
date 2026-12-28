@@ -990,7 +990,7 @@ def test_a_task_that_has_not_started_takes_several_attempts_and_a_pick_is_its_ow
 
 def test_a_pick_names_an_attempt_the_task_waits_on(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
-    api.post(f"/v1/tasks/{task['id']}/attempts", json={"count": 4}, headers=_as(CALLER_KEY))
+    api.post(f"/v1/tasks/{task['id']}/attempts", json={"count": 2}, headers=_as(CALLER_KEY))
     waiting = {
         "status": "running",
         "reason_kind": "attempts_to_pick",
@@ -1918,7 +1918,7 @@ def test_the_list_takes_only_the_tasks_of_the_goals_named_and_none_for_an_empty_
 def test_a_pick_of_an_attempt_the_task_does_not_have_is_refused_and_says_how_many_it_has(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/attempts", json={"count": 2}, headers=_as(CALLER_KEY))
-    waiting = {"status": "running", "reason_kind": "attempts_to_pick", "reason_facts": {"count": 2, "attempts": [1, 2]}}
+    waiting = {"status": "running", "reason_kind": "attempts_to_pick", "reason_facts": {"count": 2}}
     api.post(f"/v1/tasks/{task['id']}/status", json=waiting, headers=_as(SERVICE_KEY))
     url = f"/v1/tasks/{task['id']}/messages"
 
