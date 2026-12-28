@@ -365,14 +365,16 @@ def _said_again(earlier: dict[str, Any], later: dict[str, Any], version: Any) ->
     or question of its own. Lines kept beside new evidence would say what the finding no longer does.
 
     The answer a question was given stays until a fix has written it into the subject (answered), so nobody is asked
-    again what they answered because a review said it in other words. An option they picked is kept in its words once
-    the options change, since its number would name another. A fix the later review chose for a question they answered
-    is left out: their answer decides."""
+    again what they answered because a review said it in other words. The question stays with it, in the words they
+    answered: a later review that asks it another way, or chose a fix for it, changes nothing of the finding, since
+    "yes" to one wording may be "no" to the other and the fix is told the question beside the answer. An option they
+    picked is kept in its words once the later review offers other answers to the same question, since its number
+    would name another."""
     to_write = bool(answered([earlier]))
     says = _STILL_OPEN.sub("", str(later["says"]))
     repeats = {"repeats": [*(earlier.get("repeats") or []), *sorted(ids_of(later))]}
     status = earlier["status"] if earlier["status"] == DISMISSED else later["status"]
-    if to_write and later.get("change") and not later.get("asks"):
+    if to_write and later.get("change"):
         return {**earlier, **repeats, "status": status}
     nothing_new = not says and not later.get("change")
     if nothing_new:

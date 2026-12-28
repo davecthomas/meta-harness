@@ -942,8 +942,8 @@ RESTATED = [
     ({**LINES, "problem": "It got worse."}, True),
     ({"options": CHOICES["options"], "recommended": 2}, True),
     ({"options": CHOICES["options"][::-1], "recommended": 1}, False),
-    ({"change": "C or D?", "asks": True, "options": [{"answer": "C", "changes": "Three.", "keeps": True}]}, False),
-    ({"change": "A, B or C?", "asks": True}, False),
+    ({"change": "C or D?", "asks": True, "options": [{"answer": "C", "changes": "Three.", "keeps": True}]}, True),
+    ({"change": "A, B or C?", "asks": True}, True),
 ]
 
 
@@ -962,6 +962,7 @@ def test_an_answer_no_fix_has_written_stays_whatever_a_later_review_brings(later
     assert picked["answer"] == (ANSWERED if same_answers else IN_WORDS)
     for held in (typed, picked):
         assert (review_run.asked([held]), review_run.answered([held])) == ([], [held])
+        assert held["change"] == "A or B?", "the fix is told the question in the words they answered"
     assert review_run.answer_of(picked) == "A. One.", "what the fix writes is what they picked"
 
 
@@ -973,16 +974,26 @@ def test_an_answer_a_fix_wrote_goes_once_a_later_review_says_the_question_is_sti
         assert "answer" not in held and held["status"] == ("dismissed" if status == "dismissed" else "open")
 
 
-@pytest.mark.parametrize("given", [TYPED, ANSWERED], ids=["typed", "picked"])
-def test_a_fix_a_later_review_brings_never_takes_the_place_of_the_answer_a_person_gave(given: dict):
-    fix = {"says": "Still open from d1-1. It needs B.", "change": "Say B.", "asks": False, "line": 9}
+# What a later review may bring in place of the question a person answered.
+BROUGHT = [
+    {"says": "Still open from d1-1. It needs B.", "change": "Say B.", "asks": False, "line": 9},
+    {"says": "Still open from d1-1.", "change": "Not A, then?", "asks": True, "line": 9},
+]
 
-    held = _asked_again(given, **fix)
+
+@pytest.mark.parametrize("given", [TYPED, ANSWERED], ids=["typed", "picked"])
+@pytest.mark.parametrize("brought", BROUGHT, ids=["a fix", "the question the other way round"])
+def test_a_fix_or_a_question_a_later_review_brings_never_takes_the_place_of_what_a_person_answered(
+    given: dict, brought: dict
+):
+    """A fix the later review chose would overrule their answer. A question it asks another way would turn the answer
+    round: "yes" to "block guests?" is "no" to "allow guests?", and the fix is told the question beside the answer."""
+    held = _asked_again(given, **brought)
 
     assert held == {**_asked_again(given), "repeats": ["d2-1"]}, "the question stays as they answered it"
-    written = _asked_again(given, "revised", **fix)
-    assert (written["change"], written["asks"], "answer" in written) == ("Say B.", False, False), (
-        "a fix, so no question"
+    written = _asked_again(given, "revised", **brought)
+    assert (written["change"], written["asks"], "answer" in written) == (brought["change"], brought["asks"], False), (
+        "once a fix wrote the answer in, the finding is what the later review said"
     )
 
 

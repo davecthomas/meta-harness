@@ -1785,10 +1785,11 @@ The document is the shared review run's second subject (`document_review.Documen
   round, and when. That record alone settles a question. One that names no option the question offers, or holds no
   words, leaves it open (`review_run.answer_of`). The finding keeps its answer until a fix has written it into the
   document (`review_run.answered`), so Muxxy never asks again for an answer it has. A later review that says the question
-  is still open keeps the answer, in whatever words, plain lines or answers it says it (`review_run._said_again`). An
-  option the owner picked stays by its number while the question offers the same options, and in its own words once it
-  offers others. A fix that review proposes for the question is left out, since the owner's answer decides. The goal
-  then goes on to the fix that writes the answer in.
+  is still open keeps the answer (`review_run._said_again`). The question stays in the words the owner answered: a fix
+  that review proposes for it, or another wording of the question, is left out. "Yes" to one wording may be "no" to
+  another, and the fix is told the question beside the answer. An option the owner picked stays by its number while the
+  question offers the same options, and in its own words once a later review offers others for the same question. The
+  goal then goes on to the fix that writes the answer in.
   The route records the answer while no turn of the goal runs (`Deps.held`), and the goal's turn starts right after it.
   The turn moves the goal to improve and files the fix as Improve the document does, whatever stage the goal stops
   after. Each answer starts its fix at once, and Muxxy asks the questions left after the next review. When the document
@@ -2992,9 +2993,12 @@ the page. While a goal works on its document they also say what it still has ahe
 the digest. Each event that moves a goal on, such as a review that starts or a question answered, has the goal's open
 page read its updates again, and that read writes a new update when the digest changed.
 Only a met goal is done. An update that says the goal is done before that is not posted, however few issues are open
-(`updates.written_true`). Nor is one that says a goal still working on its document will soon be done. The model writes
-it once more, told what was wrong. When it says the same again, Muxxy writes the update from the facts: the issues
-left, or the standing when none is open.
+(`updates.written_true`). Nor is one that says a goal still working on its document will soon be done, or nearly is.
+The rule reads the update's line of what comes next too. Past the document, a sentence there may say what ends the goal
+("once it merges, the goal is done"), and one that names nothing may not. The model writes the update once more, told
+what was wrong. When it says the same again, Muxxy writes the update from the facts: the issues left, or the standing
+when none is open. The writing pass runs after the rule, so the rule reads its words too (`updates._checked`): a
+rewrite that makes a true update say the goal is done is set aside, and the update shows as it reached the pass.
 
 `GET /v1/goals/{id}/next-steps` answers on every read with three groups:
 

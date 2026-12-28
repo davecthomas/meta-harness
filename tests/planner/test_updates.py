@@ -1280,6 +1280,7 @@ def test_no_update_says_a_goal_is_done_before_it_is_with_no_issue_open(claim: st
         "The goal is not done: its document is being reviewed.",
         "Once its plan is built, the goal will be done.",
         "The document's fix is done.",
+        "The goal is nearly done with its review.",
     ],
 )
 def test_an_update_may_say_what_is_true_of_a_goal_that_is_not_done(true: str, stage: str):
@@ -1305,6 +1306,87 @@ def test_no_update_says_a_goal_still_on_its_document_will_soon_be_done(written: 
     with pytest.raises(updates.UpdateError):
         updates.written_true(written, found)
     updates.written_true(written, {"goal": {**found["goal"], "stage": "build", "open_issues": 1}})
+
+
+@pytest.mark.parametrize("stage", ["review", "improve"])
+@pytest.mark.parametrize("where", ["headline", "body", "next"])
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The goal is nearly done.",
+        "The goal is almost complete.",
+        "The goal\u2019s almost finished.",
+        "The goal is now all but done.",
+    ],
+)
+def test_no_update_says_a_goal_still_on_its_document_is_nearly_done(claim: str, where: str, stage: str):
+    found = {"goal": {"stage": stage, "done": False, "open_issues": 0}}
+    written = updates.Written(**{"headline": "News", "body": "It runs.", where: claim})
+
+    with pytest.raises(updates.UpdateError, match="nearly done while Muxxy still works on its document"):
+        updates.written_true(written, found)
+    updates.written_true(written, {"goal": {**found["goal"], "stage": "build", "open_issues": 1}})
+
+
+@pytest.mark.parametrize("stage", ["review", "improve", "plan", "build"])
+@pytest.mark.parametrize("claim", ["The goal is done.", "Goal done.", "Nothing: the goal is complete."])
+def test_what_comes_next_never_says_a_goal_is_done_before_it_is(claim: str, stage: str):
+    """A plan still being written had an update that read "Next: The goal is done.": the rule read `next` only while
+    the goal worked on its document."""
+    found = {"goal": {"stage": stage, "done": False, "open_issues": 0}}
+    written = updates.Written(headline="The plan is being written.", body="Muxxy is planning.", next=claim)
+
+    with pytest.raises(updates.UpdateError, match="said the goal was done, and it is not"):
+        updates.written_true(written, found)
+    updates.written_true(written, {"goal": {**found["goal"], "done": True}})
+
+
+@pytest.mark.parametrize("stage", ["plan", "build"])
+@pytest.mark.parametrize(
+    "then",
+    [
+        "Once it merges, the goal is done.",
+        "When the last task merges, the goal is complete.",
+        "The goal is done as soon as its last pull request merges.",
+    ],
+)
+def test_what_comes_next_may_say_what_ends_a_goal_past_its_document(then: str, stage: str):
+    found = {"goal": {"stage": stage, "done": False, "open_issues": 1}}
+
+    updates.written_true(updates.Written(headline="News", body="It runs.", next=then), found)
+    with pytest.raises(updates.UpdateError):
+        updates.written_true(updates.Written(headline="News", body=then), found)
+
+
+def test_a_rewrite_that_makes_an_update_say_its_goal_is_done_is_set_aside(world, at_once, monkeypatch, caplog):
+    """The rule read the model's words, and the writing pass ran after it: a rewrite that cut "done with its review"
+    to "done" was saved unread."""
+    from meta_harness.run_service import writing
+
+    client, events, tasks, _ = world
+    goal = _feature(client)
+    true = "The goal is done with its review."
+
+    async def writes(found, before):
+        return updates.Written(headline=true, body="The plan is being drafted.", next="Tasks start once you approve.")
+
+    async def check_all(texts, transport=None, **how):
+        cut = {"text": "The goal is done.", "rewritten": True, "kept": True, "model": "claude:w", "usd_cost": "0.001"}
+        return [
+            writing.Outcome(before=t, skill="speak-simply", **cut) if t == true else writing.Outcome(text=t)
+            for t in texts
+        ]
+
+    monkeypatch.setattr(writing, "check_all", check_all)
+    with caplog.at_level(logging.WARNING):
+        saved = _write(goal, tasks, events, writes)
+
+    assert saved["headline"] == true, "as it reached the writing pass"
+    assert "an update's rewrite said its goal was done" in caplog.text
+    [event] = [e for e in events.events if e[0] == "goal_update_written"]
+    passed = event[1]["writing"]
+    assert (passed["rewritten"], passed["kept"], passed["changes"]) == (1, 0, []), "the record counts no rewrite kept"
+    assert "the rewrite said the goal was done" in passed["reasons"]
 
 
 def test_a_fix_its_goal_left_is_not_told_as_open(monkeypatch):

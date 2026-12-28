@@ -348,11 +348,14 @@ def test_an_answer_is_kept_when_the_review_after_it_asks_the_question_again_in_o
 
     document_reviews.ends(client, events, tasks, goal, _review(SAID_AGAIN, previous=[{"id": "d1-1", "fixed": False}]))
 
-    assert _by(_given(goal)) == (None, words, "person", who, 2)
+    given = _given(goal)
+    assert (given["option"], given["by"], given["who"], given["round"]) == (body.get("option"), "person", who, 2)
     assert _needs(client, goal) == [], "nobody is asked what they answered"
     assert _read(client, goal)["stage"] == "improve" and len(tracker.created) == 3
     assert _fix(goal).round == 3 and _fix(goal).asked_by == who
-    assert f"Question: Which role may export it?\n  Answer: {words}\n" in _fix_task(tasks, goal)["description"]
+    told = _fix_task(tasks, goal)["description"]
+    assert f"Question: Who may export it?\n  Answer: {words}\n" in told, "the question in the words they answered"
+    assert "Which role may export it?" not in told, "their answer is never read against the later wording"
     page = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
     assert page["findings"][0]["answered"] == f"Answered: {words}"
     _merged(client, tasks, host, goal, FIXED + "\nThe format is CSV. Its reader is named.\n")

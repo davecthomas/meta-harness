@@ -22,7 +22,7 @@ import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -129,13 +129,19 @@ CLAIMS_DONE = re.compile(
     r"(?! (?:with )?(?:its|the) (?:\w+ ){0,2}(?:review|planning|stage)\b)",
     re.IGNORECASE,
 )
-# One that says the goal is about to be done, in one sentence that names no plan and nothing to build.
+# One that says the goal is about to be done, or nearly is, in one sentence that names no plan and nothing to build.
+_NEARLY = r"(?:nearly|almost|all but|just about|practically|virtually|close to(?: being)?|about to be)"
 CLAIMS_SOON = re.compile(
-    r"\bgoal will (?:\w+ )?be (?:done|complete|completed|finished|met)\b|\b(?:finish|complete)(?:s|es)? the goal\b",
+    r"\bgoal will (?:\w+ )?be (?:done|complete|completed|finished|met)\b|\b(?:finish|complete)(?:s|es)? the goal\b"
+    rf"|\bgoal(?:\Ws| (?:is|was|has|been|now)(?: (?:is|was|has|been|now)){{0,2}}) {_NEARLY} "
+    r"(?:done|complete|completed|finished|met)\b"
+    r"(?! (?:with )?(?:its|the) (?:\w+ ){0,2}(?:review|planning|stage)\b)",
     re.IGNORECASE,
 )
 _LATER_WORK = re.compile(r"\b(?:plan|plans|planned|planning|build|builds|building|built)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
+# A sentence of what comes next that names what must happen first: "once it merges, the goal is done".
+_CONDITION = re.compile(r"\b(?:once|when|after|as soon as|if|then|until)\b", re.IGNORECASE)
 
 
 def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0", request_id: str = "") -> "Written":
@@ -170,12 +176,19 @@ def written_true(written: "Written", found: dict[str, Any]) -> None:
     work is not.
 
     A goal that works on its document has a review ahead of it whatever its fix does, so an update of one also says
-    nowhere, `next` included, that the goal will soon be done. A sentence that names its plan or its build may. Past its
-    document, "when it merges, the goal will be done" may be true, and is posted."""
+    nowhere, `next` included, that the goal will soon be done or nearly is. A sentence that names its plan or its build
+    may. Past its document, "when it merges, the goal will be done" may be true, and is posted.
+
+    What comes next (`next`) is read like the rest at every stage. Past the document, one sentence of it is left out:
+    the one that names what must happen first ("once it merges, the goal is done"). "The goal is done." names
+    nothing, so it says the goal is done now."""
     goal = found.get("goal") or {}
     left, done = int(goal.get("open_issues") or 0), bool(goal.get("done"))
     on_document = not done and goal.get("stage") in goal_types.KEPT_STAGES
-    says = f"{written.headline} {written.body}" + (f" {written.next}" if on_document else "")
+    then = (
+        written.next if on_document else " ".join(s for s in _SENTENCE.split(written.next) if not _CONDITION.search(s))
+    )
+    says = f"{written.headline} {written.body} {then}"
     aside = any(i.get("set_aside") for i in found.get("issues") or [])
     says_done = bool(CLAIMS_DONE.search(says)) and not (done and (aside or not left))
     if left and (says_done or CLAIMS_ALL.search(says)):
@@ -707,12 +720,50 @@ def plan_standing(goal: dict) -> dict | None:
     return {"version": (plan or {}).get("version"), "replanning": bool(plan and goal.get("plan_task_id"))}
 
 
-async def _checked(written: Written) -> dict | None:
+def _reached(text: "outbound.Checked | str") -> str:
+    """The text as it reached the writing pass, with what redaction took out left out: the pass keeps it as `before`
+    for a text it changed."""
+    if not isinstance(text, outbound.Checked):
+        return str(text)
+    [outcome] = outbound.writing_outcomes([text])
+    return (outcome.before if outcome is not None else "") or str(text)
+
+
+def _set_aside(text: "outbound.Checked | str", reason: str) -> None:
+    """Records that the writing pass's change to this text is not shown, the way the pass sets a rewrite of its own
+    aside (writing._last_step), so its record counts no rewrite and no cut the page does not have."""
+    if not isinstance(text, outbound.Checked):
+        return
+    for outcome in outbound.writing_outcomes([text]):
+        if outcome is not None and outcome.before:
+            outcome.text, outcome.before, outcome.kept, outcome.reason, outcome.left_out = (
+                outcome.before,
+                "",
+                False,
+                reason,
+                0,
+            )
+
+
+def _says_done(written: Written, found: dict[str, Any]) -> bool:
+    """Whether the update says its goal is done, or soon will be, while the facts say otherwise (written_true)."""
+    try:
+        written_true(written, found)
+    except UpdateError:
+        return True
+    return False
+
+
+async def _checked(written: Written, found: dict[str, Any]) -> dict | None:
     """Sends the update's words through the outbound pipeline before a person reads them: secrets redacted,
     and each text rewritten where the writing pass found something and its rewrite held. An update is shown
     on the goal's page and posted nowhere, and it is still model-written text for a person. Changes
     `written` in place. Returns the pass's record (writing.record, kind `update`), or None when the pass
     looked at nothing.
+
+    The pass runs after `written_true` read the model's words, so its words are read by the same rule (`found`: the
+    facts). A rewrite that makes a true update say its goal is done, such as "done with its review" cut to "done", is
+    set aside: the headline, the body and what comes next are shown as they reached the pass.
 
     A text the writing pass leaves nothing of keeps the words the model wrote, with any credential redaction
     took out left out, as `outbound.plain` does for Muxxy's own pages: the update is still saved, so the same state is not written again at the next pass.
@@ -739,7 +790,18 @@ async def _checked(written: Written) -> dict | None:
     except outbound.Blocked as err:
         log.warning("an update was left out: %s", err, extra={"problem": "work"})
         raise UpdateError(f"the update was left out: {err}") from err
-    written.headline, written.body, written.next = (str(text) for text in checked[:3])
+    read = ("headline", "body", "next")
+    rewritten = replace(written, **{part: str(text) for part, text in zip(read, checked[:3], strict=True)})
+    reached = replace(written, **{part: _reached(text) for part, text in zip(read, checked[:3], strict=True)})
+    if _says_done(rewritten, found) and not _says_done(reached, found):
+        log.warning(
+            "an update's rewrite said its goal was done, so the update is shown as it was before the rewrite",
+            extra={"problem": "outside"},
+        )
+        for text in checked[:3]:
+            _set_aside(text, "the rewrite said the goal was done")
+        rewritten = reached
+    written.headline, written.body, written.next = rewritten.headline, rewritten.body, rewritten.next
     for need, text in zip(written.needs_you, checked[3:], strict=True):
         need["what"] = str(text)
     passed = [text for text in checked if isinstance(text, outbound.Checked)]
@@ -880,7 +942,7 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     )
     written.needs_you += assignees.needs(found.get("not_assigned"), written.needs_you)
     written.needs_you += ready.needs(found.get("not_moved"), written.needs_you)
-    passed = await _checked(written)
+    passed = await _checked(written, found)
     saved = await asyncio.to_thread(_save, goal["id"], state, written, (plan or {}).get("version"))
     payload = {
         "goal_id": goal["id"],
