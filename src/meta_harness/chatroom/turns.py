@@ -75,12 +75,12 @@ def pick(seats: list[int]) -> int:
     return secrets.choice(seats)
 
 
-def _slots(conn: Connection, owner: str, parent: dict, skip: str = "") -> tuple[int, list[int]]:
-    """Number the thread's next automatic reply and list the seats that may take it, none when the thread is full.
+def _eligible(conn: Connection, owner: str, parent: dict, skip: str = "") -> list[int]:
+    """List the seats that may take the next automatic turn, none when the thread is full.
 
     Attempts count across consent changes, failed calls included. The last author and a seat that already tried this
     post are always left out. The first author and a seat already used in this round get a turn only when nobody else
-    is left, so a post in a thread with room is still answered.
+    is left.
     """
     root = parent["root_id"]
     used = conn.execute(
@@ -99,21 +99,21 @@ def _slots(conn: Connection, owner: str, parent: dict, skip: str = "") -> tuple[
             (owner, root),
         ).fetchone()
     ):
-        return slot, []
+        return []
     authors = conn.execute(
         "SELECT (SELECT seat FROM chatroom.chat_entry WHERE owner = %s AND id = %s), seat "
         "FROM chatroom.chat_entry WHERE owner = %s AND root_id = %s ORDER BY seq DESC LIMIT 1",
         (owner, root, owner, root),
     ).fetchone()
     if not authors:
-        return slot, []
+        return []
     first, last = authors
     tried = {seat for job, seat, post in used if post == parent["id"] and job != skip}
     able = [s for s in voices.SEATS if s not in {last, parent.get("seat"), *tried}]
     spoke = {seat for job, seat, _ in (used[:3] if slot <= 3 else used[3:]) if job != skip}
     if slot <= 3:
         spoke.add(first)
-    return slot, [s for s in able if s not in spoke] or able
+    return [s for s in able if s not in spoke] or able
 
 
 def _proposal(conn: Connection, owner: str, parent: dict) -> dict | None:
@@ -135,8 +135,13 @@ def _proposal(conn: Connection, owner: str, parent: dict) -> dict | None:
     return found[0] if found else None
 
 
-def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False, ask_any: bool = False) -> None:
-    """Invite the speaker the owner asked for or reserve one automatic slot. Prose never requests a turn.
+def _choice(entry: dict) -> bool:
+    """Only a person's insight or proposal or a new thread from a run can draw a counterpoint."""
+    return entry["kind"] in ("insight", "proposal") and (not entry["seat"] or not entry["parent_id"])
+
+
+def invite(conn: Connection, owner: str, entry: dict, *, ask_any: bool = False) -> None:
+    """Invite one answer to a direct request or one possible counterpoint to a new choice.
 
     With ask_any, the agent the owner replied to answers. For any other message the model picks who does.
     """
@@ -146,20 +151,17 @@ def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False
     pair = entry.get("pair")
     if (pair and pair.get("stopped_at")) or entry["kind"] == "decision":
         return
-    if not entry.get("seat") and (entry.get("ask") or ask_any) and entry["kind"] == "message":
+    comparison = pair and not entry["parent_id"]
+    if not entry["seat"] and (entry["ask"] or ask_any or comparison) and entry["kind"] == "message":
         seat = entry["ask"]
         if not seat and entry["parent_id"]:
             seat = store.get(conn, owner, entry["parent_id"])["seat"]
         queue(conn, room, "direct", f"direct:{entry['id']}", seat, entry)
         return
-    if not successor and entry["kind"] == "message" and (not pair or entry.get("parent_id")):
+    if not _choice(entry) or (_proposal(conn, owner, entry) or {}).get("settled"):
         return
-    if (_proposal(conn, owner, entry) or {}).get("settled"):
-        return
-    slot, eligible = _slots(conn, owner, entry)
-    if eligible:
-        seat = entry["ask"] if entry.get("ask") in eligible else pick(eligible)
-        queue(conn, room, "auto", f"auto:{entry['root_id']}:{slot}", seat, entry)
+    if eligible := _eligible(conn, owner, entry):
+        queue(conn, room, "auto", f"auto:{entry['id']}", pick(eligible), entry)
 
 
 def _same(a: dict, b: dict) -> bool:
@@ -265,7 +267,7 @@ def _matches(conn: Connection, t: dict, history: list[dict], sources: list[dict]
         latest, root = thread[0], thread[-1]
         if root["parent_id"] or not score(thread)[0]:
             continue
-        _, eligible = _slots(conn, t["owner"], latest)
+        eligible = _eligible(conn, t["owner"], latest)
         if (_proposal(conn, t["owner"], latest) or {}).get("settled"):
             eligible = []
         matches.append(
@@ -310,10 +312,14 @@ def context(conn: Connection, t: dict, scopes: list[dict], evidence: list[dict])
     related = [e for e in history if e["id"] not in thread and wanted & _terms(e)]
     related.sort(key=lambda e: len(wanted & _terms(e)), reverse=True)
     if t["kind"] == "auto":
-        _, eligible = _slots(conn, owner, parent, t["id"])
+        # A previous version may have queued another reply to an agent's answer.
+        if not _choice(parent):
+            raise errors.NotNow()
+        eligible = _eligible(conn, owner, parent, t["id"])
         if not eligible:
             raise errors.NotNow()
-        t["seat"] = next((s for s in (parent["ask"], t["seat"]) if s in eligible), None) or pick(eligible)
+        if t["seat"] not in eligible:
+            t["seat"] = pick(eligible)
         conn.execute(
             "UPDATE chatroom.chat_turn SET seat = %s WHERE owner = %s AND id = %s", (t["seat"], owner, t["id"])
         )
@@ -325,7 +331,7 @@ def context(conn: Connection, t: dict, scopes: list[dict], evidence: list[dict])
         t["seat"],
         sources=list(chosen.values()),
         required=required,
-        owed=t["kind"] == "auto",
+        automatic=t["kind"] == "auto",
         developer=developer,
     )
 
@@ -363,7 +369,7 @@ def publish(
     post: dict,
     made_by: CallProvenance,
 ) -> dict | None:
-    """Check the exact destination and remaining slots again, then save the post and successor together. made_by: the
+    """Check the exact destination and remaining slots again, then save the post. made_by: the
     model call that wrote the post, kept in its source beside the call of the run it cites. None: the room has the same
     words about the same records already."""
     owner, scope = t["owner"], scopes[0]
@@ -378,7 +384,7 @@ def publish(
         if not _same(scope, target) or bool(parent.get("pair")) != (len(scopes) == 2):
             raise errors.NotNow()
         if t["kind"] != "direct":
-            if fields["seat"] not in _slots(conn, owner, parent, t["id"])[1]:
+            if fields["seat"] not in _eligible(conn, owner, parent, t["id"]):
                 raise errors.NotNow()
             if (_proposal(conn, owner, parent) or {}).get("settled"):
                 raise errors.NotNow()
@@ -408,5 +414,6 @@ def publish(
         "WHERE owner = %s AND id = %s",
         (entry["root_id"], parent_id, fields["seat"], Jsonb(ids), entry["id"], owner, t["id"]),
     )
-    invite(conn, owner, entry, successor=True)
+    if t["kind"] == "note" and not parent_id:
+        invite(conn, owner, entry)
     return entry

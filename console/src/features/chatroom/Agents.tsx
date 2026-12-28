@@ -51,7 +51,7 @@ export function Agents({ room }: { room: Room }) {
           {room.agents.length > 0 && (
             <Stack gap={4}>
               <Title order={2} size="h4">Your architects</Title>
-              <Text size="sm">Your architects can start a discussion during planning, document review or coding. They record insights and propose decisions. Only you can settle them.</Text>
+              <Text size="sm">Your architects point out lasting design tradeoffs and answer your direct questions. Another architect may offer one counterpoint. Only you can settle a decision.</Text>
             </Stack>
           )}
           {room.agents.map((agent) => (

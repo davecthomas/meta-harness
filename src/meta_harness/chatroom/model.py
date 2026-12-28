@@ -2,8 +2,7 @@
 owner confirmed, on that owner's keys, and both jobs spend from the same two limits.
 
 The room serializes turns for an owner. The ledger counts the costs the gateway reports, so a call already
-under way can take a balance past zero. A writing check never buys its speaker another call. When it withholds an
-automatic reply, another seat tries, within the thread's room (agents.py).
+under way can take a balance past zero. An architect decides whether to speak in the call that writes the post.
 """
 
 from collections.abc import Callable, Sequence
@@ -45,7 +44,7 @@ class Call:
 
 
 # A full proposal is about 500 tokens, and a model that cannot stop thinking spends the rest on that. An architect
-# restates a run's records, so none: thinking counts toward the answer's limit, and once used all of it. The largest
+# reads a run's records with thinking off: thinking counts toward the answer's limit, and once used all of it. The largest
 # request is a turn on a note with five matching threads, with tools.CONTEXT_BYTES of records, which the tests hold to
 # this.
 TURN = Call(max_tokens=2048, max_bytes=16384, thinking="off", seconds=ai.SECONDS, changed=MODEL_CHANGED)

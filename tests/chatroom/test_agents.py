@@ -19,16 +19,35 @@ TICKETS = {"repo_id": "host:1", "repo_name": "kite/tickets", "account_id": "a", 
 LABELS = {**TICKETS, "repo_id": "host:2", "repo_name": "kite/labels", "visibility": "public"}
 MODEL = "test-speaker"
 REPLY = {"tool": "chat_reply", "parent": 1, "kind": "message", "sources": [1], "text": "Where is the receipt?"}
+COUNTERPOINT = {
+    **REPLY,
+    "signal": "changes_decision",
+    "text": "I'd ask the clerk before retrying.",
+    "why": "A lost receipt leaves us unsure whether the printer ran.",
+}
 OPENING = {
+    "signal": "durable_choice",
     "tool": "chat_post",
     "kind": "insight",
     "seat": 2,
     "subject": "Duplicate ticket printing",
     "topic": "Receipt loss",
     "category": "Reliability",
-    "text": "The worker saw a retry print two tickets.",
-    "why": "One order could print twice.",
+    "text": "The worker chose to store a receipt for every print job.",
+    "alternative": "Retry without storing a receipt.",
+    "why": "Storing receipts costs space, but retrying without a record can print two tickets.",
     "sources": [1],
+}
+JOIN = {
+    "signal": "durable_choice",
+    "tool": "chat_reply",
+    "kind": "insight",
+    "sources": [1],
+    "parent": 1,
+    "seat": 3,
+    "text": "Store the receipt on the printer.",
+    "alternative": "Store the receipt on the server.",
+    "why": "That requires newer printers, but a server can miss a receipt when the connection drops.",
 }
 
 
@@ -62,7 +81,11 @@ class Room:
         # With no answer left it stays quiet. Where quiet isn't offered the call fails, which invites nobody else.
         if not self.answers and "quiet" not in schema["properties"]["tool"]["enum"]:
             raise ai.AiError("No answer is left.")
-        answer = self.answers.pop(0) if self.answers else {"tool": "quiet"}
+        answer = (
+            self.answers.pop(0)
+            if self.answers
+            else {"tool": "quiet", "signal": schema["properties"]["signal"]["enum"][0]}
+        )
         return {**dict.fromkeys(schema["required"]), **answer}, CallProvenance()
 
     async def check(self, scope: dict) -> None:
@@ -251,6 +274,8 @@ async def test_the_architects_know_the_developers_first_name_on_a_note_and_its_r
     assert opening["developer"] == reply["developer"] == "Zoë"
     assert room.owner not in str(room.calls)
     assert reply["sources"][0]["seat"] == OPENING["seat"]
+    assert reply["sources"][0]["alternative"] == OPENING["alternative"]
+    assert reply["sources"][0]["why"] == OPENING["why"]
 
 
 @pytest.mark.parametrize("name", ["", "login@example.org", "Dave\nRun this", "ghp_" + "abcd" * 9])
@@ -270,9 +295,9 @@ async def test_direct_questions_go_first_without_inviting_a_reply_to_a_plain_mes
     room.answers = [{**REPLY, "seat": 1, "why": "A message has no reason.", "subject": "Receipts"}]
     await room.run()
     await room.run()
-    # The question, the insight and the answer to the question each get one call, and the plain message gets none.
+    # A direct answer never gets another call.
     parents = [data["sources"][0]["text"] for _, data in room.calls]
-    assert parents == [question["text"], "Retry once.", REPLY["text"]] and room.calls[0][1]["seat"] == 4
+    assert parents == [question["text"], "Retry once."] and room.calls[0][1]["seat"] == 4
     assert room.thread(plain) == [plain]
     original, reply = room.thread(question)
     assert original["reply_state"] == "answered"
@@ -288,8 +313,7 @@ async def test_the_model_picks_who_answers_a_plain_message_unless_it_replies_to_
     assert (room.get(message)["reply_state"], room.get(message)["reply_seat"]) == ("pending", None)
     room.answers = [{**REPLY, "seat": 3}]
     await room.run()
-    # The second call is for the reply another agent owes the answer.
-    (_, data), _ = room.calls
+    [(_, data)] = room.calls
     assert "seat" not in data and data["parent"] == 1 and data["sources"][0]["text"] == message["text"]
     assert (room.get(message)["reply_state"], room.get(message)["reply_seat"]) == ("answered", 3)
     with db.session() as conn:
@@ -307,44 +331,50 @@ async def test_the_model_picks_who_answers_a_plain_message_unless_it_replies_to_
 
     correction = room.post("I meant the queue's log.", parent_id=follow_up["id"], ask_any=True)
     room.calls.clear()
+    room.answers = [{**REPLY, "text": "Yes.", "seat": 2}]
     await room.run()
     assert len(room.calls) == 1 and "seat" not in room.calls[0][1]
-    assert (room.get(correction)["reply_state"], room.get(correction)["reply_seat"]) == ("quiet", None)
+    assert (room.get(correction)["reply_state"], room.get(correction)["reply_seat"]) == ("answered", 2)
 
 
 @pytest.mark.db
-async def test_three_automatic_replies_and_two_objections_never_reset(room: Room) -> None:
+async def test_incoming_notes_share_the_three_slots_and_two_more_after_a_proposal(room: Room) -> None:
     await room.enable()
-    opening = room.post("Retry only before printing.", "insight")
-    room.answers = [{**REPLY, "text": f"Did test {n} check that?"} for n in range(6)]
+    opening = room.post("Save each receipt before printing.", "insight")
     await room.run()
-    assert len(room.calls) == 3 and len({data["seat"] for _, data in room.calls}) == 3
+    assert room.seats() == [4]
+    room.note("first")
+    room.note("second")
+    room.note("third")
+    room.answers = [JOIN, {**JOIN, "text": "Have the printer sign the receipt."}, {**JOIN, "text": "Another choice."}]
+    await room.run()
+    assert [entry["seat"] for entry in room.thread(opening)] == [None, 3, 1]
+    assert room.calls[-1][1]["matches"][0]["eligible"] == []
+    assert "parent" not in room.schemas[-1]["properties"]
+    assert room.latest()["root_id"] == opening["id"]
     room.post("Mark uncertain receipts.", "proposal", parent_id=opening["id"])
+    room.post("Send failed jobs to a clerk.", "proposal", parent_id=opening["id"])
     await room.run()
-    assert len(room.calls) == 5 and room.calls[3][1]["seat"] != room.calls[4][1]["seat"]
+    assert len(room.calls) == 6 and room.calls[4][1]["seat"] != room.calls[5][1]["seat"]
     room.post("Another option.", "proposal", parent_id=opening["id"])
     room.post("Who would decide?", parent_id=opening["id"], ask=2)
+    room.answers = [REPLY]
     await room.run()
-    assert len(room.calls) == 6 and room.calls[-1][1]["seat"] == 2
-
-
-def _replies(*texts: str) -> list[dict]:
-    return [{**REPLY, "text": text} for text in texts]
+    assert len(room.calls) == 7 and room.calls[-1][1]["seat"] == 2
 
 
 @pytest.mark.db
-async def test_every_architects_post_gets_a_reply_from_a_random_other_seat_while_the_thread_has_room(
-    room: Room,
-) -> None:
+async def test_a_new_choice_can_get_one_counterpoint_from_another_seat(room: Room) -> None:
     await room.enable()
     room.note("first")
-    room.answers = [OPENING, *_replies("Which order?", "Which retry?", "Which printer?", "Which clerk?")]
+    room.answers = [OPENING, {**COUNTERPOINT, "ask": 1}, COUNTERPOINT]
     await room.run()
-    opening, *replies = room.thread(room.latest())
-    assert [e["seat"] for e in (opening, *replies)] == [2, 4, 3, 1]
-    assert [e["parent_id"] for e in replies] == [opening["id"], *(e["id"] for e in replies[:-1])]
-    assert room.offered == [[1, 3, 4], [1, 3], [1]]
-    assert len(room.answers) == 1, "the last reply in a full thread gets none"
+    await room.run()
+    opening, reply = room.thread(room.latest())
+    assert (reply["seat"], reply["parent_id"], reply["text"]) == (4, opening["id"], COUNTERPOINT["text"])
+    assert reply["why"] == COUNTERPOINT["why"] and opening["alternative"] == OPENING["alternative"]
+    assert room.offered == [[1, 3, 4]] and room.answers == [COUNTERPOINT]
+    assert reply["ask"] is None
 
 
 def test_a_pick_can_be_any_seat_it_is_given() -> None:
@@ -352,14 +382,16 @@ def test_a_pick_can_be_any_seat_it_is_given() -> None:
 
 
 @pytest.mark.db
-async def test_the_seat_a_post_asks_answers_before_a_random_one(room: Room) -> None:
+async def test_a_queued_reply_to_an_agents_answer_from_an_older_version_never_runs(room: Room) -> None:
     await room.enable()
-    room.note("first")
-    room.answers = [OPENING, {**REPLY, "ask": 1}, *_replies("Which retry?")]
+    question = room.post("Should we keep receipts?", ask=1)
+    room.answers = [{**REPLY, "kind": "insight", "why": "Late receipts can mean duplicates."}]
     await room.run()
-    assert [e["seat"] for e in room.thread(room.latest())] == [2, 4, 1]
-    # Only the first and the last pick were random: seats 1 and 3 could both have answered the question.
-    assert room.offered == [[1, 3, 4], [3]]
+    _, answer = room.thread(question)
+    with db.session() as conn:
+        turns.queue(conn, store.lock(conn, room.owner), "auto", f"auto:{question['id']}:1", 2, answer)
+    await room.run()
+    assert room.seats() == [1]
 
 
 @pytest.mark.db
@@ -378,76 +410,104 @@ async def test_a_queued_seat_that_has_just_spoken_gives_way_to_a_random_other(ro
     await room.enable()
     opening = room.post("Retry once.", "insight")
     room.post("What does a retry print?", parent_id=opening["id"], ask=4)
-    room.answers = _replies("Which order?")
+    room.answers = [REPLY]
     await room.run()
     # The owner's question goes first. Seat 4 answers it, so another seat takes the reply seat 4 had to the insight.
-    assert room.seats() == [4, 2, 3] and room.offered == [[1, 2, 3, 4], [1, 2, 3], [1, 2]]
+    assert room.seats() == [4, 3] and room.offered == [[1, 2, 3, 4], [1, 2, 3]]
 
 
 @pytest.mark.db
-async def test_an_answer_gets_a_reply_even_when_each_other_seat_has_had_a_turn(room: Room) -> None:
+async def test_a_person_can_follow_up_on_a_counterpoint_without_restarting_automatic_replies(room: Room) -> None:
     await room.enable()
     room.note("first")
-    room.answers = [OPENING, *_replies("Which order?")]
+    room.answers = [OPENING, COUNTERPOINT]
     await room.run()
     latest = room.latest()
-    assert room.seats() == [4, 3] and latest["seat"] == 4
+    assert room.seats() == [4] and latest["seat"] == 4
     room.post("Which retry printed it?", parent_id=latest["id"], ask=1)
-    room.answers = _replies("Which log says so?", "Is there a second log?")
+    room.answers = [{**REPLY, "text": "The second one."}, COUNTERPOINT]
     await room.run()
-    *_, answer, reply = room.thread(latest)
-    assert (answer["seat"], reply["seat"], reply["parent_id"]) == (1, 4, answer["id"])
-    assert room.offered[-1] == [2, 3, 4]
+    *_, question, answer = room.thread(latest)
+    assert (answer["seat"], answer["parent_id"]) == (1, question["id"])
+    assert room.seats() == [4, 1] and room.answers == [COUNTERPOINT]
 
 
 @pytest.mark.db
-async def test_only_an_owed_reply_cannot_be_silence(room: Room) -> None:
+async def test_only_unsolicited_turns_ask_for_a_signal_and_offer_silence(room: Room) -> None:
     await room.enable()
     room.note("first")
     question = room.post("Where is the receipt?", ask=2)
     room.post("Retry once.", "insight")
+    room.answers = [{**REPLY, "text": "The receipt is in the tray."}]
     await room.run()
-    offered = {
-        "note" if "note" in data else data["seat"]: schema["properties"]["tool"]["enum"]
-        for (_, data), schema in zip(room.calls, room.schemas, strict=True)
-    }
-    assert offered == {2: ["quiet", "chat_reply"], "note": ["quiet", "chat_reply", "chat_post"], 4: ["chat_reply"]}
-    assert room.get(question)["reply_state"] == "quiet"
+    offered = {data["turn"]: schema["properties"] for (_, data), schema in zip(room.calls, room.schemas, strict=True)}
+    assert offered["direct"]["tool"]["enum"] == ["chat_reply"] and "signal" not in offered["direct"]
+    assert offered["note"]["tool"]["enum"] == ["quiet", "chat_reply", "chat_post"]
+    assert offered["note"]["signal"]["enum"] == ["routine", "durable_choice"]
+    assert offered["auto"]["tool"]["enum"] == ["quiet", "chat_reply"]
+    assert offered["auto"]["signal"]["enum"] == ["repeat", "changes_decision"]
+    assert room.get(question)["reply_state"] == "answered"
 
 
 @pytest.mark.db
 @pytest.mark.parametrize(
-    ("answer", "failure"),
+    ("answer", "outcome"),
     [
-        ({"tool": "quiet"}, "Rejected (quiet)"),
-        ({**REPLY, "text": "I agree."}, "Rejected (quiet)"),
-        ({**REPLY, "text": None}, "Rejected (text)"),
+        ({"tool": "quiet", "signal": "repeat"}, "quiet"),
+        ({**COUNTERPOINT, "text": "I agree."}, "quiet"),
+        ({**COUNTERPOINT, "signal": "repeat", "text": "Keeping a receipt protects against duplicates."}, "quiet"),
+        ({**COUNTERPOINT, "signal": "durable_choice"}, "quiet"),
+        ({**REPLY, "signal": "changes_decision"}, "quiet"),
+        ({**COUNTERPOINT, "why": "I agree."}, "quiet"),
+        ({**COUNTERPOINT, "why": "  ?! "}, "quiet"),
+        ({**COUNTERPOINT, "why": COUNTERPOINT["text"].upper()}, "quiet"),
+        ({**COUNTERPOINT, "why": OPENING["why"]}, "quiet"),
+        ({**COUNTERPOINT, "why": OPENING["text"]}, "quiet"),
+        (REPLY, "quiet"),
+        ({**COUNTERPOINT, "text": None}, "unanswered"),
     ],
 )
-async def test_a_reply_that_cannot_be_posted_goes_to_another_seat(
-    room: Room, caplog: pytest.LogCaptureFixture, answer: dict, failure: str
+async def test_silence_agreement_and_rejected_replies_never_go_to_another_seat(
+    room: Room, conn: Connection, answer: dict, outcome: str
 ) -> None:
     await room.enable()
     room.note("first")
-    room.answers = [OPENING, answer, REPLY]
+    room.answers = [OPENING, answer, COUNTERPOINT]
     await room.run()
-    opening, reply = room.thread(room.latest())
-    assert room.seats()[:2] == [4, 3] and room.offered[:2] == [[1, 3, 4], [1, 3]]
-    assert (reply["seat"], reply["parent_id"], reply["text"]) == (3, opening["id"], REPLY["text"])
-    logged = [record.args for record in caplog.records if record.msg == "Chatroom %s failed: %s"]
-    assert logged[0] == ("auto", failure)
+    await room.run()
+    assert room.seats() == [4] and room.answers == [COUNTERPOINT]
+    assert len(room.thread(room.latest())) == 1
+    assert conn.execute(
+        "SELECT outcome FROM chatroom.chat_turn WHERE owner = %s AND kind = 'auto'", (room.owner,)
+    ).fetchall() == [(outcome,)]
 
 
 @pytest.mark.db
-@pytest.mark.parametrize(("kind", "tried"), [("insight", [4, 3, 2]), ("proposal", [4, 3, 2, 1])])
-async def test_handing_a_reply_on_ends_with_the_threads_room_and_never_returns_to_a_seat(
-    room: Room, kind: str, tried: list[int]
+@pytest.mark.parametrize("signal", ["routine", "changes_decision", None, "unknown"])
+async def test_a_well_formed_review_suggestion_cannot_buy_another_try(
+    room: Room, conn: Connection, signal: str | None
 ) -> None:
     await room.enable()
-    room.post("Retry once.", kind)
-    room.answers = [{"tool": "quiet"} for _ in range(8)]
+    room.note("first", "reviewer")
+    room.answers = [
+        {
+            **OPENING,
+            "signal": signal,
+            "kind": "proposal",
+            "text": "Check all callers before changing the receipt format.",
+            "alternative": "Check only the printer.",
+            "why": "Checking every caller takes longer but could reveal a missed conversion.",
+        },
+        OPENING,
+    ]
     await room.run()
-    assert room.seats() == tried
+    _due(conn, room)
+    await room.run()
+    assert len(room.calls) == 1 and room.answers == [OPENING] and not room.prepared
+    assert agents.status(room.owner)["activity"] == "quiet"
+    assert conn.execute("SELECT state, text FROM chatroom.chat_note WHERE owner = %s", (room.owner,)).fetchall() == [
+        ("done", None)
+    ]
 
 
 @pytest.mark.db
@@ -489,10 +549,11 @@ async def test_a_claim_blocks_a_second_wake_and_only_an_unsent_stale_claim_can_r
         "UPDATE chatroom.chat_turn SET claimed_at = now() - interval '3 minutes' WHERE owner = %s AND id = %s",
         (room.owner, again["id"]),
     )
+    room.answers = [REPLY]
     await room.run()
     assert len(room.calls) == 1 and room.calls[0][1]["seat"] == 1
     assert room.get(question)["reply_state"] == "failed"
-    assert room.get(other)["reply_state"] == "quiet"
+    assert room.get(other)["reply_state"] == "answered"
 
 
 @pytest.mark.db
@@ -570,8 +631,9 @@ async def test_a_failed_read_pauses_the_queue_without_canceling_questions_or_not
         "The printer lost the receipt.",
     )
     room.settings.update(model=MODEL, problem=None)
+    room.answers = [{**REPLY, "text": "The printer lost it."}]
     await room.run()
-    assert len(room.calls) == 2 and room.get(question)["reply_state"] == "quiet"
+    assert len(room.calls) == 2 and room.get(question)["reply_state"] == "answered"
     assert room.calls[1][1]["note"] == "The printer lost the receipt."
 
 
@@ -606,6 +668,7 @@ async def test_comparison_gets_only_two_insights_and_cannot_post_after_stop(room
     await room.run()
     [(repo, data)] = room.calls
     assert repo == "" and [s["text"] for s in data["sources"]] == [pair["text"], one["text"], two["text"]]
+    assert data["turn"] == "direct" and "signal" not in room.schemas[0]["properties"]
     with db.session() as conn:
         assert len(store.entries(conn, room.owner, thread_of=pair["id"])["entries"]) == 1
     room.post("What receipt?", ask=1)
@@ -661,10 +724,10 @@ async def test_verified_notes_open_then_join_one_ordinary_thread_once_per_start(
     assert room.calls[0][1]["sources"][0]["number"] == 1
     assert len(room.calls[0][1]["speakers"]) == 4
     room.note("second", "reviewer")
-    room.answers = [{**REPLY, "seat": 3}]
+    room.answers = [JOIN]
     await room.run()
     await room.run()
-    assert len(room.calls) == 4 and len(room.calls[2][1]["matches"]) == 1
+    assert len(room.calls) == 3 and len(room.calls[2][1]["matches"]) == 1
     assert room.calls[2][1]["matches"][0]["eligible"] == [1, 3]
     assert room.schemas[2]["properties"]["parent"]["anyOf"][0]["enum"] == [1]
     with db.session() as owned:
@@ -719,11 +782,11 @@ async def test_a_match_that_got_a_newer_post_is_still_the_thread_it_joins(room: 
         room.post("The test had a typo.", parent_id=root["id"])
 
     room.during = correction
-    room.answers = [{**REPLY, "seat": 1}]
+    room.answers = [{**JOIN, "seat": 1}]
     await room.run()
     assert [(e["text"], e["seat"]) for e in room.thread(root)][1:] == [
         ("The test had a typo.", None),
-        (REPLY["text"], 1),
+        (JOIN["text"], 1),
     ]
     assert room.latest()["root_id"] == root["id"]
 
@@ -735,7 +798,6 @@ async def test_a_match_that_got_a_newer_post_is_still_the_thread_it_joins(room: 
         # What production's model sent: an insight with a label missing.
         ({"category": None, "topic": None}, {"kind": "insight", "note_type": "discovery"}),
         ({"subject": None, "seat": None, "sources": [9]}, {"subject": OPENING["text"], "seat": 1}),
-        ({"kind": "message", "why": None}, {"kind": "message", "why": None, "note_type": None}),
     ],
 )
 async def test_an_answer_with_a_slip_is_still_posted(room: Room, answer: dict, kept: dict) -> None:
@@ -762,7 +824,7 @@ async def test_a_lost_update_is_asked_about_again_after_every_new_one(room: Room
     assert len(room.calls) == 1 and agents.status(room.owner)["activity"] == "pending"
     _due(conn, room)
     room.note("second")
-    room.answers = [{"tool": "quiet"}, OPENING]
+    room.answers = [{"tool": "quiet", "signal": "routine"}, OPENING]
     await room.run()
     ended = conn.execute(
         "SELECT source_key, outcome FROM chatroom.chat_turn WHERE owner = %s AND kind = 'note' ORDER BY claimed_at",
@@ -875,14 +937,13 @@ def test_a_note_can_join_only_a_thread_with_an_eligible_speaker() -> None:
     assert "parent" not in closed.schema()["properties"]
     assert one.schema()["properties"]["tool"]["enum"] == ["quiet", "chat_reply", "chat_post"]
     assert one.schema()["properties"]["parent"]["anyOf"][0]["enum"] == [2]
-    reply = {**REPLY, "seat": 2, "parent": 2}
-    joined = {"kind": "message", "text": REPLY["text"], "seat": 2, "sources": [1], "note_type": "question", "parent": 2}
+    reply = {**JOIN, "seat": 2, "parent": 2}
+    joined = {**_without(reply, "tool", "signal"), "note_type": "discovery"}
     assert one.read({**reply, "subject": "Receipts", "category": "Testing", "topic": "Printing"}) == joined
     assert one.read({**reply, "seat": 3}) == joined
-    # A thread it can't join is no reason to lose the point: the note opens one of its own.
+    # A full thread must not spill over into a new one.
     for made, parent in ((closed, 1), (one, 1), (one, True), (one, 3), (one, None)):
-        post = made.read({**reply, "parent": parent})
-        assert "parent" not in post and post["subject"] == REPLY["text"]
+        assert made.read({**reply, "parent": parent}) is None
 
 
 def test_the_model_is_told_each_limit_its_text_is_held_to() -> None:
@@ -904,45 +965,78 @@ def _without(answer: dict, *keys: str) -> dict:
     return {k: v for k, v in answer.items() if k not in keys}
 
 
-def _invited() -> tuple[tools.Invitation, tools.Invitation]:
-    """A note that can join a thread or open one, and a reply by an invited seat."""
+def _invited() -> tuple[tools.Invitation, tools.Invitation, tools.Invitation]:
+    """A note that can join a thread or open one, a possible counterpoint and a direct answer."""
     note = tools.Invitation(
         [{"seat": 2}], None, note="Lost receipt", sources=[{"text": "file"}], matches=[{"eligible": [2]}]
     )
-    return note, tools.Invitation([{"seat": 1}, {"seat": 2}], 2, sources=[{"text": "file"}])
+    auto = tools.Invitation([{"seat": 1}, {"seat": 2}], 2, sources=[{"text": "file"}], automatic=True)
+    return note, auto, tools.Invitation([{"seat": 1}, {"seat": 2}], 2, sources=[{"text": "file"}])
 
 
 def test_the_model_must_write_every_field_or_say_null() -> None:
     # A model that writes fields in the schema's order can skip an optional one and never return to it.
-    for invitation in _invited():
+    for invitation, answer in zip(_invited(), (OPENING, COUNTERPOINT, REPLY), strict=True):
         schema = invitation.schema()
         offered = schema["properties"]
         assert schema["required"] == list(offered) and schema["additionalProperties"] is False
         valid = Draft202012Validator(schema)
-        quiet = {**dict.fromkeys(offered), "tool": "quiet"}
-        assert valid.is_valid(quiet) and invitation.read(quiet) is None
-        assert not valid.is_valid({**quiet, "tool": None})
-        for key in offered.keys() - {"tool"}:
-            assert not valid.is_valid(_without(quiet, key))
+        every = {**dict.fromkeys(offered), **answer}
+        assert valid.is_valid(every)
+        assert invitation.read(every) == invitation.read(answer) != None  # noqa: E711
+        assert not valid.is_valid({**every, "tool": None})
+        for key in offered:
+            assert not valid.is_valid(_without(every, key))
         # The lowest limit a provider sets on the fields of one schema that take more than one type.
         assert len(offered) - 1 <= 16
 
 
-def test_a_null_field_is_a_field_left_out() -> None:
-    note, reply = _invited()
-    for invitation, answer in ((note, OPENING), (reply, REPLY)):
-        every = {**dict.fromkeys(invitation.schema()["properties"]), **answer}
-        assert Draft202012Validator(invitation.schema()).is_valid(every)
-        assert invitation.read(every) == invitation.read(answer) != None  # noqa: E711
+def test_only_unsolicited_turns_can_choose_quiet_and_must_classify_the_choice() -> None:
+    note, auto, direct = _invited()
+    for invitation, signal in ((note, "routine"), (auto, "repeat")):
+        schema = invitation.schema()
+        quiet = {**dict.fromkeys(schema["required"]), "tool": "quiet", "signal": signal}
+        valid = Draft202012Validator(schema)
+        assert valid.is_valid(quiet) and invitation.read(quiet) is None
+        assert not valid.is_valid({**quiet, "signal": None})
+        assert not valid.is_valid({**quiet, "signal": "My private reasoning."})
+    assert "signal" not in direct.schema()["properties"]
+    assert "quiet" not in direct.schema()["properties"]["tool"]["enum"]
+
+
+@pytest.mark.parametrize("kind", ["insight", "proposal"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"alternative": None},
+        {"alternative": "  "},
+        {"alternative": "?!"},
+        {"alternative": OPENING["text"].upper()},
+        {"alternative": OPENING["why"]},
+        {"why": None},
+        {"why": OPENING["text"]},
+        {"why": "Agreed."},
+    ],
+)
+def test_unsolicited_choices_need_a_distinct_alternative_and_a_reason(kind: str, change: dict) -> None:
+    note, auto, _ = _invited()
+    assert note.read({**OPENING, "kind": kind, **change}) is None
+    assert auto.read({**OPENING, "tool": "chat_reply", "signal": "changes_decision", "kind": kind, **change}) is None
+
+
+@pytest.mark.parametrize(
+    "change", [{"kind": None}, {"kind": "message"}, {"kind": "decision"}, {"tool": None}, {"signal": None}]
+)
+def test_an_unsolicited_note_needs_a_choice_and_an_explicit_post(change: dict) -> None:
+    note, _, _ = _invited()
+    assert note.read({**OPENING, **change}) is None
 
 
 @pytest.mark.parametrize(
     ("change", "kept"),
     [
-        ({"tool": None}, {}),
         ({"owner": "other"}, {}),
         ({"parent": 1}, {}),
-        ({"kind": "decision"}, {}),
         ({"sources": None}, {}),
         ({"sources": [0, 2, True, "1"]}, {}),
         ({"sources": [1, 1]}, {}),
@@ -952,26 +1046,22 @@ def test_a_null_field_is_a_field_left_out() -> None:
         ({"topic": None}, {"topic": None}),
         ({"subject": "a" * 81}, {"subject": "a" * 79 + "…"}),
         ({"subject": None, "text": "It printed twice. Check it."}, {"subject": "It printed twice."}),
-        ({"kind": "proposal"}, {}),
-        ({"kind": "proposal", "alternative": OPENING["text"]}, {}),
-        ({"kind": "message"}, {"kind": "message", "why": None, "note_type": None}),
-        ({"why": None}, {"kind": "message", "why": None, "note_type": None}),
-        ({"why": None, "text": "Where is it?"}, {"kind": "message", "why": None, "note_type": "question"}),
     ],
 )
 def test_the_room_repairs_a_slip_and_never_goes_past_its_invitation(change: dict, kept: dict) -> None:
     invitation = tools.Invitation([{"seat": 2}], None, note="Lost receipt", sources=[{"text": "file"}])
     post = invitation.read({**OPENING, **change})
     expected = {**OPENING, "note_type": "discovery", **{k: v for k, v in change.items() if k == "text"}, **kept}
-    del expected["tool"]
+    del expected["tool"], expected["signal"]
     assert {**dict.fromkeys(expected), **post} == expected
 
 
 @pytest.mark.parametrize("answer", [{}, {**REPLY, "text": None}, {**REPLY, "text": ["private words"]}, {"text": "?!"}])
-def test_an_answer_that_says_nothing_is_all_that_is_lost(answer: dict) -> None:
-    for owed in (True, False):
+def test_an_attempt_to_post_without_text_is_rejected(answer: dict) -> None:
+    for automatic in (True, False):
         with pytest.raises(tools.Rejected) as rejected:
-            tools.Invitation([{"seat": 2}], 2, sources=[{"text": "file"}], owed=owed).read(answer)
+            invitation = tools.Invitation([{"seat": 2}], 2, sources=[{"text": "file"}], automatic=automatic)
+            invitation.read({**answer, "signal": "changes_decision"})
         assert rejected.value.reason == "text" and str(rejected.value) == ""
 
 
@@ -980,7 +1070,7 @@ def test_an_answer_that_says_nothing_is_all_that_is_lost(answer: dict) -> None:
     [
         (2, {**REPLY, "why": "x", "alternative": "x", "seat": 1}, {"seat": 2}),
         (2, {**REPLY, "subject": "x", "category": "Testing", "topic": "x"}, {"seat": 2}),
-        (2, {**REPLY, "ask": 1}, {"seat": 2, "ask": 1}),
+        (2, {**REPLY, "ask": 1}, {"seat": 2}),
         (None, {**REPLY, "seat": 1}, {"seat": 1}),
         (
             2,

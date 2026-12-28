@@ -39,10 +39,10 @@ export const PLANNING_TOOLS = ["plan_issue", "plan_summary"] as const;
 
 export const NOTE_LIMIT = 300;
 const NOTE_INSTRUCTIONS =
-	" If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
-	"The repository's AGENTS.md or CLAUDE.md is worth a note too: when your work changes it, goes against a rule there, " +
-	"was decided by one or goes past what it covers, name the rule and say why. " +
-	"Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.";
+	" Add a chat note only for an architectural choice that will guide future work. " +
+	"Name the options, what each costs and what future developers would do differently. " +
+	"Skip progress, routine fixes and edits to AGENTS.md or CLAUDE.md that make no such choice. " +
+	"Send at most one note in a run. Never make another call just to send a note.";
 
 /**
  * Adds the note to what the model is told about a tool, when this run may send its note on that tool. pi keeps the
