@@ -3653,7 +3653,7 @@ def create_app(
             goal["owner_name"] = names[goal["id"]]
 
     def standings(goals: list[dict]) -> None:
-        """Give each goal its `standing` (goal_standing.of): whether it moves, is held, or waits on a person, from
+        """Give each goal its `standing` (goal_standing.of_goal): whether it moves, is held, or waits on a person, from
         its current tasks and its needs. One read of the open tasks serves every goal asked for, and one goal asked
         for alone reads its own tasks only. A Task API that does not answer leaves the standing out: the goal is
         still shown."""
@@ -3678,16 +3678,7 @@ def create_app(
         for goal in wanted:
             of_goal = by_goal.get(goal["id"], [])
             goal["active_at"] = goal_activity.of(goal, of_goal)
-            goal["standing"] = goal_standing.of(
-                goal["status"],
-                of_goal,
-                functools.partial(needs.of_goal, goal, of_goal),
-                stages.standing(goal, of_goal),
-                stages.stopped(goal),
-                goal.get("sysadmin_stop_reason"),
-                owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
-                functools.partial(needs.left_to_sysadmin, goal, of_goal),
-            )
+            goal["standing"] = goal_standing.of_goal(goal, of_goal)
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
     # every one could be read.

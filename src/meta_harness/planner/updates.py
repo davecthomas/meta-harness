@@ -5,9 +5,10 @@ Each time something that matters changes, it writes a short update for the top o
 goal stands, what is running and what is next, what needs the operator, and whether it is on course.
 
 An update is written from facts, never from memory: `facts` gathers what the planner's own records say of the
-goal (its plan, each issue and its task, what is held and why, what it has spent), and one model call turns
-them into a few sentences. `digest` is those facts reduced to what matters, so nothing is written, and nothing
-spent, while the goal stands still. The model is told to say only what the facts say.
+goal (where it stands as the banner beside the update says it, its plan, each issue and its task, what is held and
+why, what it has spent), and one model call turns them into a few sentences. `digest` is those facts reduced to what
+matters, so nothing is written, and nothing spent, while the goal stands still. The model is told to say only what the
+facts say, and an update that says the goal is done before it is, is never posted (`written_true`).
 
 Settings are the planning configuration's `updates`: whether they are written, the model (goal drafting's
 when it names none), how many a goal may have, and the least time between two (an update that asks something of the operator does not wait: it is
@@ -31,7 +32,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness.config import ai_models
 from meta_harness import spend
-from meta_harness import db, outbound, shown
+from meta_harness import db, outbound, owners, said, shown
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import (
     actions,
@@ -42,6 +43,7 @@ from meta_harness.planner import (
     drafting,
     filings,
     goal_moves,
+    goal_standing,
     goal_types,
     left_out,
     plan_pass,
@@ -52,12 +54,14 @@ from meta_harness.planner import (
     splits,
     stages,
     store,
+    users,
 )
 from meta_harness.planner import membership, voice, yolo
 from meta_harness.planner.actions import ACTIONS, STATE_ACTIONS, actionable  # noqa: F401 - the names an update's callers use
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness.supervisor import failures
+from meta_harness.supervisor.rules import OPEN_STATUSES
 from meta_harness.said import capped
 from meta_harness import errors
 from meta_harness import ai, prompts, work
@@ -110,27 +114,44 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
-# An update that says its goal is done. One written while the goal has open issues is not posted (written_true).
+# An update that says all of its goal's work is done. One written while the goal has open issues is not posted
+# (written_true).
 CLAIMS_ALL = re.compile(
     r"\ball (?:\w+ ){0,3}(?:tasks|issues|work) "
     r"(?:are |have |are now |is |is now )?(?:merged|done|complete|completed|finished|in)\b",
     re.IGNORECASE,
 )
+# One that says the goal itself is done. Less what a goal under way did finish, its review or its planning, and what it
+# met, such as its spending limit.
 CLAIMS_DONE = re.compile(
-    r"\bgoal (?:is |is now )?(?:done|complete|completed|finished|met)\b|" + CLAIMS_ALL.pattern, re.IGNORECASE
+    r"\bgoal(?:\Ws done| (?:(?:is|was|has|been|now) ){0,3}"
+    r"(?:done|complete|completed|finished|met(?! (?:its|the|a|an)\b)))\b"
+    r"(?! (?:with )?(?:its|the) (?:\w+ ){0,2}(?:review|planning|stage)\b)",
+    re.IGNORECASE,
 )
+# One that says the goal is about to be done, in one sentence that names no plan and nothing to build.
+CLAIMS_SOON = re.compile(
+    r"\bgoal will (?:\w+ )?be (?:done|complete|completed|finished|met)\b|\b(?:finish|complete)(?:s|es)? the goal\b",
+    re.IGNORECASE,
+)
+_LATER_WORK = re.compile(r"\b(?:plan|plans|planned|planning|build|builds|building|built)\b", re.IGNORECASE)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
 def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0", request_id: str = "") -> "Written":
-    """An update written from the facts alone, with no model: how many issues are left and where each stands.
-    Used when the model's update twice says the goal is done while issues are open, so the operator still reads
-    where the goal is, and never an error about the model."""
+    """An update written from the facts alone, with no model: how many issues are left and where each stands, and for
+    a goal with none left to list, where the goal stands as its banner says it. Used when the model's update twice says
+    the goal is done while it is not, so the operator still reads where the goal is, and never an error about the
+    model."""
     left = [i for i in found.get("issues") or [] if i.get("state") != "closed" and not i.get("replaced_by")]
     if not left:
         left = [i for i in found.get("issues") or [] if i.get("state") != "closed"]
     count = int((found.get("goal") or {}).get("open_issues") or len(left))
     headline = f"{count} issue{'s' if count != 1 else ''} still open."
     body = " ".join(f"{i.get('title') or i['ref']}: {str(i.get('where_it_stands') or '').rstrip('.')}." for i in left)
+    if not count and (stands := found.get("standing")):
+        headline = stands["says"]
+        body = " ".join(part for part in (stands["step"], stands.get("after")) if part)
     set_out = " ".join(
         f"Left out of the plan: {each.get('title')}"
         + (f", because {str(each['why']).rstrip('.')}" if each.get("why") else "")
@@ -143,17 +164,34 @@ def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0", requ
 
 
 def written_true(written: "Written", found: dict[str, Any]) -> None:
-    """Raises UpdateError for an update that calls its goal done while the facts say issues are open. The
-    update is then not posted, and the next one is written from the facts as they stand. A goal that ended
-    with work set aside (aside.py) is done, and all of its work is not."""
+    """Raises UpdateError for an update that calls its goal done while the facts say it is not. The update is then not
+    posted, and the next one is written from the facts as they stand. Only a met goal is done: one with no open issue
+    may still be reviewed, planned or built. A goal that ended with work set aside (aside.py) is done, and all of its
+    work is not.
+
+    A goal that works on its document has a review ahead of it whatever its fix does, so an update of one also says
+    nowhere, `next` included, that the goal will soon be done. A sentence that names its plan or its build may. Past its
+    document, "when it merges, the goal will be done" may be true, and is posted."""
     goal = found.get("goal") or {}
-    left = int(goal.get("open_issues") or 0)
+    left, done = int(goal.get("open_issues") or 0), bool(goal.get("done"))
+    on_document = not done and goal.get("stage") in goal_types.KEPT_STAGES
+    says = f"{written.headline} {written.body}" + (f" {written.next}" if on_document else "")
     aside = any(i.get("set_aside") for i in found.get("issues") or [])
-    claims = CLAIMS_ALL if goal.get("done") and aside else CLAIMS_DONE
-    if left and claims.search(f"{written.headline} {written.body}"):
+    says_done = bool(CLAIMS_DONE.search(says)) and not (done and (aside or not left))
+    if left and (says_done or CLAIMS_ALL.search(says)):
         raise UpdateError(
             f"the update said the goal was done while {left} of its issues {'is' if left == 1 else 'are'} open, "
             "so it was not posted. The next update is written from the same facts"
+        )
+    if says_done:
+        raise UpdateError(
+            "the update said the goal was done, and it is not, so it was not posted. The next update is written from "
+            "the same facts"
+        )
+    if on_document and any(CLAIMS_SOON.search(s) and not _LATER_WORK.search(s) for s in _SENTENCE.split(says)):
+        raise UpdateError(
+            "the update said the goal was nearly done while Muxxy still works on its document, so it was not "
+            "posted. The next update is written from the same facts"
         )
 
 
@@ -297,12 +335,14 @@ def facts(
     review: dict | None = None,
     acting: str = "",
     document: dict | None = None,
+    standing: dict | None = None,
 ) -> dict[str, Any]:
     """What the planner's records say of the goal now, for an update to be written from. unstuck: what the
     supervisor and the planner did to unstick its work since the last update (supervisor/ledger.py). applied:
     the fix the planner applied itself to make the plan's latest version (suggestions.applied). acting: the
     plan's step Muxxy is taking itself at YOLO (yolo.acting), "" when none. document: the outcome of the goal's
-    document review while it waits on its owner (`document_outcome`), None otherwise."""
+    document review while it waits on its owner (`document_outcome`), None otherwise. standing: where the goal stands as
+    its page's banner says it (`_standing`), None for a caller that tells no update."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {link["ref"]: link for link in links}
     set_out = _left_out_by_plan(plan)
@@ -396,7 +436,40 @@ def facts(
         **({"left_out_of_plan": set_out} if set_out else {}),
         # Where the document's review stands while the goal waits on it: a goal with no issues yet is not done.
         **({"document_review": document} if document else {}),
+        # Where the goal stands, in the banner's words, so an update never says the goal is further on than it is.
+        **({"standing": _banner(goal, standing)} if standing else {}),
     }
+
+
+def _banner(goal: dict, standing: dict[str, Any]) -> dict[str, Any]:
+    """The goal's standing (goal_standing.of_goal) as an update is told it: its state, the sentence and the step the
+    banner shows, the action it asks its owner for, and `after`, what a goal working on its document has ahead of it
+    once that is done (said.AFTER_REVIEW)."""
+    told = {
+        "state": standing["state"],
+        "stage": standing["stage"],
+        "says": said.standing_served(standing["reason"])["text"],
+        "step": standing["ask"],
+        "asks_for": (standing["need"] or {}).get("action"),
+    }
+    if goal_types.stage_of(goal) is not None:
+        told["after"] = said.AFTER_REVIEW[goal_types.stop_of(goal)]
+    return told
+
+
+def _standing(goal: dict, tasks: list[dict]) -> dict[str, Any]:
+    """The goal's standing as its owner's page shows it, whoever reads the goal now. One update serves every reader, so
+    who asks never changes its digest: an admin reading another person's goal, whom it asks nothing, would otherwise
+    find the update out of date, and the owner's next read would find theirs so. A goal Muxxy runs on itself has no
+    owner's page, and is read whole. tasks: every task of the goal."""
+    owner = "" if owners.for_sysadmin(goal) else owners.owner_of(goal)
+    role = ""
+    if owner:
+        with db.session(autocommit=True) as conn:
+            role = users.role_of(conn, owner)
+    open_now = membership.current([task for task in tasks if task.get("status") in OPEN_STATUSES])
+    with work.current().seen_by(owner or None, role).run():
+        return goal_standing.of_goal(goal, open_now)
 
 
 def document_outcome(goal: dict) -> dict[str, Any] | None:
@@ -413,7 +486,7 @@ def document_outcome(goal: dict) -> dict[str, Any] | None:
     fix_state = None
     if fix is not None and fix.state == document_fix.LANDED:
         fix_state = "merged"
-    elif fix is not None and fix.state != document_fix.ENDED:
+    elif fix is not None and fix.state in (document_fix.FILING, document_fix.RUNNING):
         fix_state = "open"
     outcome: dict[str, Any] = {
         "round": review_run.rounds_of(document_review.rows(goal["id"])),
@@ -429,9 +502,7 @@ def document_outcome(goal: dict) -> dict[str, Any] | None:
     if fix_state == "open":
         # Where the owner merges and what follows, so an update does not invent either. Not in the digest.
         outcome["merge_on"] = "goal page"
-        outcome["after_merge"] = (
-            f"Muxxy reviews the document again, then the goal goes on to {goal_types.stop_of(goal)}."
-        )
+        outcome["after_merge"] = f"Muxxy reviews the document again. {said.AFTER_REVIEW[goal_types.stop_of(goal)]}"
         outcome["then_review_again"] = True
         outcome["stops_after"] = goal_types.stop_of(goal)
     return outcome
@@ -508,6 +579,11 @@ def digest(found: dict[str, Any]) -> str:
         ]
     if found.get("left_issues"):
         key["left_issues"] = sorted(i["ref"] for i in found["left_issues"])
+    if stands := found.get("standing"):
+        # Only an update's facts hold one, so a narrative and a goal's next steps keep the digest they had. The words
+        # of a stage's standing say what Muxxy does now (it reviews, fixes, plans), which is news. The words of any
+        # other count tasks, whose issues are above.
+        key["standing"] = [stands["state"], stands["stage"], stands["asks_for"], stands["stage"] and stands["says"]]
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -700,8 +776,10 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     remedies = await asyncio.to_thread(ledger.read, None, goal["id"], 20)
     done = [r for r in remedies if r["created_at"] > since][:10]
     acting = await asyncio.to_thread(yolo.acting, goal) if planning_now else ""
-    outcome = await asyncio.to_thread(document_outcome, goal)
-    found = facts(goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting, outcome)
+    outcome, standing = await asyncio.gather(
+        asyncio.to_thread(document_outcome, goal), asyncio.to_thread(_standing, goal, tasks_of_goal)
+    )
+    found = facts(goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting, outcome, standing)
     # The issues the tracker would not assign to the person the goal names (assignees.py).
     if unassigned := await asyncio.to_thread(assignees.not_assigned, events, goal["id"], links):
         found["not_assigned"] = unassigned
@@ -772,7 +850,11 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
     except UpdateError as err:
         # One more try, told what was wrong. A second update that says the same is not posted.
         log.warning("goal %s: %s", goal["id"], err, extra={"problem": "outside"})
-        corrected = {**found, "correction": "Your last draft said the goal was done. It is not: say what is left."}
+        corrected = {
+            **found,
+            "correction": "Your last draft said the goal was done, or nearly done. It is not: say where it stands, "
+            "from standing, and what is left.",
+        }
         written = await (writer or write_update)(corrected, before)
         try:
             written_true(written, found)

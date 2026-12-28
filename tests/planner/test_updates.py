@@ -22,10 +22,14 @@ from meta_harness import said as plain_words
 from meta_harness import db
 from meta_harness.config import kinds
 from meta_harness.costs import call_source, model_source
+from meta_harness.events.types import CHANGES
 from meta_harness.planner import planning, store, updates
 from meta_harness.planner.service import create_app
 
 from costs.test_costs import Events as CostEvents
+from . import document_reviews
+from .document_reviews import ASKS, BLOCKS, CLEAN
+from .test_document_improve import _fix_task, _in_a_file, _merged, host  # noqa: F401
 from .test_goal_changes_waiting import OFF, python_clock_off
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature, _planned, draft
@@ -601,7 +605,7 @@ def test_an_update_may_say_a_goal_is_done_only_when_none_of_its_issues_is_open()
     done = updates.Written(headline="All tasks merged, goal done.", body="The goal is complete.")
     left = updates.Written(headline="One task left.", body="The last one failed and waits on you.")
 
-    updates.written_true(done, {"goal": {"open_issues": 0}})
+    updates.written_true(done, {"goal": {"done": True, "open_issues": 0}})
     updates.written_true(left, {"goal": {"open_issues": 1}})
     with pytest.raises(updates.UpdateError, match="1 of its issues is open"):
         updates.written_true(done, {"goal": {"open_issues": 1}})
@@ -1067,6 +1071,248 @@ async def test_the_update_prompt_says_the_goals_stage_and_stop_and_names_a_page_
     assert "never name a page that no fact names" in told
     assert "only when goal.done is true: this holds for the body and for next" in told
     assert "the owner merges it on the goal's page" in told
+    assert "Say where the goal stands from them" in told and "never that it is further on" in told
+    assert "a goal with no open issue does not make it done" in told
     assert "$" not in told
     assert prompts.source("goal-update-v3") != prompts.source("goal-update-v4")
     assert "goal-update-v4" in inspect.getsource(updates.write_update)
+
+
+# What two updates said on 2026-12-28 of a goal that was not done: its document's third review was running, then its
+# last fix, then its plan was being written.
+WHILE_REVIEWED = updates.Written(
+    headline="Document accepted, goal done.",
+    body="Both pull requests are merged. The document review passed and the goal is done.",
+)
+WHILE_FIXED = updates.Written(
+    headline="One change left.",
+    body="An agent is working on the final change to the document. When it finishes, the goal will be done.",
+)
+WHILE_PLANNED = updates.Written(
+    headline="All three pull requests merged and the goal is done.", body="Nothing is left."
+)
+
+
+def _told_now(goal: dict, tasks, events) -> dict:
+    """The facts an update of the goal is written from now."""
+    return asyncio.run(updates._now(_row(goal["id"]), tasks, events))[-2]
+
+
+@pytest.mark.db
+def test_an_update_of_a_documents_goal_is_told_what_its_banner_says_at_every_step_and_never_says_it_is_done(
+    world,
+    host,  # noqa: F811
+):
+    client, events, tasks, _ = world
+    goal = document_reviews.goal(client)
+    _in_a_file(goal, host)
+    told = []
+
+    def step(says: str) -> dict:
+        found = _told_now(goal, tasks, events)
+        banner = _goal(client, goal["id"])["standing"]
+        assert says in found["standing"]["says"]
+        assert (found["standing"]["state"], found["standing"]["says"], found["standing"]["step"]) == (
+            banner["state"],
+            banner["said"]["text"].removesuffix(banner["ask"]).strip(),
+            banner["ask"],
+        )
+        assert found["goal"]["done"] is False
+        for claims in (WHILE_REVIEWED, WHILE_PLANNED):
+            with pytest.raises(updates.UpdateError):
+                updates.written_true(claims, found)
+        told.append(updates.digest(found))
+        return found
+
+    first = step("Muxxy is reviewing the document")
+    assert first["goal"]["open_issues"] == 0, "no issue is open, and the goal is not done"
+    assert first["standing"]["after"] == plain_words.AFTER_REVIEW["build"]
+
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    fixing = step("Muxxy is fixing the document in a pull request")
+    assert fixing["standing"]["step"] == "Once it merges, Muxxy reviews the document again."
+    assert fixing["standing"]["after"] == plain_words.AFTER_REVIEW["build"]
+    with pytest.raises(updates.UpdateError, match="nearly done"):
+        updates.written_true(WHILE_FIXED, fixing)
+
+    _merged(client, tasks, host, goal)
+    step("Muxxy is reviewing the document again, now that its fix has merged")
+
+    settled = {**CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
+    assert document_reviews.ends(client, events, tasks, goal, settled)["status"] == "planning"
+    planning_now = step("Muxxy is writing the plan")
+    assert "after" not in planning_now["standing"], "the plan's own step says what comes after it"
+    assert len(set(told)) == len(told), "each step is news, so the update is written again"
+
+
+@pytest.mark.db
+def test_an_update_never_says_a_goal_is_done_while_its_plan_is_written(world, at_once, host):  # noqa: F811
+    """2026-12-28: a goal's document had passed its review, every fix of it had merged and its planning task ran. It had
+    no issue open, and its update said it was done. Its five tasks were filed three minutes later."""
+    client, events, tasks, _ = world
+    goal = document_reviews.goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _merged(client, tasks, host, goal)
+    document_reviews.ends(client, events, tasks, goal, {**CLEAN, "previous": [{"id": "d1-1", "fixed": True}]})
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.issue_link SET state = 'closed' WHERE goal_id = %s", (goal["id"],))
+
+    found = _told_now(goal, tasks, events)
+
+    assert (found["goal"]["status"], found["goal"]["open_issues"], found["goal"]["done"]) == ("planning", 0, False)
+    assert found["plan"]["planning_task"] == "queued" and [i["state"] for i in found["issues"]] == ["closed"]
+    assert found["standing"]["says"] == "Muxxy is writing the plan."
+    with pytest.raises(updates.UpdateError, match="said the goal was done, and it is not"):
+        updates.written_true(WHILE_PLANNED, found)
+
+    async def insists(found, before):
+        return WHILE_PLANNED
+
+    assert _write(_row(goal["id"]), tasks, events, insists)["headline"] == "Muxxy is writing the plan."
+
+
+@pytest.mark.db
+def test_a_goal_that_goes_from_its_owners_answer_to_a_review_gets_a_new_update(world, at_once, host):  # noqa: F811
+    client, events, tasks, writer = world
+    goal = document_reviews.goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, {**BLOCKS, "findings": [*BLOCKS["findings"], *ASKS["findings"]]})
+    _merged(client, tasks, host, goal)
+    settled = [{"id": "d1-1", "fixed": True}, {"id": "d1-3", "fixed": False}]
+    document_reviews.ends(client, events, tasks, goal, {**ASKS, "findings": [], "previous": settled})
+    waiting = _told_now(goal, tasks, events)
+    assert (waiting["standing"]["state"], waiting["document_review"]["questions"]) == ("needs_you", True)
+    assert _write(_row(goal["id"]), tasks, events, writer) is not None
+    assert _write(_row(goal["id"]), tasks, events, writer) is None, "nothing moved"
+
+    assert client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).status_code == 200
+
+    reviewing = _told_now(goal, tasks, events)
+    assert reviewing["standing"]["state"] == "held" and "reviewing the document" in reviewing["standing"]["says"]
+    assert updates.digest(reviewing) != updates.digest(waiting)
+    without = [{k: v for k, v in found.items() if k != "document_review"} for found in (waiting, reviewing)]
+    assert updates.digest(without[0]) != updates.digest(without[1]), "the standing alone is news"
+    asked = len(writer.calls)
+    assert client.get(f"/v1/goals/{goal['id']}/updates", headers=OPERATOR).status_code == 200
+    assert len(writer.calls) == asked + 1, "the page's next read has the update written again"
+    assert "reviewing the document" in writer.calls[-1][0]["standing"]["says"]
+
+
+def test_each_event_that_moves_a_documents_goal_has_its_page_read_the_update_again():
+    """The page reads GET /v1/goals/{id}/updates again on a change of kind `goal`, and that read writes an update that is
+    out of date."""
+    for name in (
+        "document_review_started",
+        "document_review_finished",
+        "document_review_accepted",
+        "document_question_answered",
+        "document_fix_filed",
+        "document_fix_ended",
+        "goal_stage_moved",
+    ):
+        assert "goal" in CHANGES[name], name
+
+
+@pytest.mark.db
+def test_an_update_that_insists_a_goal_under_review_is_done_is_written_from_its_standing(world, at_once, host):  # noqa: F811
+    client, events, tasks, _ = world
+    goal = document_reviews.goal(client, stop="review")
+    seen = []
+
+    async def insists(found, before):
+        seen.append(found)
+        return WHILE_REVIEWED
+
+    saved = _write(_row(goal["id"]), tasks, events, insists)
+
+    reason, ask = plain_words.stage("review", "works")
+    assert len(seen) == 2 and "standing" in seen[1]["correction"]
+    assert saved["headline"] == f"{plain_words.capitalized(reason)}."
+    assert saved["body"] == f"{ask} {plain_words.AFTER_REVIEW['review']}"
+
+
+@pytest.mark.db
+def test_an_update_is_about_its_owners_page_whoever_reads_the_goal(world, at_once, host):  # noqa: F811
+    """An admin who opens another person's goal is asked nothing of it. Were their page's standing in the digest, the
+    update would be out of date for one of the two readers at every read, and be written, and paid for, again."""
+    client, events, tasks, writer = world
+    goal = document_reviews.goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, ASKS)
+    owner = _row(goal["id"])["owner"]
+    assert _write(_row(goal["id"]), tasks, events, writer) is not None
+
+    for reader, role in ((owner, "user"), ("someone@else.test", "admin")):
+        with work.Work.from_request(reader, role, reading=True).run():
+            assert asyncio.run(updates.stale(_row(goal["id"]), tasks, events)) is False, reader
+
+
+@pytest.mark.parametrize("stage", ["review", "improve", "plan", "build"])
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The goal is done.",
+        "Goal done.",
+        "The goal's done.",
+        "The goal\u2019s done.",
+        "The goal is now complete.",
+        "The goal has been completed.",
+        "Once it merges, the goal is done.",
+    ],
+)
+def test_no_update_says_a_goal_is_done_before_it_is_with_no_issue_open(claim: str, stage: str):
+    found = {"goal": {"stage": stage, "done": False, "open_issues": 0}}
+    written = updates.Written(headline="All three pull requests merged.", body=claim)
+
+    with pytest.raises(updates.UpdateError, match="said the goal was done, and it is not"):
+        updates.written_true(written, found)
+    updates.written_true(written, {"goal": {**found["goal"], "done": True}})
+
+
+@pytest.mark.parametrize("stage", ["review", "improve"])
+@pytest.mark.parametrize(
+    "true",
+    [
+        "The goal finished its second document review.",
+        "The goal is done with its review and goes on to its plan.",
+        "The goal has met its spending limit.",
+        "The goal is not done: its document is being reviewed.",
+        "Once its plan is built, the goal will be done.",
+        "The document's fix is done.",
+    ],
+)
+def test_an_update_may_say_what_is_true_of_a_goal_that_is_not_done(true: str, stage: str):
+    found = {"goal": {"stage": stage, "done": False, "open_issues": 0}}
+
+    updates.written_true(updates.Written(headline="News", body=true, next=true), found)
+
+
+@pytest.mark.parametrize("stage", ["review", "improve"])
+@pytest.mark.parametrize(
+    "written",
+    [
+        WHILE_FIXED,
+        updates.Written(headline="News", body="It runs.", next="Once it merges, the goal will be complete."),
+        updates.Written(headline="News", body="It runs.", next="Merging it finishes the goal."),
+        updates.Written(headline="News", body="It runs.", next="Once it merges, the goal is done."),
+    ],
+    ids=["production", "next", "finishes", "is done"],
+)
+def test_no_update_says_a_goal_still_on_its_document_will_soon_be_done(written: updates.Written, stage: str):
+    found = {"goal": {"stage": stage, "done": False, "open_issues": 0}}
+
+    with pytest.raises(updates.UpdateError):
+        updates.written_true(written, found)
+    updates.written_true(written, {"goal": {**found["goal"], "stage": "build", "open_issues": 1}})
+
+
+def test_a_fix_its_goal_left_is_not_told_as_open(monkeypatch):
+    goal = {"id": "g-1", "status": "reviewing", "stage": "review", "goal_type": "spec", "stops_after": "review"}
+    monkeypatch.setattr(updates.stages, "asks", lambda _: [{"action": updates.actions.REVIEW_DOCUMENT, "blocking": 1}])
+    monkeypatch.setattr(updates.document_review, "rows", lambda _: [])
+    monkeypatch.setattr(updates.document_fix, "newest", lambda _: SimpleNamespace(state=updates.document_fix.LEFT))
+
+    found = updates.document_outcome(goal)
+
+    assert found is not None and found["fix"] is None and "merge_on" not in found
