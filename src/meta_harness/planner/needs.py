@@ -45,7 +45,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, acting, db, github_user, kept, outside, owners
+from meta_harness import access_levels, acting, db, github_user, kept, outside, owners, spoken
 from meta_harness.config import model_alerts
 from meta_harness.shown import task_name
 from meta_harness import said as plain_words
@@ -869,7 +869,20 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
     """Adds the routes. tasks: the Task API client; events: the event client, for the services' settings reports
     and what informs a sysadmin."""
 
-    @app.get("/v1/needs")
+    @app.get(
+        "/v1/needs",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists everything that needs you now, and how many.",
+                (
+                    "what needs me",
+                    "what is waiting on me",
+                    "show what needs my attention",
+                    "how many things need me",
+                ),
+            )
+        ),
+    )
     async def needs(who: str = Depends(operator)) -> dict:
         """Everything that needs the operator now, and how many: the one list the console's Needs you, its
         inbox and its counts are drawn from. `waiting` is apart from it: the work a system outside Muxxy holds,
@@ -882,7 +895,14 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         )
         return {"needs": found, "count": len(found), "waiting": held, "informs": told}
 
-    @app.post("/v1/sysadmin/informs/read")
+    @app.post(
+        "/v1/sysadmin/informs/read",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A sysadmin marks notices read by their keys, which no one says. Mark them read in the Inbox."
+            )
+        ),
+    )
     def read_informs(body: Read, who: str = Depends(operator)) -> dict:
         """Marks these informing items read for the sysadmin asking, so they leave their Inbox. Only who they are
         served to may: the access table holds the route to access_levels.INFORMS, the rule `informing` serves by."""

@@ -58,6 +58,7 @@ from meta_harness.planner import goal_types, narratives, overview, plan_api, spe
 from meta_harness.planner import whats_left
 from meta_harness.planner.started_items import Started
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import prompts
 from meta_harness import said
 
@@ -440,7 +441,20 @@ class NextSteps:
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], next_steps: NextSteps) -> None:
     """Adds the route. load(goal_id) reads the goal or answers 404."""
 
-    @app.get("/v1/goals/{goal_id}/next-steps")
+    @app.get(
+        "/v1/goals/{goal_id}/next-steps",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the goal's next steps by their titles, with its follow-ups and the issues it left.",
+                (
+                    "what are the next steps for the goal",
+                    "show the goal's next steps",
+                    "what should the goal do next",
+                ),
+                takes={"goal_id": spoken.Input.goal()},
+            )
+        ),
+    )
     async def read(goal_id: str, write: bool = Query(True), who: str = Depends(operator)) -> dict:
         """The goal's next steps, from storage, written again only when the goal has changed, with its follow-ups
         and the issues it left. write=false reads what is stored and writes nothing, and so does a reader who may

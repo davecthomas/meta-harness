@@ -2,15 +2,11 @@
 
 """The plan's routes say what they do, and plan review runs at once."""
 
-from pathlib import Path
-
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 
 from meta_harness import spoken
 from meta_harness.planner import plan_api
-
-WAITING = Path(__file__).parents[1] / "spoken_waiting" / "planner_parts.txt"
 
 
 def _routes() -> list[APIRoute]:
@@ -25,14 +21,12 @@ def _routes() -> list[APIRoute]:
 
 
 def test_every_plan_route_a_person_can_call_has_an_entry() -> None:
-    """A route still on the waiting list (the enrich routes, which this file does not cover) is left out."""
-    waiting = {line.strip() for line in WAITING.read_text().splitlines()}
+    """Every route `plan_api.register` adds is spoken or says why it is not."""
     bare = [
         f"{method} {r.path}"
         for r in _routes()
         if spoken._entry_of(r) is None and spoken.callable(r)
         for method in sorted(r.methods or set())
-        if f"{method} {r.path}" not in waiting
     ]
     assert bare == []
 

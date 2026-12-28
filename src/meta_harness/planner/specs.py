@@ -23,6 +23,7 @@ Registered by the planner service's create_app.
 """
 
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import prompts
 from dataclasses import dataclass
 from typing import Any, Callable, Literal
@@ -222,7 +223,14 @@ def prompt_block(spec: dict[str, Any], chars: int = PROMPT_CHARS) -> str:
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict]) -> None:
     """Adds the route. load(goal_id) reads the goal or answers 404."""
 
-    @app.get("/v1/goals/{goal_id}/spec")
+    @app.get(
+        "/v1/goals/{goal_id}/spec",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The route returns the specification's text, which can't be said. Open the spec on the goal's page."
+            )
+        ),
+    )
     def read_spec(goal_id: str, who: str = Depends(operator)) -> dict:
         """The specification the goal was created with: its name, its text and where it lives."""
         load(goal_id)
