@@ -26,8 +26,11 @@ class Named(BaseModel):
 
 # Words that say "issue" or point at it, and carry no part of its title.
 FILLER = frozenset(
-    "a an the this that issue issues ticket number no in on of for to please it its my our goal run retry split "
-    "fix draft undo again anyway".split()
+    [
+        *("a", "an", "the", "this", "that", "issue", "issues", "ticket", "number", "no"),
+        *("in", "on", "of", "for", "to", "please", "it", "its", "my", "our", "goal"),
+        *("run", "retry", "split", "fix", "draft", "undo", "again", "anyway"),
+    ]
 )
 # The most issues a reason names, so a goal with many does not fill it.
 MOST_LISTED = 8
