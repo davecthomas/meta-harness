@@ -846,5 +846,62 @@ def stop_steps_compared() -> None:
             click.echo(line)
 
 
+def _talk_sources() -> dict[str, Any]:
+    """Each service's way to read its spoken entries, as the planner's catalog reads them."""
+    return {
+        "planner": clients.planner().spoken,
+        "tasks": clients.tasks().spoken,
+        "scheduler": clients.scheduler().spoken,
+        "events": clients.events("mh-cli").spoken,
+    }
+
+
+@main.group()
+def talk() -> None:
+    """Talk with Muxxy: checks to run by hand."""
+
+
+@talk.command("phrases")
+def talk_phrases() -> None:
+    """Embed every route phrase and print the phrases another entry matches better, what each key case finds,
+    and the cutoff in effect. It calls the talk_find embedding model, so run it by hand."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from meta_harness import ai, spend
+    from meta_harness.planner import talk_catalog, talk_phrases as checks
+    from meta_harness.work import Work
+
+    chosen = talk_catalog.model()
+    if not chosen:
+        raise click.ClickException(
+            f"The {talk_catalog.JOB} job has no embedding model. A sysadmin picks one under Configuration, AI models."
+        )
+    catalog = talk_catalog.Catalog(_talk_sources())
+    catalog.refresh()
+    entries = catalog.entries()
+    work = Work.for_deployment("mh talk phrases: embed the route phrases")
+
+    async def embed(texts: list[str]) -> list[list[float]]:
+        return await ai.embed(work, talk_catalog.JOB, chosen, texts)
+
+    started = datetime.now(UTC)
+    try:
+        report = asyncio.run(checks.check(entries, embed))
+    except Exception as err:  # noqa: BLE001 - a failed call is shown to the person at the command line
+        raise click.ClickException(f"The embedding calls failed, so nothing was checked: {err}") from err
+    click.echo(f"{len(entries)} entries, model {chosen}")
+    click.echo("Phrases that match another entry best:")
+    for each in report.crowded:
+        click.echo(f"  {display.number(each.score, 3)}  {each.phrase!r}  {each.entry}  ->  {each.other}")
+    if not report.crowded:
+        click.echo("  none")
+    click.echo("Key cases:")
+    for each in report.found:
+        click.echo(f"  {display.number(each.score, 3)}  {each.sentence!r}  ->  {each.entry or 'no entry'}")
+    click.echo(f"Cutoff in effect: {talk_catalog.settings().cutoff}")
+    click.echo(f"Cost of the embedding calls: {display.money_small(spend.spent((talk_catalog.JOB,), started))}")
+
+
 if __name__ == "__main__":
     main()

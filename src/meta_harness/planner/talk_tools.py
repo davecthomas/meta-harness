@@ -560,6 +560,11 @@ def _by_words(what: str, entries: list[dict[str, Any]]) -> Scored:
     ]
 
 
+def closeness(vector: list[float], phrases: list[list[float]]) -> float:
+    """An entry's score for a request: the cosine of the request and the entry's closest phrase, 0.0 with none."""
+    return max((cosine(vector, each) for each in phrases), default=0.0)
+
+
 async def _by_meaning(session: Session, chosen: str, what: str, entries: list[dict[str, Any]]) -> Scored:
     """Each entry scored by the closeness of its best phrase to the request, both as vectors."""
     catalog = session.catalog
@@ -568,8 +573,8 @@ async def _by_meaning(session: Session, chosen: str, what: str, entries: list[di
     [mine] = await ai.embed(works.current(), talk_catalog.JOB, chosen, [what])
     scored: Scored = []
     for one in entries:
-        near = [cosine(mine, v) for t in talk_catalog.phrases_of(one) if (v := catalog.vector(chosen, t)) is not None]
-        scored.append((max(near, default=0.0), one))
+        held = [v for t in talk_catalog.phrases_of(one) if (v := catalog.vector(chosen, t)) is not None]
+        scored.append((closeness(mine, held), one))
     return scored
 
 
