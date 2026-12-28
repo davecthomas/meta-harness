@@ -1462,7 +1462,7 @@ def create_app(
         status_code=202,
         openapi_extra=spoken.route(
             spoken.Spoken(
-                "Checks a task held for budget again, and carries on if the budget allows. It can raise the limit to an amount, or end the task.",
+                "Checks a task held for budget again, and goes on if the budget allows. It can raise the limit to an amount, or end the task.",
                 (
                     "check the task's budget again",
                     "raise the task's spend limit",
