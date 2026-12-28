@@ -16,7 +16,7 @@ from meta_harness.planner import talk_catalog, talk_tools
 
 # The voice-find rows of docs/specs/voice-everywhere.md, as a person says them.
 KEY_CASES = (
-    "Create a new goal based on the spec called voice everywhere in the meta-harness repo, running in YOLO mode",
+    "Create a new goal based on the spec called voice everywhere in the Muxxy repo, running in YOLO mode",
     "Start a goal for the Jira label muxxy-bug in the web app repo",
     "Watch the Jira label muxxy-ux and work on each issue as it comes in",
     "Make a goal to fix VL-1523 and VL-1530",
