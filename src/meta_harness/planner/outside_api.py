@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, outside, shown
+from meta_harness import db, outside, shown, spoken
 from meta_harness.planner import needs, store
 from meta_harness.run_service import base_repair
 from meta_harness.supervisor import failures
@@ -80,10 +80,16 @@ def view(down: list[outside.Down], counts: dict[str, int], now: datetime | None 
     }
 
 
+OUTSIDE_SPOKEN = spoken.Spoken(
+    "Says which outside systems are down and how much of your work each holds.",
+    ("which outside systems are down", "is github down", "what outside outage holds my work"),
+)
+
+
 def register(app: FastAPI, operator: Callable[..., Any], tasks: Any) -> None:
     """Adds the route. tasks: the Task API client."""
 
-    @app.get("/v1/outside")
+    @app.get("/v1/outside", openapi_extra=spoken.route(OUTSIDE_SPOKEN))
     async def outside_now(who: str = Depends(operator)) -> dict:
         """The outside systems that are down now, longest first, each with the sentence a person reads about it
         and how much of the caller's work it holds. An empty list when all are up."""

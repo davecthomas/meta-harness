@@ -27,10 +27,10 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from meta_harness.work import Work
-from meta_harness import db, outbound, outside
+from meta_harness import db, outbound, outside, spoken
 from meta_harness.health import brief, causes, destination, event_checks, filing, moves, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions, aside_api, self_healing
@@ -42,6 +42,9 @@ log = logging.getLogger("meta_harness.planner")
 
 
 class Dismissal(BaseModel):
+    # The page sends `for`; a spoken call sends `held_for`, the name the route's input is checked by.
+    model_config = ConfigDict(populate_by_name=True)
+
     held_for: str = Field(alias="for")
     reason: str = ""
 
@@ -114,6 +117,94 @@ def _retry_ended(tasks: Any, ref: str, who: str) -> tuple[str, list[str]]:
     return watching["id"], retried
 
 
+ASSIGNEE_SPOKEN = spoken.Spoken(
+    "Says who System health files its issues to now.",
+    ("who does system health file issues to", "who gets the health issues", "who is the system health assignee"),
+)
+
+PREVIEW_SPOKEN = spoken.Spoken(
+    "Shows which of this week's defects the given lines would make high, and saves nothing.",
+    ("preview the health defect lines", "which defects would become high", "try the system health lines"),
+    takes={"per_day": spoken.Input.number(), "spread": spoken.Input.number(), "hours": spoken.Input.number()},
+)
+
+HEALTH_SPOKEN = spoken.Spoken(
+    "Lists the problems System health found in the last week, and the ones kept quiet.",
+    (
+        "what problems does system health show",
+        "list the health problems",
+        "what is wrong with muxxy right now",
+        "show the system health page",
+    ),
+)
+
+BRIEF_SPOKEN = spoken.Spoken(
+    "Says how many problems of each kind Muxxy has, in which service and how far each fix is.",
+    (
+        "give me the health brief",
+        "how bad are muxxy's problems",
+        "how many problems are there",
+        "brief me on system health",
+    ),
+)
+
+EVENTS_SPOKEN = spoken.Spoken(
+    "Says whether Muxxy's own events arrive, whether any was lost and what each pass of the planner did.",
+    (
+        "are muxxy's events arriving",
+        "check the health of events",
+        "was any event lost",
+        "how are the planner passes doing",
+    ),
+)
+
+FILE_SPOKEN = spoken.Spoken(
+    "Files a System health problem as an issue, or links it to the open issue that already holds it.",
+    ("file an issue for the problem", "file the health problem as an issue", "open an issue for the problem"),
+    takes={"signature": spoken.Input.words()},
+    at_once=True,
+)
+
+SEND_SPOKEN = spoken.Spoken(
+    "Sends a filed problem that waits for a sysadmin to the Self-healing system goal.",
+    (
+        "send the problem to the self-healing goal",
+        "hand the problem to self-healing",
+        "let self-healing take the problem",
+    ),
+    takes={"signature": spoken.Input.words()},
+)
+
+DISMISS_SPOKEN = spoken.Spoken(
+    "Dismisses a System health problem for a day, a week or for good, with a reason.",
+    ("dismiss the health problem", "hide the problem for a while", "stop showing the problem"),
+    takes={
+        "signature": spoken.Input.words(),
+        "held_for": spoken.Input.choice(
+            spoken.Choice(("day", "a day"), "day"),
+            spoken.Choice(("week", "a week"), "week"),
+            spoken.Choice(("good", "forever"), "good"),
+        ),
+        "reason": spoken.Input.words(),
+    },
+)
+
+UNDISMISS_SPOKEN = spoken.Spoken(
+    "Brings a dismissed System health problem back.",
+    ("undo the dismissal of the problem", "bring the problem back", "show the dismissed problem again"),
+    takes={"signature": spoken.Input.words()},
+)
+
+KIND_SPOKEN = spoken.Spoken(
+    "Sets the kind of a System health problem.",
+    ("set the kind of the problem", "change the problem's kind", "make the problem a defect"),
+    takes={
+        "signature": spoken.Input.words(),
+        "kind": spoken.Input.choice(*(spoken.Choice((v,), v) for v in rules.KINDS)),
+    },
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -131,7 +222,7 @@ def register(
         # A route that works in a thread has no event loop of its own: the read runs in one made for it.
         return destination.app_pages(lambda: asyncio.run(apps.pages())) if apps is not None else {}
 
-    @app.get("/v1/sysadmin/health-assignee")
+    @app.get("/v1/sysadmin/health-assignee", openapi_extra=spoken.route(ASSIGNEE_SPOKEN))
     def assignee(who: str = Depends(operator)) -> dict:
         """Who System health's issues go to now, for the settings page: the account, and whether it is the
         sysadmin's own, matched by email while none is picked. An empty account means none is picked and none
@@ -142,7 +233,7 @@ def register(
             raise inbound.NotReady(f"the System health settings could not be read: {err}. Reload the page") from err
         return {"account": settings.assignee, "matched": settings.assignee_matched}
 
-    @app.get("/v1/sysadmin/health-preview")
+    @app.get("/v1/sysadmin/health-preview", openapi_extra=spoken.route(PREVIEW_SPOKEN))
     def preview(
         per_day: int = Query(ge=1, le=1_000_000),
         spread: int = Query(ge=1, le=1_000_000),
@@ -154,7 +245,7 @@ def register(
         with app.state.pool.connection() as conn:
             return store.preview(conn, rules.Lines(per_day=per_day, spread=spread, hours=hours))
 
-    @app.get("/v1/sysadmin/health")
+    @app.get("/v1/sysadmin/health", openapi_extra=spoken.route(HEALTH_SPOKEN))
     def health(who: str = Depends(operator)) -> dict:
         """Every problem of the last week, by kind, defect first, high before normal, with the buttons its row
         offers. repo: where its code is, for a link to the line; label: the one each filed issue carries; kinds and
@@ -200,7 +291,7 @@ def register(
             "summaries_wait": _summaries_wait(),
         }
 
-    @app.get("/v1/sysadmin/health-brief")
+    @app.get("/v1/sysadmin/health-brief", openapi_extra=spoken.route(BRIEF_SPOKEN))
     def in_brief(who: str = Depends(operator)) -> dict:
         """What is wrong with Muxxy and how far its fix is: how many problems of each kind, in which service and in
         which state. It holds no line that was logged and names no goal, task, repo or person."""
@@ -208,14 +299,14 @@ def register(
         with Work.for_deployment("the brief of Muxxy's problems").run(), app.state.pool.connection() as conn:
             return {"lines": brief.lines(store.listed(conn))}
 
-    @app.get("/v1/sysadmin/health/events")
+    @app.get("/v1/sysadmin/health/events", openapi_extra=spoken.route(EVENTS_SPOKEN))
     def events_part(who: str = Depends(operator)) -> dict:
         """Whether events arrive, whether any was lost and whether each change had one, with the newest problem of
         each that is not so, and what each pass of the planner did."""
         with db.session(Work.for_deployment("the checks of Muxxy's own events"), autocommit=True) as conn:
             return event_checks.read(conn)
 
-    @app.post("/v1/sysadmin/health/{signature}/file")
+    @app.post("/v1/sysadmin/health/{signature}/file", openapi_extra=spoken.route(FILE_SPOKEN))
     async def file_issue(signature: str, who: str = Depends(operator)) -> dict:
         """Files the problem as an issue in the System health settings' tracker, or links it to the open issue
         that already holds its signature, with a comment carrying the new counts."""
@@ -240,7 +331,7 @@ def register(
             ) from None
         return {"signature": signature, "state": rules.FILED, **filed}
 
-    @app.post("/v1/sysadmin/health/{signature}/send")
+    @app.post("/v1/sysadmin/health/{signature}/send", openapi_extra=spoken.route(SEND_SPOKEN))
     async def send(signature: str, who: str = Depends(operator)) -> dict:
         """Sends a filed problem that waits for a sysadmin to the Self-healing system goal: the row stops holding it
         (store.send), the goal's ended task on its issue goes back to work, and the issue gets System health's
@@ -276,7 +367,7 @@ def register(
             raise errors.OutsideError(str(err)) from None
         return {"signature": signature, "state": moved.state, "goal_id": goal_id, "retried": retried}
 
-    @app.post("/v1/sysadmin/health/{signature}/dismiss")
+    @app.post("/v1/sysadmin/health/{signature}/dismiss", openapi_extra=spoken.route(DISMISS_SPOKEN))
     def dismiss(signature: str, body: Dismissal, who: str = Depends(operator)) -> dict:
         """Dismisses the problem for the time picked, with the sysadmin's reason. It comes back when that time
         ends, or when it reaches high after a dismissal that was not for good. A press on a cause's card
@@ -294,7 +385,7 @@ def register(
         _recorded(events, moved, "a sysadmin dismissed it")
         return {"signature": signature, "state": rules.DISMISSED}
 
-    @app.post("/v1/sysadmin/health/{signature}/undismiss")
+    @app.post("/v1/sysadmin/health/{signature}/undismiss", openapi_extra=spoken.route(UNDISMISS_SPOKEN))
     def undismiss(signature: str, who: str = Depends(operator)) -> dict:
         """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect. A press on
         a cause's card undoes it for every problem on it."""
@@ -311,7 +402,7 @@ def register(
         _recorded(events, moved, "a sysadmin undid its dismissal")
         return {"signature": signature}
 
-    @app.put("/v1/sysadmin/health/{signature}/kind")
+    @app.put("/v1/sysadmin/health/{signature}/kind", openapi_extra=spoken.route(KIND_SPOKEN))
     def choose_kind(signature: str, body: KindChoice, who: str = Depends(operator)) -> dict:
         """Sets the problem's kind. Muxxy keeps that choice for the signature from then on, over its rules. With
         no kind, the rules decide again. A press on a cause's card sets it for every problem on it."""
