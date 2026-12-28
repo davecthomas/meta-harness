@@ -175,11 +175,37 @@ def create_app(
         # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
         return {"status": "ok", "leads": passes.leads(), **state}
 
-    @app.get("/v1/kill-switch")
+    @app.get(
+        "/v1/kill-switch",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says whether the kill switch is on, and whether Muxxy is draining.",
+                ("is the kill switch on", "check the kill switch", "is Muxxy stopped"),
+                admin=True,
+            )
+        ),
+    )
     def read_kill_switch(who: str = Depends(operator)) -> dict:
         return admission_module.kill_switch()
 
-    @app.post("/v1/kill-switch")
+    @app.post(
+        "/v1/kill-switch",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Turns the kill switch on or off, or drains: no new task starts and running ones finish.",
+                ("Turn on the kill switch", "Turn off the kill switch", "Drain Muxxy"),
+                takes={
+                    "mode": spoken.Input.choice(
+                        spoken.Choice(("on", "stop", "turn on"), "stop"),
+                        spoken.Choice(("drain", "let running tasks finish"), "drain"),
+                        spoken.Choice(("off", "turn off"), "off"),
+                    ),
+                    "reason": spoken.Input.words(),
+                },
+                admin=True,
+            )
+        ),
+    )
     def change_kill_switch(body: KillSwitchIn, who: str = Depends(operator)) -> dict:
         if body.mode is None and body.engaged is None:
             raise errors.YoursToFix("give engaged, or a mode: stop, drain or off")
@@ -192,7 +218,10 @@ def create_app(
             admission_module.set_kill_switch(engaged, who, body.reason)
         return drain.tell(admission.events, body.reason, who)
 
-    @app.post("/v1/slots")
+    @app.post(
+        "/v1/slots",
+        openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call it, to get a place to run.")),
+    )
     def ask_for_a_slot(body: SlotIn, who: str = Depends(operator)) -> dict:
         slot = slots.ask(body.run_id, body.task_id, body.workflow_id, body.sandbox_limit_bytes, body.may_wait)
         if slot["given_at"] is None:
@@ -204,11 +233,17 @@ def create_app(
             server = servers.named(conn, slot["server"])
         return {"given": True, "server": asdict(server) if server else None}
 
-    @app.post("/v1/slots/{run_id}/start-failed")
+    @app.post(
+        "/v1/slots/{run_id}/start-failed",
+        openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call it, to report a failed start.")),
+    )
     def start_failed(run_id: str, body: StartFailedIn, who: str = Depends(operator)) -> dict:
         return {"given_up": slots.give_up(run_id, body.why, body.servers_fault)}
 
-    @app.post("/v1/slots/{run_id}/release")
+    @app.post(
+        "/v1/slots/{run_id}/release",
+        openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call it, to give a place to run back.")),
+    )
     def give_a_slot_back(run_id: str, body: SlotReleaseIn, who: str = Depends(operator)) -> dict:
         return {"released": slots.release(run_id, body.sandbox_peak_bytes, body.database_peak_bytes)}
 

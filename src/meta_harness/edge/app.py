@@ -393,6 +393,21 @@ def new_ticket(who: str, key: str, now: float | None = None, scope: str = STREAM
     return jwt.encode(claims, key, algorithm="HS256")
 
 
+NEEDS_SIGN_IN = "A conversation needs a signed-in person."
+KEEPS_ITS_VIEW = "The conversation runs under the view it opened with (voice-pages.md)."
+ONLY_CONSOLE = "Only the console and the probes call it."
+PASSES_ON = "It passes a request to another service or serves the console. The words belong on the routes it reaches."
+NO_EDGE_CLIENT = "The planner has no client for the edge, so a spoken request cannot reach it."
+NO_EDGE_CLIENT_PAGES = (
+    "The planner has no client for the edge. A person reaches it by opening its page, which the page catalog holds."
+)
+
+
+def _unspoken(why: str) -> dict[str, Any]:
+    """The `openapi_extra` of an edge route that has no words, with the reason."""
+    return spoken.route(spoken.Unspoken(why))
+
+
 def create_app(
     dist: Path | None = None,
     operators: set[str] | None = None,
@@ -572,13 +587,13 @@ def create_app(
             return private(JSONResponse({"detail": detail}, status_code=403))
         return None
 
-    @app.get("/auth/config")
+    @app.get("/auth/config", openapi_extra=_unspoken(ONLY_CONSOLE))
     def auth_config() -> Response:
         # The version and commit are public: the sign-in footer shows them, and /v1/version needs a session.
         body = {"google_client_id": client_id or None, "version": __version__, "commit": deployed_commit()}
         return private(JSONResponse(body))
 
-    @app.post("/auth/google")
+    @app.post("/auth/google", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_in(request: Request, credential: str = Body(embed=True)) -> Response:
         refused = foreign(request)
         if refused:
@@ -624,8 +639,8 @@ def create_app(
         return issue
 
     # Where to open the live event stream, or a conversation with Muxxy, and the ticket that opens it.
-    app.post("/auth/stream-ticket")(ticket_for(STREAM))
-    app.post("/auth/talk-ticket")(ticket_for(talk.SCOPE))
+    app.post("/auth/stream-ticket", openapi_extra=_unspoken(ONLY_CONSOLE))(ticket_for(STREAM))
+    app.post("/auth/talk-ticket", openapi_extra=_unspoken(ONLY_CONSOLE))(ticket_for(talk.SCOPE))
 
     def admit(ticket: str) -> dict[str, str]:
         """The headers the planner is sent for the person a talk ticket names: who they are and their role, as on
@@ -662,7 +677,7 @@ def create_app(
             )
         await talk.carry(await inbound.accept(websocket), admit, planner)
 
-    @app.post("/auth/logout")
+    @app.post("/auth/logout", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_out() -> Response:
         response = private(JSONResponse({"signed_out": True}))
         response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
@@ -674,7 +689,7 @@ def create_app(
     def health() -> dict:
         return {"status": "ok"}
 
-    @app.get("/v1/me")
+    @app.get("/v1/me", openapi_extra=_unspoken(NO_EDGE_CLIENT))
     def me(request: Request) -> Response:
         who, denied = signed_in(request)
         if denied:
@@ -694,7 +709,7 @@ def create_app(
             found["view"] = "sysadmin" if role == access_levels.ADMIN else role
         return private(JSONResponse(found))
 
-    @app.post("/auth/view")
+    @app.post("/auth/view", openapi_extra=_unspoken(KEEPS_ITS_VIEW))
     def view(request: Request, to: str = Body(embed=True, alias="as")) -> Response:
         """A sysadmin switches between the console as a regular user ("user") or a Muxxy dev ("muxxy_dev") sees it and
         their own ("sysadmin"). The session is replaced by one that says which, and ends when the old one would
@@ -739,7 +754,7 @@ def create_app(
         )
         return response
 
-    @app.get("/v1/version")
+    @app.get("/v1/version", openapi_extra=_unspoken(NO_EDGE_CLIENT))
     def version(request: Request) -> Response:
         """What runs: the version every shipping pull request bumps, and the commit, which tells apart deployments
         of one version. MH_COMMIT is the deployed commit; locally, the checkout's."""
@@ -750,7 +765,7 @@ def create_app(
             return refused
         return private(JSONResponse({"version": __version__, "commit": deployed_commit()}))
 
-    @app.get("/v1/admin/logs")
+    @app.get("/v1/admin/logs", openapi_extra=_unspoken(NO_EDGE_CLIENT_PAGES))
     async def admin_logs(
         request: Request,
         unit: str | None = None,
@@ -801,7 +816,7 @@ def create_app(
             )
         )
 
-    @app.get("/v1/admin/deploys")
+    @app.get("/v1/admin/deploys", openapi_extra=_unspoken(NO_EDGE_CLIENT_PAGES))
     def deploys(request: Request) -> Response:
         """What is deployed: the commit the release stack deployed to the VM and the edge, and the edge's revision.
         Where it runs is /v1/admin/cloud's, which fewer people read."""
@@ -820,7 +835,7 @@ def create_app(
             )
         )
 
-    @app.get("/v1/admin/cloud")
+    @app.get("/v1/admin/cloud", openapi_extra=_unspoken(ONLY_CONSOLE))
     def cloud(request: Request) -> Response:
         """Where the deployment runs: its Google Cloud project, region and zone, and its servers that hold only task
         sandboxes, for the Google Cloud page's links."""
@@ -840,7 +855,11 @@ def create_app(
             )
         )
 
-    @app.api_route("/v1/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    @app.api_route(
+        "/v1/{rest:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        openapi_extra=_unspoken(PASSES_ON),
+    )
     async def forward(request: Request, rest: str) -> Response:
         # Off the event loop: the check may read the users from the planner.
         who, denied = await asyncio.to_thread(signed_in, request)
@@ -989,8 +1008,8 @@ def create_app(
             background=BackgroundTask(response.aclose),
         )
 
-    @app.get("/privacy")
-    @app.get("/terms")
+    @app.get("/privacy", openapi_extra=_unspoken(NEEDS_SIGN_IN))
+    @app.get("/terms", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     async def public_page(request: Request) -> Response:
         """The privacy policy or the terms of service, for anyone: Google's sign-in screen links to them, and a
         person reads them before they have an account. The planner holds the text and draws the page."""
@@ -1011,7 +1030,7 @@ def create_app(
             )
         return HTMLResponse(page, headers={"Cache-Control": "public, max-age=300"})
 
-    @app.get("/{path:path}")
+    @app.get("/{path:path}", openapi_extra=_unspoken(PASSES_ON))
     def console(path: str) -> Response:
         asset = (app_dir / path).resolve()
         if path and asset.is_file() and app_dir.resolve() in asset.parents:
