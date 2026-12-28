@@ -13,6 +13,7 @@ import { TASK } from "./taskCommands";
 import type { Run } from "../../action";
 import { Offered } from "../../access";
 import { dateTimeWithZone } from "../../display";
+import { fileUrl } from "../../codeHost";
 
 function repoOf(prUrl: string | null): string | null {
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl ?? "");
@@ -109,7 +110,7 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
                 {r.findings.map((f, i) => (
                   <Group key={i} gap="xs" align="flex-start" wrap="nowrap" data-testid={`finding-${r.round}-${f.n ?? i + 1}`} opacity={f.dismissed ? 0.6 : 1}>
                     {f.path && repo && r.head_sha ? (
-                      <Anchor href={`https://github.com/${repo}/blob/${r.head_sha}/${f.path}${f.line ? `#L${f.line}` : ""}`} target="_blank" ff="monospace" size="xs" style={{ whiteSpace: "nowrap" }}>
+                      <Anchor href={fileUrl(repo, r.head_sha, f.path, f.line)} target="_blank" ff="monospace" size="xs" style={{ whiteSpace: "nowrap" }}>
                         {f.path}{f.line ? `:${f.line}` : ""}
                       </Anchor>
                     ) : f.path ? <Text ff="monospace" size="xs">{f.path}</Text> : null}

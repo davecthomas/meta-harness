@@ -527,6 +527,25 @@ def pr_number(pr_url: str) -> tuple[str, int]:
     return match.group(1), int(match.group(2))
 
 
+# The files GitHub draws as a page rather than as lines, by extension: Markdown and the other markup it renders
+# (github.com/github/markup). The console's codeHost.ts holds the same list.
+RENDERED = frozenset(
+    (
+        *("md", "markdown", "mdown", "mdwn", "mkd", "mkdn", "mkdown", "mdx", "rmd", "litcoffee"),
+        *("adoc", "asc", "asciidoc", "creole", "mediawiki", "org", "pod", "rdoc", "rst", "textile", "wiki"),
+    )
+)
+
+
+def file_url(repo: str, commit: str, path: str, line: int | None = None, last: int | None = None) -> str:
+    """Where GitHub shows a file at a commit, at its lines from `line` to `last`: the one place a service builds such
+    a link (tests/test_file_links.py). A line's anchor does nothing on a page GitHub renders, so a file it
+    renders (RENDERED) opens as its lines, with ?plain=1."""
+    plain = "?plain=1" if posixpath.splitext(path)[1].removeprefix(".").lower() in RENDERED else ""
+    lines = f"#L{line}" + (f"-L{last}" if last and last > line else "") if line else ""
+    return f"https://github.com/{repo}/blob/{commit}/{quote(path)}{plain}{lines}"
+
+
 # The app whose check suites say work is coming: a workflow run that is queued has a suite before it has a check
 # run. Other apps get a suite on every push whether or not they ever report, so theirs say nothing.
 ACTIONS_APP = "github-actions"

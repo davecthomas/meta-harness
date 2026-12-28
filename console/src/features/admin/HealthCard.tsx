@@ -16,6 +16,7 @@ import { HealthTrend } from "./HealthTrend";
 import type { Run } from "../../action";
 import { ActionMenu } from "../../components/ActionMenu";
 import { dateTimeWithZone, money, timeOrDay } from "../../display";
+import { fileUrl } from "../../codeHost";
 import { HEALTH } from "./healthCommands";
 import { SELF_HEALING_START } from "../goals/steps/sources";
 import { useAccess } from "../../access";
@@ -55,8 +56,7 @@ function Location({ place, repo, commit }: { place: { path: string; line: number
   if (!place.path) return null;
   const at = place.line ? `${place.path}:${place.line}` : place.path;
   if (!repo || !commit) return <Code fz="xs" style={BREAKS}>{at}</Code>;
-  const href = `https://github.com/${repo}/blob/${commit}/${place.path}${place.line ? `#L${place.line}` : ""}`;
-  return <Anchor href={href} target="_blank" rel="noreferrer" size="xs" ff="monospace" style={BREAKS}>{at}</Anchor>;
+  return <Anchor href={fileUrl(repo, commit, place.path, place.line)} target="_blank" rel="noreferrer" size="xs" ff="monospace" style={BREAKS}>{at}</Anchor>;
 }
 
 // A place a check cites, path:line, as Location takes it.

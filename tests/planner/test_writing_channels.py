@@ -22,8 +22,9 @@ MODEL_WRITTEN = {
 
 
 def skips_the_pass(source: str) -> bool:
-    """Whether a module's source never sends a text through the outbound pipeline, whose deslop stage is the pass."""
-    return "outbound.prepare(" not in source
+    """Whether a module's source never sends a text through the outbound pipeline, whose deslop stage is the pass:
+    with `outbound.prepare`, or with `outbound.plain`, which sends each text of one of Muxxy's own pages to it."""
+    return "outbound.prepare(" not in source and "outbound.plain(" not in source
 
 
 def test_every_model_written_channel_calls_the_writing_pass():
@@ -34,6 +35,7 @@ def test_every_model_written_channel_calls_the_writing_pass():
 def test_a_channel_that_skips_the_pass_is_found():
     assert skips_the_pass("async def write():\n    return model_text\n")
     assert not skips_the_pass("text = await outbound.prepare(text, where)\n")
+    assert not skips_the_pass("texts = await outbound.plain(texts, reader=outbound.ENGINEER)\n")
 
 
 async def test_a_sizing_reason_with_a_commit_hash_is_served_without_it(monkeypatch):

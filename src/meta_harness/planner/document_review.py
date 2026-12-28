@@ -32,9 +32,8 @@ import logging
 import re
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote
 
-from meta_harness import prompts, said
+from meta_harness import code_hosts, prompts, said
 from meta_harness.planner import document_fix, document_lives, goal_types, review_run, specs
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds
@@ -227,7 +226,7 @@ DOCUMENT = review_run.register(Document())
 
 def open_findings(found: list[dict]) -> list[dict]:
     """The findings still open across the goal's reviews, as their rows keep them."""
-    return [f for r in found for f in r["findings"] if f["status"] == review_run.OPEN]
+    return [f for f in review_run.findings_of(found) if f["status"] == review_run.OPEN]
 
 
 def reviewed(found: list[dict]) -> bool:
@@ -242,7 +241,8 @@ _COMMIT = re.compile(r" at commit ([0-9a-f]{7,40})$")
 
 def passage_of(text: str, line: int) -> str:
     """The passage a finding at `line` is about: from that line to the end of its paragraph, at most PASSAGE_LINES
-    lines and PASSAGE_CHARS characters, as the reviewer read the numbered text (_numbered)."""
+    lines and PASSAGE_CHARS characters, as the reviewer read the numbered text (_numbered). It starts at `line`, so
+    how many lines it holds says where it ends."""
     lines = task_text(text).splitlines()
     if not 1 <= line <= len(lines):
         return ""
@@ -254,31 +254,33 @@ def passage_of(text: str, line: int) -> str:
     return "\n".join(kept)[:PASSAGE_CHARS].rstrip()
 
 
-def link_to(spec: dict | None, read_from: str, line: int | None) -> str:
-    """Where a file's reviewed commit shows the line a finding is about: the file at the commit Muxxy read, at that
-    line. Empty for a document that is not a file in a repo, or one read with no commit."""
+def link_to(spec: dict | None, read_from: str, line: int | None, passage: str = "") -> str:
+    """Where a file's reviewed commit shows the lines a finding is about: the file at the commit Muxxy read, from
+    that line to the end of its passage, when it has one (code_hosts.file_url). Empty for a document that is not a
+    file in a repo, or one read with no commit."""
     commit = _COMMIT.search(read_from or "")
     if not spec or spec.get("source") != specs.FILE or not commit or not spec.get("repo") or not spec.get("path"):
         return ""
-    where = f"https://github.com/{spec['repo']}/blob/{commit.group(1)}/{quote(str(spec['path']))}"
-    return f"{where}#L{line}" if line else where
+    last = line + passage.count("\n") if line and passage else None
+    return code_hosts.file_url(str(spec["repo"]), commit.group(1), str(spec["path"]), line, last)
 
 
 def _with_passage(finding: dict, found: list[dict], spec: dict | None, text: str) -> dict:
     """A finding with the passage it is about and, for a file, a link to it at the reviewed commit. The passage comes
     from the saved text, so only a finding of the version that text is gets one: the text of an earlier version is
-    not kept."""
-    row = next((r for r in found if any(f["id"] == finding["id"] for f in r["findings"])), None)
+    not kept. One a later review raised again is about the version that review read (review_run.once)."""
+    row = (
+        review_run.row_of(found, finding["version"])
+        if finding.get("version")
+        else next((r for r in found if any(f["id"] == finding["id"] for f in r["findings"])), None)
+    )
     if row is None:
         return finding
     line = finding.get("line")
     line = line if isinstance(line, int) and line > 0 else None
     same = bool(text) and row["version"] == document_lives.version(text)
-    return {
-        **finding,
-        "passage": passage_of(text, line) if same and line else "",
-        "url": link_to(spec, str(row["read_from"] or ""), line),
-    }
+    passage = passage_of(text, line) if same and line else ""
+    return {**finding, "passage": passage, "url": link_to(spec, str(row["read_from"] or ""), line, passage)}
 
 
 def current(goal_id: str) -> dict | None:
@@ -304,18 +306,19 @@ def current(goal_id: str) -> dict | None:
 def asks(goal: dict) -> dict | None:
     """What the goal's document review asks its owner, for the list of needs (actions.REVIEW_DOCUMENT): the open
     findings that block and whether they are all questions for the author, why the review did not finish, or that
-    Muxxy reviewed the document as many times as it does unasked and it changed since (`limit`). A review whose fix
-    merged and whose document could not be read after says so, with why and what still blocks (`merged`,
+    Muxxy reviewed the document as many times as it does unasked and it changed since (`limit`). A question that
+    blocks is asked all the same past that limit: only its author can answer it, and no more reviews would. A review
+    whose fix merged and whose document could not be read after says so, with why and what still blocks (`merged`,
     document_fix.unread). Whether Improve the document is offered is the improve stage's (stages.Review.asks). None
     while it asks nothing: the goal is not in its review stage, or its review runs, has not started, or passed."""
     if goal_types.stage_of(goal) != goal_types.REVIEW:
         return None
     found = rows(goal["id"])
     newest = _newest(goal["id"])
-    if found and newest is not None and not owed(goal, {"version": newest}, found):
-        if review_run.row_of(found, newest) is None:
-            return {"blocking": 0, "why": "", "limit": goal_types.round_limit()}
     blocking = still_blocking(found)
+    asked = any(f.get("asks") for f in blocking)
+    if found and not asked and changed_since(goal["id"], found) and not owed(goal, {"version": newest}, found):
+        return {"blocking": len(blocking), "why": "", "limit": goal_types.round_limit()}
     if why := document_fix.unread(goal["id"], found):
         return {"blocking": len(blocking), "why": why, "merged": True}
     stands = review_run.standing(found)
@@ -442,6 +445,12 @@ def _newest(goal_id: str) -> str | None:
     """The version of the goal's document as saved now, or None when it has none."""
     spec = specs.of(goal_id)
     return document_lives.version(str(spec["text"])) if spec else None
+
+
+def changed_since(goal_id: str, found: list[dict]) -> bool:
+    """Whether the goal's document changed since its reviews (found): the version saved now has none."""
+    newest = _newest(goal_id)
+    return newest is not None and review_run.row_of(found, newest) is None
 
 
 async def turn(
