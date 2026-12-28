@@ -335,7 +335,7 @@ HARVEST_SPOKEN = spoken.Spoken(
     ("refresh the costs", "read the costs again now", "pull the latest cost numbers"),
 )
 SIZES_UNSPOKEN = spoken.Unspoken(
-    "A size record needs two machine types, their slots and the exact time from Google Cloud's audit log, which no one says."
+    "A size record needs two machine types and the task sandboxes each runs. It also needs the exact time from Google Cloud's audit log, which no one says."
 )
 
 
