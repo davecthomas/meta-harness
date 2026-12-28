@@ -7,12 +7,16 @@ import { api } from "../../api";
 import { buttonLabel, type Given } from "../../commands";
 import { Failed } from "../../components/Failed";
 import { useData } from "../../data";
-import { money, moneyShort } from "../../display";
+import { money } from "../../display";
 import { NO, YES, type Asked, type Did, type Line, type Shown } from "./conversation";
+import { inputsOf } from "./spoken";
 
 // What shows under the Talk button while a conversation is on and after it ends: whose turn it is, what both
 // sides said and what Muxxy did, the question Muxxy waits on, what the person can say next, and at the end why it
 // ended and what it cost.
+
+// The heading of a question the planner asks on its own, with no console command behind it.
+const ASKS = "Muxxy asks";
 
 const WHO: Record<Line["role"], string> = { user: "You", assistant: "Muxxy" };
 
@@ -97,34 +101,33 @@ function Words({ words }: { words: Shown["words"] }) {
 // the words its button asks with. The two buttons answer as the person's own yes and no would. It is in no live
 // region: Muxxy asks it aloud.
 function Question({ asked, say }: { asked: Asked; say: (words: string) => void }) {
-  const { command, given, about } = asked;
+  const { command, given, about, says } = asked;
   // The answer pressed. A second press would answer whatever Muxxy asks next, so both buttons wait until Muxxy takes
   // the question off.
   const [pressed, setPressed] = useState("");
-  const rows: [string, string][] = [];
-  if (about) rows.push([given.task ? "Task" : "Goal", about]);
-  if (given.amount !== undefined) rows.push(["Amount", moneyShort(given.amount)]);
-  if (given.words) rows.push(["Words", given.words]);
+  const rows: [string, string[]][] = [];
+  if (about) rows.push([typeof given.task === "string" && given.task ? "Task" : "Goal", [about]]);
+  rows.push(...inputsOf(given));
   const press = (answer: string) => {
     setPressed(answer);
     say(answer);
   };
   return (
-    <Stack gap={8} p="xs" role="group" aria-label={command.label} style={{ border: "1px solid var(--mantine-primary-color-filled)", borderRadius: "var(--mantine-radius-sm)" }} data-testid="talk-question">
-      <Text size="sm" fw={650}>{command.label}</Text>
+    <Stack gap={8} p="xs" role="group" aria-label={command?.label ?? ASKS} style={{ border: "1px solid var(--mantine-primary-color-filled)", borderRadius: "var(--mantine-radius-sm)" }} data-testid="talk-question">
+      <Text size="sm" fw={650}>{command?.label ?? ASKS}</Text>
       {rows.length > 0 && (
         <Stack gap={4} mah={140} style={{ overflowY: "auto" }}>
           {rows.map(([name, value]) => (
             <Group key={name} gap={8} wrap="nowrap" align="flex-start">
               <Begins>{name}</Begins>
-              <Text size="sm" style={{ overflowWrap: "anywhere" }}>{value}</Text>
+              <Stack gap={2}>{value.map((line, at) => <Text key={at} size="sm" style={{ overflowWrap: "anywhere" }}>{line}</Text>)}</Stack>
             </Group>
           ))}
         </Stack>
       )}
-      <Text size="sm">{command.asks?.says ?? command.says}</Text>
+      <Text size="sm">{command ? (command.asks?.says ?? command.says) : says}</Text>
       <Group gap="xs">
-        <Button size="compact-sm" loading={pressed === YES} disabled={pressed === NO} onClick={() => press(YES)}>{command.asks?.confirm ?? buttonLabel(command)}</Button>
+        <Button size="compact-sm" loading={pressed === YES} disabled={pressed === NO} onClick={() => press(YES)}>{command ? (command.asks?.confirm ?? buttonLabel(command)) : YES}</Button>
         <Button size="compact-sm" variant="default" loading={pressed === NO} disabled={pressed === YES} onClick={() => press(NO)}>{NO}</Button>
       </Group>
     </Stack>

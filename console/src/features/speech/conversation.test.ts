@@ -422,9 +422,20 @@ test("a question shows from `ask` to `answered`, and its Yes and No are not offe
   // One about nothing has no title, and one Muxxy was never told of leaves the planner's Yes and No to press.
   hear({ type: "ask", id: "c-2", command: "test.tasks", given: {}, about: null });
   expect(conversation.shown().asked).toMatchObject({ id: "c-2", about: "" });
-  hear({ type: "ask", id: "c-3", command: "goals.delete_everything", given: {}, about: null });
-  hear({ type: "suggest", say: ["Yes", "No"] });
-  expect(conversation.shown()).toMatchObject({ asked: null, say: ["Yes", "No"] });
+});
+
+test("a question from `do` shows its words and every input, and Yes and No answer it", async () => {
+  const { conversation, sockets, hear } = await runner();
+  const given = { title: "Speed up the build", spec: { source: "file", path: "docs/spec.md", repo: "acme/api" }, repos: ["acme/api", "acme/web"], autonomy: "full" };
+  hear({ type: "ask", id: "q-1", command: "goals.create", says: "Creates the goal.", about: "Speed up the build", given });
+  hear({ type: "suggest", say: ["Yes", "No", "Later"] });
+  expect(conversation.shown().asked).toEqual({ id: "q-1", says: "Creates the goal.", command: undefined, about: "Speed up the build", given });
+  expect(conversation.shown().say).toEqual(["Later"]);
+  conversation.say("Yes");
+  conversation.say("No");
+  expect(sockets[0].sent.slice(-2)).toEqual([JSON.stringify({ type: "text", text: "Yes" }), JSON.stringify({ type: "text", text: "No" })]);
+  hear({ type: "answered", id: "q-1" });
+  expect(conversation.shown().asked).toBeNull();
 });
 
 test("a question goes when the conversation ends, however it ends", async () => {
