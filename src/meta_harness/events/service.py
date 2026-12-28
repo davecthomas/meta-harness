@@ -144,7 +144,12 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         given = {"run_id": run_id, "task_id": task_id, "event_type": event_type, "source": source, "goal_id": goal_id}
         return {k: v for k, v in given.items() if v is not None}
 
-    @app.get("/health")
+    @app.get(
+        "/health",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Only probes call it, to see that the event service and its database answer.")
+        ),
+    )
     def health() -> dict[str, str]:
         with app.state.pool.connection() as conn:
             conn.execute("SELECT 1")

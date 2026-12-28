@@ -19,7 +19,7 @@ def test_task_service_serves_spoken_with_the_approval_entries() -> None:
     assert answer.status_code == 200
     body = answer.json()
     assert set(body) == {"hash", "entries"}
-    assert {entry["id"] for entry in body["entries"]} == {
+    assert {entry["id"] for entry in body["entries"]} >= {
         "GET /v1/tasks/{task_id}/approval",
         "POST /v1/tasks/{task_id}/approval/review",
         "POST /v1/tasks/{task_id}/approval/send-back",

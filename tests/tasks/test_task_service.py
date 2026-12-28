@@ -34,7 +34,7 @@ class RecordedEvents:
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
         found = [
-            {"event_type": t, "payload": p, "time_utc": self.times.get(n, ""), **f}
+            {"position": n + 1, "event_type": t, "payload": p, "time_utc": self.times.get(n, ""), **f}
             for n, (t, p, f) in enumerate(self.events)
             if all(str(f.get(k, t if k == "event_type" else None)) in v.split(",") for k, v in filters.items())
         ]
@@ -820,9 +820,19 @@ def test_a_wait_for_a_free_sandbox_is_recorded_as_it_begins_and_ends_and_is_no_w
     assert recorded == [{"waiting": True}, {"waiting": False}, {"waiting": True}, {"waiting": False}]
 
 
+def _review_round_one(events, tid: str) -> None:
+    """The record of one finished review round, so the task has a round 1."""
+    events.emit(
+        "review_submitted", {"verdict": "changes", "summary": "A gap.", "findings": [{"body": "Test it."}]}, task_id=tid
+    )
+    reviewed = {"round": 1, "verdict": "changes", "reviewer": "m", "head_sha": "a", "review_url": "u"}
+    events.emit("pull_request_reviewed", reviewed, task_id=tid)
+
+
 def test_dismissing_a_finding_of_a_held_review_records_it_and_tells_the_workflow(api, events):
     task = _holding_review(api)
     tid = task["id"]
+    _review_round_one(events, tid)
     assert "review_hold" in events.types(tid)
 
     dismissed = api.post(
@@ -980,6 +990,7 @@ def test_a_task_that_has_not_started_takes_several_attempts_and_a_pick_is_its_ow
 
 def test_a_pick_names_an_attempt_the_task_waits_on(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{task['id']}/attempts", json={"count": 2}, headers=_as(CALLER_KEY))
     waiting = {
         "status": "running",
         "reason_kind": "attempts_to_pick",
@@ -1902,3 +1913,34 @@ def test_the_list_takes_only_the_tasks_of_the_goals_named_and_none_for_an_empty_
 
     assert sorted(t["id"] for t in named["tasks"]) == sorted([made[a], made[c]]) and named["total"] == 2
     assert api.get("/v1/tasks?goal_ids=,", headers=_as(SERVICE_KEY)).json()["total"] == 0
+
+
+def test_a_pick_of_an_attempt_the_task_does_not_have_is_refused_and_says_how_many_it_has(api, events):
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+    api.post(f"/v1/tasks/{task['id']}/attempts", json={"count": 2}, headers=_as(CALLER_KEY))
+    waiting = {"status": "running", "reason_kind": "attempts_to_pick", "reason_facts": {"count": 2}}
+    api.post(f"/v1/tasks/{task['id']}/status", json=waiting, headers=_as(SERVICE_KEY))
+    url = f"/v1/tasks/{task['id']}/messages"
+
+    for number in ("3", "0"):
+        refused = api.post(url, json={"text": number, "when": "choose"}, headers=_as(CALLER_KEY))
+        assert (
+            refused.status_code == 422
+            and "the task has 2 attempts. Pick a number from 1 to 2" in refused.json()["detail"]
+        )
+    assert api.post(url, json={"text": "2", "when": "choose"}, headers=_as(CALLER_KEY)).status_code == 202
+
+
+def test_a_review_round_the_task_does_not_have_is_refused_and_says_how_many_it_has(api, events):
+    held = _holding_review(api)
+    tid = held["id"]
+    _review_round_one(events, tid)
+
+    proceed = api.post(f"/v1/tasks/{tid}/reviews/2/proceed", headers=_as(CALLER_KEY))
+    dismiss = api.post(
+        f"/v1/tasks/{tid}/reviews/2/findings/1/dismiss", json={"reason": "Fine."}, headers=_as(CALLER_KEY)
+    )
+
+    for refused in (proceed, dismiss):
+        assert refused.status_code == 422 and "the task has 1 review round." in refused.json()["detail"]
+    assert api.post(f"/v1/tasks/{tid}/reviews/1/proceed", headers=_as(CALLER_KEY)).status_code == 202

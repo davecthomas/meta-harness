@@ -72,7 +72,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from meta_harness import access_levels, auth, console_links, fallback, said
+from meta_harness import access_levels, auth, console_links, fallback, said, spoken
 from meta_harness import __version__, remote, retrying
 from meta_harness.edge import added_servers
 from meta_harness.edge.directory import Directory
@@ -668,7 +668,9 @@ def create_app(
         response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return response
 
-    @app.get("/health")
+    @app.get(
+        "/health", openapi_extra=spoken.route(spoken.Unspoken("Only probes call it, to see that the edge answers."))
+    )
     def health() -> dict:
         return {"status": "ok"}
 
