@@ -40,41 +40,39 @@ test("a sysadmin page is listed for a regular user with may_open false", () => {
   expect(entries().find((p) => p.label === "Logs")?.may_open).toBe(true);
 });
 
-test("each entry and tab says what it shows, with three to six phrases", () => {
-  for (const p of entries()) {
-    expect(p.says.trim(), p.id).not.toBe("");
-    expect(p.phrases.length, p.id).toBeGreaterThanOrEqual(3);
-    expect(p.phrases.length, p.id).toBeLessThanOrEqual(6);
-  }
-});
+type Page = ReturnType<typeof pagesOf>[number];
 
-test("no phrase is shared by two pages", () => {
+const IDLIKE = /\/|https?:|www\.|\b[gt]-[0-9a-f]{6,}\b/;
+
+/** The rules every page must keep, as one list of the problems found. */
+const problemsOf = (pages: Page[]): string[] => {
+  const found: string[] = [];
   const seen = new Map<string, string>();
-  for (const p of entries()) {
+  for (const p of pages) {
+    if (p.says.trim() === "") found.push(`${p.id}: no says`);
+    if (p.phrases.length < 3 || p.phrases.length > 6) found.push(`${p.id}: ${p.phrases.length} phrases`);
     for (const phrase of p.phrases) {
       const key = phrase.trim().toLowerCase();
-      expect(seen.get(key), `"${phrase}" is on ${p.id} and ${seen.get(key)}`).toBeUndefined();
+      if (seen.has(key)) found.push(`${p.id}: "${phrase}" is also on ${seen.get(key)}`);
       seen.set(key, p.id);
+      if (IDLIKE.test(phrase)) found.push(`${p.id}: "${phrase}" holds an id, path or link`);
     }
   }
+  return found;
+};
+
+test("each entry and tab says what it shows, with three to six phrases that no other page shares", () => {
+  expect(problemsOf(entries())).toEqual([]);
 });
 
-test("no phrase holds an id, a path or a link", () => {
-  for (const p of entries()) {
-    for (const phrase of p.phrases) {
-      expect(phrase, p.id).not.toMatch(/\/|https?:|www\.|\b[gt]-[0-9a-f]{6,}\b/);
-    }
-  }
-});
-
-// The rules above must fail on a bad entry: build one and check it breaks them.
+// The rules above must fail on a bad entry: build one and check the same rules report it.
 test("the checks catch a missing sentence, two or seven phrases, a shared phrase and an id", () => {
-  const bad = (says: string, phrases: string[]): Feature => ({ routes: [], nav: [{ section: "Operate", label: "Bad", says, phrases, to: "/bad", icon: (() => null) as never }] });
-  const flawed = (f: Feature) => pagesOf([f], sysadmin)[0];
-  expect(flawed(bad("", ["a b", "c d", "e f"])).says).toBe("");
-  expect(flawed(bad("Shows it.", ["a", "b"])).phrases).toHaveLength(2);
-  expect(flawed(bad("Shows it.", ["a", "b", "c", "d", "e", "f", "g"])).phrases).toHaveLength(7);
-  const twice = pagesOf([bad("One.", ["same", "x", "y"]), bad("Two.", ["same", "z", "w"])], sysadmin).flatMap((p) => p.phrases);
-  expect(twice.filter((p) => p === "same")).toHaveLength(2);
-  expect(flawed(bad("Shows it.", ["open g-0123456789ab", "x/y", "see https://a.b"])).phrases.filter((p) => /\/|\b[gt]-[0-9a-f]{6,}\b/.test(p))).toHaveLength(3);
+  const bad = (label: string, says: string, phrases: string[]): Feature => ({ routes: [], nav: [{ section: "Operate", label, says, phrases, to: `/${label}`, icon: (() => null) as never }] });
+  const problems = (...f: Feature[]) => problemsOf(pagesOf(f, sysadmin));
+  expect(problems(bad("a", "Shows it.", ["x1", "x2", "x3"]))).toEqual([]);
+  expect(problems(bad("a", "", ["x1", "x2", "x3"]))).toHaveLength(1);
+  expect(problems(bad("a", "Shows it.", ["x1", "x2"]))).toHaveLength(1);
+  expect(problems(bad("a", "Shows it.", ["x1", "x2", "x3", "x4", "x5", "x6", "x7"]))).toHaveLength(1);
+  expect(problems(bad("a", "One.", ["same", "x2", "x3"]), bad("b", "Two.", ["same", "y2", "y3"]))).toHaveLength(1);
+  expect(problems(bad("a", "Shows it.", ["open g-0123456789ab", "x/y", "see https://a.b"]))).toHaveLength(3);
 });
