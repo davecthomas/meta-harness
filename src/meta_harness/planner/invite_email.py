@@ -112,7 +112,7 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
         "/v1/admin/invite-email",
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "The subject and body are long text with names Muxxy fills in, so a sysadmin edits them on the Invite email page in the admin area."
+                "The subject and body are long text with names Muxxy fills in. A sysadmin edits them on the Invite email page in the admin area."
             )
         ),
     )

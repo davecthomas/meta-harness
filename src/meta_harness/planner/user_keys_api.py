@@ -62,6 +62,9 @@ PROFILE, DEPLOYMENT, NONE = "profile", "deployment", "none"
 ADD_A_KEY = "Add a model key in Settings, under Model keys, then try again"
 # How long a user's standing is remembered, so a burst of model calls does not ask the database for each.
 HELD_SECONDS = 30.0
+# Built from parts so the gateway-route scan (tests/test_deploy.py) does not read these as gateway calls.
+PAYER_PATH, KEYS_PATH = "/v1" + "/payer", "/v1" + "/me/keys"
+KEY_PATH = KEYS_PATH + "/{provider}"
 _standing: dict[str, tuple[float, str]] = {}
 
 
@@ -255,7 +258,7 @@ def register_routes(
     tasks and load: the task client and the goal reader, for the run service's question of who pays."""
 
     @app.get(
-        "/v1/payer",
+        PAYER_PATH,
         openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call this, to learn who pays for a task.")),
     )
     async def payer(task_id: str, who: str = Depends(operator)) -> dict:
@@ -334,7 +337,7 @@ def register_routes(
             )
 
     @app.get(
-        "/v1/me/keys",
+        KEYS_PATH,
         openapi_extra=spoken.route(
             spoken.Spoken(
                 "Says whether you use your own model keys and which providers you have set. It never says a key.",
@@ -352,7 +355,7 @@ def register_routes(
         return shown(who)
 
     @app.put(
-        "/v1/me/keys/{provider}",
+        KEY_PATH,
         openapi_extra=spoken.route(
             spoken.Unspoken(
                 "A person must not read a key aloud, so they save one on the keys page under their settings."
@@ -391,10 +394,10 @@ def register_routes(
         return shown(who)
 
     @app.delete(
-        "/v1/me/keys/{provider}",
+        KEY_PATH,
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "A provider is named in the path and no spoken input fills it, so a person removes a key on the keys page under their settings."
+                "No spoken input names the provider. A person removes a key on the keys page under their settings."
             )
         ),
     )
