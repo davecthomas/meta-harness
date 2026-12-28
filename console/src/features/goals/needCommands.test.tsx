@@ -178,7 +178,13 @@ test("a document's question answers away from its goal's page as it does on it, 
   fireEvent.click(drawn.first()!);
   const send = within(buttons).getByRole("button", { name: "Send the answer" });
   expect(send.hasAttribute("disabled"), "nothing typed yet").toBe(true);
-  fireEvent.change(within(buttons).getByRole("textbox"), { target: { value: " The data team. " } });
+  // A pasted answer shows whole: the field has lines of its own, and its two buttons share the row under it.
+  const field = within(buttons).getByRole("textbox");
+  expect(field.tagName, "a field of more than one line").toBe("TEXTAREA");
+  const row = within(buttons).getByTestId("typed-answer-buttons");
+  expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Send the answer", "Cancel"]);
+  expect(row.contains(field), "the field has its own row").toBe(false);
+  fireEvent.change(field, { target: { value: " The data team. " } });
   fireEvent.click(send);
   await waitFor(() => expect(drawn.sent).toEqual([{ url: "/v1/goals/g-1/document-review/answers", method: "POST", body: JSON.stringify({ finding: "d1-1", words: "The data team." }) }]));
 });

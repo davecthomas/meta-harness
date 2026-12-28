@@ -443,11 +443,12 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       if (away) return <Button size="xs" color="orange" onClick={openNeed("review_document")}>Open the findings</Button>;
       return <ReviewButtons need={need} goalId={goalId} onDone={onDone} leads />;
     // A question of the review blocks: its answers, here and away from the goal's page alike, with what else its owner
-    // may do beside them.
+    // may do beside them. On the goal's page it is as wide as the question above it, so the field for a typed answer
+    // is too. Away from it, it stays in the list's column of buttons.
     case "answer_document":
       if (!need.question) return <Button size="xs" color="orange" onClick={openNeed("answer_document")}>Answer the document's question</Button>;
       return (
-        <Stack gap="xs" align="flex-start">
+        <Stack gap="xs" align="flex-start" w={away ? undefined : "100%"}>
           <QuestionButtons key={need.question.key} goalId={goalId} question={need.question} onDone={onDone} />
           <ReviewButtons need={need} goalId={goalId} onDone={onDone} />
         </Stack>
