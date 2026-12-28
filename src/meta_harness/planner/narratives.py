@@ -41,6 +41,7 @@ from meta_harness.events.client import stable_event_id
 from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates, voice
 from meta_harness.supervisor import ledger
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import passes
 from datetime import datetime
 
@@ -505,12 +506,37 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         found.fix_field = err.fix_field
         return found
 
-    @app.get("/v1/overview/personas")
+    @app.get(
+        "/v1/overview/personas",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the readers a narrative can be written for.",
+                (
+                    "who can the narrative be written for",
+                    "list the narrative readers",
+                    "show the narrative readers",
+                ),
+            )
+        ),
+    )
     def readers(who: str = Depends(operator)) -> dict:
         """The readers a narrative can be written for, for a page to offer."""
         return {"personas": personas(), "enabled": bool(settings()["enabled"])}
 
-    @app.get("/v1/goals/{goal_id}/narrative")
+    @app.get(
+        "/v1/goals/{goal_id}/narrative",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Tells the story of the goal so far, written for the reader named.",
+                (
+                    "tell me the story of the goal",
+                    "write the goal's narrative for {persona}",
+                    "give me the goal's narrative",
+                ),
+                takes={"goal_id": spoken.Input.goal(), "persona": spoken.Input.words()},
+            )
+        ),
+    )
     async def goal_narrative(goal_id: str, persona: str = Query(min_length=1), who: str = Depends(operator)) -> dict:
         """The goal's narrative for that reader: from storage, written again only when the goal has changed."""
         goal = await asyncio.to_thread(load, goal_id)
@@ -519,7 +545,20 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         except NarrativeError as err:
             raise refused(err) from err
 
-    @app.get("/v1/overview/narrative")
+    @app.get(
+        "/v1/overview/narrative",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Sums up the running goals as one story, written for the reader named.",
+                (
+                    "tell me the story of the running goals",
+                    "write the overview narrative for {persona}",
+                    "give me the overview narrative",
+                ),
+                takes={"persona": spoken.Input.words()},
+            )
+        ),
+    )
     async def overview_narrative(persona: str = Query(min_length=1), who: str = Depends(operator)) -> dict:
         """One summary of the running goals' narratives for that reader, kept until one of them changes."""
         try:

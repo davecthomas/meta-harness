@@ -62,6 +62,7 @@ from meta_harness.planner import actions, drafting, planning, store, updates, us
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import work
 from meta_harness import ai, prompts
 from meta_harness import inbound
@@ -1345,13 +1346,37 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
     POST /v1/overview/ask {question, since?}
     """
 
-    @app.get("/v1/overview/spend-today")
+    @app.get(
+        "/v1/overview/spend-today",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says what the work you can see spent today and which tasks cost the most.",
+                (
+                    "what did we spend today",
+                    "how much was spent today",
+                    "show today's spend",
+                ),
+            )
+        ),
+    )
     async def overview_spend_today(who: str = Depends(operator)) -> dict:
         """What every task the asker can see spent today (UTC), and the TOP_TASKS that cost the most: the figure
         the report's facts carry, from the same function, so the page and the report agree."""
         return (await asyncio.to_thread(tasks_spent_today, overview.events)).served()
 
-    @app.get("/v1/overview/report")
+    @app.get(
+        "/v1/overview/report",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Reads the latest Overview report on what is moving, what is stuck and what needs you.",
+                (
+                    "show the overview report",
+                    "what is moving and what is stuck",
+                    "give me the overview",
+                ),
+            )
+        ),
+    )
     async def overview_report(
         since: str | None = Query(default=None, max_length=64), who: str = Depends(operator)
     ) -> dict:
@@ -1370,7 +1395,21 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
         # What each goal in the report needs now, for the buttons on its rows.
         return {**shown, "actions": await asyncio.to_thread(overview.actions, shown.get("report"))}
 
-    @app.post("/v1/overview/ask")
+    @app.post(
+        "/v1/overview/ask",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Answers a question about the work from the record the Overview report is written from.",
+                (
+                    "ask the overview {question}",
+                    "what does the record say about {question}",
+                    "answer my question about the work",
+                ),
+                takes={"body.question": spoken.Input.words()},
+                question=True,
+            )
+        ),
+    )
     async def overview_ask(body: Question, who: str = Depends(operator)) -> dict:
         """The answer to the operator's question about the work, from the record the report is written from.
         in_record is false when the record does not hold the answer. Past the day's max_usd it answers 429 with

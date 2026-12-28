@@ -14,6 +14,7 @@ with what to do. Folders of other people's code are left out of the list, since 
 """
 
 from meta_harness import errors
+from meta_harness import spoken
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -125,7 +126,20 @@ def register(
         refuse_local(repo)
         return repo
 
-    @app.get("/v1/repos/{owner}/{name}/spec-files")
+    @app.get(
+        "/v1/repos/{owner}/{name}/spec-files",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the repo's Markdown and text files, the likeliest specifications first.",
+                (
+                    "list the spec files in the repo",
+                    "which files could be a specification",
+                    "show the repo's spec files",
+                ),
+                takes={"repo": spoken.Input.repo()},
+            )
+        ),
+    )
     async def spec_files(owner: str, name: str, who: str = Depends(operator)) -> dict:
         """The repo's Markdown and text files on its default branch, the likeliest specifications first."""
         repo = await repo_of(owner, name, who)
@@ -148,7 +162,14 @@ def register(
             "complete": not (tree or {}).get("truncated") and len(paths) <= MAX_FILES,
         }
 
-    @app.get("/v1/repos/{owner}/{name}/spec-files/text")
+    @app.get(
+        "/v1/repos/{owner}/{name}/spec-files/text",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The route returns a file's text, which can't be said. Pick the file when you start a goal from a spec."
+            )
+        ),
+    )
     async def spec_file_text(
         owner: str, name: str, path: str = Query(min_length=1, max_length=500), who: str = Depends(operator)
     ) -> dict:
