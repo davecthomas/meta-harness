@@ -16,17 +16,20 @@ before Muxxy can find it by voice. Most are a sysadmin's, so this is where the r
   `src/meta_harness/planner`, and `api.py`, `compare.py`, `restart.py` and `scale.py` under
   `src/meta_harness/costs`.
 - **Configuration and pickup are included, not declared on the app.** `planner/service.py` adds them with
-  `include_router`: `config/api.py` and `planner/pickup_api.py`. `spoken.entries` and
-  `tests/test_spoken_routes.py` read `APIRoute`s on the app and miss a route that stays on the included router.
-  `voice-find.md` makes both readers walk included routes. This build gives each of those routes a `Spoken`
+  `include_router`: `config/api.py` and `planner/pickup_api.py`. `spoken.api_routes` reads routes added with
+  `include_router`, so `spoken.entries` and `tests/test_spoken_routes.py` already see them, and
+  `tests/spoken_waiting/planner_admin.txt` lists them. This build gives each of those routes a `Spoken`
   entry or an `Unspoken` one with why. A route that saves a document holding a key, a token or a password is
-  `Unspoken`, by the secrets rule below. The pickup route takes a tracker `scheme` and a project, said by name.
-- **A sysadmin's routes are marked.** A route that checks for a sysadmin inside its code, and has neither the
-  `admin` dependency nor a path under `/v1/sysadmin`, sets `admin=True` on its entry. A reviewer checks each
-  route of these modules for such a check.
+  `Unspoken`, by the secrets rule below. The pickup route takes `scheme` as a `choice` of the tracker schemes and
+  `project` as `words`. `tests/test_spoken_routes.py` adds `"scheme": "choice"` to `FILLERS`. A route with a path
+  parameter that `FILLERS` does not fill (`{kind}` in `/v1/config/{kind}` and its versions and rollback routes,
+  `{name}` in `/v1/admin/pages/{name}` and `/v1/pages/{name}`) is `Unspoken`, and its reason names the page to use.
+- **A sysadmin's routes are marked.** `spoken.entries` marks a route `admin` when `access_levels` gives its area, at
+  the level it needs, to the sysadmin alone. A route the table does not settle, and that checks for a sysadmin
+  inside its code, sets `admin=True` on its entry. A reviewer checks each route of these modules for such a check.
 - **A System health problem is said by its title**, as the Health page lists it (`summary` or `message`). The
-  routes that file an issue for a problem and start a goal that fixes it take it as `words`, find the problem
-  among the open ones, and call the route with that problem's `signature`. A title that fits none or several
+  routes that file an issue for a problem and start a goal that fixes it take `signature` as `Input.words()`. `talk_actions` already finds the problem among the
+  open ones (`_Lookups.signature`) and calls the route with its `signature`. A title that fits none or several
   is refused, with those that fit. "File an issue for the stuck task problem" is the test, and it is this
   build's key case.
 - **Secrets are never spoken.** A route that takes a key, a token or a password is `Unspoken`: a person must not
@@ -41,7 +44,7 @@ src/meta_harness/planner/invite_email.py, src/meta_harness/planner/lessons_api.p
 src/meta_harness/planner/outside_api.py, src/meta_harness/planner/public_pages.py, src/meta_harness/planner/reach.py,
 src/meta_harness/planner/repo_health.py, src/meta_harness/planner/speech_api.py, src/meta_harness/planner/sysadmin.py,
 src/meta_harness/planner/user_keys_api.py, src/meta_harness/planner/users.py, src/meta_harness/costs,
-tests/spoken_waiting/planner_admin.txt, tests/planner, tests/costs
+tests/spoken_waiting/planner_admin.txt, tests/test_spoken_routes.py, tests/planner, tests/costs
 
 ## Tests
 
@@ -49,8 +52,9 @@ tests/spoken_waiting/planner_admin.txt, tests/planner, tests/costs
   every route in `config/api.py` and `pickup_api.py`.
 - "File an issue for the stuck task problem" calls `POST /v1/sysadmin/health/{signature}/file` with the
   signature of the problem whose summary or message matches those words.
-- Every route under `/v1/sysadmin`, every route with the `admin` dependency, and every route that checks for a
-  sysadmin inside its code is marked as a sysadmin's in `GET /v1/spoken`.
+- Every route the access table gives to the sysadmin alone, and every route that checks for a sysadmin inside
+  its code, is marked as a sysadmin's in `GET /v1/spoken`. `GET /v1/sysadmin/health-brief` and
+  `GET /v1/sysadmin/users`, which every role reads, are not.
 - A route that takes a key or a token is `Unspoken`.
 - Filing an issue for a System health problem by its title finds the problem, and a title that fits several is
   refused with their titles.
