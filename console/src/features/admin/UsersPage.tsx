@@ -3,6 +3,7 @@ import { useAccess } from "../../access";
 import { InviteDialog } from "./InviteEmail";
 import { UserActivity } from "./UserActivity";
 import { InvitesTab } from "./InvitesTab";
+import { USERS_TABS } from "./usersTabs";
 import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
@@ -51,11 +52,7 @@ export function UsersPage() {
   const asking = changing && roleChange(changing.email, changing.was, changing.role, me);
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab");
-  const tabs = [
-    { value: "users", label: "Users", area: "users" },
-    { value: "invites", label: "Invites", area: "invites" },
-    { value: "activity", label: "User activity", area: "user_activity" },
-  ].filter((t) => access.reads(t.area));
+  const tabs = USERS_TABS.filter((t) => access.reads(t.area));
   const tab = tabs.find((t) => t.value === asked)?.value ?? tabs[0]?.value;
   const saved = savedDomains ?? [];
   // The form submits by its button or by Enter, and a change of role waits on the dialog's button.

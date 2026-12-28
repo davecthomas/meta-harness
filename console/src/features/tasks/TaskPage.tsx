@@ -49,21 +49,27 @@ import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
 import { Holds, Offered } from "../../access";
+import { TASK_TABS, type TaskTab } from "./tabs";
 
 const FIRST = 400;
 
 // The Task Manager or the planner has the task: its card says what there is to say, with no failure box.
 const ownedByManager = (task: Task) => task.standing?.owner === "supervisor" || task.standing?.owner === "planner";
 
-const TABS = ["timeline", "terminal", "changes", "checks", "reviews", "attempts", "spend"] as const;
-export type Tab = (typeof TABS)[number];
+export type Tab = TaskTab["id"];
+
+// Whether the page shows a tab: Attempts only once the task has several, and Changes, Checks and Reviews only with a pull request.
+function shownTab(id: Tab, several: boolean, pullRequest: boolean): boolean {
+  if (id === "attempts") return several;
+  return !["changes", "checks", "reviews"].includes(id) || pullRequest;
+}
 
 const DETAILS_KEY = "mh.task.details";
 
 // The tab a task page URL shows: the one it names, else the Terminal when it names a run, else the Timeline.
 export function tabOf(params: URLSearchParams): Tab {
   const named = params.get("tab");
-  if (named && (TABS as readonly string[]).includes(named)) return named as Tab;
+  if (named && TASK_TABS.some((t) => t.id === named)) return named as Tab;
   return params.get("run") ? "terminal" : "timeline";
 }
 
@@ -422,13 +428,10 @@ export function TaskPage() {
         mb="md"
         value={tab}
         onChange={(v) => setTab(v as Tab)}
-        data={[
-          { value: "timeline", label: "Timeline" },
-          { value: "terminal", label: "Terminal" },
-          ...((task.attempts ?? 1) > 1 ? [{ value: "attempts", label: "Attempts" }] : []),
-          ...(task.pr_url ? [{ value: "changes", label: "Changes" }, { value: "checks", label: checksLabel(checks, !!system) }, { value: "reviews", label: `Reviews${rounds ? ` (${rounds.length})` : ""}` }] : []),
-          { value: "spend", label: "Spend" },
-        ]}
+        data={TASK_TABS.filter((t) => shownTab(t.id, (task.attempts ?? 1) > 1, !!task.pr_url)).map((t) => ({
+          value: t.id,
+          label: t.id === "checks" ? checksLabel(checks, !!system) : t.id === "reviews" ? `Reviews${rounds ? ` (${rounds.length})` : ""}` : t.label,
+        }))}
       />
       </SideScroll>
       </div>

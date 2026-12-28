@@ -16,5 +16,5 @@ export const feature: Feature = {
     // The page's address until it was named Performance: old links keep their filters.
     { path: "/costs", element: <CostsMoved /> },
   ],
-  nav: [{ section: "Operate", label: "Performance", to: "/performance", icon: IconChartBar }],
+  nav: [{ section: "Operate", label: "Performance", says: "Charts of how fast and how well Muxxy finishes work.", phrases: ["show performance", "how well is Muxxy doing", "open the performance charts", "go to performance"], to: "/performance", icon: IconChartBar }],
 };
