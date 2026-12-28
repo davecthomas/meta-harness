@@ -426,7 +426,7 @@ test("a question shows from `ask` to `answered`, and its Yes and No are not offe
 
 test("a question from `do` shows its words and every input, and Yes and No answer it", async () => {
   const { conversation, sockets, hear } = await runner();
-  const given = { title: "Speed up the build", spec: { source: "file", path: "docs/spec.md", repo: "acme/api" }, repos: ["acme/api", "acme/web"], autonomy: "full" };
+  const given = { title: "Speed up the build", "spec.path": "docs/spec.md", "spec.repo": "acme/api", repos: ["acme/api", "acme/web"], autonomy: "full" };
   hear({ type: "ask", id: "q-1", command: "goals.create", says: "Creates the goal.", about: "Speed up the build", given });
   hear({ type: "suggest", say: ["Yes", "No", "Later"] });
   expect(conversation.shown().asked).toEqual({ id: "q-1", says: "Creates the goal.", command: undefined, about: "Speed up the build", given });

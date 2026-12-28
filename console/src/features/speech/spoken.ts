@@ -91,8 +91,19 @@ function linesOf(key: string, value: unknown): string[] {
 // The inputs a question holds, in the order the planner sent them. One with no value to show is left out.
 export function inputsOf(given: Record<string, unknown>): Input[] {
   const inputs: Input[] = [];
+  // The model names a spec with dotted keys (spec.path, spec.repo, spec.ref): they read as one row, where the first sits.
+  const spec: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(given)) if (key.startsWith("spec.")) spec[key.slice(5)] = value;
+  let specShown = false;
   for (const [key, value] of Object.entries(given)) {
     if (key === "goal" || key === "task") continue;
+    if (key.startsWith("spec.")) {
+      if (specShown) continue;
+      specShown = true;
+      const lines = specLines(spec);
+      if (lines.length) inputs.push(["Spec", lines]);
+      continue;
+    }
     const lines = linesOf(key, value);
     if (lines.length) inputs.push([NAMED[key] ?? readable(key), lines]);
   }
