@@ -155,8 +155,9 @@ export interface PlanQuestion {
   // settle_gap: the plan stands on this point. answer_gap: the planner plans again with `answer`. write_answer: opens a
   // field for an answer. add_waited: the issue joins the goal. start_without: the tasks start without the issue.
   // choose_answer: answers a document's question with `option`, its number among the finding's options. changes: what
-  // the answer changes, in one sentence, for any button that has one to say.
-  buttons: { action: "settle_gap" | "answer_gap" | "write_answer" | "add_waited" | "start_without" | "choose_answer"; label: string; answer?: string; option?: number; changes?: string }[];
+  // the answer changes, in one sentence, for any button that has one to say. recommended: the review recommends this
+  // answer, and why says so in one plain sentence. No answer that Muxxy wrote itself is recommended.
+  buttons: { action: "settle_gap" | "answer_gap" | "write_answer" | "add_waited" | "start_without" | "choose_answer"; label: string; answer?: string; option?: number; changes?: string; recommended?: boolean; why?: string }[];
   // The label of the button that sends a written answer, with what it may spend.
   send?: string;
   note?: string;
@@ -227,7 +228,8 @@ export interface PlanGlance {
 // change that would settle it, what it is about (a plan's tasks, or the document's path), and its status. A document's
 // finding also says whether its change is a question for the author (asks), and its first line. It opens with its plain
 // lines (PlainLines), and says and change are the reviewer's evidence as written. options: the answers a question
-// offers, each with what it changes and whether it keeps all the document promises; recommended names one, from 1.
+// offers, each with what it changes and whether it keeps all the document promises; recommended names one, from 1, and
+// recommended_why says why.
 // answered: the answer a question was given and by whom, in the planner's words, until a fix writes it in.
 export interface Finding extends PlainLines {
   id: string;
@@ -240,6 +242,7 @@ export interface Finding extends PlainLines {
   asks?: boolean;
   options?: { answer: string; changes: string; keeps: boolean }[];
   recommended?: number;
+  recommended_why?: string;
   answered?: string;
   line?: number | null;
   // A document's finding: the passage it is about, from the version reviewed, and for a file in a repo a link to that

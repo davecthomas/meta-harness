@@ -172,7 +172,7 @@ const QUESTION = {
   key: "document:d1-1", kind: "document", says: "The export has no owner. Who owns it?", finding: "d1-1", links: [], send: "Send the answer",
   note: "Muxxy writes your answer into the document in a pull request.",
   buttons: [
-    { action: "choose_answer", label: "The data team owns it", option: 2, changes: "The team answers for failures." },
+    { action: "choose_answer", label: "The data team owns it", option: 2, changes: "The team answers for failures.", recommended: true, why: "A failed export is fixed the same day." },
     { action: "choose_answer", label: "No one owns it", option: 1, changes: "The export goes." },
     { action: "write_answer", label: "Something else" },
   ],
@@ -197,7 +197,7 @@ test("a question of the review shows each answer with what it changes, and a pre
   expect(needButtons(part)).toEqual(["The data team owns it", "No one owns it", "Something else", "Review again", "Accept as it is"]);
   // What each answer changes is read before the press, over the answers; what the review's own buttons do is over those.
   expect(within(part).getAllByTestId("button-lines").map((lines) => [...lines.children].map((line) => line.textContent))).toEqual([
-    ["The data team owns it: The team answers for failures.", "No one owns it: The export goes."],
+    ["The data team owns it: The team answers for failures.Recommended: A failed export is fixed the same day.", "No one owns it: The export goes."],
     ["Review again: Muxxy reviews the document as it is now.", "Accept as it is: The goal goes on."],
   ]);
   expect(within(part).getByText(QUESTION.note)).toBeTruthy();

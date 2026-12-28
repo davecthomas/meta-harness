@@ -4,12 +4,13 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import said
+from meta_harness import ai, said
 from meta_harness.planner import (
     document_fix,
     document_flow,
@@ -43,6 +44,7 @@ from .test_document_improve import (  # noqa: F401
 )
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import world  # noqa: F401
+from .test_review_run import writer  # noqa: F401
 
 pytestmark = pytest.mark.db
 
@@ -53,6 +55,7 @@ LINES = {
 }
 OWNERS = {"answer": "Only the data's owner", "changes": "The document names one role.", "keeps": True}
 ADMINS = {"answer": "Admins too", "changes": "The document adds a role", "keeps": False}
+WHY = "Nobody but its owner can take a record away."
 
 
 def _asked(options: list[dict] | None = None, best: int | None = None, blocking: bool = True, **more: Any) -> dict:
@@ -66,7 +69,7 @@ def _review(*findings: dict, **more: Any) -> dict:
 
 
 # A review that asks one question that blocks, whose best answer is its second and keeps what the document promises.
-ONE = _review({**_asked([ADMINS, OWNERS], 2), **LINES})
+ONE = _review({**_asked([ADMINS, OWNERS], 2, recommended_why=WHY), **LINES})
 
 
 def _waits(world, host, review: dict = ONE, **fields: Any) -> dict:  # noqa: F811
@@ -115,12 +118,13 @@ def _by(answer: dict | None) -> tuple:
 
 
 def _stored(**more: Any) -> dict:
-    [finding] = document_review.DOCUMENT.parse(_review({**_asked([ADMINS, OWNERS], 2), **LINES}), 1)
+    [finding] = document_review.DOCUMENT.parse(ONE, 1)
     return {**finding, **more}
 
 
-def test_a_question_has_the_plans_shape_with_a_button_for_each_answer_the_best_first():
+def test_a_question_has_the_plans_shape_with_a_button_for_each_answer_the_best_first_and_why():
     question = document_questions.question(_stored(), "standard")
+    best = {"action": "choose_answer", "label": OWNERS["answer"], "option": 2, "changes": OWNERS["changes"]}
 
     assert question == {
         "key": "document:d1-1",
@@ -129,13 +133,31 @@ def test_a_question_has_the_plans_shape_with_a_button_for_each_answer_the_best_f
         "finding": "d1-1",
         "links": [],
         "buttons": [
-            {"action": "choose_answer", "label": OWNERS["answer"], "option": 2, "changes": OWNERS["changes"]},
+            {**best, "recommended": True, "why": WHY},
             {"action": "choose_answer", "label": ADMINS["answer"], "option": 1, "changes": ADMINS["changes"]},
             {"action": "write_answer", "label": "Something else"},
         ],
         "send": "Send the answer",
         "note": said.answer_note("standard"),
     }
+
+
+@pytest.mark.parametrize(
+    ("given", "marks"),
+    [
+        ({"recommended": 2}, [{"recommended": True}, {}]),
+        ({"recommended": 2, "recommended_why": "Then renew_one stays whole."}, [{"recommended": True}, {}]),
+        ({"recommended_why": WHY}, [{}, {}]),
+        ({}, [{}, {}]),
+    ],
+    ids=["no reason", "a reason that names code", "a reason and no best answer", "neither"],
+)
+def test_a_question_marks_the_best_answer_alone_and_gives_a_reason_only_in_plain_words(given: dict, marks: list):
+    [finding] = document_review.DOCUMENT.parse(_review(_asked([ADMINS, OWNERS], **given)), 1)
+
+    *answers, _ = document_questions.question(finding, "standard")["buttons"]
+
+    assert [{k: v for k, v in one.items() if k in ("recommended", "why")} for one in answers] == marks
 
 
 def test_a_question_from_before_answers_were_offered_has_the_typed_answer_alone_and_the_reviewers_words():
@@ -498,6 +520,121 @@ def test_an_answer_after_a_fix_its_goal_left_runs_that_reviews_fix_again(world, 
     assert "Answer: Only the data's owner." in _fix_task(tasks, goal)["description"]
 
 
+# The answers Muxxy writes for a question whose reviewer offered none.
+
+WRITTEN = [
+    {"answer": "Only its owner", "changes": "The document names one role."},
+    {"answer": "Anyone signed in", "changes": "The document names no role."},
+]
+
+
+def _writes(writer: AsyncMock, options: list[dict] | None) -> None:  # noqa: F811
+    """The writer gives the question's lines and these answers, or none."""
+    writer.side_effect = None
+    writer.return_value = ai.Answer(data={**LINES, "options": options}, model="claude:m", usd="0.002", raw={})
+
+
+def _pressed(need: dict) -> list[tuple]:
+    """What each button of the need's question says, what it changes, and whether it is marked as the best."""
+    return [(b["label"], b.get("changes"), "recommended" in b) for b in need["question"]["buttons"]]
+
+
+# Each written answer as a button of its own, none marked, and the one that opens the field.
+OFFERED = [(one["answer"], one["changes"], False) for one in WRITTEN] + [("Something else", None, False)]
+
+
+@pytest.mark.parametrize("autonomy", ["standard", "yolo"])
+def test_a_question_whose_reviewer_offered_no_answers_gets_written_ones_that_wait_on_its_owner(
+    world,  # noqa: F811
+    host,  # noqa: F811
+    yolo_offered,  # noqa: F811
+    writer,  # noqa: F811
+    autonomy: str,
+):
+    client, events, tracker, tasks = world
+    _writes(writer, WRITTEN)
+    goal = _waits(world, host, ASKS, autonomy=autonomy)
+
+    [need] = _needs(client, goal)
+
+    writer.assert_awaited_once()
+    assert need["action"] == "answer_document" and _pressed(need) == OFFERED
+    assert not tracker.created and not _told(events, goal), "Muxxy never picks an answer it wrote itself"
+    assert _answer(client, goal, option=2).status_code == 200
+    assert "Answer: Anyone signed in. The document names no role." in _fix_task(tasks, goal)["description"]
+
+
+def test_a_suggestion_that_asks_a_question_gets_no_written_answers(world, host, writer):  # noqa: F811
+    """Only a question that blocks is asked of its owner (stages.Review.asks). Answers for another would be paid for
+    and shown on no button."""
+    client, *_ = world
+    _writes(writer, WRITTEN)
+
+    goal = _waits(world, host, _review(_asked(blocking=False)))
+
+    [finding] = document_review.rows(goal["id"])[0]["findings"]
+    assert "options" not in finding, "no answers are written for it"
+    assert LINES.items() <= finding.items(), "its plain lines are written all the same"
+
+
+def test_written_answers_that_break_a_rule_leave_the_question_its_field(world, host, writer):  # noqa: F811
+    client, *_ = world
+    _writes(writer, [*WRITTEN, {"answer": "Call renew_one", "changes": "The export runs."}])
+    goal = _waits(world, host, ASKS)
+
+    [need] = _needs(client, goal)
+
+    assert _pressed(need) == [("Answer it", None, False)]
+    assert need["question"]["says"] == f"{LINES['problem']} {LINES['fix']}", "its lines are kept"
+
+
+# How a later review says that the question is still open: by its id, as a finding with no new words, or with some.
+STILL = {
+    "in `previous`": {"previous": [{"id": "d1-1", "fixed": False}]},
+    "as a finding": {"findings": [{"path": "docs/exports.md", "body": "Still open from d1-1."}]},
+    "with new words": {"findings": [{"path": "docs/exports.md", "body": "Still open from d1-1. Nor who may read it."}]},
+}
+
+
+@pytest.mark.parametrize("says", STILL)
+def test_review_again_gives_an_older_question_its_plain_lines_and_its_answers(world, host, writer, says: str):  # noqa: F811
+    client, events, _, tasks = world
+    writer.side_effect = ai.AiError("The HTTP Gateway answered 503")
+    goal = _waits(world, host, ASKS)
+    [need] = _needs(client, goal)
+    assert _pressed(need) == [("Answer it", None, False)]
+    writer.reset_mock()
+    _writes(writer, WRITTEN)
+
+    _runs_again(client, goal)
+    document_reviews.ends(client, events, tasks, goal, {**_review(), **STILL[says]})
+
+    writer.assert_awaited_once()
+    assert "Question: Who may export it?" in str(writer.await_args_list[-1].args[4]), "from the earlier evidence"
+    [need] = _needs(client, goal)
+    assert _pressed(need) == OFFERED and need["question"]["finding"] == "d1-1"
+    assert need["question"]["says"] == f"{LINES['problem']} {LINES['fix']}"
+
+
+def test_a_question_with_an_answer_no_fix_has_written_gets_no_others(world, host, writer):  # noqa: F811
+    """Other answers would ask its owner again what they already said (review_run._said_again)."""
+    client, events, _, tasks = world
+    writer.side_effect = ai.AiError("The HTTP Gateway answered 503")
+    goal = _waits(world, host, ASKS)
+    [row] = document_review.rows(goal["id"])
+    given = {"option": None, "words": "Only its owner", "by": "person", "who": "dave", "round": 1, "at": "2026-12-28"}
+    held = [{**f, "answer": given} for f in row["findings"]]
+    review_run.write(document_review.DOCUMENT, goal["id"], row["version"], findings=held)
+    _runs_again(client, goal)
+    _writes(writer, WRITTEN)
+
+    document_reviews.ends(client, events, tasks, goal, {**_review(), **STILL["in `previous`"]})
+
+    [finding] = document_review.rows(goal["id"])[0]["findings"]
+    assert finding["answer"] == given and "options" not in finding
+    assert LINES.items() <= finding.items(), "its plain lines are written all the same"
+
+
 # Muxxy's own answers, on a YOLO goal.
 
 
@@ -519,7 +656,9 @@ def test_on_a_yolo_goal_muxxy_answers_what_keeps_the_documents_promises_and_the_
     document_reviews.turn(client)
     assert host["comments"] == [], "no question is left open"
     page = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()["review"]
-    assert page["findings"][0]["answered"].startswith("Muxxy answered: Only the data's owner.")
+    said_of = "Muxxy answered: Only the data's owner. The document names one role."
+    assert page["findings"][0]["answered"] == f"{said_of} {WHY}", "with why it is the best"
+    assert WHY not in fix["description"], "the document gets the answer, and the reason is the reviewer's"
     _merged(client, tasks, host, goal)
     assert _statuses(goal) == {"d1-1": review_run.REVISED}
     assert document_review.rows(goal["id"])[1]["asked_by"] == "", "Muxxy's own answer counts against the limit"
