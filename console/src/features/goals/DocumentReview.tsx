@@ -12,10 +12,7 @@ import { ReviewFindings } from "../plan/ReviewFindings";
 import { number } from "../../display";
 
 // The needs that wait on a decision about the document, drawn in orange; the others are a next stage's button.
-const DECIDE = new Set(["review_document", "improve_again"]);
-
-// What each button of a review that blocks does, in the order the buttons stand (the server's words: said.review_buttons).
-const BUTTON_LINES: ["improve" | "review" | "accept", string][] = [["improve", "Improve the document"], ["review", "Review again"], ["accept", "Accept as it is"]];
+const DECIDE = new Set(["review_document", "answer_document", "improve_again"]);
 
 // The newest fix of the document: where it stands, in the planner's words (said.fix_line), with its pull request or
 // its issue. Nothing for a fix that ended: its need says why, beside its buttons.
@@ -42,7 +39,7 @@ function toldOnce(review: ReviewShown): ReviewShown {
 export function DocumentReview({ goal }: { goal: Goal }) {
   const { data } = useData(api.documentReview(goal.id));
   const { items } = useNeedsYou();
-  // The needs this part draws (needOwners.ts): a review that found something that blocks, and a fix of the document
+  // The needs this part draws (needOwners.ts): a review that found something that blocks or asks a question, and a fix of the document
   // that ended without landing. A goal that stopped after a stage has its buttons at the top of the page.
   const needs = useMemo(() => needsOfGoal(items, goal.id).filter((need) => ownerOf(need, goal.standing) === "document"), [items, goal.id, goal.standing]);
   const review = data?.review ?? null;
@@ -54,13 +51,6 @@ export function DocumentReview({ goal }: { goal: Goal }) {
     <Alert key={need.key ?? need.action} color={DECIDE.has(need.action ?? "") ? "orange" : "cyan"} variant="light" data-need-key={need.key}>
       <Stack gap="xs" align="flex-start">
         <Text size="sm">{need.what}</Text>
-        {need.buttons && (
-          <Stack gap={2} data-testid="button-lines">
-            {BUTTON_LINES.filter(([key]) => need.buttons?.[key]).map(([key, label]) => (
-              <Text key={key} size="xs" c="dimmed"><Text span fw={600}>{label}</Text>: {need.buttons?.[key]}</Text>
-            ))}
-          </Stack>
-        )}
         <NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={() => undefined} />
       </Stack>
     </Alert>

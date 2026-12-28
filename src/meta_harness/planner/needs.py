@@ -735,6 +735,9 @@ def key_of(need: dict) -> str:
     if need["action"] == plan_questions.NEED:
         # The issue is outside the goal, so two goals' plans may each ask about it.
         return f"{need['action']}:{need['goal_id']}:{need['ref']}"
+    if need["action"] == actions.ANSWER_DOCUMENT:
+        # A review asks its questions one at a time: words typed for one are never another's.
+        return f"{need['action']}:{need['goal_id']}:{need['question']['key']}"
     about = (
         need.get("task_id")
         or need.get("ref")

@@ -13,7 +13,7 @@ $last_try
 Rules:
 - Edit only the document's file. Change, create or delete no other file.
 - Do not commit, push or open a pull request. When you finish, the meta-harness commits your change and opens the pull request.
-- Finish with your summary for the pull request, between a line `<pr-summary>` and a line `</pr-summary>` at the end of your last message. Only the part between them goes in the pull request's description. Write it for a reviewer who has not read the review: what changed and why, in a few sentences, then each answer you chose for a question, one line each, starting with its finding's id, such as "d1-2: chose CSV, since the export reads it". Last, when you left questions for the author, one line that names them, such as "Left for the author: d1-3, since it would add a user". The meta-harness reads these lines to tell which questions are answered, so keep their form. It posts each question you left on the pull request itself.
+- Finish with your summary for the pull request, between a line `<pr-summary>` and a line `</pr-summary>` at the end of your last message. Only the part between them goes in the pull request's description. Write it for a reviewer who has not read the review: what changed and why, in a few sentences, and each fix or answer you left out, with why. The meta-harness posts each question that has no answer on the pull request itself.
 - If the no-ai-slop2 skill is among your skills, apply it to that summary before you finish: write the draft, run the skill on it, and use the cleansed text. It covers prose only.
 
 $writing_rules

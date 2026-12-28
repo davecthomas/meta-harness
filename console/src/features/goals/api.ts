@@ -136,22 +136,27 @@ export interface PlanAsk {
   settle_all?: string;
 }
 
-// One question a plan asks its owner, with the buttons that settle it, the recommended one first. The service decides
-// them (planner/plan_questions.py): a page draws them.
+// One question a goal asks its owner, with the buttons that settle it, the recommended one first. The service decides
+// them (planner/plan_questions.py, and planner/document_questions.py for a document's): a page draws them.
 export interface PlanQuestion {
   key: string;
-  // A gap the planner wrote, or an issue in no goal that the plan's tasks wait on.
-  kind: "gap" | "wait";
+  // A gap the planner wrote, an issue in no goal that the plan's tasks wait on, or a question of the review of the
+  // goal's document.
+  kind: "gap" | "wait" | "document";
   says: string;
   // For a gap: its text, as every send about it names it.
   gap?: string;
   // For a wait: the issue.
   ref?: string;
+  // For a document's question: its finding, which every answer to it names.
+  finding?: string;
   // The issues the sentence names, each by the name it has there.
   links?: { ref: string; name: string }[];
   // settle_gap: the plan stands on this point. answer_gap: the planner plans again with `answer`. write_answer: opens a
   // field for an answer. add_waited: the issue joins the goal. start_without: the tasks start without the issue.
-  buttons: { action: "settle_gap" | "answer_gap" | "write_answer" | "add_waited" | "start_without"; label: string; answer?: string }[];
+  // choose_answer: answers a document's question with `option`, its number among the finding's options. changes: what
+  // the answer changes, in one sentence, for any button that has one to say.
+  buttons: { action: "settle_gap" | "answer_gap" | "write_answer" | "add_waited" | "start_without" | "choose_answer"; label: string; answer?: string; option?: number; changes?: string }[];
   // The label of the button that sends a written answer, with what it may spend.
   send?: string;
   note?: string;
@@ -223,6 +228,7 @@ export interface PlanGlance {
 // finding also says whether its change is a question for the author (asks), and its first line. It opens with its plain
 // lines (PlainLines), and says and change are the reviewer's evidence as written. options: the answers a question
 // offers, each with what it changes and whether it keeps all the document promises; recommended names one, from 1.
+// answered: the answer a question was given and by whom, in the planner's words, until a fix writes it in.
 export interface Finding extends PlainLines {
   id: string;
   kind: string;
@@ -234,6 +240,7 @@ export interface Finding extends PlainLines {
   asks?: boolean;
   options?: { answer: string; changes: string; keeps: boolean }[];
   recommended?: number;
+  answered?: string;
   line?: number | null;
   // A document's finding: the passage it is about, from the version reviewed, and for a file in a repo a link to that
   // line at the reviewed commit (planner/document_review.py current).
@@ -903,6 +910,13 @@ export const goalsApi = {
   reviewDocument: (id: string) =>
     send<{ review: ReviewShown | null }>(`/v1/goals/${id}/document-review`, { method: "POST" }, {
       shows: shows(goalsApi.documentReview(id), (answer: { review: ReviewShown | null }) => answer),
+      changes: [{ kinds: ["goal", "needs"], goal: id }],
+    }),
+  // The answer to a question the document's review asks, by the finding it is about: one of its options, by its number,
+  // or the owner's own words. It answers the review as its read does, and the document's fix starts after it.
+  answerDocument: (id: string, finding: string, answer: { option: number } | { words: string }) =>
+    send<{ review: ReviewShown | null; story?: DocumentStory | null }>(`/v1/goals/${id}/document-review/answers`, { method: "POST", body: JSON.stringify({ finding, ...answer }) }, {
+      shows: shows(goalsApi.documentReview(id), (answered: { review: ReviewShown | null; story?: DocumentStory | null }) => answered),
       changes: [{ kinds: ["goal", "needs"], goal: id }],
     }),
   acceptDocument: (id: string) =>

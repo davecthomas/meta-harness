@@ -108,6 +108,9 @@ SERVERS_FAILED = "servers_failed"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
+# The same goal, when what blocks is an open question that waits on its owner (document_questions.waiting): the need
+# carries the question with its answers, beside Review again and Accept as it is.
+ANSWER_DOCUMENT = "answer_document"
 # A goal that stopped after its document's improvement: Plan this document moves its stop on to plan, and plans it.
 # Its need offers Plan and build this document too, a button for each later stop (`stops`, goal_types.later_stops).
 PLAN_DOCUMENT = "plan_document"
@@ -998,7 +1001,7 @@ def for_goal(
     its need.
 
     stage: what the stages of the goal's document ask its owner (stages.asks), each as its need: the stage's own
-    (REVIEW_DOCUMENT, IMPROVE_AGAIN), or the next stage's button of a goal that stopped after one (IMPROVE_DOCUMENT,
+    (REVIEW_DOCUMENT, ANSWER_DOCUMENT, IMPROVE_AGAIN), or the next stage's button of a goal that stopped after one (IMPROVE_DOCUMENT,
     PLAN_DOCUMENT). They wait on its owner whatever the goal's autonomy.
 
     app_page: the GitHub App's permission page, for a goal that acts as the App and holds an issue for workflow
@@ -2236,6 +2239,8 @@ ASKS = {
     "build_plan": "Build this plan",
     # A goal's document review found something that blocks, or did not finish: Review again, or Accept as it is.
     REVIEW_DOCUMENT: "Decide on the document's review",
+    # A question of the document's review blocks: its answers, or the owner's own words.
+    ANSWER_DOCUMENT: "Answer the document's question",
     # A goal that stopped after its document's improvement: nothing is planned until its owner picks a later stop.
     PLAN_DOCUMENT: "Plan this document",
     # A goal that stopped after its document's review: nothing is fixed or planned until its owner picks a later stop.
@@ -2478,10 +2483,12 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return plain_words.review_waits(
             int(need.get("blocking") or 0),
             str(need.get("why") or ""),
-            questions=bool(need.get("questions")),
             improve=bool(need.get("improve")),
             merged=bool(need.get("merged")),
         )
+    if action == ANSWER_DOCUMENT:
+        # Worked out with the need, from the question it carries (stages.Review.asks).
+        return need.get("what") or plain_words.ANSWER_WAITS
     if action in (PLAN_DOCUMENT, IMPROVE_DOCUMENT):
         # How the stage it stopped after ended and what comes next, as the line on its page says it: never the name
         # of a button, since the need draws one for each later stop.

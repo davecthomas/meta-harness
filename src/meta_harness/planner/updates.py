@@ -405,7 +405,8 @@ def document_outcome(goal: dict) -> dict[str, Any] | None:
     merged, why the review did not finish, and what the owner can press. None when the review asks nothing."""
     if goal_types.stage_of(goal) not in (goal_types.REVIEW, goal_types.IMPROVE):
         return None
-    asked = next((a for a in stages.asks(goal) if a.get("action") == actions.REVIEW_DOCUMENT), None)
+    of_review = (actions.REVIEW_DOCUMENT, actions.ANSWER_DOCUMENT)
+    asked = next((a for a in stages.asks(goal) if a.get("action") in of_review), None)
     if asked is None:
         return None
     fix = document_fix.newest(goal["id"])
@@ -422,6 +423,9 @@ def document_outcome(goal: dict) -> dict[str, Any] | None:
         "why": capped(str(asked.get("why") or "")),
         "owner_can_press": [name for name in ("improve", "review", "accept") if name in (asked.get("buttons") or {})],
     }
+    if question := asked.get("question"):
+        outcome["question"] = capped(str(question["says"]))
+        outcome["owner_can_press"].insert(0, "answer")
     if fix_state == "open":
         # Where the owner merges and what follows, so an update does not invent either. Not in the digest.
         outcome["merge_on"] = "goal page"

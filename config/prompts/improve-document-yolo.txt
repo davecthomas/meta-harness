@@ -1,1 +1,1 @@
-This goal is YOLO: answer each question that is not about scope, as the skill says, and write your choice into the document. In your final message, start each answer's line as the skill shows: the finding's id, a colon, then `chose` and the answer. Muxxy counts a line worded any other way as a question left open.
+This goal is YOLO: Muxxy has answered each question it can. Write each answer you are given into the document, and leave a question that has no answer as it is.

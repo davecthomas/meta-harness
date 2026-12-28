@@ -857,6 +857,86 @@ def test_rounds_and_earlier_findings_are_this_run_of_reviews_own(world, register
     )
 
 
+ANSWERED = {"option": 1, "words": "", "by": "person", "who": "dave", "round": 1, "at": "2026-12-28T10:00:00+00:00"}
+
+
+def _question(run, **more: Any) -> str:
+    """The id of an open question of the subject's first review, stored as a review that asks one stores it."""
+    run.ends(run.start(1), {"summary": "", "findings": [{"body": "It names no owner."}, {"body": "The order is off."}]})
+    first, other = run.rows()[0]["findings"]
+    question = {**first, "asks": True, "change": "A or B?", **CHOICES, **more}
+    review_run.write(run.subject, run.goal["id"], run.v(1), findings=[question, other])
+    return run.id(1, 1)
+
+
+def test_an_answer_is_kept_on_its_question_and_the_first_one_stands(run):
+    question, goal_id = _question(run), run.goal["id"]
+    assert [f["id"] for f in review_run.asked(review_run.findings_of(run.rows()))] == [question]
+
+    assert review_run.answer(run.subject, goal_id, question, ANSWERED)
+
+    first, other = review_run.findings_of(run.rows())
+    assert first["answer"] == ANSWERED and first["status"] == "open", "what applies it settles it"
+    assert (review_run.asked([first]), review_run.answered([first])) == ([], [first])
+    assert not review_run.answer(run.subject, goal_id, question, {**ANSWERED, "option": 2}), "it has an answer"
+    assert not review_run.answer(run.subject, goal_id, other["id"], ANSWERED), "a finding with a fix asks nothing"
+    assert not review_run.answer(run.subject, goal_id, run.id(9, 9), ANSWERED)
+    assert review_run.findings_of(run.rows()) == [first, other]
+
+
+@pytest.mark.parametrize("says", ["in `previous`", "as a finding"])
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_question_still_open_after_its_answer_was_written_in_is_asked_again(run, applied: bool, says: str):
+    question, goal_id = _question(run), run.goal["id"]
+    review_run.answer(run.subject, goal_id, question, ANSWERED)
+    if applied:
+        review_run.settle(run.subject, goal_id, [question], review_run.REVISED)
+
+    previous = [{"id": question, "fixed": False}] if says == "in `previous`" else []
+    findings = [{"body": f"Still open from {question}."}] if says == "as a finding" else []
+    run.ends(run.start(2, asked_by="dave"), {"summary": "", "findings": findings, "previous": previous})
+
+    [held] = [f for f in review_run.findings_of(run.rows()) if f["id"] == question]
+    assert held["status"] == "open"
+    assert held.get("answer") == (None if applied else ANSWERED), "an answer no one has applied yet still stands"
+
+
+@pytest.mark.parametrize(
+    ("unclear", "offered"),
+    [
+        ({}, CHOICES),
+        ({"option": None, "words": " "}, CHOICES),
+        ({"option": 3, "words": ""}, CHOICES),
+        ({"option": 0, "words": "A"}, CHOICES),
+        (ANSWERED, {}),
+    ],
+    ids=["empty", "no words", "an option it does not offer", "option 0", "an option of a question that offers none"],
+)
+def test_a_record_that_gives_no_clear_answer_leaves_its_question_open(unclear: dict, offered: dict):
+    question = {"id": "d1-1", "says": "Who?", "change": "A or B?", "asks": True, "status": "open", **offered}
+    held = {**question, "answer": unclear}
+
+    assert (review_run.asked([held]), review_run.answered([held])) == ([held], [])
+    assert review_run.answered([{**question, "answer": {"option": None, "words": "B."}}]), "a clear one answers it"
+
+
+@pytest.mark.parametrize("given", [ANSWERED, {**ANSWERED, "option": None, "words": "A."}], ids=["picked", "typed"])
+def test_an_answer_goes_with_the_question_as_it_was_asked(given: dict):
+    """A later review may ask something else under the same finding, with other answers or none: an answer to the
+    earlier question never settles that one."""
+    asked = {"id": "d1-1", "says": "Who?", "change": "A or B?", "asks": True, "status": "open", "answer": given}
+    again = {"id": "d2-1", "says": "Still open from d1-1.", "change": "", "asks": False, "status": "open"}
+
+    def held(**later: Any) -> dict:
+        rows = [{"version": "a", "findings": [{**asked, **CHOICES}]}, {"version": "b", "findings": [again | later]}]
+        return review_run.once(rows)[0]["findings"][0]
+
+    assert held()["answer"] == given
+    assert "answer" not in held(change="A, B or C?", asks=True), "another question"
+    assert "answer" not in held(options=CHOICES["options"][::-1]), "a number names another answer"
+    assert "answer" not in held(change="Say A.", asks=False), "a fix, so no question"
+
+
 def test_settling_a_finding_leaves_an_earlier_runs_finding_of_the_same_id(world, registered):  # noqa: F811
     """A plan's rounds, and so its ids, start again after an operator's edit."""
     client, events, _, tasks = world

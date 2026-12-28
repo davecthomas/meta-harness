@@ -1758,12 +1758,12 @@ The document is the shared review run's second subject (`document_review.Documen
   (`said.FIX_MERGED`). A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
   when it stops after its review, or when the review leaves no fix; any other goal runs the improve stage at once.
   A question that blocks is asked even when the document changed since and Muxxy starts no more reviews by itself,
-  since only its author can answer it (`document_review.asks`). With no such question, the goal then says that Muxxy
+  since no review settles it (`document_review.asks`). With no such question, the goal then says that Muxxy
   reviewed the document as many times as it does without asking (`limit`, `said.review_limit`).
   The need also carries one line for each button (`buttons`, from `said.review_buttons`, built in `stages.Review.asks`).
-  They follow the goal's autonomy (who merges, and at YOLO whether Muxxy answers the open questions) and where the
+  They follow the goal's autonomy (who merges, and at YOLO how many open questions Muxxy answers itself) and where the
   document lives (an epic or issue's description is edited as a new file). Improve applies every open finding with a
-  fix or a question (`document_improve.settles`), suggestions too. Each finding in `GET /v1/goals/{id}/document-review`
+  fix or an answer (`document_improve.applies`), suggestions too. Each finding in `GET /v1/goals/{id}/document-review`
   carries the `passage` it is about (from the saved text, only when that text is the version reviewed) and, for a file,
   a `url` to the file at the reviewed commit and that passage's lines (`document_review.current`), so the owner reads
   each change before pressing Improve. `code_hosts.file_url` builds the link, as it builds every link to a file, and
@@ -1772,6 +1772,26 @@ The document is the shared review run's second subject (`document_review.Documen
   Away from the goal's page, the need's button is **Open the findings**, which opens the
   goal at them, as Approve the plan opens the plan. Accept on a goal whose review never ran ends it "Accepted
   without a review" (`unreviewed`), and Accept while a review runs is answered that a review is running.
+- **A question that blocks.** While one waits on the goal's owner, the need is `answer_document` in place of
+  `review_document`. When the review also leaves a fix Muxxy starts by itself, Muxxy runs that fix first and asks the
+  question after the next review. The need holds one question in the shape of a plan's question, kind `document`
+  (`planner/document_questions.py` `question`), and says how many more there are. The question has a button for each
+  answer the review offers, the recommended one first, with what the answer changes. Something else opens a field for
+  the owner's own words, and a question with no offered answers has only that button, labeled Answer it. Review again
+  and Accept as it is stand beside them, and so does Improve the document when there is something to fix. The goal's
+  page and every list of needs draw the same buttons (`QuestionButtons.tsx`, which draws a plan's questions too).
+  An answer goes to `POST /v1/goals/{id}/document-review/answers`, with the finding's id and either the option's
+  number or the words. The finding keeps it (`review_run.answer`): the option, the words, who gave it, after which
+  round, and when. That record alone settles a question. One that names no option the question offers, or holds no
+  words, leaves it open (`review_run.answer_of`). An answer goes with its question: when a later
+  review asks something else under the same finding, or offers other answers, the question is open again
+  (`review_run._said_again`).
+  The route records the answer while no turn of the goal runs (`Deps.held`), and the goal's turn starts right after it.
+  The turn moves the goal to improve and files the fix as Improve the document does, whatever stage the goal stops
+  after. Each answer starts its fix at once, and Muxxy asks the questions left after the next review. When the document
+  changed since its review, Muxxy reviews the changed document first. The review that follows a person's answer is that
+  person's (`document_review.answered_by`), so it does not count against the reviews Muxxy starts by itself. No answer is
+  taken while a review or a fix runs.
 - **The end of the review.** With no finding that blocks, or once accepted, a goal that stops after its review
   pauses with its ending, `reviewed` or `accepted`, and offers Improve, Plan, and Plan and build. A goal that stops after its
   improvement moves to `improve` ([Improving a document](#improving-a-document)). Any other moves to `plan` and
@@ -1786,8 +1806,9 @@ The document is the shared review run's second subject (`document_review.Documen
   `tasks/service.py` `_fix_left`). Deprovisioning a user pauses their `reviewing` goals as it pauses the rest. Plan
   again, and a saved change to the goal, say to change the document and press Review again (`said.REVIEW_FIRST`).
 
-The events are `document_review_started`, `document_review_finished`, `document_review_accepted` and
-`goal_stage_moved`.
+The events are `document_review_started`, `document_review_finished`, `document_review_accepted`,
+`document_question_answered` (the finding's id, the option's number or none, and whether a person or Muxxy answered)
+and `goal_stage_moved`.
 
 ### Improving a document
 
@@ -1796,10 +1817,12 @@ A finding that blocks, on a `spec` goal that stops after `improve` or later, is 
 presses Improve this document. Each review that left a fix gets one row in `planner.document_fix`, keyed by the goal
 and the review's round, and so one fix issue, never a second.
 
-- **What leaves a fix.** A finding with a `Fix:` leaves one. A question leaves one only on a YOLO goal, and only once:
-  a question a fix already had is about scope, and its author answers it (`document_improve.leaves_a_fix`). When only
-  questions block on any other goal, Muxxy files no fix issue: the goal waits with the questions, Review again and
-  Accept as it is (`review_document`, with `questions`). Improve the document on a goal that stops after its review
+- **What leaves a fix.** A finding with a `Fix:` leaves one, and so does a question that has an answer
+  (`document_improve.applies`). On a YOLO goal Muxxy answers a question itself when the review recommends an answer that
+  keeps everything the document promises (`document_questions.itself`). Muxxy records that answer as it files the
+  fix (`document_questions.answer_itself`), in the same record and with the same event as a person's. It answers no
+  question twice: one that an earlier fix had waits on the goal's owner. Every other question waits on the owner too. When only questions
+  with no answer block, Muxxy files no fix issue and the goal waits with the first one (`answer_document`). Improve the document on a goal that stops after its review
   moves its stop to `improve` and runs the stage (`POST /v1/goals/{id}/document-improve`); with nothing to fix it says
   so (`said.NOTHING_TO_IMPROVE`).
 - **The fix issue.** Muxxy files it through `issue_builder.write` in the goal's tracker, with no label, so no goal
@@ -1814,7 +1837,10 @@ and the review's round, and so one fix issue, never a second.
   (`GET /v1/tasks/{id}/seed`, which the edge takes only from a service), since it may hold a whole document and
   every list of tasks holds the task's row.
   The task's prompt holds the locked skill `document-improve` (`config/skills/document-improve/`),
-  the document's place and the findings as written (`improve-document`), never the issue. The run service wraps it
+  the document's place and the findings as written (`improve-document`), never the issue. An answered question comes
+  with its answer (`improve-document-answer`), which the run writes into the document. When the answer needs a file that
+  the document's own list of files to change lacks, the run adds the file to that list. The run chooses no answer: it
+  leaves a question that has none as it is. The run service wraps it
   in `document-improve-v1`. The task counts against the goal's budget as any task does.
 - **The pull request.** It changes one file. For a file source it is the document's file. For an epic, an issue or
   an upload it is a new `docs/<name>.md` in the goal's first repo (`document_lives.new_path`, with the goal's id added
@@ -1825,10 +1851,8 @@ and the review's round, and so one fix issue, never a second.
   before it, leaves the clone as it is, with the run's edits. Once the pull request merges, the goal's spec names the new file
   (`document_lives.moved_to`), and an epic or issue gets a comment that links the pull request, posted as a decision.
   Muxxy never edits its description.
-- **Questions and choices.** Questions left for the author go on the pull request in one comment, each with its line
-  (`CodeHost.comment`, through `outbound.prepare`). On a YOLO goal the run answers each question that is not about
-  scope and lists its choices in its pull request summary, one line each that starts with the finding's id, which the
-  pull request's description holds; a question it answered there is not left. Each comment, this one and an epic's link, is marked once posted (`told_at`,
+- **Questions left open.** Questions with no answer go on the pull request in one comment, each with its line, which
+  says to answer them on the goal's page (`CodeHost.comment`, through `outbound.prepare`). Each comment, this one and an epic's link, is marked once posted (`told_at`,
   `linked_at`) and kept while the pull request is the same, so one that fails is posted again alone.
 - **Who merges.** The goal's autonomy decides, as for any task: at Chill and Standard the person merges, and at
   Assertive and YOLO Muxxy merges once checks and review pass. At every level, a fix whose pull request changes any
@@ -1865,16 +1889,11 @@ and the review's round, and so one fix issue, never a second.
   pull request merges, the document lives where the fix put it (`Place.after_merge`), and the goal moves back to `review` (`document_flow.improve_turn`), reads the document where it lives and reviews it again. The
   first read since the merge (`read_at`), when it is at a version other than the one the fix's review read, leaves the
   findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`, which `document_lives.read` tells of every read): each one given it that ends
-  with a fix, and on a YOLO goal each question its run's summary names as answered. A summary answers a question on a
-  line that names its id, or several ids, before a colon. Its words must be `chose` and then the answer ("d1-2: chose
-  CSV, since the export reads it"). Any other line answers none: a blank one, a question, one that says the question
-  is left for the author (`document_improve.chosen`, in the forms the locked skill `document-improve` gives). A
-  question read as open is asked again, and one read as answered would be asked of nobody. The event log keeps the summary, and each turn of the goal's review reads the answers from
-  it again while the fix's change is the newest (`document_improve.settle_answered`). A later read at another version is
+  with a fix or holds an answer. A question with no answer stays open, whatever the run wrote. So do the questions of a
+  fix run that started before Muxxy recorded answers, and their owner answers them. A later read at another version is
   a later edit, which revises nothing. Nothing blocks on them, no plan lists them, and the next review gets
-  them to mark fixed or still open. When the event service cannot give a YOLO run's summary, they stay open and the
-  next read revises them. Every other question stays open, and so does every finding of a document that
-  reads as it was. A read that fails keeps the fix landed, with why, and the next pass reads it again, for ten
+  them to mark fixed or still open. Muxxy asks again a question that is still open after a fix wrote its answer in. Every finding
+  of a document that reads as it was stays open. A read that fails keeps the fix landed, with why, and the next pass reads it again, for ten
   minutes from the merge (`landed_at`, `document_improve.READ_AGAIN_SECONDS`). Meanwhile the goal's banner says its
   fix merged, and Review again and Accept as it is say why the read failed. Past that the goal moves back all the
   same, with why on the fix (`document_fix.unread`) and its findings open, since the saved text is still the one
@@ -2430,7 +2449,8 @@ version, so no planning run starts and the plan needs no second review.
   still limits what the added issues spend.
 
 Needs you and the goal's banner offer the same question and buttons, one issue at a time (`settle_wait`,
-`plan_questions.wait_need`).
+`plan_questions.wait_need`). One component draws a question's buttons on every page (`QuestionButtons.tsx`), a
+document's too ([Reviewing a document](#reviewing-a-document)).
 
 A run that revises a plan sees its tasks by draft_id, so it may name one an earlier version made. That wait becomes the
 issue, or each part, the task turned into (`planning.named_before`, `plans.with_full_refs`), before the plan is checked.
@@ -7068,7 +7088,7 @@ name used more than once in the code has its module beside it.
 | `Draft` | none (dataclass) | Suggests a goal from issues that share a label. |
 | `Draft` (`planner/issue_builder.py`) | none (dataclass) | One issue to file: its key, text, labels and parent, what its provenance names, the goal that holds it or the person to assign, and a plan task's size. |
 | `GoalsClient` | none | Calls the planner's goal endpoints. |
-| `Deps` (`planner/stage_deps.py`) | none (dataclass) | What a goal's stage needs from the planner: the Task API, the event service, the goal's tracker, the goal's row, its first planning run and its served read. |
+| `Deps` (`planner/stage_deps.py`) | none (dataclass) | What a goal's stage needs from the planner: the Task API, the event service, the goal's tracker, the goal's row, its first planning run, its served read, a hold on the goal for one step, and its turn now. |
 | `Filing` (`planner/document_improve.py`) | none (dataclass) | One filing of a document's fix issue: the goal, its document, the fix and who asked for it. |
 | `Fix` (`planner/document_fix.py`) | none (dataclass) | One fix of a goal's document as the planner keeps it: its review's round, its issue, task and pull request, where it stands and when its document was first read after it merged. Moved only by `document_fix.move`, as `FIX_MOVES` allows; `move_or_read` goes on from the row as another pass left it when that pass moved it first. A move the table does not list is a `FixMoveError`, a `Fault`. |
 | `GoalType` (`planner/goal_types.py`) | none (dataclass) | One kind of goal: its stages, the stages it may stop after, and who may start it. |

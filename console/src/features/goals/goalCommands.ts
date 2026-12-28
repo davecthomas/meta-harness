@@ -37,6 +37,10 @@ export const GOAL = {
   // A document's review that found something that blocks: review the document again, or go on with the findings open.
   review_document: asMove("change", sending("goals.review_document", "Review again", "Reads the document where it lives and reviews it again.", ["goal"], sends("reviewDocument", (given) => [goal(given)]))),
   accept_document: asMove("change", sending("goals.accept_document", "Accept as it is", "Leaves the review's open findings open and moves the goal on.", ["goal"], sends("acceptDocument", (given) => [goal(given)]))),
+  // A question the document's review asks, answered with one of the answers it offers, by its number, or with the
+  // owner's own words. Muxxy then writes the answer into the document.
+  choose_answer: asMove("change", sending("goals.choose_answer", { label: "Pick an answer to the document's question", short: "Pick this answer" }, "Answers a question the document's review asks with one of the answers it offers.", ["goal", "finding", "option"], sends("answerDocument", (given) => [goal(given), taken(given, "finding"), { option: taken(given, "option") }]))),
+  write_answer: asMove("change", sending("goals.write_answer", { label: "Answer the document's question in your own words", short: "Send the answer" }, "Answers a question the document's review asks with what you write.", ["goal", "finding", "words"], sends("answerDocument", (given) => [goal(given), taken(given, "finding"), { words: taken(given, "words") }]))),
   // A plan that finds every part of its goal already done: its owner finishes the goal as met (planner/actions.py FINISH).
   finish: asMove("change", sending("goals.finish", "Finish the goal", "Marks the goal met, since every part of it is already done.", ["goal"], move("complete"))),
   // A review that left a fix, on a goal that stops after its review: fix the document in a pull request, then stop.

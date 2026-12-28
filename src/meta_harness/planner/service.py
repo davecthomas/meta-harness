@@ -763,10 +763,10 @@ def create_app(
     @asynccontextmanager
     async def goal_turn(goal_id: str) -> AsyncIterator[None]:
         """Holds the goal for one step of the planner's work on it: a step of the sweep pass (each), or the first
-        step a request does itself (plan_asked, review_asked). Whoever waited reads the goal again and acts on what
-        the step before left, so two never both start its planning run, release it or move it. A request used to
-        race the turn its own change woke: both found the goal had nothing to plan, both paused it, and the second
-        failed. Held outside the goal's lock, never inside: a step takes that lock itself for its sweep, its watch and
+        step a request does itself (plan_asked, review_asked, an answer to a document's question). Whoever waited
+        reads the goal again and acts on what the step before left, so two never both start its planning run, release
+        it or move it. A request used to race the turn its own change woke: both found the goal had nothing to plan,
+        both paused it, and the second failed. Held outside the goal's lock, never inside: a step takes that lock itself for its sweep, its watch and
         its cancel.
 
         It holds the goal in this copy and waits for no lead itself. Both who take it are in the copy that leads
@@ -1453,8 +1453,9 @@ def create_app(
         return goal["status"] == goal_types.REVIEWING
 
     async def review_asked(goal: dict) -> None:
-        """review_now for a request that just moved the goal to its review, as the goal's turn: the turn the move's
-        event wakes waits here, and a goal that turn already took out of review is left as it is."""
+        """review_now for a request that just moved the goal to its review, or answered a question of it, as the goal's
+        turn: the turn the request's event wakes waits here, and a goal that turn already took out of review is left as
+        it is."""
         async with goal_turn(goal["id"]):
             fresh = await asyncio.to_thread(load, goal["id"])
             if in_review(fresh):
@@ -3774,7 +3775,15 @@ def create_app(
 
     # What the stages of a goal's document need from the planner: their turns and their routes (document_flow.py).
     flow = stage_deps.Deps(
-        tasks, events, lambda goal: goal_tracker(tracker, goal), load, plan_asked, served, document_failures
+        tasks,
+        events,
+        lambda goal: goal_tracker(tracker, goal),
+        load,
+        plan_asked,
+        served,
+        goal_turn,
+        review_asked,
+        document_failures,
     )
 
     @app.get("/v1/goals/{goal_id}/updates", openapi_extra=spoken.route(UPDATES_SPOKEN))

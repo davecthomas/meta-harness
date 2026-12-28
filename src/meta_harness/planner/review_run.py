@@ -17,6 +17,7 @@ what every review run needs, and never asks which subject it has:
   rows as they are read and as they are written;
 - one row for each version reviewed, in the subject's table, numbered by round within one run of reviews, with who
   asked and the subject's own columns written in the same insert (Subject.extra);
+- the answer a question gets, kept on its finding (answer), and dropped once a later review asks again;
 - canceling a running review, which keeps the findings it recorded;
 - where a version's review stands (standing, in one vocabulary for every subject), which findings block (blocking),
   how a page groups them (groups), the review as a page shows it (current), and the three plain lines each new
@@ -377,7 +378,16 @@ def _said_again(earlier: dict[str, Any], later: dict[str, Any], version: Any) ->
         said_now = {k: v for k, v in said_now.items() if k not in together}
         said_now |= {k: source[k] for k in together if k in source}
     # A question the later review settled with a fix has no choice left to make.
-    return said_now if said_now.get("asks") else {k: v for k, v in said_now.items() if k not in CHOICES}
+    if not said_now.get("asks"):
+        said_now = {k: v for k, v in said_now.items() if k not in CHOICES}
+    # An answer goes with the question as it was asked, and one already written into the subject did not settle it.
+    same = all(said_now.get(k) == earlier.get(k) for k in ("change", "asks", *CHOICES))
+    return said_now if same and earlier["status"] == OPEN else _unanswered(said_now)
+
+
+def _unanswered(finding: dict[str, Any]) -> dict[str, Any]:
+    """The finding without the answer it was given, so its question is asked again."""
+    return {k: v for k, v in finding.items() if k != "answer"}
 
 
 def ids_of(finding: dict[str, Any]) -> set[str]:
@@ -398,6 +408,29 @@ def findings_of(found: list[dict]) -> list[dict[str, Any]]:
 def blocking(findings: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """The findings that block and are still open: what a review leaves for its subject's owner or its next step."""
     return [f for f in findings if f.get("status") == OPEN and f.get("severity") == BLOCKING]
+
+
+def asked(findings: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The open questions with no answer (answer_of), one whose record says no answer clearly among them: a question
+    never reads as answered but by the answer it holds."""
+    return [f for f in findings if f.get("status") == OPEN and f.get("asks") and not answer_of(f)]
+
+
+def answered(findings: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The open questions that have an answer no one has written into the subject yet."""
+    return [f for f in findings if f.get("status") == OPEN and f.get("asks") and answer_of(f)]
+
+
+def answer_of(finding: dict[str, Any]) -> str:
+    """The answer a question was given, in words: what the person typed, or the option picked with what it changes. ""
+    when it has none, or its record names no option the question offers."""
+    given, offered = finding.get("answer") or {}, finding.get("options") or []
+    option = given.get("option")
+    if option is None:
+        return str(given.get("words") or "").strip()
+    picked = offered[option - 1] if 1 <= option <= len(offered) else {}
+    parts = (str(picked.get(part) or "").strip() for part in ("answer", "changes"))
+    return " ".join(part if part.endswith((".", "!", "?")) else f"{part}." for part in parts if part)
 
 
 def groups(findings: list[dict[str, Any]]) -> dict[str, list[Any]]:
@@ -816,24 +849,38 @@ async def collect(
 
 def _marked(findings: list[dict[str, Any]], fixed: dict[str, bool]) -> list[dict[str, Any]]:
     """The findings, each the reviewer named in `previous` marked fixed or open, when nothing else settled it. A
-    reviewer given one problem under two ids (ids_of) fixed it only when it says so of both."""
+    reviewer given one problem under two ids (ids_of) fixed it only when it says so of both. A question whose answer
+    was written into the subject and that is still open is asked again (_unanswered)."""
 
     def marked(f: dict[str, Any]) -> dict[str, Any]:
         judged = [fixed[i] for i in ids_of(f) if i in fixed]
         if not judged or f["status"] not in (OPEN, REVISED):
             return f
-        return {**f, "status": FIXED if all(judged) else OPEN}
+        if all(judged):
+            return {**f, "status": FIXED}
+        return {**(_unanswered(f) if f["status"] == REVISED else f), "status": OPEN}
 
     return [marked(f) for f in findings]
 
 
 def settle(subject: Subject, goal_id: str, finding_ids: list[str], status: str) -> int:
-    """Gives each named finding of this run of reviews the status: an earlier run's may have the same id
-    (Subject.this_run). Returns how many changed."""
+    """Gives each named finding of this run of reviews the status. Returns how many changed."""
+    return _change(subject, goal_id, set(finding_ids), lambda f: {**f, "status": status})
+
+
+def answer(subject: Subject, goal_id: str, finding_id: str, given: dict[str, Any]) -> bool:
+    """Records the answer an open question of this run of reviews was given, on its finding: `given`, which the
+    subject's own code decides. Returns whether it was recorded: False when the finding is no open question, or has
+    an answer already, so a second press changes nothing."""
+    return bool(_change(subject, goal_id, {finding_id}, lambda f: {**f, "answer": given} if asked([f]) else f))
+
+
+def _change(subject: Subject, goal_id: str, named: set[str], change: Callable[[dict[str, Any]], dict[str, Any]]) -> int:
+    """Writes what `change` makes of each finding these ids name, in this run of reviews: an earlier run's may have
+    the same id (Subject.this_run). Returns how many it changed."""
     changed = 0
-    named = set(finding_ids)
     for row in subject.this_run(goal_id, _rows_to_change(subject, goal_id)):
-        new = [{**f, "status": status} if ids_of(f) & named and f["status"] != status else f for f in row["findings"]]
+        new = [change(f) if ids_of(f) & named else f for f in row["findings"]]
         if new != row["findings"]:
             changed += sum(1 for a, b in zip(new, row["findings"], strict=True) if a != b)
             write(subject, goal_id, row["version"], findings=new)

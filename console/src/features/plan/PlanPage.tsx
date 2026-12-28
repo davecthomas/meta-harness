@@ -23,7 +23,7 @@ import type { Send } from "../../client";
 import { useData } from "../../data";
 import { may } from "../goals/moves";
 import { dateTimeWithZone, moneyShort } from "../../display";
-import { WaitSays } from "../goals/WaitButtons";
+import { QuestionSays } from "../goals/QuestionButtons";
 import { GoalFinding, ReviewFindings } from "./ReviewFindings";
 import { Questions, questionsOf, type Answers } from "./questions";
 
@@ -197,7 +197,7 @@ export function AfterItShips({ notes }: { notes: string[] }) {
 // What the plan waits for outside the goal that asks nobody: an issue another goal has, with which goal, and one
 // Muxxy could not read.
 export function WaitsOutside({ waits }: { waits: NonNullable<Plan["waits"]> }) {
-  return <Lines title="Waits for issues outside this goal" testid="plan-waits">{waits.map((wait) => <WaitSays key={wait.ref} says={wait.says} links={wait.links} />)}</Lines>;
+  return <Lines title="Waits for issues outside this goal" testid="plan-waits">{waits.map((wait) => <QuestionSays key={wait.ref} says={wait.says} links={wait.links} />)}</Lines>;
 }
 
 // A part of the plan that is a few lines to read, one under another. Nothing when it has none.

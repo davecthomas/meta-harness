@@ -92,6 +92,7 @@
  "health-summary-input": ["facts", "messages"],
  "health-summary": ["skill"],
  "hello-v1": [],
+ "improve-document-answer": ["answer", "text"],
  "improve-document-finding": ["change", "id", "line", "says", "severity"],
  "improve-document-fix": ["text"],
  "improve-document-line": ["line"],

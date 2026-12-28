@@ -7,7 +7,7 @@ planner/needs.py). So the goal's banner and its list of needs never disagree: th
 you exactly when nothing moves and the list asks for something.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from meta_harness import outside, said
@@ -55,13 +55,15 @@ class OfStage:
     of the stage's need, the reason and step while that need waits on its owner, the reason and step while Muxxy works
     (said.stage), and the stage's name, which the standing serves so the goal's page draws it at its top. merge: the
     reason and step while the pull request that fixes the document waits for its owner's merge, or None when the
-    stage has no such pull request."""
+    stage has no such pull request. others: the reason and step while another need of the stage waits on its owner, by
+    its action."""
 
     action: str
     waits: tuple[str, str]
     works: tuple[str, str]
     name: str = ""
     merge: tuple[str, str] | None = None
+    others: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -122,8 +124,9 @@ def of(
     if status == "reviewing":
         asked = needs()
         named = stage.name if stage is not None else ""
-        if stage is not None and any(need["action"] == stage.action for need in asked):
-            return _standing("needs_you", *stage.waits, moving, system, named)
+        waits = {stage.action: stage.waits, **stage.others} if stage is not None else {}
+        if own := next((waits[need["action"]] for need in asked if need["action"] in waits), None):
+            return _standing("needs_you", *own, moving, system, named)
         # A need of one of its tasks: most often the merge of the pull request that fixes its document, which waits
         # on its owner at Chill and Standard, and at every level when it changes another file. The line names it and
         # draws its button: the merge in the stage's words, any other in its need's.
