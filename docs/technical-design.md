@@ -4702,7 +4702,9 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   tasks. The model names candidate rules
   and cites the evidence for each.
   A candidate cited in 3 events across 2 tasks becomes a rule (`planner.repo_rule`). The goal with most of the
-  evidence pays.
+  evidence a call sends pays for that call (`lessons.payer`), and a rule belongs to the goal that paid for the call
+  that found it. An answer cut at its length limit is asked for once more, of the newest half of the evidence. That
+  half can be mostly another goal's, so the second call is paid by the goal with most of that half.
 - The same pass checks the rules Muxxy added when the file changes or a task that proposed rules merges, once a run
   has read the file since. The model says which rules the file still says. Muxxy keeps those, reworded or not. A kept rule the
   file no longer says is removed for good. A rule a merged pull request lacks goes back to waiting for the next coding

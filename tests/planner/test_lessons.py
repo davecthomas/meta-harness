@@ -240,6 +240,46 @@ async def test_an_answer_cut_at_its_length_limit_is_asked_again_with_the_newest_
 
 
 @pytest.mark.db
+async def test_each_call_is_paid_by_the_goal_whose_tasks_gave_most_of_what_it_sends(repo, goal_id):
+    """Four findings of one goal's task, then two of another owner's goal. The whole batch is mostly the first goal's,
+    and its newest half, which the second call sends, is mostly the second's."""
+    with db.connect(autocommit=True) as conn:
+        made = planner_store.create(conn, "erin", planner_store.NewGoal(statement="y", repos=[repo], label=None))
+    other = made["id"]
+    lessons.seen(repo, "", "")
+    events = Events(_rounds("t-1", 0, "a0", "a1", "a2", "a3") + _rounds("t-2", 100, "b0", "b1"))
+    tasks = Tasks({"t-1": {"repo": repo, "goal_id": goal_id}, "t-2": {"repo": repo, "goal_id": other}})
+    asked: list[tuple[work.Work, int]] = []
+
+    async def model(asking: work.Work, system: Any, prompt: Any, schema: dict) -> dict:
+        asked.append((asking, prompt.text.count('"item":')))
+        if len(asked) == 1:
+            raise ai.AiError("The model did not finish (length).", finish="length")
+        return {"supports": [], "new": [{"text": "Keep functions short.", "items": [1, 2]}]}
+
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    with db.connect() as conn:
+        first, second = planner_store.get(conn, goal_id), planner_store.get(conn, other)
+        credited = conn.execute(
+            "SELECT goal_id FROM planner.repo_rule WHERE repo = %s AND origin = 'learned'", (repo,)
+        ).fetchall()
+    assert first["created_by"] != second["created_by"], "the two goals have different owners"
+    assert asked == [(work.Work.for_goal(first), 6), (work.Work.for_goal(second), 3)]
+    assert credited == [(other,)], "the rule is the goal's that paid for the call that found it"
+
+
+def test_evidence_shared_evenly_is_paid_by_the_goal_with_the_newest_of_it():
+    """Two goals that gave as much evidence each: the same one pays every time, the one whose evidence is newest."""
+    items = [{"goal_id": g} for g in ("g-a", "g-b", "g-b", "g-a")]
+
+    assert lessons.payer(items) == "g-a"
+    assert lessons.payer(list(reversed(items[:-1]))) == "g-b"
+    assert lessons.payer([{"goal_id": "g-a"}, {"goal_id": "g-b"}, {"goal_id": "g-b"}]) == "g-b"
+    assert lessons.payer([]) == ""
+
+
+@pytest.mark.db
 async def test_an_answer_cut_twice_waits_a_day_before_the_next_try(repo, goal_id):
     lessons.seen(repo, "", "")
     events = Events(_rounds("t-1", 0, "a", "b") + _rounds("t-2", 100, "c", "d"))
@@ -255,16 +295,22 @@ async def test_an_answer_cut_twice_waits_a_day_before_the_next_try(repo, goal_id
 
 
 @pytest.mark.db
-async def test_a_failed_call_that_was_not_cut_at_its_length_limit_is_tried_again_next_pass(repo, goal_id):
+@pytest.mark.parametrize("cuts", [0, 1], ids=["on the first call", "on the call after a cut answer"])
+async def test_a_failed_call_that_was_not_cut_at_its_length_limit_is_tried_again_next_pass(repo, goal_id, cuts):
     lessons.seen(repo, "", "")
     events = Events(_rounds("t-1", 0, "a") + _rounds("t-2", 100, "b"))
     tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    calls: list[str] = []
 
     async def refused(asking: work.Work, system: str, prompt: Any, schema: dict) -> dict:
+        calls.append(prompt.text)
+        if len(calls) <= cuts:
+            raise ai.AiError("The model did not finish (length).", finish="length")
         raise ai.AiError("The HTTP Gateway did not answer, so the model was not asked.")
 
     await lessons.learn(events, tasks, NoHost(), refused, now=NOW)
 
+    assert len(calls) == cuts + 1
     assert _learned_at(repo) is None
 
 
