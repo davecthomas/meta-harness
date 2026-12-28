@@ -1866,7 +1866,7 @@ and the review's round, and so one fix issue, never a second.
   first read since the merge (`read_at`), when it is at a version other than the one the fix's review read, leaves the
   findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`, which `document_lives.read` tells of every read): each one given it that ends
   with a fix, and on a YOLO goal each question its run's summary names as answered. A summary answers a question on a
-  line that names its id, or several ids, before a colon. Its words must open by saying it chose ("d1-2: chose
+  line that names its id, or several ids, before a colon. Its words must be `chose` and then the answer ("d1-2: chose
   CSV, since the export reads it"). Any other line answers none: a blank one, a question, one that says the question
   is left for the author (`document_improve.chosen`, in the forms the locked skill `document-improve` gives). A
   question read as open is asked again, and one read as answered would be asked of nobody. The event log keeps the summary, and each turn of the goal's review reads the answers from
@@ -2466,7 +2466,8 @@ and starts a read-only planning task, titled for its subject (`title`) and held 
 (`spend_limit`), with the locked skill and the goal's fields in its prompt (`goal_fields`). It reads what the
 reviewer recorded with `submit_review` into findings (`parse_findings`, given each subject's kinds and the line
 that ends a finding). A later review's finding that opens with "Still open from" and an earlier finding's id is that
-earlier finding (`once`): it adds none, and the earlier one is open again, in the later review's words. The rows are
+earlier finding (`once`): it adds none, and the earlier one is open again, in the later review's words. The earlier
+plain lines stay only when the later review said nothing new, and the earlier answers only for the earlier question. The rows are
 read this way too, so a repeat stored as a finding of its own counts once. A review asked for again after a canceled
 one keeps that one's round. So a new finding can have the id the canceled one's repeat had. The id is then the new
 finding's alone, and a status given by it changes that finding only. It keeps one row for each version with its round (`rows`), written with who asked and the

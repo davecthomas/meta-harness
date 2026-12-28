@@ -94,31 +94,25 @@ SIZE = "medium"
 READ_AGAIN_SECONDS = 600
 # A line of the fix run's summary that says what it did about one or more findings (`chosen`): after a list mark if any,
 # their ids as the review gives them, d<round>-<n> (document_review.Document.parse), then a colon and the words. The
-# locked skill asks for "d1-2: chose CSV, since the export reads it", and a run also writes "d1-2 and d2-2: kept the
-# header row". An id may be in code marks or bold.
+# locked skill asks for "d1-2: chose CSV, since the export reads it". An id may be in code marks or bold.
 _ID = r"[`*_]*d\d+-\d+[`*_]*"
 _ANSWERS = re.compile(
     rf"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?({_ID}(?:[ \t]*(?:,[ \t]*and\b|,|&|and\b)[ \t]*{_ID})*)[ \t]*:(.*)$",
     re.MULTILINE | re.IGNORECASE,
 )
-# How the words of such a line open when the run chose an answer: with a word that says so, as the locked skill has it
-# write ("chose") and as runs write beside it ("kept"). A line that opens any other way names no choice: a blank one, a
-# question, "deferred to the author", "CSV". A question read as answered is asked of nobody and the goal goes on with it
-# open, while one read as open is only asked again, so a line that might be an answer is not one.
-_CHOSE = re.compile(
-    r"^\W*(?:chose|chosen|choose|chooses|picked|kept|keep|keeps|took|went\s+with|selected|decided|answered|settled"
-    r"|opted|used)\b",
-    re.IGNORECASE,
-)
-# The words of a line that opens so and still chose nothing: the finding is left or kept open, or for its author, put
-# off, or not answered. A line that starts with no id, such as "Left for the author: d1-1, a new route is about scope",
-# names no choice either.
-_FOR_AUTHOR = r"(?:for|to)\s+(?:the|its)\s+(?:document's\s+)?author"
+# How the words of such a line read when the run chose an answer: in the locked skill's form alone, the word "chose"
+# and then the answer ("chose CSV, since the export reads it"). Any other line names no choice: a blank one, a question,
+# "chose" with nothing after it, "chose to ask the author", "kept the header row". A question read as answered is asked
+# of nobody and the goal goes on with it open, while one read as open is only asked again, so a line that might be an
+# answer is not one.
+_CHOSE = re.compile(r"^\W*chose\s+(?!(?:to|not|no|nothing|none|neither)\b)\W*\w", re.IGNORECASE)
+# The words of a line in that form that still chose nothing: it names the author, whose choice it then is, or says the
+# finding is left or kept open, put off or unanswered. A line that starts with no id, such as "Left for the author:
+# d1-1, a new route is about scope", names no choice either.
 _LEFT = re.compile(
-    rf"\b(?:left|leave|leaving)\b(?:\s+\S+){{0,4}}?\s+(?:open|unanswered|as\s+(?:it|they)\s+(?:is|was|are|were)|{_FOR_AUTHOR})\b"
-    rf"|\b(?:kept|keep|keeps|keeping)\b(?:\s+\S+){{0,4}}?\s+(?:open|unanswered|{_FOR_AUTHOR})\b"
-    r"|\b(?:defer|defers|deferred|deferring|postpone|postpones|postponed)\b"
-    r"|\bnot\s+to\s+(?:answer|choose|decide)\b",
+    r"\bauthor\b"
+    r"|\b(?:left|leave|leaving|kept|keep|keeps|keeping)\b(?:\s+\S+){0,4}?\s+(?:open|unanswered)\b"
+    r"|\b(?:defer|defers|deferred|deferring|postpone|postpones|postponed|undecided|unanswered)\b",
     re.IGNORECASE,
 )
 # The summary of each merged fix's run, by its task, which no later run changes: `settle_answered` asks at every turn.
@@ -607,8 +601,8 @@ async def _let_go(
 
 def chosen(summary: str) -> set[str]:
     """The ids of the findings a fix run's summary says it chose an answer for: those each line names before a colon
-    (_ANSWERS), when the line then opens by saying a choice was made (_CHOSE), does not say they are left for the author
-    (_LEFT), and does not end in a question of its own. The one reading of a summary's choices."""
+    (_ANSWERS), when the line then says "chose" and an answer (_CHOSE), does not say they are left open or for the
+    author (_LEFT), and does not end in a question of its own. The one reading of a summary's choices."""
 
     def chose(words: str) -> bool:
         return bool(_CHOSE.match(words)) and not _LEFT.search(words) and not words.rstrip(" \t*_`").endswith("?")

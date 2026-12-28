@@ -528,11 +528,35 @@ CHOICES = {
         ({"plain_ok": False}, {**LINES, **CHOICES}),
         ({"problem": "It got worse.", "plain_ok": False}, {"problem": "It got worse.", "plain_ok": False, **CHOICES}),
         ({"options": CHOICES["options"][::-1]}, {**LINES, "options": CHOICES["options"][::-1]}),
-        ({"change": "Say A.", "asks": False}, {**LINES, "change": "Say A.", "asks": False}),
+        # New evidence with no lines of its own: the earlier lines would say what the finding no longer does, so the
+        # card opens on the evidence. The earlier answers stay only for the earlier question.
+        ({"change": "Say A.", "asks": False}, {"change": "Say A.", "asks": False}),
+        (
+            {"says": "Still open from d1-1. It needs C now.", "change": "Use C.", "asks": False, "plain_ok": False},
+            {"change": "Use C.", "asks": False, "plain_ok": False},
+        ),
+        (
+            {"says": "Still open from d1-1. C is possible too.", "change": "A, B or C?", "asks": True},
+            {"change": "A, B or C?"},
+        ),
+        ({"says": "Still open from d1-1. Step 2 too.", "plain_ok": False}, {"plain_ok": False, **CHOICES}),
+        (
+            {"says": "Still open from d1-1. Step 2 too.", **LINES, "problem": "Step 2 has it too."},
+            {**LINES, "problem": "Step 2 has it too.", **CHOICES},
+        ),
     ],
-    ids=["none of either", "its own lines", "its own answers", "a fix, so no question"],
+    ids=[
+        "none of either",
+        "its own lines",
+        "its own answers",
+        "a fix, so no question",
+        "a new fix and no lines",
+        "a new question and no answers",
+        "new words for the same question",
+        "new words with their lines",
+    ],
 )
-def test_a_repeats_lines_and_answers_are_the_later_reviews_when_it_gave_them_else_the_earlier_ones(
+def test_a_repeats_lines_and_answers_are_the_later_reviews_and_the_earlier_ones_stay_only_while_they_fit(
     later: dict, kept: dict
 ) -> None:
     said = {"id": "d1-1", "says": "Who?", "change": "A or B?", "asks": True, "status": "open"}

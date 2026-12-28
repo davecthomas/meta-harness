@@ -733,7 +733,9 @@ def test_a_merged_fix_leaves_a_blocking_question_it_did_not_answer_open(world, h
     [
         ("- d1-2: chose CSV", True),
         ("d1-2: Chose JSON, since the export reads it", True),
-        ("d1-2: kept the `text` entry as words and left the check to `_choosable`, since a route adds scope", True),
+        # Only the skill's form is an answer: "chose", then the answer.
+        ("d1-2: kept the `text` entry as words and left the check to `_choosable`, since a route adds scope", False),
+        ("d1-2: chose", False),
         ("I left d1-2 open: it is scope.", False),
         ("- d1-2: left for the author, it changes scope", False),
         ("Left for the author: d1-2, since the route is outside Paths", False),
@@ -765,16 +767,16 @@ def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
 @pytest.mark.parametrize(
     ("line", "ids"),
     [
-        # What two fixes' summaries said on 2026-12-28.
+        # What two fixes' summaries said on 2026-12-28. The second is not in the skill's form, so it names none.
         ("d1-5: chose `Unspoken`, since no route reads it", {"d1-5"}),
-        ("d1-2 and d2-2: kept the `messages` entry with `text` as words, since a route adds scope", {"d1-2", "d2-2"}),
+        ("d1-2 and d2-2: kept the `messages` entry with `text` as words, since a route adds scope", set()),
+        ("d1-2 and d2-2: chose the `messages` entry with `text` as words", {"d1-2", "d2-2"}),
         ("Left for the author: d1-1 and d2-1, since those are outside Paths", set()),
         # The forms the locked skill gives, and those a run writes beside them.
         ("- `d1-2`, `d1-3`, and `d2-2`: chose CSV", {"d1-2", "d1-3", "d2-2"}),
         ("**d1-2:** chose CSV", {"d1-2"}),
         ("2. D1-2 & d1-3: chose CSV", {"d1-2", "d1-3"}),
-        ("d1-2: chose to leave out the header row, since no reader needs it", {"d1-2"}),
-        ("d1-2: went with CSV", {"d1-2"}),
+        ("d1-2: went with CSV", set()),
         ("d1-2 and d2-2: left for the author, since each adds a user", set()),
         ("d1-2: left it open for now", set()),
         ("d1-2: left those lines as they are", set()),
@@ -782,23 +784,31 @@ def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
         ("d1-2: no change, it is about scope", set()),
         ("d1-2: still open", set()),
         ("I chose CSV for d1-2: the export reads it", set()),
-        # A line that does not open by saying a choice was made names none, however it reads: a question read as
-        # answered is asked of nobody, and one read as open is only asked again.
+        # A line that is not "chose" and then an answer names none, however it reads: a question read as answered is
+        # asked of nobody, and one read as open is only asked again.
         ("d1-2:", set()),
         ("d1-2: deferred to the author because this adds scope", set()),
         ("d1-2: should the export write CSV or JSON?", set()),
         ("d1-2: CSV", set()),
         ("d1-2: left out the header row, since no reader needs it", set()),
         ("d1-2: needs the author, it is about scope", set()),
-        # One that opens with such a word and then says nobody chose.
+        # "chose" with no answer after it, or with words that say nobody chose.
+        ("d1-2: chose", set()),
+        ("d1-2: chose.", set()),
+        ("d1-2: chose to ask the author because this changes scope.", set()),
         ("d1-2: chose to leave it for the author", set()),
+        ("d1-2: chose to leave out the header row, since no reader needs it", set()),
+        ("d1-2: decided to wait for the author.", set()),
         ("d1-2: decided to defer to the author", set()),
         ("d1-2: kept it open for the author", set()),
         ("d1-2: chose not to answer, it is about scope", set()),
+        ("d1-2: chose nothing yet", set()),
         ("d1-2: chose CSV, or should it be JSON?", set()),
+        ("d1-2: chose CSV for now and left it open", set()),
+        ("d1-2: chose CSV, which the author may change", set()),
     ],
 )
-def test_a_summarys_choices_are_the_findings_a_line_names_before_a_colon_and_says_it_chose(line, ids):
+def test_a_summarys_choices_are_the_findings_a_line_names_before_a_colon_then_chose_and_an_answer(line, ids):
     summary = f"Wrote who may export.\n\n{line}\nChecked the rest.\n"
     assert document_improve.chosen(summary) == ids
 
@@ -836,7 +846,7 @@ def _as_stored_before(goal: dict, host: dict, events, reviewed: str) -> None:
     ids = [f["id"] for f in (*asked, *again)]
     fix = document_fix.add(goal["id"], 2, reviewed, document_fix.newest(goal["id"]).lands, ids, None, "planner")
     fix = document_fix.move(fix, document_fix.RUNNING, task_id="t-second", pr_url=PR)
-    summary = "Named the format.\n\nd1-2 and d2-2: kept CSV as the format, since a second one would add scope\n"
+    summary = "Named the format.\n\nd1-2 and d2-2: chose CSV as the format, since a second one would add scope\n"
     summary += "Left for the author: d1-1 and d2-1, since those are outside Paths"
     events.emit("pull_request_summary", {"pr_url": PR, "fix_round": 0, "text": summary}, task_id="t-second")
     _in_a_file(goal, host, FIXED + "\nAs CSV.\n")

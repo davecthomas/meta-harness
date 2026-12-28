@@ -356,19 +356,24 @@ def _said_again(earlier: dict[str, Any], later: dict[str, Any], version: Any) ->
     """The earlier finding once a later review said it is still open: under its own id, open again, as the later review
     put it, since those words and that line are about the version it read (`version`). What the later review left out
     stays as the earlier one said it. `repeats` holds the ids later reviews gave it (ids_of). One an operator
-    dismissed stays dismissed."""
+    dismissed stays dismissed.
+
+    Its plain lines and its answers are the later review's when it gave any. The earlier ones stay only while they still
+    fit what the finding says: the lines when the later review said nothing new, and the answers when it brought no fix
+    or question of its own. Lines kept beside new evidence would say what the finding no longer does."""
     says = _STILL_OPEN.sub("", str(later["says"]))
     repeats = {"repeats": [*(earlier.get("repeats") or []), *sorted(ids_of(later))]}
     status = earlier["status"] if earlier["status"] == DISMISSED else later["status"]
-    if not says and not later.get("change"):
+    nothing_new = not says and not later.get("change")
+    if nothing_new:
         said_now = {**earlier, **repeats, "status": status}
     else:
         said_now = {**earlier, **later, **repeats, "id": earlier["id"], "status": status, "version": version}
         said_now["says"] = says or earlier["says"]
         if not later.get("change"):
             said_now.update({k: v for k, v in earlier.items() if k in ("change", "asks")})
-    for together in (LINES, CHOICES):
-        source = later if any(later.get(k) for k in together) else earlier
+    for together, earlier_fits in ((LINES, nothing_new), (CHOICES, not later.get("change"))):
+        source = earlier if earlier_fits and not any(later.get(k) for k in together) else later
         said_now = {k: v for k, v in said_now.items() if k not in together}
         said_now |= {k: source[k] for k in together if k in source}
     # A question the later review settled with a fix has no choice left to make.
