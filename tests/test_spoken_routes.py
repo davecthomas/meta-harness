@@ -21,6 +21,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel
 
 from meta_harness import spoken
+from meta_harness.chatroom.service import create_app as chatroom_app
 from meta_harness.edge.app import create_app as edge_app
 from meta_harness.events.service import create_app as events_app
 from meta_harness.planner.service import create_app as planner_app
@@ -81,6 +82,7 @@ def apps() -> dict[str, FastAPI]:
         "tasks": tasks_app(_NoEvents(), caller_keys={"key": "ops"}, service_keys={}),  # type: ignore[arg-type]
         "scheduler": scheduler_app(None, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={}),  # type: ignore[arg-type]
         "events": events_app(service_keys={"tasks": "key"}),
+        "chatroom": chatroom_app(service_keys={"key": "edge"}),
         "edge": edge_app(),
     }
 
@@ -218,6 +220,13 @@ def input_mismatches(found: Iterable[Route]) -> list[str]:
 
 def test_every_callable_route_has_words_or_waits() -> None:
     assert unwritten(every_route()) == [], "Give each route Spoken or Unspoken, or add it to its waiting list."
+
+
+def test_the_chatroom_routes_each_have_an_entry() -> None:
+    routes = api_routes(apps()["chatroom"])
+    callable_routes = [one for one in routes if spoken.callable(one)]
+    assert len(callable_routes) == 15
+    assert [one for one in callable_routes if entry_of(one) is None] == []
 
 
 def test_a_waiting_route_has_no_words() -> None:
