@@ -13,7 +13,10 @@ export interface Feature {
   nav: {
     section: "Operate" | "Admin" | "Help";
     label: string;
-    says?: string;
+    // says: one sentence of what the page shows. phrases: three to six things a person would say to go there
+    // (speech/pages.ts).
+    says: string;
+    phrases: string[];
     to: string;
     icon: ComponentType<{ size?: number; stroke?: number }>;
     area?: Area | readonly Area[];
@@ -25,6 +28,16 @@ export interface Feature {
     keys?: string;
     // The sends the page's forms run, which the page's command names (commands.ts Command.names).
     names?: readonly SendName[];
+  }[];
+  // A page the navigation cannot hold: one that takes a goal or a task, beside its route. The address keeps `:goal` or
+  // `:task` where the id goes, and `takes` says which (the planner's shape).
+  pages?: {
+    label: string;
+    says: string;
+    phrases: string[];
+    address: string;
+    takes: Record<string, { kind: "goal" | "task" }>;
+    area?: Area | readonly Area[];
   }[];
   // What the feature lets a person do besides opening a navigation entry, which is a command already
   // (commands.ts): declared in the feature's commands.ts, beside its routes.

@@ -274,7 +274,7 @@ test("the registry lists the five tabs in order, and the page opens on the one t
 });
 
 test("a tab added to the registry renders", async () => {
-  const added = { id: "extra", label: "Extra", component: () => <p>Added tab body</p> };
+  const added = { id: "extra", label: "Extra", says: "Extra.", phrases: [], component: () => <p>Added tab body</p> };
   GOAL_TABS.push(added);
   try {
     renderPage(goal("paused"));
