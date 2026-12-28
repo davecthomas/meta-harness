@@ -5005,6 +5005,37 @@
     ],
     "additionalProperties": true
   },
+  "document_question_answered v1": {
+    "additionalProperties": true,
+    "properties": {
+      "answered_by": {
+        "enum": [
+          "person",
+          "muxxy"
+        ],
+        "type": "string"
+      },
+      "finding_id": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "option": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "goal_id",
+      "finding_id",
+      "option",
+      "answered_by"
+    ],
+    "type": "object"
+  },
   "document_fix_filed v1": {
     "additionalProperties": true,
     "properties": {

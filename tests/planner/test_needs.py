@@ -358,6 +358,15 @@ INPUTS = {
         "plan_approval_started",
         "plan_approval_stopped",
     ),
+    "a goal's document: its review, its questions' answers, its fix and its stage": (
+        "document_review_started",
+        "document_review_finished",
+        "document_review_accepted",
+        "document_question_answered",
+        "document_fix_filed",
+        "document_fix_ended",
+        "goal_stage_moved",
+    ),
     "a task's status, standing and holds": (
         "task_status_changed",
         "task_standing",

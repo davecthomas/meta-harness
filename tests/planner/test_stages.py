@@ -119,7 +119,7 @@ def test_a_goal_in_review_is_its_review_stage_until_its_review_waits_on_its_owne
     document_reviews.ends(client, events, tasks, goal, document_reviews.ASKS)
 
     [need] = stages.asks(_row(goal))
-    assert (need["action"], need["questions"], need["improve"]) == ("review_document", True, False)
+    assert (need["action"], need["questions"], need["improve"]) == ("answer_document", True, False)
 
 
 @pytest.mark.db

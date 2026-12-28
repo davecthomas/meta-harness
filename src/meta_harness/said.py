@@ -2562,13 +2562,15 @@ def ending(kind: str | None, open_findings: int = 0) -> str:
 # Where a goal working a stage of its document, or its plan, stands (planner/stages.py), by stage and state: the
 # reason the line at the top of its page gives and the step it says comes next (goal_standing.py). The line is drawn
 # only on the goal's page, and the owner's choices about the document sit under Document review. waits: the stage's
-# need waits on its owner. works: Muxxy works the stage. again: Muxxy reviews the document again after its fix merged.
+# need waits on its owner. asks: the review's need is a question its owner answers. works: Muxxy works the stage.
+# again: Muxxy reviews the document again after its fix merged.
 # pull: Muxxy fixes the document in pull request {number}. merge: that pull request waits for its owner's merge, whose
 # button the line draws. merged: the fix's pull request merged, and Muxxy reviews the document again next. The plan's:
 # works, while Muxxy writes it; yolo, the same where Muxxy approves it itself; reviewing, while a second model reviews
 # it; approving, while Muxxy creates its tasks. A plan that waits for its owner says what its need says.
 STAGE_STANDING = {
     ("review", "waits"): ("the document's review waits for you", "Your choices are under Document review."),
+    ("review", "asks"): ("the document's review asks you a question", "Answer it under Document review."),
     ("review", "works"): ("Muxxy is reviewing the document", "The findings show under Document review when it ends."),
     ("review", "again"): (
         "Muxxy is reviewing the document again, now that its fix has merged",
@@ -2757,24 +2759,15 @@ REVIEW_FIRST = (
 )
 
 
-def review_waits(
-    blocking: int, why: str = "", questions: bool = False, improve: bool = False, merged: bool = False
-) -> str:
+def review_waits(blocking: int, why: str = "", improve: bool = False, merged: bool = False) -> str:
     """What a goal whose document review waits on its owner says beside its buttons (actions.REVIEW_DOCUMENT): why the
-    review did not finish, when it says, else how many findings block. questions: every finding that blocks is a
-    question for the document's author. improve: Improve the document is offered too. merged: the review finished and
-    Muxxy's fix of it merged, but the document could not be read after (why), so the next review did not start."""
+    review did not finish, when it says, else how many findings block. improve: Improve the document is offered too.
+    merged: the review finished and Muxxy's fix of it merged, but the document could not be read after (why), so the
+    next review did not start."""
     if merged:
         return fix_unread(why, blocking)
     if why.strip():
         return f"The review of this goal's document did not finish: {_as_clause(why)}. Review again, or accept it as it is."
-    if blocking and questions:
-        asked = "1 question that blocks" if blocking == 1 else f"{blocking} questions that block"
-        them = "it" if blocking == 1 else "them"
-        return (
-            f"The review of this goal's document asked {asked}, and only the document's author can answer {them}. "
-            "Change the document where it lives and press Review again, or accept it as it is."
-        )
     if blocking:
         problems = "1 problem that blocks" if blocking == 1 else f"{blocking} problems that block"
         return (
@@ -2784,19 +2777,26 @@ def review_waits(
     return "The review of this goal's document did not finish. Review again, or accept it as it is."
 
 
-def review_buttons(findings: int, blocking: int, autonomy: str, source: str, improves: bool, stops_here: bool) -> dict:
-    """The line under each button of a document review that waits on its owner (actions.REVIEW_DOCUMENT), by button:
-    `improve` (only when it is offered), `review` and `accept`. findings: the open findings with a fix or a question,
-    which Improve the document applies, suggestions too. blocking: those that block. autonomy: the goal's, which
-    decides who merges and whether Muxxy answers the document's questions. source: where the document lives, "issue"
-    for an epic or an issue. stops_here: the goal stops after its review, so Accept ends it."""
+def _merges_itself(autonomy: str) -> bool:
+    """Whether Muxxy merges the pull request that fixes a goal's document without asking its owner."""
+    return autonomy in ("full", "yolo")
+
+
+def review_buttons(
+    findings: int, blocking: int, autonomy: str, source: str, improves: bool, stops_here: bool, answers: int = 0
+) -> dict:
+    """The line under each button of a document review that waits on its owner (actions.REVIEW_DOCUMENT,
+    ANSWER_DOCUMENT), by button: `improve` (only when it is offered), `review` and `accept`. findings: the open ones
+    Improve the document applies (document_improve.applies), suggestions too. blocking: those that block. autonomy: the
+    goal's, which decides who merges. source: where the document lives, "issue" for an epic or an issue. stops_here: the
+    goal stops after its review, so Accept ends it. answers: how many of the document's questions Muxxy answers itself
+    first (document_questions.itself)."""
     what = "the description, as a new file," if source == "issue" else "the document"
     count = "the finding" if findings == 1 else f"all {findings} findings"
     then = "reviews the document again"
-    if autonomy == "yolo":
-        after = f"It answers the document's open questions itself, merges the pull request without asking, then {then}."
-    elif autonomy == "full":
-        after = f"It merges the pull request without asking, then {then}."
+    if _merges_itself(autonomy):
+        own = f"answers {answers} open question{'' if answers == 1 else 's'} itself, " if answers else ""
+        after = f"It {own}merges the pull request without asking, then {then}."
     else:
         after = f"It waits for you to merge the pull request, then {then}."
     lines = {
@@ -2856,14 +2856,63 @@ FIX_RUNNING = (
     "request merges or closes."
 )
 NOTHING_TO_IMPROVE = (
-    "The document's review left nothing for Muxxy to fix: only the document's author can answer what blocks. Change "
-    "the document where it lives and press Review again, or accept it as it is."
+    "The document's review left nothing Muxxy can fix by itself. Answer its questions on the goal's page, or accept the "
+    "document as it is."
 )
 # Improve the document on a review whose fix merged already (document_improve.not_improvable).
 FIX_MERGED = (
     "Muxxy's fix for this review already merged, so it leaves nothing more to fix. Press Review again for a new "
     "review, or accept the document as it is."
 )
+
+
+# A question of a document's review (planner/document_questions.py): the button that opens the field for the owner's own
+# words where the review offers no answers, and the button that sends what they typed.
+ANSWER_IT = "Answer it"
+SEND_ANSWER = "Send the answer"
+# The need for it, when its question is not known (actions.ANSWER_DOCUMENT).
+ANSWER_WAITS = "The review of this goal's document asks a question that blocks. Answer it on the goal's page."
+# Why an answer was not taken.
+ANSWER_ONE = "Send one answer: the number of an option, or your own words."
+QUESTION_SETTLED = (
+    "This question has an answer already, or it is no longer open. Reload the page to see where the document stands."
+)
+ANSWER_AFTER_FIX = (
+    "Muxxy's last fix of the document did not land. Press Review again on the goal's page, then answer the question."
+)
+
+
+NO_SUCH_QUESTION = "This document's review has no such question. Reload the page to see what it asks."
+
+
+def no_such_option(option: int, offered: int) -> str:
+    """Why an answer by number was not taken: the question offers `offered` answers, and this is none of them."""
+    if not offered:
+        return "This question offers no answers to pick from. Send your own words."
+    return f"This question has no option {option}. Pick one from 1 to {offered}, or send your own words."
+
+
+def answer_waits(question: str, more: int) -> str:
+    """What a goal whose document's review asks its owner a question says beside its answers (actions.ANSWER_DOCUMENT):
+    the question, then how many more it asks."""
+    if not more:
+        return question
+    return f"{question} The review asks {more} more question{'' if more == 1 else 's'}."
+
+
+def answer_note(autonomy: str) -> str:
+    """What happens once a document's question is answered, under its buttons. autonomy: the goal's, which decides who
+    merges, as for its review's buttons (review_buttons)."""
+    if _merges_itself(autonomy):
+        return (
+            "Muxxy writes your answer into the document in a pull request, merges it, and reviews the document again."
+        )
+    return "Muxxy writes your answer into the document in a pull request, and reviews the document again once you merge it."
+
+
+def answered(by_muxxy: bool, answer: str) -> str:
+    """The answer a document's question was given, on its finding and in the plan's prompt."""
+    return f"Muxxy answered: {answer}" if by_muxxy else f"Answered: {answer}"
 
 
 def fix_left(who: str, accepted: bool) -> str:
@@ -2999,7 +3048,7 @@ def fix_checks(path: str) -> list[str]:
     (document_improve.file_fix)."""
     return [
         f"The pull request changes only {path}.",
-        "Each finding with a fix is in the document at the lines it names, or the pull request says why it is not.",
+        "Each finding with a fix or an answer is in the document, or the pull request says why it is not.",
     ]
 
 
@@ -3027,8 +3076,8 @@ def fix_issue_body(path: str, repo: str, review: int, ids: list[str], new: bool)
 
 # The comment on the fix's pull request with the questions left for the document's author, and each one's line.
 QUESTIONS_LEFT = (
-    "Only the document's author can answer these questions from its review. Merge or close this pull request, then "
-    "change the document to answer them and press Review again on the goal's page."
+    "These questions from the document's review are still open. Once this pull request merges and Muxxy has reviewed "
+    "the document again, answer them on the goal's page."
 )
 
 

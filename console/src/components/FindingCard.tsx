@@ -27,12 +27,14 @@ function Where({ path, line, href }: At) {
 // from a reader who has nothing plainer.
 // asks: the finding is a question, so its last line is the reader's choice. about: what the link opens. kind: what the
 // reviewer called it. The page's own parts: marks over the lines (a plan's tasks, how the finding ended), lead before
-// them (a checkbox) and action beside them (a button). over: the finding was dismissed.
-export function FindingCard({ finding, about, at = {}, asks = false, kind, marks, lead, action, over = false, testId = "review-finding", children }: {
+// them (a checkbox) and action beside them (a button). over: the finding was dismissed. answered: the answer a question
+// was given and by whom, as the service says it.
+export function FindingCard({ finding, about, at = {}, asks = false, answered, kind, marks, lead, action, over = false, testId = "review-finding", children }: {
   finding: PlainLines;
   about: "document" | "code";
   at?: At;
   asks?: boolean;
+  answered?: string;
   kind?: string;
   marks?: ReactNode;
   lead?: ReactNode;
@@ -58,6 +60,7 @@ export function FindingCard({ finding, about, at = {}, asks = false, kind, marks
             {line("What it is for", finding.purpose)}
             {line("The problem", finding.problem, at.href && <> <Anchor inherit href={at.href} target="_blank" rel="noreferrer">Read this part of the {about}</Anchor></>)}
             {line(asks ? "Your choice" : "Suggested fix", finding.fix)}
+            {answered && <Text size="sm" fw={600} data-testid="finding-answered"><TicketText>{answered}</TicketText></Text>}
             <Details label="More detail" open={!finding.plain_ok} drawn>
               {(kind || at.path || at.line) && (
                 <Group gap={6}>

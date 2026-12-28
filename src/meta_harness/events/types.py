@@ -2386,6 +2386,22 @@ REGISTRY: list[EventType] = [
         1,
         _object({"goal_id": {"type": "string"}, "open": {"type": "integer"}}, ["goal_id", "open"]),
     ),
+    # A question of a goal's document review was answered (planner/document_questions.py): by a person, or by Muxxy on a
+    # YOLO goal. option: which of the answers it offered, from 1, or null for the person's own words, which the review's
+    # row keeps.
+    EventType(
+        "document_question_answered",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "finding_id": {"type": "string"},
+                "option": {"type": ["integer", "null"]},
+                "answered_by": {"type": "string", "enum": ["person", "muxxy"]},
+            },
+            ["goal_id", "finding_id", "option", "answered_by"],
+        ),
+    ),
     # The fix issue Muxxy filed for a review of a goal's document that left a fix, and its task
     # (planner/document_improve.py), and how that fix ended: landed (its pull request merged) or ended (its pull
     # request closed, or its task failed or was canceled), with why.
@@ -2691,6 +2707,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "document_review_started": ("goal", "needs"),
     "document_review_finished": ("goal", "needs"),
     "document_review_accepted": ("goal", "needs"),
+    "document_question_answered": ("goal", "needs"),
     "goal_stage_moved": ("goal", "needs"),
     # The fix of a goal's document: its issue's card shows on the goal's board, and a fix that ended is a need.
     "document_fix_filed": ("goal", "task", "needs"),

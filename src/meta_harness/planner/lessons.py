@@ -311,6 +311,15 @@ async def _with_logs(
             item["text"] = f"{name}, whose log ended:\n{log_text.strip()[-chars:]}"
 
 
+def payer(items: list[dict[str, Any]]) -> str:
+    """The goal that pays for a call about these items: the one whose tasks gave most of them (each item's goal_id),
+    and of two that gave as many, the one whose evidence is newest, so the same goal pays whenever it is asked. ""
+    when the items name no goal, or most of them name none."""
+    goals = [str(item.get("goal_id") or "") for item in items]
+    # The items are oldest first (_evidence), and max keeps the first of equals: the newest goes first.
+    return max(dict.fromkeys(reversed(goals)), key=goals.count, default="")
+
+
 def _learn_prompt(
     guidance: str, rules: list[dict[str, Any]], items: list[dict[str, Any]], chars: int
 ) -> prompts.Prompt:
@@ -362,8 +371,8 @@ def _apply(conn: Any, repo: str, goal_id: str, answer: dict[str, Any], items: li
 async def learn(
     events: Any, tasks: Any, host: code_hosts.CodeHost, ask: Ask = _ask, now: datetime | None = None
 ) -> None:
-    """Learns from the day's work in each repo a coding run has read, once a day per repo. The goal whose tasks
-    gave most of a repo's evidence pays for its call."""
+    """Learns from the day's work in each repo a coding run has read, once a day per repo. Each call is paid by the
+    goal whose tasks gave most of the evidence it sends (`payer`)."""
     now = now or datetime.now(UTC)
     with _session() as conn:
         due = conn.execute(
@@ -386,11 +395,10 @@ async def learn(
     for repo, guidance, learned_at in due:
         mine = [i for i in items if str(owners[i["task_id"]].get("repo") or "").lower() == repo.lower()][-MAX_ITEMS:]
         if len({i["task_id"] for i in mine}) >= MIN_TASKS:
-            goals = [str(owners[i["task_id"]].get("goal_id") or "") for i in mine]
-            goal_id = max(set(goals), key=goals.count)
+            mine = [{**i, "goal_id": str(owners[i["task_id"]].get("goal_id") or "")} for i in mine]
             try:
-                await _with_logs(host, repo, goal_id, mine, int(config["item_chars"]))
-                await _learn_repo(repo, guidance, goal_id, mine, ask, int(config["item_chars"]))
+                await _with_logs(host, repo, payer(mine), mine, int(config["item_chars"]))
+                await _learn_repo(repo, guidance, mine, ask, int(config["item_chars"]))
             except Exception as err:  # noqa: BLE001 - the repo is tried again next pass; the others go on
                 log.warning("lessons: could not learn from %s's work: %s", repo, err, extra={"problem": "work"})
                 continue
@@ -398,57 +406,55 @@ async def learn(
             conn.execute("UPDATE planner.repo_guidance SET learned_at = %s WHERE repo = %s", (now, repo))
 
 
-async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict], ask: Ask, chars: int) -> None:
+async def _learn_repo(repo: str, guidance: str, items: list[dict], ask: Ask, chars: int) -> None:
+    """Asks the model what these items teach about the repo, and keeps what it answers. An answer that ran past its
+    length limit is asked for once more, of the newest half of the items, which asks for a shorter one: they are
+    oldest first (_evidence), so the newest half is the end.
+
+    Each of the two calls is paid by the goal whose tasks gave most of the items it sends (`payer`), and a rule is the
+    goal's that paid for the call that found it. The second call's items can be mostly another goal's, with another
+    owner: paying for it as the first call's goal billed that owner's work to someone else."""
     with _session() as conn:
         rules = repo_rules.every(conn, repo)
-        goal = store.get(conn, goal_id) if goal_id else None
-    if goal is None:
-        log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
-        return
-    with work.Work.for_goal(goal).run():
-        try:
-            answer = await ask(
-                work.current(),
-                prompts.render("learn-rules"),
-                _learn_prompt(guidance, rules, items, chars),
-                LEARN_SCHEMA,
-            )
-        except ai.AiError as err:
-            if err.finish != "length":
-                raise
-            # The answer ran past its length limit: the newest half of the evidence asks for a shorter one. The
-            # items are oldest first (_evidence), so the newest half is the end.
-            items = items[len(items) // 2 :]
+    for sent in (items, items[len(items) // 2 :]):
+        goal_id = payer(sent)
+        with _session() as conn:
+            goal = store.get(conn, goal_id) if goal_id else None
+        if goal is None:
+            log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
+            return
+        with work.Work.for_goal(goal).run():
             try:
                 answer = await ask(
                     work.current(),
                     prompts.render("learn-rules"),
-                    _learn_prompt(guidance, rules, items, chars),
+                    _learn_prompt(guidance, rules, sent, chars),
                     LEARN_SCHEMA,
                 )
-            except ai.AiError as again:
-                if again.finish != "length":
+            except ai.AiError as err:
+                if err.finish != "length":
                     raise
-                # The same evidence would be cut the same way next hour, so the repo waits a day (learn).
-                log.warning(
-                    "lessons: the answer about %s's work was cut at its length limit twice; trying again in a day",
-                    repo,
-                    extra={"problem": "work"},
-                )
-                return
-        # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
-        # A rule a person removed is matched by the words the model gave, so that check comes first.
-        removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
-        new = [
-            {**n, "text": " ".join(str(n.get("text") or "").split())[:500]}
-            for n in (answer.get("new") or [])[:MAX_NEW]
-            if isinstance(n, dict)
-        ]
-        new = [n for n in new if n["text"] and n["text"].lower() not in removed]
-        plain = await outbound.plain([n["text"] for n in new], reader=outbound.ENGINEER)
-        answer["new"] = [{**n, "text": str(p).strip() or n["text"]} for n, p in zip(new, plain, strict=True)]
-    with _session() as conn:
-        _apply(conn, repo, goal_id, answer, items, rules)
+                continue
+            # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
+            # A rule a person removed is matched by the words the model gave, so that check comes first.
+            removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
+            new = [
+                {**n, "text": " ".join(str(n.get("text") or "").split())[:500]}
+                for n in (answer.get("new") or [])[:MAX_NEW]
+                if isinstance(n, dict)
+            ]
+            new = [n for n in new if n["text"] and n["text"].lower() not in removed]
+            plain = await outbound.plain([n["text"] for n in new], reader=outbound.ENGINEER)
+            answer["new"] = [{**n, "text": str(p).strip() or n["text"]} for n, p in zip(new, plain, strict=True)]
+        with _session() as conn:
+            _apply(conn, repo, goal_id, answer, sent, rules)
+        return
+    # The same evidence would be cut the same way next hour, so the repo waits a day (learn).
+    log.warning(
+        "lessons: the answer about %s's work was cut at its length limit twice; trying again in a day",
+        repo,
+        extra={"problem": "work"},
+    )
 
 
 async def check_kept(tasks: Any, ask: Ask = _ask, moved: Callable[[str], None] = lambda repo: None) -> None:

@@ -41,6 +41,7 @@ export function GoalFinding({ finding, of, action, onDismiss }: { finding: Findi
       finding={finding}
       about="document"
       asks={finding.asks}
+      answered={finding.answered}
       kind={finding.kind ? KIND_NAMES[finding.kind] ?? finding.kind : "Blocks"}
       at={plans ? undefined : { path: finding.tasks[0], line: finding.line, href: finding.url }}
       marks={plans && finding.tasks.length > 0 && finding.tasks.map((task) => <Badge key={task} variant="outline" tt="none" radius="sm">{task}</Badge>)}

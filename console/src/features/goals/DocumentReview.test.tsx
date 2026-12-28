@@ -167,6 +167,65 @@ test("a card opens in plain lines, links to its part of the document, and keeps 
   expect(lines.textContent).toContain(`Accept as it is: ${buttons.accept}`);
 });
 
+// The need while a question of the review waits on the goal's owner (planner/stages.py Review.asks).
+const QUESTION = {
+  key: "document:d1-1", kind: "document", says: "The export has no owner. Who owns it?", finding: "d1-1", links: [], send: "Send the answer",
+  note: "Muxxy writes your answer into the document in a pull request.",
+  buttons: [
+    { action: "choose_answer", label: "The data team owns it", option: 2, changes: "The team answers for failures." },
+    { action: "choose_answer", label: "No one owns it", option: 1, changes: "The export goes." },
+    { action: "write_answer", label: "Something else" },
+  ],
+};
+const ASKS = { ...NEED, key: "answer_document:g-1:document:d1-1", action: "answer_document", what: `${QUESTION.says} The review asks 1 more question.`, buttons: { review: "Muxxy reviews the document as it is now.", accept: "The goal goes on." }, question: QUESTION };
+
+test("a question of the review shows each answer with what it changes, and a press answers it with no second read", async () => {
+  const answer = "Answered: The data team owns it. The team answers for failures.";
+  const answered = { ...REVIEW, findings: [{ ...BLOCKS, ...LINES, asks: true, answered: answer }, ADVICE, SETTLED] };
+  let body = "";
+  const sent = show((url, init) => {
+    if (url === "/v1/goals/g-1/document-review") return respond({ review: REVIEW });
+    if (url.startsWith("/v1/needs")) return needs(ASKS);
+    if (url === "/v1/goals/g-1/document-review/answers") {
+      body = String(init?.body);
+      return respond({ review: answered });
+    }
+    return null;
+  });
+  const part = await screen.findByTestId("document-review");
+  expect(await within(part).findByText(ASKS.what)).toBeTruthy();
+  expect(needButtons(part)).toEqual(["The data team owns it", "No one owns it", "Something else", "Review again", "Accept as it is"]);
+  // What each answer changes is read before the press, over the answers; what the review's own buttons do is over those.
+  expect(within(part).getAllByTestId("button-lines").map((lines) => [...lines.children].map((line) => line.textContent))).toEqual([
+    ["The data team owns it: The team answers for failures.", "No one owns it: The export goes."],
+    ["Review again: Muxxy reviews the document as it is now.", "Accept as it is: The goal goes on."],
+  ]);
+  expect(within(part).getByText(QUESTION.note)).toBeTruthy();
+  // The best answer alone stands out.
+  const looks = Array.from(part.querySelectorAll("[data-need-key] button")).map((b) => b.getAttribute("data-variant"));
+  expect(looks).toEqual(["filled", "default", "default", "default", "default"]);
+  const reads = () => sent.filter((call) => call === "GET /v1/goals/g-1/document-review").length;
+  const before = reads();
+  fireEvent.click(within(part).getByRole("button", { name: "The data team owns it" }));
+  expect((await within(part).findByTestId("finding-answered")).textContent).toBe(answer);
+  expect(JSON.parse(body)).toEqual({ finding: "d1-1", option: 2 });
+  expect(reads()).toBe(before);
+});
+
+test("an answer that was not taken says why beside its button, and the other answers can be pressed again", async () => {
+  const why = "This question has an answer already, or it is no longer open. Reload the page to see where the document stands.";
+  show((url) => {
+    if (url === "/v1/goals/g-1/document-review") return respond({ review: REVIEW });
+    if (url.startsWith("/v1/needs")) return needs(ASKS);
+    if (url === "/v1/goals/g-1/document-review/answers") return respond({ detail: why }, 409);
+    return null;
+  });
+  const part = await screen.findByTestId("document-review");
+  fireEvent.click(await within(part).findByRole("button", { name: "No one owns it" }));
+  expect(await within(part).findByText(new RegExp(why.slice(0, 40)))).toBeTruthy();
+  expect(within(part).getByRole("button", { name: "The data team owns it" }).hasAttribute("disabled")).toBe(false);
+});
+
 test("a suggestion opens as a card with its passage", async () => {
   show((url) => {
     if (url === "/v1/goals/g-1/document-review") return respond({ review: { ...REVIEW, findings: [BLOCKS, { ...ADVICE, passage: "Two buttons." }, SETTLED] } });

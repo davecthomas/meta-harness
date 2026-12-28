@@ -10,26 +10,42 @@ from meta_harness.planner import document_review, specs
 
 
 def _buttons(
-    autonomy: str = "standard", source: str = "file", findings: int = 3, blocking: int = 3, stops: bool = True
+    autonomy: str = "standard",
+    source: str = "file",
+    findings: int = 3,
+    blocking: int = 3,
+    stops: bool = True,
+    answers: int = 0,
 ):
-    return said.review_buttons(findings, blocking, autonomy, source, True, stops)
+    return said.review_buttons(findings, blocking, autonomy, source, True, stops, answers)
 
 
 @pytest.mark.parametrize(
-    ("autonomy", "ends"),
+    ("autonomy", "answers", "ends"),
     [
-        ("ask", "It waits for you to merge the pull request, then reviews the document again."),
-        ("standard", "It waits for you to merge the pull request, then reviews the document again."),
-        ("full", "It merges the pull request without asking, then reviews the document again."),
+        ("ask", 0, "It waits for you to merge the pull request, then reviews the document again."),
+        ("standard", 0, "It waits for you to merge the pull request, then reviews the document again."),
+        ("full", 0, "It merges the pull request without asking, then reviews the document again."),
+        # Muxxy answers a question itself only on a YOLO goal (document_questions.itself), and the line says how many.
+        ("yolo", 0, "It merges the pull request without asking, then reviews the document again."),
         (
             "yolo",
-            "It answers the document's open questions itself, merges the pull request without asking, then "
-            "reviews the document again.",
+            1,
+            "It answers 1 open question itself, merges the pull request without asking, then reviews the document "
+            "again.",
+        ),
+        (
+            "yolo",
+            2,
+            "It answers 2 open questions itself, merges the pull request without asking, then reviews the document "
+            "again.",
         ),
     ],
 )
-def test_improve_says_who_merges_at_each_autonomy_level(autonomy: str, ends: str) -> None:
-    assert _buttons(autonomy)["improve"] == (
+def test_improve_says_who_merges_and_how_many_questions_muxxy_answers_itself(
+    autonomy: str, answers: int, ends: str
+) -> None:
+    assert _buttons(autonomy, answers=answers)["improve"] == (
         f"Muxxy edits the document in a pull request that applies all 3 findings, suggestions too. {ends}"
     )
 
