@@ -69,11 +69,11 @@ export function QuestionButtons({ goalId, question, action: given, gaps, onDone 
   if (writing) {
     const ofDocument = question.kind === "document";
     return (
-      // The field is as wide as the question and grows with the answer, so a pasted one shows whole. Its two buttons
-      // share the row under it. A page may hold this in a column that shrinks to its content, so it asks for the width.
+      // The field fills the width its page gives the question and grows with the answer, so a pasted one shows whole.
+      // Its two buttons share the row under it, and the second goes under the first on a page too narrow for both.
       <Stack gap="xs" w="100%" data-testid="typed-answer">
         <Textarea autosize minRows={2} maxRows={12} aria-label={ofDocument ? "Your answer" : `What to change: ${gap}`} placeholder={ofDocument ? "Your answer" : "What you want instead"} autoFocus value={typed} onChange={(event) => setTyped(event.currentTarget.value)} />
-        <Group gap="xs" wrap="nowrap" data-testid="typed-answer-buttons">
+        <Group gap="xs" wrap="wrap" data-testid="typed-answer-buttons">
           {ofDocument ? (
             <CommandButton command={GOAL.write_answer} given={{ ...about, words: text }} label={question.send} size="xs" variant="default" disabled={!text} {...sent} />
           ) : (
