@@ -641,7 +641,10 @@ def test_a_problem_that_matches_none_is_refused_before_any_change():
 def test_a_spec_said_by_its_words_finds_its_file_and_a_name_fitting_two_asks_which():
     service = Reads(READS)
     _go(NEW_GOAL, service, repos=["web"], **{"spec.path": "voice everywhere"})
-    assert service.bodies[-1] == {"repos": ["acme/web"], "spec": {"path": "docs/specs/voice-everywhere.md"}}
+    assert service.bodies[-1] == {
+        "repos": ["acme/web"],
+        "spec": {"path": "docs/specs/voice-everywhere.md", "source": "file", "repo": "acme/web"},
+    }
     service = Reads(READS)
     result, failed = _go(NEW_GOAL, service, repos=["web"], **{"spec.path": "voice"})
     assert not failed and result["found"] == 2
@@ -670,7 +673,10 @@ def test_a_number_with_its_repo_is_a_ref_and_a_single_ref_stays_one():
     service = Reads(READS)
     _go(NEW_GOAL, service, repos=["web"], refs=["#12", "acme/api#3"], **{"spec.ref": "VL-1400"})
     body = service.bodies[-1]
-    assert body["refs"] == ["github:acme/web#12", "github:acme/api#3"] and body["spec"] == {"ref": "github:VL-1400"}
+    assert body["refs"] == ["github:acme/web#12", "github:acme/api#3"] and body["spec"] == {
+        "ref": "github:VL-1400",
+        "source": "issue",
+    }
 
 
 def test_a_number_with_no_repo_and_a_word_that_is_no_key_are_refused():
