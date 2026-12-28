@@ -134,7 +134,12 @@ def register(
                     "read the spec and suggest a goal",
                     "what would a goal from this spec say",
                 ),
-                takes={"spec.repo": spoken.Input.repo(), "spec.path": spoken.Input.spec()},
+                takes={
+                    "spec.repo": spoken.Input.repo(),
+                    "spec.path": spoken.Input.spec(),
+                    "spec.ref": spoken.Input.issues(),
+                    "repos": spoken.Input.repos(),
+                },
                 question=True,
             )
         ),

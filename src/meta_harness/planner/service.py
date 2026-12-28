@@ -296,6 +296,7 @@ GOAL_CREATE_SPOKEN = spoken.Spoken(
         "statement": spoken.Input.words(),
         "title": spoken.Input.words(),
         "repos": spoken.Input.repos(),
+        "spec.repo": spoken.Input.repo(),
         "spec.path": spoken.Input.spec(),
         "spec.ref": spoken.Input.issues(),
         "label": spoken.Input.words(),
