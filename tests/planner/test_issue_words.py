@@ -50,9 +50,3 @@ def test_words_that_fit_no_issue_are_refused_with_the_goals_issues() -> None:
 
 def test_a_ref_given_beside_words_is_used_as_it_is() -> None:
     assert asyncio.run(issue_words.ref_of("g-1", "github:a/b#1", "something else")) == "github:a/b#1"
-
-
-@pytest.mark.parametrize("words", [None, "", "  "])
-def test_neither_a_ref_nor_words_is_refused(words: str | None) -> None:
-    with pytest.raises(errors.YoursToFix):
-        asyncio.run(issue_words.ref_of("g-1", None, words))

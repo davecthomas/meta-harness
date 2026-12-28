@@ -115,16 +115,25 @@ def pick(words: str, links: list[dict]) -> dict:
 async def ref_of(goal_id: str, ref: str | None, words: str | None) -> str:
     """The ref a route acts on: `ref` when given, even beside `words`; else the issue `words` names.
 
+    Without a ref, whoever asks must be able to change the goal before anything else is said, so a person who may
+    only read it is refused as every write refuses them, and learns nothing of its issues. With a ref, the route
+    checks that itself.
+
     Raises:
+        NotFound: They may not read the goal.
+        auth.NotAllowed: They may read the goal and not change it.
         errors.YoursToFix: Neither was given, or the words fit no issue or several.
     """
     if ref:
         return ref
-    if not (words or "").strip():
-        raise errors.YoursToFix("No issue was named.", "Give the issue's ref, or say its number or title.")
+    said = (words or "").strip()
 
     def links() -> list[dict]:
         with db.session(work.current(), autocommit=True) as conn:
-            return store.links(conn, goal_id)
+            store.get_to_change(conn, goal_id)
+            return store.links(conn, goal_id) if said else []
 
-    return pick(words or "", await asyncio.to_thread(links))["ref"]
+    listed = await asyncio.to_thread(links)
+    if not said:
+        raise errors.YoursToFix("No issue was named.", "Give the issue's ref, or say its number or title.")
+    return pick(said, listed)["ref"]
