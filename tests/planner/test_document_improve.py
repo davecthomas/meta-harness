@@ -803,6 +803,13 @@ def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
         ("d1-2: kept it open for the author", set()),
         ("d1-2: chose not to answer, it is about scope", set()),
         ("d1-2: chose nothing yet", set()),
+        # The first word after "chose" is read past any spacing and formatting.
+        ("d1-2: chose  not to decide.", set()),
+        ("d1-2: chose **not** to decide.", set()),
+        ("d1-2: chose __not__ to decide.", set()),
+        ("d1-2: chose: nothing", set()),
+        ("d1-2: chosen", set()),
+        ("d1-2: chose **CSV**, since the export reads it", {"d1-2"}),
         ("d1-2: chose CSV, or should it be JSON?", set()),
         ("d1-2: chose CSV for now and left it open", set()),
         ("d1-2: chose CSV, which the author may change", set()),

@@ -105,7 +105,9 @@ _ANSWERS = re.compile(
 # "chose" with nothing after it, "chose to ask the author", "kept the header row". A question read as answered is asked
 # of nobody and the goal goes on with it open, while one read as open is only asked again, so a line that might be an
 # answer is not one.
-_CHOSE = re.compile(r"^\W*chose\s+(?!(?:to|not|no|nothing|none|neither)\b)\W*\w", re.IGNORECASE)
+# The first word after "chose" is found past any spacing and formatting, so neither hides a word that is no answer.
+_CHOSE = re.compile(r"^[\W_]*chose(?![^\W_])[\W_]*([^\W_]+)", re.IGNORECASE)
+_NO_ANSWER = frozenset({"to", "not", "no", "nothing", "none", "neither"})
 # The words of a line in that form that still chose nothing: it names the author, whose choice it then is, or says the
 # finding is left or kept open, put off or unanswered. A line that starts with no id, such as "Left for the author:
 # d1-1, a new route is about scope", names no choice either.
@@ -605,7 +607,10 @@ def chosen(summary: str) -> set[str]:
     author (_LEFT), and does not end in a question of its own. The one reading of a summary's choices."""
 
     def chose(words: str) -> bool:
-        return bool(_CHOSE.match(words)) and not _LEFT.search(words) and not words.rstrip(" \t*_`").endswith("?")
+        said = _CHOSE.match(words)
+        if said is None or said[1].lower() in _NO_ANSWER:
+            return False
+        return not _LEFT.search(words) and not words.rstrip(" \t*_`").endswith("?")
 
     lines = [named for named, words in _ANSWERS.findall(summary) if chose(words)]
     return {i.lower() for named in lines for i in re.findall(r"d\d+-\d+", named, re.IGNORECASE)}
