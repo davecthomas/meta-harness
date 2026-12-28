@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meta_harness import auth, clients, db, inbound, passes, prompts, said, skill_chain
+from meta_harness import auth, clients, db, inbound, passes, prompts, said, skill_chain, spoken
 from meta_harness.chatroom import adr, api, intake, jobs, model, voices
 from meta_harness.events import following
 from meta_harness.work import Work
@@ -70,7 +70,12 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
         # FastAPI normally includes the input value. A malformed note may still contain private text.
         return JSONResponse({"detail": "Check the fields and try again."}, status_code=422)
 
-    @app.get("/health")
+    @app.get(
+        "/health",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Only probes call it, to see that the chatroom and its database answer.")
+        ),
+    )
     def health() -> dict:
         with db.session(Work.for_deployment("Chatroom health")) as conn:
             conn.execute("SELECT 1 FROM chatroom.chat_room LIMIT 0")

@@ -24,7 +24,7 @@ from meta_harness.errors import Fault
 KEY = "x-spoken"
 MIN_PHRASES, MAX_PHRASES, MAX_PHRASE_LENGTH = 3, 6, 80
 # The dependencies that make a route one only services call. Each service defines its own, so they match by name.
-SERVICE_DEPENDENCIES = frozenset({"service_only", "service"})
+SERVICE_DEPENDENCIES = frozenset({"service_only", "service", "worker"})
 
 KINDS = ("goal", "task", "amount", "number", "words", "choice", "switch", "repo", "repos", "spec", "issues")
 

@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import db, errors, inbound, outbound, owners
+from meta_harness import db, errors, inbound, outbound, owners, spoken
 from meta_harness.chatroom import agents, cleanup, decisions, jobs, notes, repos, store, voices
 from meta_harness.chatroom.categories import CATEGORIES
 
@@ -274,6 +274,10 @@ async def stop(root_id: Key) -> dict:
     return entry
 
 
+# Every route here serves the signed-in room in the browser.
+UNSPOKEN = spoken.route(spoken.Unspoken("The chatroom serves no spoken answers, and the planner has no client for it."))
+
+
 def routes(caller: Callable) -> APIRouter:
     def signed_in(who: inbound.Caller = Depends(caller)) -> None:
         if not who.from_browser:
@@ -281,18 +285,18 @@ def routes(caller: Callable) -> APIRouter:
         owner()
 
     router = APIRouter(prefix="/v1/chatroom", dependencies=[Depends(signed_in)])
-    router.get("/room")(room)
-    router.get("/cleanup")(preview)
-    router.post("/cleanup")(remove)
-    router.get("/entries")(entries)
-    router.post("/search")(search)
-    router.post("/entries")(post)
-    router.get("/entries/{entry_id}/draft")(draft)
-    router.post("/entries/{entry_id}/draft")(ask)
-    router.post("/entries/{entry_id}/decision")(decide)
-    router.post("/proposals/{proposal_id}/decision")(settle)
-    router.put("/agents")(set_agents)
-    router.post("/agents/retry")(retry_setup)
-    router.post("/comparisons")(compare)
-    router.post("/comparisons/{root_id}/stop")(stop)
+    router.get("/room", openapi_extra=UNSPOKEN)(room)
+    router.get("/cleanup", openapi_extra=UNSPOKEN)(preview)
+    router.post("/cleanup", openapi_extra=UNSPOKEN)(remove)
+    router.get("/entries", openapi_extra=UNSPOKEN)(entries)
+    router.post("/search", openapi_extra=UNSPOKEN)(search)
+    router.post("/entries", openapi_extra=UNSPOKEN)(post)
+    router.get("/entries/{entry_id}/draft", openapi_extra=UNSPOKEN)(draft)
+    router.post("/entries/{entry_id}/draft", openapi_extra=UNSPOKEN)(ask)
+    router.post("/entries/{entry_id}/decision", openapi_extra=UNSPOKEN)(decide)
+    router.post("/proposals/{proposal_id}/decision", openapi_extra=UNSPOKEN)(settle)
+    router.put("/agents", openapi_extra=UNSPOKEN)(set_agents)
+    router.post("/agents/retry", openapi_extra=UNSPOKEN)(retry_setup)
+    router.post("/comparisons", openapi_extra=UNSPOKEN)(compare)
+    router.post("/comparisons/{root_id}/stop", openapi_extra=UNSPOKEN)(stop)
     return router
