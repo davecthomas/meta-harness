@@ -31,6 +31,9 @@ KEY_CASES = (
     "Raise the export goal's budget to 50 dollars",
     "Add VL-1531 to the export goal",
     "How are the System health goals doing?",
+    "Retry the export button task",
+    "Merge the export button task",
+    "Turn on the kill switch",
 )
 
 # Turns texts into vectors, in the texts' order.

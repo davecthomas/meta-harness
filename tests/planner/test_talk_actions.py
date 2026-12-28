@@ -393,6 +393,32 @@ def test_an_at_once_change_given_an_amount_or_words_asks_first():
     assert result["ask"]["max_usd"] == "10" and service.calls == [] and took.carried == ("amount",)
 
 
+ENDS = {
+    **RAISE,
+    "takes": {
+        "action": {
+            "kind": "choice",
+            "choices": [{"words": ["raise"], "value": "raise"}, {"words": ["end"], "value": "end"}],
+        },
+        "max_usd": {"kind": "amount"},
+    },
+    "asks_first": {"action": ["end"]},
+}
+
+
+@pytest.mark.parametrize(
+    ("given", "asks"),
+    [({"action": "end"}, True), ({"action": "raise"}, False), ({"action": "raise", "max_usd": 10}, True)],
+    ids=["a listed value", "another value", "another value with an amount"],
+)
+def test_an_at_once_entry_asks_first_for_a_listed_value_only(given: dict, asks: bool):
+    service, screen = Writes({}), Screen()
+    session = _session(service, ENDS)
+    screen.console.speaks("Budget")
+    result, _, _ = _do(session, screen, id=ENDS["id"], **given)
+    assert ("ask" in result) is asks and bool(service.calls) is not asks
+
+
 @pytest.mark.parametrize("value", [0, -3, "lots"])
 def test_an_amount_that_is_not_above_zero_is_refused_before_any_call(value: object):
     service, screen = Writes({}), Screen()

@@ -47,9 +47,14 @@ def test_each_key_case_reports_the_entry_closest_to_it():
 
 
 def test_the_key_cases_hold_the_spec_sentences():
-    assert {"Pause the export goal", "What has the export goal cost so far?", "Cancel the most recent goal"} <= set(
-        talk_phrases.KEY_CASES
-    )
+    assert {
+        "Pause the export goal",
+        "What has the export goal cost so far?",
+        "Cancel the most recent goal",
+        "Retry the export button task",
+        "Merge the export button task",
+        "Turn on the kill switch",
+    } <= set(talk_phrases.KEY_CASES)
 
 
 @pytest.fixture

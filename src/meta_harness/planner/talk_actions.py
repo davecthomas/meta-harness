@@ -246,6 +246,15 @@ def _choice(wanted: Any, value: Any) -> Any:
     return None
 
 
+def _asks_first(entry: dict[str, Any], takes: dict[str, Any], given: dict[str, Any]) -> bool:
+    """Whether a value the call gives for an input is one the entry says to ask first, such as `end`."""
+    listed: dict[str, list[Any]] = entry.get("asks_first") or {}
+    return any(
+        name in given and name in takes and _choice(takes[name], given[name]) in values
+        for name, values in listed.items()
+    )
+
+
 def _nested(flat: dict[str, Any]) -> dict[str, Any]:
     """Inputs with a dotted name, such as `spec.path`, placed inside the body."""
     body: dict[str, Any] = {}
@@ -878,7 +887,13 @@ async def _do(
     if console.asked is not None:
         await console.send("answered", id=console.asked.id)
         console.asked = None
-    first = not entry.get("at_once") or bool(took.carried) or stored.method == "DELETE" or wanted in session.by_words
+    first = (
+        not entry.get("at_once")
+        or bool(took.carried)
+        or stored.method == "DELETE"
+        or wanted in session.by_words
+        or _asks_first(entry, takes, given)
+    )
     if not first:
         return await _make(session, console, work, stored, took)
     call = f"q-{uuid.uuid4().hex[:12]}"
