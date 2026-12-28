@@ -23,7 +23,7 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db, overrides, owners, remote, user_keys
+from meta_harness import db, overrides, owners, remote, spoken, user_keys
 from meta_harness.planner import key_check
 from meta_harness.said import capped
 from meta_harness import errors
@@ -254,7 +254,10 @@ def register_routes(
     provider_transport: the model providers', for tests.
     tasks and load: the task client and the goal reader, for the run service's question of who pays."""
 
-    @app.get("/v1/payer")
+    @app.get(
+        "/v1/payer",
+        openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call this, to learn who pays for a task.")),
+    )
     async def payer(task_id: str, who: str = Depends(operator)) -> dict:
         """Whose keys pay for a task's runs, for the run service as it asks the gateway for a run's grant:
         `{owner, profile_id}`. profile_id is the owner's model profile, registered with the gateway just now,
@@ -330,12 +333,32 @@ def register_routes(
                 f"deployment's keys. An admin sets {user_keys.SETTING}, then deploys"
             )
 
-    @app.get("/v1/me/keys")
+    @app.get(
+        "/v1/me/keys",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says whether you use your own model keys and which providers you have set. It never says a key.",
+                (
+                    "which of my keys are set",
+                    "do I have my own keys",
+                    "what keys have I added",
+                    "show my model keys",
+                ),
+            )
+        ),
+    )
     def my_keys(who: str = Depends(operator)) -> dict:
         """Whether users' own keys are on, and which of the caller's are set. Never a key."""
         return shown(who)
 
-    @app.put("/v1/me/keys/{provider}")
+    @app.put(
+        "/v1/me/keys/{provider}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A person must not read a key aloud, so they save one on the keys page under their settings."
+            )
+        ),
+    )
     async def set_key(provider: str, body: KeyIn, who: str = Depends(operator)) -> dict:
         """Check the caller's key with its provider, then store it, replacing any they had. 422 when the provider
         refuses it, and 502 when it cannot be checked: either way nothing is stored, and the key they had stays."""
@@ -367,7 +390,14 @@ def register_routes(
             ) from err
         return shown(who)
 
-    @app.delete("/v1/me/keys/{provider}")
+    @app.delete(
+        "/v1/me/keys/{provider}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A provider is named in the path and no spoken input fills it, so a person removes a key on the keys page under their settings."
+            )
+        ),
+    )
     async def remove_key(provider: str, who: str = Depends(operator)) -> dict:
         """Remove the caller's key for a provider. Removing one that is not set changes nothing."""
         known(provider)
