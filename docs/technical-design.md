@@ -1783,9 +1783,13 @@ The document is the shared review run's second subject (`document_review.Documen
   An answer goes to `POST /v1/goals/{id}/document-review/answers`, with the finding's id and either the option's
   number or the words. The finding keeps it (`review_run.answer`): the option, the words, who gave it, after which
   round, and when. That record alone settles a question. One that names no option the question offers, or holds no
-  words, leaves it open (`review_run.answer_of`). An answer goes with its question: when a later
-  review asks something else under the same finding, or offers other answers, the question is open again
-  (`review_run._said_again`).
+  words, leaves it open (`review_run.answer_of`). The finding keeps its answer until a fix has written it into the
+  document (`review_run.answered`), so Muxxy never asks again for an answer it has. A later review that says the question
+  is still open keeps the answer (`review_run._said_again`). The question stays in the words the owner answered: a fix
+  that review proposes for it, or another wording of the question, is left out. "Yes" to one wording may be "no" to
+  another, and the fix is told the question beside the answer. An option the owner picked stays by its number while the
+  question offers the same options, and in its own words once a later review offers others for the same question. The
+  goal then goes on to the fix that writes the answer in.
   The route records the answer while no turn of the goal runs (`Deps.held`), and the goal's turn starts right after it.
   The turn moves the goal to improve and files the fix as Improve the document does, whatever stage the goal stops
   after. Each answer starts its fix at once, and Muxxy asks the questions left after the next review. When the document
@@ -2982,6 +2986,20 @@ goes on to)), and the update is not told the goal is done while a finding blocks
 The outcome is part of the digest, so a change in it writes a new update. The earlier versions of the prompts stay for the release before a
 deploy.
 
+An update agrees with the line at the top of the goal's page. Its facts hold that line for every goal (`standing`): the
+state, the sentence and the step that `goal_standing.of_goal` gives the banner, read as the goal's owner whoever opens
+the page. While a goal works on its document they also say what it still has ahead of it (`after`,
+`said.AFTER_REVIEW`): the review, then the plan and the build up to the stage it stops after. The standing is part of
+the digest. Each event that moves a goal on, such as a review that starts or a question answered, has the goal's open
+page read its updates again, and that read writes a new update when the digest changed.
+Only a met goal is done. An update that says the goal is done before that is not posted, however few issues are open
+(`updates.written_true`). Nor is one that says a goal still working on its document will soon be done, or nearly is.
+The rule reads the update's line of what comes next too. Past the document, a sentence there may say what ends the goal
+("once it merges, the goal is done"), and one that names nothing may not. The model writes the update once more, told
+what was wrong. When it says the same again, Muxxy writes the update from the facts: the issues left, or the standing
+when none is open. The writing pass runs after the rule, so the rule reads its words too (`updates._checked`): a
+rewrite that makes a true update say the goal is done is set aside, and the update shows as it reached the pass.
+
 `GET /v1/goals/{id}/next-steps` answers on every read with three groups:
 
 - **Follow-ups from reviews** (`follow_ups`): each issue a merged pull request's findings went on, from the
@@ -3248,7 +3266,7 @@ choose its button. Every page reads its answer:
 - Each goal row has `active_at` (`planner/goal_activity.py`, set in `standings`): the latest of the goal's `updated_at`
   and the `status_changed_at` of its current open tasks, or its `updated_at` when the tasks could not be read. The left
   pane lists open goals by it, latest first, and ties go to the goal created later. Other lists keep their order.
-- The goal's standing (`planner/goal_standing.py`) waits on a person exactly when nothing in the goal moves
+- The goal's standing (`planner/goal_standing.py`, `of_goal`) waits on a person exactly when nothing in the goal moves
   (`actions.moving`, the one rule for whether a task moves) and its needs ask for something. The banner shows that
   standing's one sentence, and the needs list below says what each thing is. A reviewing goal waits on a person
   whenever its needs ask for something: its review, its fix that did not land, or a need of one of its tasks, in that

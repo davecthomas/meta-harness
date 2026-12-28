@@ -2603,6 +2603,16 @@ STAGE_STANDING = {
 }
 
 
+# What comes after the review of a goal's document, by the stage the goal stops after: what a goal still reviewing or
+# fixing its document has ahead of it (updates.facts).
+AFTER_REVIEW = {
+    "review": "Once nothing in the review blocks, the goal stops.",
+    "improve": "Once nothing in the review blocks, the goal stops.",
+    "plan": "Once nothing in the review blocks, Muxxy writes the goal's plan, and the goal stops after it.",
+    "build": "Once nothing in the review blocks, Muxxy writes the goal's plan, then builds it.",
+}
+
+
 # What a reviewing goal says while Muxxy works on its document and no stage of it is known: its review's words.
 REVIEWING_HELD = STAGE_STANDING[("review", "works")]
 

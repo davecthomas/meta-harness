@@ -17,7 +17,8 @@ what every review run needs, and never asks which subject it has:
   rows as they are read and as they are written;
 - one row for each version reviewed, in the subject's table, numbered by round within one run of reviews, with who
   asked and the subject's own columns written in the same insert (Subject.extra);
-- the answer a question gets, kept on its finding (answer), and dropped once a later review asks again;
+- the answer a question gets, kept on its finding (answer) until a fix has written it into the subject, whatever a
+  later review says of the question, and dropped when a review after that fix says it is still open;
 - canceling a running review, which keeps the findings it recorded;
 - where a version's review stands (standing, in one vocabulary for every subject), which findings block (blocking),
   how a page groups them (groups), the review as a page shows it (current), and the three plain lines each new
@@ -361,10 +362,20 @@ def _said_again(earlier: dict[str, Any], later: dict[str, Any], version: Any) ->
 
     Its plain lines and its answers are the later review's when it gave any. The earlier ones stay only while they still
     fit what the finding says: the lines when the later review said nothing new, and the answers when it brought no fix
-    or question of its own. Lines kept beside new evidence would say what the finding no longer does."""
+    or question of its own. Lines kept beside new evidence would say what the finding no longer does.
+
+    The answer a question was given stays until a fix has written it into the subject (answered), so nobody is asked
+    again what they answered because a review said it in other words. The question stays with it, in the words they
+    answered: a later review that asks it another way, or chose a fix for it, changes nothing of the finding, since
+    "yes" to one wording may be "no" to the other and the fix is told the question beside the answer. An option they
+    picked is kept in its words once the later review offers other answers to the same question, since its number
+    would name another."""
+    to_write = bool(answered([earlier]))
     says = _STILL_OPEN.sub("", str(later["says"]))
     repeats = {"repeats": [*(earlier.get("repeats") or []), *sorted(ids_of(later))]}
     status = earlier["status"] if earlier["status"] == DISMISSED else later["status"]
+    if to_write and later.get("change"):
+        return {**earlier, **repeats, "status": status}
     nothing_new = not says and not later.get("change")
     if nothing_new:
         said_now = {**earlier, **repeats, "status": status}
@@ -380,9 +391,11 @@ def _said_again(earlier: dict[str, Any], later: dict[str, Any], version: Any) ->
     # A question the later review settled with a fix has no choice left to make.
     if not said_now.get("asks"):
         said_now = {k: v for k, v in said_now.items() if k not in CHOICES}
-    # An answer goes with the question as it was asked, and one already written into the subject did not settle it.
-    same = all(said_now.get(k) == earlier.get(k) for k in ("change", "asks", *CHOICES))
-    return said_now if same and earlier["status"] == OPEN else _unanswered(said_now)
+    if not to_write:
+        return _unanswered(said_now)
+    if said_now.get("options") != earlier.get("options"):
+        said_now["answer"] = {**earlier["answer"], "option": None, "words": answer_of(earlier)}
+    return said_now
 
 
 def _unanswered(finding: dict[str, Any]) -> dict[str, Any]:
@@ -781,6 +794,8 @@ def _keep(
     state and summary), and what it says of its earlier findings on the rows that hold them, this run's other versions
     among them. fixed: what it says of each in `previous`, by id. A finding that says an earlier one is still open
     opens that one again, whatever `previous` says of it, and adds none (once)."""
+    named = [_STILL_OPEN.match(str(f.get("says") or "")) for f in recorded]
+    fixed = fixed | {still[1].lower(): False for still in named if still}
     found = _rows_to_change(subject, goal_id)
     others = [row for row in subject.this_run(goal_id, found) if row["version"] != version]
     own = next(row for row in found if row["version"] == version)

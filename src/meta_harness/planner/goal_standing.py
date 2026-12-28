@@ -5,13 +5,17 @@ getting anywhere. This reads that from two things, each decided in one place: wh
 moves (`actions.moving`, the rule the goal's needs use too) and what it needs from a person (the needs list,
 planner/needs.py). So the goal's banner and its list of needs never disagree: the banner says the goal waits on
 you exactly when nothing moves and the list asks for something.
+
+`of_goal` reads both for one goal. The goal's page and the planner's updates (updates.py) take the standing from it, so
+an update says no more than the banner beside it does.
 """
 
+import functools
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from meta_harness import outside, said
-from meta_harness.planner import actions, needs as needs_list
+from meta_harness import access_levels, outside, owners, said
+from meta_harness.planner import actions, muxxy_devs, needs as needs_list
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
 # What a goal's standing can be.
@@ -176,6 +180,24 @@ def of(
     if theirs := left_to_sysadmin():
         return _standing("waits_sysadmin", *WAITS_SYSADMIN[theirs])
     return _standing("idle", "it has no task in progress and nothing waits on you", "", 0)
+
+
+def of_goal(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """The goal's standing (of) for the person reading it, from its row and its open tasks (membership.current, in
+    rules.OPEN_STATUSES): what the stage it works, its needs and its stop say is read here."""
+    # The stages import this module for what they say of a standing (OfStage, Stopped).
+    from meta_harness.planner import stages
+
+    return of(
+        goal["status"],
+        tasks,
+        functools.partial(needs_list.of_goal, goal, tasks),
+        stages.standing(goal, tasks),
+        stages.stopped(goal),
+        goal.get("sysadmin_stop_reason"),
+        owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
+        functools.partial(needs_list.left_to_sysadmin, goal, tasks),
+    )
 
 
 def waits_on(tasks: list[dict[str, Any]]) -> str | None:

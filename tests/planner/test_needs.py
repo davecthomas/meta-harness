@@ -249,8 +249,11 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     planner = ROOT / "src" / "meta_harness" / "planner"
     service, overview = (planner / "service.py").read_text(), (planner / "overview.py").read_text()
     # The goal's badge, the goal's panel, the report's facts and buttons, and the answers' buttons.
-    # The goal's standing reads its needs from the one list (goal_standing.of).
-    assert "goal_standing.of(" in service and "needs.of_goal, goal" in service and "needs.by_id" in service
+    # The goal's standing reads its needs from the one list, for its page and for the planner's updates
+    # (goal_standing.of_goal).
+    assert "needs_list.of_goal, goal" in (planner / "goal_standing.py").read_text() and "needs.by_id" in service
+    for reader in (service, (planner / "updates.py").read_text()):
+        assert "goal_standing.of_goal(" in reader
     assert overview.count("all_needs.") >= 2 and "all_needs.of_goal(goal, tasks, MAX_NEEDS)" in overview
     # needs.py decides through actions.py alone.
     assert "actions.for_goal(" in (planner / "needs.py").read_text()
