@@ -81,9 +81,15 @@ def test_a_passage_runs_from_the_line_to_the_end_of_its_paragraph() -> None:
     assert document_review.passage_of(TEXT, 99) == ""
 
 
-def test_a_file_finding_links_to_the_reviewed_commit_at_its_line() -> None:
-    url = document_review.link_to(FILE, "o/r docs/exports.md at commit abc123def456", 3)
-    assert url == "https://github.com/o/r/blob/abc123def456/docs/exports.md#L3"
+def test_a_file_finding_links_to_the_reviewed_commit_at_its_passages_lines() -> None:
+    read_from, at = (
+        "o/r docs/exports.md at commit abc123def456",
+        "https://github.com/o/r/blob/abc123def456/docs/exports.md",
+    )
+    passage = document_review.passage_of(TEXT, 3)
+    assert document_review.link_to(FILE, read_from, 3, passage) == f"{at}?plain=1#L3-L4"
+    assert document_review.link_to(FILE, read_from, 3) == f"{at}?plain=1#L3", "no passage: the line alone"
+    assert document_review.link_to(FILE, read_from, None) == f"{at}?plain=1"
 
 
 def test_a_document_that_is_not_a_file_has_no_link() -> None:

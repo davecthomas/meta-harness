@@ -38,8 +38,15 @@ structure, headings and voice.
 4. Check that each line you changed still agrees with the rest of the document. Change only what your own
    change made untrue.
 5. Edit the file in your workspace and stop. Do not commit: Muxxy commits the change and opens the pull
-   request. Your final message lists each choice you made, one line each, by finding id. Muxxy puts that
-   list in the pull request and posts the questions left for the author.
+   request.
+6. End your final message with what you did about each question. Muxxy reads these lines to tell which
+   questions are answered, so write each in its exact form, on a line of its own, and start it as shown:
+   - A question you answered: its finding's id, a colon, `chose`, the answer, and why.
+     `d1-2: chose CSV, since the export reads it`
+     One answer that settles several findings names each: `d1-2 and d2-1: chose CSV, since the export reads it`
+   - The questions you left for the author, all on one line, and why.
+     `Left for the author: d1-3 and d1-4, since each would add a user`
+   Muxxy puts these lines in the pull request, and posts there each question you left.
 
 ## What you never do
 

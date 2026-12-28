@@ -1757,13 +1757,18 @@ The document is the shared review run's second subject (`document_review.Documen
   gets a second fix issue: Improve the document on it says the fix merged and to press Review again
   (`said.FIX_MERGED`). A review that did not finish waits with Review again and Accept as it is. A goal waits this way only
   when it stops after its review, or when the review leaves no fix; any other goal runs the improve stage at once.
+  A question that blocks is asked even when the document changed since and Muxxy starts no more reviews by itself,
+  since only its author can answer it (`document_review.asks`). With no such question, the goal then says that Muxxy
+  reviewed the document as many times as it does without asking (`limit`, `said.review_limit`).
   The need also carries one line for each button (`buttons`, from `said.review_buttons`, built in `stages.Review.asks`).
   They follow the goal's autonomy (who merges, and at YOLO whether Muxxy answers the open questions) and where the
   document lives (an epic or issue's description is edited as a new file). Improve applies every open finding with a
   fix or a question (`document_improve.settles`), suggestions too. Each finding in `GET /v1/goals/{id}/document-review`
   carries the `passage` it is about (from the saved text, only when that text is the version reviewed) and, for a file,
-  a `url` to the file at the reviewed commit and line (`document_review.current`), so the owner reads each change
-  before pressing Improve.
+  a `url` to the file at the reviewed commit and that passage's lines (`document_review.current`), so the owner reads
+  each change before pressing Improve. `code_hosts.file_url` builds the link, as it builds every link to a file, and
+  adds `?plain=1` for a file GitHub draws as a page, where a line's anchor does nothing. The console's own links come
+  from `fileUrl` (`console/src/codeHost.ts`).
   Away from the goal's page, the need's button is **Open the findings**, which opens the
   goal at them, as Approve the plan opens the plan. Accept on a goal whose review never ran ends it "Accepted
   without a review" (`unreviewed`), and Accept while a review runs is answered that a review is running.
@@ -1860,7 +1865,11 @@ and the review's round, and so one fix issue, never a second.
   pull request merges, the document lives where the fix put it (`Place.after_merge`), and the goal moves back to `review` (`document_flow.improve_turn`), reads the document where it lives and reviews it again. The
   first read since the merge (`read_at`), when it is at a version other than the one the fix's review read, leaves the
   findings the fix applied revised (`review_run.REVISED`, `document_improve.was_read`, which `document_lives.read` tells of every read): each one given it that ends
-  with a fix, and on a YOLO goal each question its run's summary names as answered. A later read at another version is
+  with a fix, and on a YOLO goal each question its run's summary names as answered. A summary answers a question on a
+  line that names its id, or several ids, before a colon ("d1-2: chose CSV, since the export reads it"). A line that
+  says the question is left for the author answers none (`document_improve.chosen`, in the forms the locked skill
+  `document-improve` gives). The event log keeps the summary, and each turn of the goal's review reads the answers from
+  it again while the fix's change is the newest (`document_improve.settle_answered`). A later read at another version is
   a later edit, which revises nothing. Nothing blocks on them, no plan lists them, and the next review gets
   them to mark fixed or still open. When the event service cannot give a YOLO run's summary, they stay open and the
   next read revises them. Every other question stays open, and so does every finding of a document that
@@ -2455,11 +2464,14 @@ first subject (`plan_review.Plan`), and a goal's document its second (`document_
 and starts a read-only planning task, titled for its subject (`title`) and held to one review's limit
 (`spend_limit`), with the locked skill and the goal's fields in its prompt (`goal_fields`). It reads what the
 reviewer recorded with `submit_review` into findings (`parse_findings`, given each subject's kinds and the line
-that ends a finding). It keeps one row for each version with its round (`rows`), written with who asked and the
+that ends a finding). A later review's finding that opens with "Still open from" and an earlier finding's id is that
+earlier finding (`once`): it adds none, and the earlier one is open again, in the later review's words. The rows are
+read this way too, so a repeat stored as a finding of its own counts once. It keeps one row for each version with its round (`rows`), written with who asked and the
 subject's own columns in the insert that starts it (`Subject.extra`), and cancels. It also says where a version's
 review stands (`standing`), which findings block (`blocking`), how a page groups them (`groups`: blocking, advice,
 fixed, dismissed), and serves the review as a page shows it (`current`), with what it found in one line
-(`said.review_line`). It runs the findings through the writing pass. Each subject keeps its own two log lines in
+(`said.review_line`). It runs the findings through the writing pass as an engineer's text, which keeps every sentence
+(`written`), and a finding with no checked text shows as the reviewer wrote it (`served`). Each subject keeps its own two log lines in
 its own file, since System health knows a problem by its file and words. `plan_review.py` holds what only a plan
 has: its prompt, when a plan is owed a review (`owed`), when it is about to start one (`standing`'s `due`), and
 revising the plan for the findings. The console draws both reviews with one component

@@ -49,7 +49,7 @@ def told(
             "started": bool(row.get("task_id")),
             "why": str(row.get("summary") or ""),
         }
-    findings = [finding for row in found for finding in row["findings"]]
+    findings = review_run.findings_of(found)
     by_round: dict[int, list[dict[str, Any]]] = {}
     for finding in findings:
         at = _round_of(finding)
@@ -57,7 +57,8 @@ def told(
             by_round.setdefault(at, []).append(finding)
             # A version reviewed again keeps one row, whose round is its newest: an earlier round of it finished.
             rounds.setdefault(at, {"state": "done", "started": True, "why": ""})
-    status = {str(finding.get("id")): finding.get("status") for finding in findings}
+    # Each finding by every id a review gave it, so one a fix was given under two ids counts once (review_run.once).
+    by_id = {each: finding for finding in findings for each in review_run.ids_of(finding)}
     by_fix = {fix.round: fix for fix in fixes}
     sentences: list[str] = []
     pulls: list[dict[str, Any]] = []
@@ -70,9 +71,9 @@ def told(
         if fix is None:
             continue
         pull = said.pull_number(fix.pr_url)
-        given = len(fix.finding_ids)
-        fixed = sum(1 for i in fix.finding_ids if status.get(i) in (review_run.FIXED, review_run.REVISED))
-        if line := said.fix_told(fix.state, pull, fixed, given, fix.task_id in merging):
+        given = {str(by_id[i]["id"]) if i in by_id else i for i in fix.finding_ids}
+        fixed = sum(1 for i in given if i in by_id and by_id[i]["status"] in (review_run.FIXED, review_run.REVISED))
+        if line := said.fix_told(fix.state, pull, fixed, len(given), fix.task_id in merging):
             sentences.append(line)
             if pull is not None:
                 pulls.append({"number": pull, "url": fix.pr_url})

@@ -203,6 +203,14 @@ def for_console(kind: str = COMMENT, redact: bool = False) -> Context:
     return Context(OWN, kind, GENERATED, redact=redact, reader=OPERATOR)
 
 
+def as_written(text: str) -> str:
+    """A text a model wrote, for one of Muxxy's own pages to show where the pipeline left no checked text of it: as it
+    was written, with its credentials redacted when the redact stage would (credentials.enabled)."""
+    from meta_harness.outbound import credentials
+
+    return credentials.redact(text)[0] if text and credentials.enabled() else text
+
+
 # How many texts `plain` sends through the writing pass at once.
 PLAIN_AT_ONCE = 6
 
@@ -210,8 +218,9 @@ PLAIN_AT_ONCE = 6
 async def plain(texts: list[str], kind: str = COMMENT, reader: str = OPERATOR) -> list[Checked | str]:
     """Texts a model wrote that Muxxy shows on its own pages before anything posts them, after the writing
     pass, in order. A text the pass leaves nothing of comes back as the model wrote it: what the page shows is
-    never lost. kind: TITLE for a name or a title, which stays on one line. reader: ENGINEER for the words of
-    an issue to be, which an engineer or an agent works from."""
+    never lost, though its credentials are redacted (as_written). kind: TITLE for a name or a title, which stays on
+    one line. reader: ENGINEER for the words of an issue to be or a review's finding, which an engineer or an agent
+    works from, and which keep every sentence."""
     # A plan's tasks come many at once: a few at a time, each scan its own process.
     gate = asyncio.Semaphore(PLAIN_AT_ONCE)
     where = Context(OWN, kind, GENERATED, reader=reader)
@@ -221,7 +230,7 @@ async def plain(texts: list[str], kind: str = COMMENT, reader: str = OPERATOR) -
             try:
                 return await prepare(text, where)
             except Blocked:
-                return text
+                return as_written(text)
 
     return list(await asyncio.gather(*(one(text) for text in texts)))
 

@@ -14,7 +14,7 @@ const TASK = {
 
 const ROUNDS: ReviewRound[] = [
   { round: 1, verdict: "changes", reviewer: "harness:pi-review/claude:claude-opus-5-5", head_sha: "abc1234ff", summary: "Two gaps.",
-    findings: [{ path: "a.py", line: 3, body: "Test it." }], review_url: "https://github.com/o/r/pull/9#r1", reviewed_at: null, run_id: "r-2",
+    findings: [{ path: "a.py", line: 3, body: "Test it." }, { path: "docs/a.md", line: 7, body: "Say who." }], review_url: "https://github.com/o/r/pull/9#r1", reviewed_at: null, run_id: "r-2",
     next: { kind: "fix", run_id: "r-3", attempt: 3 } },
   { round: 2, verdict: "clean", reviewer: "harness:pi-review/claude:claude-opus-5-5", head_sha: "def5678ff", summary: "Good.",
     findings: [], review_url: null, reviewed_at: null, run_id: "r-4", next: { kind: "waiting", reason: "clean, auto-merge off" } },
@@ -35,6 +35,7 @@ test("each round shows its verdict, findings linked at the reviewed commit, and 
   expect(within(first).getByTestId("candidate-name").getAttribute("title")).toBe("harness:pi-review/claude:claude-opus-5-5");
   expect(within(screen.getByTestId("review-2")).getByText("Clean")).toBeTruthy();
   expect(within(first).getByText("a.py:3").getAttribute("href")).toBe("https://github.com/o/r/blob/abc1234ff/a.py#L3");
+  expect(within(first).getByText("docs/a.md:7").getAttribute("href")).toBe("https://github.com/o/r/blob/abc1234ff/docs/a.md?plain=1#L7");
   expect(within(first).getByText(/fix run 3/)).toBeTruthy();
   expect(within(screen.getByTestId("review-2")).getByText(/Waiting for a person/)).toBeTruthy();
 });

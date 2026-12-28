@@ -147,7 +147,9 @@ No finding about wording or naming.
 ## On a second round
 
 If the planner disagreed with a finding, read its answer and the code again. Keep the finding open only if the
-answer is wrong, and raise it again in `findings` saying why. Then run the seven tests on what changed.
+answer is wrong, and raise it again in `findings` saying why. After its kind, start that finding's `body` with
+"Still open from", its earlier id and a period, such as "Still open from r1-2.", so it counts as the finding it repeats
+and not as another one. Then run the seven tests on what changed.
 
 --- goal ---
 Exports

@@ -141,7 +141,7 @@ test("a fix that is open shows its pull request, and one that ended offers Impro
 });
 
 test("a card shows the passage beside the new text, and its Line badge links to the reviewed commit's file", async () => {
-  const url = "https://github.com/o/r/blob/abc123def456/docs/exports.md#L12";
+  const url = "https://github.com/o/r/blob/abc123def456/docs/exports.md?plain=1#L12-L14";
   const found = { ...BLOCKS, passage: "Users export CSV.\nOne row per record.", url };
   const buttons = { improve: "Muxxy edits the document in a pull request that applies all 2 findings.", review: "Muxxy reviews the document as it is now.", accept: "The goal ends with 1 problem open." };
   show((url2) => {

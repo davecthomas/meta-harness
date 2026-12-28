@@ -216,6 +216,28 @@ def test_a_settled_plan_is_reviewed_revised_for_what_blocks_and_looked_at_again(
     ]  # fmt: skip
 
 
+def test_a_problem_the_second_round_raises_again_sends_the_planner_back_once_for_it(world, monkeypatch):  # noqa: F811
+    client, events, _, tasks = world
+    monkeypatch.setattr(plan_review, "max_rounds", lambda: 3)
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
+    _planned(client, events, tasks, goal, [draft("store"), draft("api")])
+    first = _review(client, tasks, events, goal)
+    _ends(client, tasks, events, goal, first, {"verdict": "changes", "summary": "", "findings": [ORDER]})
+    _planned(client, events, tasks, goal, [draft("api")])
+    second = _review(client, tasks, events, goal)
+    # The form its locked skill gives it (config/skills/adversarial-plan-review).
+    assert '"Still open from r1-2."' in second["description"]
+    again = {**ORDER, "body": "[order] Still open from r1-1. api still runs first.\nChange: Make api wait for store."}
+
+    _ends(client, tasks, events, goal, second, {"verdict": "changes", "summary": "", "findings": [again]})
+
+    shown = _plan(client, goal)
+    revision = tasks.tasks[shown["planning_task_id"]]
+    assert revision["external_ref"].endswith(":2:review2"), "the second round sends the planner back"
+    assert "- r1-1 (api): api still runs first. Change: Make api wait for store." in revision["description"]
+    assert shown["review"]["counts"] == {"found": 1, "fixed": 1, "open": 0, "advice": 0, "dismissed": 0}, "one problem"
+
+
 def test_what_the_review_leaves_open_is_the_operators_to_fix_approve_or_dismiss(world):  # noqa: F811
     client, events, _, tasks = world
     goal = _feature(client, autonomy="ask", adversarial_review=True)

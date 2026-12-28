@@ -58,8 +58,10 @@ async def ended(goal_id: str, how: str, who: str, deps: Deps) -> dict | None:
 
 
 async def review_turn(goal: dict, deps: Deps) -> bool:
-    """A goal's turn in its review stage (document_review.turn), and what follows a review that ended
-    (`review_ended`). Returns whether another stage's turn follows in this pass: never, from review."""
+    """A goal's turn in its review stage (document_review.turn), once what its last fix answered reads as answered
+    (document_improve.settle_answered), and what follows a review that ended (`review_ended`). Returns whether another
+    stage's turn follows in this pass: never, from review."""
+    await asyncio.to_thread(document_improve.settle_answered, goal, deps.events)
     told = await document_review.turn(goal, deps.tasks, deps.events, deps.tracker(goal), deps.load, deps.failures)
     if told is not None:
         await review_ended(*told, deps)

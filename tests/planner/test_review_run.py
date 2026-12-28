@@ -17,6 +17,7 @@ import pytest
 from meta_harness import db, outbound, said
 from meta_harness.events import store as event_store
 from meta_harness.events import types as event_types
+from meta_harness.outbound import credentials
 from meta_harness.planner import document_review, plan_review, planning, planning_spend, review_run, specs
 from meta_harness.run_service.shared import DOCUMENT_REVIEW_TITLE
 
@@ -357,6 +358,131 @@ def test_collect_records_the_findings_and_takes_the_subjects_step_with_them(run,
     assert (rows[1]["round"], rows[1]["state"]) == (2, "done")
 
 
+def test_a_problem_a_later_review_says_is_still_open_is_that_finding_and_adds_none(run):
+    """2026-12-28: a document's second review recorded "Still open from d1-1." as a finding of its own, so the goal's
+    page counted one problem twice."""
+    first = run.start(1)
+    run.ends(first, {"summary": "", "findings": [{"body": "The order is wrong."}, {"body": "It names no owner."}]})
+    again = {"body": f"Still open from {run.id(1, 1)}. The order is wrong in step 2."}
+
+    second = run.start(2)
+    # Its word on the finding in `previous` is the other way, and the finding it recorded decides.
+    previous = [{"id": run.id(1, 1), "fixed": True}, {"id": run.id(1, 2), "fixed": True}]
+    found = {"verdict": "changes", "summary": "", "findings": [again, {"body": "New."}], "previous": previous}
+    collected, stepped = run.ends(second, found)
+
+    rows = run.rows()
+    assert [(f["id"], f["status"]) for f in rows[0]["findings"]] == [(run.id(1, 1), "open"), (run.id(1, 2), "fixed")]
+    assert [f["id"] for f in rows[1]["findings"]] == [run.id(2, 2)], "the second review adds the new one alone"
+    assert rows[0]["findings"][0]["says"] == "The order is wrong in step 2.", "as the newest review puts it"
+    assert [f["id"] for f in review_run.open_blocking(run.subject, run.goal["id"])] == [run.id(1, 1), run.id(2, 2)]
+    ended = run.events.events[-1][1]
+    assert (ended["findings"], ended["blocking"]) == (1, 1), "the event counts what this review was first to find"
+    assert stepped == [collected]
+    assert [f["id"] for f in collected["findings"]] == [run.id(2, 2), run.id(1, 1)], (
+        "its step gets what it raised again"
+    )
+
+    # The id the second review gave it still names it, for a later review and for what settles it.
+    third = run.start(3, asked_by="dave")
+    run.ends(third, {"summary": "", "findings": [{"body": f"Still open from `{run.id(2, 1)}`: say it."}]})
+    assert [f["id"] for f in review_run.open_blocking(run.subject, run.goal["id"])] == [run.id(1, 1), run.id(2, 2)]
+    assert review_run.settle(run.subject, run.goal["id"], [run.id(3, 1)], review_run.DISMISSED) == 1
+    assert [f["id"] for f in review_run.open_blocking(run.subject, run.goal["id"])] == [run.id(2, 2)]
+
+
+def test_a_repeat_a_canceled_review_recorded_adds_none(run):
+    first = run.start(1)
+    run.ends(first, {"summary": "", "findings": [{"body": "The order is wrong."}]})
+    second = run.start(2)
+    again = {"summary": "", "findings": [{"body": f"Still open from {run.id(1, 1)}. Step 2 too."}]}
+    run.events.emit("review_submitted", again, task_id=second["id"])
+
+    row = review_run.cancel(run.subject, run.goal["id"], run.tasks, run.log, "dave", "edited")
+
+    assert row is not None and row["findings"] == [] and run.events.events[-1][1]["findings"] == 0
+    assert [f["says"] for f in review_run.findings_of(run.rows())] == ["Step 2 too."]
+
+
+def test_a_repeat_stored_before_the_rule_counts_once_and_never_opens_a_settled_finding(run):
+    """The rows of 2026-12-28 hold the repeat as a finding of its own, and no one rewrites them."""
+    first = run.start(1)
+    run.ends(first, {"summary": "", "findings": [{"body": "The order is wrong."}]})
+    second = run.start(2)
+    run.ends(second, {"summary": "", "findings": [{"body": "Step 2 too."}]})
+    goal_id = run.goal["id"]
+    stored = {**run.rows()[1]["findings"][0], "says": f"Still open from {run.id(1, 1)}. Step 2 too."}
+    review_run.write(run.subject, goal_id, run.v(2), findings=[stored])
+
+    assert [f["id"] for f in review_run.open_blocking(run.subject, goal_id)] == [run.id(1, 1)]
+    review = review_run.current(run.subject, goal_id)
+    assert review is not None and review["counts"]["found"] == review["counts"]["open"] == 1
+
+    review_run.settle(run.subject, goal_id, [run.id(1, 1)], review_run.REVISED)
+    assert review_run.open_blocking(run.subject, goal_id) == [], "the stored repeat does not open it again"
+
+
+@pytest.mark.parametrize(
+    ("says", "repeats"),
+    [
+        ("Still open from d1-1. The route is not in Paths.", True),
+        ("still open from `d1-1`: the route is not in Paths.", True),
+        ("Still open from d1-1", True),
+        ("Still open from d1-1 and d1-2. Neither is settled.", False),
+        ("Still open from d4-9. No review found it.", False),
+        ("The route is still open from d1-1.", False),
+        ("d1-1 asked who may export. The new text says who, and not when.", False),
+        ("Still open from the first review.", False),
+    ],
+)
+def test_only_a_finding_that_opens_by_saying_an_earlier_one_is_still_open_repeats_it(says: str, repeats: bool) -> None:
+    earlier = [{"id": f"d1-{n}", "says": f"Problem {n}.", "change": "", "status": "open"} for n in (1, 2)]
+    later = {"id": "d2-1", "says": says, "change": "", "status": "open"}
+
+    first, second = review_run.once([{"version": "a", "findings": earlier}, {"version": "b", "findings": [later]}])
+
+    assert second["findings"] == ([] if repeats else [later])
+    assert [review_run.ids_of(f) for f in first["findings"]] == [{"d1-1", "d2-1"} if repeats else {"d1-1"}, {"d1-2"}]
+
+
+def test_what_a_repeat_leaves_out_stays_as_the_earlier_finding_said_it_and_a_dismissed_one_stays_dismissed() -> None:
+    asked = {"id": "d1-1", "says": "Who?", "change": "A or B?", "asks": True, "line": 3, "status": "open"}
+    dismissed = {**asked, "id": "d1-2", "status": "dismissed"}
+    later = [
+        {"id": "d2-1", "says": "Still open from d1-1.", "change": "", "asks": False, "line": 9, "status": "open"},
+        {**asked, "id": "d2-2", "says": "Still open from d1-2. Who?", "line": 9},
+    ]
+
+    first, _ = review_run.once([{"version": "a", "findings": [asked, dismissed]}, {"version": "b", "findings": later}])
+
+    assert first["findings"][0] == {**asked, "repeats": ["d2-1"]}
+    assert (first["findings"][1]["status"], first["findings"][1]["line"]) == ("dismissed", 9)
+
+
+def test_a_finding_keeps_every_sentence_the_reviewer_wrote(run):
+    """2026-12-28: a question that named code with no code marks was left out whole, so the page showed no question.
+    An operator's text leaves out such a sentence (said.checked), and a finding is an engineer's."""
+    says = "The route is outside Paths. Should POST /v1/tasks take messages, or name its task_type?"
+    assert said.checked(says) == "The route is outside Paths."
+
+    collected, _ = run.ends(run.start(1), {"summary": "", "findings": [{"body": says}]})
+
+    assert collected is not None and collected["findings"][0]["shown_says"] == says
+    shown = review_run.current(run.subject, run.goal["id"])
+    assert shown is not None and shown["findings"][0]["says"] == says
+
+
+def test_a_finding_whose_checked_text_is_empty_shows_as_the_reviewer_wrote_it_with_credentials_redacted(monkeypatch):
+    token = "ghp_" + "a1B2" * 9
+    finding = {"id": "d1-1", "says": f"It shows {token}.", "shown_says": "", "change": "", "shown_change": ""}
+    monkeypatch.setattr(credentials, "enabled", lambda: False)
+    assert review_run.served(finding) == {"id": "d1-1", "says": f"It shows {token}.", "change": ""}
+
+    monkeypatch.setattr(credentials, "enabled", lambda: True)
+    assert review_run.served(finding)["says"] == "It shows [redacted]."
+    assert review_run.served({**finding, "shown_says": "Checked."})["says"] == "Checked."
+
+
 def test_the_next_review_is_shown_only_the_findings_still_open_or_revised(run):
     first = run.start(1)
     run.ends(first, {"summary": "", "findings": [{"body": "A."}, {"body": "B."}, {"body": "C."}, {"body": "D."}]})
@@ -596,6 +722,24 @@ def test_rounds_and_earlier_findings_are_this_run_of_reviews_own(world, register
     assert review_run.rows(registered, goal["id"])[0]["findings"][0]["status"] == "open", (
         "a row outside this run is left"
     )
+
+
+def test_settling_a_finding_leaves_an_earlier_runs_finding_of_the_same_id(world, registered):  # noqa: F811
+    """A plan's rounds, and so its ids, start again after an operator's edit."""
+    client, events, _, tasks = world
+    goal, log = _goal(client, _feature(client, autonomy="ask")), CheckedEvents(events)
+    for version in (1, 2):
+        registered.since = version
+        task = asyncio.run(review_run.start(registered, goal, {"version": version, "text": "Notes."}, tasks, log))
+        assert task is not None
+        events.emit("review_submitted", {"summary": "", "findings": [{"body": "Wrong."}]}, task_id=task["id"])
+        task["status"] = "closed"
+        asyncio.run(review_run.collect(registered, goal, tasks, log))
+    assert [f["id"] for f in review_run.findings_of(review_run.rows(registered, goal["id"]))] == ["n1-1", "n1-1"]
+
+    assert review_run.settle(registered, goal["id"], ["n1-1"], review_run.REVISED) == 1
+
+    assert [f["status"] for f in review_run.findings_of(review_run.rows(registered, goal["id"]))] == ["open", "revised"]
 
 
 def test_the_event_log_refuses_a_subjects_events_until_its_types_are_registered():
