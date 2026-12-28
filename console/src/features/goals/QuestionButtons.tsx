@@ -38,7 +38,8 @@ export interface GapRuns {
   onSettle: (gap: string, run: Run) => Promise<unknown>;
 }
 
-// How a question's first button stands out, by its kind. The rest have the default look.
+// How a question's first button stands out, by its kind. The rest have the default look, and so do all the answers of a
+// document's question when the review recommends none: one that stood out would read as recommended.
 const FIRST = {
   gap: { variant: "filled" },
   wait: { variant: "light", color: "teal" },
@@ -48,7 +49,8 @@ const FIRST = {
 // The buttons that answer one question a goal asks its owner, as the service serves them, the best first: a gap of its
 // plan or an issue the plan waits on (planner/plan_questions.py), or a question of its document's review
 // (planner/document_questions.py). Every page that shows a question draws these. What an answer changes is a line over
-// the buttons. The button that opens a field is for an owner who wants what no other button says.
+// the buttons, and the one the review recommends is marked there with why. The button that opens a field is for an owner
+// who wants what no other button says.
 // action: the page's own useAction, when it holds other controls back while an answer is sent. gaps: what the plan's
 // page runs for a gap, which is asked on that page alone.
 export function QuestionButtons({ goalId, question, action: given, gaps, onDone }: { goalId: string; question: PlanQuestion; action?: Action; gaps?: GapRuns; onDone?: () => void }) {
@@ -66,6 +68,7 @@ export function QuestionButtons({ goalId, question, action: given, gaps, onDone 
   };
   const about = { goal: goalId, finding: question.finding };
   const sent = { doing: "Sending…", action, onDone: () => onDone?.() };
+  const leads = question.kind !== "document" || question.buttons.length === 1 || Boolean(question.buttons[0]?.recommended);
   if (writing) {
     const ofDocument = question.kind === "document";
     return (
@@ -85,13 +88,13 @@ export function QuestionButtons({ goalId, question, action: given, gaps, onDone 
     );
   }
   return (
-    <Stack gap={question.buttons.some((button) => button.changes) ? "xs" : 2}>
-      <ButtonLines lines={question.buttons.map(({ label, changes }) => ({ label, says: changes }))} />
+    <Stack gap={question.buttons.some((button) => button.changes || button.recommended) ? "xs" : 2}>
+      <ButtonLines lines={question.buttons.map(({ label, changes, recommended, why }) => ({ label, says: changes, recommended, why }))} />
       <Group gap="xs" wrap="wrap" data-testid={question.kind === "wait" ? "wait-buttons" : "question-answers"}>
         {question.buttons.map((button, i) => {
           const { label } = button;
           const at = `${i}:${label}`;
-          const look = { size: "xs", ...(i === 0 ? FIRST[question.kind] : { variant: "default" }) } as const;
+          const look = { size: "xs", ...(i === 0 && leads ? FIRST[question.kind] : { variant: "default" }) } as const;
           switch (button.action) {
             case "settle_gap":
               return gaps && <ActionButton key={at} action={action} doing="Saving…" run={(run) => gaps.onSettle(gap, run)} {...look}>{label}</ActionButton>;

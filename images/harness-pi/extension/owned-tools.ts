@@ -231,6 +231,8 @@ export interface PlainLines {
 	options?: ReviewOption[];
 	/** The option that keeps what the work promises best, counting from 1. Only ever one that options holds. */
 	recommended?: number;
+	/** Why that option is recommended: what choosing it keeps or costs. Only ever beside recommended. */
+	recommended_why?: string;
 }
 
 export interface ReviewFinding extends PlainLines {
@@ -288,6 +290,13 @@ const FindingSchema = Type.Object({
 			description: "The option that keeps what the work promises best, counting from 1. Left out when none does.",
 		}),
 	),
+	recommended_why: Type.Optional(
+		Type.String({
+			description:
+				"Why you recommend that option, in one plain sentence: what choosing it keeps, or what it costs. Not the answer again. " +
+				"No code names. Left out when recommended is.",
+		}),
+	),
 	body: Type.String({
 		minLength: 1,
 		description:
@@ -325,8 +334,16 @@ const ReviewSchema = Type.Object({
 	),
 });
 
+/** The longest reason for a recommended option the review records: more than one plain sentence needs. */
+const MAX_WHY_CHARS = 300;
+
+/** A text kept to the limit, cut after a whole word, with a mark where it was cut. */
+function capped(text: string, limit: number): string {
+	return text.length <= limit ? text : `${text.slice(0, limit).replace(/\s+\S*$/, "")} …`;
+}
+
 /** A finding's plain lines and options as the review records them, trimmed. One that is blank is left out, and so are
- * options too few to choose between and a recommended that names none of them. */
+ * options too few to choose between, a recommended that names none of them, and a reason with no recommended. */
 function plainLines(given: PlainLines): PlainLines {
 	const lines: PlainLines = {};
 	for (const name of ["purpose", "problem", "fix"] as const) {
@@ -338,7 +355,10 @@ function plainLines(given: PlainLines): PlainLines {
 		.map((o) => ({ answer: o.answer.trim(), changes: o.changes.trim(), keeps: o.keeps }));
 	if (options.length < 2) return lines;
 	lines.options = options;
-	if (given.recommended !== undefined && options[given.recommended - 1]) lines.recommended = given.recommended;
+	if (given.recommended === undefined || !options[given.recommended - 1]) return lines;
+	lines.recommended = given.recommended;
+	const why = given.recommended_why?.trim();
+	if (why) lines.recommended_why = capped(why, MAX_WHY_CHARS);
 	return lines;
 }
 

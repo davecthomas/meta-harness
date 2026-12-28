@@ -1,15 +1,16 @@
 """What a goal's document asks its author: each open question of its review, with the buttons that answer it.
 
 A review ends a finding with a question when only the author can choose, and may offer the answers with what each
-changes and which is best (document_review.py). `question` gives it the shape a plan's question has
-(plan_questions.py), so one component draws both, and the goal's needs carry the first that waits on its owner
+changes, which is best and why (document_review.py). A question whose reviewer offered none gets answers Muxxy writes
+from its evidence, none of them the best (outbound/findings.py worded). `question` gives it the shape a plan's question
+has (plan_questions.py), so one component draws both, and the goal's needs carry the first that waits on its owner
 (stages.Review.asks, actions.ANSWER_DOCUMENT).
 
 An answer is kept on its finding (review_run.answer): which option or the words typed, who gave it, and after which
 review. The document's next fix writes it into the document (document_improve.applies). A person's comes from
 POST /v1/goals/{id}/document-review/answers (`answer`). On a YOLO goal Muxxy answers by itself, as the fix is filed,
-each question whose best answer keeps everything the document promises (`itself`, `answer_itself`). Either is recorded
-the same way and told with the same event.
+each question whose best answer keeps everything the document promises (`itself`, `answer_itself`), and never one whose
+answers it wrote. Either is recorded the same way and told with the same event.
 """
 
 from datetime import UTC, datetime
@@ -52,13 +53,19 @@ def waiting(goal: dict[str, Any], findings: list[dict[str, Any]], tried: set[str
 
 def question(finding: dict[str, Any], autonomy: str) -> dict[str, Any]:
     """An open question as the goal's page and its needs draw it: the problem and the choice in plain words, else what
-    the reviewer wrote, a button for each answer with what it changes, the best one first, and one that opens a field.
-    autonomy: the goal's, for what happens next (said.answer_note)."""
+    the reviewer wrote, a button for each answer with what it changes, and one that opens a field. The answer the review
+    recommends comes first, marked, with why. autonomy: the goal's, for what happens next (said.answer_note)."""
     lines = plain_lines.of(finding, review_run.evidence(finding))
     says = [lines.problem, lines.fix] if lines.problem and lines.fix else [finding["says"], finding.get("change")]
+    why = finding.get("recommended_why")
+    mark = {"recommended": True, **({"why": why} if why else {})}
     offered = list(enumerate(finding.get("options") or [], start=1))
     offered.sort(key=lambda each: each[0] != finding.get("recommended"))
-    buttons = [{"action": CHOOSE, "label": one["answer"], "option": n, "changes": one["changes"]} for n, one in offered]
+    buttons = [
+        {"action": CHOOSE, "label": one["answer"], "option": n, "changes": one["changes"]}
+        | (mark if n == finding.get("recommended") else {})
+        for n, one in offered
+    ]
     buttons.append({"action": plan_questions.WRITE, "label": plan_questions.ELSE if offered else said.ANSWER_IT})
     return {
         "key": f"{KIND}:{finding['id']}",
