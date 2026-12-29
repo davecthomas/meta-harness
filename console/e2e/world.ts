@@ -591,6 +591,16 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/limits") return { max_parallel: 4, max_sandboxes: 8 };
   if (path === "/v1/repos/health") return repos(world);
   if (path === "/v1/chatroom/room") return { revision: 1, categories: ["Performance"], agents_available: false, enabled: false, agents: [] };
+  if (path === "/v1/chatroom/offers") {
+    const entry = { id: "post", root_id: "post", parent_id: null, seq: 1, at: NOW, repo_id: "github:1", repo_name: "o/r", subject: "Exporting large reports", kind: "proposal", text: "Write each row as soon as it is ready." };
+    const draft = {
+      id: "draft", view: "ready", question: null, title: "Exports write each row when it is ready", stands: "An export never holds the whole report in memory.",
+      why: "A large report can use all the server's memory.", rule: "Write each row of an export as soon as it is ready.", heading: "Exports", points: ["One test ran out of memory."],
+      said_by: null, decisions: [], lines: [{ number: 3, text: "Collect the rows before writing the file." }], file: "AGENTS.md", unread: false, provenance: null,
+    };
+    const offer = { entry, posts: 1, writing: false, draft, adds: true, file: "AGENTS.md", seen: 1, thread: { root_id: "post", seen: 1, personal: false, decision: false, draft: "draft" } };
+    return { offers: world === "empty" ? [] : [offer], revision: 1 };
+  }
   if (path === "/v1/chatroom/entries") {
     const post = {
       id: "post", root_id: "post", parent_id: null, seq: 1, at: NOW, repo_id: "github:1", repo_name: "o/r",

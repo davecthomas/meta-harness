@@ -1,5 +1,5 @@
-import { Button, Checkbox, Divider, Group, List, Loader, Radio, Stack, Text, Textarea } from "@mantine/core";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Checkbox, Divider, Group, Loader, Radio, Stack, Text, Textarea } from "@mantine/core";
+import { useLayoutEffect, useRef, useState } from "react";
 import { type Run } from "../../action";
 import { ApiError } from "../../client";
 import { ActionButton } from "../../components/ActionButton";
@@ -9,12 +9,11 @@ import { ModelCall } from "../../components/ModelCall";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StateLabel, type State } from "../../components/StateLabel";
-import { PartTitle } from "../../components/ui";
 import { useData } from "../../data";
-import { date } from "../../display";
-import { chatroomApi as api, type DecisionDraft, type Entry, type Made, type Verdict, type Written } from "./api";
+import { chatroomApi as api, type DecisionDraft, type Entry, type Verdict, type Written } from "./api";
 import { fieldError, shortcut } from "./Composer";
 import { useDraft, type Drafts } from "./drafts";
+import { goesAgainst, Part, RestsOn, Rule, under, Weighed } from "./Written";
 
 const views: Record<Written["view"], { state: State; says: string }> = {
   ready: { state: "good", says: "Ready to save" },
@@ -185,46 +184,22 @@ function Asked({ drafts, entry, form, add, replaces, replace, cancel }: {
   );
 }
 
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <Stack gap={4}>
-      <PartTitle>{title}</PartTitle>
-      {children}
-    </Stack>
-  );
-}
-
-const made = (one: Made) => `A decision of ${date(one.decided_at)}: ${one.title}`;
-
 // The ADR agent's answer. Nothing in it can be typed over. Its owner only picks what it takes the place of.
 function Answer({ written, repo, add, replaces, replace, writing }: {
   written: Written; repo: string; add: boolean; replaces: string[]; replace: (replaces: string[]) => void; writing: boolean;
 }) {
-  const { file, said_by: said } = written;
-  const inFile = (line: string) => `A line of ${file}: ${line}`;
-  const against = [
-    ...written.decisions.map((one) => ({ key: one.id, says: made(one), always: one.replaced })),
-    ...written.lines.map((line) => ({ key: line.text, says: inFile(line.text), always: false })),
-  ];
+  const against = goesAgainst(written);
   return (
     <>
       {!writing && <ModelCall call={written.provenance} label="Written by the ADR agent" />}
-      {written.question && <Part title="Settle this first"><Text size="sm">{written.question}</Text></Part>}
-      {said && <Part title="Already decided"><Text size="sm">{said.decision ? made(said.decision) : inFile(said.line ?? "")}</Text></Part>}
+      <RestsOn written={written} />
       <Part title="Decision">
         <Text fw={600}>{written.title}</Text>
         <Text size="sm" className="chat-text">{written.stands}</Text>
         <Text size="sm" className="chat-text"><strong>Why: </strong><Said inline raw={written.why} /></Text>
       </Part>
-      <Part title={add ? `Goes into ${repo}'s ${file}${written.heading ? `, under ${written.heading}` : ""}` : "Rule, kept in this room"}>
-        <Text size="sm" className="chat-text chat-quote">{written.rule}</Text>
-      </Part>
-      {written.unread && <Text size="sm">No coding task has read {repo}'s rules file yet, so the ADR agent wrote this without it.</Text>}
-      {written.points.length > 0 && (
-        <Part title="What the ADR agent weighed">
-          <List size="sm" spacing={4}>{written.points.map((point) => <List.Item key={point}>{point}</List.Item>)}</List>
-        </Part>
-      )}
+      <Rule written={written} repo={repo} title={add ? `Goes into ${repo}'s ${under(written)}` : "Rule, kept in this room"} />
+      <Weighed written={written} title="What the ADR agent weighed" />
       {against.length > 0 && (
         <Part title="Goes against">
           {against.map(({ key, says, always }) => {

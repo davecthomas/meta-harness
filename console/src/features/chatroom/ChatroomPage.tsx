@@ -8,10 +8,11 @@ import { ReadFailed } from "../../components/ReadFailed";
 import { PageHeader, usePageTitle, usePhone } from "../../components/ui";
 import { readNow, useData } from "../../data";
 import { dateTimeWithZone } from "../../display";
-import { Activity, Agents, ready, speaker } from "./Agents";
+import { Agents, ready, speaker } from "./Agents";
 import { Cleanup } from "./Cleanup";
 import { Composer, kinds, NoRepos, type Draft } from "./Composer";
 import { Drafts, useDraft } from "./drafts";
+import { Offers } from "./Offers";
 import { Newer, ReadProblem, usePages } from "./pages";
 import { Swimmer } from "./Swimmer";
 import { EntryKind, repoLabel, subject, Thread, type Selection } from "./Thread";
@@ -35,9 +36,50 @@ export function ChatroomPage() {
         </div>
         {state.error && <ReadProblem state={state} read={api.chatRoom()} />}
         {state.loading && <Center p="xl">Loading Agent Chat...</Center>}
-        {state.data && <Notebook room={state.data} />}
+        {state.data && <Contents room={state.data} />}
       </div>
     </Holds>
+  );
+}
+
+// The decisions to approve, then the discussions behind one button. Once opened, the discussions stay on the page when
+// hidden, so a draft started there is kept.
+function Contents({ room }: { room: Room }) {
+  const [params] = useSearchParams();
+  const [linked] = useState(() => params.has("post") || params.has("change"));
+  const offers = useData(api.chatOffers());
+  const [drafts] = useState(() => new Drafts());
+  const [opened, setOpened] = useState(linked);
+  const [visible, setVisible] = useState(linked);
+  const [asked, setAsked] = useState<Selection>();
+  const [gone, setGone] = useState<string[]>();
+  const discussions = useRef<HTMLDivElement>(null);
+  const show = (next: boolean) => {
+    setVisible(next);
+    if (next) setOpened(true);
+  };
+  // The decisions above push the discussions down when they land.
+  useEffect(() => {
+    if (asked || linked) discussions.current?.scrollIntoView({ block: "start" });
+  }, [asked, offers.loading]);
+  return (
+    <>
+      <Offers room={room} state={offers}
+        open={({ entry }) => {
+          show(true);
+          setAsked({ thread: entry.root_id, focus: entry.id });
+        }}
+        deleted={(threads) => {
+          drafts.discard(threads);
+          setGone(threads);
+        }} />
+      <div className="chat-discussions" ref={discussions}>
+        <Button variant="default" leftSection={<IconMessages size={16} />} aria-expanded={visible} onClick={() => show(!visible)}>
+          {visible ? "Hide discussions" : "Show discussions"}
+        </Button>
+        {opened && <div hidden={!visible}><Notebook room={room} drafts={drafts} asked={asked} gone={gone} /></div>}
+      </div>
+    </>
   );
 }
 
@@ -45,12 +87,12 @@ const ALL = "all";
 type Pick = Selection | "new" | "list";
 type Search = Omit<Filters, "view" | "thread_of">;
 
-function Notebook({ room }: { room: Room }) {
+// asked: the thread a decision above came from, once its owner asks to read it. gone: the threads they deleted there.
+function Notebook({ room, drafts, asked, gone }: { room: Room; drafts: Drafts; asked?: Selection; gone?: string[] }) {
   const phone = usePhone();
   const mayChange = useMayChange();
   const registered = useData(api.goalRepos());
   const names = registered.error ? null : [...new Set(registered.data?.map((r) => r.name) ?? [])];
-  const [drafts] = useState(() => new Drafts());
   const [filters, setFilters] = useState<Search>({});
   const [words, setWords] = useState("");
   const [panel, setPanel] = useState(false);
@@ -105,6 +147,13 @@ function Notebook({ room }: { room: Room }) {
     setPicked(choice);
     if (post || change) setParams({}, { replace: true });
   };
+  useEffect(() => {
+    previous.current = null;
+    if (asked) choose(asked);
+  }, [asked]);
+  useEffect(() => {
+    if (shown && gone?.includes(shown.thread)) choose(undefined);
+  }, [gone]);
   const back = () => choose("list");
   const open = (choice: Pick) => {
     previous.current = document.activeElement as HTMLElement;
@@ -199,10 +248,9 @@ function Notebook({ room }: { room: Room }) {
                 <Stack gap="xs" p="md">
                   <Text size="sm" c="dimmed">
                     {filtered ? "Nothing matches these filters."
-                      : ready(room) ? "No messages yet. Your architects can discuss design choices as work happens. You don't need to post first."
+                      : ready(room) ? "No messages yet. Your architects settle design choices as work happens. You don't need to post first."
                       : "No messages yet. Pick a repo and start a conversation."}
                   </Text>
-                  {!filtered && <Activity room={room} />}
                   {phone && filtered && <Button variant="default" onClick={clear}>Clear filters</Button>}
                 </Stack>
               )}

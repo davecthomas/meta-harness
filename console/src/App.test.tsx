@@ -532,6 +532,7 @@ test("Agent Chat opens from the menu without reading it on other pages, and an a
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
     if (url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/r" }] });
     if (url === "/v1/chatroom/room") return respond({ agents: [], categories: [] });
+    if (url === "/v1/chatroom/offers") return respond({ offers: [], revision: 1 });
     if (url === "/v1/chatroom/search") return search.promise;
     if (url.startsWith("/v1/chatroom/entries")) {
       if (init.method === "POST") return post.promise;
@@ -544,6 +545,7 @@ test("Agent Chat opens from the menu without reading it on other pages, and an a
   expect(link.getAttribute("href")).toBe("/chatroom");
   expect(asked.some((path) => path.includes("chatroom"))).toBe(false);
   fireEvent.click(link);
+  fireEvent.click(await screen.findByRole("button", { name: "Show discussions" }));
   await screen.findByText("Old post");
   fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Secret draft" } });
@@ -555,7 +557,8 @@ test("Agent Chat opens from the menu without reading it on other pages, and an a
   identity = "two@example.com";
   await act(() => readNow(api.me()));
   await screen.findByRole("heading", { name: "Agent Chat" });
-  expect(screen.getByText("Your architects debate design choices with you and each other.")).toBeTruthy();
+  expect(screen.getByText("Your architects settle design choices, and you approve the ones that become rules.")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Show discussions" }));
   expect(document.body.textContent).not.toContain("Old post");
   expect(screen.queryByDisplayValue(/Secret/)).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();

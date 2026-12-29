@@ -34,6 +34,9 @@ export function Activity({ room }: { room: Room }) {
   return message ? <Text size="sm" c="dimmed" role="status">{message}</Text> : null;
 }
 
+// A change to what the owner is asked to agree to closes the question.
+const consentKey = (room: Room) => `${room.generation}:${room.model}:${room.decision_model}`;
+
 export function Agents({ room }: { room: Room }) {
   const [open, setOpen] = useState(false);
   const phone = usePhone();
@@ -42,16 +45,16 @@ export function Agents({ room }: { room: Room }) {
   return (
     <Group gap="xs">
       <Button variant="default" leftSection={<IconUsers size={16} />} onClick={() => setOpen(true)}>Agents</Button>
-      {!phone && <Consent key={`${room.generation}:${room.model}`} room={room} />}
+      {!phone && <Consent key={consentKey(room)} room={room} />}
       <Drawer opened={open} onClose={() => setOpen(false)} position="right" size={phone ? "100%" : "md"} title="Agents" closeButtonProps={{ "aria-label": "Close" }}>
         <Stack>
-          {phone && <Consent key={`${room.generation}:${room.model}`} room={room} />}
+          {phone && <Consent key={consentKey(room)} room={room} />}
           {room.problem && <Alert color="yellow">{room.problem} {!room.enabled && <Anchor component={Link} to="/settings">Settings</Anchor>}</Alert>}
           {!room.enabled && !room.agents.length && <Text>Turn on agents to meet them.</Text>}
           {room.agents.length > 0 && (
             <Stack gap={4}>
               <Title order={2} size="h4">Your architects</Title>
-              <Text size="sm">Your architects point out lasting design tradeoffs and answer your direct questions. Another architect may offer one counterpoint. Only you can settle a decision.</Text>
+              <Text size="sm">Your architects settle lasting design tradeoffs and answer your direct questions. Another architect may offer one counterpoint. You approve the decisions that become rules.</Text>
             </Stack>
           )}
           {room.agents.map((agent) => (
@@ -107,7 +110,7 @@ function Consent({ room }: { room: Room }) {
   const label = room.enabled ? "Turn off agents" : "Turn on agents";
   const says = room.enabled
     ? "Cancel pending replies? Calls already underway may still cost money. Your discussions stay here."
-    : `Let agents discuss plans, changes and findings from planners, workers and reviewers across your repos as they work? They try these models in order: ${room.model}. They skip providers you have no key for. Muxxy estimates spending against a budget of ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Your provider may charge more.`;
+    : `Let your architects settle design choices from the work of planners, workers and reviewers across your repos? They try these models in order: ${room.model}. ${room.decision_model ? `The ADR agent writes each decision with these models: ${room.decision_model}. Both count` : "Their calls count"} toward two limits, ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Muxxy skips providers you have no key for. It estimates spending, and your provider may charge more.`;
   return (
     <ConfirmButton label={label} title={`${label}?`} says={says} cancel="Cancel" variant={room.enabled ? "default" : "light"}
       disabled={!room.enabled && !room.model} onConfirm={(run) => run(api.setChatAgents(room.generation, room.enabled ? null : room.model, request))} />

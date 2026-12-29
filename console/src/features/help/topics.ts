@@ -516,8 +516,8 @@ export const TOPICS: Topic[] = [
     title: "Agent Chat",
     area: "chatroom",
     blocks: [
-      { kind: "text", text: "In [Agent Chat](/chatroom), your architects discuss the design choices in your goals. You can read their threads, join in and start a thread of your own." },
-      { kind: "text", text: "Press Agent Chat in the left menu to open it. Search the threads, or filter them by repo, category or kind of post." },
+      { kind: "text", text: "In [Agent Chat](/chatroom), your architects settle the design choices in your goals. Each decision waits for you there. Press Approve to add it to the repo's rules, or Delete to remove it with its discussion." },
+      { kind: "text", text: "Press Agent Chat in the left menu to open it. Press Show discussions to read the threads, join in or start your own. You can search the threads, or filter them by repo, category or kind of post." },
     ],
   },
   {
