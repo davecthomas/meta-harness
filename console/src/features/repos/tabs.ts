@@ -2,7 +2,7 @@ import { useSearchParams } from "react-router-dom";
 import { useAccess, type Area } from "../../access";
 
 export interface RepoTab {
-  value: "health" | "activity" | "adr" | "settings";
+  value: "health" | "activity" | "settings";
   label: string;
   // says and phrases: what the tab shows and what a person says to open it (speech/pages.ts).
   says: string;
@@ -18,7 +18,6 @@ export interface RepoTab {
 export const TABS: RepoTab[] = [
   { value: "health", label: "Health", says: "How well each repo builds and passes its checks.", phrases: ["show repo health", "are the repos healthy", "open the repo health tab", "which repos are failing"], to: "/repos" },
   { value: "activity", label: "Activity", says: "Recent work on each repo.", phrases: ["show repo activity", "what happened in the repos", "open the repo activity tab", "list recent repo work"], to: "/repos?tab=activity" },
-  { value: "adr", label: "ADR", says: "The architecture decision records each repo keeps.", phrases: ["show the decision records", "open the ADR tab", "what did we decide about the architecture", "list the architecture decisions"], to: "/repos?tab=adr" },
   { value: "settings", label: "Settings", says: "The registry's settings for each repo.", phrases: ["show the repo settings", "open the repo settings tab", "change a repo's settings", "edit the repo registry"], to: "/repos?tab=settings", area: "repos" },
 ];
 

@@ -2,9 +2,10 @@ import symbol from "./octopus.svg?raw";
 import { createEyes } from "./eyes";
 import { ink, onBox, siphon } from "./ink";
 import { reducedMotion } from "./motion";
-import { armSpeed, createOctopus, energyAt } from "./octopus";
+import { createOctopus, energyAt } from "./octopus";
 
-// The splash, celebrations and Chatroom share one drawing and frame clock per octopus.
+// The living octopus, one for every screen that shows it: the splash's (Splash.tsx) and a celebration's
+// (features/celebrate). Its arms flail, then settle into a slow sway; its eyes follow the pointer.
 
 // How far around the octopus a click still makes it swipe, as a share of its width on every side.
 export const SWIPE_NEAR = 0.5;
@@ -21,15 +22,13 @@ export interface LifeOptions {
   still?: boolean;
   // Whether a click near it swipes an arm at the click, and a click right on it makes it ink (ink.ts).
   pokes?: boolean;
-  // A swimmer returns the strength of this stroke, from 0 (resting) to 1 (flailing).
-  // Other screens leave it to the splash timeline.
-  tick?: (seconds: number) => void | number;
+  // Called on each frame it draws, with the seconds it has been moving.
+  tick?: (seconds: number) => void;
 }
 
 export interface Life {
   // Whether it moves: false when it holds still, or the browser cannot draw frames.
   moving: boolean;
-  pause: (paused: boolean) => void;
   // Stops it: no more frames, and no more listening to the pointer.
   stop: () => void;
 }
@@ -37,7 +36,7 @@ export interface Life {
 // Puts the octopus's drawing into `node` and brings it to life. It draws only while `node` is on screen and its
 // tab is showing, and goes on from where its clock is when it comes back.
 export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life {
-  const resting: Life = { moving: false, pause: () => undefined, stop: () => undefined };
+  const resting: Life = { moving: false, stop: () => undefined };
   // The artwork's own markup, from this repository, put in by hand and once. Given to React to render, it was
   // written again on every render, and the animation went on moving a drawing no longer on the page.
   node.innerHTML = symbol.replace('role="img"', 'aria-hidden="true"');
@@ -49,8 +48,8 @@ export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life 
     return resting;
   }
   let frame: number | null = null;
-  let visible = true, paused = false, stopped = false;
-  let last: number | null = performance.now(), seconds = 0, phase = 0;
+  let visible = true, stopped = false;
+  let last: number | null = performance.now(), seconds = 0;
   const eyes = createEyes(svg as SVGSVGElement);
   const look = (event: PointerEvent) => eyes.look(event.clientX, event.clientY);
   const poke = (event: PointerEvent) => {
@@ -69,20 +68,14 @@ export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life 
   };
   window.addEventListener("pointermove", look);
   if (options.pokes) window.addEventListener("pointerdown", poke);
-  const running = () => visible && !document.hidden && !paused && !stopped;
+  const running = () => visible && !document.hidden && !stopped;
   const draw = (now: number) => {
     frame = null;
     if (!running()) return;
     const step = last === null ? 0 : Math.max(0, now - last) / 1000;
     seconds += step;
-    const stroke = options.tick?.(seconds);
-    if (typeof stroke === "number") {
-      // Change the speed of the next stroke without retiming all previous strokes at each turn.
-      phase += step * armSpeed(stroke);
-      octopus.draw(seconds, stroke, phase);
-    } else {
-      octopus.draw(seconds, energyAt(seconds));
-    }
+    options.tick?.(seconds);
+    octopus.draw(seconds, energyAt(seconds));
     eyes.step(step);
     last = now;
     schedule();
@@ -107,10 +100,6 @@ export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life 
   watcher?.observe(node);
   return {
     moving: true,
-    pause: (value) => {
-      paused = value;
-      schedule();
-    },
     stop: () => {
       stopped = true;
       schedule();

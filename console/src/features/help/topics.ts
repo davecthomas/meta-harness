@@ -24,10 +24,12 @@ export interface Topic {
   blocks: Block[];
 }
 
-// The topics Help once had under another name, each with the topic that covers it now: an old link opens there.
+// The topics and sections Help once had under another name, each with the topic to open now: an old link opens there.
 export const MOVED: Record<string, string> = {
   "the-goal": "how-it-works",
   "who-is-talking": "how-it-works",
+  "agent-chat": "talk",
+  "talk-and-agent-chat": "talk",
 };
 
 export const TOPICS: Topic[] = [
@@ -512,15 +514,6 @@ export const TOPICS: Topic[] = [
     ],
   },
   {
-    slug: "agent-chat",
-    title: "Agent Chat",
-    area: "chatroom",
-    blocks: [
-      { kind: "text", text: "In [Agent Chat](/chatroom), your architects settle the design choices in your goals. Each decision waits for you there. Press Approve to add it to the repo's rules, or Delete to remove it with its discussion." },
-      { kind: "text", text: "Press Agent Chat in the left menu to open it. Press Show discussions to read the threads, join in or start your own. You can search the threads, or filter them by repo, category or kind of post." },
-    ],
-  },
-  {
     slug: "spend-limits",
     title: "Budgets and spending",
     blocks: [
@@ -657,10 +650,6 @@ export const TOPICS: Topic[] = [
       { kind: "heading", text: "Activity" },
       { kind: "text", text: "Under GitHub activity from Muxxy, the [Activity](/repos?tab=activity) tab shows pull requests from your goals' tasks. A sysadmin sees every user's, and Muxxy's own work too. Above the charts a sysadmin has an Only mine box. Tick it to count only the pull requests from goals you own. It leaves out Muxxy's own work. The choice is in the address, so a link keeps it, and the arrows for the year keep it. It shows one calendar year, the current one at first. Press ‹ for the year before and › for the year after. The year is in the address, so a link opens on it. The browser's back and forward buttons go back to the years you saw. A repository shows in each year Muxxy did something in it. A year with none says so. Each repository has its own box. The one with the latest contribution is first. A contribution is when one of these pull requests is opened, gets a fix, merges or closes." },
       { kind: "text", text: "Each box is a grid of the whole year, January 1 to December 31, in your time zone. It has a column for each week and a row for each weekday. On a narrow screen it scrolls sideways. A day is gray when Muxxy did nothing, and one of four greens when it did. A day after today is an empty square. The busiest day of that repository is the darkest green on the light theme and the brightest on the dark theme. Point to a day, or tab to it, to see its pushes, pull requests opened, merges, closes without merging, code reviews and goals met." },
-      { kind: "heading", text: "ADR" },
-      { kind: "text", text: "The [ADR](/repos?tab=adr) tab lists the architecture decisions people made for each repository, newest first. It shows the repositories you can read. Each decision has one rule for the repository's AGENTS.md, or its CLAUDE.md when it has only that. The label says where the rule is: waiting for a coding task, in a pull request, in the file, or taken out of it. Until the file has a new rule, Muxxy gives it to every task in that repository. Press a decision to see why it was made, its rule and what it replaced. Turn on Show replaced to see the decisions that no longer stand." },
-      { kind: "text", text: "In [Agent Chat](/chatroom), choose Log ADR on a post. Ask AI what to decide, then review the draft and its rule before you save. The discussion stays open." },
-      { kind: "text", text: "To change a decision in your chat, choose Reply on the decision and check Propose a change to this decision. If you accept that proposal and save it to the repo, it replaces the old ADR. You can also start a discussion from the ADR tab with Propose a change." },
       { kind: "heading", text: "Checks and deploy job" },
       { kind: "text", text: "A task uses the repository's checks when its issue names none. The deploy job shows when a merged change is live. If nobody names one, Muxxy looks for the one check whose name says it deploys." },
       { kind: "text", text: "To set your own for your goals, open [Settings](/settings) and find Repo settings. It lists repositories the sysadmin added and any you already have settings for. Choose one, then set Checks to run and Deploy job. If yours is missing, ask the sysadmin to add it. A regular user can also press Set your own checks on Repos to open Settings." },
@@ -854,7 +843,7 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "Keep at least one usable text model, embedding model, voice model and classifier. Talk with Muxxy can be off, but you still need a voice model. Deprecated models count. Retired models don't." },
       { kind: "text", text: "Allowing a model does not assign it to a job. Find similar goals uses one embedding model. Change it under Models to replace when it's going away. The next search rebuilds embeddings for the open goals it checks. This can cost more. Check the similarity cut-off under Planning." },
-      { kind: "text", text: "When a model can't run, Muxxy can try the next one. For Review a plan, it picks one model. If you change the models for Agent Chat, everyone who uses it must turn their agents on again." },
+      { kind: "text", text: "When a model can't run, Muxxy can try the next one. For Review a plan, it picks one model." },
       { kind: "text", text: "For Review a pull request, list at least two models. Muxxy skips the one that wrote the change. For Review a plan, include a model from a different family than the planner's first model." },
       { kind: "text", text: "Each user who pays with their own keys needs keys for the providers you choose." },
     ],

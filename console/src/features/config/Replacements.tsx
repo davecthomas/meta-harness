@@ -10,7 +10,7 @@ import { number } from "../../display";
 import { modelLabelWithPrice, price, stops } from "./catalog";
 import { Reasons } from "./ConfigViews";
 import { hasDescription, ModelDescription } from "./ModelDescription";
-import { CHAT_WARNING, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
+import { ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { ReplacementPicker, type ModelChoice } from "./ModelPicker";
 
 const REMOVE = "remove-from-allowed";
@@ -70,7 +70,6 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
           {next && <Text size="sm" fw={600}>→ {price(next)}</Text>}
         </div>
       </div>
-      {jobs.includes("Agent Chat") && <Alert color="yellow" mx="sm" mb="sm">{CHAT_WARNING}</Alert>}
       {jobs.includes("Find similar goals") && <Alert color="yellow" mx="sm" mb="sm">{EMBEDDING_WARNING}</Alert>}
       <Reasons reasons={reasons} />
     </div>

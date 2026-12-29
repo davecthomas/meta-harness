@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActionIcon, Alert, Badge, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { ActionIcon, Badge, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -12,7 +12,7 @@ import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
 import { AddModel, ModelField } from "./ModelField";
-import { CHAT_WARNING, CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
+import { CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
 import { ModelSelection, useCatalogModels, useFallbackLocks } from "./ModelSelection";
 import { Replacements } from "./Replacements";
 import { jobReasonTargets, move } from "./staging";
@@ -55,7 +55,6 @@ function JobModels({ job, staging: s, offered, profiles }: {
             {job.does}{" "}
             {!job.fallback ? NO_FALLBACK : job.many ? ORDER : "Choose one allowed model of the right type."}
             {job.optional && " Remove every model to turn this job off."}
-            {job.key === "chatroom" && ` If you change these models: ${CHAT_WARNING}`}
           </ModelHelp>
         </Group>
         <Text size="sm" c="dimmed">{summary}</Text>
@@ -126,7 +125,6 @@ function JobModels({ job, staging: s, offered, profiles }: {
           )}
         </Group>
       </>}
-      {job.key === "chatroom" && changed(s, ["jobs", job.key, "models"]) && <Alert color="yellow">{CHAT_WARNING}</Alert>}
       <Reasons reasons={s.reasons(`job:${job.key}`)} />
     </Stack>
   );

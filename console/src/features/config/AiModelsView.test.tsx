@@ -20,7 +20,7 @@ const DOC = {
     pr_review: { profile: "pi-review", models: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"] },
     size: { models: [] },
     report: { models: ["claude:claude-haiku-5-5"] },
-    chatroom: { models: ["claude:claude-haiku-4-5"] },
+    health_issue: { models: ["claude:claude-haiku-4-5"] },
     similar_goals: { models: ["openai:text-embedding-3-small"] },
     talk: { models: [] },
   },
@@ -31,7 +31,7 @@ const PAGE = {
     { key: "pr_review", name: "Review a pull request", does: "Gives a verdict", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "size", name: "Size an issue", does: "Sizes", tool: "", fallback: true, optional: true, many: false },
     { key: "report", name: "Report on work", does: "Status updates", tool: "", fallback: true, optional: false, many: false },
-    { key: "chatroom", name: "Agent Chat", does: "Agents discuss repo decisions", tool: "", fallback: true, optional: true, many: true },
+    { key: "health_issue", name: "Summarize System health problems", does: "Writes each summary", tool: "", fallback: true, optional: true, many: true },
     { key: "talk", name: "Talk with Muxxy", does: "Talks", tool: "", fallback: true, optional: true, many: false, catalog: "speech" },
     { key: "similar_goals", name: "Find similar goals", does: "Embeds", tool: "", fallback: false, optional: false, many: false },
   ].map((job) => ({ ...job, catalog: job.catalog ?? (job.key === "similar_goals" ? "embedding" : "completions") })),
@@ -331,24 +331,24 @@ test("closing an add picker or declining a deprecated model never adds a blank f
   expect(doc()).toEqual(DOC);
 });
 
-test("Agent Chat can add an allowed fallback after its first model, move it up and remove it", async () => {
+test("an optional job with one model can add an allowed fallback after its first model, move it up and remove it", async () => {
   const doc = show();
-  const chat = within(await screen.findByTestId("job-chatroom"));
-  const toggle = chat.getByRole("button", { name: "Agent Chat" });
+  const job = within(await screen.findByTestId("job-health_issue"));
+  const toggle = job.getByRole("button", { name: "Summarize System health problems" });
   fireEvent.click(toggle);
-  fireEvent.click(chat.getByRole("button", { name: "Add a model to Agent Chat" }));
-  const backup = chat.getByRole("button", { name: "Anthropic · claude-haiku-5-5 · $4.00 in, $20.00 out / 1M tokens" });
-  expect(chat.queryByRole("button", { name: /^Anthropic · claude-haiku-4-5/ })).toBeNull();
+  fireEvent.click(job.getByRole("button", { name: "Add a model to Summarize System health problems" }));
+  const backup = job.getByRole("button", { name: "Anthropic · claude-haiku-5-5 · $4.00 in, $20.00 out / 1M tokens" });
+  expect(job.queryByRole("button", { name: /^Anthropic · claude-haiku-4-5/ })).toBeNull();
   fireEvent.click(backup);
-  await waitFor(() => expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]));
-  fireEvent.click(chat.getByRole("button", { name: "Move model 2 of Agent Chat up" }));
-  expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-5-5", "claude:claude-haiku-4-5"]);
+  await waitFor(() => expect(doc().jobs.health_issue.models).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]));
+  fireEvent.click(job.getByRole("button", { name: "Move model 2 of Summarize System health problems up" }));
+  expect(doc().jobs.health_issue.models).toEqual(["claude:claude-haiku-5-5", "claude:claude-haiku-4-5"]);
   fireEvent.click(toggle);
-  expect(chat.getByText("claude:claude-haiku-5-5 → claude:claude-haiku-4-5")).toBeTruthy();
-  expect(chat.queryByRole("button", { name: /Move model/ })).toBeNull();
+  expect(job.getByText("claude:claude-haiku-5-5 → claude:claude-haiku-4-5")).toBeTruthy();
+  expect(job.queryByRole("button", { name: /Move model/ })).toBeNull();
   fireEvent.click(toggle);
-  fireEvent.click(chat.getByRole("button", { name: "Remove model 1 of Agent Chat" }));
-  expect(doc().jobs.chatroom).toEqual(DOC.jobs.chatroom);
+  fireEvent.click(job.getByRole("button", { name: "Remove model 1 of Summarize System health problems" }));
+  expect(doc().jobs.health_issue).toEqual(DOC.jobs.health_issue);
 });
 
 test("the embedding model is shown, not changed, and its note says it has no fallback", async () => {
@@ -704,12 +704,12 @@ test("a job's picker uses the global allowed list and only models of its kind", 
 });
 
 test.each(["Allowed models", "Search models or providers", "Model types and counts", "Anthropic provider", "Select or clear all Anthropic models",
-  "claude:claude-opus-5-5", "Models for each job", "Agent Chat", "Fallback order for Agent Chat", "Tier standard",
+  "claude:claude-opus-5-5", "Models for each job", "Summarize System health problems", "Fallback order for Summarize System health problems", "Tier standard",
   "Classifier models, in the order tried", "Classifier fallback order", "Coding models, in the order tried", "Default tier", "When every model in a tier has failed",
 ])("read-only help opens for %s and Escape changes nothing", async (about) => {
   const doc = show(true);
   fireEvent.click(await screen.findByLabelText("Expand Anthropic"));
-  fireEvent.click(within(screen.getByTestId("job-chatroom")).getByText("Agent Chat"));
+  fireEvent.click(within(screen.getByTestId("job-health_issue")).getByText("Summarize System health problems"));
   const trigger = screen.getByLabelText(`What's this for? ${about}`);
   trigger.focus();
   fireEvent.click(trigger);

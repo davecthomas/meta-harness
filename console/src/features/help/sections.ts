@@ -22,7 +22,7 @@ export const SECTIONS: Section[] = [
   { name: "Follow the work", slug: "follow-the-work", topics: ["follow-work", "goal-tabs"] },
   { name: "Reviews and merging", slug: "reviews-and-merging", topics: ["reviews"] },
   { name: "When something goes wrong", slug: "when-something-goes-wrong", topics: ["stuck-tasks"] },
-  { name: "Talk and Agent Chat", slug: "talk-and-agent-chat", topics: ["talk", "agent-chat"] },
+  { name: "Talk with Muxxy", slug: "talk", topics: ["talk"] },
   { name: "Budgets and spending", slug: "budgets-and-spending", topics: ["spend-limits"] },
   { name: "Repos and performance", slug: "repos-and-performance", topics: ["repos", "performance"] },
   { name: "For Muxxy devs", slug: "for-muxxy-devs", topics: ["muxxy-devs"] },
