@@ -1,4 +1,4 @@
-"""Which repos a goal or a Chatroom owner may choose."""
+"""Which repos a goal may name, for whoever is asking."""
 
 import asyncio
 

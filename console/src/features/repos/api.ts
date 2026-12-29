@@ -1,38 +1,6 @@
 import type { GoalShown } from "../../api";
 import { ApiError, query, read } from "../../client";
 import { viewerZone } from "../../display";
-import type { CallProvenance } from "../../toolCalls";
-
-// One thing people decided about a repo, from GET /v1/repo-decisions (planner/decisions.py). `rule` is its line for the
-// repo's rules file, and `place` says where that line is. waiting: no pull request has it yet, and every run is still
-// given it. replaced: another decision took this one's place.
-export interface RepoDecision {
-  id: string;
-  title: string;
-  stands: string;
-  why: string;
-  rule: string;
-  heading: string;
-  lines: string[];
-  decided_by: string;
-  decided_at: string;
-  place: "waiting" | "pull_request" | "in_file" | "taken_out" | "replaced";
-  // The pull request that has the rule. Empty in any other place, or when its task could not be read.
-  pr_url: string;
-  replaces: { id: string; title: string }[];
-  replaced_by: { id: string; title: string } | null;
-  // The model call that wrote it, or null when none is known.
-  provenance: CallProvenance | null;
-  // The post in Agent Chat it was made from. Empty unless the viewer made the decision.
-  post: string;
-}
-
-// A repo's decisions, newest first. file: the rules file it uses, AGENTS.md or CLAUDE.md.
-export interface RepoDecisions {
-  repo: string;
-  file: string;
-  decisions: RepoDecision[];
-}
 
 // One repo's health, from GET /v1/repos/health: how its base stands, how long its checks usually take and which
 // were re-run for failing by chance, the work there, what went live last, and its settings.
@@ -146,7 +114,4 @@ export const reposApi = {
       return found;
     }),
   reposHealth: () => read<ReposHealth>("/v1/repos/health", { on: ["repo"] }),
-  // What people decided about each repo the viewer can read, for the ADR tab. replaced: with the replaced ones.
-  decisions: (replaced = false) =>
-    read<RepoDecisions[]>("/v1/repo-decisions" + query({ replaced: replaced ? "true" : undefined }), { on: ["decision"] }, (found: { repos: RepoDecisions[] }) => found.repos),
 };

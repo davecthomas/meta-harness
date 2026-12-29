@@ -496,6 +496,37 @@ def test_the_active_tiers_move_off_the_openai_engine_once_and_keep_everything_el
         assert store.replace_engines(conn) == [], "a second start changes nothing"
 
 
+def test_a_deploy_takes_out_a_locked_skill_muxxy_no_longer_ships_and_no_other():
+    """The check refuses every save of a document that holds one, an import of another skill included."""
+    from meta_harness.config import skills
+
+    def of(name: str, source: dict) -> dict:
+        text = f"---\nname: {name}\ndescription: x\n---\n"
+        return {"description": "x", "source": source, "files": {"SKILL.md": text}}
+
+    locked = {"kind": "shipped", "locked": True}
+    renamed = next(iter(skills.renamed()))
+    with db.connect(autocommit=True) as conn:
+        store.sync_locked(conn)
+        held = copy.deepcopy(store.active(conn, "skills")["document"]["skills"])
+        held |= {"chat-skeptic": of("chat-skeptic", locked), "adr-review": of("adr-review", locked)}
+        held |= {"tidy-notes": of("tidy-notes", {"kind": "upload"}), renamed: of(renamed, locked)}
+        store._insert(conn, "skills", {"skills": held}, "op@example.com", "the release before", "edit", None)
+        with pytest.raises(store.ConfigError):
+            store.save(conn, "skills", {"skills": held}, "op@example.com", "any save")
+
+        [saved] = store.sync_locked(conn)
+
+        assert (saved["kind"], saved["origin"], saved["edited_by"]) == ("skills", "shipped", "meta-harness")
+        assert saved["note"] == "removed the locked skills Muxxy no longer ships: adr-review, chat-skeptic"
+        now = store.active(conn, "skills")["document"]["skills"]
+        assert now == {name: skill for name, skill in held.items() if name not in ("chat-skeptic", "adr-review")}, (
+            "an imported skill stays, and so does a renamed one, which rename_skills moves"
+        )
+        assert store.sync_locked(conn) == [], "a second start changes nothing"
+        store.save(conn, "skills", {"skills": now}, "op@example.com", "any save")
+
+
 def test_a_renamed_skill_moves_every_profile_to_its_new_name_once_and_then_goes():
     from meta_harness.config import skills
 
@@ -1349,20 +1380,37 @@ def test_an_older_models_version_shows_each_added_jobs_default_and_an_admin_can_
     assert ai_models.call_models(job) == shipped["models"]
 
 
-def test_an_admin_can_remove_and_reorder_agent_chat_fallbacks(
+def test_an_admin_can_remove_and_reorder_a_jobs_fallbacks(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    path = "/v1/config/ai_models"
+    document = client.get(path).json()["document"]
+    job = document["jobs"]["report"]
+    first, second = job["models"]
+    job["models"] = [first]
+    assert client.put(path, json={"document": document}).status_code == 200
+    assert ai_models.call_models("report") == [first]
+    job["models"] = [second, first]
+    assert client.put(path, json={"document": document}).status_code == 200
+    assert ai_models.call_models("report") == [second, first]
+
+
+def test_a_version_saved_with_a_job_of_an_earlier_release_loads_and_an_admin_can_save_and_go_back_to_it(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(store.SOURCE_ENV, "db")
     path = "/v1/config/ai_models"
-    document = client.get(path).json()["document"]
-    job = document["jobs"]["chatroom"]
-    first, second = job["models"]
-    job["models"] = [first]
-    assert client.put(path, json={"document": document}).status_code == 200
-    assert ai_models.call_models("chatroom") == [first]
-    job["models"] = [second, first]
-    assert client.put(path, json={"document": document}).status_code == 200
-    assert ai_models.call_models("chatroom") == [second, first]
+    seeded = client.get(path).json()["document"]
+    gone = {"chatroom": {"models": ["claude:claude-haiku-4-5"]}, "decision": {"models": []}}
+    with db.connect(autocommit=True) as conn:
+        older = {**seeded, "jobs": {**seeded["jobs"], **gone}}
+        saved = store._insert(conn, "ai_models", older, "op@example.com", "with Agent Chat", "edit", None)
+
+    now = client.get(path).json()
+    assert now["version"] == saved["version"] and now["document"] == seeded
+    assert ai_models.call_models("report") == seeded["jobs"]["report"]["models"]
+    assert client.put(path, json={"document": now["document"]}).status_code == 200
+    back = client.post(f"{path}/rollback", json={"version": saved["version"]})
+    assert back.status_code == 200 and back.json()["document"] == seeded
 
 
 def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monkeypatch):

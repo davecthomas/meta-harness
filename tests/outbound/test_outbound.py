@@ -66,6 +66,31 @@ def test_only_model_written_text_goes_through_the_writing_pass_its_titles_includ
     assert no_pass == ["A model wrote this.", "A model's title"]
 
 
+def test_private_text_is_redacted_and_never_sent_to_the_writing_pass(no_pass: list[str]) -> None:
+    text = f"Moreover, the log shows {GH_TOKEN}."
+    made = _prepare(text, source=outbound.GENERATED, private=True)
+    assert made == "Moreover, the log shows [redacted]." and no_pass == []
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_a_stage_that_stops_private_text_keeps_its_words_out_of_the_error_and_the_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, blocked: bool
+) -> None:
+    class Stops(stages.Stage):
+        name = "review"
+
+        async def run(self, text: str, context: outbound.Context) -> outbound.Result:
+            if blocked:
+                return outbound.Result(text, blocked="it names a host. Take the host out, then post again")
+            raise RuntimeError(text)
+
+    monkeypatch.setattr(stages, "STAGES", (Stops(),))
+    with pytest.raises(outbound.Blocked) as stopped:
+        _prepare("private words", private=True)
+    assert stopped.value.stage == "review" and not stopped.value.text
+    assert "private words" not in str(stopped.value) + caplog.text
+
+
 def _rewrites_to(monkeypatch, written: str) -> None:
     async def check_all(texts, transport=None, **how):
         return [writing.Outcome(text=written, before=t, findings=1, rewritten=True, kept=True) for t in texts]

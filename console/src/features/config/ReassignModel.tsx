@@ -8,7 +8,7 @@ import { Failed } from "../../components/Failed";
 import { configured, modelLabelWithPrice } from "./catalog";
 import type { Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
-import { CHAT_WARNING, ModelHelp } from "./ModelHelp";
+import { ModelHelp } from "./ModelHelp";
 import { ReplacementPicker } from "./ModelPicker";
 
 export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
@@ -44,7 +44,6 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
           <strong>{current ? modelLabelWithPrice(current) : model}</strong><br />Used by: {jobs.join(", ")}
           <ModelDescription model={current} compact />
         </Alert>
-        {jobs.includes("Agent Chat") && <Alert color="yellow">{CHAT_WARNING}</Alert>}
         {failed ? <Failed failure={failed} /> : !choices ? <Text role="status">Checking replacements…</Text> :
           !available.length ? <Text role="alert">No active model fits every use. Allow another provider or change the assignments separately.</Text> :
           <>

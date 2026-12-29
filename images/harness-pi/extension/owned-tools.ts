@@ -29,41 +29,12 @@
  * not cover, reported in a `plan_summarized` event. Neither writes anywhere else.
  */
 
-import type { Tool } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { type TObject, Type } from "typebox";
+import { Type } from "typebox";
 
 export const OWNED_TOOLS = ["submit_review", "update_plan", "create_issue", "plan_issue", "plan_summary", "blocked", "needs_work"] as const;
 /** The planning tools a profile gets with create_issue, without naming them. */
 export const PLANNING_TOOLS = ["plan_issue", "plan_summary"] as const;
-
-export const NOTE_LIMIT = 300;
-const NOTE_INSTRUCTIONS =
-	" Add a chat note only for an architectural choice that will guide future work. " +
-	"Name the options, what each costs and what future developers would do differently. " +
-	"Skip progress, routine fixes and edits to AGENTS.md or CLAUDE.md that make no such choice. " +
-	"Send at most one note in a run. Never make another call just to send a note.";
-
-/**
- * Adds the note to what the model is told about a tool, when this run may send its note on that tool. pi keeps the
- * original declaration and validates the arguments against it.
- */
-export function offerChatNote(tool: Tool, noteTools?: ReadonlySet<string>): Tool {
-	if (!noteTools?.has(tool.name)) return tool;
-	// Every tool here declares an object. Its own `required` list stays, so the added field is optional.
-	const declared = tool.parameters as TObject;
-	return {
-		...tool,
-		description: tool.description + NOTE_INSTRUCTIONS,
-		parameters: {
-			...declared,
-			properties: {
-				...declared.properties,
-				chat_note: Type.String({ minLength: 1, maxLength: NOTE_LIMIT, description: "Plain text only." }),
-			},
-		},
-	};
-}
 
 export interface PlanStep {
 	step: string;

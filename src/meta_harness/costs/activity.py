@@ -2,9 +2,10 @@
 
 """What a cost's money did: the job Muxxy was doing, named as the AI models page names its jobs.
 
-Most activities are a job's key (`config/ai_models.py` JOBS). The four the page does not list as a job of its own
-are here: a task's coding run, the review and fix of a goal's document, and the router's classification. A cost
-harvested before the column existed has no activity and counts as Other.
+Most activities are a job's key (`config/ai_models.py` JOBS). The ones the page does not list as a job of its own
+are here: a task's coding run, the review and fix of a goal's document, the router's classification, and the two jobs
+Agent Chat had, whose past calls still count. A cost harvested before the column existed has no activity and counts as
+Other.
 """
 
 from meta_harness.config import ai_models
@@ -22,6 +23,8 @@ EXTRA = {
     DOCUMENT_REVIEW: "Review a document",
     DOCUMENT_FIX: "Fix a document",
     CLASSIFY: "Classify a request",
+    "chatroom": "Agent Chat",
+    "decision": "Write an architecture decision",
 }
 NAMES = {**{job.key: job.name for job in ai_models.JOBS}, **EXTRA}
 

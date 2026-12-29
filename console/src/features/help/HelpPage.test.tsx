@@ -69,7 +69,7 @@ afterEach(() => {
 test("sections.ts lists the 14 sections in order, and each topic but the opening three is in exactly one", () => {
   expect(SECTIONS.map((s) => s.slug)).toEqual([
     "get-started", "create-a-goal", "plans-and-approvals", "issues", "follow-the-work", "reviews-and-merging", "when-something-goes-wrong",
-    "talk-and-agent-chat", "budgets-and-spending", "repos-and-performance", "for-muxxy-devs", "setup-and-users", "models-and-configuration", "health-and-logs",
+    "talk", "budgets-and-spending", "repos-and-performance", "for-muxxy-devs", "setup-and-users", "models-and-configuration", "health-and-logs",
   ]);
   expect(SECTIONS.slice(-3).map((s) => s.group)).toEqual(["For sysadmins", "For sysadmins", "For sysadmins"]);
   expect(SECTIONS.slice(0, -3).every((s) => s.group === undefined)).toBe(true);
@@ -119,7 +119,7 @@ test.each([["a Muxxy dev", DEV, true], ["a sysadmin", accessOf({ roles: ["admin"
   const sysadmin = access.reads("users");
   expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: /^For the sysadmin: how far a Muxxy dev is trusted/ }) !== null).toBe(sysadmin);
   expect(within(screen.getByTestId("help-sections")).getAllByRole("link")).toHaveLength(
-    SECTIONS.length + IN_SECTIONS.length - (shown ? 0 : 2) - (sysadmin ? 0 : 1) - (access.reads("chatroom") ? 0 : 1),
+    SECTIONS.length + IN_SECTIONS.length - (shown ? 0 : 2) - (sysadmin ? 0 : 1),
   );
 });
 
@@ -220,7 +220,8 @@ test.each([
   ["/help#how-it-works", "/help#how-it-works"],
   ["/help/no-such-thing", "/help"],
   ["/help/issues", "/help/issues"],
-  ...Object.entries(MOVED).flatMap(([old, now]) => [[`/help#${old}`, `/help#${now}`], [`/help/${old}`, `/help#${now}`]]),
+  ...Object.entries(MOVED).flatMap(([old, now]) => [`/help#${old}`, `/help/${old}`].map((from) => [from, addressOf(`#${now}`)])),
+  ["/help/talk-and-agent-chat#agent-chat", "/help/talk#talk"],
 ])("the address %s lands on %s", (from, to) => {
   show(from);
   const where = screen.getByTestId("where").textContent;
@@ -237,22 +238,6 @@ test("/help/no-such-thing shows Help", () => {
   show("/help/no-such-thing");
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Help");
   expect(screen.getByText("Contents")).toBeTruthy();
-});
-
-test("agent-chat sits right after talk, is for readers of Agent Chat, and its page links to /chatroom", () => {
-  const slugs = TOPICS.map((t) => t.slug);
-  expect(slugs[slugs.indexOf("talk") + 1]).toBe("agent-chat");
-  expect(TOPICS.find((t) => t.slug === "agent-chat")?.area).toBe("chatroom");
-  show("/help/talk-and-agent-chat", accessOf({ areas: { chatroom: "read" } }));
-  const section = document.getElementById("agent-chat")!;
-  expect(within(section).getByRole("link", { name: "Agent Chat" }).getAttribute("href")).toBe("/chatroom");
-  expect(section.textContent).toContain("your architects settle the design choices in your goals.");
-});
-
-test("a topic of Agent Chat shows only to its readers", () => {
-  show("/help/talk-and-agent-chat", USER);
-  expect(document.getElementById("agent-chat")).toBeNull();
-  expect(document.getElementById("talk")).toBeTruthy();
 });
 
 test("every #slug link in a topic resolves to the page that holds that topic", () => {

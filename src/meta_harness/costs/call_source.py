@@ -33,6 +33,7 @@ AHEAD = timedelta(minutes=10)
 KINDS = {
     "talk": "talk",
     "speech": "talk",
+    # Agent Chat's two jobs. No service makes these calls now, and what they cost still counts.
     "chatroom": "chatroom",
     "decision": "chatroom",
     "clean_up": "writing",

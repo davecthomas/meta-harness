@@ -66,7 +66,7 @@ test("two parts showing one read share one read, and change together", async () 
 test("private searches share only identical bodies, retry like reads and log neither the key nor the body", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const search = (words: string, before?: number) => read<string>("/search", { on: ["chatroom"] }, undefined, { words, before });
+  const search = (words: string, before?: number) => read<string>("/search", { on: ["goal"] }, undefined, { words, before });
   let fails = true;
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
     asked.push(`${init.method} ${path}`);

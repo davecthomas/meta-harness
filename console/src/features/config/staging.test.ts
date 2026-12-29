@@ -2,10 +2,10 @@ import { expect, test } from "vitest";
 import { countChanges, describeChanges, getIn, isChanged, jobReasonTargets, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
 
 test("a refused save's reason that names a job lands on that job's row", () => {
-  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, chatroom: {} } };
+  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, size: {} } };
   expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
-  expect(reasonTarget("ai_models", doc, "Agent Chat names a model twice. Remove the repeat")).toBe("job:chatroom");
-  expect(reasonTarget("ai_models", doc, "Agent Chat uses claude:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:chatroom");
+  expect(reasonTarget("ai_models", doc, "Size an issue names a model twice. Remove the repeat")).toBe("job:size");
+  expect(reasonTarget("ai_models", doc, "Size an issue uses claude:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:size");
   expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:similar_goals");
   expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
   expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");

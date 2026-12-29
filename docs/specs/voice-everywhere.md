@@ -14,7 +14,7 @@ Six builds, in this order. `ask`, `do` and `open` are part of `voice-find.md`.
 | 2 | [Every page says what it shows](voice-pages.md) | Words and phrases for each page and tab, and the console's side of `open`, `changed` and `ask` | 1 |
 | 3 | [The planner's goal, plan and issue parts say what they do](voice-routes-planner-parts.md) | Words for the planner's modules about goals, plans and issues | Nothing |
 | 4 | [The planner's people, keys and health routes say what they do](voice-routes-planner-admin.md) | Words for people, keys, costs, System health, and the Configuration and pickup routes the planner includes from another router | Nothing |
-| 5 | [The task service and the other services say what they do](voice-routes-tasks.md) | Words for the task service, the scheduler, the event service, the edge and Agent Chat | Nothing |
+| 5 | [The task service and the other services say what they do](voice-routes-tasks.md) | Words for the task service, the scheduler, the event service and the edge | Nothing |
 | 6 | [Muxxy stops running the console's commands](voice-run-retired.md) | Removes the `run` tool and the console's `commands` frame | 2, 3, 4 and 5 |
 
 Rows 3, 4 and 5 touch different files and do not depend on each other. They stay three builds. Each waiting list

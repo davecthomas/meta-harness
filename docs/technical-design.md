@@ -29,7 +29,6 @@ flowchart TB
 
     subgraph CP["Control plane: decides what to do"]
         PLAN["Planning and supervision<br/><b>Planner and Task Manager</b>"]
-        CHAT["Private discussions and decisions<br/><b>Chatroom</b>"]
         TASKS["Task records<br/><b>Task service</b>"]
         SCHED["Scheduling<br/><b>Scheduler</b>"]
     end
@@ -58,13 +57,11 @@ flowchart TB
     PROV["Model providers<br/><b>Anthropic, OpenAI and others</b>"]
 
     UI -->|goals and decisions| PLAN
-    UI -->|threads and decisions| CHAT
     TRK <-->|issues and progress| PLAN
     PLAN -->|tasks| TASKS
     TASKS -->|ready tasks| SCHED
     SCHED -->|start, signal, cancel| WF
     WF <-->|steps and results| RUN
-    RUN -->|optional private note| CHAT
     CP -->|state and events| REC
     RUN -->|state and events| REC
     RUN -->|choose a model| ROUTE
@@ -73,7 +70,6 @@ flowchart TB
     NET <-->|all sandbox traffic| HAR
     NET -->|model turns| GW
     PLAN -->|planning and writing calls| GW
-    CHAT -->|optional speaker turns| GW
     ROUTE -->|classify| PROV
     GW -->|model calls| PROV
 ```
@@ -121,7 +117,6 @@ This is the usual path for a goal with a plan and automatic merging:
 | Component | Purpose | Code |
 |---|---|---|
 | Planner | Plans goals, turns issues into tasks, and serves configuration and costs | `planner/`, `config/`, `costs/` |
-| Chatroom | Stores each person's discussions and architecture decisions | `chatroom/` |
 | Task Manager | Acts on stuck tasks. Code and events call it `supervisor`. It runs in the planner's process. | `supervisor/` |
 | Task service | Stores each task and its status | `tasks/` |
 | Scheduler | Decides when a task starts, passes on cancels and messages, and owns the kill switch | `scheduler/` |
@@ -137,7 +132,7 @@ The Python packages are in `src/meta_harness/`. [Classes](#classes) lists the ma
 
 ## Muxxy's services
 
-Muxxy's own control plane is five API services and a worker. The **planner** turns goals into tasks. The **task
+Muxxy's own control plane is four API services and a worker. The **planner** turns goals into tasks. The **task
 service** stores them. The **scheduler** decides when they start. The **run service worker** does the work, and the
 **event service** records it. The **Task Manager** runs inside the planner and acts on stuck tasks.
 
@@ -435,11 +430,11 @@ Muxxy gets typed events from pi and has no terminal output to parse.
   `plan_summarized` hold the same fields under `call`, for the call that made them. The worker checks them before it
   stores the event (`call_provenance.py`). A text that does not read as an identifier is stored empty, so these fields
   hold no prompt, answer or error message.
-- **What an API serves of a call.** A review round, a plan and an Agent Chat post each carry `provenance`: the call that
-  made it. `call_provenance.shown` gives the exact version, the model, the provider, the time, the request ID and
-  whether a fallback answered. It is null when the call is not known. A plan's comes from the planning run its version
-  names, so a version a person edited has none. The provider's response ID is stored and never served, in these or in
-  an event (`call_provenance.served`).
+- **What an API serves of a call.** A review round and a plan each carry `provenance`: the call that made it.
+  `call_provenance.shown` gives the exact version, the model, the provider, the time, the request ID and whether a
+  fallback answered. It is null when the call is not known. A plan's comes from the planning run its version names, so a
+  version a person edited has none. The provider's response ID is stored and never served, in these or in an event
+  (`call_provenance.served`).
 
 **Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
 and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the
@@ -514,7 +509,7 @@ succeed or fail together, and locks.
   one merge run at a time in each repository. Path locks expire after six hours unless the scheduler renews them.
 - **Notifications** tell the event service that new events were saved.
 
-**Connections.** The planner, Chatroom, task service, scheduler, event service and worker connect directly. The edge uses their
+**Connections.** The planner, task service, scheduler, event service and worker connect directly. The edge uses their
 APIs. Temporal and sandboxes do not use this database. [Data model](#data-model) says which package owns what.
 
 **When it fails.** systemd restarts it with the same data. Failed scheduler passes run again, and activities follow
@@ -542,7 +537,7 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
   ([Users](#users)). Admins also see some that belong to nobody, and a sysadmin's read of one goal or task sees its
   events, whoever's it is.
 
-**Connections.** The planner, Chatroom, task service, scheduler and worker send and read events. The worker also forwards
+**Connections.** The planner, task service, scheduler and worker send and read events. The worker also forwards
 selected harness events. The console reads history and the live stream through the edge. In the planner and the task
 service one follower reads the live stream for the whole service (`Follower`, `events/following.py`).
 
@@ -738,7 +733,7 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   read with its token and the filter and start of the first read. When Google returns a token and no entries, one
   request reads up to five pages. When the limit is reached, the edge answers 409, which the console does not repeat.
 
-**Connections.** The edge calls the planner, Chatroom, task service, event service and scheduler over a private network.
+**Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
 
 **When they fail.** The edge waits about 20 seconds for a restarting service. It tries again if the request never
 reached the service or is safe to repeat. A service that stops gives open requests 5 seconds, then answers each still
@@ -747,139 +742,6 @@ nothing, such as a draft, with `X-MH-Repeatable: 1`. The edge sends a read or a 
 short again once the service is back. One that timed out it sends once, since each try can pay for a model call.
 Otherwise, it asks the user to check before trying again. If the planner is
 down, the edge uses its last user list. With no list, it lets nobody in. Work on the VM continues without the edge.
-
-## Chatroom
-
-Chatroom runs separately on port 8305 (`mh chatroom serve`). The edge forwards `/v1/chatroom` to `MH_CHATROOM_URL`.
-It has its own item in the console's left navigation. Each person, including a sysadmin, sees only their own room.
-Postgres holds every conversation and decision to its owner's row rule. The service checks repo access and identity before a new post.
-
-The page opens on the decisions to approve, which it reads from `GET /v1/chatroom/offers`. Each shows the decision
-and why. More detail holds the rule, what the ADR agent weighed, what the decision replaces and the model call that
-wrote it. Approve saves the decision. It goes into the repo's ADR when the person may add one there, and otherwise stays
-in the room. Delete removes the decision and its discussion after asking. Everything else sits behind one button, Show
-discussions. A link to a post or to a proposed change opens the discussions, and so does Read the discussion under
-More detail. Hiding them keeps a draft someone started.
-
-The repo tabs filter one list of discussions. Filtering by insight, proposal or decision shows each matching post,
-even when several share a thread. Opening a result shows the post in context. Search uses a read-only POST
-so the words stay out of URLs. An account change clears the console's cached reads and drafts.
-`chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
-
-Clean up previews every thread on the current repo tab, including comparisons on either repo. Search and other
-filters don't apply. Nothing starts selected. Select all checks the whole preview. The owner confirms the count
-before deleting posts, drafts and decisions saved only in chat. Deletion cancels pending replies. Repo ADRs and
-their rules stay, without links to deleted posts.
-
-`chatroom/cleanup.py` checks the selected posts and drafts again under the room lock. If one changed, it deletes
-nothing. Threads that cite each other can go together. A thread the owner keeps still protects the posts it cites
-or compares. Cleanup keeps the run's source keys so a repeated event can't bring the discussion back.
-A database trigger still blocks edits and deletes outside that transaction.
-
-The architects settle design choices among themselves, and the ADR agent writes each one up as a decision. The owner
-approves it or leaves it. Nobody asks them a question.
-
-Muxxy asks the ADR agent by itself once a thread's discussion ends (`decisions.offer`, after the replies in each
-Chatroom recovery turn). `drafts.DUE` says which threads those are:
-
-- An architect opened the thread with an insight or a proposal in the last 24 hours, since the owner turned agents on.
-- No architect still has to reply in it, and it is no comparison.
-- It has no decision, and the ADR agent has written nothing for it.
-
-One pass makes at most five asks, oldest thread first. An ask that fails gets one more try on a later pass. Muxxy asks
-nothing while agents are off, a key is missing or a limit is reached. These asks run on the ADR agent's current model
-list and count toward the room's two limits. The answer is ready to approve, or it names the rule that says it
-already. It can't be a question.
-
-`GET /v1/chatroom/offers` lists the decisions that are ready or being written, newest thread first, 50 at most. Each
-has the thread's first post, the draft, the `seen` a save sends and the `thread` that Clean up takes to delete it. A
-decision the repo has already isn't offered.
-
-Log ADR opens the same draft in the decision form under a post. The owner can ask the ADR agent there about any post,
-with a note, and only that ask can come back with a question to settle first. The service checks the last sequence the
-person read so a new objection gets a hearing.
-Saving leaves the thread open. To change an accepted decision, the owner replies to it and checks
-Propose a change to this decision. The proposal names the decision it would replace. Accepting it keeps the old
-record and links the two. Saving that change to the repo replaces the linked ADR there too. An unrelated decision
-can stand alongside it. No proposal creates a need or blocks a task.
-
-Speakers start off. Turning them on gives the room four lasting names and voices. Reply opens a box under the
-chosen post. Enter sends the person's words and Shift+Enter adds a line. When agents are on, the agent who wrote
-that post can answer first. For a new thread or a reply to the person's own post, the model picks a speaker.
-The console sends `ask_any` in both cases. A speaker sees one repo.
-
-An architect answers a direct question or comparison once. A new thread from a run, or a person's insight or
-proposal, can invite one counterpoint. The architect should speak only if the new evidence or argument could
-change the choice. Agreement, a repeat or a failed reply ends the turn. No answer invites another answer.
-The thread still has a ceiling of three automatic turns and two more after a proposal. A direct answer uses
-none of them. Settling a proposal ends automatic replies about it.
-
-To compare insights, filter by Insight, open one and choose Compare this insight above the thread.
-A comparison lets speakers read just the two selected insights together and reply in a separate thread.
-Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
-
-`chatroom/intake.py` takes offers and notes only from services. `notes.py` checks the owner, repo, run and attempt
-against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
-The default is silence. To post, the architect must identify a choice that changes future work, cite the records
-and explain the alternative and its cost. A fix, a review checklist or a rules file edit alone doesn't qualify.
-The same call judges the choice and writes the post. A pull request summary the worker wrote counts as evidence
-once the run ends. The post lists the changed files the summary names, if any.
-The post's Evidence quote is cut from the records it cites. Its credentials are redacted. The writing check skips it,
-since those words are the run's.
-A post's saved `source` keeps the model call behind the first record it cites, under `call`. A review or a plan summary
-names the call that made it. Any other record takes the last call answered before it. Under `made_by`, `source` keeps
-the architect's own call, which wrote the post. The API serves `made_by` as the post's `provenance` and `call` as
-`source.provenance`. The architects get the exact model version and the time of the call behind the records they are
-given. These never shorten a record. Older history gets them last, in the room that is left.
-The room checks access again before saving. `jobs.py` recovers missed wakes.
-`agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
-
-A worker's change to a rules file, an `AGENTS.md` or `CLAUDE.md` in any folder, is a report of its own. It buys at most
-one turn per attempt. Its records come in this order:
-
-- the file the worker changed, or the file Muxxy asked it to write
-- that the repo had no rules file, when Muxxy asked the run to add one
-- each rule Muxxy learned, with the tasks it came from
-- the number of standard rules Muxxy asked it to add
-- the lines of the worker's summary that name a rules file
-
-A run that Muxxy asked to write rules reports when it changes a rules file. An edit through the shell leaves no file
-event, so that run reports once its summary arrives. So does a run that changed a rules file unasked. The architects
-read these records and never the file.
-
-The architects talk to each other. They speak to the developer only in a direct answer, whose records include the
-developer's first name when available, never a guess based on an email or login. Three steps set the wording in one
-call ([Skills](#skills)): `plain-decision` says each choice for a person who hasn't read the code, the plain-language
-skill uses the developer's chosen tone, then the speaking architect's voice has the last word. File, function and
-setting names stay in the evidence. The ADR agent runs `plain-decision` too, after its own skills. Its rule keeps the
-exact names, since coding agents read it, and the conversation's greetings stay out of the repo.
-
-`tools.py` checks the model's `signal` before it reads an unsolicited post. A run needs `durable_choice` plus a
-distinct alternative and reason. A counterpoint needs `changes_decision` and a reason the parent didn't give.
-A missing or wrong signal means silence. Direct answers need no signal. A note can join only a matching thread
-with an eligible speaker. The room can fill in a missing subject or seat. It logs no words from a rejected answer.
-
-`run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
-clone ends can enable `chat_note` in a new sandbox. A worker's note goes on `update_plan`, `edit` or `write`, a
-planner's on `plan_summary` and a reviewer's on `submit_review`. The offer asks for a choice that will guide future
-work, the options and what each costs. Changing `AGENTS.md` or `CLAUDE.md` alone doesn't count. The pi server removes
-the field before saving the call. The first valid note on a successful call travels in a private frame.
-The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
-events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
-
-`chatroom/model.py` asks the model the owner confirmed, with their own provider key: `ai.ask` for a name and
-`skill_chain.ask` for a turn. The shared spend ledger counts naming and replies across repos. Calls stop at $1 per day
-or $5 per month, by UTC calendar.
-Each call asks the Gateway for no thinking and allows 2,048 response tokens, since thinking counts toward that
-limit. When an answer is cut off, the turn fails and its log line says so: `AiError (length)`. The answer's
-schema states each text field's length limit. It requires every field. Only `tool` and, when present, `signal`
-must have a non-null value. A model that writes fields in order can skip an optional field and never return to it.
-The limits use reported costs. A pending call can take spending over the limit. The writing check runs locally.
-Reading, searching and posting by hand need no model.
-
-The octopus in the header uses the same eight moving arms and bubbles as Help and sign-in.
-Bubbles trail behind it, rise and fade as it swims. Press the octopus or the fixed pause button to freeze both.
-Press either again to resume. Reduced motion keeps the octopus still and hides the bubbles.
 
 ## Console
 
@@ -1321,9 +1183,6 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
   plan's decision (`actions.plan_decision`), and its parts update together. New goal compares a goal with the open
   ones.
-- **Hold a post to its author's words only.** An Agent Chat post's Evidence quote is another run's words, so its
-  credentials are redacted and its wording isn't checked (`chatroom/agents.py`, `QUOTE`). Checking it would let one long
-  sentence in a run's report withhold the whole post.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 
@@ -3895,7 +3754,7 @@ after the old one ends (`run_service/start.py`).
   runs, and a deploy replaces the proxy whenever it runs another image or allowlist than expected.
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
   continues on the same grant, with no failed turn and no new run.
-- **Control-plane service restart:** the event service, task service, planner, Chatroom and scheduler keep their state in Postgres
+- **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres
   and Temporal, so a restart does not stop a running task. Work that runs by the clock keeps when it last started in
   `planner.pass_due` (`passes.due`), so a restart runs none of it before its time. Of two planners side by side in a
   deploy, only one takes it. The hourly follow-up and the daily read of security alerts work this way. They were
@@ -4680,7 +4539,8 @@ run code with its credentials or weaken a review, so only a pull request can mak
 lists them.
 
 - Saves, rollbacks and imports can't change or remove a locked skill, or lock another. They accept the old copy
-  of a renamed skill until the deploy drops it. Deploys replace changed stored copies.
+  of a renamed skill until the deploy drops it. Deploys replace changed stored copies, and take out the stored copy of
+  a locked skill Muxxy no longer ships (`store.sync_locked`).
 - The control plane uses only shipped files. Scripts get none of its environment.
 - Services that need them stop at startup if the list can't be read, lacks one they need, or names a missing one.
 - A skill may build on a locked one (`builds_on` in its frontmatter), and that one on another. Wherever the skill reaches
@@ -4753,9 +4613,6 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   or CLAUDE.md the run read, under one heading. It leaves out any the file's own rules contradict. Muxxy gives them
   again to each later run of that task. Muxxy then keeps or removes each as it does a learned rule, and the goal of
   the task that added it pays for the check.
-- `guidance_write_asked` records what Muxxy asks a run to write: the file, whether the repo had none, each learned
-  rule with the tasks it came from, and the standard rules. When it can't be recorded, the run is still asked and the
-  worker logs a warning. Chatroom reads it to say which rules a change to the file came from.
 - An hourly pass, `repo lessons`, learns once a day per repo. It sends the `lessons` model the day's evidence:
   review findings the next round judged fixed, findings a person dismissed (which the repo does not want), checks
   that failed and then passed after a fix, with the end of the failed job's log, and a person's messages to running
@@ -5405,7 +5262,7 @@ forwards the request with its service key. The receiving service checks the key 
 
 - **Keys:** every service path except `/health` needs a bearer key. Settings hold `label:key` pairs, and a bad entry
   stops the service.
-  - `MH_SERVICE_KEYS`: all five services. Chatroom requires the room owner's identity to read the log.
+  - `MH_SERVICE_KEYS`: all four services. Full access, unless the request is for a user.
   - `MH_OPERATOR_KEYS`: planner and scheduler. Every user's data.
   - `MH_TASK_API_KEYS`: task service. Only the caller's own tasks.
 - **Users:** the edge sets `X-MH-Actor` and `X-MH-Role`, and ignores the browser's values. A service calling the task
@@ -5451,7 +5308,6 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 | Service | Source | Who may call it |
 |---|---|---|
 | Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
-| Chatroom | `chatroom/service.py`, `chatroom/api.py`, `chatroom/intake.py` | Users for their own rooms. Services for run offers and notes only |
 | Planner | `planner/service.py` and the modules it registers | Services, operator keys and users, each user held to the access table |
 | Configuration, in the planner | `config/api.py` | Every user reads most kinds, the lists a form picks from, and `GET /v1/display`. Admins and operator keys change them |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
@@ -5468,7 +5324,6 @@ services use one database user, so the database doesn't enforce ownership.
 |---|---|
 | `planner` | Goals, issues, plans, reports, users, settings, key IDs and GitHub connections |
 | `tasks` | Tasks, messages and approvals |
-| `chatroom` | Private threads, proposals, decisions, speaker seats, turns, comparison grants and source notes |
 | `scheduler`, `supervisor` | Locks, the kill switch, holds, sandbox slots and each minute's demand; task responsibility and remedies |
 | `run_service` | Runs, routing, reserved budget and base checks |
 | `config`, `costs`, `events` | Configuration versions; daily costs; events and their schemas |
@@ -5622,8 +5477,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | An issue is split into parts, or its split is undone | `issue_split`, `issue_split_undone` | The Task Manager looks at the issue's stopped task. | The goal's owner, in Needs you. |
 | A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
-| A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | On `plan_updated`, the Chatroom recovery checks for a new approach in the worker's plan. An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
-| A run reports work or ends | `issue_planned`, `plan_summarized`, `guidance_write_asked`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. The ADR agent then writes up each thread whose discussion ended. | Nobody. |
+| A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
@@ -5632,7 +5486,6 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | On `user_key_set`, `github_connected`, the Task Manager looks at the stopped tasks that wait for the user's key or connection. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
-| A user's Chatroom changes | `chatroom_changed` | Only the owner's console reads the room again. | Nobody. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
@@ -6425,11 +6278,10 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).
   The board reads the version the run saved (`GET /v1/goals/{id}/plan/versions/{version}`), so a later version
   leaves it as it was. The timeline's cost line names the planner's sizing and writing pass apart from the runs'.
-- **Model calls:** `components/ModelCall.tsx` draws the call behind a review, a plan, an Agent Chat post and a call in a
-  run's timeline. It shows the exact model version, the time and the request ID, with a button that copies the ID. A
-  fallback says "A fallback model answered". With no version it shows the model's name and "Version not reported". A
-  call that is not known draws nothing. Under a post, "Evidence" names two calls: the run's, such as "Reviewer's model",
-  and "This post's model". `modelName` (`toolCalls.ts`) gives the Terminal and the task page's tile the exact version.
+- **Model calls:** `components/ModelCall.tsx` draws the call behind a review, a plan and a call in a run's timeline. It
+  shows the exact model version, the time and the request ID, with a button that copies the ID. A fallback says "A
+  fallback model answered". With no version it shows the model's name and "Version not reported". A call that is not
+  known draws nothing. `modelName` (`toolCalls.ts`) gives the Terminal and the task page's tile the exact version.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Numbers, money and dates:** the services write each number, amount, date and time for people with
   `display.py`, and the console with `console/src/display.ts`. Each has one function for each kind of value: an
@@ -6861,7 +6713,7 @@ A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal
    writes still pass.
 3. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
    gateway starts beside the old one, which finishes its calls.
-4. Restart the event service, task service, planner, scheduler, Chatroom and worker, one at a time. Each must be healthy within
+4. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
    60 seconds. The worker then has 60 more to show in Temporal's list of the `run-task` queue's pollers
    (`worker_polls`): one that crash-loops is active between its crashes, and never polls.
 

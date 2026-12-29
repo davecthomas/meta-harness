@@ -70,25 +70,16 @@ class GoalsClient:
             "POST", f"/v1/refresh/{task_id}", json={"anew": anew, "person": person}, timeout=LOOK_WAIT_SECONDS
         )
 
-    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "", path: str = "") -> list[dict]:
+    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
         """Keeps the repo's AGENTS.md as a coding run read it; returns the rules waiting to go into it, with the ones
-        already proposed with the run's task. path: the file's name, empty when the repo has none."""
-        body = {"repo": repo, "blob": blob, "text": text, "task_id": task_id, "path": path}
+        already proposed with the run's task."""
+        body = {"repo": repo, "blob": blob, "text": text, "task_id": task_id}
         return self._call("POST", "/v1/repo-guidance/seen", json=body)["rules"]
 
     def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
         """Proposes waiting rules with the task whose run adds them; returns the ones it took."""
         body = {"repo": repo, "task_id": task_id, "ids": ids}
         return self._call("POST", "/v1/repo-guidance/take", json=body)["rules"]
-
-    def repo_guidance_decided(self, repo: str) -> list[dict]:
-        """The rules people decided for the repo that its AGENTS.md does not say yet, each with its decision."""
-        return self._call("GET", "/v1/repo-guidance/decided", params={"repo": repo})["rules"]
-
-    def decide_for_repo(self, person: str, **decision: Any) -> str:
-        """Saves a decision a person made in Agent Chat, as that person, and returns its id. decision: the fields of
-        planner/decisions_api.py DecisionIn. The same key again returns the decision it made."""
-        return self._call("POST", "/v1/repo-decisions", actor=person, json=decision)["id"]
 
     def issues(self, goal_id: str) -> list[dict]:
         """Each of the goal's issues with its task status, pull request URL, pull request state and checks."""

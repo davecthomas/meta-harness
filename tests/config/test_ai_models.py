@@ -120,8 +120,8 @@ def test_the_page_lists_each_job_once_and_every_model_the_gateway_knows(monkeypa
     body = client.get("/v1/config/ai-models").json()
     assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
     assert {j["key"]: j["catalog"] for j in body["jobs"]} == {j.key: j.catalog for j in ai_models.JOBS}
-    chat = next(j for j in body["jobs"] if j["key"] == "chatroom")
-    assert chat["many"] and chat["fallback"] and chat["optional"]
+    issue = next(j for j in body["jobs"] if j["key"] == "health_issue")
+    assert issue["many"] and issue["fallback"] and issue["optional"]
     assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(
         body["known"]
     )
@@ -177,19 +177,37 @@ def test_a_document_saved_before_the_job_was_added_is_still_accepted(monkeypatch
     assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []
 
 
-def test_chatroom_uses_the_same_order_for_file_settings_and_older_documents() -> None:
-    job = ai_models.BY_KEY["chatroom"]
-    assert (job.name, job.optional, job.many, job.tool) == ("Agent Chat", True, True, "")
-    assert job.key in ai_models.ADDED_LATER
-    planner = ai_models.planner_file()
-    order = ["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]
-    jobs = ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]
-    assert jobs[job.key] == {"models": order}
+def test_an_added_job_uses_the_same_order_for_file_settings_and_older_documents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    order = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
+    planner = {**ai_models.planner_file(), "job_fallbacks": {"health_issue": order[1:]}}
+    monkeypatch.setattr(ai_models, "planner_file", lambda: planner)
+    assert "health_issue" in ai_models.ADDED_LATER
+    assert ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]["health_issue"] == {"models": order}
     upgraded = ai_models.upgraded({"jobs": {}})
-    assert upgraded["jobs"][job.key] == jobs[job.key]
+    assert upgraded["jobs"]["health_issue"] == {"models": order}
     assert set(order) <= set(upgraded["allowed"])
-    saved = {"jobs": {job.key: {"models": order[:1], "allowed": order}}}
-    assert ai_models.upgraded(saved)["jobs"][job.key]["models"] == order[:1]
+    saved = {"jobs": {"health_issue": {"models": order[:1], "allowed": order}}}
+    assert ai_models.upgraded(saved)["jobs"]["health_issue"]["models"] == order[:1]
+
+
+def test_a_saved_document_that_lists_a_job_of_an_earlier_release_loads_without_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every version saved while Agent Chat was there lists its two jobs, and `check` refuses a job it does not know."""
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    from meta_harness.config.kinds import KINDS
+
+    others = {"profiles": KINDS["profiles"].seed()}
+    seed = ai_models.seed()
+    gone = {"chatroom": {"models": ["claude:claude-haiku-4-5"]}, "decision": {"models": ["claude:claude-opus-5-5"]}}
+    saved = {**seed, "jobs": {**seed["jobs"], **gone}}
+    assert len(ai_models.check(saved, others)) == 2
+
+    loaded = ai_models.upgraded(saved)
+
+    assert loaded == seed and ai_models.check(loaded, others) == []
 
 
 def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():

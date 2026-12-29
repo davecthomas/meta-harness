@@ -1,6 +1,6 @@
 """How one Muxxy service calls another (AGENTS.md).
 
-A service calls the planner, the task service, the event service, Chatroom or the scheduler through the client this module
+A service calls the planner, the task service, the event service or the scheduler through the client this module
 gives it, signed with the service key. No caller reads the key, builds the client or says what a missing key means.
 
     goal = clients.planner().get(goal_id)
@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 from meta_harness import environment, errors
 
 if TYPE_CHECKING:
-    from meta_harness.chatroom.client import ChatroomClient
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
     from meta_harness.retrying import Policy
@@ -88,13 +87,6 @@ def scheduler() -> SchedulerClient:
     from meta_harness.scheduler.client import SchedulerClient
 
     return SchedulerClient(api_key=environment.MH_SERVICE_KEY())
-
-
-def chatroom() -> ChatroomClient:
-    """The worker's two service-only calls. Chatroom never accepts an unsigned handoff."""
-    from meta_harness.chatroom.client import ChatroomClient
-
-    return ChatroomClient(api_key=key())
 
 
 def has_servers_key() -> bool:

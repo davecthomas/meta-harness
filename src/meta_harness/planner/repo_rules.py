@@ -1,14 +1,14 @@
 """The rules Muxxy keeps for a repo's root rules file, AGENTS.md or CLAUDE.md, and every change of one
 (docs/technical-design.md, "Repository guidance").
 
-A rule comes from one of three places: Muxxy learned it from work in the repo (planner/lessons.py), it is one of
-Muxxy's standard rules, or a person decided it (planner/decisions.py). Wherever it came from, it goes one way:
+A rule comes from one of two places: Muxxy learned it from work in the repo (planner/lessons.py), or it is one of
+Muxxy's standard rules. Wherever it came from, it goes one way:
 
     candidate   seen in some work, and not yet often enough to be a rule
     rule        waiting for the next coding run in the repo that may write the file
     proposed    in the pull request of the task whose run was asked to add it
     kept        the file says it
-    removed     a person took it out of the file, or another decision replaced it. No run gets it again
+    removed     a person took it out of the file. No run gets it again
 
 Each function works on the caller's connection, which reads as the deployment: a rule takes the goal of the task that
 added it, and the row rules would hide it from a person who may not read that goal.
@@ -17,15 +17,18 @@ added it, and the row rules would hide it from a person who may not read that go
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 from typing import Any
 
 from psycopg import Connection
 from psycopg.rows import dict_row
 
 CANDIDATE, WAITING, PROPOSED, KEPT, REMOVED = "candidate", "rule", "proposed", "kept", "removed"
-LEARNED, STANDARD, DECIDED = "learned", "standard", "decision"
-# A rule Muxxy chose is removed when this many merged pull requests in a row lack it. One a person decided is not.
+LEARNED, STANDARD = "learned", "standard"
+# The origins Muxxy works with. A row of any other origin was written by an earlier release: no run is given it, and no
+# pass judges or changes it.
+ORIGINS = [LEARNED, STANDARD]
+# A rule is removed when this many merged pull requests in a row lack it.
 MAX_MISSES = 2
 _MARKER = r"(?:[-*+]|\d+[.)])[ \t]+"
 # A line that starts something of its own, whatever comes before it: a list item, a heading, a table's row or a fence.
@@ -49,15 +52,6 @@ def _parts(file: str) -> list[str]:
     return [" ".join(part.split()) for part in parts]
 
 
-def sentences(file: str) -> list[str]:
-    """The file one sentence at a time, each one as `says` finds it. A heading or a table's row stays whole."""
-    found: list[str] = []
-    for part in _parts(file):
-        whole = part.startswith(("#", "|"))
-        found += [part] if whole else re.sub(rf"([.!?]{_CLOSES})\s+", r"\1\n", part).split("\n")
-    return found
-
-
 def says(file: str, words: str) -> bool:
     """Whether the file says these words as they are, as a whole sentence, or several, of its own. Where its lines
     break does not matter. The start or the end of a longer sentence is not the rule: it may say something else."""
@@ -71,11 +65,6 @@ def says(file: str, words: str) -> bool:
     return any(whole.search(part) for part in _parts(file))
 
 
-def settled(file: str, words: str, lines: Iterable[str] = ()) -> bool:
-    """Whether the file says the rule and none of the lines it takes the place of."""
-    return says(file, words) and not any(says(file, line) for line in lines)
-
-
 def _found(conn: Connection, query: Any, *args: object) -> list[dict[str, Any]]:
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(query, args).fetchall()
@@ -86,8 +75,9 @@ def every(conn: Connection, repo: str) -> list[dict[str, Any]]:
     return _found(
         conn,
         "SELECT id, text, status, origin, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s "
-        "ORDER BY id",
+        "AND origin = ANY(%s) ORDER BY id",
         repo,
+        ORIGINS,
     )
 
 
@@ -116,10 +106,11 @@ def waiting(conn: Connection, repo: str, task_id: str, keys: Collection[str]) ->
     may start again from the base. keys: the standard rules Muxxy still has. One it dropped is not offered."""
     return _found(
         conn,
-        "SELECT id, text FROM planner.repo_rule WHERE repo = %s "
+        "SELECT id, text FROM planner.repo_rule WHERE repo = %s AND origin = ANY(%s) "
         "AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
         "AND (origin <> 'standard' OR rule_key = ANY(%s)) ORDER BY id",
         repo,
+        ORIGINS,
         task_id,
         list(keys),
     )
@@ -131,11 +122,13 @@ def take(conn: Connection, repo: str, task_id: str, ids: Collection[int]) -> lis
     rows = _found(
         conn,
         "UPDATE planner.repo_rule SET status = 'proposed', proposed_task = %s, updated_at = now() "
-        "WHERE repo = %s AND id = ANY(%s) AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
+        "WHERE repo = %s AND id = ANY(%s) AND origin = ANY(%s) "
+        "AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
         "RETURNING id, text, tasks, origin",
         task_id,
         repo,
         list(ids),
+        ORIGINS,
         task_id,
     )
     return sorted(rows, key=lambda row: row["id"])
@@ -168,26 +161,6 @@ def promote(conn: Connection, repo: str, events: int, tasks: int) -> None:
     )
 
 
-def decide(conn: Connection, repo: str, text: str, *, said: bool, replaces: bool) -> int:
-    """Keeps a rule a person decided, and returns its id. It waits for a coding run, or is kept when the file says it
-    (said). The repo may hold the same words from before, learned, standard or taken out: that rule becomes this one.
-    One in a pull request or in the file stays there, unless the decision takes the place of other lines (replaces),
-    which only a run asked for this decision takes out."""
-    held = _found(conn, "SELECT id, status FROM planner.repo_rule WHERE repo = %s AND text = %s FOR UPDATE", repo, text)
-    status = KEPT if said else WAITING
-    if held and held[0]["status"] in (PROPOSED, KEPT) and not said and not replaces:
-        status = held[0]["status"]
-    row = conn.execute(
-        "INSERT INTO planner.repo_rule (repo, text, status, origin) VALUES (%s, %s, %s, 'decision') "
-        "ON CONFLICT (repo, text) DO UPDATE SET status = EXCLUDED.status, origin = EXCLUDED.origin, misses = 0, "
-        "proposed_task = CASE WHEN EXCLUDED.status = 'proposed' THEN repo_rule.proposed_task END, updated_at = now() "
-        "RETURNING id",
-        (repo, text, status),
-    ).fetchone()
-    assert row is not None
-    return row[0]
-
-
 def give_back(conn: Connection, rule_id: int) -> None:
     """A task ended without merging, so the rule it proposed waits again."""
     conn.execute(
@@ -214,17 +187,16 @@ def keep(conn: Connection, ids: Collection[int]) -> None:
 
 def miss(conn: Connection, rule_id: int) -> None:
     """A merged pull request lacks the rule it was asked to add. It may only have skipped it, so the rule waits for the
-    next run, and one Muxxy chose is removed at MAX_MISSES. A person's decision waits every time: only a person takes
-    it back."""
+    next run, and is removed at MAX_MISSES."""
     conn.execute(
         "UPDATE planner.repo_rule SET misses = misses + 1, updated_at = now(), "
-        "status = CASE WHEN misses + 1 >= %(most)s AND origin <> 'decision' THEN 'removed' ELSE 'rule' END, "
-        "proposed_task = CASE WHEN misses + 1 >= %(most)s AND origin <> 'decision' THEN proposed_task END "
+        "status = CASE WHEN misses + 1 >= %(most)s THEN 'removed' ELSE 'rule' END, "
+        "proposed_task = CASE WHEN misses + 1 >= %(most)s THEN proposed_task END "
         "WHERE id = %(id)s",
         {"most": MAX_MISSES, "id": rule_id},
     )
 
 
 def remove(conn: Connection, ids: Collection[int]) -> None:
-    """A person took these rules out of the file, or replaced them. No run gets one again."""
+    """A person took these rules out of the file. No run gets one again."""
     conn.execute("UPDATE planner.repo_rule SET status = 'removed', updated_at = now() WHERE id = ANY(%s)", (list(ids),))

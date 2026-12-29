@@ -141,26 +141,11 @@ JOBS: tuple[Job, ...] = (
         optional=True,
         catalog="speech",
     ),
-    Job(
-        "chatroom",
-        "Agent Chat",
-        "Agents choose names, post findings and reply. They try models in order, skipping providers you have no key for.",
-        optional=True,
-        many=True,
-    ),
-    Job(
-        "decision",
-        "Write an architecture decision",
-        "The ADR agent in Agent Chat writes a decision, and the rule it puts into the repo's AGENTS.md. With no model, "
-        "a person types each decision",
-        optional=True,
-        many=True,
-    ),
 )
 BY_KEY = {job.key: job for job in JOBS}
 # The jobs added after documents were saved: a saved document may lack them, and `upgraded` adds each with the
 # default model config/planner.json names. Every other job must be in a document.
-ADDED_LATER = ("health_issue", "health_check", "talk", "talk_find", "chatroom", "decision")
+ADDED_LATER = ("health_issue", "health_check", "talk", "talk_find")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -257,9 +242,10 @@ def _embedding(planning: dict[str, Any], planner: dict[str, Any]) -> dict[str, A
 
 
 def upgraded(document: dict[str, Any], planning: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Read a saved version with one list of everything it allowed or ran, including inherited models."""
+    """Read a saved version with one list of everything it allowed or ran, including inherited models. A job an
+    earlier release had, which this one does not, is left out: `check` would refuse every save that lists it."""
     changed = deepcopy(document)
-    jobs = _with_added_jobs(changed.get("jobs") or {})
+    jobs = _with_added_jobs({key: job for key, job in (changed.get("jobs") or {}).items() if key in BY_KEY})
     changed["jobs"] = jobs
     if inherits_embedding(changed):
         jobs["similar_goals"].update(_embedding(planning or {}, planner_file()))
@@ -303,8 +289,6 @@ def derive(
             "health_check": _calls(filed("health_check")),
             "talk": _calls(filed("talk")),
             "talk_find": _calls(filed("talk_find")),
-            "chatroom": _calls(filed("chatroom")),
-            "decision": _calls(filed("decision")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _embedding(planning, planner),
         },

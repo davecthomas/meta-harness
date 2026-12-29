@@ -104,6 +104,7 @@ start_server() {
   began=$(date +%s)
   use_release "$REL"
   install_units
+  retire_chatroom
   if [ "$MODE" = boot ] || images_changed; then
     restart mh-images
   fi

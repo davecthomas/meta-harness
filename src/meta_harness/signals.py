@@ -144,25 +144,8 @@ ROWS = (
     Row(
         "A plan is written, reviewed or approved",
         ("plan_updated", "plan_review_finished", "plan_approved"),
-        {"Chatroom recovery": "checks for a new approach in the worker's plan"},
         also="An approval makes the plan's tasks in the same request",
         owes=OWNER,
-    ),
-    Row(
-        "A run reports work or ends",
-        (
-            "issue_planned",
-            "plan_summarized",
-            "guidance_write_asked",
-            "file_changed",
-            "review_submitted",
-            "pull_request_summary",
-            "attempt_finished",
-        ),
-        {
-            "Chatroom recovery": "checks for new evidence the goal owner's architects can discuss. The ADR agent then "
-            "writes up each thread whose discussion ended"
-        },
     ),
     Row(
         "A change to Muxxy waits for approval, is approved or is sent back",
@@ -209,7 +192,6 @@ ROWS = (
         owes="The user",
     ),
     Row("A user signs in for the first time", ("user_first_sign_in",)),
-    Row("A user's Chatroom changes", ("chatroom_changed",), also="Only the owner's console reads the room again"),
     Row("A Muxxy dev's trust level changes", ("trust_level_changed",), owes="The dev"),
     Row(
         "A system outside Muxxy goes down or comes back",

@@ -7,14 +7,14 @@ import type { Feature } from "../types";
 import { pagesOf } from "./pages";
 
 const sysadmin = accessOf({ roles: ["admin"] });
-const user = accessOf({ areas: { chatroom: "read" } });
+const user = accessOf({ areas: { own_goal: "change" } });
 
 const entries = (features: readonly Feature[] = FEATURES, who = sysadmin) => pagesOf(features, who);
 const labelled = (label: string) => entries().find((p) => p.label === label);
 
-test("every navigation entry and tab is listed, Agent Chat and the Users tabs among them", () => {
+test("every navigation entry and tab is listed, the Users tabs among them", () => {
   const labels = entries().map((p) => p.label);
-  for (const wanted of ["Agent Chat", "Users: Users", "Users: Invites", "Users: User activity", "Goals", "A goal", "A task", "Goal: Plan", "Repos: ADR", "Task: Changes", "Task: Spend"]) {
+  for (const wanted of ["Users: Users", "Users: Invites", "Users: User activity", "Goals", "A goal", "A task", "Goal: Plan", "Repos: Activity", "Task: Changes", "Task: Spend"]) {
     expect(labels).toContain(wanted);
   }
   for (const n of FEATURES.flatMap((f) => f.nav)) expect(labels).toContain(n.label);
@@ -25,7 +25,7 @@ test("addresses keep the id's place and the tab's query", () => {
   expect(at("goal.plan")).toBe("/goals/:goal?tab=plan");
   expect(at("task.changes")).toBe("/tasks/:task?tab=changes");
   expect(at("repos.health")).toBe("/repos");
-  expect(at("repos.adr")).toBe("/repos?tab=adr");
+  expect(at("repos.activity")).toBe("/repos?tab=activity");
   expect(at("users.activity")).toBe("/sysadmin/users?tab=activity");
   expect(labelled("A goal")?.takes).toEqual({ goal: { kind: "goal" } });
   expect(labelled("A task")?.takes).toEqual({ task: { kind: "task" } });
@@ -35,7 +35,6 @@ test("a sysadmin page is listed for a regular user with may_open false", () => {
   const regular = entries(FEATURES, user);
   expect(regular.find((p) => p.label === "Logs")?.may_open).toBe(false);
   expect(regular.find((p) => p.label === "Users: Invites")?.may_open).toBe(false);
-  expect(regular.find((p) => p.label === "Agent Chat")?.may_open).toBe(true);
   expect(regular.find((p) => p.label === "Goals")?.may_open).toBe(true);
   expect(entries().find((p) => p.label === "Logs")?.may_open).toBe(true);
 });

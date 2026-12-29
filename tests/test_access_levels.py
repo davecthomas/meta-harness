@@ -251,7 +251,6 @@ AREAS = {
     access_levels.HEALTH_BRIEF: (READ, READ),
     access_levels.LOGS: (NONE, NONE),
     access_levels.REVIEWERS: (READ, READ),
-    access_levels.CHATROOM: (CHANGE, CHANGE),
     access_levels.KILL_SWITCH: (READ, READ),
     access_levels.VERSION: (READ, READ),
     access_levels.DEPLOYS: (READ, READ),
@@ -354,11 +353,6 @@ def test_every_configuration_kind_is_an_area_of_its_own():
         ("GET", "/v1/kill-switch", (access_levels.KILL_SWITCH, READ)),
         ("POST", "/v1/kill-switch", (access_levels.KILL_SWITCH, CHANGE)),
         ("GET", "/v1/reviewers", (access_levels.REVIEWERS, READ)),
-        ("GET", "/v1/chatroom/room", ("chatroom", READ)),
-        ("POST", "/v1/chatroom/search", ("chatroom", READ)),
-        ("POST", "/v1/chatroom/entries", ("chatroom", CHANGE)),
-        ("PUT", "/v1/chatroom/agents", ("chatroom", CHANGE)),
-        ("POST", "/v1/chatroom/proposals/p1/decision", ("chatroom", CHANGE)),
         ("POST", "/v1/costs/harvest", (access_levels.COSTS, CHANGE)),
         ("GET", "/v1/costs/scale", (access_levels.SCALE, READ)),
         ("GET", "/v1/costs/scale/now", (access_levels.SCALE, READ)),
@@ -376,6 +370,15 @@ def test_every_configuration_kind_is_an_area_of_its_own():
 )
 def test_each_request_names_its_area_by_its_path_and_its_level_by_its_method(method: str, path: str, asked):
     assert access_levels.asks(method, path) == asked
+
+
+def test_a_post_listed_as_a_read_asks_only_to_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = "/v1/sysadmin/health/search"
+    assert access_levels.asks("POST", listed) == (access_levels.HEALTH, CHANGE)
+    monkeypatch.setattr(access_levels, "READS_ON_POST", frozenset({listed}))
+    assert access_levels.asks("POST", listed) == (access_levels.HEALTH, READ)
+    assert access_levels.asks("PUT", listed) == (access_levels.HEALTH, CHANGE), "only a POST carries a read's words"
+    assert access_levels.asks("POST", "/v1/sysadmin/health/abc/file") == (access_levels.HEALTH, CHANGE)
 
 
 def test_the_task_routes_that_approve_ask_approve_and_every_other_write_asks_change():

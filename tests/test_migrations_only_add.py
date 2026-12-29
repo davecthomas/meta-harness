@@ -34,10 +34,6 @@ ALLOWED = {
         "it drops planner.goal.plan_only, which no code reads or writes since 1.93.2: the plan_only the scan finds is "
         "a field of a new goal's request (tests/test_compat.py LEGACY)"
     ),
-    "src/meta_harness/chatroom/migrations/0002_decisions.sql": (
-        "it widens the checks it replaces, so a decision no longer needs a proposal: every write old code makes, whose "
-        "decisions all settle one, passes them"
-    ),
 }
 
 NAME = r'"?([a-z_][a-z0-9_]*)"?'

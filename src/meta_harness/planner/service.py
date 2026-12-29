@@ -152,7 +152,6 @@ from meta_harness.planner import (
     repo_access,
     repo_pick,
     lessons,
-    decisions_api,
     lessons_api,
     membership,
     security_alerts,
@@ -4630,8 +4629,7 @@ def create_app(
     repo_health.register(app, operator, tasks, events, branch_checks.usual_seconds, last_deploy, branch_checks.names)
     github_api.register(app, operator, events, github_transport)
     reach.register(app, operator, github_transport)
-    lessons_api.register(app, operator, events)
-    decisions_api.register(app, calling, tasks, events, goal_repos)
+    lessons_api.register(app, operator)
     acts_as_api.register(app, operator, load, events, github_transport)
     watch.register(app, operator, load, events, look_at_once, served)
     self_healing.register(app, operator, tasks)

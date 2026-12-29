@@ -23,14 +23,10 @@ changes. The copies also keep checks and a startup step alive that serve no one.
   that nothing reads.
 - **The shipped files keep the keys.** `config/task_policy.json` and `config/planner.json` stay as they are, since
   Advanced takes its first values from them.
-- **The Chatroom service checks its Advanced setting as it starts.** It reads `model_calls_day_usd` through the spend
-  limits. `create_app` in `src/meta_harness/chatroom/service.py` calls
-  `advanced.check_settings(("model_calls_day_usd",))`, as the planner and the worker do for theirs. A bad value then
-  shows as soon as the service starts.
 
 Paths: src/meta_harness/config, src/meta_harness/planner/service.py, src/meta_harness/planner/overview.py,
 src/meta_harness/planner/narratives.py, src/meta_harness/planner/split_rule.py, src/meta_harness/planner/later_work.py,
-src/meta_harness/chatroom/service.py, tests/config, tests/planner, tests/chatroom
+tests/config, tests/planner
 
 ## Tests
 
@@ -39,4 +35,3 @@ src/meta_harness/chatroom/service.py, tests/config, tests/planner, tests/chatroo
 - A deployment whose Advanced document lacks a moved setting gets the old value there before the copy is dropped.
 - Rolling Task policy back to a version that holds an old key works, and the active document leaves the key out.
 - Every value `advanced.value` answers is the same before and after.
-- A bad stored `model_calls_day_usd` is logged and listed in what needs the operator as Chatroom starts.

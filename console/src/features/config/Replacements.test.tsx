@@ -16,7 +16,7 @@ const OLD: CatalogModel = {
 const UNUSED: CatalogModel = { ...OLD, model: "oldest", name: "a:oldest", standing: "retired", selectable: false, replacement: "off:disabled" };
 const ROWS: ModelReplacement[] = [
   { model: UNUSED, used_by: [], choices: [] },
-  { model: OLD, used_by: ["Agent Chat", "Plan a goal"], choices: [NEXT, { ...NEXT, name: "a:unpriced", selectable: false }, OLD, UNUSED] },
+  { model: OLD, used_by: ["Size an issue", "Plan a goal"], choices: [NEXT, { ...NEXT, name: "a:unpriced", selectable: false }, OLD, UNUSED] },
   { model: { ...OLD, name: "a:embed", standing: "deprecated", kinds: ["embedding"], sunset_date: null }, used_by: ["Find similar goals"],
     choices: [{ ...NEXT, name: "a:search", kinds: ["embedding"] }] },
 ];
@@ -68,7 +68,6 @@ test("suggestions stay blank, clearing disables the save, and only the chosen ro
   fireEvent.change(pick, { target: { value: NEXT.name } });
   expect(save.disabled).toBe(false);
   expect(screen.getByText("→ $4.00 in, $20.00 out")).toBeTruthy();
-  expect(screen.getByText(/Everyone who uses Agent Chat/)).toBeTruthy();
   fireEvent.change(pick, { target: { value: "" } });
   expect(save.disabled).toBe(true);
   fireEvent.change(pick, { target: { value: NEXT.name } });
@@ -133,7 +132,7 @@ test("help explains why a replacement must fit the coding tier even when another
 
 test.each(["Models to replace", "Replace a:old", "Price per 1M tokens", "Replace models"])("read-only: %s has help but no replacement controls", async (about) => {
   show(true);
-  expect(screen.getByText("Agent Chat, Plan a goal")).toBeTruthy();
+  expect(screen.getByText("Size an issue, Plan a goal")).toBeTruthy();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Replace models" })).toBeNull();
   fireEvent.click(screen.getByLabelText(`What's this for? ${about}`));
