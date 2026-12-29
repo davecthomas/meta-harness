@@ -1,0 +1,65 @@
+import { Code, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
+import { api } from "../../api";
+import { ConfirmButton } from "../../components/ConfirmButton";
+import { Refreshing } from "../../components/Refreshing";
+import { CopyId } from "../../components/TaskName";
+import { ErrorAlert } from "../../components/ui";
+import { useData } from "../../data";
+import { dateTime } from "../../display";
+import type { ConnectedApp } from "./api";
+
+// The AI apps the person connected, on their Settings page: each with when it connected and was last used and
+// the way to disconnect it, then the address an app is given to connect. Disconnecting ends the app's access at
+// once (planner/connections.py).
+export function ConnectedApps() {
+  const { data: found, error, more, refreshing } = useData(api.connectedApps());
+  // Every path of the console's address goes to the edge, which serves the apps there (edge/connect_mcp.py).
+  const address = `${window.location.origin}/mcp`;
+  const apps = found?.connections ?? null;
+  return (
+    <Paper p="md" withBorder maw={720} mb="lg" id="connected-apps" data-testid="connected-apps">
+      <Group gap="xs" mb="sm">
+        <Title order={2} size="h4">Connected apps</Title>
+        <Refreshing on={refreshing} />
+      </Group>
+      <Text size="sm" c="dimmed" mb="md">An AI app you connect, such as Claude, can see your repos and goals and create goals for you.</Text>
+      <ErrorAlert error={error} more={more} />
+      {!found && !error && <Loader size="sm" />}
+      {apps?.length === 0 && <Text size="sm" mb="md" data-testid="connected-apps-none">No app is connected.</Text>}
+      {apps && apps.length > 0 && (
+        <Stack gap="xs" mb="md">
+          {apps.map((app) => <Connected key={app.id} app={app} />)}
+        </Stack>
+      )}
+      <Text size="sm" mb={6} data-testid="connected-apps-how">To connect an app, add this address to it as an MCP server. The app then opens Muxxy, where you allow it.</Text>
+      <Group gap={6}>
+        <Code data-testid="mcp-address">{address}</Code>
+        <CopyId id={address} what="the address" />
+      </Group>
+    </Paper>
+  );
+}
+
+// One connected app, with the button that disconnects it. The button asks first: the app stops working at once.
+function Connected({ app }: { app: ConnectedApp }) {
+  return (
+    <Group justify="space-between" wrap="wrap" gap="sm" data-testid={`connected-app-${app.id}`}>
+      <Stack gap={0}>
+        <Text size="sm" fw={600}>{app.app}</Text>
+        <Text size="xs" c="dimmed">
+          Connected {dateTime(app.created_at)}. {app.last_used_at ? `Last used ${dateTime(app.last_used_at)}.` : "Not used yet."}
+        </Text>
+      </Stack>
+      <ConfirmButton
+        size="xs"
+        variant="default"
+        color="red"
+        label="Disconnect"
+        aria-label={`Disconnect ${app.app}`}
+        title={`Disconnect ${app.app}?`}
+        says={`${app.app} can no longer see your repos and goals or create goals. To use it with Muxxy again, connect it again.`}
+        onConfirm={(run) => run(api.disconnectApp(app.id))}
+      />
+    </Group>
+  );
+}

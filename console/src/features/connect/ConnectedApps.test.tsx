@@ -1,0 +1,92 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, expect, test, vi } from "vitest";
+import { dateTime } from "../../display";
+import { theme } from "../../theme";
+import { ConnectedApps } from "./ConnectedApps";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const CLAUDE = { id: "c-1", app: "Claude", created_at: "2026-12-20T15:04:00+00:00", last_used_at: "2026-12-28T09:30:00+00:00" };
+const CODE = { id: "c-2", app: "Claude Code", created_at: "2026-12-27T11:00:00+00:00", last_used_at: null };
+
+// The planner, as the section sees it. reads: every read of the list. sent: every change, by method and path.
+function show(first: unknown[], answer?: (method: string, url: string) => Response) {
+  const reads: string[] = [];
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method === "GET") reads.push(url);
+    else sent.push(`${method} ${url}`);
+    return Promise.resolve(answer?.(method, url) ?? respond({ connections: first }));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><ConnectedApps /></MemoryRouter></MantineProvider>);
+  return { reads, sent };
+}
+
+test("each connected app is listed with when it connected and when it was last used, and the address to give an app", async () => {
+  show([CODE, CLAUDE]);
+
+  const claude = await screen.findByTestId("connected-app-c-1");
+  expect(claude.textContent).toContain("Claude");
+  expect(claude.textContent).toContain(`Connected ${dateTime(CLAUDE.created_at)}`);
+  expect(claude.textContent).toContain(`Last used ${dateTime(CLAUDE.last_used_at)}`);
+  const code = screen.getByTestId("connected-app-c-2");
+  expect(code.textContent).toContain("Claude Code");
+  expect(code.textContent).toContain("Not used yet");
+  expect(within(claude).getByRole("button", { name: "Disconnect Claude" })).toBeTruthy();
+  expect(screen.getByTestId("mcp-address").textContent).toBe(`${window.location.origin}/mcp`);
+  expect(screen.getByRole("button", { name: "Copy the address" })).toBeTruthy();
+});
+
+test("Disconnect asks first, then takes the row away with no second read of the list", async () => {
+  const { reads, sent } = show([CODE, CLAUDE], (method) => respond({ connections: method === "DELETE" ? [CODE] : [CODE, CLAUDE] }));
+
+  fireEvent.click(within(await screen.findByTestId("connected-app-c-1")).getByRole("button", { name: "Disconnect Claude" }));
+  expect(sent).toEqual([]);
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Claude can no longer see your repos and goals or create goals.");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+
+  await waitFor(() => expect(screen.queryByTestId("connected-app-c-1")).toBeNull());
+  expect(screen.getByTestId("connected-app-c-2")).toBeTruthy();
+  expect(sent).toEqual(["DELETE /v1/me/connections/c-1"]);
+  expect(reads).toEqual(["/v1/me/connections"]);
+});
+
+test("a Disconnect that fails says why beside its button, and the app stays listed", async () => {
+  show([CLAUDE], (method) => (method === "DELETE" ? respond({ detail: "No connected app c-1." }, 404) : respond({ connections: [CLAUDE] })));
+
+  fireEvent.click(within(await screen.findByTestId("connected-app-c-1")).getByRole("button", { name: "Disconnect Claude" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+
+  const failed = await within(dialog).findByTestId("confirm-failed");
+  expect(failed.textContent).toContain("No connected app c-1.");
+  expect(screen.getByTestId("connected-app-c-1")).toBeTruthy();
+});
+
+test("with no app connected, the section says how to connect one", async () => {
+  show([]);
+
+  const none = await screen.findByTestId("connected-apps-none");
+  expect(none.textContent).toContain("No app is connected.");
+  const how = screen.getByTestId("connected-apps-how").textContent ?? "";
+  expect(how).toContain("add this address to it as an MCP server");
+  expect(screen.getByTestId("mcp-address").textContent).toBe(`${window.location.origin}/mcp`);
+  expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
+});
+
+test("a list that cannot be read says why, and still shows the address", async () => {
+  show([], () => respond({ detail: "Muxxy is restarting." }, 503));
+
+  expect((await screen.findByTestId("error-alert")).textContent).toContain("Muxxy is restarting.");
+  expect(screen.getByTestId("mcp-address").textContent).toBe(`${window.location.origin}/mcp`);
+  expect(screen.queryByTestId("connected-apps-none")).toBeNull();
+});
