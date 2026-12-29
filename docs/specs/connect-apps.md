@@ -107,6 +107,10 @@ out.
 
 `create_goal` takes the start, its source, and optionally repos, title, budget, autonomy and the stage to stop after.
 
+- **When an app uses Muxxy.** Claude can fix an issue or review a pull request itself, so the server tells an app to
+  start new work in Muxxy only when the person names Muxxy, or has said before that such work goes to it. A follow-up
+  on a goal already in the chat needs no name. The first sentence of each tool's description names
+  Muxxy, since an app may have other tools for repos and plans.
 - **Budget.** The saved one, or a lower one named in the chat. A higher one is refused, with a link to Settings. With
   none saved, the goal is refused whatever amount the app sends, with a link to Settings: nothing shows that the
   person chose the amount. Under `track`, every start is refused, as a watch is today, since no budget would hold.

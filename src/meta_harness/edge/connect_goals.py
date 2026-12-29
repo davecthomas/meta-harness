@@ -79,9 +79,10 @@ MERGES_ITSELF = ("full", "yolo")
 # The level that also approves its own plan (planner/yolo.py).
 APPROVES_ITSELF = "yolo"
 
-LIST_REPOS = "Lists the repos the person may name in a goal. It reads only, and costs nothing."
+LIST_REPOS = "Lists the repos the person may name in a Muxxy goal. It reads only, and costs nothing."
 LIST_GOALS = (
-    "Lists the person's own open goals, each with its status and a link to its page. It reads only, and costs nothing."
+    "Lists the person's own open goals in Muxxy, each with its status and a link to its page. It reads only, and "
+    "costs nothing."
 )
 CREATE_GOAL = (
     "Creates a goal in Muxxy for the person. A goal spends real money, up to its budget, so call this only when "
