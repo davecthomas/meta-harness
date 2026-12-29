@@ -48,21 +48,13 @@ person can call. Each needs its words, or a reason it has none, before Muxxy can
   - Logs, deploys, the version and who the person is: the planner has no client for the edge. A person reaches
     Logs and Deploys by opening their pages, which the page catalog holds. A later spec can give the edge a
     client and speak these routes.
-- **Agent Chat.** The chatroom service is its own app (`chatroom/service.py`). `tests/test_spoken_routes.py`
-  does not build it, so its routes are invisible. Add it beside the task, scheduler, event and edge apps. The
-  14 routes in `chatroom/api.py` and `GET /health` in `chatroom/service.py` each get a `Spoken` entry or an
-  `Unspoken` one with why. The 14 are: room, cleanup preview and run, entries, search, post, an entry's draft
-  read and ask, an entry's decision, a proposal's decision, set agents, retry setup, compare and stop a
-  comparison. They are `Unspoken` for now, with the edge's reason: the chatroom serves no `/v1/spoken` and the
-  planner has no client for it. The intake routes depend on `worker`, which `spoken.SERVICE_DEPENDENCIES` does
-  not name. Add `worker` to it so the callable rule leaves them out.
 - This spec empties `tests/spoken_waiting/tasks_and_others.txt` and deletes it.
 
 Paths: src/meta_harness/tasks/service.py, src/meta_harness/tasks/questions.py,
 src/meta_harness/tasks/approval_api.py, src/meta_harness/scheduler/service.py,
-src/meta_harness/events/service.py, src/meta_harness/edge/app.py, src/meta_harness/chatroom/api.py,
-src/meta_harness/chatroom/service.py, src/meta_harness/spoken.py, src/meta_harness/planner/talk_actions.py, tests/test_spoken_routes.py, tests/spoken_waiting/tasks_and_others.txt,
-tests/tasks, tests/scheduler, tests/events, tests/edge, tests/chatroom
+src/meta_harness/events/service.py, src/meta_harness/edge/app.py, src/meta_harness/spoken.py,
+src/meta_harness/planner/talk_actions.py, tests/test_spoken_routes.py, tests/spoken_waiting/tasks_and_others.txt,
+tests/tasks, tests/scheduler, tests/events, tests/edge
 
 ## Tests
 
@@ -73,7 +65,6 @@ tests/tasks, tests/scheduler, tests/events, tests/edge, tests/chatroom
 - Checking a task's budget again, `action: raise` with no amount, is `at_once`. `action: end` asks first.
   Raising the limit, which sends an amount, asks first.
 - The four approval routes are spoken or `Unspoken`.
-- Each of Agent Chat's person routes is spoken or `Unspoken`, and the route test reads the chatroom app.
 - "Retry the export button task", "Merge the export button task" and "Turn on the kill switch" are this
   build's key cases. The kill switch asks first.
 - Every edge route is `Unspoken`, with a reason.

@@ -20,13 +20,11 @@ declared, and the console handles the planner's `open` and `changed` frames.
     `plan`, `work`, `spend`, `settings`. A goal's plan is `/goals/:goal?tab=plan`. Its Work tab is
     `/goals/:goal?tab=work`.
   - the Repos page's tabs (`features/repos/tabs.ts`): `health` at `/repos`, `activity` at `/repos?tab=activity`,
-    `adr` at `/repos?tab=adr`, `settings` at `/repos?tab=settings`.
+    `settings` at `/repos?tab=settings`.
   - the task page's tabs, declared inline in `features/tasks/TaskPage.tsx`: `timeline`, `terminal`, `attempts`,
     `changes`, `checks`, `reviews`, `spend`. A task's Changes tab is `/tasks/:task?tab=changes`.
   - the Users page's tabs, declared in `features/admin/UsersPage.tsx`: `users` at `/sysadmin/users?tab=users`,
     `invites` at `/sysadmin/users?tab=invites`, `activity` at `/sysadmin/users?tab=activity`.
-- **Agent Chat** (`features/chatroom/index.tsx`) has a navigation entry, so it gets `phrases` like every other
-  entry. `says` is already set there. Do not add a second one.
 - **A goal's page and a task's page** are page entries that take a goal or a task: "open {goal}", "show {goal}'s
   plan", "show {task}".
 - **The pages frame.** `features/speech/pages.ts` builds the list a conversation is sent:
@@ -65,12 +63,12 @@ console/src/features/goals/tabs, console/src/features/goals/index.tsx, console/s
 console/src/features/tasks/TaskPage.tsx, console/src/features/tasks/index.tsx,
 console/src/features/admin, console/src/features/config, console/src/features/settings,
 console/src/features/overview, console/src/features/performance, console/src/features/help,
-console/src/features/chatroom/index.tsx, console/src/features/admin/UsersPage.tsx
+console/src/features/admin/UsersPage.tsx
 
 ## Tests
 
-- The pages frame holds every navigation entry and tab with its phrases, including Agent Chat and the Users
-  page's three tabs, and `may_open` for this person. A sysadmin's page is in the frame for a user, with
+- The pages frame holds every navigation entry and tab with its phrases, including the Users page's
+  three tabs, and `may_open` for this person. A sysadmin's page is in the frame for a user, with
   `may_open` false.
 - The console sends it right after the `commands` frame, as the socket opens.
 - `open` with `/goals/{id}?tab=plan` opens the goal page on its Plan tab, and the console answers `opened`.

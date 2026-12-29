@@ -41,7 +41,7 @@ as the person, reaches what the console's `run` tool does not, and it meets ever
 - **Each phrase gets a vector** from the embedding model of a new AI models job, `talk_find`, "Match what a person
   asks for". Register it in `config/ai_models.py` the way `similar_goals` is registered: `catalog="embedding"`,
   `fallback=False` (one model, since two embedding models' numbers cannot be compared), `optional=True`. Add it
-  to `derive()` so a new deployment gets a model. Add it to `ADDED_LATER`, as `talk` and `chatroom` are. A
+  to `derive()` so a new deployment gets a model. Add it to `ADDED_LATER`, as `talk` is. A
   saved models document with no `talk_find` key is then filled from `config/planner.json` by `upgraded`, and
   `ai_models.check` accepts it. Today a missing key is reported as "has no models list". The phrases are short,
   and the deployment pays for them. Without this, a site that saved its settings before the job existed can
