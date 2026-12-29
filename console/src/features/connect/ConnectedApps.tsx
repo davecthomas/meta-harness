@@ -22,7 +22,7 @@ export function ConnectedApps() {
         <Title order={2} size="h4">Connected apps</Title>
         <Refreshing on={refreshing} />
       </Group>
-      <Text size="sm" c="dimmed" mb="md">An AI app you connect, such as Claude, can see your repos and goals and create goals for you.</Text>
+      <Text size="sm" c="dimmed" mb="md">An AI app you connect, such as Claude, can see your repos, goals and plans. It can create goals for you, and change and approve their plans.</Text>
       <ErrorAlert error={error} more={more} />
       {!found && !error && <Loader size="sm" />}
       {apps?.length === 0 && <Text size="sm" mb="md" data-testid="connected-apps-none">No app is connected.</Text>}
@@ -57,7 +57,7 @@ function Connected({ app }: { app: ConnectedApp }) {
         label="Disconnect"
         aria-label={`Disconnect ${app.app}`}
         title={`Disconnect ${app.app}?`}
-        says={`${app.app} can no longer see your repos and goals or create goals. To use it with Muxxy again, connect it again.`}
+        says={`${app.app} can no longer see your repos, goals and plans, create goals or approve plans. To use it with Muxxy again, connect it again.`}
         onConfirm={(run) => run(api.disconnectApp(app.id))}
       />
     </Group>

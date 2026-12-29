@@ -1,5 +1,5 @@
-"""The tools a connected AI app calls at `/mcp`: the person's repos, their goals, and a new goal
-(docs/specs/connect-apps.md).
+"""The tools a connected AI app calls at `/mcp` for goals: `list_repos`, `list_goals` and `create_goal`
+(docs/specs/connect-apps.md). The tools for a goal's plan are in connect_plans.py.
 
 Each tool calls the planner's own routes as the person, with their role, as the console does. The limits a chat
 is held to live here, since the planner cannot tell a chat from the console, and the access token opens nothing but

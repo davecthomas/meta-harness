@@ -53,8 +53,10 @@ export function ConnectPage() {
           <div>
             <Text size="sm">If you allow it, {found.app} can:</Text>
             <List size="sm" withPadding>
-              <List.Item>See your repos and your goals</List.Item>
+              <List.Item>See your repos, your goals and their plans</List.Item>
               <List.Item>Create goals, which spend up to your saved budget</List.Item>
+              <List.Item>Change a goal's plan, and ask Muxxy to plan it again, which costs money</List.Item>
+              <List.Item>Approve a plan, which starts work that spends the goal's budget</List.Item>
             </List>
           </div>
           <Group gap="sm" align="flex-start" aria-busy={action.busy || undefined}>

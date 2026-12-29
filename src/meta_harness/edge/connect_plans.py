@@ -1,5 +1,5 @@
-"""The tools a connected AI app calls at `/mcp` for a goal's plan: read it, change it, have it planned again and
-approve it (docs/specs/connect-apps.md, part 2).
+"""The tools a connected AI app calls at `/mcp` for a goal's plan: `get_plan` reads it, `edit_plan` changes it,
+`plan_again` has it planned again and `approve_plan` approves it (docs/specs/connect-apps.md, part 2).
 
 Each tool calls the planner's own plan routes as the person, as the console does. What holds a chat lives here,
 since the planner cannot tell a chat from the console:

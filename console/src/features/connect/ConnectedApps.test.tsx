@@ -51,7 +51,7 @@ test("Disconnect asks first, then takes the row away with no second read of the 
   fireEvent.click(within(await screen.findByTestId("connected-app-c-1")).getByRole("button", { name: "Disconnect Claude" }));
   expect(sent).toEqual([]);
   const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("Claude can no longer see your repos and goals or create goals.");
+  expect(dialog.textContent).toContain("Claude can no longer see your repos, goals and plans, create goals or approve plans.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
 
   await waitFor(() => expect(screen.queryByTestId("connected-app-c-1")).toBeNull());

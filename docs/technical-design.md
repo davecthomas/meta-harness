@@ -727,14 +727,17 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   It uses a ticket that works only for the stream and expires in five minutes.
 - **Conversations.** A conversation with Muxxy is a WebSocket, which connects straight to Cloud Run too, with a
   ticket that works only for it ([Talk with Muxxy](#talk-with-muxxy)).
-- **Connected apps.** An AI app such as Claude Code calls Muxxy's tools at `/mcp` (`edge/connect_mcp.py`): it lists the
-  user's repos and goals and creates goals (`edge/connect_goals.py`). The app signs in with OAuth
-  (`edge/connect_oauth.py`). The user presses Allow on the console's `/connect` page, which needs their session. The app
-  gets an access token that works for an hour and opens only `/mcp`, and a refresh token that changes on each use. The
-  edge signs each value with a key made for its kind from `MH_SESSION_KEY` (`edge/connect_tokens.py`). The planner
-  keeps each connection in `planner.app_connection` (`planner/connections.py`), with hashes and no token. The edge
-  asks it on every call, so Disconnect in Settings works at once. The limits on what an app may do are in
-  [the spec](specs/connect-apps.md).
+- **Connected apps.** An AI app such as Claude Code calls Muxxy's tools at `/mcp` (`edge/connect_mcp.py`): it lists
+  the user's repos and goals and creates goals (`edge/connect_goals.py`), and it reads, changes, plans again and
+  approves a goal's plan (`edge/connect_plans.py`). Each plan tool reaches only a goal the user owns. Each change
+  names the plan version the user read, and the planner refuses it when a newer one exists (`planner/plans.py`
+  `NotNewest`). An app approves only where the goal's budget stops its work and a person merges each pull request. The
+  app signs in with OAuth (`edge/connect_oauth.py`). The user presses Allow on the console's `/connect` page, which
+  needs their session. The app gets an access token that works for an hour and opens only `/mcp`, and a refresh token
+  that changes on each use. The edge signs each value with a key made for its kind from `MH_SESSION_KEY`
+  (`edge/connect_tokens.py`). The planner keeps each connection in `planner.app_connection`
+  (`planner/connections.py`), with hashes and no token. The edge asks it on every call, so Disconnect in Settings
+  works at once. The limits on what an app may do are in [the spec](specs/connect-apps.md).
 - **Logs for admins.** `GET /v1/admin/logs` reads the services' and the edge's logs from Cloud Logging
   (`edge/logs.py`), 500 entries a page, newest first. Google allows 60 reads a minute for each project, so the Logs
   page reads an older page only when someone scrolls to it, and Follow reads only the newest page. An older page is
