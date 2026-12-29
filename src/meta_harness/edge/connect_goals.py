@@ -20,24 +20,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
-from mcp_types import CallToolResult, TextContent, ToolAnnotations
+from mcp_types import CallToolResult, ToolAnnotations
 from pydantic import Field
 
 from meta_harness import display, remote
-from meta_harness.edge.connect_mcp import Caller, caller_of
+from meta_harness.edge import connect_tools
+from meta_harness.edge.connect_mcp import Caller
 from meta_harness.edge.connect_oauth import Connections, PlannerAway
+from meta_harness.edge.connect_tools import AsThePerson, Said
+from meta_harness.edge.connect_tools import refused as _refused
 
-log = logging.getLogger("meta_harness.edge")
-
-# The longest a tool waits. Firebase Hosting ends a request at 60 seconds.
-WAIT_SECONDS = 40.0
 # The goals a list holds at most, newest first.
 LIST_MOST = 100
 # A goal that is over: the tools list the open ones.
@@ -155,7 +152,6 @@ MAY_EXIST = (
     "Muxxy did not answer in time, so it may have made the goal. Call list_goals to look before you try again, "
     "so you do not make it twice."
 )
-TOO_SLOW = "Muxxy took too long to answer, and created nothing. Try again in a minute."
 NO_GOALS = "You have no open goals."
 NO_REPOS = "There are no repos to name yet. Add one in Muxxy: {repos}"
 MADE = "Created the goal {title}. Budget: {budget}. Autonomy: {level}."
@@ -165,38 +161,6 @@ LOWERED = (
     "It runs at Standard: your saved autonomy is {saved}, which merges with nobody asked. You can raise it on the "
     "goal's page."
 )
-
-
-class AsThePerson:
-    """The planner, asked as the person an app is connected for, with their role, as the console's requests are."""
-
-    def __init__(self, planner: remote.Remote, service_key: str) -> None:
-        self._planner = planner
-        self._signed = remote.bearer(service_key)
-
-    async def ask(self, caller: Caller, method: str, path: str, **sent: Any) -> Any:
-        """The planner's answer to one call.
-
-        Raises:
-            remote.Refused: The planner refused, with its words in `detail`.
-            remote.Unreachable: It gave no answer.
-        """
-        headers = {**self._signed, "X-MH-Actor": caller.who, "X-MH-Role": caller.role}
-        return await self._planner.call(method, path, headers=headers, **sent)
-
-
-@dataclass
-class Said:
-    """What a tool answers: text for the app's model, the same facts as data, and how it ended, for the log."""
-
-    text: str
-    facts: dict[str, Any] | None = None
-    refused: bool = False
-    ended: str = ""
-
-
-def _refused(text: str, ended: str = "refused") -> Said:
-    return Said(text, refused=True, ended=ended)
 
 
 @dataclass
@@ -314,35 +278,9 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
     """
 
     def page(context: Context, path: str) -> str:
-        """A console page's address."""
-        base = console or str(getattr(context.request_context.request, "base_url", "")).rstrip("/")
-        return f"{base}{path}"
+        return connect_tools.page(console, context, path)
 
-    async def run(
-        name: str, context: Context, work: Callable[[Caller], Awaitable[Said]], late: Callable[[], Said]
-    ) -> CallToolResult:
-        """Runs one tool for whoever called it, within the time a tool has, and writes down how it ended.
-
-        late: what to answer when the time ran out.
-        """
-        caller = caller_of(context)
-        try:
-            async with asyncio.timeout(WAIT_SECONDS):
-                said = await work(caller)
-        except TimeoutError:
-            said = late()
-        except remote.Refused as err:
-            # The planner's own refusal, passed on as written.
-            said = _refused(err.detail or str(err))
-        except (remote.Unreachable, PlannerAway) as err:
-            said = _refused(str(err), "no answer")
-        log.info("%s's app ran %s: %s", caller.who, name, said.ended)
-        return CallToolResult(
-            content=[TextContent(text=said.text)], structured_content=said.facts, is_error=said.refused
-        )
-
-    def too_slow() -> Said:
-        return _refused(TOO_SLOW, "too slow")
+    run, too_slow = connect_tools.run, connect_tools.too_slow
 
     @server.tool(description=LIST_REPOS, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
     async def list_repos(ctx: Context) -> CallToolResult:

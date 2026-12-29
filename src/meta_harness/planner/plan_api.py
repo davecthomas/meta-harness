@@ -416,6 +416,9 @@ def register(
                 "invalid_said": plans.said(plan, list(goal.get("repos") or [])),
                 # Every part of the goal is already done: nothing to build, and nothing to plan again.
                 "already_done": plans.all_done(plan),
+                # Its open questions about a task that loosens a guard, which only a person in Muxxy answers: a
+                # connected app tells its person so (edge/connect_plans.py).
+                "guard_gaps": plans.guard_gaps(plan),
                 # Each new task with its size and spend limit. Read-only: a save ignores `limit_usd` (DraftIn).
                 "drafts": plan_view.sized_drafts(plan, by_size),
                 "provenance": provenance(events, plan),

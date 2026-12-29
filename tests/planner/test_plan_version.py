@@ -337,6 +337,7 @@ def _asks_about_a_guard(client, events, tasks) -> dict:
     _end(events, tasks, task, [draft("store"), draft("api")], [GUARD, OPEN])
     shown = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert shown["plan"]["gaps"] == [GUARD, OPEN]
+    assert shown["plan"]["guard_gaps"] == [GUARD], "the plan says which questions only a person in Muxxy answers"
     return goal
 
 

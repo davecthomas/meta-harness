@@ -1,0 +1,95 @@
+"""What the tools at `/mcp` share (connect_goals.py, connect_plans.py; docs/specs/connect-apps.md): how a tool asks
+the planner as the person, what it answers, where a console page is, and the one way a tool runs.
+
+A tool runs within the time a tool has, since Firebase Hosting ends a request at 60 seconds. The planner's own
+refusal is passed on as written. The log names the person, the tool and how it ended, and nothing a tool was sent
+or answered.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from mcp.server.mcpserver import Context
+from mcp_types import CallToolResult, TextContent
+
+from meta_harness import remote
+from meta_harness.edge.connect_mcp import Caller, caller_of
+from meta_harness.edge.connect_oauth import PlannerAway
+
+log = logging.getLogger("meta_harness.edge")
+
+# The longest a tool waits. Firebase Hosting ends a request at 60 seconds.
+WAIT_SECONDS = 40.0
+
+TOO_SLOW = "Muxxy took too long to answer, and created nothing. Try again in a minute."
+
+
+class AsThePerson:
+    """The planner, asked as the person an app is connected for, with their role, as the console's requests are."""
+
+    def __init__(self, planner: remote.Remote, service_key: str) -> None:
+        self._planner = planner
+        self._signed = remote.bearer(service_key)
+
+    async def ask(self, caller: Caller, method: str, path: str, **sent: Any) -> Any:
+        """The planner's answer to one call.
+
+        Raises:
+            remote.Refused: The planner refused, with its words in `detail`.
+            remote.Unreachable: It gave no answer.
+        """
+        headers = {**self._signed, "X-MH-Actor": caller.who, "X-MH-Role": caller.role}
+        return await self._planner.call(method, path, headers=headers, **sent)
+
+
+@dataclass
+class Said:
+    """What a tool answers: text for the app's model, the same facts as data, and how it ended, for the log."""
+
+    text: str
+    facts: dict[str, Any] | None = None
+    refused: bool = False
+    ended: str = ""
+
+
+def refused(text: str, ended: str = "refused") -> Said:
+    """A tool's refusal, with how it ended for the log."""
+    return Said(text, refused=True, ended=ended)
+
+
+def too_slow() -> Said:
+    """What a tool answers when its time ran out before it sent anything that changes something."""
+    return refused(TOO_SLOW, "too slow")
+
+
+def page(console: str, context: Context, path: str) -> str:
+    """A console page's address. console: the console's address, or "" for the address the request came to."""
+    base = console or str(getattr(context.request_context.request, "base_url", "")).rstrip("/")
+    return f"{base}{path}"
+
+
+async def run(
+    name: str, context: Context, work: Callable[[Caller], Awaitable[Said]], late: Callable[[], Said] = too_slow
+) -> CallToolResult:
+    """Runs one tool for whoever called it, within the time a tool has, and writes down how it ended.
+
+    late: what to answer when the time ran out.
+    """
+    caller = caller_of(context)
+    try:
+        async with asyncio.timeout(WAIT_SECONDS):
+            said = await work(caller)
+    except TimeoutError:
+        said = late()
+    except remote.Refused as err:
+        # The planner's own refusal, passed on as written.
+        said = refused(err.detail or str(err))
+    except (remote.Unreachable, PlannerAway) as err:
+        said = refused(str(err), "no answer")
+    log.info("%s's app ran %s: %s", caller.who, name, said.ended)
+    return CallToolResult(content=[TextContent(text=said.text)], structured_content=said.facts, is_error=said.refused)

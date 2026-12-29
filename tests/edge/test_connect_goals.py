@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness.edge import app as edge
-from meta_harness.edge import connect_goals, connect_oauth, talk
+from meta_harness.edge import connect_oauth, connect_tools, talk
 from meta_harness.edge.directory import Directory
 
 from .connecting import (
@@ -250,7 +250,7 @@ def test_both_protocol_revisions_list_and_call_a_tool_with_no_session(client, pl
         assert listed.headers["content-type"].startswith("application/json"), "plain JSON, no stream"
         assert "mcp-session-id" not in listed.headers
         tools = {each["name"]: each for each in listed.json()["result"]["tools"]}
-        assert set(tools) == {"list_repos", "list_goals", "create_goal"}
+        assert set(tools) == {"list_repos", "list_goals", "create_goal", "get_plan"}
         # Each says whether it only reads, and what it costs.
         assert tools["list_repos"]["annotations"]["readOnlyHint"] is True
         assert tools["list_goals"]["annotations"]["readOnlyHint"] is True
@@ -545,15 +545,15 @@ def test_a_create_cut_off_after_it_was_sent_says_the_goal_may_exist(client, plan
     """The tool's own limit can pass while the planner still works on the goal: that is no answer too."""
     import asyncio
 
-    asks = connect_goals.AsThePerson.ask
+    asks = connect_tools.AsThePerson.ask
 
     async def slow_to_make(self: Any, caller: Any, method: str, path: str, **sent: Any) -> Any:
         if method == "POST":
             await asyncio.sleep(30)
         return await asks(self, caller, method, path, **sent)
 
-    monkeypatch.setattr(connect_goals, "WAIT_SECONDS", 0.5)
-    monkeypatch.setattr(connect_goals.AsThePerson, "ask", slow_to_make)
+    monkeypatch.setattr(connect_tools, "WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(connect_tools.AsThePerson, "ask", slow_to_make)
 
     made = tool(client, token, "create_goal", DESCRIBED)
 
@@ -569,8 +569,8 @@ def test_a_tool_that_waits_too_long_says_so_and_sends_nothing_again(client, plan
     async def slow(*args: Any, **kwargs: Any) -> Any:
         await asyncio.sleep(30)
 
-    monkeypatch.setattr(connect_goals, "WAIT_SECONDS", 0.05)
-    monkeypatch.setattr(connect_goals.AsThePerson, "ask", slow)
+    monkeypatch.setattr(connect_tools, "WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(connect_tools.AsThePerson, "ask", slow)
     for name, arguments in (("list_repos", {}), ("list_goals", {}), ("create_goal", DESCRIBED)):
         late = tool(client, token, name, arguments)
         assert late["refused"] and "Try again" in late["text"], name
