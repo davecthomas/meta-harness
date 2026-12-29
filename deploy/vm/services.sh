@@ -37,11 +37,6 @@ GATEWAY_IMAGE_REPO=ghcr.io/davecthomas/ai-api-unified-http
 GATEWAY_SLOTS=${GATEWAY_SLOTS:-/etc/meta-harness}
 # The release the serving gateway ran before this update swapped it, for a rollback.
 GATEWAY_REPLACED=
-# The template of Chatroom's two slots, which the release before installed. This release has no Chatroom
-# (retire_chatroom).
-CHATROOM_UNIT=${CHATROOM_UNIT:-/etc/systemd/system/mh-chatroom@.service}
-# Set once this update stopped a Chatroom that ran, for a rollback.
-CHATROOM_RETIRED=
 
 # shared_port NAME: the port NAME serves on, which its two slots share; nothing for a unit with no HTTP server.
 shared_port() {
@@ -51,8 +46,6 @@ shared_port() {
     tasks) echo 8302 ;;
     planner) echo 8303 ;;
     scheduler) echo 8304 ;;
-    # Only a rollback to the release before starts it (rollback).
-    chatroom) echo 8305 ;;
     sandbox-agent) echo 8306 ;;
   esac
   return 0
@@ -530,26 +523,6 @@ rollback_slot() {
   return $?
 }
 
-# retire_chatroom: stops and disables both Chatroom slots of the release before, then removes their template, so no
-# boot starts one. It does nothing on a server with no template, so it is safe to run again. An update runs it before
-# the planner changes, since Chatroom calls the planner. A later release deletes it, once every server has run this one.
-retire_chatroom() {
-  local slot
-  [ -f "$CHATROOM_UNIT" ] || return 0
-  for slot in 1 2; do
-    # An added server has the template and never ran a slot: a rollback starts none there.
-    if systemctl is-enabled -q "mh-chatroom@$slot" 2>/dev/null || systemctl is-active -q "mh-chatroom@$slot"; then
-      CHATROOM_RETIRED=yes
-    fi
-    stop_slot "mh-chatroom@$slot"
-  done
-  stopped mh-chatroom@1 || return 1
-  stopped mh-chatroom@2 || return 1
-  rm -f "$CHATROOM_UNIT" || return 1
-  systemctl daemon-reload || return 1
-  log "stopped Chatroom and removed its unit: this release has none"
-}
-
 # handover_of DIR: the launcher in the release at DIR. A release from before it moved into the package keeps it in
 # deploy/vm, and a rollback to one copies that.
 handover_of() {
@@ -699,7 +672,6 @@ update_services() {
   deploy_window started
   systemctl start mh-postgres mh-temporal
   [ "$mode" = rollback ] || apply_migrations
-  retire_chatroom
   # Units start from this commit's release from here on. Not before the migrations: a unit that crashed and
   # restarted then would run code a rollback does not restart.
   use_release "$REL"
@@ -811,10 +783,6 @@ rollback() {
     systemctl restart "$unit"
     healthy "$unit" "$(port_of "$unit")" || healthy_all=false
   done
-  # The update stopped Chatroom, and the release it goes back to has one: install_units put its template back.
-  if [ -n "$CHATROOM_RETIRED" ] && [ -f "$back/deploy/vm/units/mh-chatroom@.service" ]; then
-    swap_slot chatroom || healthy_all=false
-  fi
   rollback_gateway "$back" || healthy_all=false
   if [ "$healthy_all" = true ]; then
     log "rolled back to $PREVIOUS"

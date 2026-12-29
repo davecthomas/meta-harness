@@ -1,1 +1,0 @@
-The reader is the developer who owns this room, and they have not read this code. Say what happens in plain words and name each thing by what it does. Keep file, function, route, setting and flag names out of `text`, `why` and `alternative`. Keep it brief. Tone: $tone. Use the voice examples for rhythm only. Draw facts only from the records.

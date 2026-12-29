@@ -96,7 +96,7 @@ def test_the_network_lets_in_these_ports_from_these_places_and_nothing_else() ->
         rules[name] = (sources, _listed("target_tags", body), _listed("ports", body))
     assert rules == {
         "mh-allow-iap-ssh": (["35.235.240.0/20"], ["mh-vm", "mh-server"], ["22"]),
-        "mh-allow-edge": (["var.subnet_range"], ["mh-vm"], ["8301-8305"]),
+        "mh-allow-edge": (["var.subnet_range"], ["mh-vm"], ["8301-8304"]),
         "mh-allow-server-to-gateway": (["mh-server"], ["mh-vm"], ["8080"]),
         "mh-allow-vm-to-server": (["mh-vm"], ["mh-server"], ["8306", "8091-8099"]),
     }
@@ -1517,11 +1517,11 @@ def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services(monkey
     from meta_harness.run_service.egress_check import guarded_ports
 
     monkeypatch.delenv("MH_GUARDED_PORTS", raising=False)
-    services = [8301, 8302, 8303, 8304, 8305]
+    services = [8301, 8302, 8303, 8304]
     assert guarded_ports() == [8080, *services]
     script = (ROOT / "deploy/vm/host-firewall.sh").read_text()
     assert "-i br-+" in script and "--dst-type LOCAL --limit-iface-in" in script and "-j DROP" in script
-    assert "8080,8301:8305" in script and "iptables -C" in script, "the rule is added once, however often boot runs"
+    assert "8080,8301:8304" in script and "iptables -C" in script, "the rule is added once, however often boot runs"
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
     assert boot.index('"$MH/deploy/vm/host-firewall.sh"') < boot.index("systemctl enable mh-postgres"), (
         "the rule is in place before a service starts"

@@ -3,7 +3,6 @@
 
     POST /v1/repo-guidance/seen   keep the repo's AGENTS.md as a coding run read it; returns the waiting rules
     POST /v1/repo-guidance/take   propose waiting rules with the task whose run adds them
-    GET  /v1/repo-guidance/decided   no rules, for a run service from before
 
 Only a control-plane service may call them: a person's token is refused.
 """
@@ -11,7 +10,7 @@ Only a control-plane service may call them: a person's token is refused.
 import asyncio
 from collections.abc import Callable
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound, owners, spoken
@@ -57,15 +56,3 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
         `standard`."""
         _service_only()
         return {"rules": await asyncio.to_thread(lessons.take, body.repo, body.task_id, body.ids)}
-
-    @app.get(
-        "/v1/repo-guidance/decided",
-        openapi_extra=spoken.route(spoken.Unspoken("A run asks this for itself as it starts, never a person.")),
-    )
-    async def repo_guidance_decided(
-        repo: str = Query(min_length=1, max_length=300), who: str = Depends(operator)
-    ) -> dict:
-        """No rules: `{rules: []}`. The run service restarts last in a deploy, and one from before asks this for each
-        run until then (tests/test_compat.py LEGACY)."""
-        _service_only()
-        return {"rules": []}

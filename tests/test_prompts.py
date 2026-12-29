@@ -127,18 +127,6 @@ def _named_in_code() -> set[str]:
 
 # Prompts the release before still renders while a deploy restarts the services. A later pull request deletes them.
 FOR_THE_RELEASE_BEFORE: set[str] = {
-    "adr-decision",
-    "adr-input",
-    "adr-reader",
-    "chatroom-input",
-    "chatroom-name",
-    "chatroom-reader",
-    "chatroom-turn-v2",
-    "guidance-decided",
-    "guidance-decision",
-    "guidance-decision-over",
-    "guidance-decision-under",
-    "guidance-decisions",
     "talk",
     "goal-update",
     "goal-update-v2",

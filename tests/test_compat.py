@@ -62,15 +62,6 @@ LEGACY: dict[str, str] = {
         "recorded before MergeResult.held was sent. Ends once no run workflow that started before PR #1847's deploy "
         "(1.93.3) is running."
     ),
-    "src/meta_harness/planner/lessons_api.py::repo_guidance_decided": (
-        "A run service from before asks for a repo's decided rules as each run starts, and it restarts last in a "
-        "deploy: the route answers that there are none. Ends once production runs a release whose run service does not "
-        "ask."
-    ),
-    "src/meta_harness/planner/repo_rules.py::ORIGINS": (
-        "The reads leave out a planner.repo_rule row whose origin is `decision`, which an earlier release wrote. Ends "
-        "once no such row is left."
-    ),
     "src/meta_harness/planner/document_fix.py::_OLD_UNREAD": (
         "The lead the code before kept on a fix's why when its document could not be read after it merged. Ends once "
         "no planner.document_fix row's why starts with it."

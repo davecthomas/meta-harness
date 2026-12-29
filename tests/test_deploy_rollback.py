@@ -31,20 +31,16 @@ def _git(*args: str, cwd: Path) -> str:
     ).stdout.strip()
 
 
-def _repo(
-    path: Path, commits: int, touched: str = "", files: tuple[str, ...] | list[str] = (), dropped: str = ""
-) -> list[str]:
+def _repo(path: Path, commits: int, touched: str = "", files: tuple[str, ...] | list[str] = ()) -> list[str]:
     """A repo of COMMITS commits; TOUCHED, a file path, also changes in each commit after the first; FILES, file
-    paths, are in every commit; DROPPED, a file path, is in the first alone."""
+    paths, are in every commit."""
     path.mkdir()
     _git("init", "--quiet", "--initial-branch=main", cwd=path)
     shas = []
-    for name in (*files, *([dropped] if dropped else [])):
+    for name in files:
         (path / name).parent.mkdir(parents=True, exist_ok=True)
         (path / name).write_text("unit\n")
     for n in range(commits):
-        if dropped and n:
-            (path / dropped).unlink(missing_ok=True)
         (path / "app.py").write_text(f"version = {n}\n")
         if touched and n:
             (path / touched).parent.mkdir(parents=True, exist_ok=True)
@@ -101,8 +97,6 @@ systemctl() {
       echo active >"$UNITS_STATE/$unit" ;;
     stop) echo "$*" >>"$CALLS"; echo inactive >"$UNITS_STATE/$unit" ;;
     enable | disable) echo "$1 $unit" >>"$CALLS" ;;
-    is-enabled) [ "$(state "$unit")" = active ] || [[ " ${ENABLED:-} " == *" $unit "* ]] ;;
-    daemon-reload) echo daemon-reload >>"$CALLS" ;;
   esac
 }
 # Each active unit listens on its port: a gateway slot's socket is held inside its container, under a process of
@@ -162,8 +156,6 @@ curl() {
 # each, as a commit with slot units runs them.
 SERVICES_NAMES = ("events", "tasks", "planner", "scheduler")
 SLOT_UNITS = [f"deploy/vm/units/mh-{name}@.service" for name in SERVICES_NAMES]
-# The template of a service only the release before had.
-CHATROOM_UNIT = "deploy/vm/units/mh-chatroom@.service"
 
 
 def _running(units: Path, slots: bool) -> None:
@@ -195,23 +187,18 @@ def _update(
     releases: bool = False,
     extra: str = "",
     slots: bool = False,
-    chatroom: bool = False,
 ) -> tuple[int, list[str], str, str, str]:
     """Runs update_services for the commit after PREVIOUS, with the ERR trap boot.sh sets. BROKEN: the service whose
     health check fails on the new commit. RELEASES: both commits have a release, and the link points at the previous
     one, as once the deploy has releases. SLOTS: both commits run the services in slots, and slot 1 of each runs;
-    else the previous commit ran them from their units from before slots. CHATROOM: the previous commit also ran
-    Chatroom, in slot 1, and its template is installed. EXTRA: more stand-ins."""
+    else the previous commit ran them from their units from before slots. EXTRA: more stand-ins."""
     mh, gw = tmp_path / "mh", tmp_path / "gw"
-    previous, new = _repo(mh, 2, files=SLOT_UNITS if slots else (), dropped=CHATROOM_UNIT if chatroom else "")
+    previous, new = _repo(mh, 2, files=SLOT_UNITS if slots else ())
     _repo(gw, 1)
     if releases:
         (tmp_path / "current").symlink_to(_ready_release(tmp_path, previous))
         _ready_release(tmp_path, new)
     _running(tmp_path / "units", slots)
-    if chatroom:
-        (tmp_path / "units" / "mh-chatroom@1").write_text("active\n")
-        (tmp_path / "chatroom.service").touch()
     calls = tmp_path / "calls"
     calls.touch()
     (tmp_path / "expected").write_text(EXPECTED)
@@ -222,7 +209,7 @@ set -eEuo pipefail
 MH={mh} GW={gw} PREVIOUS={previous} NEW={new} CALLS={calls} BROKEN={broken} BROKEN_ALWAYS={"yes" if broken_always else ""}
 {_releases(tmp_path)} REL={tmp_path / "releases" / new} UNITS_STATE={tmp_path / "units"}
 EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
-HEALTH_TRIES=2 CHATROOM_UNIT={tmp_path / "chatroom.service"}
+HEALTH_TRIES=2
 source {SERVICES}
 {STUBS}
 {extra}
@@ -725,7 +712,6 @@ def _slots(tmp_path: Path, body: str, active: dict[str, str] | None = None, slot
 set -eEuo pipefail
 MH={tmp_path / "mh"} GW={tmp_path} CALLS={calls} NEW=
 UNITS_STATE={units} GATEWAY_SLOTS={slot_dir} GATEWAY_RELEASES={tmp_path / "gw-releases"} HEALTH_TRIES=2
-CHATROOM_UNIT={tmp_path / "chatroom.service"}
 REL={tmp_path / "rel"}
 source {SERVICES}
 {STUBS}
@@ -776,82 +762,6 @@ def test_each_service_slot_shares_its_port_and_listens_on_the_own_port_the_updat
 def test_the_sample_restarts_the_same_services_in_deploy_order() -> None:
     sample = (ROOT / "samples/temporal-run-task/stack.sh").read_text()
     assert f"for service in {' '.join(SERVICES_NAMES)}; do" in sample
-
-
-def test_an_update_stops_chatroom_before_any_service_changes_and_removes_its_template(tmp_path: Path) -> None:
-    """The release before ran Chatroom, which calls planner routes this release has not. Its slot leaves the boot
-    first: a template that goes while a slot is enabled leaves a link systemd cannot disable."""
-    code, calls, _head, _previous, new = _update(tmp_path, slots=True, chatroom=True)
-
-    assert code == 0, calls
-    gone = [calls.index(c) for c in ("disable mh-chatroom@1", "stop --no-block mh-chatroom@1", "daemon-reload")]
-    assert gone == sorted(gone) and gone[-1] < calls.index(f"start mh-events@2 {new}")
-    assert "disable mh-chatroom@2" in calls and not any(c.startswith("start mh-chatroom") for c in calls)
-    assert (tmp_path / "units" / "mh-chatroom@1").read_text().strip() == "inactive"
-    assert not (tmp_path / "chatroom.service").exists()
-    # A slot that crashed after the link moved would start this release, which has no such command.
-    services = SERVICES.read_text()
-    update = services[services.index("update_services() {") :]
-    assert update.index("retire_chatroom") < update.index('use_release "$REL"')
-
-
-def test_an_update_that_fails_starts_chatroom_again_from_the_release_before(tmp_path: Path) -> None:
-    # The units of the commit the clone is on, as install_units copies them.
-    installs = f"""
-install_units() {{
-  echo "install units $(git -C "$MH" rev-parse HEAD)" >>"$CALLS"
-  [ ! -f "$1/{CHATROOM_UNIT}" ] || touch "$CHATROOM_UNIT"
-}}
-"""
-    code, calls, _head, previous, _new = _update(tmp_path, "planner", slots=True, chatroom=True, extra=installs)
-
-    assert code == 3, calls
-    started = calls.index(f"start mh-chatroom@1 {previous}")
-    assert calls.index("stop --no-block mh-chatroom@1") < calls.index(f"install units {previous}") < started
-    assert "health 8315/health" in calls[started:] and "enable mh-chatroom@1" in calls[started:]
-    assert (tmp_path / "chatroom.service").exists(), "the next update takes it away again"
-    assert calls[-1] == "window ended rolled_back"
-
-
-def test_an_update_that_fails_before_it_stops_chatroom_leaves_it_running(tmp_path: Path) -> None:
-    code, calls, *_ = _update(tmp_path, slots=True, chatroom=True, extra="apply_migrations() { return 1; }")
-
-    assert code == 3 and not any("chatroom" in call for call in calls), calls
-    assert (tmp_path / "units" / "mh-chatroom@1").read_text().strip() == "active"
-
-
-@pytest.mark.parametrize(
-    ("installed", "active", "enabled", "ran"),
-    [
-        (False, {}, "", ""),
-        (True, {"mh-chatroom@2": "active"}, "", "yes"),
-        # A slot between its crashes, or one a boot has not started yet.
-        (True, {}, "mh-chatroom@1", "yes"),
-        # An added server gets every template and runs no service.
-        (True, {}, "", ""),
-    ],
-)
-def test_stopping_chatroom_does_nothing_where_it_never_was_and_nothing_the_second_time(
-    tmp_path: Path, installed: bool, active: dict[str, str], enabled: str, ran: str
-) -> None:
-    template = tmp_path / "chatroom.service"
-    if installed:
-        template.touch()
-    body = 'retire_chatroom; echo "ran=$CHATROOM_RETIRED"; echo again >>"$CALLS"; retire_chatroom'
-    run, calls, states = _slots(tmp_path, f'ENABLED="{enabled}"\n{body}', active)
-
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert f"ran={ran}\n" in run.stdout, "a rollback starts it again only where it ran"
-    assert calls[-1] == "again", "the second time finds no template"
-    assert (len(calls) > 1) is installed and not template.exists()
-    assert set(states.values()) <= {"inactive"}
-
-
-def test_every_boot_and_every_added_server_stops_chatroom_too() -> None:
-    boot = (ROOT / "deploy/vm/boot.sh").read_text().split('if [ "$MODE" = boot ]; then')[1]
-    assert boot.index("retire_chatroom ||") < boot.index("systemctl restart mh-postgres")
-    server = (ROOT / "deploy/vm/boot-server.sh").read_text()
-    assert "retire_chatroom" in server.split("start_server() {")[1].split("\n}\n")[0]
 
 
 def test_a_swap_stops_a_slot_that_was_restarting_so_only_the_new_one_stays_enabled(tmp_path):
