@@ -1,6 +1,6 @@
 """The planner service and its part of the REST API: goals.
 
-    GET, POST  /v1/goals                      list goals, or create one
+    GET, POST  /v1/goals                      list goals, or those closest in meaning to a search (goal_search.py), or create one
     GET, PATCH /v1/goals/{id}                 a goal with its issues, or change any field an operator set on it
     GET        /v1/goals/{id}/issues          each issue with its task status, pull request, PR state and checks
     POST       /v1/goals/{id}/pause, /resume, /cancel   resume also starts a goal saved without starting
@@ -61,6 +61,7 @@ from typing import Any, Literal, cast
 
 import psycopg
 from fastapi import Depends, FastAPI, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
@@ -175,6 +176,7 @@ from meta_harness.planner import (
     sizing,
     suggestions,
     updates,
+    goal_search,
     similar_goals,
     talk_catalog,
     sizing_api,
@@ -251,15 +253,18 @@ from meta_harness import spend, spoken
 
 # What a person can say to read the goal list. Each status has the words the console shows for it (status.ts).
 GOAL_LIST_SPOKEN = spoken.Spoken(
-    "Lists the goals you can see, with where each stands. Filter by status, by System health goals or by only yours.",
+    "Lists the goals you can see, with where each stands, or the ones closest in meaning to your words. Filter by "
+    "status, by System health goals or by only yours.",
     (
         "how are my goals doing",
         "how are the System health goals doing",
         "list my goals",
-        "which goals are active",
         "show the goals that are out of budget",
+        "find goals about {q}",
+        "search my goals for {q}",
     ),
     takes={
+        "q": spoken.Input.words(),
         "status": spoken.Input.choice(
             spoken.Choice(("reviewing",), "reviewing"),
             spoken.Choice(("planning",), "planning"),
@@ -2753,7 +2758,7 @@ def create_app(
                 "Finds goals and tasks whose text holds the words you say.",
                 (
                     "search for {q}",
-                    "find goals about {q}",
+                    "find goals and tasks with the words {q}",
                     "look up {q}",
                 ),
                 takes={"q": spoken.Input.words()},
@@ -3575,7 +3580,7 @@ def create_app(
 
     @app.get("/v1/goals", openapi_extra=spoken.route(GOAL_LIST_SPOKEN))
     @inbound.lists_every_goal
-    def list_goals(
+    async def list_goals(
         status: str | None = None,
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
@@ -3583,32 +3588,53 @@ def create_app(
         sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created"] | None = None,
         descending: bool = False,
         system_health: bool | None = None,
+        q: str = Query("", max_length=goal_search.SEARCH_CHARS),
         who: str = Depends(operator),
     ) -> dict:
         """One page of the goals the asker may see, newest first: their own, and for a sysadmin every user's, the
         one list that reads so (inbound.lists_every_goal). mine: only the goals the asker may change (Only mine on
         the Goals page, and every other list of goals in the console). sort: one of store.GOAL_SORT_NAMES, ordering
         every goal the filters match before the page is cut. system_health: true answers only System health goals, for
-        a sysadmin alone; false leaves them out."""
-        if system_health and not owners.asking_admin():
-            raise inbound.NotAllowed("Only a sysadmin can see System health goals.")
+        whoever reads them (access_levels.SYSTEM_GOAL); false leaves them out. q: a text to search by meaning. Of every
+        goal the filters match, the goal_search.MOST closest to it come back, the closest first, each with its
+        `similarity`, and the order and the page do not apply."""
+        if system_health and not owners.reads_area(access_levels.SYSTEM_GOAL):
+            raise inbound.NotAllowed(
+                "Only a sysadmin or a Muxxy dev can see System health goals.", "List your own goals instead."
+            )
         statuses = status.split(",") if status else None
-        with app.state.pool.connection() as conn:
+
+        def everyone() -> list[dict]:
+            with app.state.pool.connection() as conn:
+                return store.page_goals(conn, statuses, None, 0, mine=mine, system_health=system_health)[0]
+
+        def page() -> dict:
             if sort in store.WORKED_OUT_SORTS:
-                everyone, total = store.page_goals(conn, statuses, None, 0, mine=mine, system_health=system_health)
-                goals = worked_out_page(everyone, sort, descending, limit, offset)
+                matching = everyone()
+                goals, total = worked_out_page(matching, sort, descending, limit, offset), len(matching)
             else:
-                goals, total = store.page_goals(
-                    conn,
-                    statuses,
-                    limit,
-                    offset,
-                    mine=mine,
-                    sort=sort,
-                    descending=descending,
-                    system_health=system_health,
-                )
-        return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
+                with app.state.pool.connection() as conn:
+                    goals, total = store.page_goals(
+                        conn,
+                        statuses,
+                        limit,
+                        offset,
+                        mine=mine,
+                        sort=sort,
+                        descending=descending,
+                        system_health=system_health,
+                    )
+            return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
+
+        # Every read of the database runs on the threads a plain `def` route runs on, so a list is served as one is,
+        # and a search holds no thread while the model answers.
+        if not (words := q.strip()):
+            return await run_in_threadpool(page)
+        model = await run_in_threadpool(lambda: str(similar_goals.settings().get("model") or ""))
+        found = await goal_search.closest(words, await run_in_threadpool(everyone), model, gateway_transport)
+        shown = await run_in_threadpool(rows, [goal for _, goal in found])
+        near = [{**goal, "similarity": similarity} for goal, (similarity, _) in zip(shown, found, strict=True)]
+        return {"goals": near, "total": len(near), "offset": 0, "limit": goal_search.MOST}
 
     def worked_out_page(everyone: list[dict], sort: str, descending: bool, limit: int, offset: int) -> list[dict]:
         """The page of these goals (newest first) ordered by a value `rows` works out: the owner's name, the cost

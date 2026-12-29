@@ -1,7 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Button, Chip, CloseButton, Group, SegmentedControl, Select, Stack, TextInput } from "@mantine/core";
-import { useDebouncedValue } from "@mantine/hooks";
-import { IconSearch } from "@tabler/icons-react";
+import { Button, Chip, Group, SegmentedControl, Select, Stack } from "@mantine/core";
+import { SearchField } from "../../components/SearchField";
 import { KINDS } from "./HealthCard";
 import { DEFAULTS, isDefault, SEEN, SORTS, VIEWS, type Counts, type Filters } from "./healthQuery";
 
@@ -17,23 +15,6 @@ export function HealthFilters({ filters, counts, kinds, services, onChange, onCl
   onChange: (next: Filters, typing?: boolean) => void;
   onClear: () => void;
 }) {
-  const [typed, setTyped] = useState(filters.q);
-  const [settled, cancel] = useDebouncedValue(typed, 250);
-  // The search last written to the address, so a search changed there (Clear filters, Back) fills the box again.
-  const written = useRef(filters.q);
-  useEffect(() => {
-    if (settled === written.current) return;
-    written.current = settled;
-    onChange({ ...filters, q: settled }, true);
-  }, [settled]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (filters.q === written.current) return;
-    // Changed outside the box: what was typed and not yet written is dropped, not written over it.
-    cancel();
-    written.current = filters.q;
-    setTyped(filters.q);
-  }, [filters.q]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const set = (more: Partial<Filters>) => onChange({ ...filters, ...more });
   const n = (count: number | undefined) => ` ${count ?? 0}`;
   // A service the address names that no problem names now is kept, so the field shows what was picked.
@@ -42,14 +23,12 @@ export function HealthFilters({ filters, counts, kinds, services, onChange, onCl
   return (
     <Stack gap="xs" mb="md" data-testid="health-filters">
       <Group gap="sm" wrap="wrap" align="flex-end">
-        <TextInput
+        <SearchField
           size="xs"
-          aria-label="Search problems"
+          label="Search problems"
           placeholder="Search messages, services, paths, tasks and goals"
-          leftSection={<IconSearch size={14} />}
-          value={typed}
-          onChange={(e) => setTyped(e.currentTarget.value)}
-          rightSection={typed ? <CloseButton size="sm" aria-label="Clear search" onClick={() => setTyped("")} /> : null}
+          value={filters.q}
+          onSearch={(q) => onChange({ ...filters, q }, true)}
           style={{ flex: "1 1 260px" }}
         />
         <Select

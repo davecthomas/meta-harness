@@ -307,7 +307,8 @@ models (`planner/key_check.py`). It runs none.
 
 The HTTP Gateway, `ai-api-unified-http`, is a service that gives any program ai-api-unified over HTTP. pi and its
 client are written in TypeScript, so they cannot load the Python library. The planner, the Task Manager and the
-worker's writing pass also use the gateway for single model calls. Similar-goal search uses it for embeddings.
+worker's writing pass also use the gateway for single model calls. The Goals page's search and the similar goals
+check use it for embeddings.
 
 **Why Muxxy uses it.** An agent needs a model, but code in its sandbox must never hold a provider key. The gateway
 holds the keys and gives each run limited access in their place.
@@ -6191,6 +6192,26 @@ column and no Only mine. System Health Goals lists the goals Muxxy runs on itsel
 a Muxxy dev, who reads them, the ones they read. A canceled goal offers its delete checkbox only when its row lists
 `delete`.
 
+**Search by meaning.** The box beside the status tabs finds goals by what they are about, whatever words they use.
+`GET /v1/goals?q=` (200 characters at most) reads every goal the other filters match, held to what the asker may
+read. It answers the 10 closest, the closest first, as the list's own rows with a `similarity` from 0 to 1. `sort`,
+`descending`, `limit` and `offset` do not apply, and there is no cut-off. `planner/goal_search.py` compares the text
+with each goal's title and description by cosine. One `ai.embed` call, under the asker's own `Work`, embeds the text
+and each goal with no vector of its text as it is now by the current model. The module keeps new vectors in
+`planner.goal_embedding` as the deployment's work, since a person may read a goal they may not change. The model is
+the job "Find similar goals", and that check's `enabled` switch does not turn search off. New goal's similar goals
+check ranks goals with the same module. With `q`, the route reads the database on worker threads and holds none of
+them while it waits for the gateway.
+
+The search is in the address (`?q=`). It runs once typing pauses, or on Enter, which also repeats the search shown.
+With no status picked, it looks through every goal and the tabs show All. A picked status and Only mine narrow it.
+The Goals page asks for `system_health=false` and System Health Goals for `true`, so the 10 come from the goals the
+page shows. The route takes `true` from whoever reads those goals: a sysadmin or a Muxxy dev. The same table shows
+the goals found, with a Similarity column after Goal and no sorting. The read is `once` (see
+[Console rules](#console-rules)): a goal that changes shows in place, and no change starts a search. A search that
+fails keeps the goals shown and says why. Clearing the box brings the list back as it was. Talk with Muxxy runs the
+same search ("find goals about exports"), since the route's spoken entry takes `q`.
+
 ### Console rules
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
@@ -6288,8 +6309,11 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that fails is closed and
   opened again at once with a new ticket, since its ticket lasts minutes and the edge ends a stream after an
   hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
-  on its first read, and the lists holding a row whose own read failed, are read again whole. Only the store runs a
-  described read, and only the store reads again when the tab comes back into view. `data.test.tsx` fails any
+  on its first read, and the lists holding a row whose own read failed, are read again whole. A read whose every
+  answer is a paid model call says `once`, as the goal search does. The store reads it when a part starts to show it
+  or a person asks, and never for a change, a stream that opened or a failure. A change or a new stream reads the
+  rows it holds, each alone. Only the store runs a described read, and only the store reads again when the tab comes
+  back into view. `data.test.tsx` fails any
   other file that does either, and any file that tells other pages of a change with an event on `window`. A send
   is described the same way, with `send(path, init, about)`: whether its answer is a
   task's or a goal's row, which row it deleted, and what else it changes. Only `useAction` (`action.ts`) runs

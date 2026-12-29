@@ -11,10 +11,8 @@ from __future__ import annotations
 from meta_harness import spoken
 from meta_harness import errors
 import asyncio
-import hashlib
 import json
 import logging
-import math
 import re
 from collections.abc import Callable
 from typing import Any, LiteralString, cast
@@ -26,8 +24,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import access_levels, db, owners
 from meta_harness.config import kinds
-from meta_harness.planner import goal_types, planning, store
-from meta_harness import ai, work
+from meta_harness.planner import goal_search, goal_types, planning, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -83,51 +80,22 @@ def check_settings() -> None:
         raise RuntimeError(f"the planning configuration's similar_goals is not usable: {'; '.join(problems)}")
 
 
-def cosine(a: list[float], b: list[float]) -> float:
-    """How alike two vectors point, from -1 to 1; 0 when either has no length or they differ in size."""
-    if len(a) != len(b):
-        return 0.0
-    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(x * x for x in b))
-    return sum(x * y for x, y in zip(a, b, strict=True)) / norm if norm else 0.0
-
-
-def _hash(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def _text(goal: dict) -> str:
-    """What a goal is compared by: its title and its description."""
-    return f"{goal.get('title') or ''}\n{goal.get('statement') or ''}".strip()
-
-
 def open_goals() -> list[dict]:
-    """Each open goal whoever is asking may change, with its stored embedding when it has one: a user's own. It
-    once read every user's, and New goal showed one user the titles of another's goals. A goal they may only read,
-    such as a goal Muxxy runs on itself for a Muxxy dev, is not compared: each goal shown gets an event in its
-    history, and its vector is kept on it."""
+    """Each open goal whoever is asking may change: a user's own. It once read every user's, and New goal showed one
+    user the titles of another's goals. A goal they may only read, such as a goal Muxxy runs on itself for a Muxxy
+    dev, is not compared: each goal shown gets an event in its history."""
     mine = owners.goal_clause("g.id")
     where, values = (f" AND {mine[0]}", mine[1]) if mine else ("", [])
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         query = (
             f"SELECT g.id, g.title, g.statement, g.status, g.started_at, {goal_types.columns('g')}, g.created_at, "
-            "g.updated_at, g.owner, g.created_by, g.repos, e.model, e.vector, e.text_hash "
-            "FROM planner.goal g LEFT JOIN planner.goal_embedding e ON e.goal_id = g.id "
+            "g.updated_at, g.owner, g.created_by, g.repos FROM planner.goal g "
             f"WHERE g.status = ANY(%s){where} ORDER BY g.created_at"
         )
         # The owner's clause is this code's own text (owners.goal_clause); every value is a parameter.
         cur.execute(cast("LiteralString", query), (list(store.OPEN_GOAL_STATUSES), *values))
         found = cur.fetchall()
     return owners.held(found)
-
-
-def _keep(goal_id: str, model: str, vector: list[float], text_hash: str) -> None:
-    with db.session(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.goal_embedding (goal_id, model, vector, text_hash) VALUES (%s, %s, %s, %s) "
-            "ON CONFLICT (goal_id) DO UPDATE SET model = EXCLUDED.model, vector = EXCLUDED.vector, "
-            "text_hash = EXCLUDED.text_hash, made_at = now()",
-            (goal_id, model, vector, text_hash),
-        )
 
 
 async def similar(
@@ -149,14 +117,7 @@ async def similar(
     goals = [g for g in await asyncio.to_thread(open_goals) if g["id"] != besides]
     if not goals:
         return {**none, "checked": True}
-    # A goal's vector is made the first time it is compared, and again when its description or the model changed.
-    stale = [g for g in goals if g["vector"] is None or g["model"] != model or g["text_hash"] != _hash(_text(g))]
-    made = await ai.embed(work.current(), "embed", model, [text, *(_text(g) for g in stale)], transport=transport)
-    mine = made[0]
-    for goal, vector in zip(stale, made[1:], strict=True):
-        goal["vector"] = vector
-        await asyncio.to_thread(_keep, goal["id"], model, vector, _hash(_text(goal)))
-    scored = sorted(((cosine(mine, list(g["vector"])), g) for g in goals), key=lambda found: found[0], reverse=True)
+    scored = await goal_search.compare(text, goals, model, transport)
     close = [(score, g) for score, g in scored if score >= float(config["cutoff"])][: int(config["most"])]
     return {
         **none,

@@ -38,7 +38,8 @@ test("the shell signs in, shows the navigation, and opens the page for the path"
   for (const name of ["Overview", "Goals", "Tasks", "New goal"]) {
     expect(screen.getAllByRole("link", { name }).length).toBeGreaterThan(0);
   }
-  expect(within(screen.getByRole("main")).getByText(/No open goal yet\./)).toBeTruthy();
+  // With no goal open, the page settles on the goals that were met.
+  expect(await within(screen.getByRole("main")).findByText(/No goal is met yet\./)).toBeTruthy();
   // New goal sits just above Goals, and Help at the foot of the pane, after every page's entry.
   const pane = Array.from(document.querySelectorAll("nav a")).map((a) => a.textContent);
   expect(pane.indexOf("New goal")).toBe(pane.indexOf("Goals") - 1);

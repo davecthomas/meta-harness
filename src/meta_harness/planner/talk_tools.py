@@ -33,7 +33,7 @@ from meta_harness.planner import membership
 from meta_harness.planner import goal_moves
 from meta_harness.planner import needs as needs_list
 from meta_harness.planner import talk_catalog, talk_form
-from meta_harness.planner.similar_goals import cosine
+from meta_harness.planner.goal_search import cosine
 
 log = logging.getLogger("meta_harness.planner.talk")
 

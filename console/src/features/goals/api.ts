@@ -743,6 +743,14 @@ export interface NextStepsRead {
 // The columns `GET /v1/goals` sorts by (`sort`, with `descending`).
 export type GoalSort = "title" | "user" | "status" | "cost" | "budget" | "source" | "label" | "repos" | "created";
 export interface GoalOrder { sort: GoalSort; descending: boolean }
+// A list of goals, or what a search found: the closest goals, the closest first, with how close each is to the search,
+// from 0 to 1, by its id. It is kept beside the rows, which every list holding a goal shares.
+export interface GoalsShown extends Page<Goal> { similarity?: Record<string, number> }
+// The longest search the planner takes (planner/goal_search.py SEARCH_CHARS).
+export const SEARCH_MOST = 200;
+
+// Whether a goal is one these filters of the goal list keep.
+const inFilters = (statuses: string[], mine: boolean) => (goal: Goal) => (!statuses.length || statuses.includes(goal.status)) && (!mine || goal.mine !== false);
 
 export const goalsApi = {
   // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent. mine: only the
@@ -758,12 +766,37 @@ export const goalsApi = {
           kind: "goal",
           // A list the server sorts by a column other than the newest is read again when a goal changes, so the goal
           // moves to its new place.
-          holds: order && !(order.sort === "created" && order.descending) ? undefined : (goal: Goal) => (!statuses.length || statuses.includes(goal.status)) && (!mine || goal.mine !== false),
+          holds: order && !(order.sort === "created" && order.descending) ? undefined : inFilters(statuses, mine),
           of: (page) => page.items,
           put: pageWith,
         },
       },
       (r: { goals: Goal[]; total: number }) => ({ items: listed<Goal>(r, "goals"), total: r.total }),
+    ),
+  // The goals closest in meaning to the search, of those the same filters would list (planner/goal_search.py). system:
+  // only the goals System health started, or none of them, so the closest are picked from the goals the page shows. Each
+  // search is a paid model call, so it is read `once`: a goal that changes is read alone.
+  searchGoals: (q: string, statuses: string[], mine: boolean, system: boolean): Read<GoalsShown> =>
+    read<GoalsShown>(
+      "/v1/goals" + query({ q, status: statuses.join(","), mine: mine ? "true" : undefined, system_health: String(system) }),
+      {
+        on: GOAL_ROW,
+        once: true,
+        rows: {
+          kind: "goal",
+          holds: inFilters(statuses, mine),
+          of: (page) => page.items,
+          put: (page, items) => ({ ...page, ...pageWith(page, items) }),
+        },
+      },
+      (r: { goals: (Goal & { similarity: number })[]; total: number }) => {
+        const found = listed<Goal & { similarity: number }>(r, "goals");
+        return {
+          items: found.map(({ similarity: _similarity, ...goal }) => goal as Goal),
+          total: r.total,
+          similarity: Object.fromEntries(found.map((goal) => [goal.id, goal.similarity])),
+        };
+      },
     ),
   // The goals that have not ended: one read for every part that shows them, each picking its own. page: which
   // page of the most one read serves. A part that must see every open goal reads them all (openGoals.ts).
