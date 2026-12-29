@@ -165,9 +165,9 @@ test("the page opens on the decisions to approve, with the discussions behind a 
   expect(screen.getByRole("heading", { name: "Decisions to approve (2)" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Approved decisions" }).getAttribute("href")).toBe("/repos?tab=adr");
   expect(card.getByRole("heading", { name: written.title })).toBeTruthy();
-  expect(card.getByText(`Decision:`).parentElement?.textContent).toBe(`Decision: ${written.stands}`);
+  expect(card.getByText("Decision:").parentElement?.textContent).toBe(`Decision: ${written.stands}`);
   expect(card.getByText("Why:").parentElement?.textContent).toBe(`Why: ${written.why}`);
-  expect(card.getByText(dateTimeWithZone(at)).parentElement?.textContent).toContain(ticket.repo_name);
+  expect(card.getByText(dateTimeWithZone(at), { selector: "time" }).parentElement?.textContent).toContain(ticket.repo_name);
   expect(card.getAllByRole("button").map((button) => button.textContent)).toEqual(expect.arrayContaining(["Approve", "Delete"]));
   expect(card.getByText("More detail").closest("details")?.open).toBe(false);
   expect(screen.queryByRole("textbox")).toBeNull();
