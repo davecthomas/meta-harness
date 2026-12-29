@@ -167,11 +167,27 @@ def test_a_proposal_answers_a_richer_statement_and_saves_nothing(world, spend_in
     assert (asked["engine"], asked["model"]) == ("claude", "claude-haiku-4-5")
     assert STATEMENT in asked["prompt"] and "github:o/r#1" in asked["prompt"]
     assert '"project": "VL"' in asked["prompt"] and '"label": "speed"' in asked["prompt"]
-    for part in ("out of scope", "how success is checked", "constraints", "questions"):
-        assert part in asked["system_prompt"]
+    # The model is told what the planner settles, so it asks none of it, and how many questions it may ask.
+    assert "ask nothing the planner can find or decide" in asked["system_prompt"]
+    assert "Most statements need no question" in asked["system_prompt"]
+    assert asked["response_schema"]["properties"]["questions"]["description"].startswith("At most 2 questions")
     # The model call's own record, which the Costs page counts, names the goal: only the request's body does.
     [tried] = spend_in_memory.tries
     assert (tried.purpose, str(tried.usd), tried.goal_id, tried.repo) == ("write", "0.004", "g-1", REPO)
+
+
+@pytest.mark.parametrize("sent, shown", [(0, 0), (1, 1), (2, 2), (5, 2), (10, 2)])
+def test_a_proposal_asks_two_questions_at_most(world, spend_in_memory, sent, shown):
+    """Nothing has read the repository when these are asked, and none has a button: a person sees the first
+    two, however many the model sent."""
+    client, _, gateway, _, _ = world
+    questions = [f"Does it mean reading {n}?" for n in range(sent)]
+    gateway.responses = [ok({**ANSWER, "questions": questions})]
+
+    answered = client.post("/v1/goals/enrich", json={"statement": STATEMENT}, headers=OPERATOR)
+
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["questions"] == questions[:shown]
 
 
 def test_a_proposal_for_no_goal_is_a_cost_of_no_goal_and_of_its_repo(world, spend_in_memory):

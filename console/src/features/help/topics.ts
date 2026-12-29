@@ -236,7 +236,7 @@ export const TOPICS: Topic[] = [
         ],
       },
       { kind: "text", text: "When the goal takes only the issues assigned to Muxxy, Muxxy writes the description when you press Continue. The description says that the goal runs those issues." },
-      { kind: "text", text: "To change the title, press the pencil beside it at the top of the page. Improve with AI adds detail to the description. Undo brings back your earlier text." },
+      { kind: "text", text: "To change the title, press the pencil beside it at the top of the page. Improve with AI rewrites the description so it is clear. It asks a question only when the description could mean different work. Undo brings back your earlier text." },
       { kind: "text", text: "If similar goals are turned on, Muxxy may show open goals of yours that look like this one. If it asks whether one is the same work, choose an answer to continue." },
       { kind: "heading", text: "A goal that watches a label" },
       { kind: "text", text: "A goal that watches a label takes in each open issue with that label, as it appears. It plans and fixes each one. Its autonomy level decides who approves each plan and whether each fix merges. The goal keeps a budget for each month. It ends when you stop watching and its work is done." },
