@@ -246,7 +246,7 @@ test("agent-chat sits right after talk, is for readers of Agent Chat, and its pa
   show("/help/talk-and-agent-chat", accessOf({ areas: { chatroom: "read" } }));
   const section = document.getElementById("agent-chat")!;
   expect(within(section).getByRole("link", { name: "Agent Chat" }).getAttribute("href")).toBe("/chatroom");
-  expect(section.textContent).toContain("your architects discuss the design choices in your goals.");
+  expect(section.textContent).toContain("your architects settle the design choices in your goals.");
 });
 
 test("a topic of Agent Chat shows only to its readers", () => {

@@ -109,7 +109,7 @@ test("Show replaced adds the replaced decisions, which nobody can change", async
 
 test("with no decisions the tab says how to make one", async () => {
   show([]);
-  expect((await screen.findByTestId("no-decisions")).textContent).toBe("No decisions yetOpen Agent Chat and choose Log ADR on a post.");
+  expect((await screen.findByTestId("no-decisions")).textContent).toBe("No decisions yetOpen Agent Chat to approve one.");
 });
 
 test("a failed read says so and shows no empty list", async () => {

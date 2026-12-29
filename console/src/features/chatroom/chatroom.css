@@ -26,6 +26,9 @@
 .chat-lane button:disabled { pointer-events: none; }
 .chat-lane svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .chat-room [hidden] { display: none; }
+.chat-discussions { margin-top: var(--mantine-spacing-lg); scroll-margin-top: calc(var(--app-shell-header-height, 72px) + 1rem); }
+.chat-discussions > button { margin-bottom: var(--mantine-spacing-sm); }
+.chat-offer .chat-text { max-width: 80ch; }
 .chat-layout {
   display: grid;
   grid-template-columns: clamp(17rem, 33%, 25rem) minmax(0, 1fr);

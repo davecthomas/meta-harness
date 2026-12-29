@@ -29,6 +29,8 @@ export interface Room {
   agents: Agent[];
   tasks: { id: string; repo: string; title: string }[];
   model: string | null;
+  // The models the ADR agent tries, in order.
+  decision_model?: string | null;
   day: Balance;
   month: Balance;
   next_check: string | null;
@@ -125,6 +127,9 @@ export interface CleanupThread extends Pick<Entry, "root_id" | "repo_name" | "at
   second_repo_name: string | null;
 }
 
+// What a deletion names a thread by. One that changed since is kept.
+export type ThreadVersion = Pick<CleanupThread, "root_id" | "seen" | "draft" | "personal" | "decision">;
+
 interface Post {
   repo: string;
   kind: PostKind;
@@ -187,6 +192,22 @@ export interface DecisionDraft {
   failed: string | null;
 }
 
+// One decision that waits for its owner's approval, with the thread it came from.
+export interface Offer {
+  // The thread's first post.
+  entry: Entry;
+  posts: number;
+  // The ADR agent is writing the decision, and `draft` is null until it has.
+  writing: boolean;
+  draft: Written | null;
+  // Whether the viewer may add a decision to the repo, and the name of its rules file.
+  adds: boolean;
+  file: string;
+  // The last post of the thread the draft was written for. A save sends it back.
+  seen: number;
+  thread: ThreadVersion;
+}
+
 // A decision names the ADR agent's draft, or has its owner's own words.
 export type Ruling = { seen: number } & (
   | { verdict: Verdict; text: string; why: string }
@@ -205,8 +226,9 @@ const post = (body: object) => ({ method: "POST", body: JSON.stringify(body) });
 
 export const chatroomApi = {
   chatRoom: room,
+  chatOffers: (repo_id?: string) => read<{ offers: Offer[]; revision: number }>(`${base}/offers${query({ repo_id })}`, { on: ["chatroom", "account", "config"] }),
   chatCleanup: (repo_id?: string) => read<{ threads: CleanupThread[] }>(`${base}/cleanup${query({ repo_id })}`, { on }),
-  deleteChatThreads: (threads: Pick<CleanupThread, "root_id" | "seen" | "draft" | "personal" | "decision">[]) =>
+  deleteChatThreads: (threads: ThreadVersion[]) =>
     send<{ deleted: string[] }>(`${base}/cleanup`, post({ threads, confirm: true }), { changes: decisionChanges }),
   chatEntries: (filters: Filters, through?: number, before?: number) => {
     const { view, repo_id, category, kind, thread_of } = filters;
