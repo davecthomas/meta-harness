@@ -1,18 +1,27 @@
 # Created by the meta-harness in run t-08ea31be07bf:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""Goal enrichment: a model proposes a more detailed goal statement, and the operator accepts an edited one.
+"""Goal enrichment: a model rewrites a goal's statement so it reads one way, and the operator accepts an edited one.
 
     POST /v1/goals/enrich             {statement, goal_id?, title?, repos, tracker?, project?, label?, issues}
-                                      a richer statement, what was added and why, and questions for the operator
+                                      the rewritten statement, what was added and why, and at most
+                                      MAX_QUESTIONS questions for the operator
     POST /v1/goals/{id}/enrich/accept {statement}: save the edited statement on the goal
 
-The planner, the sizing and every task read a goal's statement, so a thin one costs at every step. A proposal
-asks one model, through the HTTP Gateway's /v1/structured, to state the goal's outcome, scope, what is out of
-scope, how success is checked, its constraints and which issues it covers. Whatever the model would have to
-assume goes into the questions, never into the statement as fact. The model and its limits are
-config/planner.json's goal_enrich, checked when the routes are registered at startup. The call goes through
-`retrying.async_transport`, and a proposal is safe to send again: it saves nothing. The proposal then goes
-through the outbound pipeline, so the writing pass runs on it before the operator reads it.
+The planner, the plan's review and the repo picker read a goal's statement, so an unclear one costs at each of
+them. A proposal asks one model, through the HTTP Gateway's /v1/structured, to say the goal's outcome and what
+the input says of its scope, checks and limits. It adds no fact, writes no sentence about what is unsaid and
+repeats no field the goal already holds.
+
+This model reads the form and nothing else, and the planner reads the repository next. So the model asks nothing
+the planner can find or decide: where the code is, how to build the change, how success is checked, what is out
+of scope. A question is for a statement that names no outcome, or that reads two ways that lead to different
+work. Most statements get none, and MAX_QUESTIONS is the most one gets. The planner asks the rest on its plan,
+with answers to press (plan_questions.py).
+
+The model and its limits are config/planner.json's goal_enrich, checked when the routes are registered at
+startup. The call goes through `retrying.async_transport`, and a proposal is safe to send again: it saves
+nothing. The proposal then goes through the outbound pipeline, so the writing pass runs on it before the
+operator reads it.
 
 The model call and the writing pass's rewrites are costs of the goal when goal_id is given, else of no goal. A model
 that fails after its retries answers 502 with a sentence the console shows; the goal is left as it was.
@@ -45,10 +54,12 @@ from meta_harness import ai, work
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 # The longest statement a goal takes (service.GoalIn, GoalPatch).
 STATEMENT_CHARS = 4000
-# The longest issue body the model reads, and the most added items and questions kept.
+# The longest issue body the model reads, and the most added items kept.
 BODY_CHARS = 2000
 MAX_ADDED = 12
-MAX_QUESTIONS = 10
+# The most questions a proposal asks. They are asked before anything has read the repository, and each is
+# reading for a person with no button to press, so only what changes which work gets done is asked here.
+MAX_QUESTIONS = 2
 # Goals whose statement no longer changes: reopen one first.
 ENDED = ("met", "canceled")
 
@@ -59,13 +70,13 @@ ENRICH_SCHEMA = {
             "type": "string",
             "description": (
                 f"The goal statement, rewritten, in plain prose under {STATEMENT_CHARS - 500} characters. It "
-                "states the outcome, the scope, what is out of scope, how success is checked, the constraints, "
-                "and which of the listed issues the goal covers. Only facts the input gives."
+                "says the outcome, then what the input says about scope, checks and limits. Only facts the "
+                "input gives, and no sentence about what it leaves unsaid."
             ),
         },
         "added": {
             "type": "array",
-            "description": "Each thing the new statement says that the old one did not.",
+            "description": "Each thing the new statement says that the old one did not. Empty when it adds nothing.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -80,8 +91,9 @@ ENRICH_SCHEMA = {
             "type": "array",
             "items": {"type": "string"},
             "description": (
-                "Questions only the operator can answer: each thing the statement needs that the input does not "
-                "say. Empty when nothing is unknown."
+                f"At most {MAX_QUESTIONS} questions whose answer changes which work gets done, and that the "
+                "planner cannot settle by reading the repository: the statement names no outcome, or it reads "
+                "two ways that lead to different work. Empty for most statements."
             ),
         },
     },
@@ -193,7 +205,8 @@ async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tupl
 
 
 async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = None) -> Proposal:
-    """One model call that proposes a richer statement, then the writing pass on what it wrote.
+    """One model call that rewrites the statement, then the writing pass on what it wrote. Keeps the first
+    MAX_QUESTIONS questions, whatever the model sent.
 
     Raises:
         EnrichError: The gateway is not set, cannot be reached, refused, or the model gave no usable answer.
@@ -304,8 +317,8 @@ def register(
 
     @app.post("/v1/goals/enrich", openapi_extra=spoken.route(ENRICH_SPOKEN))
     async def enrich_goal(body: EnrichIn, who: str = Depends(operator)) -> dict:
-        """A richer statement for the goal, what was added and why, and questions only the operator can
-        answer. Saves nothing. A named goal carries its cost, so only whoever may change that goal asks.
+        """The goal's statement rewritten to read one way, what was added and why, and the few questions the
+        planner cannot settle. Saves nothing. A named goal carries its cost, so only whoever may change that goal asks.
         404 for an unknown goal_id; 502 when the model fails, saying what to do."""
         goal = await asyncio.to_thread(load, body.goal_id, access_levels.CHANGE) if body.goal_id else None
         known = known_of(body, goal)

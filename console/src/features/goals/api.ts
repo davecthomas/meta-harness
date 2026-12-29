@@ -614,7 +614,7 @@ export interface EnrichRequest {
   issues?: { ref: string; title?: string; body?: string }[];
 }
 
-// A more detailed statement a model proposes, what it added and why, and questions only the operator can answer.
+// The statement as a model rewrote it, what it added and why, and the few questions the planner cannot settle.
 export interface GoalProposal {
   goal_id: string | null;
   statement: string;

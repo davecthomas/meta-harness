@@ -85,11 +85,12 @@ test("the description is replaced at once, with the open questions under it and 
   newGoal(() => respond(PROPOSAL), asked);
   await typeAndImprove("Fix the save bugs");
 
-  await screen.findByTestId("improve-done");
+  expect((await screen.findByTestId("improve-done")).textContent).toBe("Rewritten. Undo");
   expect(description().value).toBe(PROPOSAL.statement);
   expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   expect(screen.queryByTestId("improve-proposal")).toBeNull();
-  expect(screen.getByTestId("improve-questions").textContent).toContain("Which release must the fix ship in?");
+  // One question reads as one.
+  expect(screen.getByTestId("improve-questions").textContent).toBe("Open questionAnswer it in the description.Which release must the fix ship in?");
   expect(asked[0]).toMatchObject({ statement: "Fix the save bugs", repos: ["o/a"] });
 });
 

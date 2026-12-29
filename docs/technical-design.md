@@ -1183,6 +1183,12 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Keep each ask small and consistent.** One action handles many stuck tasks. Each page has one sentence for a
   plan's decision (`actions.plan_decision`), and its parts update together. New goal compares a goal with the open
   ones.
+- **Ask before planning only what planning cannot settle.** Improve with AI reads the goal's form and nothing else,
+  and the planner reads the repository next. So Improve with AI asks two questions at most, and only when a
+  description names no outcome or reads two ways that lead to different work (`planner/enrich.py`,
+  `config/prompts/improve-goal.txt`). It writes no sentence about what a description leaves unsaid. The planner finds
+  where the code is, writes each task's checks and asks its own questions on the plan, each with a button. On
+  2026-12-29 a one-sentence description came back with eight questions, and the planner could settle each one.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 

@@ -9,10 +9,11 @@ import { api } from "../../api";
 import type { EnrichRequest, GoalProposal } from "./api";
 import { SubTitle } from "../../components/ui";
 
-// "Improve with AI" beside a goal's description. A model writes a more detailed statement and it replaces the
-// description at once: the operator asked for it, so there is no proposal to compare and accept. What was
-// there is one click away (Undo), and the questions only the operator can answer are listed under the field,
-// to be answered in the description itself. A failed call leaves the description as it was typed.
+// "Improve with AI" beside a goal's description. A model rewrites the statement so it reads one way, and it
+// replaces the description at once: the operator asked for it, so there is no proposal to compare and accept.
+// What was there is one click away (Undo). The service sends two questions at most, and only what the planner
+// cannot settle by reading the repository: they are listed under the field, to be answered in the description
+// itself. A failed call leaves the description as it was typed.
 export function ImproveGoal({
   statement,
   context,
@@ -73,10 +74,10 @@ export function ImproveGoal({
         >
           Improve with AI
         </Button>
-        {!statement.trim() && <Text size="xs" c="dimmed">Write a description first, then a model can add detail.</Text>}
+        {!statement.trim() && <Text size="xs" c="dimmed">Write a description first, then a model can make it clearer.</Text>}
         {done && (
           <Text size="sm" c="dimmed" data-testid="improve-done">
-            Rewritten with more detail.{" "}
+            Rewritten.{" "}
             <Anchor component="button" type="button" size="sm" disabled={undoing.busy} onClick={() => void undo(done.original)}>Undo</Anchor>
           </Text>
         )}
@@ -97,8 +98,8 @@ export function ImproveGoal({
       )}
       {done && done.questions.length > 0 && (
         <Stack gap={4} data-testid="improve-questions">
-          <SubTitle>Open questions</SubTitle>
-          <Text size="xs" c="dimmed">Answer these in the description.</Text>
+          <SubTitle>{done.questions.length === 1 ? "Open question" : "Open questions"}</SubTitle>
+          <Text size="xs" c="dimmed">{done.questions.length === 1 ? "Answer it in the description." : "Answer these in the description."}</Text>
           <List size="sm" spacing={2}>
             {done.questions.map((q, i) => <List.Item key={i}>{q}</List.Item>)}
           </List>
