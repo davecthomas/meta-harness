@@ -502,6 +502,8 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/github/connection") return { enabled: true, why_off: null, state: "connected", connected: true, login: "operator", scopes: "repo", workflows: true, connected_at: NOW, owners: [] };
   if (path === "/v1/repos/reachable") return { repos: [], owners: [], chosen: [], stale: false, why: null };
   if (path === "/v1/me/connections") return { connections: [] };
+  // Settings shows the address an AI app connects at.
+  if (path === "/auth/config") return { google_client_id: null, mcp_address: "https://muxxy.example.com/mcp" };
   if (/^\/v1\/tasks\/t-\d\/spend$/.test(path)) return { task_id: "t-1", max_usd: "10.00", runs: [], totals: { usd: "0.00", by_kind: {}, runs: 0, turns: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 } };
   if (path === "/v1/trackers") return { trackers: [] };
   // The locale every page writes numbers, money and dates in (components/DisplayLocale.tsx).
