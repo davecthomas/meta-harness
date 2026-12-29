@@ -25,9 +25,6 @@ from psycopg.rows import dict_row
 
 CANDIDATE, WAITING, PROPOSED, KEPT, REMOVED = "candidate", "rule", "proposed", "kept", "removed"
 LEARNED, STANDARD = "learned", "standard"
-# The origins Muxxy works with. A row of any other origin was written by an earlier release: no run is given it, and no
-# pass judges or changes it.
-ORIGINS = [LEARNED, STANDARD]
 # A rule is removed when this many merged pull requests in a row lack it.
 MAX_MISSES = 2
 _MARKER = r"(?:[-*+]|\d+[.)])[ \t]+"
@@ -75,9 +72,8 @@ def every(conn: Connection, repo: str) -> list[dict[str, Any]]:
     return _found(
         conn,
         "SELECT id, text, status, origin, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s "
-        "AND origin = ANY(%s) ORDER BY id",
+        "ORDER BY id",
         repo,
-        ORIGINS,
     )
 
 
@@ -106,11 +102,10 @@ def waiting(conn: Connection, repo: str, task_id: str, keys: Collection[str]) ->
     may start again from the base. keys: the standard rules Muxxy still has. One it dropped is not offered."""
     return _found(
         conn,
-        "SELECT id, text FROM planner.repo_rule WHERE repo = %s AND origin = ANY(%s) "
+        "SELECT id, text FROM planner.repo_rule WHERE repo = %s "
         "AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
         "AND (origin <> 'standard' OR rule_key = ANY(%s)) ORDER BY id",
         repo,
-        ORIGINS,
         task_id,
         list(keys),
     )
@@ -122,13 +117,11 @@ def take(conn: Connection, repo: str, task_id: str, ids: Collection[int]) -> lis
     rows = _found(
         conn,
         "UPDATE planner.repo_rule SET status = 'proposed', proposed_task = %s, updated_at = now() "
-        "WHERE repo = %s AND id = ANY(%s) AND origin = ANY(%s) "
-        "AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
+        "WHERE repo = %s AND id = ANY(%s) AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
         "RETURNING id, text, tasks, origin",
         task_id,
         repo,
         list(ids),
-        ORIGINS,
         task_id,
     )
     return sorted(rows, key=lambda row: row["id"])

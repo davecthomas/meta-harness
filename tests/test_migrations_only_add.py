@@ -34,6 +34,10 @@ ALLOWED = {
         "it drops planner.goal.plan_only, which no code reads or writes since 1.93.2: the plan_only the scan finds is "
         "a field of a new goal's request (tests/test_compat.py LEGACY)"
     ),
+    "src/meta_harness/planner/migrations/0142_agent_chat_dropped.sql": (
+        "it drops what Agent Chat stored, which no code reads or writes since the release that removed it: the chatroom "
+        "the scan finds is the name its past spend is counted under, and the path is a file's or a URL's in other code"
+    ),
 }
 
 NAME = r'"?([a-z_][a-z0-9_]*)"?'
