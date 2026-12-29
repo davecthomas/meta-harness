@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import ai, code_hosts, db, migrations, work
 from meta_harness.config import skills
-from meta_harness.planner import lessons, lessons_api
+from meta_harness.planner import lessons, lessons_api, repo_rules
 from meta_harness.planner import store as planner_store
 from meta_harness.run_service import guidance
 
@@ -35,7 +35,7 @@ def repo(database) -> Iterator[str]:
     name = f"o/r-{uuid.uuid4().hex[:8]}"
     yield name
     with db.connect(autocommit=True) as conn:
-        for table in ("repo_decision", "repo_rule", "repo_guidance"):
+        for table in ("repo_rule", "repo_guidance"):
             conn.execute(f"DELETE FROM planner.{table} WHERE repo = %s", (name,))
 
 
@@ -561,11 +561,97 @@ def test_the_run_service_routes_see_and_take(repo):
             "INSERT INTO planner.repo_rule (repo, text, status) VALUES (%s, 'Run make check.', 'rule')", (repo,)
         )
     app = FastAPI()
-    lessons_api.register(app, lambda: "the run service", None)
+    lessons_api.register(app, lambda: "the run service")
     client = TestClient(app)
     waiting = client.post("/v1/repo-guidance/seen", json={"repo": repo, "blob": "b", "text": "t"}).json()["rules"]
     taken = client.post("/v1/repo-guidance/take", json={"repo": repo, "task_id": "t-1", "ids": [waiting[0]["id"]]})
     assert taken.json()["rules"] == [{**waiting[0], "tasks": [], "origin": "learned"}]
+
+
+def _older_rules(repo: str, goal_id: str) -> list[tuple]:
+    """A rule people decided, which an earlier release wrote, in each status a run or a pass once read."""
+    with db.connect(autocommit=True) as conn:
+        for status, task_id in (("rule", None), ("proposed", "t-9"), ("kept", None)):
+            conn.execute(
+                "INSERT INTO planner.repo_rule (repo, text, status, origin, proposed_task, goal_id) "
+                "VALUES (%s, %s, %s, 'decision', %s, %s)",
+                (repo, f"Decided and {status}.", status, task_id, goal_id),
+            )
+    return _rules(repo, "decision")
+
+
+@pytest.mark.db
+async def test_a_rule_people_decided_in_an_earlier_release_goes_to_no_run_and_stops_no_pass(repo, goal_id):
+    before = _older_rules(repo, goal_id)
+    with db.connect() as conn:
+        ids = [row[0] for row in conn.execute("SELECT id FROM planner.repo_rule WHERE repo = %s", (repo,))]
+        assert repo_rules.every(conn, repo) == []
+
+    waiting = lessons.seen(repo, "b1", f"# The rules of {repo}", "t-9")
+    assert waiting and not {rule["id"] for rule in waiting} & set(ids), "only the standard rules wait"
+    assert lessons.take(repo, "t-9", ids) == [], "nor for a run given its id by the release before"
+
+    prompts_sent: list[str] = []
+
+    async def model(asking: work.Work, system: str, prompt: Any, schema: dict) -> dict:
+        prompts_sent.append(prompt.text)
+        return {"said": [], "supports": [], "new": []}
+
+    # The pass that checks kept rules, with a task that merged and one that ended without a merge.
+    merged = {"status": "closed", "updated_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat()}
+    for task in (merged, {"status": "canceled"}):
+        await lessons.check_kept(Tasks({"t-9": task}), model)
+    # The pass that learns rules, in the same repo.
+    events = Events(_rounds("t-1", 0, "a", "b", "c") + _rounds("t-2", 100, "d"))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    assert prompts_sent and not any("Decided and" in prompt for prompt in prompts_sent), "no model reads one"
+    assert _rules(repo, "decision") == before
+
+
+@pytest.mark.db
+def test_a_run_service_from_before_is_told_a_repo_has_no_decided_rules(repo, goal_id):
+    _older_rules(repo, goal_id)
+    app = FastAPI()
+    lessons_api.register(app, lambda: "the run service")
+    client = TestClient(app)
+    answer = client.get("/v1/repo-guidance/decided", params={"repo": repo})
+    assert (answer.status_code, answer.json()) == (200, {"rules": []})
+    # It also names the file it read, which nothing keeps.
+    seen = {"repo": repo, "blob": "b", "text": "t", "task_id": "t-1", "path": "CLAUDE.md"}
+    assert client.post("/v1/repo-guidance/seen", json=seen).status_code == 200
+
+
+RULE = "Keep every receipt for a year."
+
+
+@pytest.mark.parametrize(
+    ("file", "words", "says"),
+    [
+        ("# Rules\n\n- Keep every receipt for a year.\n", RULE, True),
+        ("1. Keep every receipt\n   for a year.", RULE, True),
+        ("Print once. Keep every receipt for a year. Then stop.", RULE, True),
+        ("- Keep every receipt for a year.", "- Keep every receipt for a year.", True),
+        ("- Never keep every receipt for a year.", RULE, False),
+        ("- Do not: Keep every receipt for a year.", RULE, False),
+        ("- Keep every receipt for a yearly audit.", "Keep every receipt for a year", False),
+        ("- Keep every receipt for a year and a day.", "Keep every receipt for a year", False),
+        ("- Keep every receipt for a year\n  and a day.", "Keep every receipt for a year", False),
+        ("Never, for any reason,\nKeep every receipt for a year.", RULE, False),
+        ("- Keep every receipt for a year\n- Print once.", "Keep every receipt for a year", True),
+        ("- Keep every receipt for a year.", "Keep every receipt for a year", True),
+        ("## Data\nKeep every receipt for a year.", RULE, True),
+        ("- **Keep every receipt for a year.** Audits ask.", RULE, True),
+        ("| Rule | Why |\n| Keep receipts | Audits |\n| Print once | Cost |", "| Keep receipts | Audits |", True),
+        ("Print once.\n\n## Data\n\nPrint twice.", "## Data", True),
+        ("- keep every receipt for a year.", RULE, False),
+        ("", RULE, False),
+        ("# Rules", "  ", False),
+    ],
+)
+def test_the_file_says_a_rule_only_word_for_word_as_a_line_or_a_sentence_of_its_own(file, words, says):
+    assert repo_rules.says(file, words) is says
 
 
 def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():

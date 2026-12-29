@@ -316,24 +316,27 @@ def test_an_unfinished_fallback_names_the_job_and_position_once(blank: str) -> N
     assert ai_models.check(document, OTHERS) == ["Plan a goal: model 3 is blank. Pick a model or remove that entry."]
 
 
-def test_chatroom_accepts_ordered_fallbacks_or_none_but_not_duplicates_or_unlisted_models() -> None:
+def test_an_optional_job_accepts_ordered_fallbacks_or_none_but_not_duplicates_or_unlisted_models() -> None:
     document = made()
     allowed = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
-    job = document["jobs"]["chatroom"] = {"models": []}
+    job, name = {"models": []}, "Summarize System health problems"
+    document["jobs"]["health_issue"] = job
     assert ai_models.check(document, OTHERS) == []
     job["models"] = allowed
     assert ai_models.check(document, OTHERS) == []
     job["models"] = [allowed[0], allowed[0]]
-    assert any(r.startswith("Agent Chat names a model twice") for r in ai_models.check(document, OTHERS))
+    assert any(r.startswith(f"{name} names a model twice") for r in ai_models.check(document, OTHERS))
     job["models"] = [allowed[0], "claude:claude-opus-5-6"]
-    assert any("Agent Chat uses" in r and "not an allowed model" in r for r in ai_models.check(document, OTHERS))
+    assert any(f"{name} uses" in r and "not an allowed model" in r for r in ai_models.check(document, OTHERS))
 
 
 @pytest.mark.parametrize("job", [None, {}, {"allowed": []}])
-def test_an_incomplete_chatroom_job_cannot_stand_in_for_an_older_document(job: dict | None) -> None:
+def test_an_incomplete_added_job_cannot_stand_in_for_an_older_document(job: dict | None) -> None:
     document = made()
-    document["jobs"]["chatroom"] = job
-    assert any(r.startswith("Agent Chat has no models list") for r in ai_models.check(document, OTHERS))
+    document["jobs"]["health_issue"] = job
+    assert any(
+        r.startswith("Summarize System health problems has no models list") for r in ai_models.check(document, OTHERS)
+    )
 
 
 def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
@@ -369,7 +372,7 @@ def test_the_page_tells_which_models_fit_each_job(model_catalog: catalog.Catalog
     assert "openai:text-embedding-3-small" in jobs["similar_goals"]
     assert "openai:text-embedding-3-small" not in jobs["plan"]
     assert "claude:claude-opus-5-5" in jobs["plan"]
-    assert jobs["chatroom"] == jobs["plan"]
+    assert jobs["health_issue"] == jobs["plan"]
     assert jobs["talk"] and not jobs["talk"] & (jobs["plan"] | jobs["similar_goals"])
 
 

@@ -39,7 +39,7 @@ def test_rows_show_only_allowed_models_in_need_order_then_by_date(model_catalog:
 def test_a_model_must_work_for_every_use_and_its_provider_must_be_on(model_catalog: Catalog) -> None:
     document = {
         "allowed": [OLD, "openai-decisions"],
-        "jobs": {"plan": {"models": [OLD]}, "chatroom": {"models": [OLD]}},
+        "jobs": {"plan": {"models": [OLD]}, "report": {"models": [OLD]}},
         "router": {
             "tiers": [{"name": "complex", "models": [f"harness:p/{OLD}", f"harness:q/{OLD}"]}],
             "classifier": {
@@ -55,7 +55,11 @@ def test_a_model_must_work_for_every_use_and_its_provider_must_be_on(model_catal
 
     (row,) = to_replace(document, model_catalog)
 
-    assert row["used_by"] == usage(document)[OLD] == ["Plan a goal", "Agent Chat", "the complex tier", "the classifier"]
+    assert (
+        row["used_by"]
+        == usage(document)[OLD]
+        == ["Plan a goal", "Report on work", "the complex tier", "the classifier"]
+    )
     assert usage(document)["openai-decisions"] == ["the classifier"]
     choices = {m["name"] for m in row["choices"]}
     assert "openai-responses:gpt-6-sol" in choices, "a default classifier turns on its provider"

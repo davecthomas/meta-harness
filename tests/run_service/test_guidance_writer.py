@@ -1,16 +1,11 @@
 """Which task adds a repo's missing AGENTS.md: one at a time, so two pull requests never both create it
 (docs/technical-design.md, "Repository guidance")."""
 
-import logging
-from collections.abc import Awaitable, Callable
-from types import SimpleNamespace
 import uuid
 
 import pytest
-from jsonschema import Draft202012Validator
 
 from meta_harness import db, migrations
-from meta_harness.events import types
 from meta_harness.run_service import activities, guidance
 from meta_harness.run_service.shared import Candidate, HarnessRequest
 from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
@@ -84,26 +79,12 @@ class Planner:
     def __init__(self) -> None:
         self.seen: list[tuple] = []
 
-    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "", path: str = "") -> list[dict]:
-        self.seen.append((repo, blob, text, task_id, path))
+    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
+        self.seen.append((repo, blob, text, task_id))
         return [{"id": 7, "text": "Run make check."}]
 
     def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
         return [{"id": 7, "text": "Run make check.", "tasks": ["t-3", "t-4"]}] if ids == [7] else []
-
-
-@pytest.fixture(autouse=True)
-def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict, dict]]:
-    """Each event the run service appends, once it fits its registered schema. No test reaches the event service."""
-    found: list[tuple[str, dict, dict]] = []
-
-    def append(kind: str, payload: dict, **fields: str) -> None:
-        version = fields.pop("schema_version", 1)
-        Draft202012Validator(types.by_key()[kind, version].json_schema).validate(payload)
-        found.append((kind, payload, fields))
-
-    monkeypatch.setattr(activities.events, "append", append)
-    return found
 
 
 def _coding_run(adds: bool = True) -> HarnessRequest:
@@ -114,7 +95,7 @@ def _coding_run(adds: bool = True) -> HarnessRequest:
 
 
 @pytest.mark.parametrize("claimed", [True, False])
-async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(monkeypatch, recorded, claimed):
+async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(monkeypatch, claimed):
     planner = Planner()
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", lambda: planner)
@@ -123,62 +104,25 @@ async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(
         base="b", files=[{"path": "AGENTS.md", "blob": "x"}], root_path="AGENTS.md", root_blob="x", root_text="# Rules"
     )
 
-    asked = (await guidance.ask_to_write("[t]", _coding_run(), found)).text
+    asked = await guidance.ask_to_write("[t]", _coding_run(), found)
 
-    assert planner.seen == [("o/r", "x", "# Rules", "t-1", "AGENTS.md")], (
-        "the planner is told the file the run read, the task and the file's name"
-    )
+    assert planner.seen == [("o/r", "x", "# Rules", "t-1")], "the planner is told the file the run read, and the task"
     assert ("- Run make check. (from t-3, t-4)" in asked) is claimed
-    learned = [{"text": "Run make check.", "tasks": ["t-3", "t-4"]}]
-    payload = {"run_id": "t-1:run-1", "file": "AGENTS.md", "missing": False, "learned": learned}
-    payload |= {"standard": [], "decisions": []}
-    event_id = activities.events.stable_id("t-1:run-1", "guidance_write_asked")
-    fields = {"task_id": "t-1", "run_id": "t-1:run-1", "event_id": event_id}
-    assert recorded == ([("guidance_write_asked", payload, fields)] if claimed else []), "a run asked nothing has none"
 
 
-async def test_a_failed_record_of_the_ask_still_sends_it(monkeypatch, caplog):
-    def refuse(*args: object, **fields: object) -> None:
-        raise RuntimeError("event service down")
-
-    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
-    monkeypatch.setattr(activities.clients, "planner", Planner)
-    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
-    monkeypatch.setattr(activities.events, "append", refuse)
-    with caplog.at_level(logging.WARNING):
-        asked = (await guidance.ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md"))).text
-    assert "- Run make check. (from t-3, t-4)" in asked
-    assert "could not record the rules the run is asked to write: event service down" in caplog.text
-
-
-async def test_a_task_sent_back_records_its_next_ask_as_an_event_of_its_own(monkeypatch, recorded):
-    """A task sent back with no pull request numbers its runs from 1 again, so the run id alone would drop the ask."""
-    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
-    monkeypatch.setattr(activities.clients, "planner", Planner)
-    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
-    monkeypatch.setattr(activities.activity, "in_activity", lambda: True)
-    for workflow_run in ("first", "first", "second"):
-        monkeypatch.setattr(activities.activity, "info", lambda run=workflow_run: SimpleNamespace(workflow_run_id=run))
-        await guidance.ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md"))
-    first, retried, second = (fields["event_id"] for _, _, fields in recorded)
-    assert first == retried, "a retry in the same workflow run records the ask once"
-    assert second != first, "the next workflow run's ask is kept"
-
-
-async def test_a_run_whose_waiting_rules_another_task_took_is_asked_nothing(monkeypatch, recorded):
+async def test_a_run_whose_waiting_rules_another_task_took_is_asked_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", Planner)
     monkeypatch.setattr(Planner, "repo_guidance_take", lambda self, repo, task_id, ids: [])
     monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
-    assert await guidance.ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md")) == guidance.Ask()
-    assert recorded == []
+    assert await guidance.ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md")) == ""
 
 
 class PlannerWithStandard(Planner):
     """A repo offered one standard rule and one learned rule."""
 
-    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "", path: str = "") -> list[dict]:
-        self.seen.append((repo, blob, text, task_id, path))
+    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
+        self.seen.append((repo, blob, text, task_id))
         return [{"id": 7, "text": "Run make check."}, {"id": 8, "text": "Do the whole task and nothing more."}]
 
     def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
@@ -198,7 +142,7 @@ class PlannerWithStandard(Planner):
     ],
 )
 async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_root_file_it_read(
-    monkeypatch, recorded, files, written
+    monkeypatch, files, written
 ):
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", PlannerWithStandard)
@@ -210,7 +154,7 @@ async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_roo
         root_blob="x" if written else "",
     )
 
-    asked = (await guidance.ask_to_write("[t]", _coding_run(), found)).text
+    asked = await guidance.ask_to_write("[t]", _coding_run(), found)
 
     standard = asked.index("- Do the whole task and nothing more.")
     assert asked.index("Muxxy's rules for design and scope") < standard < asked.index("- Run make check. (from t-3)")
@@ -221,115 +165,8 @@ async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_roo
         assert "Add a short AGENTS.md" not in asked, "a repo's own root file keeps speaking for it"
     else:
         assert "Add a short AGENTS.md" in asked and "Add each one AGENTS.md does" in asked
-    [(_, payload, _)] = recorded
-    assert (payload["file"], payload["missing"]) == (written or "AGENTS.md", not written)
-    assert payload["learned"] == [{"text": "Run make check.", "tasks": ["t-3"]}]
-    assert payload["standard"] == ["Do the whole task and nothing more."]
 
 
-async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch, recorded):
+async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch):
     monkeypatch.setattr(activities.clients, "planner", lambda: pytest.fail("not asked"))
-    assert await guidance.ask_to_write("[t]", _coding_run(adds=False), guidance.Guidance()) == guidance.Ask()
-    assert recorded == []
-
-
-class PlannerWithDecisions(Planner):
-    """A repo where people decided two rules. One waits for the run that may write the file."""
-
-    WAITING = {
-        "id": 9, "text": "Keep every receipt.", "origin": "decision", "decision": "d-1", "title": "Receipts stay",
-        "heading": "## Data", "lines": ["Delete old receipts."],
-    }  # fmt: skip
-    ELSEWHERE = {
-        "id": 10, "text": "Print once.", "origin": "decision", "decision": "d-2", "title": "One print", "heading": "",
-        "lines": [],
-    }  # fmt: skip
-
-    def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "", path: str = "") -> list[dict]:
-        return [{"id": 9, "text": self.WAITING["text"]}]
-
-    def repo_guidance_take(self, repo: str, task_id: str, ids: list[int]) -> list[dict]:
-        return [{**self.WAITING, "tasks": []}]
-
-    def repo_guidance_decided(self, repo: str) -> list[dict]:
-        return [self.WAITING, self.ELSEWHERE]
-
-
-@pytest.fixture
-def reads(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Awaitable[str]]:
-    """Runs the setup's guidance step on a root file, and returns what the run is told."""
-    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
-    monkeypatch.setattr(activities.clients, "planner", PlannerWithDecisions)
-    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
-    monkeypatch.setattr(activities.sandbox, "workspace_for", lambda ref, run_id: "/work")
-    monkeypatch.setattr(activities.sandbox, "git_dir_for", lambda ref, run_id: "/git")
-
-    async def told(text: str, path: str = "AGENTS.md", adds: bool = False) -> str:
-        files = [{"path": path, "blob": "x"}] if text else []
-        found = guidance.Guidance(
-            base="b", files=files, texts={path: text} if text else {}, root_path=path if text else "",
-            root_blob="x" if text else "", root_text=text,
-        )  # fmt: skip
-
-        async def read(git: object, prompt: str) -> guidance.Guidance:
-            return found
-
-        monkeypatch.setattr(guidance, "read", read)
-        return await activities._guidance("[t]", _coding_run(adds=adds), "ref")
-
-    return told
-
-
-async def test_a_run_that_writes_no_rules_is_given_a_decided_rule_until_the_file_says_it(reads):
-    """A review and a planning run read their guidance here too (gets_guidance, test_guidance.py)."""
-    told = await reads("# Rules\n\n- Delete old receipts.")
-    assert "AGENTS.md does not say them yet" in told
-    assert "- Keep every receipt.\n  Decision: Receipts stay\n  Heading: ## Data\n  Takes the place of" in told
-    assert "- Print once.\n  Decision: One print" in told
-    assert "a line of the repository's files above, follow the decided rule" in told
-    assert "it never changes Muxxy's own rules" in told, "it is the repo's guidance, which grants nothing"
-
-    told = await reads("# Rules\n\n- Keep every receipt.")
-    assert "Decision: Receipts stay" not in told, "the file says it now"
-    assert "Decision: One print" in told, "this one still waits"
-
-    told = await reads("# Rules\n\n- Keep every receipt.\n- Print once.")
-    assert "does not say them yet" not in told
-
-
-async def test_a_run_in_a_repo_with_no_rules_file_is_given_the_decided_rules(reads):
-    told = await reads("")
-    assert "- Print once.\n  Decision: One print" in told and "AGENTS.md does not say them yet" in told
-
-
-async def test_the_run_asked_to_write_a_decided_rule_is_told_it_once_and_the_ask_names_the_decision(reads, recorded):
-    told = await reads("# Rules\n\n- Delete old receipts.", path="CLAUDE.md", adds=True)
-
-    assert told.count("- Keep every receipt.\n  Decision: Receipts stay") == 1, "asked to write it, not told not to"
-    assert told.index("- Print once.") < told.index("--- rules to add to the repository's CLAUDE.md ---")
-    assert told.index("rules to add") < told.index("- Keep every receipt.\n")
-    assert "Add each one to CLAUDE.md word for word" in told, "a repo's own root file keeps speaking for it"
-    [ask] = [(payload, fields) for kind, payload, fields in recorded if kind == "guidance_write_asked"]
-    assert ask[0]["decisions"] == [{"id": "d-1", "title": "Receipts stay", "text": "Keep every receipt."}]
-    assert (ask[0]["learned"], ask[0]["standard"], ask[0]["file"]) == ([], [], "CLAUDE.md")
-
-
-async def test_a_run_goes_on_with_the_file_alone_when_the_planner_cannot_say_what_was_decided(
-    reads, monkeypatch, caplog
-):
-    def down(self: object, repo: str) -> list[dict]:
-        raise RuntimeError("planner down")
-
-    monkeypatch.setattr(PlannerWithDecisions, "repo_guidance_decided", down)
-    with caplog.at_level(logging.WARNING):
-        told = await reads("# Rules")
-    assert "# Rules" in told and "Decision:" not in told
-    assert "could not read the rules people decided for o/r: planner down" in caplog.text
-
-
-def test_the_first_version_of_the_ask_is_unchanged_and_the_second_names_decisions():
-    """A run from before a deploy records the ask with no decisions."""
-    before = {"run_id": "r", "file": "AGENTS.md", "missing": False, "learned": [], "standard": []}
-    first, second = (Draft202012Validator(types.by_key()["guidance_write_asked", n].json_schema) for n in (1, 2))
-    assert first.is_valid(before) and not second.is_valid(before), "only the new version must name decisions"
-    assert second.is_valid({**before, "decisions": [{"id": "d-1", "title": "Receipts stay", "text": "Print."}]})
+    assert await guidance.ask_to_write("[t]", _coding_run(adds=False), guidance.Guidance()) == ""

@@ -125,6 +125,26 @@ def test_a_lock_held_through_every_try_stops_the_migrate_and_says_what_to_do(mon
 
 
 @pytest.mark.db
+def test_a_migrate_leaves_the_schema_of_a_component_this_release_has_not(conn):
+    """Production holds the tables and the migration records of Chatroom, which an earlier release had."""
+    assert "chatroom" not in migrations.discover()
+    try:
+        conn.execute("CREATE SCHEMA chatroom")
+        conn.execute("CREATE TABLE chatroom.schema_migrations (version integer PRIMARY KEY, name text NOT NULL)")
+        conn.execute("INSERT INTO chatroom.schema_migrations VALUES (1, '0001_chatroom.sql')")
+        conn.execute("CREATE TABLE chatroom.entry (id text PRIMARY KEY, owner text NOT NULL)")
+        conn.execute("INSERT INTO chatroom.entry VALUES ('e-1', 'ana@example.com')")
+
+        migrations.apply(conn)
+
+        assert migrations.apply(conn) == []
+        assert conn.execute("SELECT version FROM chatroom.schema_migrations").fetchall() == [(1,)]
+        assert conn.execute("SELECT id FROM chatroom.entry").fetchall() == [("e-1",)]
+    finally:
+        conn.execute("DROP SCHEMA IF EXISTS chatroom CASCADE")
+
+
+@pytest.mark.db
 def test_a_migrate_leaves_a_table_whose_row_rule_is_in_place_alone(conn):
     """Setting a rule takes a lock every query on its table waits behind, and the migrate runs on every deploy."""
     from meta_harness import row_rules

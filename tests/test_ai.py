@@ -503,6 +503,15 @@ async def test_a_job_with_no_model_and_a_service_with_no_gateway_say_what_to_set
         await _ask(_answers({}))
 
 
+@pytest.mark.parametrize("missing", ["GATEWAY_URL", "GATEWAY_API_KEY"])
+def test_a_service_can_tell_whether_its_gateway_is_set_up_without_a_call(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    assert ai.gateway_configured()
+    monkeypatch.delenv(missing)
+    assert not ai.gateway_configured()
+
+
 async def test_a_refusal_and_an_unfinished_answer_are_one_error_and_a_paid_call_is_still_recorded():
     with pytest.raises(ai.AiError, match="answered 400"):
         await _ask(_answers({"detail": "bad schema"}, status=400))

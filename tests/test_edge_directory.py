@@ -225,7 +225,7 @@ def test_the_edge_tells_the_services_each_users_role_and_a_user_made_a_muxxy_dev
         client = TestClient(app)
         assert client.get("/v1/goals").status_code == 200
         role = seen[-1].headers["x-mh-role"]
-        assert client.post("/v1/chatroom/entries", json={}).status_code == 200
+        assert client.post("/v1/goals", json={}).status_code == 200
         assert seen[-1].headers["x-mh-role"] == role and seen[-1].headers["x-mh-actor"] == identity
         return role
 
@@ -271,8 +271,6 @@ def test_a_path_with_dot_segments_or_a_service_only_call_is_refused_before_it_is
     # An admin's browser holds no service key either.
     for client in (pat, dave, edge("mia@example.com")):
         assert client.post("/v1/events", json={"type": "attempt_finished"}).status_code == 403
-        for call in ("offer", "notes"):
-            assert client.post(f"/v1/chatroom/{call}", json={}).status_code == 403
         for call in ("status", "recover", "drive", "name"):
             assert client.post(f"/v1/tasks/t-1/{call}", json={}).status_code == 403
         assert client.get("/v1/tasks/t-1/seed").status_code == 403

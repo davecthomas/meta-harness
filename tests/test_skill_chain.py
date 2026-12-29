@@ -15,7 +15,7 @@ from meta_harness.work import Work
 TEXTS = {"dry": "Be dry.", "warm": "Be warm.", "plain": "Use short words.", "loud": "Shout."}
 VOICES = OneOf({"Skeptic": "dry", "Enthusiast": "warm"})
 READER = prompts.render("hello-v1")
-SYSTEM, PROMPT = prompts.render("chatroom-name"), prompts.render("chatroom-input", records="{}")
+SYSTEM, PROMPT = prompts.render("keep-rules"), prompts.render("hello-v1")
 
 
 @pytest.fixture(autouse=True)
@@ -90,7 +90,7 @@ async def test_a_chain_is_one_call_with_the_skills_last_and_the_rest_as_the_call
     (*first, system, prompt, sent), named = asked.await_args.args, asked.await_args.kwargs
     assert (first, prompt, sent, named) == ([work, "report", "openai:m"], PROMPT, schema, given)
     assert str(system) == f"{SYSTEM}\n\n{skill_chain.text(chain)}"
-    assert [use.partition("@")[0] for use in system.uses] == ["chatroom-name", "skill-chain"]
+    assert [use.partition("@")[0] for use in system.uses] == ["keep-rules", "skill-chain"]
 
 
 def test_an_empty_chain_leaves_the_prompt_as_it_is() -> None:

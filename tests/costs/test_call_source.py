@@ -368,12 +368,14 @@ def test_a_user_sees_what_their_own_goals_calls_and_their_own_calls_cost_and_no_
     conn.execute("INSERT INTO costs.calls_counted_from (at) VALUES (%s)", (SINCE,))
     _row(conn, AFTER, "0.01", payer=PAT, goal_id="g-a", event="issue_sized")
     _row(conn, AFTER, "0.02", payer=DAVE, goal_id="g-b", event="issue_sized")
-    _row(conn, AFTER, "0.04", payer=PAT, purpose="chatroom", repo="acme/web")
+    # What Agent Chat spent, under each purpose its calls had.
+    _row(conn, AFTER, "0.03", payer=PAT, purpose="chatroom", repo="acme/web")
+    _row(conn, AFTER, "0.01", payer=PAT, purpose="decision", repo="acme/web")
     _row(conn, AFTER, "0.08", purpose="health_check")
     span = {"from": "2026-12-20", "to": "2026-12-20"}
     with TestClient(app) as client:
         # An admin reads their own goals and a sysadmin's. The harvest they ask for reads every user's rows.
-        assert client.post("/v1/costs/harvest", headers=_as(DAVE, "admin")).json()["harvested"]["calls"] == 4
+        assert client.post("/v1/costs/harvest", headers=_as(DAVE, "admin")).json()["harvested"]["calls"] == 5
 
         def seen(who: str, role: str = "user") -> tuple[float, set[str]]:
             found = client.get("/v1/costs", params={**span, "group_by": "kind"}, headers=_as(who, role)).json()
@@ -489,9 +491,7 @@ def _purposes() -> dict[str, str]:
 def test_every_purpose_a_call_can_have_has_a_kind_and_an_activity() -> None:
     found = _purposes()
     # Purposes given each way the code gives one: as a job, a string, a constant, a parameter and a parameter's default.
-    assert {"size", "lessons", "writing", "narratives", "health_issue", "health_check", "embed", "chatroom"} <= set(
-        found
-    )
+    assert {"size", "lessons", "writing", "narratives", "health_issue", "health_check", "embed"} <= set(found)
     jobs = {job.key: "config/ai_models.py" for job in ai_models.JOBS}
     unnamed = {
         p: at for p, at in {**jobs, **found}.items() if p not in call_source.KINDS or not activity.of_workflow(p)
