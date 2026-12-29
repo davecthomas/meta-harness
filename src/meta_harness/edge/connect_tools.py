@@ -1,4 +1,4 @@
-"""What the tools at `/mcp` share (connect_goals.py, connect_plans.py; docs/specs/connect-apps.md): how a tool asks
+"""What the tools at `/mcp` share (connect_goals.py, connect_plans.py, connect_progress.py; docs/specs/connect-apps.md): how a tool asks
 the planner as the person, what it answers, where a console page is, and the one way a tool runs.
 
 A tool runs within the time a tool has, since Firebase Hosting ends a request at 60 seconds. The planner's own
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -25,8 +26,11 @@ log = logging.getLogger("meta_harness.edge")
 
 # The longest a tool waits. Firebase Hosting ends a request at 60 seconds.
 WAIT_SECONDS = 40.0
+# A goal's id as the planner makes one (planner/store.py): nothing that could name another address.
+GOAL_ID = re.compile(r"g-[0-9a-z]{1,40}")
 
 TOO_SLOW = "Muxxy took too long to answer, and created nothing. Try again in a minute."
+NO_SUCH_GOAL = "You have no goal with this id. Call list_goals to see your goals."
 
 
 class AsThePerson:
@@ -50,6 +54,22 @@ class AsThePerson:
         if once:
             sent["extensions"] = {retrying.ONCE: True}
         return await self._planner.call(method, path, headers=headers, **sent)
+
+    async def own_goal(self, caller: Caller, goal: str) -> dict[str, Any] | None:
+        """The goal with this id when the person owns it, read before anything else a tool does. None for an id
+        that is no goal's, a goal that is not there and a goal that is someone else's: the three are answered the
+        same (NO_SUCH_GOAL), so an app learns nothing of a goal that is not the person's."""
+        if not GOAL_ID.fullmatch(goal):
+            return None
+        try:
+            found = await self.ask(caller, "GET", f"/v1/goals/{goal}")
+        except remote.Refused as err:
+            if err.status in (403, 404):
+                return None
+            raise
+        if not isinstance(found, dict) or str(found.get("owner") or "").lower() != caller.who.lower():
+            return None
+        return found
 
     async def may_merge(self, caller: Caller) -> bool:
         """Whether the person lets their connected apps create and approve goals that merge with nobody asked. They

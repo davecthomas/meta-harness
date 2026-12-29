@@ -181,8 +181,8 @@ is sent and a newer version exists, the planner refuses:
 The console sends none and behaves as before.
 
 **Where a chat cannot approve.** A goal with no budget, a Muxxy that only tracks spend, and a goal that merges its pull
-requests by itself, unless the person allowed that. The limit below is accepted only because a budget caps the spend and a person merges. Where either
-is not so, the tool refuses and links to the goal in Muxxy.
+requests by itself, unless the person allowed that. The limit below is accepted only because a budget caps the spend
+and a person merges. Where either is not so, the tool refuses and links to the goal in Muxxy.
 
 **The limit we accept.** Muxxy cannot tell a person's yes from an app's own decision. An app with its prompts turned
 off can approve a plan by itself. The budget caps what it spends, and a person still merges each pull request.
@@ -190,6 +190,17 @@ off can approve a plan by itself. The budget caps what it spends, and a person s
 A task the app adds or rewrites with `edit_plan` raises no question about loosening a guard, since only a planning run
 asks those. The same is true of an edit on the Plan tab today. The review of the pull request and the person who merges
 it are what catch it.
+
+## Part 3: see where each task stands
+
+| Tool | What it does |
+|---|---|
+| `get_progress` | Each task of a goal, with its status, pull request, what it waits for, and why it stopped |
+
+It passes on what the goal's Board shows: the planner's `GET /v1/goals/{goal_id}/issues`, where `planner/board.py`
+decides each task's column and line. So a chat and the Board say the same. What needs the person comes first. The tool
+only reads. Muxxy cannot message a chat, so the person asks again or the app checks. To retry, answer or merge, the
+person opens the task's link in Muxxy.
 
 ## Decisions for the builder to keep
 
@@ -239,3 +250,9 @@ Part 2:
 - A note worded as an answer to a guard question leaves the question open.
 - `plan_again` on a goal whose work has started is refused.
 - An approval that outlasts the wait answers with its progress and still finishes.
+
+Part 3:
+
+- Every column of the Board has its place in `get_progress`, and what needs the person comes first.
+- A task that waits names the unfinished issues it waits for. A task that stopped says why and what to do.
+- The tasks of a goal the person does not own are never read.

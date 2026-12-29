@@ -233,6 +233,14 @@ def test_an_app_reads_a_plan_edits_a_task_is_held_to_the_newest_version_and_appr
     assert sorted(each.title for each in tracker.created) == ["Build store", "Serve the exports"]
     assert "Its 2 new tasks are issues now" in done["text"]
 
+    # Where each task stands, as the goal's Board has it: the store first, and the API waiting for it by name.
+    went = tool(client, token, "get_progress", {"goal": goal})
+    assert not went["refused"], went["text"]
+    by_title = {each["title"]: each for each in went["facts"]["tasks"]}
+    assert {"Build store", "Serve the exports"} <= set(by_title) and went["facts"]["standing"]
+    assert by_title["Serve the exports"]["group"] == by_title["Build store"]["group"] == "queued"
+    assert by_title["Serve the exports"]["waits_for"] == [by_title["Build store"]["ref"]]
+
     # Its work has started: an app plans it again no more, and approves nothing twice.
     late = tool(client, token, "plan_again", {"goal": goal, "version": 2, "note": "Add CSV too."})
     assert late["refused"] and "an app plans a goal again only while its plan waits for approval" in late["text"]

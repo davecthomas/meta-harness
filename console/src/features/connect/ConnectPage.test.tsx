@@ -57,7 +57,7 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(page).toContain("You are signed in as dave@example.com.");
   expect(page).toContain("Your browser goes back to claude.ai");
   expect(page).toContain("The app gave the name Claude itself. Muxxy cannot check it.");
-  expect(page).toContain("See your repos, your goals and their plans");
+  expect(page).toContain("See your repos, your goals, their plans and their tasks");
   expect(page).toContain("Create goals, which spend up to your saved budget");
   expect(page).toContain("Change a goal's plan, and ask Muxxy to plan it again, which costs money");
   expect(page).toContain("Approve a plan, which starts work that spends the goal's budget");

@@ -44,10 +44,8 @@ from meta_harness import display, goal_repos, remote
 from meta_harness.edge import connect_tools
 from meta_harness.edge.connect_goals import APPROVES_ITSELF, LEVEL_NAMES, budget_of, merges_itself, plain
 from meta_harness.edge.connect_mcp import Caller
-from meta_harness.edge.connect_tools import AsThePerson, Said, refused
+from meta_harness.edge.connect_tools import NO_SUCH_GOAL, AsThePerson, Said, refused
 
-# A goal's id as the planner makes one (planner/store.py): nothing that could name another address.
-GOAL_ID = re.compile(r"g-[0-9a-z]{1,40}")
 # How much of each task's text the list of tasks holds. Naming a task gives all of it.
 TEXT_MOST = 300
 # How long `approve_plan` waits for the approval before it reads the plan and says how far it got. With the read
@@ -236,7 +234,6 @@ RUN_UNSURE = (
     "Muxxy did not answer in time, so the planning run may have started. Call get_plan to look before you try again."
 )
 
-NO_SUCH_GOAL = "You have no goal with this id. Call list_goals to see your goals."
 NO_SUCH_TASK = "This plan has no task with this id. Its tasks are: {tasks}."
 NO_TASKS = "This plan has no task with this id: it adds no new task."
 HEAD = "{title} ({status}). Budget: {budget}. Autonomy: {level}. {link}"
@@ -335,7 +332,8 @@ def goal_of(goal: dict[str, Any], link: str) -> dict[str, Any]:
     }
 
 
-def _head(about: dict[str, Any]) -> str:
+def head_of(about: dict[str, Any]) -> str:
+    """The line every answer about a goal starts with: its name, status, budget, autonomy and page."""
     return HEAD.format(
         title=about["title"],
         status=about["status"],
@@ -361,7 +359,7 @@ def read_of(about: dict[str, Any], shown: dict[str, Any]) -> Said:
     stopped = shown.get("approve_error")
     if not plan:
         facts = {"goal": about, "version": None, "asks": asks, "state": state, "approve_error": stopped}
-        lines = [_head(about), NO_PLAN_YET, asks, *([STOPPED.format(why=stopped)] if stopped else [])]
+        lines = [head_of(about), NO_PLAN_YET, asks, *([STOPPED.format(why=stopped)] if stopped else [])]
         return Said("\n".join(line for line in lines if line), facts, ended=f"read {about['id']}: no plan yet")
 
     tasks = [task_of(each) for each in in_order(list(plan.get("drafts") or []))]
@@ -413,7 +411,7 @@ def read_of(about: dict[str, Any], shown: dict[str, Any]) -> Said:
     }
 
     version = (VERSION_APPROVED if approved == plan["version"] else VERSION).format(version=plan["version"])
-    lines = [_head(about), f"{version} {asks}".strip()]
+    lines = [head_of(about), f"{version} {asks}".strip()]
     if approved is not None and approved != plan["version"]:
         lines.append(EARLIER_APPROVED.format(version=approved))
     if running:
@@ -465,7 +463,7 @@ def one_task(about: dict[str, Any], plan: dict[str, Any], named: str) -> Said:
         return refused(NO_SUCH_TASK.format(tasks=ids) if ids else NO_TASKS)
     task = task_of(found, whole=True)
     facts = {"goal": about, "version": plan["version"], "task": task}
-    lines = [_head(about), VERSION.format(version=plan["version"]), "", _task_line(None, task), task["text"]]
+    lines = [head_of(about), VERSION.format(version=plan["version"]), "", _task_line(None, task), task["text"]]
     return Said("\n".join(lines), facts, ended=f"read a task of version {plan['version']} of {about['id']}'s plan")
 
 
@@ -671,7 +669,7 @@ def saved_of(about: dict[str, Any], read: dict[str, Any], changed: dict[str, lis
         "asks": asks,
     }
     lines = [
-        _head(about),
+        head_of(about),
         SAVED.format(version=version),
         *(WHAT_CHANGED[kind].format(names=", ".join(names)) for kind, names in changed.items() if names),
         *([CANNOT_APPROVE, *cannot] if cannot else [asks]),
@@ -694,7 +692,7 @@ def planning_of(about: dict[str, Any], named: int, shown: dict[str, Any]) -> Sai
         *([RUN_MAY_SPEND.format(amount=display.money(limit))] if limit is not None else []),
         LOOK_LATER,
     ]
-    return Said("\n".join([_head(about), " ".join(parts)]), facts, ended=f"started planning {about['id']} again")
+    return Said("\n".join([head_of(about), " ".join(parts)]), facts, ended=f"started planning {about['id']} again")
 
 
 def not_for_an_app(goal: dict[str, Any], may_merge: bool) -> str | None:
@@ -726,7 +724,7 @@ def approval_of(about: dict[str, Any], version: int, shown: dict[str, Any], answ
     if going and not answered:
         said = (APPROVAL_GOING if going["of"] else APPROVAL_GOING_NO_TASKS).format(version=version, **going)
         return Said(
-            "\n".join([_head(about), said]), facts, ended=f"approving version {version} of {about['id']}'s plan"
+            "\n".join([head_of(about), said]), facts, ended=f"approving version {version} of {about['id']}'s plan"
         )
     if answered or shown.get("approved_version") == version:
         about = {**about, "status": str(shown.get("status") or about["status"])}
@@ -736,7 +734,7 @@ def approval_of(about: dict[str, Any], version: int, shown: dict[str, Any], answ
             starts = BUILD_LATER.format(link=about["link"])
         facts = {**facts, "goal": about, "approved": True, "approving": None, "approve_error": None}
         lines = [
-            _head(about),
+            head_of(about),
             f"{APPROVED.format(version=version)} {starts}",
             MUXXY_MERGES if merges else PERSON_MERGES,
         ]
@@ -766,22 +764,6 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
     console: the console's address, for the links an answer holds; "" for the address the request came to.
     """
 
-    async def own(caller: Caller, goal: str) -> dict[str, Any] | None:
-        """The goal with this id when the person owns it, read before anything else a tool does. None for an id
-        that is no goal's, a goal that is not there and a goal that is someone else's: the three are answered the
-        same, so an app learns nothing of a goal that is not the person's."""
-        if not GOAL_ID.fullmatch(goal):
-            return None
-        try:
-            found = await planner.ask(caller, "GET", f"/v1/goals/{goal}")
-        except remote.Refused as err:
-            if err.status in (403, 404):
-                return None
-            raise
-        if not isinstance(found, dict) or str(found.get("owner") or "").lower() != caller.who.lower():
-            return None
-        return found
-
     async def ships_alone(caller: Caller, ctx: Context, goal: dict[str, Any]) -> Said | None:
         """The refusal to change the plan of a goal that approves it itself, where the person has not let their apps
         do that. None for every other goal."""
@@ -799,7 +781,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
         task: Annotated[str | None, Field(description=FIELDS["task"], max_length=100)] = None,
     ) -> CallToolResult:
         async def work(caller: Caller) -> Said:
-            found = await own(caller, goal)
+            found = await planner.own_goal(caller, goal)
             if found is None:
                 return refused(NO_SUCH_GOAL)
             shown = await planner.ask(caller, "GET", f"/v1/goals/{goal}/plan")
@@ -825,7 +807,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
 
         async def work(caller: Caller) -> Said:
             nonlocal sent
-            found = await own(caller, goal)
+            found = await planner.own_goal(caller, goal)
             if found is None:
                 return refused(NO_SUCH_GOAL)
             if (alone := await ships_alone(caller, ctx, found)) is not None:
@@ -863,7 +845,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
 
         async def work(caller: Caller) -> Said:
             nonlocal sent
-            found = await own(caller, goal)
+            found = await planner.own_goal(caller, goal)
             if found is None:
                 return refused(NO_SUCH_GOAL)
             if not note.strip():
@@ -907,7 +889,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
 
         async def work(caller: Caller) -> Said:
             nonlocal sent
-            found = await own(caller, goal)
+            found = await planner.own_goal(caller, goal)
             if found is None:
                 return refused(NO_SUCH_GOAL)
             told = about(ctx, found)

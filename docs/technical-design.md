@@ -729,7 +729,8 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   ticket that works only for it ([Talk with Muxxy](#talk-with-muxxy)).
 - **Connected apps.** An AI app such as Claude Code calls Muxxy's tools at `/mcp` (`edge/connect_mcp.py`): it lists
   the user's repos and goals and creates goals (`edge/connect_goals.py`), and it reads, changes, plans again and
-  approves a goal's plan (`edge/connect_plans.py`). Each plan tool reaches only a goal the user owns. Each change
+  approves a goal's plan (`edge/connect_plans.py`). It also shows where each of a goal's tasks stands, as the goal's
+  Board has it (`edge/connect_progress.py`). Each of these tools reaches only a goal the user owns. Each change
   names the plan version the user read, and the planner refuses it when a newer one exists (`planner/plans.py`
   `NotNewest`). An app approves only where the goal's budget stops its work and a person merges each pull request. A person can
   let their apps create and approve goals that merge themselves (`apps_may_merge` in `planner/settings.py`, a switch

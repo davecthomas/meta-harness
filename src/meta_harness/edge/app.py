@@ -94,7 +94,8 @@ from meta_harness import environment
 from meta_harness import inbound
 from meta_harness import user_keys
 from meta_harness.edge import talk
-from meta_harness.edge import connect_goals, connect_mcp, connect_oauth, connect_plans, connect_tokens, connect_tools
+from meta_harness.edge import connect_goals, connect_mcp, connect_oauth, connect_plans, connect_progress
+from meta_harness.edge import connect_tokens, connect_tools
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -682,12 +683,14 @@ def create_app(
         as_person = connect_tools.AsThePerson(planner, key)
         connect_goals.add(tools, as_person, connections, origin)
         connect_plans.add(tools, as_person, origin)
+        connect_progress.add(tools, as_person, origin)
     elif verify is None:
         # A local stack: the tools answer as the console does, as MH_CONSOLE_DEV_IDENTITY, and count no goals.
         tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), None, local_identity)
         as_person = connect_tools.AsThePerson(planner, key)
         connect_goals.add(tools, as_person, None, origin)
         connect_plans.add(tools, as_person, origin)
+        connect_progress.add(tools, as_person, origin)
 
     @app.post("/auth/logout", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_out() -> Response:
