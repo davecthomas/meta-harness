@@ -209,9 +209,11 @@ def listed(where: str, text: str) -> str:
     return "\n".join([f"- {first}", *(f"  {line}" if line.strip() else "" for line in rest)])
 
 
-def for_console(kind: str = COMMENT, redact: bool = False) -> Context:
-    """The context of a text a model wrote for Muxxy's own pages, which an operator reads."""
-    return Context(OWN, kind, GENERATED, redact=redact, reader=OPERATOR)
+def for_console(kind: str = COMMENT, redact: bool = False, reader: str = OPERATOR) -> Context:
+    """The context of a text a model wrote for Muxxy's own pages, which an operator reads. reader: ENGINEER for a
+    text the page shows and an engineer or an agent then works from, such as a goal's description: it keeps every
+    sentence, each name of code and the words it was given (`Context.audience`)."""
+    return Context(OWN, kind, GENERATED, redact=redact, reader=reader)
 
 
 _Shown = TypeVar("_Shown")
@@ -244,8 +246,8 @@ async def plain(texts: list[str], kind: str = COMMENT, reader: str = OPERATOR) -
     """Texts a model wrote that Muxxy shows on its own pages before anything posts them, after the writing
     pass, in order. A text the pass leaves nothing of comes back as the model wrote it: what the page shows is
     never lost, though its credentials are redacted (as_written). kind: TITLE for a name or a title, which stays on
-    one line. reader: ENGINEER for the words of an issue to be or a review's finding, which an engineer or an agent
-    works from, and which keep every sentence."""
+    one line. reader: ENGINEER for the words of an issue to be, a goal's description or a review's finding, which an
+    engineer or an agent works from, and which keep every sentence."""
     # A plan's tasks come many at once: a few at a time, each scan its own process.
     gate = asyncio.Semaphore(PLAIN_AT_ONCE)
     where = Context(OWN, kind, GENERATED, reader=reader)

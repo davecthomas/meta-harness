@@ -4440,8 +4440,10 @@ closes the task. Closing it without a merge cancels the task.
   (`run_service/writing.py`). An engineer's text (an issue, a pull request, a review, a comment) runs no-ai-slop2:
   its scanner decides with no model whether the text needs it, and the model runs the skill on the findings. An
   operator's text, on Muxxy's own pages, runs speak-simply in the operator's tone (`voice.tone`), which the skill's
-  own Reader and tone section describes. A title or a name runs no-ai-slop2 whoever reads it. The model gets the
-  skill's own file. The pass drops a rewrite that loses a fact; a failed call, or one that leaves findings, gets one
+  own Reader and tone section describes. A goal's description is an engineer's text though Muxxy's own page shows
+  it, wherever a model writes or rewrites one (`drafting.STATEMENT_READER`): the planner and the coding agents work
+  from it, so it keeps each sentence that names code and the words the person gave things. A title or a name runs
+  no-ai-slop2 whoever reads it. The model gets the skill's own file. The pass drops a rewrite that loses a fact; a failed call, or one that leaves findings, gets one
   more try. Daily cap on the writing pass, on Configuration's Advanced tab (`writing_pass_day_usd`), caps a day's
   rewrites. Its default is `writing_pass.daily_max_usd` in `config/planner.json`.
 - **Model-written text:** every text a model writes for people goes through the writing pass where Muxxy receives

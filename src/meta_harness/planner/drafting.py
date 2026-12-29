@@ -198,11 +198,20 @@ async def _structured(
     return answer
 
 
+# Who the writing pass cleans a goal's description for, wherever a model writes or rewrites one (here, enrich.py,
+# spec_draft.py). The form shows it, and then the planner and the coding agents work from it. So it is an engineer's
+# text: clean text stays as it is, and a rewrite keeps every sentence, each name of code and the words it was given.
+# As an operator's text it came back in the console's own voice, with other words for what the person had named, and
+# without each sentence that named code.
+STATEMENT_READER = outbound.ENGINEER
+
+
 async def cleaned(title: str, *texts: str) -> list[str]:
     """A model's title and texts for a goal after the writing pass, in order: the console shows them, and a
-    goal's title names its epic and its issues. A text the pass leaves nothing of stays as the model wrote it."""
+    goal's title names its epic and its issues. The texts are a goal's description and its theme, an engineer's
+    (STATEMENT_READER). A text the pass leaves nothing of stays as the model wrote it."""
     [made], bodies = await asyncio.gather(
-        outbound.plain([title], outbound.TITLE), outbound.plain(list(texts), outbound.BODY)
+        outbound.plain([title], outbound.TITLE), outbound.plain(list(texts), outbound.BODY, STATEMENT_READER)
     )
     return [str(new).strip() or old for new, old in zip([made, *bodies], [title, *texts], strict=True)]
 

@@ -21,7 +21,8 @@ with answers to press (plan_questions.py).
 The model and its limits are config/planner.json's goal_enrich, checked when the routes are registered at
 startup. The call goes through `retrying.async_transport`, and a proposal is safe to send again: it saves
 nothing. The proposal then goes through the outbound pipeline, so the writing pass runs on it before the
-operator reads it.
+operator reads it. The statement goes through as an engineer's text (drafting.STATEMENT_READER), and what was added
+and the questions as an operator's.
 
 The model call and the writing pass's rewrites are costs of the goal when goal_id is given, else of no goal. A model
 that fails after its retries answers 502 with a sentence the console shows; the goal is left as it was.
@@ -46,7 +47,7 @@ from meta_harness import spoken
 from meta_harness import access_levels, charter, db, goal_repos, outbound
 from meta_harness import prompts
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import goal_moves, store
+from meta_harness.planner import drafting, goal_moves, store
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import ai, work
@@ -230,7 +231,7 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
     questions = [" ".join(str(q).split()) for q in raw_questions]
     questions = [q for q in questions if q][:MAX_QUESTIONS]
     # Shown on the console and posted nowhere, and still model-written text for a person to read.
-    body = outbound.for_console(outbound.BODY)
+    body = outbound.for_console(outbound.BODY, reader=drafting.STATEMENT_READER)
     line = outbound.for_console()
     texts = [(statement, body)]
     texts += [(text, line) for item in added for text in (item["what"], item["why"])]

@@ -88,7 +88,7 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
     try:
         checked = await asyncio.gather(
             outbound.prepare(title, outbound.for_console(outbound.TITLE)),
-            outbound.prepare(statement, outbound.for_console(outbound.BODY)),
+            outbound.prepare(statement, outbound.for_console(outbound.BODY, reader=drafting.STATEMENT_READER)),
         )
     except outbound.Blocked as err:
         raise drafting.DraftError(f"what the model wrote could not be shown: {err}") from err
