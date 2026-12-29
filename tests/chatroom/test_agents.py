@@ -55,6 +55,7 @@ class Room:
     def __init__(self) -> None:
         self.owner = f"trestle.{uuid4().hex}@example.org"
         self.settings = {"model": MODEL, "day": {}, "month": {}, "problem": None}
+        self.decision_model = "adr-writer"
         self.calls: list[tuple[str, dict]] = []
         self.schemas: list[dict] = []
         self.answers: list[dict] = []
@@ -259,9 +260,7 @@ def test_no_name_offered_is_the_owners_first_name_or_github_login(room: Room, co
 
 
 @pytest.mark.db
-async def test_the_architects_know_the_developers_first_name_on_a_note_and_its_reply(
-    room: Room, conn: Connection
-) -> None:
+async def test_only_an_answer_to_the_developers_own_post_gets_their_first_name(room: Room, conn: Connection) -> None:
     conn.execute(
         "INSERT INTO planner.console_user(email, invited_by, status, first_name) VALUES (%s, 'test', 'active', 'Zoë')",
         (room.owner,),
@@ -271,7 +270,10 @@ async def test_the_architects_know_the_developers_first_name_on_a_note_and_its_r
     room.answers = [OPENING]
     await room.run()
     (_, opening), (_, reply) = room.calls
-    assert opening["developer"] == reply["developer"] == "Zoë"
+    assert (opening["turn"], reply["turn"]) == ("note", "auto") and "Zoë" not in str(room.calls)
+    room.post("What happens to a receipt?", ask=4)
+    await room.run()
+    assert room.calls[2][1]["turn"] == "direct" and room.calls[2][1]["developer"] == "Zoë"
     assert room.owner not in str(room.calls)
     assert reply["sources"][0]["seat"] == OPENING["seat"]
     assert reply["sources"][0]["alternative"] == OPENING["alternative"]

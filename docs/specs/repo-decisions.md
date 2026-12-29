@@ -65,18 +65,18 @@ shows a line of `AGENTS.md` the decision goes against with no button. The build 
 - **Without the ADR agent,** the form is today's: the person types what stands and why, and the decision stays in
   the room. That is so when agents are off, a key is missing or a limit is reached. The form says which, and what
   to do about it.
-- **The ADR agent is no architect.** It has no seat, is never picked for an automatic reply, and writes only when the
-  form asks. Each answer is kept as a draft of the decision, private to its owner, with its model, time and request
-  ID. A draft is no post: it shows only in the form, and no architect is invited to reply to it. The saved decision
-  shows the draft's model line. The agent runs on the owner's keys and spends from both Agent Chat limits. Its
-  model is a new job in Configuration, AI models, "Write an architecture decision", which starts on
-  `claude-opus-5-5`.
+- **The ADR agent is no architect.** It has no seat and is never picked for an automatic reply. It writes when the form
+  asks, and when Muxxy asks because the architects' discussion ended. Each answer is kept as a draft of the decision,
+  private to its owner, with its model, time and request ID. A draft is no post: it shows in the form and in the list
+  of decisions to approve, and no architect is invited to reply to it. The saved decision shows the draft's model
+  line. The agent runs on the owner's keys and spends from both Agent Chat limits. Its model is a new job in
+  Configuration, AI models, "Write an architecture decision", which starts on `claude-opus-5-5`.
 - **Two locked skills say how it writes.** `adr-review` says how to weigh and word a decision. `agents-md-rule`
   says how to turn a decision into a rule for `AGENTS.md`: one or two sentences an agent can follow on its next
   change, in the file's style, with nothing from the thread that the rule does not need. `skill_chain.ask` runs
-  them in that order, then `speak-simply`. Both ship in `config/skills` and are named in `locked.json`, as
-  `speak-simply` and the four architects' voices are, so nobody changes them in the console. No shipped skill does
-  either job today.
+  them in that order, then `plain-decision` and `speak-simply`. Both ship in `config/skills` and are named in
+  `locked.json`, as `speak-simply` and the four architects' voices are, so nobody changes them in the console. No
+  shipped skill does either job today.
 - **A saved decision is a rule.** Agent Chat sends the decision and its rule, through `outbound.prepare`, to the
   planner (`clients.planner()`). The planner checks that the person may start a goal in the repo, as it does for a
   goal. It keeps each repo's decisions (`planner.repo_decision`) and adds the rule to
@@ -205,7 +205,8 @@ Facts of the code that a build can miss:
 - A chatroom test: an ask is one call on the owner's keys under both limits. It keeps a draft, adds no post,
   invites no architect and saves no decision. It answers before the model does, and a draft cut off by a restart
   reads as failed.
-- A chatroom test: the ask's call names `adr-review`, `agents-md-rule` and `speak-simply`, in that order.
+- A chatroom test: the ask's call names `adr-review`, `agents-md-rule`, `plain-decision` and `speak-simply`, in that
+  order.
 - A chatroom test: a save takes the decision and the rule from the draft it names. Text sent with the request
   changes neither.
 - A config test: `adr-review` and `agents-md-rule` are locked.

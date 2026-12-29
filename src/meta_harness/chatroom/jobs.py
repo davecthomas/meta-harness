@@ -26,10 +26,11 @@ def _due(start: str | None, tasks: frozenset[str]) -> list[tuple[str, str]]:
             ).fetchall()
         else:
             rows = conn.execute(
-                """SELECT owner FROM chatroom.chat_room WHERE revision > announced_revision
+                f"""SELECT owner FROM chatroom.chat_room WHERE revision > announced_revision
                    UNION SELECT owner FROM chatroom.chat_turn WHERE state IN ('queued', 'claimed')
                    UNION SELECT owner FROM chatroom.chat_note WHERE state = 'pending'
                    UNION SELECT owner FROM chatroom.chat_draft WHERE state = 'writing' AND started_at < now() - %s
+                   UNION SELECT owner FROM ({drafts.DUE}) due
                    UNION SELECT owner FROM chatroom.chat_run WHERE ended_at IS NULL OR ended_at >= now() - %s""",
                 (drafts.CUT_OFF, notes.GRACE),
             ).fetchall()
@@ -68,4 +69,5 @@ async def resume(start: str | None = None, *, replies: bool = True, tasks: froze
                 await passes.part("end decisions cut off", partial(decisions.recover, owner))
             if replies:
                 await passes.part("Chatroom replies", partial(agents.run, owner, role))
+                await passes.part("offer decisions", partial(decisions.offer, owner, role))
             await passes.part("announce Chatroom", partial(changes.announce, owner))

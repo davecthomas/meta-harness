@@ -62,7 +62,7 @@ async def _write(records: adr.Records | None = None) -> tuple[dict[str, Any], di
     return await adr.write(OWNER, "user", CONFIRMED, records or _records())
 
 
-async def test_an_ask_is_one_call_on_the_owners_keys_with_its_three_skills_in_order(
+async def test_an_ask_is_one_call_on_the_owners_keys_with_its_skills_in_order(
     gateway: Gateway, spend_in_memory: spend.Memory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(overrides, "of", lambda who: {"voice": {"tone": "formal"}} if who == OWNER else {})
@@ -78,7 +78,7 @@ async def test_an_ask_is_one_call_on_the_owners_keys_with_its_three_skills_in_or
     told = rules.after(charter.after(prompts.render("adr-decision")))
     with work.Work.as_user(OWNER).run():
         chain = adr.chain()
-    assert skill_chain.names(chain) == ["adr-review", "agents-md-rule", "speak-simply"]
+    assert skill_chain.names(chain) == ["adr-review", "agents-md-rule", "plain-decision", "speak-simply"]
     assert body["system_prompt"] == str(skill_chain.after(told, chain)) and "Tone: formal" in body["system_prompt"]
     [row] = spend_in_memory.rows
     assert row[1:4] == ("decision", OWNER, f"claude:{CONFIRMED}"), "the Costs page shows it apart"
@@ -193,6 +193,14 @@ def test_an_answer_that_names_what_it_was_not_given_is_refused(change: dict, rea
     with pytest.raises(tools.Rejected) as rejected:
         _records().read({**ANSWER, **change})
     assert rejected.value.reason == reason
+
+
+def test_an_ask_muxxy_made_cannot_leave_the_owner_a_question() -> None:
+    settle = {**ANSWER, "view": "settle", "question": "Who confirms?"}
+    with pytest.raises(tools.Rejected) as rejected:
+        _records().read(settle, settles=False)
+    assert rejected.value.reason == "fields"
+    assert _records().read({**ANSWER, "question": "Who confirms?"}, settles=False)["question"] is None
 
 
 async def test_each_text_is_redacted_and_kept_within_its_limit(gateway: Gateway) -> None:

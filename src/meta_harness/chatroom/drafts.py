@@ -1,12 +1,12 @@
-"""What the ADR agent wrote for the decision form, and what it is writing now (chatroom/decisions.py).
+"""What the ADR agent wrote for a post, and what it is writing now (chatroom/decisions.py).
 
-An ask is one row. It is `writing` from the moment the owner asks, then `written` with the answer, or `failed` with
-the reason. The caller owns the transaction and holds the room's lock (store.lock) for each change.
+An ask is one row, the owner's or Muxxy's own. It is `writing` from the ask, then `written` with the answer, or
+`failed` with the reason. The caller owns the transaction and holds the room's lock (store.lock) for each change.
 """
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, LiteralString
 from uuid import uuid4
 
 from psycopg import Connection
@@ -21,6 +21,33 @@ RESTARTED = "Muxxy restarted while the ADR agent was writing. Ask it again."
 BUSY = "The ADR agent is still writing this decision. Wait for it to finish."
 SAVED = "This decision was saved already."
 UNWRITTEN = "The ADR agent has not written this decision. Ask it first."
+# How the request_id of an ask Muxxy makes by itself starts.
+AUTO: LiteralString = "auto:"
+# The threads Muxxy asks the ADR agent about by itself, with how many times it has asked. An architect opened each one
+# in the last day, since its owner turned agents on. No architect still has to reply in it, and it has no decision and
+# no draft. An ask that failed gets one more try.
+DUE: LiteralString = f"""
+    SELECT * FROM (
+        SELECT first.owner, first.id, first.seq, first.repo_id, (
+                   SELECT count(*) FROM chatroom.chat_draft asked
+                    WHERE asked.owner = first.owner AND asked.entry_id = first.id
+                      AND starts_with(asked.request_id, '{AUTO}')
+               ) AS tries
+          FROM chatroom.chat_entry first JOIN chatroom.chat_room room ON room.owner = first.owner
+         WHERE room.enabled AND first.at >= greatest(room.enabled_at, now() - interval '24 hours')
+           AND first.parent_id IS NULL AND first.seat IS NOT NULL AND first.kind IN ('insight', 'proposal')
+           AND NOT EXISTS (SELECT 1 FROM chatroom.chat_pair pair
+                            WHERE pair.owner = first.owner AND pair.root_id = first.id)
+           AND NOT EXISTS (SELECT 1 FROM chatroom.chat_turn turn
+                            WHERE turn.owner = first.owner AND turn.root_id = first.id
+                              AND turn.state IN ('queued', 'claimed'))
+           AND NOT EXISTS (SELECT 1 FROM chatroom.chat_entry post
+                             LEFT JOIN chatroom.chat_draft draft ON draft.owner = post.owner
+                                  AND draft.entry_id = post.id AND draft.state IN ('writing', 'written')
+                            WHERE post.owner = first.owner AND post.root_id = first.id
+                              AND (post.kind = 'decision' OR draft.id IS NOT NULL))
+    ) threads WHERE tries < 2
+"""
 
 
 @dataclass(frozen=True)
@@ -43,25 +70,38 @@ def shown(draft: dict[str, Any]) -> dict[str, Any]:
     return {"id": draft["id"], **draft["answer"], "provenance": call_provenance.shown(draft["made_by"])}
 
 
-def form(conn: Connection, owner: str, entry_id: str) -> Form:
-    """The asks for a decision on this post since the last one it was saved as."""
-    asks = _rows(
+def forms(conn: Connection, owner: str, entry_ids: list[str]) -> dict[str, Form]:
+    """The form of each of these posts: the asks for a decision on it since the last one it was saved as."""
+    asks: dict[str, list[dict[str, Any]]] = {entry_id: [] for entry_id in entry_ids}
+    for ask in _rows(
         conn,
-        "SELECT * FROM chatroom.chat_draft WHERE owner = %s AND entry_id = %s AND seq > coalesce(("
-        "SELECT max(seq) FROM chatroom.chat_draft WHERE owner = %s AND entry_id = %s AND saved_as IS NOT NULL"
-        "), 0) ORDER BY seq DESC",
+        "SELECT * FROM (SELECT *, max(seq) FILTER (WHERE saved_as IS NOT NULL) OVER (PARTITION BY entry_id) AS saved "
+        "FROM chatroom.chat_draft WHERE owner = %s AND entry_id = ANY(%s)) asks "
+        "WHERE seq > coalesce(saved, 0) ORDER BY seq DESC",
         owner,
-        entry_id,
-        owner,
-        entry_id,
-    )
-    if not asks:
-        return Form()
-    return Form(
-        draft=next((ask for ask in asks if ask["state"] == "written"), None),
-        writing=asks[0]["state"] == "writing",
-        failed=asks[0]["problem"] or None,
-    )
+        entry_ids,
+    ):
+        asks[ask["entry_id"]].append(ask)
+    return {
+        entry_id: Form(
+            draft=next((ask for ask in found if ask["state"] == "written"), None),
+            writing=found[0]["state"] == "writing",
+            failed=found[0]["problem"] or None,
+        )
+        if found
+        else Form()
+        for entry_id, found in asks.items()
+    }
+
+
+def form(conn: Connection, owner: str, entry_id: str) -> Form:
+    """The form of one post."""
+    return forms(conn, owner, [entry_id])[entry_id]
+
+
+def due(conn: Connection, owner: str) -> list[dict[str, Any]]:
+    """This owner's rows of DUE, oldest thread first. `id` is the thread's first post."""
+    return _rows(conn, f"{DUE} AND owner = %s ORDER BY seq", owner)
 
 
 def asked(conn: Connection, owner: str, request_id: str) -> bool:

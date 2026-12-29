@@ -14,13 +14,14 @@ from psycopg import Connection
 
 from meta_harness import ai, call_provenance, clients, db, errors, owners, prompts, skill_chain
 from meta_harness.call_provenance import CallProvenance
-from meta_harness.chatroom import changes, cleanup, decisions, drafts, jobs, model, repos, store
+from meta_harness.chatroom import changes, cleanup, decisions, drafts, jobs, model, repos, store, tools
 from meta_harness.planner import decisions as repo_decisions
 from meta_harness.planner.decisions_api import DecisionIn
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.work import Work
 from test_adr import ANSWER, FILE
 from test_service import PROPOSAL, TICKETS, URL, client as client
+from test_store import _agents, _decide, _post, _turn
 
 pytestmark = pytest.mark.db
 MODEL = "strong-model"
@@ -47,6 +48,7 @@ class Form:
         self.answer: dict[str, Any] | Exception = ANSWER
         self.during: Callable[[], Awaitable[None]] | None = None
         self.told: list[dict[str, Any]] = []
+        self.schemas: list[dict] = []
         self.saved: list[dict[str, Any]] = []
         self.refusal: TaskApiError | None = None
         self.agents(True)
@@ -76,6 +78,7 @@ class Form:
         assert (job, kind, owner, repo, confirmed) == (model.DECISION, model.WRITE, self.owner, REPO, MODEL)
         assert owners.asking() == owner
         self.told.append(json.loads(records.text.strip().splitlines()[-1]))
+        self.schemas.append(schema)
         if self.during:
             await self.during()
         if isinstance(self.answer, Exception):
@@ -115,6 +118,27 @@ class Form:
     def thread(self, entry: dict) -> dict:
         return self.http.get(f"{URL}/entries", params={"thread_of": entry["id"]}).json()
 
+    def says(self, kind: str = "insight", *, seat: int | None = 2, **fields: object) -> dict:
+        """A post saved with no reply asked for, by an architect unless the seat says otherwise."""
+        with db.session(Work.from_request(self.owner, "user")) as conn:
+            return _post(conn, self.owner, kind, seat=seat, **{**TICKETS, **fields})
+
+    def asks(self) -> list[tuple[str, str, str]]:
+        """Each ask of the ADR agent, oldest first: its post, its key and how it stands."""
+        return self.conn.execute(
+            "SELECT entry_id, request_id, state FROM chatroom.chat_draft WHERE owner = %s ORDER BY seq", (self.owner,)
+        ).fetchall()
+
+    async def offer(self) -> None:
+        """Muxxy's own part of a pass, without the architects' turns."""
+        with Work.as_user(self.owner, "user").run():
+            await decisions.offer(self.owner, "user")
+
+    def offers(self, **params: str) -> list[dict]:
+        answer = self.http.get(f"{URL}/offers", params=params)
+        assert answer.status_code == 200, answer.text
+        return answer.json()["offers"]
+
 
 @pytest.fixture
 def form(client: TestClient, conn: Connection, monkeypatch: pytest.MonkeyPatch) -> Form:
@@ -129,6 +153,17 @@ def form(client: TestClient, conn: Connection, monkeypatch: pytest.MonkeyPatch) 
     return room
 
 
+@pytest.fixture
+def room(form: Form) -> Form:
+    """The same room once its four architects can post."""
+    with db.session(Work.from_request(form.owner, "user")) as conn:
+        _agents(conn, form.owner)
+    form.conn.execute(
+        "INSERT INTO planner.console_user(email, invited_by, status) VALUES (%s, 'test', 'active')", (form.owner,)
+    )
+    return form
+
+
 def test_an_ask_answers_while_the_model_writes_and_keeps_a_draft_that_is_no_post(form: Form) -> None:
     entry = form.post()
     empty = {"draft": None, "writing": False, "failed": None}
@@ -141,6 +176,7 @@ def test_an_ask_answers_while_the_model_writes_and_keeps_a_draft_that_is_no_post
     assert draft["provenance"] == call_provenance.shown(asdict(CALL)) and "request_id" not in draft
     [told] = form.told
     assert told["note"] == "Keep it to paper tickets." and "before" not in told
+    assert form.schemas[0]["properties"]["view"]["enum"] == ["ready", "settle", "decided"]
     assert form.thread(entry)["entries"] == [entry], "a draft is no post"
     turns = form.conn.execute("SELECT count(*) FROM chatroom.chat_turn WHERE owner = %s", (form.owner,)).fetchone()
     assert turns == (0,) and not form.saved, "no architect is invited and nothing is decided"
@@ -401,6 +437,7 @@ def test_nobody_else_reads_or_asks_for_a_draft(form: Form) -> None:
     form.ask(entry)
     form.http.headers.update({"X-MH-Actor": f"admin-{uuid4().hex}@example.org", "X-MH-Role": "admin"})
     path = f"{URL}/entries/{entry['id']}"
+    assert form.http.get(f"{URL}/offers").json() == {"offers": [], "revision": 0}
     assert form.http.get(f"{path}/draft").status_code == 404
     assert form.http.post(f"{path}/draft", json={"request_id": "other", "model": MODEL}).status_code == 404
     ruling = {"request_id": "other", "seen": entry["seq"], "text": "Ask.", "why": "Lost."}
@@ -422,3 +459,203 @@ def test_a_console_from_before_still_settles_a_proposal(form: Form) -> None:
     ruling = {"request_id": "old", "verdict": "decline", "text": "Not now.", "why": "Rare.", "seen": entry["seq"]}
     answer = form.http.post(f"{URL}/proposals/{entry['id']}/decision", json=ruling)
     assert answer.json()["decision"]["state"] == "declined"
+
+
+async def test_muxxy_asks_once_about_a_thread_whose_discussion_ended(room: Form) -> None:
+    entry = room.says()
+    for _ in range(2):
+        await jobs.resume()
+    [told] = room.told
+    assert told["post"] == 1 and told["thread"][0]["who"] == "Flint" and "note" not in told
+    assert room.schemas[0]["properties"]["view"]["enum"] == ["ready", "decided"], "nobody is there to answer"
+    assert room.asks() == [(entry["id"], f"auto:{entry['id']}:1", "written")]
+    assert room.read(entry)["draft"]["title"] == ANSWER["title"], "the form shows the same draft"
+    assert room.thread(entry)["entries"] == [entry] and not room.saved, "its owner still approves it"
+
+
+def _old(room: Form) -> None:
+    """A post can't change once it is saved, so this one is saved with its time."""
+    with db.session(Work.from_request(room.owner, "user")) as conn:
+        store.bump(conn, room.owner)
+        conn.execute(
+            "INSERT INTO chatroom.chat_entry (owner, id, root_id, request_id, seq, at, repo_id, repo_name, account_id, "
+            "visibility, kind, text, seat) SELECT owner, %(id)s, %(id)s, 'old', revision, now() - interval '25 hours', "
+            "%(repo_id)s, %(repo_name)s, %(account_id)s, %(visibility)s, 'insight', 'Old.', 2 "
+            "FROM chatroom.chat_room WHERE owner = %(owner)s",
+            {**TICKETS, "id": uuid4().hex, "owner": room.owner},
+        )
+    room.conn.execute(
+        "UPDATE chatroom.chat_room SET enabled_at = now() - interval '3 days' WHERE owner = %s", (room.owner,)
+    )
+
+
+def _waits(room: Form, state: str) -> None:
+    entry = room.says()
+    with db.session(Work.from_request(room.owner, "user")) as conn:
+        _turn(conn, room.owner, entry, state=state)
+
+
+def _decided(room: Form) -> None:
+    proposal = room.says("proposal")
+    with db.session(Work.from_request(room.owner, "user")) as conn:
+        _decide(conn, room.owner, proposal, proposal["seq"], "decline")
+
+
+def _over(room: Form) -> None:
+    room.says()
+    room.over = "The spend limit on your Agent Chat is reached."
+
+
+def _no_key(room: Form) -> None:
+    room.says()
+    room.settings["problem"] = "Add a key for Anthropic in Settings to use agents."
+
+
+def _off(room: Form) -> None:
+    room.says()
+    room.agents(False)
+
+
+def _on_again(room: Form) -> None:
+    room.says()
+    room.agents(True)
+
+
+@pytest.mark.parametrize(
+    "thread",
+    [
+        pytest.param(lambda room: _waits(room, "queued"), id="a reply is queued"),
+        pytest.param(lambda room: _waits(room, "claimed"), id="a reply is being written"),
+        pytest.param(_decided, id="it has a decision"),
+        pytest.param(_old, id="it is older than a day"),
+        pytest.param(_on_again, id="it is from before agents were turned on"),
+        pytest.param(lambda room: room.says(seat=None), id="a person opened it"),
+        pytest.param(lambda room: room.says("message"), id="it holds no choice"),
+        pytest.param(_over, id="a limit is reached"),
+        pytest.param(_no_key, id="the owner has no key"),
+        pytest.param(_off, id="agents are off"),
+    ],
+)
+async def test_muxxy_asks_nothing_about_a_thread_that(
+    room: Form, monkeypatch: pytest.MonkeyPatch, thread: Callable[[Form], object]
+) -> None:
+    checked = AsyncMock()
+    monkeypatch.setattr(repos, "check", checked)
+    thread(room)
+    await room.offer()
+    assert not room.told and not room.asks()
+    checked.assert_not_awaited()
+
+
+async def test_an_ask_of_muxxys_that_failed_gets_one_more_try_on_a_later_pass(room: Form) -> None:
+    entry = room.says()
+    room.answer = tools.Rejected("length")
+    for calls in (1, 2, 2):
+        await jobs.resume()
+        assert len(room.told) == calls
+        # Nothing else in the room is waiting for a pass.
+        room.conn.execute("UPDATE chatroom.chat_room SET announced_revision = revision WHERE owner = %s", (room.owner,))
+    assert room.asks() == [(entry["id"], f"auto:{entry['id']}:{number}", "failed") for number in (1, 2)]
+    assert room.offers() == []
+
+
+async def test_a_pass_asks_about_five_threads_at_most_and_the_oldest_first(room: Form) -> None:
+    entries = [room.says() for _ in range(6)]
+    await room.offer()
+    assert [post for post, _, _ in room.asks()] == [entry["id"] for entry in entries[:5]]
+    await room.offer()
+    assert room.asks()[5][0] == entries[5]["id"]
+
+
+async def test_a_thread_deleted_while_another_is_written_is_not_asked_about(room: Form) -> None:
+    first, second = room.says(), room.says()
+
+    async def delete() -> None:
+        with db.session() as conn:
+            [row] = cleanup.candidates(conn, room.owner, roots=[second["id"]])
+        thread = cleanup.Thread(**{key: row[key] for key in cleanup.Thread.model_fields})
+        cleanup.delete(room.owner, cleanup.Selection(threads=[thread], confirm=True))
+
+    room.during = delete
+    await room.offer()
+    assert [(post, state) for post, _, state in room.asks()] == [(first["id"], "written")]
+
+
+async def test_a_repo_muxxy_cannot_read_uses_up_no_try_and_holds_back_no_other_repo(
+    room: Form, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    room.says(**LABELS)
+    room.says(**LABELS)
+    entry = room.says()
+    checked: list[str] = []
+
+    async def check(scope: dict) -> dict:
+        checked.append(scope["repo_name"])
+        if scope["repo_name"] != REPO:
+            raise errors.NotNow(repos.ACCESS)
+        return scope
+
+    monkeypatch.setattr(repos, "check", check)
+    await room.offer()
+    assert [post for post, _, _ in room.asks()] == [entry["id"]]
+    assert checked == [LABELS["repo_name"], REPO], "a repo that failed is not checked again in the same pass"
+
+
+async def test_the_page_reads_each_decision_that_is_ready_or_being_written(room: Form) -> None:
+    entry = room.says()
+    during: list[dict] = []
+
+    async def read() -> None:
+        during.extend(room.offers())
+
+    room.during = read
+    await room.offer()
+    [writing], [ready] = during, room.offers()
+    assert writing["writing"] and writing["draft"] is None and writing["entry"] == entry
+    assert ready == {
+        "entry": entry,
+        "posts": 1,
+        "writing": False,
+        "draft": room.read(entry)["draft"],
+        "adds": True,
+        "file": "AGENTS.md",
+        "seen": room.thread(entry)["thread_seq"],
+        "thread": ready["thread"],
+    }
+    assert room.offers(repo_id=TICKETS["repo_id"]) == [ready] and room.offers(repo_id=LABELS["repo_id"]) == []
+    read_again = room.http.get(f"{URL}/offers").json()
+    assert read_again["revision"] == room.http.get(f"{URL}/room").json()["revision"]
+    saved = room.save(entry, draft=ready["draft"]["id"], seen=ready["seen"], add=True)["decision"]
+    assert saved["title"] == ANSWER["title"] and room.offers() == [], "a saved one is no longer offered"
+
+
+async def test_only_a_ready_decision_from_an_architects_thread_is_offered_newest_first(
+    room: Form, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    room.answer = {**ANSWER, "view": "decided", "said_by_line": 5}
+    room.says()
+    await room.offer()
+    room.answer = {**ANSWER, "view": "settle", "question": "Who confirms?"}
+    room.ask(room.says())
+    room.answer = ANSWER
+    room.ask(room.says(seat=None))
+    entries = [room.says(), room.says("proposal"), declined := room.says("proposal")]
+    await room.offer()
+    assert room.offers()[0]["entry"] == declined
+    with db.session(Work.from_request(room.owner, "user")) as conn:
+        _decide(conn, room.owner, entries.pop(), declined["seq"], "decline")
+    offers = room.offers()
+    assert [one["entry"]["id"] for one in offers] == [entry["id"] for entry in reversed(entries)]
+    monkeypatch.setattr(repos, "check", AsyncMock(side_effect=errors.NotNow(repos.ACCESS)))
+    assert [(one["adds"], one["file"]) for one in room.offers()] == [(False, "AGENTS.md")] * 2
+
+
+async def test_an_offered_thread_can_be_deleted_as_the_page_read_it(room: Form) -> None:
+    room.says()
+    kept = room.says()
+    await room.offer()
+    chosen = room.offers()[1]["thread"]
+    with Work.as_user(room.owner, "user").run():
+        selection = cleanup.Selection.model_validate({"threads": [chosen], "confirm": True})
+        assert cleanup.delete(room.owner, selection) == [chosen["root_id"]]
+    assert [one["entry"]["id"] for one in room.offers()] == [kept["id"]]

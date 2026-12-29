@@ -47,9 +47,9 @@ class Call:
 # reads a run's records with thinking off: thinking counts toward the answer's limit, and once used all of it. The largest
 # request is a turn on a note with five matching threads, with tools.CONTEXT_BYTES of records, which the tests hold to
 # this.
-TURN = Call(max_tokens=2048, max_bytes=16384, thinking="off", seconds=ai.SECONDS, changed=MODEL_CHANGED)
+TURN = Call(max_tokens=2048, max_bytes=16640, thinking="off", seconds=ai.SECONDS, changed=MODEL_CHANGED)
 # The ADR agent reads the repo's whole rules file, its decisions and the thread, and weighs them before it writes. Its
-# answer is about 700 tokens, and the rest is for that. A person waits for it in an open form, so it may take minutes.
+# answer is about 700 tokens, and the rest is for that. The page says that it is writing, so it may take minutes.
 WRITE = Call(max_tokens=8192, max_bytes=131072, thinking="medium", seconds=150.0, changed=ADR_CHANGED)
 DAY = spend.limit(
     spend.Limit(
@@ -192,9 +192,14 @@ def over(owner: str) -> str | None:
 
 
 def chain() -> list[skill_chain.Link]:
-    """Keep the facts clear and give the speaking architect the last word on how to say them."""
+    """Say the choice so a person who hasn't read the code follows it, then give the speaking architect the last word
+    on how it sounds."""
     reader = prompts.render("chatroom-reader", tone=writing.tone())
-    return [skill_chain.Step(writing.filed()["plain_skill"], told=reader), skill_chain.OneOf(voices.VOICES)]
+    return [
+        "plain-decision",
+        skill_chain.Step(writing.filed()["plain_skill"], told=reader),
+        skill_chain.OneOf(voices.VOICES),
+    ]
 
 
 async def ask(

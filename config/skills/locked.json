@@ -15,6 +15,7 @@
     "agents-md-rule",
     "review-core",
     "plain-finding",
+    "plain-decision",
     "pull-request-review"
   ],
   "renamed": {
