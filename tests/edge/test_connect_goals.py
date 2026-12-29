@@ -250,7 +250,7 @@ def test_both_protocol_revisions_list_and_call_a_tool_with_no_session(client, pl
         assert listed.headers["content-type"].startswith("application/json"), "plain JSON, no stream"
         assert "mcp-session-id" not in listed.headers
         tools = {each["name"]: each for each in listed.json()["result"]["tools"]}
-        assert set(tools) == {"list_repos", "list_goals", "create_goal", "get_plan"}
+        assert set(tools) == {"list_repos", "list_goals", "create_goal", "get_plan", "edit_plan", "plan_again"}
         # Each says whether it only reads, and what it costs.
         assert tools["list_repos"]["annotations"]["readOnlyHint"] is True
         assert tools["list_goals"]["annotations"]["readOnlyHint"] is True

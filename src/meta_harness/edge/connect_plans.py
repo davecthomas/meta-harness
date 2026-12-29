@@ -1,4 +1,5 @@
-"""The tools a connected AI app calls at `/mcp` for a goal's plan: read it (docs/specs/connect-apps.md, part 2).
+"""The tools a connected AI app calls at `/mcp` for a goal's plan: read it, change it and have it planned again
+(docs/specs/connect-apps.md, part 2).
 
 Each tool calls the planner's own plan routes as the person, as the console does. What holds a chat lives here,
 since the planner cannot tell a chat from the console:
@@ -7,6 +8,11 @@ since the planner cannot tell a chat from the console:
   owner before anything else. A goal that is someone else's is answered exactly as one that does not exist.
 - A goal's id is part of the address a tool calls. Only text shaped as an id is sent, so nothing an app writes can
   name another route.
+- A tool that changes the plan names the version the person read. The planner refuses it when the plan has a newer
+  one (planner/plans.py `NotNewest`), so nothing is decided on a plan nobody read.
+- A send that changes something is sent once. With no answer, the tool says it may have happened and to look.
+- `plan_again` says it is an app's ask (`from_app`): the planner then plans only a goal whose plan waits for
+  approval, and reads no answer to a question in the note.
 
 A plan's text, an issue's and a goal's are answered as data. No tool's description holds text that came from
 anywhere but this file.
@@ -15,11 +21,13 @@ anywhere but this file.
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from meta_harness import display, remote
 from meta_harness.edge import connect_tools
@@ -40,10 +48,134 @@ GET_PLAN = (
     "message when a plan is ready or changes, so call this again to check. It reads only, and costs nothing."
 )
 
+EDIT_PLAN = (
+    "Changes the plan of one of the person's goals and saves the result as the plan's next version. Pass the "
+    "version get_plan gave: Muxxy refuses an older one, so read the plan again first. Name only what changes. A "
+    "task or an issue you do not name stays exactly as it is. The answer gives the new version, what changed and "
+    "why the plan cannot be approved, when it cannot. It starts no work and costs nothing."
+)
+PLAN_AGAIN = (
+    "Starts a new planning run for one of the person's goals, with a note that says what to change. A planning run "
+    "costs money, up to the limit get_plan gives as planning_usd. Tell the person that, with the limit, before you "
+    "call this. It works only while the plan waits for approval. Pass the version get_plan gave. The run takes "
+    "minutes and Muxxy sends no message when it ends, so call get_plan later to read the new plan. A note answers "
+    "no question that only the person can answer in Muxxy."
+)
+
 FIELDS = {
     "goal": "The goal's id, as list_goals and create_goal give it.",
     "task": "The id of one task of the plan, to read all of its text. Left out: the whole plan, with each text cut.",
+    "version": "The plan's version, as get_plan gave it.",
+    "change": "Tasks to change. Each names a task by id and holds only the fields to change.",
+    "add": "New tasks. Give one an id when another task waits for it.",
+    "remove": "The ids of the tasks to take out of the plan.",
+    "issues": "New decisions on existing issues. Each names an issue by ref and holds only the fields to change.",
+    "note": "What the next plan should do differently, in plain words.",
 }
+WAITS_FOR = (
+    "Everything it waits for: ids of the plan's tasks and refs of existing issues. This replaces the list it had."
+)
+
+# A new task's id, as the planner keeps one (planner/plan_api.py `DraftIn`).
+TASK_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+# What the planner takes in one plan (`PlanIn`).
+TASKS_MOST, ISSUES_MOST = 200, 500
+# What an existing issue's decision may be (planner/plans.py `DECISIONS`).
+DECISIONS = ("keep", "split", "leave_out")
+
+
+class TaskChange(BaseModel):
+    """One task to change: its id, and only the fields that change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(description="The task's id, as get_plan gives it.", max_length=40)
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    text: str | None = Field(
+        default=None,
+        description="All of the task's new text. Read all of the old text first: get_plan with task.",
+        max_length=60000,
+    )
+    repo: str | None = Field(default=None, min_length=1, max_length=200)
+    waits_for: list[str] | None = Field(default=None, description=WAITS_FOR, max_length=200)
+    labels: list[str] | None = Field(default=None, description="This replaces the labels it had.", max_length=50)
+
+
+class NewTask(BaseModel):
+    """One task to add."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str | None = Field(
+        default=None,
+        description="Up to 40 lowercase letters, digits and hyphens. Left out: made from the title.",
+        max_length=40,
+    )
+    title: str = Field(min_length=1, max_length=200)
+    text: str = Field(description="What to build, and the checks that show it works.", min_length=1, max_length=60000)
+    repo: str | None = Field(
+        default=None,
+        description="The repo it changes, as owner/name. Left out: the goal's repo, when it has one.",
+        min_length=1,
+        max_length=200,
+    )
+    waits_for: list[str] = Field(default=[], description=WAITS_FOR, max_length=200)
+    labels: list[str] = Field(default=[], max_length=50)
+
+
+class IssueChange(BaseModel):
+    """A new decision on one existing issue: its ref, and only the fields that change."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str = Field(description="The issue's ref, as get_plan gives it.", max_length=300)
+    decision: str | None = Field(
+        default=None,
+        description="keep: run it as it is. split: new tasks replace it. leave_out: the goal does not do it.",
+        max_length=20,
+    )
+    reason: str | None = Field(default=None, max_length=2000)
+    waits_for: list[str] | None = Field(default=None, description=WAITS_FOR, max_length=200)
+    replaced_by: list[str] | None = Field(
+        default=None, description="For split: the ids of the plan's tasks that replace it.", max_length=200
+    )
+
+
+NO_PLAN_TO_CHANGE = "This goal has no plan yet, so there is nothing to change. Call get_plan to see what it is doing."
+OLD_VERSION = (
+    "Version {named} is no longer this plan's newest: version {newest} is. Call get_plan to read it, then decide "
+    "on version {newest}."
+)
+NO_CHANGE = "This call names no change. Pass change, add, remove or issues."
+SAME = "These changes leave the plan as it is, so Muxxy saved no new version."
+NO_TASK_NAMED = "This plan has no task {task}."
+ITS_TASKS = "Its tasks are: {tasks}."
+NO_ISSUE_NAMED = "This plan decides on no existing issue {ref}. Call get_plan to see its issues."
+BOTH = "This call both changes and removes {task}. Do one of the two."
+TWICE = "This call names {name} more than once. Name each task and each issue once."
+IN_USE = "This plan already has a task {task}. Give the new task another id."
+BAD_ID = (
+    "A task's id is up to 40 lowercase letters, digits and hyphens, and starts with a letter or a digit. "
+    '"{task}" is not one.'
+)
+NEEDS_REPO = "This goal has several repos, so each new task names its own. The goal's repos are: {repos}."
+BAD_DECISION = 'An issue\'s decision is keep, split or leave_out. "{decision}" is none of them.'
+TOO_MANY = "A plan holds at most {most} new tasks. This one would hold {count}."
+SAVED = "Saved the plan as version {version}."
+WHAT_CHANGED = {
+    "changed": "Changed: {names}.",
+    "added": "Added: {names}.",
+    "removed": "Removed: {names}.",
+    "issues": "Issues with a new decision: {names}.",
+}
+EDIT_UNSURE = "Muxxy did not answer in time, so it may have saved the edit. Call get_plan to look before you try again."
+NO_NOTE = "Say in the note what the next plan should do differently."
+PLANNING = "Muxxy is planning this goal again from version {version}."
+RUN_MAY_SPEND = "The run may spend up to {amount}."
+LOOK_LATER = "It takes minutes and Muxxy sends no message when it ends, so call get_plan later to read the new plan."
+RUN_UNSURE = (
+    "Muxxy did not answer in time, so the planning run may have started. Call get_plan to look before you try again."
+)
 
 NO_SUCH_GOAL = "You have no goal with this id. Call list_goals to see your goals."
 NO_SUCH_TASK = "This plan has no task with this id. Its tasks are: {tasks}."
@@ -262,6 +394,238 @@ def one_task(about: dict[str, Any], plan: dict[str, Any], named: str) -> Said:
     return Said("\n".join(lines), facts, ended=f"read a task of version {plan['version']} of {about['id']}'s plan")
 
 
+def _draft_sent(draft: dict[str, Any]) -> dict[str, Any]:
+    """A task as a save takes one: every field the planner's `DraftIn` holds, as it was read."""
+    return {
+        "draft_id": str(draft.get("draft_id") or ""),
+        "repo": str(draft.get("repo") or ""),
+        "title": str(draft.get("title") or ""),
+        "body": str(draft.get("body") or ""),
+        "labels": [str(each) for each in draft.get("labels") or []],
+        "depends_on": [str(each) for each in draft.get("depends_on") or []],
+        "size": draft.get("size"),
+    }
+
+
+def _item_sent(item: dict[str, Any]) -> dict[str, Any]:
+    """A decision as a save takes one: every field the planner's `ItemIn` holds, as it was read."""
+    return {
+        "ref": str(item.get("ref") or ""),
+        "decision": str(item.get("decision") or ""),
+        "kind": str(item.get("kind") or ""),
+        "reason": str(item.get("reason") or ""),
+        "depends_on": [str(each) for each in item.get("depends_on") or []],
+        "replaced_by": [str(each) for each in item.get("replaced_by") or []],
+        "checks": [str(each) for each in item.get("checks") or []],
+        "paths": [str(each) for each in item.get("paths") or []],
+    }
+
+
+def _id_from(title: str, taken: set[str]) -> str:
+    """An id for a new task that gave none: its title in the letters an id takes, and not one in use."""
+    base = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-") or "task"
+    name, count = base, 1
+    while name in taken:
+        count += 1
+        end = f"-{count}"
+        name = f"{base[: 40 - len(end)].rstrip('-')}{end}"
+    return name
+
+
+def _twice(names: list[str]) -> str | None:
+    """The first name a list holds more than once, or None."""
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            return name
+        seen.add(name)
+    return None
+
+
+@dataclass
+class Edit:
+    """What an app asks `edit_plan` to do to a plan."""
+
+    change: list[TaskChange]
+    add: list[NewTask]
+    remove: list[str]
+    issues: list[IssueChange]
+
+
+@dataclass
+class Edited:
+    """A plan after an edit, as a save takes it, and what the edit changed, each kind by name."""
+
+    drafts: list[dict[str, Any]]
+    items: list[dict[str, Any]]
+    changed: dict[str, list[str]]
+
+
+def edited(plan: dict[str, Any], repos: list[str], edit: Edit) -> Edited | str:
+    """The plan with an edit applied, or why the edit cannot be applied, in words for the app.
+
+    A task and an issue the edit does not name go back with every field as it was read. A removed task leaves the
+    decisions that named it, and stays in what another task waits for, so the plan says it cannot be approved: what
+    the Plan tab does (console/src/features/goals/PlanReview.tsx).
+    """
+    if not (edit.change or edit.add or edit.remove or edit.issues):
+        return NO_CHANGE
+    read = [_draft_sent(each) for each in plan.get("drafts") or []]
+    read_items = [_item_sent(each) for each in plan.get("items") or []]
+    ids = [each["draft_id"] for each in read]
+    refs = {each["ref"] for each in read_items}
+    no_task = " ".join([NO_TASK_NAMED, *([ITS_TASKS.format(tasks=", ".join(ids))] if ids else [])])
+
+    changing = [each.id for each in edit.change]
+    for names in (changing, edit.remove, [each.ref for each in edit.issues]):
+        if (name := _twice(names)) is not None:
+            return TWICE.format(name=name)
+    for name in changing:
+        if name in edit.remove:
+            return BOTH.format(task=name)
+    for name in (*changing, *edit.remove):
+        if name not in ids:
+            return no_task.format(task=name)
+    for each in edit.issues:
+        if each.ref not in refs:
+            return NO_ISSUE_NAMED.format(ref=each.ref)
+        if each.decision is not None and each.decision not in DECISIONS:
+            return BAD_DECISION.format(decision=each.decision)
+
+    taken, added = set(ids), []
+    for new in edit.add:
+        if new.id is not None and not TASK_ID.fullmatch(new.id):
+            return BAD_ID.format(task=new.id)
+        if new.id in taken:
+            return IN_USE.format(task=new.id)
+        if new.repo is None and len(repos) > 1:
+            return NEEDS_REPO.format(repos=", ".join(repos))
+        name = new.id or _id_from(new.title, taken)
+        taken.add(name)
+        added.append(
+            {
+                "draft_id": name,
+                "repo": new.repo or (repos[0] if repos else ""),
+                "title": new.title,
+                "body": new.text,
+                "labels": list(new.labels),
+                "depends_on": list(new.waits_for),
+                # No size yet: the planner gives it one when it saves the edit.
+                "size": None,
+            }
+        )
+    gone = set(edit.remove)
+    left = taken - gone
+    if len(left) > TASKS_MOST:
+        return TOO_MANY.format(most=TASKS_MOST, count=len(left))
+    for each in edit.issues:
+        for name in each.replaced_by or []:
+            if name not in left:
+                return no_task.format(task=name)
+
+    by_id = {each.id: each for each in edit.change}
+    drafts = []
+    for draft in read:
+        if draft["draft_id"] in gone:
+            continue
+        if (to := by_id.get(draft["draft_id"])) is not None:
+            draft = {
+                **draft,
+                **({"title": to.title} if to.title is not None else {}),
+                **({"body": to.text} if to.text is not None else {}),
+                **({"repo": to.repo} if to.repo is not None else {}),
+                **({"depends_on": list(to.waits_for)} if to.waits_for is not None else {}),
+                **({"labels": list(to.labels)} if to.labels is not None else {}),
+            }
+        drafts.append(draft)
+
+    by_ref = {each.ref: each for each in edit.issues}
+    items = []
+    for item in read_items:
+        item = {
+            **item,
+            "depends_on": [name for name in item["depends_on"] if name not in gone],
+            "replaced_by": [name for name in item["replaced_by"] if name not in gone],
+        }
+        if (decided := by_ref.get(item["ref"])) is not None:
+            if decided.reason is not None and decided.reason != item["reason"]:
+                # The kind belonged to the reason the plan had. The planner reads the new reason's kind itself.
+                item = {**item, "reason": decided.reason, "kind": ""}
+            item = {
+                **item,
+                **({"decision": decided.decision} if decided.decision is not None else {}),
+                **({"depends_on": list(decided.waits_for)} if decided.waits_for is not None else {}),
+                **({"replaced_by": list(decided.replaced_by)} if decided.replaced_by is not None else {}),
+            }
+        items.append(item)
+
+    was, was_items = {each["draft_id"]: each for each in read}, {each["ref"]: each for each in read_items}
+    changed = {
+        "changed": [each["draft_id"] for each in drafts if each != was[each["draft_id"]]],
+        "added": [each["draft_id"] for each in added],
+        "removed": [name for name in ids if name in gone],
+        "issues": [each["ref"] for each in items if each != was_items[each["ref"]]],
+    }
+    if not any(changed.values()):
+        return SAME
+    return Edited([*drafts, *added], items, changed)
+
+
+def saved_of(about: dict[str, Any], named: int, changed: dict[str, list[str]], shown: dict[str, Any]) -> Said:
+    """What `edit_plan` answers once the planner saved the edit, from the planner's answer for the new version."""
+    plan = shown.get("plan") or {}
+    version = plan.get("version")
+    cannot = [str(each) for each in plan.get("invalid_said") or plan.get("invalid") or []]
+    asks = str((shown.get("decision") or {}).get("says") or "")
+    facts = {
+        "goal": about,
+        "version": version,
+        "from_version": named,
+        "changed": changed,
+        "cannot_approve": cannot,
+        "asks": asks,
+    }
+    lines = [
+        _head(about),
+        SAVED.format(version=version),
+        *(WHAT_CHANGED[kind].format(names=", ".join(names)) for kind, names in changed.items() if names),
+        *([CANNOT_APPROVE, *cannot] if cannot else [asks]),
+    ]
+    return Said(
+        "\n".join(line for line in lines if line), facts, ended=f"saved version {version} of {about['id']}'s plan"
+    )
+
+
+def planning_of(about: dict[str, Any], named: int, shown: dict[str, Any]) -> Said:
+    """What `plan_again` answers, from the planner's answer to the ask: that a run started, or why none did."""
+    said = [str(each) for each in shown.get("said") or []]
+    if said:
+        # The note is saved and no run started: the planner's own words say why.
+        return refused("\n".join([*said, f"{about['link']}/plan"]), "saved the note, and no run started")
+    limit = shown.get("planning_usd")
+    facts = {"goal": about, "from_version": named, "planning": True, "planning_usd": limit, "said": said}
+    parts = [
+        PLANNING.format(version=named),
+        *([RUN_MAY_SPEND.format(amount=display.money(limit))] if limit is not None else []),
+        LOOK_LATER,
+    ]
+    return Said("\n".join([_head(about), " ".join(parts)]), facts, ended=f"started planning {about['id']} again")
+
+
+async def once(asking: Awaitable[Any], unsure: str) -> tuple[Any, Said | None]:
+    """The answer to a send that changes something and is sent once, or what to say when none came: it may have
+    happened, so the app looks before it tries again. The planner's refusal is raised as it is."""
+    try:
+        return await asking, None
+    except remote.Refused as err:
+        if err.status < 500:
+            raise
+        # The planner failed part way: it may have done it first.
+        return None, refused(unsure, "no answer")
+    except remote.Unreachable:
+        return None, refused(unsure, "no answer")
+
+
 def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
     """Adds the plan tools to the `/mcp` server.
 
@@ -303,3 +667,78 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
             return read_of(about(ctx, found), shown)
 
         return await connect_tools.run("get_plan", ctx, work)
+
+    changes = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+
+    @server.tool(description=EDIT_PLAN, annotations=changes)
+    async def edit_plan(
+        ctx: Context,
+        goal: Annotated[str, Field(description=FIELDS["goal"])],
+        version: Annotated[int, Field(description=FIELDS["version"])],
+        change: Annotated[list[TaskChange] | None, Field(description=FIELDS["change"], max_length=TASKS_MOST)] = None,
+        add: Annotated[list[NewTask] | None, Field(description=FIELDS["add"], max_length=TASKS_MOST)] = None,
+        remove: Annotated[list[str] | None, Field(description=FIELDS["remove"], max_length=TASKS_MOST)] = None,
+        issues: Annotated[list[IssueChange] | None, Field(description=FIELDS["issues"], max_length=ISSUES_MOST)] = None,
+    ) -> CallToolResult:
+        sent = False
+
+        async def work(caller: Caller) -> Said:
+            nonlocal sent
+            found = await own(caller, goal)
+            if found is None:
+                return refused(NO_SUCH_GOAL)
+            plan = (await planner.ask(caller, "GET", f"/v1/goals/{goal}/plan")).get("plan")
+            if not plan:
+                return refused(NO_PLAN_TO_CHANGE)
+            if plan["version"] != version:
+                return refused(OLD_VERSION.format(named=version, newest=plan["version"]))
+            repos = [str(each) for each in found.get("repos") or []]
+            result = edited(plan, repos, Edit(change or [], add or [], remove or [], issues or []))
+            if isinstance(result, str):
+                return refused(result)
+            # The planner checks the version again in the transaction that saves the edit.
+            body = {"drafts": result.drafts, "items": result.items, "version": version}
+            sent = True
+            shown, unsure = await once(planner.ask(caller, "PUT", f"/v1/goals/{goal}/plan", json=body), EDIT_UNSURE)
+            return unsure or saved_of(about(ctx, found), version, result.changed, shown)
+
+        def late() -> Said:
+            return refused(EDIT_UNSURE, "no answer") if sent else connect_tools.too_slow()
+
+        return await connect_tools.run("edit_plan", ctx, work, late)
+
+    @server.tool(description=PLAN_AGAIN, annotations=changes)
+    async def plan_again(
+        ctx: Context,
+        goal: Annotated[str, Field(description=FIELDS["goal"])],
+        version: Annotated[int, Field(description=FIELDS["version"])],
+        note: Annotated[str, Field(description=FIELDS["note"], max_length=4000)],
+    ) -> CallToolResult:
+        sent = False
+
+        async def work(caller: Caller) -> Said:
+            nonlocal sent
+            found = await own(caller, goal)
+            if found is None:
+                return refused(NO_SUCH_GOAL)
+            if not note.strip():
+                return refused(NO_NOTE)
+            body = {"note": note.strip(), "version": version, "from_app": True}
+            link = about(ctx, found)["link"]
+            # From here a run may have started whatever comes back, and a run costs money: nothing sends it twice.
+            sent = True
+            try:
+                shown, unsure = await once(
+                    planner.ask(caller, "POST", f"/v1/goals/{goal}/replan", json=body), RUN_UNSURE
+                )
+            except remote.Refused as err:
+                if err.status != 409:
+                    raise
+                # The goal's state refuses it. The Plan tab shows that state and what the person can do there.
+                return refused(f"{err.detail or err}\n{link}/plan")
+            return unsure or planning_of(about(ctx, found), version, shown)
+
+        def late() -> Said:
+            return refused(RUN_UNSURE, "no answer") if sent else connect_tools.too_slow()
+
+        return await connect_tools.run("plan_again", ctx, work, late)
