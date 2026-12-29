@@ -99,8 +99,8 @@ FIELDS = {
         "pull request, what to check. Leave it out for watch_label."
     ),
     "document": (
-        "For document, in one of three shapes. Its name and text: {name, text}. A file in a repo: {repo, path}. "
-        "A tracker issue that holds it: {issue}."
+        "For document. Its name and text: {name, text}. Or a file in a repo: {repo, path}. Or a tracker issue "
+        "that holds it: {issue}."
     ),
     "issues": "For issues: the issues to work on, such as github:owner/repo#12 or a Jira key.",
     "label": "For issues: take every open issue with this label. For watch_label: the label to watch.",
@@ -123,8 +123,8 @@ FIELDS = {
 NEEDS_FIELD = "A goal that starts from {start} needs {name}."
 TAKES_NO_FIELD = "A goal that starts from {start} takes no {name}. Leave it out."
 ONE_DOCUMENT = (
-    "Send document in one of three shapes. Its name and text: {name, text}. A file in a repo: {repo, path}. A "
-    "tracker issue that holds it: {issue}."
+    "Send document as its name and text: {name, text}. Or as a file in a repo: {repo, path}. Or as a tracker "
+    "issue that holds it: {issue}."
 )
 NOT_AN_AMOUNT = "A budget is an amount in US dollars of more than 0."
 OVER_SAVED = (
