@@ -296,7 +296,6 @@ install_units
 systemctl enable mh-postgres mh-temporal mh-images mh-egress mh-migrate mh-worker
 
 if [ "$MODE" = boot ]; then
-  retire_chatroom || log "could not stop Chatroom and remove its unit: the next update tries again"
   # A boot starts everything.
   systemctl restart mh-postgres mh-temporal
   systemctl restart mh-images mh-egress mh-migrate
