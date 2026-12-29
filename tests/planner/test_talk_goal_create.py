@@ -2,9 +2,10 @@
 
 """What `do` sends to create a goal by voice, for each way the Creating goals table lists
 (docs/specs/voice-find.md, "What `do` sends to create a goal"). Each create body passes `GoalIn` and
-`specs.check`, and the draft body passes the draft route's own model."""
+`specs.check`, and the draft body passes the draft route's own model. The last tests go through the create route."""
 
 import asyncio
+import uuid
 from typing import Any
 
 import pytest
@@ -14,6 +15,10 @@ from meta_harness.planner import talk_actions, talk_catalog, talk_tools, watch
 from meta_harness.planner.service import GoalIn
 from meta_harness.planner.spec_draft import DraftFromSpecIn
 from meta_harness.planner import specs
+
+from .test_client_call import _console_headers, planner  # noqa: F401
+from .test_goal_without_repos import MINE, world  # noqa: F401
+from .test_planner import migrated, registry  # noqa: F401
 
 ANA = works.Work.as_user("ana@example.test", role="user")
 YOLO = {"words": ["yolo"], "value": "yolo"}
@@ -79,11 +84,16 @@ class Service:
 
 
 class Screen:
+    """A console that opens each page it is asked to, and keeps its address."""
+
     def __init__(self) -> None:
         self.console = talk_actions.Console(self.send)
+        self.opened: list[object] = []
 
     async def send(self, kind: str, **fields: object) -> None:
-        return None
+        if kind == "open":
+            self.opened.append(fields["address"])
+            talk_actions.opened(self.console, {"type": "opened", "id": fields["id"], "ok": True})
 
 
 @pytest.fixture(autouse=True)
@@ -240,3 +250,39 @@ def test_a_spec_name_that_fits_two_files_asks_which():
     session = _session(service)
     result = _ask(session, **{"spec.path": "voice", "repos": ["web"]})
     assert result["found"] == 2 and service.writes == []
+
+
+def _on_the_route(client: Any) -> talk_tools.Session:
+    """A conversation whose `do` calls the planner's own routes, on a console that lists New goal."""
+    catalog = talk_catalog.Catalog({"planner": client.spoken})
+    catalog.refresh()
+    session = talk_tools.Session(None, catalog=catalog, services={"planner": client})
+    page = {"id": "page:/goals/new", "says": "The form for creating a goal.", "address": "/goals/new"}
+    catalog.set_pages(session.conversation, talk_catalog.pages_sent({"pages": [page]}))
+    session.found = {CREATE["id"]}
+    return session
+
+
+@pytest.mark.db
+def test_a_goal_described_by_voice_with_no_repo_named_is_created(planner, world):  # noqa: F811
+    console, client = planner
+    world.answer = [{"name": MINE, "reason": "It holds the exports."}]
+    session, screen, statement = _on_the_route(client), Screen(), f"Add exports {uuid.uuid4().hex[:8]}."
+    question = _do(session, screen, id=CREATE["id"], statement=statement)["ask"]
+    screen.console.speaks("Yes")
+    assert _do(session, screen, id=question["id"])["ran"]
+    listed = console.get("/v1/goals?limit=1000", headers=_console_headers(str(ANA.for_user), "user")).json()["goals"]
+    [goal] = [one for one in listed if one["statement"] == statement]
+    assert (goal["repos"], goal["modality"], goal["source"]) == ([MINE], "feature", ["prompt"])
+    assert screen.opened == []
+
+
+@pytest.mark.db
+def test_a_goal_by_voice_the_create_route_refuses_opens_new_goal_with_its_reason(planner, world):  # noqa: F811
+    _, client = planner
+    session, screen = _on_the_route(client), Screen()
+    question = _do(session, screen, id=CREATE["id"], statement="Add exports.")["ask"]
+    screen.console.speaks("Yes")
+    result, failed = asyncio.run(talk_actions.do(session, screen.console, ANA, {"id": question["id"]}))
+    assert failed and "Pick your repos." in result["error"]
+    assert result["tell"] == talk_actions.NEW_GOAL_OPEN and screen.opened == [talk_actions.NEW_GOAL_PAGE]

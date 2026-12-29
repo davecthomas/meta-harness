@@ -14,7 +14,7 @@ const labelled = (label: string) => entries().find((p) => p.label === label);
 
 test("every navigation entry and tab is listed, the Users tabs among them", () => {
   const labels = entries().map((p) => p.label);
-  for (const wanted of ["Users: Users", "Users: Invites", "Users: User activity", "Goals", "A goal", "A task", "Goal: Plan", "Repos: Activity", "Task: Changes", "Task: Spend"]) {
+  for (const wanted of ["Users: Users", "Users: Invites", "Users: User activity", "Goals", "New goal", "A goal", "A task", "Goal: Plan", "Repos: Activity", "Task: Changes", "Task: Spend"]) {
     expect(labels).toContain(wanted);
   }
   for (const n of FEATURES.flatMap((f) => f.nav)) expect(labels).toContain(n.label);
@@ -27,6 +27,7 @@ test("addresses keep the id's place and the tab's query", () => {
   expect(at("repos.health")).toBe("/repos");
   expect(at("repos.activity")).toBe("/repos?tab=activity");
   expect(at("users.activity")).toBe("/sysadmin/users?tab=activity");
+  expect(labelled("New goal")).toMatchObject({ address: "/goals/new", takes: {}, may_open: true });
   expect(labelled("A goal")?.takes).toEqual({ goal: { kind: "goal" } });
   expect(labelled("A task")?.takes).toEqual({ task: { kind: "task" } });
 });

@@ -24,7 +24,7 @@ import pytest
 from test_spoken_routes import apps
 
 from meta_harness import ai, spoken
-from meta_harness.planner import talk_catalog
+from meta_harness.planner import talk_actions, talk_catalog
 
 pytestmark = pytest.mark.console_source
 
@@ -40,7 +40,6 @@ SAYABLE = frozenset({"goal", "task", "amount", "words"})
 WAITING: dict[str, str] = {
     "goals.change_page": "opens /goals/:goal/change, which is in no pages frame entry",
     "goals.issues": "opens /goals/:goal?do=issues, which is in no pages frame entry",
-    "goals.new": "opens /goals/new, which is in no pages frame entry",
     "goals.plan": "opens /goals/:goal/plan, which is in no pages frame entry",
     "pages.issue-trackers": "opens /config?kind=trackers, which is in no pages frame entry",
     "pages.repositories": "opens /config?kind=repos, which is in no pages frame entry",
@@ -508,6 +507,11 @@ def test_every_spoken_command_has_a_route_or_a_page() -> None:
 def test_a_waiting_command_still_has_neither() -> None:
     now = {one.split(" ")[0] for one in _wanting()}
     assert sorted(set(WAITING) - now) == [], "Take each of these off WAITING: it reaches a route or a page now."
+
+
+def test_the_page_opened_when_a_goal_is_not_created_is_one_the_console_lists() -> None:
+    _, pages = console()
+    assert talk_actions.NEW_GOAL_PAGE in {page.address for page in pages}
 
 
 def test_the_reader_finds_the_commands_the_console_declares() -> None:

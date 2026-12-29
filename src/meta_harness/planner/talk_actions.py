@@ -86,6 +86,8 @@ def words(value: Any, most: int = WORDS_MOST) -> str | None:
 DRAFT_PATH = "/v1/goals/draft-from-spec"
 # The route that creates a goal.
 GOAL_PATH = "/v1/goals"
+# New goal's address in the console, which opens when the person can fix why a goal they asked for was not created.
+NEW_GOAL_PAGE = "/goals/new"
 NO_BUDGET = "A watch needs a budget. Ask the person how much it may spend, in dollars, then call again with it."
 NO_STATEMENT = "Ask the person what the goal should do, then call again with their words as the statement."
 
@@ -307,12 +309,27 @@ def fit(value: Any) -> dict[str, Any]:
     return {**made, "cut": True} if maker.cut else made
 
 
+def _unfit(one: dict[str, Any]) -> str:
+    """An input a route could not take: its name and what is wrong with it, as the console says it (client.ts)."""
+    name = " ".join(str(part) for part in one.get("loc") or [] if part != "body").replace("_", " ")
+    return f"{name}: {one.get('msg')}" if name else str(one.get("msg"))
+
+
 def _reason(err: remote.Refused) -> str:
     """The reason and remedy a route refused with, in its own words and with the internals taken out."""
     said = err.said().get("detail", err.detail)
     if isinstance(said, dict):
         said = " ".join(str(each) for each in said.get("reasons") or [])
+    if isinstance(said, list):
+        said = "; ".join(_unfit(one) for one in said)
     return plain_words.scrub_detail(str(said or err.detail))
+
+
+def _theirs_to_fix(err: remote.Refused) -> bool:
+    """Whether the person can fix why a route refused: they change what they asked for, or a setting (errors.py). A
+    route answers 422 with no kind for an input it could not take, such as a title that is too long."""
+    kind = err.said().get("kind")
+    return kind in (errors.YOURS, errors.SETTING) or (kind is None and err.status == errors.YoursToFix.answers_with)
 
 
 def _refuse(took: talk_tools.Took, why: str, tell: str) -> tuple[dict[str, Any], bool]:
@@ -884,7 +901,10 @@ async def _make(
         await console.send("changed", goal=about.get("goal", ""), task=about.get("task", ""))
         return {"error": CHECK_FIRST}, True
     except remote.Refused as err:
-        return _refuse(took, _reason(err), _reason(err))
+        refused = _refuse(took, _reason(err), _reason(err))
+        if (stored.method, stored.path) == ("POST", GOAL_PATH) and _theirs_to_fix(err):
+            return await _with_new_goal(session, console, refused)
+        return refused
     await console.send("changed", goal=about.get("goal", ""), task=about.get("task", ""))
     done = {"ran": stored.says, **({"about": stored.title} if stored.title else {}), "answer": fit(answer)}
     return {**done, **await after(session, True, about)}, False
@@ -1030,6 +1050,15 @@ NOT_OPENED = "The console could not open that page. Tell the person to open it f
 WHY_NOT_A_PAGE = "Muxxy tried to open something that is not a page. Ask again."
 WHY_NOT_OPENED = "The console did not open the page. Open it from the menu."
 WHY_NO_OPENED_WORD = "The console did not say whether the page opened. Check the screen."
+# Said to the model beside why a goal was not created.
+NEW_GOAL_OPEN = (
+    "New goal is open in the console now. Tell the person why the goal was not created, and that New goal is open for "
+    "them to create it there."
+)
+NEW_GOAL_NOT_OPEN = (
+    "New goal did not open in the console. Tell the person why the goal was not created, and that they can press New "
+    "goal in the menu to create it there."
+)
 OPEN_SCHEMA: dict[str, Any] = {
     "name": OPEN,
     "description": (
@@ -1056,6 +1085,29 @@ def opened(console: Console, frame: dict[str, Any]) -> None:
         waits.set_result(frame)
 
 
+async def _show(console: Console, address: str) -> bool | None:
+    """Asks the console to open the page at an address: whether it did, or None when it did not say in time."""
+    call = f"o-{uuid.uuid4().hex[:12]}"
+    waits = console.waits[call] = asyncio.get_running_loop().create_future()
+    try:
+        await console.send("open", id=call, address=address)
+        return bool((await asyncio.wait_for(waits, OPENED_WITHIN)).get("ok"))
+    except TimeoutError:
+        return None
+    finally:
+        console.waits.pop(call, None)
+
+
+async def _with_new_goal(session: talk_tools.Session, console: Console, refused: Instead) -> Instead:
+    """The answer to a create the person can fix, with New goal opened for them and the model told so. A console that
+    did not list New goal among its pages, as one from before it did, is not asked to open it."""
+    pages = session.catalog.entries(session.conversation) if session.catalog is not None else []
+    if not any(one.get("address") == NEW_GOAL_PAGE and one.get("may_open", True) for one in pages):
+        return refused
+    result, failed = refused
+    return {**result, "tell": NEW_GOAL_OPEN if await _show(console, NEW_GOAL_PAGE) else NEW_GOAL_NOT_OPEN}, failed
+
+
 async def _open(
     session: talk_tools.Session, console: Console, given: dict[str, Any], took: talk_tools.Took
 ) -> tuple[dict[str, Any], bool]:
@@ -1074,17 +1126,11 @@ async def _open(
         if one is not None:
             about[kind], title = one["id"], one["title"]
     where = _PLACE.sub(lambda hole: urllib.parse.quote(about[hole.group(1)], safe=""), address)
-    call = f"o-{uuid.uuid4().hex[:12]}"
-    waits = console.waits[call] = asyncio.get_running_loop().create_future()
-    try:
-        await console.send("open", id=call, address=where)
-        said = await asyncio.wait_for(waits, OPENED_WITHIN)
-    except TimeoutError:
+    ok = await _show(console, where)
+    if ok is None:
         took.failed = WHY_NO_OPENED_WORD
         return {"error": NO_OPENED_WORD}, True
-    finally:
-        console.waits.pop(call, None)
-    if not said.get("ok"):
+    if not ok:
         took.refused = WHY_NOT_OPENED
         return {"error": NOT_OPENED}, True
     return {"opened": took.label, **({"about": title} if title else {})}, False

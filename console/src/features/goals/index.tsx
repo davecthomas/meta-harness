@@ -24,6 +24,13 @@ export const feature: Feature = {
       address: "/goals/:goal",
       takes: { goal: { kind: "goal" } },
     },
+    {
+      label: "New goal",
+      says: "The form for creating a goal, one step at a time.",
+      phrases: ["open New goal", "open the new goal page", "show me the new goal form", "take me to New goal"],
+      address: "/goals/new",
+      takes: {},
+    },
   ],
   nav: [
     { section: "Operate", label: "Goals", says: "Every goal you can see, current and past.", phrases: ["show my goals", "list the goals", "open the goals page", "what goals do I have"], to: "/goals", icon: IconTarget, history: GoalHistory, keys: "g g" },

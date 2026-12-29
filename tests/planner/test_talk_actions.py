@@ -559,6 +559,68 @@ def test_an_id_find_did_not_return_and_an_entry_that_is_no_page_are_refused_by_o
     assert screen.frames == []
 
 
+def _refused(status: int, **body: object) -> remote.Refused:
+    """What the client raises for a route's failed answer, as the errors family words it (errors.body)."""
+    return remote.Refused("planner", "POST /v1/goals", status, str(body["detail"]), json.dumps(body))
+
+
+CREATE = {**DRAFT, "at_once": True, "takes": {}}
+NEW_GOAL_PAGE = {
+    **PLAN_PAGE,
+    "id": "page:/goals/new",
+    "says": "The form for creating a goal.",
+    "address": talk_actions.NEW_GOAL_PAGE,
+}
+YOURS = _refused(422, detail="No repo fits. Pick your repos.", kind="yours", error="YoursToFix")
+SETTING = _refused(409, detail="GitHub is not set up. Set it up.", kind="setting", error="SettingError")
+TOO_LONG = _refused(422, detail=[{"loc": ["body", "title"], "msg": "Use 80 characters or fewer", "type": "x"}])
+OUTSIDE = _refused(502, detail="GitHub did not answer. Try again.", kind="outside", error="OutsideError")
+
+
+@pytest.mark.parametrize(
+    ("fails", "why"),
+    [
+        (YOURS, "No repo fits. Pick your repos."),
+        (SETTING, "GitHub is not set up. Set it up."),
+        (TOO_LONG, "title: Use 80 characters or fewer"),
+    ],
+)
+def test_a_goal_not_created_for_a_reason_the_person_can_fix_opens_new_goal(fails: remote.Refused, why: str):
+    screen = Opens({"ok": True})
+    screen.console.speaks("Create a goal")
+    result, failed, took = _do(_session(Writes(fails=fails), CREATE, NEW_GOAL_PAGE), screen, id=CREATE["id"])
+    assert failed and result == {"error": why, "tell": talk_actions.NEW_GOAL_OPEN} and took.refused == why
+    [(kind, sent)] = screen.frames
+    assert kind == "open" and sent["address"] == "/goals/new"
+
+
+@pytest.mark.parametrize("answer", [{"ok": False}, None])
+def test_a_goal_not_created_says_so_when_new_goal_did_not_open(monkeypatch: pytest.MonkeyPatch, answer: dict | None):
+    monkeypatch.setattr(talk_actions, "OPENED_WITHIN", 0.01)
+    screen = Opens(answer)
+    screen.console.speaks("Create a goal")
+    result, failed, took = _do(_session(Writes(fails=YOURS), CREATE, NEW_GOAL_PAGE), screen, id=CREATE["id"])
+    assert failed and result["tell"] == talk_actions.NEW_GOAL_NOT_OPEN and took.refused == result["error"]
+
+
+@pytest.mark.parametrize(
+    ("fails", "entries"),
+    [
+        # Another system failed: the form could not create it either.
+        (OUTSIDE, (CREATE, NEW_GOAL_PAGE)),
+        # A console that lists no New goal page, as one from before it did.
+        (YOURS, (CREATE, PLAN_PAGE)),
+        # A change that creates no goal.
+        (YOURS, ({**CREATE, "path": "/v1/budget"}, NEW_GOAL_PAGE)),
+    ],
+)
+def test_new_goal_stays_shut_when_it_would_not_help(fails: remote.Refused, entries: tuple[dict, ...]):
+    screen = Opens({"ok": True})
+    screen.console.speaks("Go")
+    result, failed, _ = _do(_session(Writes(fails=fails), *entries), screen, id=CREATE["id"])
+    assert failed and list(result) == ["error"] and screen.frames == []
+
+
 # Inputs: each is filled from what the person said and checked by its kind before any call.
 class Reads(Writes):
     """A service that answers a read by its path, and notes each call's path and body."""

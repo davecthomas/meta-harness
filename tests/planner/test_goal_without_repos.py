@@ -10,7 +10,7 @@ from meta_harness import acting, db, github_user
 from meta_harness.planner import reach, repo_pick
 
 from .test_owners import OPERATOR, _as, _user, console  # noqa: F401
-from .test_planner import migrated, registry  # noqa: F401
+from .test_planner import REPO, migrated, registry  # noqa: F401
 
 pytestmark = pytest.mark.db
 
@@ -57,6 +57,43 @@ def test_a_goal_planned_from_text_is_saved_with_the_picked_repos_and_reasons(con
     assert made.status_code == 201, made.text
     assert made.json()["repos"] == [MINE]
     assert made.json()["repo_reasons"] == {MINE: "It holds the exports."}
+
+
+def test_a_create_that_gives_only_a_description_is_a_described_goal(console, world):  # noqa: F811
+    world.answer = [{"name": MINE, "reason": "It holds the exports."}]
+    ana = _as(_user("ana"))
+    made = console.post("/v1/goals", json={"statement": "Add exports.", "start": False}, headers=ana)
+    assert made.status_code == 201, made.text
+    goal = made.json()
+    assert (goal["type"], goal["modality"], goal["source"]) == ("describe", "feature", ["prompt"])
+    assert goal["repos"] == [MINE]
+    # With its repos named, it is the same kind of goal.
+    named = {"statement": "Add exports.", "repos": [REPO], "start": False}
+    assert console.post("/v1/goals", json=named, headers=OPERATOR).json()["type"] == "describe"
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"label": "bug"},
+        {"spec": {"ref": "github:ana/her-own#7"}},
+        {"tracker": "jira", "tracker_settings": {"project": "VL", "assigned": "yes"}},
+        # A modality the request names stands: a New goal page always names one.
+        {"modality": "fix"},
+    ],
+)
+def test_a_create_that_names_its_work_still_needs_its_repos(console, world, named):  # noqa: F811
+    made = console.post("/v1/goals", json={"statement": "Add exports.", **named}, headers=_as(_user("ana")))
+    assert made.status_code == 422 and made.json()["detail"] == REFUSAL
+    assert world.calls == []
+
+
+def test_a_create_that_names_its_issues_works_on_those_issues(console, world):  # noqa: F811
+    world.answer = [{"name": MINE, "reason": "It holds the exports."}]
+    body = {"statement": "Fix it.", "refs": [f"github:{MINE}#7"], "start": False}
+    made = console.post("/v1/goals", json=body, headers=_as(_user("ana")))
+    assert made.status_code == 201, made.text
+    assert made.json()["type"] == "issues"
 
 
 def test_a_spec_sent_as_text_is_read_by_the_pick(console, world):  # noqa: F811

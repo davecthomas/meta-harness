@@ -284,7 +284,8 @@ AUTONOMY_WORDS = (
     spoken.Choice(("yolo",), "yolo"),
 )
 GOAL_CREATE_SPOKEN = spoken.Spoken(
-    "Creates a goal from a description, with its repos, issues, label, level and budget. Muxxy asks before it saves.",
+    "Creates a goal from a description, with its repos, issues, label, level and budget. With only a description, "
+    "Muxxy picks the repos. Muxxy asks before it saves.",
     (
         "create a goal to {statement}",
         "start a new goal",
@@ -448,7 +449,8 @@ class GoalIn(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=100)
     # Issues the goal holds from the start, by ref (github:owner/repo#n), besides its label's.
     refs: list[str] = Field(default_factory=list, max_length=500)
-    modality: str = "fix"
+    # Left out: what the rest of the request names decides it (goal_types.asked_modality).
+    modality: str | None = None
     auto_merge: bool = False
     # How much is done without asking: ask, standard or full (store.AUTONOMY). Left out: full when auto_merge
     # is on, else standard.
@@ -3358,6 +3360,14 @@ def create_app(
         if pulled:
             pull_request_goal.refuse_other_sources(body.label, body.refs, body.spec, body.watch)
             body.repos = [pull_request_goal.asked_repo(str(body.pull_request), body.repos)]
+        # Settled before the first check that asks whether the goal plans from its text. Assigned issues count only
+        # when the request asks for them: the person's own default for them is not read yet.
+        asked_tracker = tracker_registry.spec(body.tracker or tracker_registry.default())
+        asks_assigned = bool(asked_tracker and asked_tracker.takes_assigned(body.tracker_settings))
+        body.modality = goal_types.asked_modality(
+            body.modality,
+            names_work=bool(body.label or body.refs or body.spec or body.watch or asks_assigned or pulled),
+        )
         # A watching goal's repos are the ones its issues are in, which it gains as they come.
         picks_repos = not body.repos and body.watch is None
         if picks_repos:

@@ -600,7 +600,9 @@ def test_a_goal_canceled_before_it_was_planned_is_planned_as_it_is_reopened(worl
 
 def test_a_fix_goal_needs_a_label_or_issues_and_waits_with_none_open(world, real_plans):
     client, _, _, tasks = world
-    bare = client.post("/v1/goals", json={"statement": "Fix bugs", "repos": [REPO]}, headers=OPERATOR)
+    bare = client.post(
+        "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "modality": "fix"}, headers=OPERATOR
+    )
     assert bare.status_code == 422
     fix = client.post(
         "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "label": "bug-x"}, headers=OPERATOR
