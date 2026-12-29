@@ -124,3 +124,47 @@ test("a diff in an output is drawn line by line in its file's colors, over the f
   expect(colorOf("return", added)).toBe(colorOf("return", removed));
   expect(drawn(1).querySelector("summary")!.textContent).toMatch(/-return 1\n {2}… 2 more lines$/);
 });
+
+test("the model's words, an answer and a run's prompt are Markdown, and plain words look as they did", async () => {
+  const colors = colorsHere();
+  const text = "# What changed\n\nThe `Talk` button **throbs**, see [it](http://x):\n- one\n```hcl\na = \"b\"\n```\n```\n# no name\n```\nDone.";
+  render(<Terminal lines={[
+    lineOf(1, "model_text", { text }),
+    lineOf(2, "turn_finished", { text }),
+    lineOf(3, "task_question_answered", { answer: text }),
+    lineOf(4, "run_prompt", { template: "repo-task-v1", prompt: text }),
+    lineOf(5, "model_text", { text: "Need to install deps." }),
+  ]} />);
+  await colors.colored();
+  for (const at of [1, 2, 3, 4]) {
+    const within = at === 4 ? drawn(at).querySelector("pre")! : drawn(at);
+    expect(within.textContent!.endsWith(text), `line ${at}`).toBe(true);
+    expect(["# What changed", "`Talk`", "-", '"b"'].map((words) => colorOf(words, within)), `line ${at}`).not.toContain("");
+    expect([...within.querySelectorAll("span")].filter((el) => el.style.fontWeight === "700").map((el) => el.textContent), `line ${at}`).toEqual(["# What changed", "**throbs**"]);
+    // A block whose fence has no name is code of no language, not a heading, and what comes after it is words again.
+    expect(colorOf("# no name", within), `line ${at}`).toBe("");
+    expect(colorOf("Done.", within), `line ${at}`).toBe("");
+  }
+  expect(said(5)).toBe("Need to install deps.");
+  expect([...drawn(5).querySelectorAll("span")].every((el) => !el.getAttribute("style"))).toBe(true);
+});
+
+test("lines grep numbered take their file's colors, from the command or from the output, and their numbers stay plain", async () => {
+  const colors = colorsHere();
+  const one = "3:return 1\n4-return 2";
+  const several = "a.py:3:return 1\nb.ts:9:let a = 1";
+  render(<Terminal lines={[
+    lineOf(1, "tool_call", { tool: "bash", tool_call_id: "c1", args: { command: "grep -n -A1 return a.py" } }),
+    lineOf(2, "tool_result", { tool: "bash", tool_call_id: "c1", output: one }),
+    lineOf(3, "tool_call", { tool: "bash", tool_call_id: "c2", args: { command: "grep -c return a.py" } }),
+    lineOf(4, "tool_result", { tool: "bash", tool_call_id: "c2", output: one }),
+    lineOf(5, "tool_result", { tool: "bash", output: several }),
+    lineOf(6, "tool_result", { tool: "bash", output: several, is_error: true }),
+  ]} />);
+  await colors.colored();
+  expect([2, 4, 5, 6].map((position) => said(position))).toEqual([one, one, several, several].map((text) => text.replace(/^/gm, "  ")));
+  expect([2, 4, 5, 6].map((position) => Boolean(colorOf("return", drawn(position))))).toEqual([true, false, true, false]);
+  expect(colorOf("let", drawn(5))).toBe(colorOf("return", drawn(5)));
+  // No span holds the number, so it has the color of the line around it.
+  expect([...drawn(5).querySelectorAll("span")].some((el) => el.textContent!.includes("3:"))).toBe(false);
+});

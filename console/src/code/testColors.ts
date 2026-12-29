@@ -33,8 +33,8 @@ class InView {
   disconnect() {}
 }
 
-// The color of the first span that holds these words alone, as the browser writes it; "" when none does.
+// The color of the first piece of code that is these words alone, as the browser writes it; "" when none is.
 export function colorOf(words: string, within: ParentNode = document): string {
-  const span = [...within.querySelectorAll<HTMLElement>("span")].find((el) => el.textContent?.trim() === words && el.style.color);
+  const span = [...within.querySelectorAll<HTMLElement>("span")].find((el) => el.textContent?.trim() === words && el.style.color && !el.querySelector("span"));
   return span?.style.color ?? "";
 }

@@ -4,10 +4,14 @@
 // (tokenizer.ts).
 
 export const SHELL = "shellscript";
+// One word of a shell command as typed, quotes and all, as a piece of a pattern.
+export const SHELL_WORD = /(?:[^\s'"`|&;<>()\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/.source;
 export const JSON_CODE = "json";
 // A terminal's output with escape codes, which Shiki draws in the colors they name.
 export const ANSI = "ansi";
 export const DIFF = "diff";
+// What a person or a model writes in words.
+export const MARKDOWN = "markdown";
 
 const ENDINGS: Record<string, string> = {
   pyi: "python", rake: "ruby", gemspec: "ruby", ex: "elixir", exs: "elixir", hrl: "erlang", ml: "ocaml", mli: "ocaml",

@@ -6352,8 +6352,20 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   The answer holds the length and color of each piece and no text, so colors can't change what a diff says.
   The language comes from a file's path, a command, the name on a fenced block or a diff's file header
   (`code/languages.ts`), and code that names none stays plain. In a diff, each line keeps its marker and its added or
-  removed background, and its code has its file's colors. A command's output shows the colors its escape codes name. A
-  terminal is always dark, and code on a page follows the page's theme.
+  removed background, and its code has its file's colors.
+  - A script inside a shell command has its own language's colors: one fed to a program (`python3 - <<'E'`), one
+    written to a file (`cat > a.tsx <<EOF`) and one in quotes (`node -e '…'`). The table in `code/fed.ts` names the
+    programs, their options and the file endings of each language. It becomes one small grammar for each language, which
+    Shiki adds to its shell grammar the first time a command holds such a script (`code/tokenizer.ts`).
+  - The model's words, an answer to a question and a run's prompt are Markdown in a terminal (`markdownParts` in
+    `code/parts.ts`). A fenced block in them is a block of its own, by its fence's name.
+  - A command's output shows the colors its escape codes name, or those of a diff. Otherwise its file gives the
+    language. The command names that file when it only prints one, or numbers one file's lines with `grep -n`
+    (`fileShown` in `toolCalls.ts`). When every line starts with a file and a line number, as `grep -rn` and `rg -n`
+    write them, the output names the files itself (`numberedLines` in `code/parts.ts`). A failed command's output is
+    its error, and no file gives it a language.
+
+  A terminal is always dark, and code on a page follows the page's theme.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Numbers, money and dates:** the services write each number, amount, date and time for people with
   `display.py`, and the console with `console/src/display.ts`. Each has one function for each kind of value: an

@@ -1,6 +1,7 @@
 import { describe as suite, expect, it } from "vitest";
 import type { MhEvent } from "./api";
 import { timeWithSeconds } from "./display";
+import { textOf } from "./code/parts";
 import { describe, fold, taskOf } from "./terminal";
 
 // Each line's stamp: the event's time in the viewer's own time zone, as display.ts writes it.
@@ -47,7 +48,8 @@ suite("terminal lines", () => {
 
   it("shows output with its own line breaks, its first lines open and the rest folded", () => {
     const short = describe(event("tool_result", { output: "ok\n2 passed" }));
-    expect(short).toEqual({ position: 1, kind: "result", text: `${AT}\n  ok\n  2 passed` });
+    expect(short).toMatchObject({ position: 1, kind: "result", text: `${AT}\n  ok\n  2 passed` });
+    expect([short?.detail, short?.folded]).toEqual([undefined, undefined]);
     const text = Array.from({ length: 10 }, (_, n) => `line ${n + 1}`).join("\n");
     const long = describe(event("tool_result", { output: { truncated: true, chars: text.length + 500, preview: text } }));
     expect(long?.text).toBe(`${AT}\n  line 1\n  line 2\n  line 3\n  line 4\n  line 5\n  line 6\n  … 4 more lines`);
@@ -99,7 +101,8 @@ suite("terminal lines", () => {
 
   it("shows a run's prompt as one line, named by its template, that holds the full text", () => {
     const line = describe(event("run_prompt", { run_id: "t-1:run-1", kind: "task", template: "repo-task-v1", prompt: "Fix the bug.\n\nChecks: pytest" }));
-    expect(line).toEqual({ position: 1, kind: "info", text: `${AT} prompt (repo-task-v1)`, detail: "Fix the bug.\n\nChecks: pytest" });
+    expect(line).toMatchObject({ position: 1, kind: "info", text: `${AT} prompt (repo-task-v1)`, detail: "Fix the bug.\n\nChecks: pytest" });
+    expect(textOf(line!.detailParts!)).toBe(line!.detail);
     expect(describe(event("tool_call", { tool: "read", args: {} }))?.detail).toBeUndefined();
   });
 

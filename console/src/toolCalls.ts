@@ -1,7 +1,7 @@
 // Created by the meta-harness in run t-2b069d4cd0f3:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { JSON_CODE, languageOfPath, SHELL } from "./code/languages";
-import { codePart, languageOfOutput, type Block, type Part } from "./code/parts";
+import { JSON_CODE, languageOfPath, SHELL, SHELL_WORD } from "./code/languages";
+import { codePart, languageOfOutput, linesFrom, numberedLines, type Part } from "./code/parts";
 import { callDuration, money, numberShort } from "./display";
 
 // How many lines of an output show before the rest folds away.
@@ -50,14 +50,29 @@ export function callParts(tool: string, value: unknown): Part[] {
   return words === null ? [`${tool} `, codePart(JSON_CODE, short(value ?? {}, 160))] : [words];
 }
 
-// A command that only prints one file, or some of its lines: cat, head, tail or sed -n, maybe after a cd.
-const PRINTS = /^\s*(?:cd [^\s;&|]+ && )?(?:cat|(?:head|tail|sed -n)(?: (?:-[a-z]?\d*|\+?\d+|(["']?)[\d,$p]+\1))*) ([\w./@+-]*[\w])\s*$/;
+// A command that only prints one file, or some of its lines: cat, head, tail or sed -n. It may come after a cd, and go
+// through head, tail or cut -c, which leave each line a line of the file.
+const CD = /^\s*(?:cd [^\s;&|]+ ?(?:&&|;) ?)?/.source;
+const FILE = /([\w./@+-]*\w)/.source;
+const LIMITS = /(?: ?\| ?(?:(?:head|tail)(?: -(?:n ?)?[+-]?\d+)?|cut -c ?[\d,-]+))*\s*$/.source;
+const PRINTS = new RegExp(`${CD}(?:cat|(?:head|tail|sed -n)(?: (?:-[a-z]?\\d*|\\+?\\d+|(["']?)[\\d,$p]+\\1))*) ${FILE}${LIMITS}`);
+// A command that searches one file and numbers the lines it prints.
+const OPTIONS = /(?: (?:-\w*[ABCm] \d+|-[\w-]+(?:=\S+)?))*/.source;
+const NUMBERS = new RegExp(`${CD}(?:grep|rg)${OPTIONS} (?:-\\w*n\\w*(?: \\d+)?|--line-number)${OPTIONS} ${SHELL_WORD} ${FILE}${LIMITS}`);
 
-// The file whose text a call gives back, as its arguments name it; "" when it gives back anything else.
-export function fileShown(tool: string, value: unknown): string {
+// What a call gives back, as its arguments name it: a file's lines, each after its number when `numbered`. No file when
+// they name none.
+export interface Shown {
+  file: string;
+  numbered: boolean;
+}
+
+export function fileShown(tool: string, value: unknown): Shown {
   const args = argsOf(value);
-  if (tool === "read") return field(args, "path");
-  return tool === "bash" ? PRINTS.exec(field(args, "command"))?.[2] ?? "" : "";
+  if (tool === "read") return { file: field(args, "path"), numbered: false };
+  const command = tool === "bash" ? field(args, "command") : "";
+  const searched = NUMBERS.exec(command)?.[1];
+  return { file: searched ?? PRINTS.exec(command)?.[2] ?? "", numbered: searched !== undefined };
 }
 
 function named(tool: string, args: Record<string, unknown>): string | null {
@@ -100,10 +115,15 @@ export function bodyParts(tool: string, value: unknown): Part[] {
   });
 }
 
-// What a call gave back as code: colored by the escape codes in it, as a diff, or as the file it shows (`file`).
-export function outputBlock({ first, rest }: OutputText, file = ""): Block {
-  const text = [...first, ...rest].join("\n");
-  return { language: languageOfOutput(text) || languageOfPath(file), text };
+// What a call gave back as code, or the lines of it asked for: colored by the escape codes in it, as a diff, or as the
+// files its lines are from, which the output says itself or its call does (`shown`). Null for a failed call: what it
+// gave back is its error, never the file it asked for.
+export function outputParts({ first, rest, cut }: OutputText, shown: Shown | null, from = 0, to = Infinity, indent = ""): Part[] {
+  const lines = [...first, ...rest];
+  const text = lines.join("\n");
+  const language = languageOfOutput(text) || (shown && !shown.numbered ? languageOfPath(shown.file) : "");
+  const numbered = language || !shown ? null : numberedLines(lines, shown.numbered ? shown.file : "", cut > 0);
+  return linesFrom(numbered ?? [codePart(language, text)], from, to, indent);
 }
 
 export interface OutputText {
