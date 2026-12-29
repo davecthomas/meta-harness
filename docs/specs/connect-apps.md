@@ -171,10 +171,11 @@ it are what catch it.
   answers. It serves both protocol revisions in use from one address. The edge runs as several copies, so nothing may
   be kept in memory.
 - Everything the edge adds is new files under `src/meta_harness/edge/`. `app.py` only registers them.
-- **Prove the route first, before building on it.** The address goes through Firebase Hosting. Nothing in Muxxy sends
-  an `Authorization` header through it today. Show that the header reaches the edge and that a 401's
-  `WWW-Authenticate` comes back. If either fails, `/mcp`, the metadata and the token routes use the edge's own Cloud Run
-  address (`MH_STREAM_ORIGIN`), and only the Allow page stays on the console's.
+- **The address is decided in one place.** It goes through Firebase Hosting. Nothing in Muxxy sends an `Authorization`
+  header through it today, and only a deployed edge can show that the header arrives and that a 401's
+  `WWW-Authenticate` comes back. Check both by hand right after the first deploy, before anyone is told. If either
+  fails, `/mcp`, the metadata and the token routes move to the edge's own Cloud Run address (`MH_STREAM_ORIGIN`) by a
+  change in that one place, and only the Allow page stays on the console's.
 - Firebase Hosting ends a request at 60 seconds. No tool waits longer than 40.
 - Apps register themselves (dynamic registration). The newest protocol revision prefers that Muxxy fetch a document
   from the app's maker. Claude supports both, and registering needs no outbound fetch of an address a stranger sends.
