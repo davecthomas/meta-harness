@@ -8,6 +8,9 @@ import { serve } from "./world";
 const NOW = "2026-12-02T10:00:00Z";
 const PYTHON = "import re\n\n\ndef total(rows):\n    # Skips the header.\n    return sum(rows[1:])\n\n\nclass Export:\n    pass";
 const DIFF = "diff --git a/src/export.py b/src/export.py\n--- a/src/export.py\n+++ b/src/export.py\n@@ -4,3 +4,3 @@\n def total(rows):\n-    return sum(rows)\n+    return sum(rows[1:])";
+const SCRIPT = "from pathlib import Path\npath = Path('src/export.py')\npath.write_text(path.read_text().replace('rows)', 'rows[1:])'))  # The fix.";
+const WORDS = "## What I change\n\nThe `total` helper **skips** the header now:\n- it takes `rows[1:]`\n- the test covers it";
+const FOUND = "tests/test_export.py:3:def test_total():\ntests/test_export.py-4-    assert total([0, 1]) == 1\n--\nconsole/src/Export.tsx:12:const label = <b>Export</b>;";
 const EVENTS: [string, Record<string, unknown>][] = [
   ["turn_started", { turn: 1 }],
   ["model_text", { turn: 1, text: "The header is counted. I change it to this:\n```python\nreturn sum(rows[1:])\n```\nThen I run the tests." }],
@@ -17,6 +20,11 @@ const EVENTS: [string, Record<string, unknown>][] = [
   ["tool_result", { tool: "bash", tool_call_id: "c-2", is_error: false, output: "tests/test_a.py \u001b[32mPASSED\u001b[0m\ntests/test_b.py \u001b[1;31mFAILED\u001b[0m" }],
   ["tool_call", { tool: "bash", tool_call_id: "c-3", args: { command: "git diff" } }],
   ["tool_result", { tool: "bash", tool_call_id: "c-3", is_error: false, output: DIFF }],
+  ["model_text", { turn: 2, text: WORDS }],
+  ["tool_call", { tool: "bash", tool_call_id: "c-4", args: { command: `cd /workspace && python3 - <<'E'\n${SCRIPT}\nE\necho done` } }],
+  ["tool_result", { tool: "bash", tool_call_id: "c-4", is_error: false, output: "done" }],
+  ["tool_call", { tool: "bash", tool_call_id: "c-5", args: { command: "grep -rn -A1 'total\\|label' tests console/src" } }],
+  ["tool_result", { tool: "bash", tool_call_id: "c-5", is_error: false, output: FOUND }],
 ];
 const events = EVENTS.map(([event_type, payload], i) => ({ position: i + 1, event_id: `e-${i}`, event_type, time_utc: NOW, source: "run", actor: null, run_id: "t-1:run-1", task_id: "t-1", payload }));
 const pull = { repo: "o/r", number: 7, head_sha: "abc1234", state: "open", files: [{ path: "src/export.py", status: "modified", additions: 1, deletions: 1, patch: DIFF.slice(DIFF.indexOf("@@")) }] };
@@ -28,7 +36,7 @@ async function open(page: Page, tab: string): Promise<{ colors: () => void }> {
   const asked = new Promise<void>((done) => (colors = done));
   await serve(page, {
     take: (route, url) => {
-      const body = url.pathname === "/v1/events" ? { events, latest_position: 8, next_position: 8 } : url.pathname === "/v1/pulls/t-1/diff" ? pull : undefined;
+      const body = url.pathname === "/v1/events" ? { events, latest_position: events.length, next_position: events.length } : url.pathname === "/v1/pulls/t-1/diff" ? pull : undefined;
       if (!body) return false;
       void route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
       return true;
@@ -67,6 +75,30 @@ test("a terminal's code gets its colors from the worker, and no line moves", asy
   await expect(lines("result").nth(2).locator(".code-line span[style*=color]").first()).toBeAttached();
   expect(await colorOf(lines("result").first(), "def")).not.toBe(await colorOf(lines("result").first(), "total"));
   expect(await layout(terminal)).toEqual(before);
+});
+
+test("a script inside a command, the model's Markdown and the lines grep numbers have their own colors", async ({ page }) => {
+  const { colors } = await open(page, "terminal");
+  const terminal = page.getByRole("log");
+  await expect(terminal).toContainText("What I change");
+  colors();
+  const line = (kind: string, words: string) => terminal.locator(`.t-${kind}`, { hasText: words });
+  const [keyword, heading] = ["rgb(255, 123, 114)", "rgb(121, 192, 255)"];
+
+  const command = line("tool", "pathlib");
+  await expect(command.getByText("import", { exact: true })).toHaveCSS("color", keyword);
+  await expect(command.getByText("# The fix.", { exact: true })).toHaveCSS("color", "rgb(145, 152, 161)");
+  await expect(command).toContainText(SCRIPT);
+
+  const words = line("text", "What I change");
+  await expect(words.getByText("## What I change", { exact: true })).toHaveCSS("color", heading);
+  await expect(words.getByText("**skips**", { exact: true })).toHaveCSS("font-weight", "700");
+  await expect(words).toContainText(WORDS);
+
+  const found = line("result", "test_export.py");
+  await expect(found.getByText("assert", { exact: true })).toHaveCSS("color", keyword);
+  await expect(found.getByText("const", { exact: true })).toHaveCSS("color", keyword);
+  await expect(found).toContainText(FOUND.replaceAll("\n", "\n  "));
 });
 
 test("a pull request's diff shows its file's colors, and each line keeps its marker and tint", async ({ page }) => {

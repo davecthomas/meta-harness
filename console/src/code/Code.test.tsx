@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { beforeEach, expect, test } from "vitest";
 import { theme } from "../theme";
 import { CodeBlock } from "./Code";
+import { codePart } from "./parts";
 import { colorOf, colorsHere } from "./testColors";
 
 let colors: ReturnType<typeof colorsHere>;
@@ -91,6 +92,15 @@ test("a diff with no hunk is colored whole, and the words after a diff start on 
   expect(shown().textContent).toBe("-a\n+b");
   expect(colorOf("+b")).not.toBe(colorOf("-a"));
   expect(shown().querySelector(".code-line")).toBeNull();
+});
+
+test("the text before a line of code stays on the page, plain, also before a line of a diff", async () => {
+  const part = (language: string, text: string) => ({ ...codePart(language, text), before: text.split("\n").map((_line, i) => `a:${i}:`) });
+  render(page(<CodeBlock data-testid="code" parts={[part("py", "return 1\n\nx = 2"), "\n", part("diff", "@@ -1 +1 @@\n-a\n+b")]} />));
+  await colors.colored();
+  expect(shown().textContent).toBe("a:0:return 1\na:1:\na:2:x = 2\na:0:@@ -1 +1 @@\na:1:-a\na:2:+b");
+  expect(colorOf("return", shown())).not.toBe("");
+  expect([...shown().querySelectorAll("span")].some((el) => el.textContent!.includes("a:"))).toBe(false);
 });
 
 // Every block of code is drawn by code/Code.tsx, so a new one is colored and none is drawn two ways. These show words.

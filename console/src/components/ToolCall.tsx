@@ -5,7 +5,7 @@ import { SegmentedControl, Stack, UnstyledButton, Text } from "@mantine/core";
 import { CodeBlock } from "../code/Code";
 import { JSON_CODE } from "../code/languages";
 import type { Part } from "../code/parts";
-import { bodyParts, fileShown, outputBlock, outputText } from "../toolCalls";
+import { bodyParts, fileShown, outputParts, outputText } from "../toolCalls";
 import { number } from "../display";
 
 const WRAP = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
@@ -22,7 +22,7 @@ export function ToolCall({ tool, args, output, error = false }: { tool: string; 
   const [more, setMore] = useState(false);
   const out = outputText(output);
   const lines: Part[] = [
-    out.first.length === 0 && out.cut === 0 ? "(no output)" : { block: outputBlock(out, error ? "" : fileShown(tool, args)), from: 0, to: more ? Infinity : out.first.length, indent: "" },
+    ...(out.first.length === 0 && out.cut === 0 ? ["(no output)"] : outputParts(out, error ? null : fileShown(tool, args), 0, more ? Infinity : out.first.length)),
     (more || out.rest.length === 0) && out.cut > 0 ? `\n… ${number(out.cut)} more characters were not kept` : "",
   ];
   const color = error ? "red" : undefined;

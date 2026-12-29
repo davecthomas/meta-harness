@@ -3,7 +3,8 @@ import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 import { bundledLanguages, type BundledLanguage } from "shiki/langs";
 import dark from "shiki/themes/github-dark-default.mjs";
 import light from "shiki/themes/github-light-default.mjs";
-import { ANSI } from "./languages";
+import { scriptsIn, type Script } from "./fed";
+import { ANSI, MARKDOWN, SHELL } from "./languages";
 import type { Block } from "./parts";
 import type { Theme, Token, Tokenize } from "./tokens";
 
@@ -14,6 +15,9 @@ import type { Theme, Token, Tokenize } from "./tokens";
 const THEMES: Record<Theme, string> = { dark: dark.name!, light: light.name! };
 // A line longer than this stays plain, as one of a minified file does: VS Code stops there too.
 const LONGEST_LINE = 20_000;
+// How long one line may take. A grammar's first line also waits for its patterns to be built, and a line cut short
+// leaves every line after it in the wrong colors, so this is longer than Shiki's own limit.
+const LONGEST_LINE_MS = 5_000;
 // How often a grammar that did not arrive is fetched, and the first wait between two tries. After that its language
 // stays plain until the page is loaded again: a deploy may have replaced the file.
 const TRIES = 3;
@@ -37,7 +41,8 @@ function joined(tokens: ThemedToken[], plain: string): Token[] {
   return out;
 }
 
-export function createTokenizer(): Tokenize {
+// scripts: the ones a shell text may hold. A test gives none, to see the shell grammar alone.
+export function createTokenizer(scripts: (text: string) => Script[] = scriptsIn): Tokenize {
   let started: Promise<HighlighterCore> | undefined;
   const grammars = new Map<string, Promise<boolean>>();
 
@@ -61,15 +66,25 @@ export function createTokenizer(): Tokenize {
     return grammar;
   }
 
+  // Loads what colors the scripts inside a shell text. One that does not load leaves its script as the shell grammar has
+  // it. Loading a grammar again does nothing.
+  async function feed(shiki: HighlighterCore, text: string): Promise<void> {
+    await Promise.all(scripts(text).map(async ({ language, grammars: rules }) => {
+      if (await ready(shiki, language)) await shiki.loadLanguage(...rules).catch(() => undefined);
+    }));
+  }
+
   return async ({ language, text }: Block, theme: Theme) => {
     const shiki = await (started ??= createHighlighterCore({ themes: [dark, light], langs: [], engine: createJavaScriptRegexEngine({ forgiving: true }) }));
     if (language !== ANSI) {
       if (!(await ready(shiki, language))) return null;
       // The languages inside it that its own grammar leaves out, such as a fenced block's in a Markdown file.
       await Promise.all(guessEmbeddedLanguages(text, language).map((inner) => ready(shiki, inner)));
+      if (shiki.getLanguage(language).name === SHELL) await feed(shiki, text);
     }
     const plain = shiki.getTheme(THEMES[theme]).fg;
-    const lines = shiki.codeToTokensBase(text, { lang: language, theme: THEMES[theme], tokenizeMaxLineLength: LONGEST_LINE });
-    return { color: language === ANSI ? "" : plain, lines: lines.map((line) => joined(line, plain)) };
+    const lines = shiki.codeToTokensBase(text, { lang: language, theme: THEMES[theme], tokenizeMaxLineLength: LONGEST_LINE, tokenizeTimeLimit: LONGEST_LINE_MS });
+    // Words keep the color of the text around them.
+    return { color: language === ANSI || language === MARKDOWN ? "" : plain, lines: lines.map((line) => joined(line, plain)) };
   };
 }
