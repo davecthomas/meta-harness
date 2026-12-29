@@ -159,7 +159,10 @@ ROWS = (
             "pull_request_summary",
             "attempt_finished",
         ),
-        {"Chatroom recovery": "checks for new evidence the goal owner's architects can discuss"},
+        {
+            "Chatroom recovery": "checks for new evidence the goal owner's architects can discuss. The ADR agent then "
+            "writes up each thread whose discussion ended"
+        },
     ),
     Row(
         "A change to Muxxy waits for approval, is approved or is sent back",
