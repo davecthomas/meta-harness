@@ -208,6 +208,7 @@ def test_get_plan_gives_the_plan_with_its_version_and_what_it_asks(client, plann
         "findings": [],
         "may_spend_usd": "16.00",
         "planning_usd": "4.00",
+        "approved_version": None,
         "approving": None,
         "approve_error": None,
     }
@@ -283,6 +284,22 @@ def test_while_an_approval_runs_it_says_how_many_tasks_exist_of_how_many(tmp_pat
 
     assert read["facts"]["approving"] == {"created": 1, "of": 2}
     assert "An approval of this plan is running: 1 of its 2 tasks exist so far." in read["text"]
+
+
+def test_once_a_version_is_approved_it_says_which(client, planner, token):
+    """An approval can outlast the tool that asked for it. Reading the plan then says that it ended, and on which
+    version."""
+    planner.answers[f"GET /v1/goals/{GOAL}/plan"] = shown(
+        status="active", approved_version=3, plan={"created": {"api": "github:acme/web#11"}}
+    )
+    read = tool(client, token, "get_plan", {"goal": GOAL})
+    # A version made since the approval is not the approved one.
+    planner.answers[f"GET /v1/goals/{GOAL}/plan"] = shown(approved_version=2)
+    newer = tool(client, token, "get_plan", {"goal": GOAL})
+
+    assert read["facts"]["approved_version"] == 3 and "Plan version 3, the approved one." in read["text"]
+    assert newer["facts"]["approved_version"] == 2 and "Plan version 3, the approved one." not in newer["text"]
+    assert "Plan version 3." in newer["text"] and "Version 2 is the approved one." in newer["text"]
 
 
 def test_when_the_last_approval_stopped_it_says_why(tmp_path):
@@ -723,6 +740,33 @@ def test_plan_again_passes_on_the_planners_refusal_with_the_link(client, planner
     refused = tool(client, token, "plan_again", {"goal": GOAL, "version": 3, "note": "Use CSV."})
 
     assert refused["refused"] and refused["text"] == f"{why}\n{LINK}/plan"
+
+
+def test_plan_again_starts_no_run_for_a_goal_stopped_at_its_budget(tmp_path):
+    """The planner makes a planning task whatever the goal has spent, and the scheduler then never starts it
+    (tests/scheduler/test_admission.py). The app is told before a task is made that could only wait."""
+    planner = planner_with({GOAL: goal(spent_usd="55.00", budget_state="blocked")})
+    replans(planner)
+    with edge_over(tmp_path, planner) as client:
+        refused = tool(
+            client, connected(client)["access_token"], "plan_again", {"goal": GOAL, "version": 3, "note": "Use CSV."}
+        )
+
+    assert refused["refused"] and "has spent its budget" in refused["text"], refused["text"]
+    assert refused["text"].endswith(f"The person can raise the budget on the goal's page: {LINK}")
+    assert replanned(planner) == []
+
+
+def test_plan_again_runs_for_a_goal_over_its_budget_that_nothing_stops_yet(tmp_path):
+    """Past its budget and short of the line it stops at, a goal still runs, and so does its planning."""
+    planner = planner_with({GOAL: goal(spent_usd="52.00", budget_state="over")})
+    replans(planner)
+    with edge_over(tmp_path, planner) as client:
+        again = tool(
+            client, connected(client)["access_token"], "plan_again", {"goal": GOAL, "version": 3, "note": "Use CSV."}
+        )
+
+    assert not again["refused"] and len(replanned(planner)) == 1
 
 
 def test_plan_again_says_when_the_note_was_saved_and_no_run_started(client, planner, token):

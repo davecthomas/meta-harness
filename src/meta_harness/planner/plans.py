@@ -1320,7 +1320,8 @@ def claim_approval(
         if claimed.rowcount != 1:
             return False
         if held:
-            newest = conn.execute("SELECT max(version) FROM planner.plan WHERE goal_id = %s", (goal_id,)).fetchone()[0]
+            row = conn.execute("SELECT max(version) FROM planner.plan WHERE goal_id = %s", (goal_id,)).fetchone()
+            newest = row[0] if row else None
             if version is None or newest != version:
                 # Raised inside the transaction, which takes the claim back.
                 raise NotNewest(version or 0, newest)

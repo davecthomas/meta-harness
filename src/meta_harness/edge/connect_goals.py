@@ -196,8 +196,8 @@ class Asked:
         return getattr(self, name) not in (None, "", [], {})
 
 
-def _plain(amount: Decimal) -> str:
-    """An amount as the planner is sent it: 20, not 20.0."""
+def plain(amount: Decimal) -> str:
+    """An amount as the planner is sent it and as a tool's facts give it: 20, not 20.0 or 20.0000."""
     return format(amount.normalize(), "f")
 
 
@@ -246,7 +246,7 @@ def budget_of(amount: Any) -> Decimal | None:
 def goal_of(asked: Asked, saved: dict[str, Any], max_usd: Decimal, autonomy: str) -> dict[str, Any]:
     """The goal the planner is sent, with the fields New goal sends for this start and no others."""
     goal: dict[str, Any] = {"modality": MODALITY[asked.start], "start": asked.start not in SAVED_NOT_STARTED}
-    goal |= {"max_usd": _plain(max_usd), "autonomy": autonomy}
+    goal |= {"max_usd": plain(max_usd), "autonomy": autonomy}
     if asked.start == "pull_request":
         # Left out, the planner's own default could come to merge: a chat's goal says where it stops.
         goal |= {"pull_request": asked.pull_request, "repos": [], "stops_after": asked.stop_after or "build"}

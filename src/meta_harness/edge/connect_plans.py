@@ -12,7 +12,8 @@ since the planner cannot tell a chat from the console:
   one (planner/plans.py `NotNewest`), so nothing is decided on a plan nobody read.
 - A send that changes something is sent once. With no answer, the tool says it may have happened and to look.
 - `plan_again` says it is an app's ask (`from_app`): the planner then plans only a goal whose plan waits for
-  approval, and reads no answer to a question in the note.
+  approval, and reads no answer to a question in the note. It asks for no run for a goal stopped at its budget, whose
+  planning task the scheduler would never start.
 - An app may approve with nobody asked, since Muxxy cannot tell a person's yes from an app's own decision. That is
   accepted because the goal's budget caps what the work spends and a person merges each pull request. So
   `approve_plan` refuses a goal where either is not so, and the person approves it in Muxxy.
@@ -35,9 +36,9 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp_types import CallToolResult, ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import display, remote
+from meta_harness import display, goal_repos, remote
 from meta_harness.edge import connect_tools
-from meta_harness.edge.connect_goals import LEVEL_NAMES, MERGES_ITSELF
+from meta_harness.edge.connect_goals import LEVEL_NAMES, MERGES_ITSELF, budget_of, plain
 from meta_harness.edge.connect_mcp import Caller
 from meta_harness.edge.connect_tools import AsThePerson, Said, refused
 
@@ -211,6 +212,10 @@ APPROVE_UNSURE = (
     "Muxxy did not answer in time, so the approval may have started. Call get_plan to look before you try again."
 )
 EDIT_UNSURE = "Muxxy did not answer in time, so it may have saved the edit. Call get_plan to look before you try again."
+BUDGET_SPENT = (
+    "This goal has spent its budget, so Muxxy would start no planning run for it. The person can raise the budget "
+    "on the goal's page: {link}"
+)
 NO_NOTE = "Say in the note what the next plan should do differently."
 PLANNING = "Muxxy is planning this goal again from version {version}."
 RUN_MAY_SPEND = "The run may spend up to {amount}."
@@ -226,6 +231,8 @@ HEAD = "{title} ({status}). Budget: {budget}. Autonomy: {level}. {link}"
 NO_BUDGET_SET = "none set"
 NO_PLAN_YET = "This goal has no plan yet. Muxxy sends no message when one is ready, so call get_plan again to check."
 VERSION = "Plan version {version}."
+VERSION_APPROVED = "Plan version {version}, the approved one."
+EARLIER_APPROVED = "Version {version} is the approved one."
 APPROVING = (
     "An approval of this plan is running: {created} of its {of} tasks exist so far. Call get_plan again to see "
     "the rest."
@@ -296,6 +303,14 @@ def _task_line(place: int | None, task: dict[str, Any]) -> str:
     return f"{'' if place is None else f'{place}. '}{task['id']}: {task['title']} ({about}){waits}"
 
 
+def _budget(amount: Any) -> str | None:
+    """A goal's budget as `create_goal` gives one: 5, where the planner serves 5.0000. None for a goal with none."""
+    if amount is None:
+        return None
+    found = budget_of(amount)
+    return str(amount) if found is None else plain(found)
+
+
 def goal_of(goal: dict[str, Any], link: str) -> dict[str, Any]:
     """The goal as every plan tool answers it: what it is, where its page is, and what it may spend and do."""
     return {
@@ -303,7 +318,7 @@ def goal_of(goal: dict[str, Any], link: str) -> dict[str, Any]:
         "title": str(goal.get("title") or goal.get("statement") or goal["id"]),
         "status": str(goal.get("status") or ""),
         "link": link,
-        "max_usd": None if goal.get("max_usd") is None else str(goal["max_usd"]),
+        "max_usd": _budget(goal.get("max_usd")),
         "autonomy": str(goal.get("autonomy") or ("full" if goal.get("auto_merge") else "standard")),
     }
 
@@ -365,6 +380,8 @@ def read_of(about: dict[str, Any], shown: dict[str, Any]) -> Said:
     ]
     glance = shown.get("glance") or {}
     running = progress_of(shown)
+    # The version the last approval was of (planner/plan_api.py `approved_by`); None when none was approved.
+    approved = shown.get("approved_version")
     facts = {
         "goal": about,
         "version": plan["version"],
@@ -378,11 +395,15 @@ def read_of(about: dict[str, Any], shown: dict[str, Any]) -> Said:
         "findings": findings,
         "may_spend_usd": glance.get("may_spend_usd"),
         "planning_usd": shown.get("planning_usd"),
+        "approved_version": approved,
         "approving": running,
         "approve_error": stopped,
     }
 
-    lines = [_head(about), f"{VERSION.format(version=plan['version'])} {asks}".strip()]
+    version = (VERSION_APPROVED if approved == plan["version"] else VERSION).format(version=plan["version"])
+    lines = [_head(about), f"{version} {asks}".strip()]
+    if approved is not None and approved != plan["version"]:
+        lines.append(EARLIER_APPROVED.format(version=approved))
     if running:
         lines.append(APPROVING.format(**running))
     if stopped:
@@ -547,7 +568,7 @@ def edited(plan: dict[str, Any], repos: list[str], edit: Edit) -> Edited | str:
         added.append(
             {
                 "draft_id": name,
-                "repo": new.repo or (repos[0] if repos else ""),
+                "repo": goal_repos.item_repo(repos, new.repo),
                 "title": new.title,
                 "body": new.text,
                 "labels": list(new.labels),
@@ -807,8 +828,12 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
                 return refused(NO_SUCH_GOAL)
             if not note.strip():
                 return refused(NO_NOTE)
-            body = {"note": note.strip(), "version": version, "from_app": True}
             link = about(ctx, found)["link"]
+            if found.get("budget_state") == "blocked":
+                # The planner would make the planning task and the scheduler would never start it
+                # (scheduler/admission.py): the plan would read as being drafted until the budget is raised.
+                return refused(BUDGET_SPENT.format(link=link))
+            body = {"note": note.strip(), "version": version, "from_app": True}
             # From here a run may have started whatever comes back, and a run costs money: nothing sends it twice.
             sent = True
             try:
