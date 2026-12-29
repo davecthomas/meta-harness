@@ -51,6 +51,16 @@ class AsThePerson:
             sent["extensions"] = {retrying.ONCE: True}
         return await self._planner.call(method, path, headers=headers, **sent)
 
+    async def may_merge(self, caller: Caller) -> bool:
+        """Whether the person lets their connected apps create and approve goals that merge with nobody asked. They
+        turn it on in Settings, and an app has no way to."""
+        return lets_merge(await self.ask(caller, "GET", "/v1/me/settings"))
+
+
+def lets_merge(settings: dict[str, Any]) -> bool:
+    """`may_merge`, from the person's settings (planner/settings.py). Settings that do not say so mean no."""
+    return settings.get("apps_may_merge") is True
+
 
 @dataclass
 class Said:

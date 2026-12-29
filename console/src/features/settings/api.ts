@@ -15,6 +15,9 @@ export interface UserSettings {
   };
   appearance: "light" | "dark" | "system";
   notifications: boolean;
+  // Whether an app this user connected may create and approve goals that merge with nobody asked. A service from
+  // before this answers without it, which means no.
+  apps_may_merge?: boolean;
 }
 
 // The sysadmin's defaults for what a user may override, from GET /v1/me/defaults.

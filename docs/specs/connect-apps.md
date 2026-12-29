@@ -91,8 +91,8 @@ routes beside it. The first address in `MH_CONSOLE_ORIGIN` is the console origin
 
 The edge calls the planner with the service key, the person and their role, as it does for the console. A sysadmin's
 connection is sent as a Muxxy dev, so it reads and changes nothing only a sysadmin may. The goal is still a sysadmin's,
-and the merge rules read its owner, not the request's role. That is one reason a chat never starts a goal that merges by
-itself.
+and the merge rules read its owner, not the request's role. That is one reason a chat starts a goal that merges by itself
+only where the person turned that on (below).
 
 The tools reach only goals the person owns. A Muxxy dev's role also reads their team's goals, and the tools leave those
 out.
@@ -114,12 +114,12 @@ out.
   can repeat itself.
 - **Autonomy.** Chill or Standard: the one named, else the saved one. Assertive and YOLO are refused when named, since
   both merge with nobody asked. A saved Assertive or YOLO becomes Standard, and the answer says so. The person can
-  raise it in the console.
+  raise it in the console, or let their apps use those levels (below).
 - **Repos.** The ones named, else the saved ones, else Muxxy picks, where New goal lets it.
 - **Starting.** Issues, a document and a description start at once: each waits for an approved plan. A watched label
   and a pull request have no plan to approve, so they are saved not started, and the answer links to the goal to start
   it.
-- **Pull request.** Stops after Comment or Build. Merge is refused.
+- **Pull request.** Stops after Comment or Build. Merge is refused unless the person allowed it (below).
 - **Answer.** The goal's name, status, link, budget and autonomy, what happens next, and whatever the planner said.
 - The planner's own refusals are passed on as written.
 - A create that got no answer is never sent again, a deploy's restart included (`retrying.ONCE`). The answer says to
@@ -127,6 +127,26 @@ out.
 
 These limits live in the tools, since the planner cannot tell a chat from the console. That is enough because the
 access token opens nothing but the tools.
+
+### Goals that merge themselves
+
+Settings, under Connected apps, has a switch: **Let connected apps create and approve goals that merge themselves**. It
+is off until the person turns it on, and it covers every app they connect. It is `apps_may_merge` in their own settings
+(`planner/settings.py`). An app cannot set it, since its token opens only the tools, and each change to it is recorded.
+
+With it on:
+
+- `create_goal` takes Assertive and YOLO, uses a saved one as it is, and takes Merge as a pull request's stop. A pull
+  request goal still stops after Build when no stop is named.
+- `approve_plan` approves for a goal that merges by itself.
+- Every other limit stays: a budget that stops the goal, the saved budget as the most, ten goals a day, and the levels
+  the sysadmin offers.
+
+With it off, `edit_plan` and `plan_again` also refuse a YOLO goal. Such a goal approves its own plan, so an app's change to
+it would merge with nobody asked.
+
+What the person accepts: Muxxy cannot tell their words from text the app read somewhere. With this on, such text can
+become merged code, and on a repo that deploys on merge, deployed code. For a sysadmin that includes Muxxy's own repo.
 
 ## Part 2: read, change and approve a plan
 
@@ -161,7 +181,7 @@ is sent and a newer version exists, the planner refuses:
 The console sends none and behaves as before.
 
 **Where a chat cannot approve.** A goal with no budget, a Muxxy that only tracks spend, and a goal that merges its pull
-requests by itself. The limit below is accepted only because a budget caps the spend and a person merges. Where either
+requests by itself, unless the person allowed that. The limit below is accepted only because a budget caps the spend and a person merges. Where either
 is not so, the tool refuses and links to the goal in Muxxy.
 
 **The limit we accept.** Muxxy cannot tell a person's yes from an app's own decision. An app with its prompts turned

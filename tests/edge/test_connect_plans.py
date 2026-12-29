@@ -115,6 +115,8 @@ def planner_with(goals: dict[str, dict[str, Any]] | None = None, plan: Any = Non
     held = {GOAL: goal()} if goals is None else goals
     found: dict[str, Any] = {f"GET /v1/goals/{each}": row for each, row in held.items()}
     found[f"GET /v1/goals/{GOAL}/plan"] = shown() if plan is None else plan
+    # What a person who never opened the setting has: their apps make and approve nothing that merges itself.
+    found["GET /v1/me/settings"] = {"planner": {}, "apps_may_merge": False}
     return Planner(answers={**found, **answers})
 
 
@@ -947,7 +949,54 @@ def test_approve_plan_refuses_a_goal_no_budget_holds_or_no_person_merges(tmp_pat
 
     assert refused["refused"] and says in refused["text"], refused["text"]
     assert refused["text"].endswith(f"The person approves it in Muxxy: {LINK}/plan")
-    assert approvals(planner) == [] and as_person(planner) == [f"GET /v1/goals/{GOAL}"]
+    # The person's setting for goals that merge themselves is read only for one of those.
+    asked_first = [f"GET /v1/goals/{GOAL}"] + (["GET /v1/me/settings"] if "merges" in says else [])
+    assert approvals(planner) == [] and as_person(planner) == asked_first
+
+
+ALLOWS = {"GET /v1/me/settings": {"planner": {}, "apps_may_merge": True}}
+
+
+@pytest.mark.parametrize("held", [{"auto_merge": True}, {"autonomy": "full"}, {"autonomy": "yolo"}])
+def test_an_app_the_person_lets_merge_approves_for_a_goal_that_merges_itself(tmp_path, held):
+    planner = planner_with({GOAL: goal(**held)}, **ALLOWS)
+    planner.answers[APPROVE] = approved()
+    with edge_over(tmp_path, planner) as client:
+        said = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert not said["refused"], said["text"]
+    assert approvals(planner) == [{"version": 3}]
+    assert "Muxxy merges each pull request with nobody asked" in said["text"]
+    assert "A person merges" not in said["text"]
+
+
+@pytest.mark.parametrize(
+    "held", [{"max_usd": None, "budget_block_at": None}, {"budget_policy": "track", "budget_block_at": None}]
+)
+def test_an_app_the_person_lets_merge_still_needs_a_budget_that_holds(tmp_path, held):
+    planner = planner_with({GOAL: goal(autonomy="yolo", **held)}, **ALLOWS)
+    with edge_over(tmp_path, planner) as client:
+        refused = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
+    assert refused["refused"] and "budget" in refused["text"] and approvals(planner) == []
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [("edit_plan", {"change": [{"id": "api", "title": "x"}]}), ("plan_again", {"note": "Use CSV."})],
+)
+def test_the_plan_of_a_yolo_goal_changes_only_where_the_person_lets_apps_merge(tmp_path, allowed, name, arguments):
+    """A YOLO goal approves its own plan and merges, so what an app writes there ships with nobody asked."""
+    planner = planner_with({GOAL: goal(autonomy="yolo")}, **(ALLOWS if allowed else {}))
+    saves(planner)
+    replans(planner)
+    with edge_over(tmp_path, planner) as client:
+        said = tool(client, connected(client)["access_token"], name, {"goal": GOAL, "version": 3, **arguments})
+
+    assert said["refused"] is not allowed, said["text"]
+    assert len(saved(planner)) + len(replanned(planner)) == int(allowed)
+    if not allowed:
+        assert "approves its own plan" in said["text"] and said["text"].endswith(f"{LINK}/plan")
 
 
 @pytest.mark.parametrize(

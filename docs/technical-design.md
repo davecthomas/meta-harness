@@ -731,7 +731,9 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   the user's repos and goals and creates goals (`edge/connect_goals.py`), and it reads, changes, plans again and
   approves a goal's plan (`edge/connect_plans.py`). Each plan tool reaches only a goal the user owns. Each change
   names the plan version the user read, and the planner refuses it when a newer one exists (`planner/plans.py`
-  `NotNewest`). An app approves only where the goal's budget stops its work and a person merges each pull request. The
+  `NotNewest`). An app approves only where the goal's budget stops its work and a person merges each pull request. A person can
+  let their apps create and approve goals that merge themselves (`apps_may_merge` in `planner/settings.py`, a switch
+  in Settings that is off at first). The budget must still stop the goal. The
   app signs in with OAuth (`edge/connect_oauth.py`). The user presses Allow on the console's `/connect` page, which
   needs their session. The app gets an access token that works for an hour and opens only `/mcp`, and a refresh token
   that changes on each use. The edge signs each value with a key made for its kind from `MH_SESSION_KEY`

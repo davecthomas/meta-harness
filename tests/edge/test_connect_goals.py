@@ -441,7 +441,7 @@ def test_no_goal_starts_where_budgets_only_track(tmp_path, arguments):
         ({"autonomy": "standard"}, "full", None, "Chill or Standard"),
         ({"autonomy": "standard"}, "assertive", None, "Chill or Standard"),
         ({"autonomy": "standard"}, "yolo", None, "Chill or Standard"),
-        ({"autonomy": "standard"}, "careful", None, "Chill or Standard"),
+        ({"autonomy": "standard"}, "careful", None, "chill, standard, assertive or yolo"),
         # A saved one of either makes a Standard goal, and the answer says so.
         ({"autonomy": "full"}, None, "standard", "your saved autonomy is Assertive"),
         ({"autonomy": "yolo"}, None, "standard", "your saved autonomy is YOLO"),
@@ -465,6 +465,51 @@ def test_autonomy(tmp_path, saved, named, sent, says):
     assert (says in made["text"]) if says else ("saved autonomy" not in made["text"])
 
 
+def allowing(saved: dict[str, Any], **answers: Any) -> Planner:
+    """A planner whose person turned on that their apps may create and approve goals that merge themselves."""
+    return planner_with(**{"GET_v1_me_settings": {"planner": {**SAVED, **saved}, "apps_may_merge": True}, **answers})
+
+
+@pytest.mark.parametrize(
+    ("saved", "arguments", "sent", "says"),
+    [
+        ({}, {"autonomy": "assertive"}, "full", "waits for the person to approve its plan"),
+        ({}, {"autonomy": "YOLO"}, "yolo", "Muxxy approves its plan with nobody asked"),
+        # The saved level is used as it is: nothing lowers it.
+        ({"autonomy": "yolo"}, {}, "yolo", "Muxxy approves its plan with nobody asked"),
+    ],
+)
+def test_an_app_the_person_lets_merge_may_choose_assertive_and_yolo(tmp_path, saved, arguments, sent, says):
+    planner = allowing(saved)
+    with edge_over(tmp_path, planner) as client:
+        made = tool(client, connected(client)["access_token"], "create_goal", {**DESCRIBED, **arguments})
+    assert not made["refused"], made["text"]
+    assert goals_sent(planner)[0]["autonomy"] == sent == made["facts"]["autonomy"]
+    assert says in made["text"] and "It merges its pull requests with nobody asked" in made["text"]
+    assert "It runs at Standard" not in made["text"]
+
+
+@pytest.mark.parametrize(("stop", "sent"), [({"stop_after": "merge"}, "merge"), ({}, "build")])
+def test_a_pull_request_goal_merges_only_when_the_app_says_so(tmp_path, stop, sent):
+    planner = allowing({})
+    pull = {"start": "pull_request", "pull_request": "https://github.com/acme/web/pull/12"}
+    with edge_over(tmp_path, planner) as client:
+        made = tool(client, connected(client)["access_token"], "create_goal", {**pull, **stop})
+    assert goals_sent(planner)[0]["stops_after"] == sent
+    assert ("It merges its pull requests" in made["text"]) is (sent == "merge")
+
+
+@pytest.mark.parametrize(
+    ("saved", "policy", "says"),
+    [({"max_usd": None}, "block", "No budget is saved"), ({}, "track", "only records what is spent")],
+)
+def test_a_goal_that_merges_itself_still_needs_a_budget_that_holds(tmp_path, saved, policy, says):
+    planner = allowing(saved, GET_v1_me_defaults={"budget_policy": policy})
+    with edge_over(tmp_path, planner) as client:
+        made = tool(client, connected(client)["access_token"], "create_goal", {**DESCRIBED, "autonomy": "yolo"})
+    assert made["refused"] and says in made["text"] and goals_sent(planner) == []
+
+
 def test_merge_is_not_a_stop_a_chat_can_choose(client, planner, token):
     pull = {"start": "pull_request", "pull_request": "https://github.com/acme/web/pull/12"}
     for arguments in (
@@ -474,6 +519,7 @@ def test_merge_is_not_a_stop_a_chat_can_choose(client, planner, token):
     ):
         refused = tool(client, token, "create_goal", arguments)
         assert refused["refused"] and "merge" in refused["text"].lower(), arguments
+        assert f"{ORIGIN}/settings#connected-apps" in refused["text"], "where the person can allow it"
     assert goals_sent(planner) == []
     # A pull request goal stops after its fix unless the chat says to stop sooner. Left out, the planner's own
     # default could merge, so the stop is always sent.

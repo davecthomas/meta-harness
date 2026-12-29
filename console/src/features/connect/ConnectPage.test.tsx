@@ -61,11 +61,19 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(page).toContain("Create goals, which spend up to your saved budget");
   expect(page).toContain("Change a goal's plan, and ask Muxxy to plan it again, which costs money");
   expect(page).toContain("Approve a plan, which starts work that spends the goal's budget");
+  expect(page).not.toContain("merge themselves");
   expect(screen.queryByTestId("connect-this-computer")).toBeNull();
   expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   // The page shows what the edge read from the request, and reads nothing of it itself.
   expect(sent).toEqual([{ path: "/auth/connect/details", body: { request: REQUEST } }]);
+});
+
+test("a person who lets apps make goals that merge themselves is told this app can too", async () => {
+  edge({ "/v1/me/settings": () => respond({ planner: { repos: [] }, apps_may_merge: true }) });
+  show();
+
+  expect(await screen.findByText("Create and approve goals that merge themselves, since you turned that on in Settings")).toBeTruthy();
 });
 
 test("Allow sends the browser to the address in the edge's answer", async () => {

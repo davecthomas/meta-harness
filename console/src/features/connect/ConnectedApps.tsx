@@ -1,6 +1,8 @@
 import { Code, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
-import { api } from "../../api";
+import { api, type UserSettings } from "../../api";
+import type { Run } from "../../action";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { InlineField } from "../../components/InlineField";
 import { Refreshing } from "../../components/Refreshing";
 import { CopyId } from "../../components/TaskName";
 import { ErrorAlert } from "../../components/ui";
@@ -9,9 +11,14 @@ import { dateTime } from "../../display";
 import type { ConnectedApp } from "./api";
 
 // The AI apps the person connected, on their Settings page: each with when it connected and was last used and
-// the way to disconnect it, then the address an app is given to connect. Disconnecting ends the app's access at
-// once (planner/connections.py).
-export function ConnectedApps() {
+// the way to disconnect it, whether an app may act on goals that merge themselves, then the address an app is given to
+// connect. Disconnecting ends the app's access at once (planner/connections.py).
+export function ConnectedApps({ mayMerge, save }: {
+  // The person's setting for all their apps, which the apps' tools hold (edge/connect_goals.py).
+  mayMerge: boolean;
+  // Saves one change to the person's settings, its send through the field's `run`.
+  save: (change: (s: UserSettings) => UserSettings, run: Run) => Promise<void>;
+}) {
   const { data: found, error, more, refreshing } = useData(api.connectedApps());
   // The edge says where an app connects (edge/connect_oauth.py, `addresses`): an app refuses to sign in at any other
   // address, and the console may be open at a second one. It names none on a local stack, where it is this one.
@@ -33,6 +40,17 @@ export function ConnectedApps() {
           {apps.map((app) => <Connected key={app.id} app={app} />)}
         </Stack>
       )}
+      <Stack gap={2} mb="md" data-testid="apps-may-merge">
+        <InlineField
+          kind="switch"
+          label="Goals that merge themselves"
+          switchLabel="Let connected apps create and approve goals that merge themselves"
+          value={mayMerge}
+          showSaved
+          onCommit={(on, run) => save((s) => ({ ...s, apps_may_merge: on }), run)}
+        />
+        <Text size="xs" c="dimmed">These are Assertive and YOLO goals. Code an app asks for can then merge, and deploy where a merge deploys, with nobody asked. Each goal still needs a budget.</Text>
+      </Stack>
       <Text size="sm" mb={6} data-testid="connected-apps-how">To connect an app, add this address to it as an MCP server. The app then opens Muxxy, where you allow it.</Text>
       {address ? (
         <Group gap={6}>

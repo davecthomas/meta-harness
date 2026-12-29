@@ -152,6 +152,34 @@ def test_an_app_signs_in_makes_a_goal_refreshes_and_is_disconnected(client: Test
     assert refreshed(client, app["client_id"], renewed["refresh_token"]).json()["error"] == "invalid_grant"
 
 
+def test_an_app_makes_a_goal_that_merges_itself_only_once_the_person_turned_that_on(client: TestClient) -> None:
+    asked_for = {
+        "start": "description", "statement": "Tidy it", "repos": [REPO], "max_usd": 5, "autonomy": "assertive",
+    }  # fmt: skip
+    token = connected(client)["access_token"]
+    refused = tool(client, token, "create_goal", asked_for)
+    assert refused["refused"] and "The person can allow them for apps in Settings" in refused["text"]
+
+    signed_in(client)
+    settings = client.get("/v1/me/settings").json()
+    assert settings["apps_may_merge"] is False, "off until the person turns it on"
+    saved = client.put("/v1/me/settings", json={**settings, "apps_may_merge": True}, headers=FROM_CONSOLE)
+    assert saved.status_code == 200, saved.text
+    client.cookies.clear()
+
+    try:
+        made = tool(client, token, "create_goal", asked_for)
+    finally:
+        signed_in(client)
+        client.put("/v1/me/settings", json=settings, headers=FROM_CONSOLE)
+        client.cookies.clear()
+    assert not made["refused"], made["text"]
+    assert made["facts"]["autonomy"] == "full"
+    # Turned off again, the app approves nothing for the goal it made.
+    held = tool(client, token, "approve_plan", {"goal": made["facts"]["id"], "version": 1})
+    assert held["refused"] and "merges its pull requests with nobody asked" in held["text"]
+
+
 def test_a_code_used_twice_ends_the_connection_the_planner_keeps(client: TestClient) -> None:
     verifier, challenge = connecting.pkce()
     app_id = connecting.client_id(client)

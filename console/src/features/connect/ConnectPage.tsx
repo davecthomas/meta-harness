@@ -19,6 +19,8 @@ export function ConnectPage() {
   const { data: found, error, more, status } = useData(request ? api.connectDetails(request) : null);
   const title = found ? `Connect ${found.app} to Muxxy?` : "Connect an app";
   usePageTitle(title);
+  // The person's own setting for every app they connect, so the list below says all this one could do.
+  const mayMerge = useData(api.settings()).data?.apps_may_merge ?? false;
   // One action for both buttons: while one is carried out, the other waits, and the pair says it is busy.
   const action = useAction();
   // Sends the choice, then the browser to where the edge says: back to the app.
@@ -57,6 +59,7 @@ export function ConnectPage() {
               <List.Item>Create goals, which spend up to your saved budget</List.Item>
               <List.Item>Change a goal's plan, and ask Muxxy to plan it again, which costs money</List.Item>
               <List.Item>Approve a plan, which starts work that spends the goal's budget</List.Item>
+              {mayMerge && <List.Item>Create and approve goals that merge themselves, since you turned that on in Settings</List.Item>}
             </List>
           </div>
           <Group gap="sm" align="flex-start" aria-busy={action.busy || undefined}>

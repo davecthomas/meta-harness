@@ -16,7 +16,11 @@ since the planner cannot tell a chat from the console:
   planning task the scheduler would never start.
 - An app may approve with nobody asked, since Muxxy cannot tell a person's yes from an app's own decision. That is
   accepted because the goal's budget caps what the work spends and a person merges each pull request. So
-  `approve_plan` refuses a goal where either is not so, and the person approves it in Muxxy.
+  `approve_plan` refuses a goal where either is not so, and the person approves it in Muxxy. The person may turn on in
+  Settings that their apps approve for a goal that merges by itself (planner/settings.py `apps_may_merge`). It still
+  needs a budget that stops it.
+- A YOLO goal approves its own plan and merges, so a change an app makes to the plan ships with nobody asked. Without
+  that setting, `edit_plan` and `plan_again` refuse such a goal.
 - An approval can run for minutes and a tool has less than one. `approve_plan` waits a while, then reads the plan
   and says how far the approval got. The planner carries it on whoever stopped waiting.
 
@@ -38,7 +42,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from meta_harness import display, goal_repos, remote
 from meta_harness.edge import connect_tools
-from meta_harness.edge.connect_goals import LEVEL_NAMES, MERGES_ITSELF, budget_of, plain
+from meta_harness.edge.connect_goals import APPROVES_ITSELF, LEVEL_NAMES, budget_of, merges_itself, plain
 from meta_harness.edge.connect_mcp import Caller
 from meta_harness.edge.connect_tools import AsThePerson, Said, refused
 
@@ -79,8 +83,8 @@ APPROVE_PLAN = (
     "plan's new tasks into issues and runs them, and that spends the goal's budget. Call this only after the "
     "person has seen this version and clearly said to approve it. Pass that version: Muxxy refuses an older one. "
     "An approval can run for minutes. The answer says how far it got, and get_plan shows the rest. An app cannot "
-    "approve for a goal with no budget, or for one that merges its pull requests with nobody asked. The person "
-    "approves those in Muxxy."
+    "approve for a goal with no budget. For a goal that merges its pull requests with nobody asked, an app can approve "
+    "only if the person allowed that in Settings. The person approves the others in Muxxy."
 )
 
 FIELDS = {
@@ -193,7 +197,14 @@ NO_BUDGET_HOLDS = "This goal has no budget, so nothing caps what its work spends
 NOTHING_STOPS = (
     "This Muxxy only records what is spent and stops no goal at a budget, so an app cannot approve a plan here."
 )
-MERGES_ALONE = "This goal merges its pull requests with nobody asked, so an app cannot approve its plan."
+MERGES_ALONE = (
+    "This goal merges its pull requests with nobody asked, so an app cannot approve its plan. The person can allow it "
+    "in Settings, under Connected apps."
+)
+CHANGES_ALONE = (
+    "This goal approves its own plan and merges with nobody asked, so an app cannot change its plan. The person can "
+    "allow it in Settings, under Connected apps, or change the plan in Muxxy: {link}"
+)
 APPROVE_IN_MUXXY = "The person approves it in Muxxy: {link}"
 APPROVED = "Approved version {version}."
 STARTS_MANY = "Its {count} new tasks are issues now, and Muxxy starts work on them."
@@ -203,6 +214,7 @@ BUILD_LATER = (
     "This goal stops after its plan, so Muxxy builds nothing yet. The person starts the build in Muxxy: {link}"
 )
 PERSON_MERGES = "A person merges each pull request."
+MUXXY_MERGES = "Muxxy merges each pull request with nobody asked, once its checks and review pass."
 APPROVAL_GOING = (
     "The approval of version {version} is running: {created} of its {of} tasks exist so far. Call get_plan to see "
     "the rest."
@@ -685,25 +697,28 @@ def planning_of(about: dict[str, Any], named: int, shown: dict[str, Any]) -> Sai
     return Said("\n".join([_head(about), " ".join(parts)]), facts, ended=f"started planning {about['id']} again")
 
 
-def not_for_an_app(goal: dict[str, Any]) -> str | None:
+def not_for_an_app(goal: dict[str, Any], may_merge: bool) -> str | None:
     """Why an app may not approve this goal's plan, or None when it may. An app can approve with nobody asked, which
     is accepted only where the goal's budget stops its work and a person merges each pull request. A goal read
-    that does not say where it stops is taken as one nothing stops."""
+    that does not say where it stops is taken as one nothing stops.
+
+    may_merge: the person lets their apps approve for a goal that merges by itself."""
     if goal.get("max_usd") is None:
         return NO_BUDGET_HOLDS
     if goal.get("budget_policy") != "block" or goal.get("budget_block_at") is None:
         return NOTHING_STOPS
-    if goal.get("auto_merge") or str(goal.get("autonomy") or "") in MERGES_ITSELF:
+    if merges_itself(goal) and not may_merge:
         return MERGES_ALONE
     return None
 
 
-def approval_of(about: dict[str, Any], version: int, shown: dict[str, Any], answered: bool) -> Said:
+def approval_of(about: dict[str, Any], version: int, shown: dict[str, Any], answered: bool, merges: bool) -> Said:
     """What `approve_plan` answers, from the planner's answer for the plan: approved, with what starts now, or how
     far a running approval got, or why the last one stopped.
 
     answered: the planner answered the approval itself, which it does once the approval finished. Without that, the
     plan was read after a wait, and it is approved only when it says this version was.
+    merges: the goal merges its pull requests by itself.
     """
     plan = shown.get("plan") or {}
     going, stopped = progress_of(shown), shown.get("approve_error")
@@ -720,7 +735,11 @@ def approval_of(about: dict[str, Any], version: int, shown: dict[str, Any], answ
         if about["status"] == "paused":
             starts = BUILD_LATER.format(link=about["link"])
         facts = {**facts, "goal": about, "approved": True, "approving": None, "approve_error": None}
-        lines = [_head(about), f"{APPROVED.format(version=version)} {starts}", PERSON_MERGES]
+        lines = [
+            _head(about),
+            f"{APPROVED.format(version=version)} {starts}",
+            MUXXY_MERGES if merges else PERSON_MERGES,
+        ]
         return Said("\n".join(lines), facts, ended=f"approved version {version} of {about['id']}'s plan")
     if stopped:
         return refused(f"{STOPPED.format(why=stopped)}\n{about['link']}/plan", "the approval stopped")
@@ -763,6 +782,13 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
             return None
         return found
 
+    async def ships_alone(caller: Caller, ctx: Context, goal: dict[str, Any]) -> Said | None:
+        """The refusal to change the plan of a goal that approves it itself, where the person has not let their apps
+        do that. None for every other goal."""
+        if goal.get("autonomy") != APPROVES_ITSELF or await planner.may_merge(caller):
+            return None
+        return refused(CHANGES_ALONE.format(link=f"{about(ctx, goal)['link']}/plan"))
+
     def about(ctx: Context, goal: dict[str, Any]) -> dict[str, Any]:
         return goal_of(goal, connect_tools.page(console, ctx, f"/goals/{goal['id']}"))
 
@@ -802,6 +828,8 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
             found = await own(caller, goal)
             if found is None:
                 return refused(NO_SUCH_GOAL)
+            if (alone := await ships_alone(caller, ctx, found)) is not None:
+                return alone
             plan = (await planner.ask(caller, "GET", f"/v1/goals/{goal}/plan")).get("plan")
             if not plan:
                 return refused(NO_PLAN_TO_CHANGE)
@@ -840,6 +868,8 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
                 return refused(NO_SUCH_GOAL)
             if not note.strip():
                 return refused(NO_NOTE)
+            if (alone := await ships_alone(caller, ctx, found)) is not None:
+                return alone
             link = about(ctx, found)["link"]
             if found.get("budget_state") == "blocked":
                 # The planner would make the planning task and the scheduler would never start it
@@ -882,7 +912,8 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
                 return refused(NO_SUCH_GOAL)
             told = about(ctx, found)
             tab = f"{told['link']}/plan"
-            if (why := not_for_an_app(found)) is not None:
+            merges = merges_itself(found)
+            if (why := not_for_an_app(found, merges and await planner.may_merge(caller))) is not None:
                 return refused(f"{why} {APPROVE_IN_MUXXY.format(link=tab)}")
             # From here the approval may run whatever comes back, and it creates issues: nothing sends it twice.
             sent = True
@@ -891,7 +922,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
                     shown = await planner.ask(
                         caller, "POST", f"/v1/goals/{goal}/approve", once=True, json={"version": version}
                     )
-                return approval_of(told, version, shown, answered=True)
+                return approval_of(told, version, shown, answered=True, merges=merges)
             except TimeoutError:
                 # The planner carries the approval on: the plan says how far it is.
                 pass
@@ -908,7 +939,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
                 looked = await planner.ask(caller, "GET", f"/v1/goals/{goal}/plan")
             except (remote.Refused, remote.Unreachable):
                 return refused(APPROVE_UNSURE, "no answer")
-            return approval_of(told, version, looked, answered=False)
+            return approval_of(told, version, looked, answered=False, merges=merges)
 
         def late() -> Said:
             return refused(APPROVE_UNSURE, "no answer") if sent else connect_tools.too_slow()
