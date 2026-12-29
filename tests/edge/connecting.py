@@ -220,3 +220,44 @@ def connected(client: TestClient, who: str = DAVE, redirect: str = CLAUDE) -> di
     tokens = traded(client, app_id, back["code"], verifier, redirect)
     assert tokens.status_code == 200, tokens.text
     return {"client_id": app_id, **tokens.json()}
+
+
+# What an app sends with every request to `/mcp`.
+MCP_HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+# One protocol revision of each kind the library serves: with a handshake, and with none.
+OLDER, NEWER = "2025-06-18", "2026-07-28"
+
+
+def asked(
+    client: TestClient, token: str | None, method: str, params: dict[str, Any] | None = None, revision: str = OLDER
+) -> httpx.Response:
+    """What `/mcp` answers one request of an app that holds this access token (None: no token)."""
+    headers = {**MCP_HEADERS, "mcp-protocol-version": revision}
+    if token is not None:
+        headers["authorization"] = f"Bearer {token}"
+    sent = dict(params or {})
+    if revision == NEWER:
+        # The newer revision has no handshake: each request says what it speaks, and its headers repeat the body.
+        sent["_meta"] = {
+            "io.modelcontextprotocol/protocolVersion": NEWER,
+            "io.modelcontextprotocol/clientCapabilities": {},
+        }
+        headers["mcp-method"] = method
+        if "name" in sent:
+            headers["mcp-name"] = sent["name"]
+    body = {"jsonrpc": "2.0", "id": 1, "method": method, **({"params": sent} if sent else {})}
+    return client.post("/mcp", json=body, headers=headers)
+
+
+def tool(
+    client: TestClient, token: str | None, name: str, arguments: dict[str, Any] | None = None, revision: str = OLDER
+) -> dict[str, Any]:
+    """What a tool answers: its text (`text`), its facts (`facts`) and whether it refused (`refused`)."""
+    answered = asked(client, token, "tools/call", {"name": name, "arguments": arguments or {}}, revision)
+    assert answered.status_code == 200, answered.text
+    result = answered.json()["result"]
+    return {
+        "text": "\n".join(part["text"] for part in result["content"] if part["type"] == "text"),
+        "facts": result.get("structuredContent"),
+        "refused": bool(result.get("isError")),
+    }

@@ -116,6 +116,11 @@ class Addresses:
     issuer: str
     resource: str
 
+    @property
+    def resource_metadata(self) -> str:
+        """Where an app that was refused for lack of a token reads who issues one (RFC 9728)."""
+        return f"{self.issuer}/.well-known/oauth-protected-resource/mcp"
+
 
 def addresses(console_origins: list[str] | tuple[str, ...]) -> Addresses:
     """Where an app finds Muxxy: the first address the console is served at. This is the one place it is decided,
@@ -201,7 +206,8 @@ class Connections:
             PlannerAway: It gave none, or refused, as its older code does while a deploy runs both.
         """
         try:
-            return await self._planner.call(method, path, headers=self._as_the_edge, json=body or {})
+            sent = {} if body is None else {"json": body}
+            return await self._planner.call(method, path, headers=self._as_the_edge, **sent)
         except remote.Unreachable:
             # The retries logged each try. The error is not chained: what a log holds of it could hold a hash.
             raise PlannerAway(*PLANNER_AWAY) from None
@@ -217,6 +223,20 @@ class Connections:
         """Whether the connection's code was traded now, for the first time and in time."""
         answered = await self._ask("POST", f"/v1/connections/{connection}/redeem", {"refresh_hash": refresh_hash})
         return answered.get("redeemed") is True
+
+    async def stands(self, connection: str) -> str | None:
+        """The owner of a connection that still stands, or None once it ended or went a month unused."""
+        owner = (await self._ask("POST", f"/v1/connections/{connection}/stands")).get("owner")
+        return str(owner) if owner else None
+
+    async def take_goal(self, connection: str) -> bool:
+        """Whether the connection's owner had a place left among the goals their apps may make in a day, which
+        this call took."""
+        return (await self._ask("POST", f"/v1/connections/{connection}/goal")).get("taken") is True
+
+    async def give_back_goal(self, connection: str) -> None:
+        """Gives back the place the connection took last, for a goal the planner refused to make."""
+        await self._ask("DELETE", f"/v1/connections/{connection}/goal")
 
     async def rotate(self, connection: str, old_hash: str, new_hash: str) -> str | None:
         """The owner of the connection whose refresh token was replaced, or None when the old one is refused."""

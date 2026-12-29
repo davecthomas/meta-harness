@@ -94,7 +94,7 @@ from meta_harness import environment
 from meta_harness import inbound
 from meta_harness import user_keys
 from meta_harness.edge import talk
-from meta_harness.edge import connect_oauth, connect_tokens
+from meta_harness.edge import connect_goals, connect_mcp, connect_oauth, connect_tokens
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -540,11 +540,16 @@ def create_app(
             who = local_identity
             if not who:
                 return "", JSONResponse({"detail": "nobody is signed in: set MH_CONSOLE_DEV_IDENTITY"}, status_code=401)
+        return who, on_the_list(who)
+
+    def on_the_list(who: str) -> Response | None:
+        """The refusal for a person the user list does not let in, or None for one it does. Asked on every
+        request, so a person taken off the list is refused at once, whatever they still hold."""
         if not users.ready():
-            return who, not_ready()
+            return not_ready()
         if not users.allowed(who):
-            return who, private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
-        return who, None
+            return private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
+        return None
 
     def not_ready() -> Response:
         """The edge has not read the console's users yet, as on a fresh instance while the planner restarts.
@@ -668,14 +673,15 @@ def create_app(
     if verify is not None and signing_key and origins:
         # An AI app signs in as a person (docs/specs/connect-apps.md). With no Google sign-in there is no session
         # to allow an app from and no key to sign its tokens with, so there are no such routes.
-        connect_oauth.register(
-            app,
-            connect_tokens.Signer(signing_key),
-            connect_oauth.Connections(planner, key),
-            origins,
-            signed_in,
-            foreign,
-        )
+        signer, connections = connect_tokens.Signer(signing_key), connect_oauth.Connections(planner, key)
+        connect_oauth.register(app, signer, connections, origins, signed_in, foreign)
+        app_signs_in = (signer, connections, connect_oauth.addresses(origins))
+        tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), app_signs_in)
+        connect_goals.add(tools, connect_goals.AsThePerson(planner, key), connections, origin)
+    elif verify is None:
+        # A local stack: the tools answer as the console does, as MH_CONSOLE_DEV_IDENTITY, and count no goals.
+        tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), None, local_identity)
+        connect_goals.add(tools, connect_goals.AsThePerson(planner, key), None, origin)
 
     @app.post("/auth/logout", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_out() -> Response:
