@@ -225,7 +225,7 @@ def test_every_callable_route_has_words_or_waits() -> None:
 def test_the_chatroom_routes_each_have_an_entry() -> None:
     routes = api_routes(apps()["chatroom"])
     callable_routes = [one for one in routes if spoken.callable(one)]
-    assert len(callable_routes) == 15
+    assert len(callable_routes) == 16
     assert [one for one in callable_routes if entry_of(one) is None] == []
 
 
