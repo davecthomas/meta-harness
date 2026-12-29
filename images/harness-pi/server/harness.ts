@@ -25,7 +25,6 @@ import {
 import {
 	type CallProvenance,
 	createModelClientStream,
-	type GatewayTurnResponse,
 	MODEL_CLIENT_API,
 	MODEL_CLIENT_MODEL,
 	MODEL_CLIENT_PROVIDER,
@@ -43,7 +42,6 @@ import {
 	type IssueDraft,
 	type NeedsWork,
 	needsWorkTool,
-	NOTE_LIMIT,
 	PLANNING_TOOLS,
 	planIssueTool,
 	planSummaryTool,
@@ -121,8 +119,6 @@ export interface RunRequest {
 	 * false, and an agent whose work waits on an unmerged change has only blocked to stop with.
 	 */
 	needs_work?: boolean;
-	/** Only the worker can offer a note on a new run. Absent: no field or instruction. */
-	allow_chat_note?: boolean;
 	/**
 	 * The turn checkpoint: a run still going after this many turns stops once its turn ends, and the control plane
 	 * hands its work to a stronger model. Absent: no checkpoint, as for a run with no stronger tier above it.
@@ -253,9 +249,6 @@ export class Harness {
 	// Args of tool calls still running, by tool call id. A list, because Gemini's tool calls carry no id
 	// and the library sets each id to the tool's name, so two parallel writes share one.
 	private readonly toolArgs = new Map<string, unknown[]>();
-	// pi returns results in call order, even when parallel calls share an ID or one fails validation.
-	private notes: (string | undefined)[] = [];
-	private noteSent = false;
 
 	private constructor(config: HarnessConfig, modelRuntime: ModelRuntime, model: Model<Api>) {
 		this.config = config;
@@ -298,7 +291,6 @@ export class Harness {
 					return harness.context;
 				},
 				onModelCall: (call) => harness?.recordModelCall(call),
-				onToolCalls: (turn) => harness?.separateNotes(turn),
 			}),
 		});
 		const reachable = await modelRuntime.getAvailable();
@@ -364,15 +356,6 @@ export class Harness {
 		const run = this.newRun(request.run_id, "run", request.harness_session_id, request.profile, request.acceptance_checks);
 		this.sessionProfile = request.profile;
 		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking, maxOutputTokens: request.max_output_tokens };
-		const tools = request.profile.tools;
-		if (request.allow_chat_note === true) {
-			if (tools.includes("create_issue") || tools.includes("plan_summary")) this.context.chatNoteTools = new Set(["plan_summary"]);
-			else if (tools.includes("submit_review")) this.context.chatNoteTools = new Set(["submit_review"]);
-			// Many workers never call update_plan, so a worker's note can also go on the calls that change files.
-			else if (tools.includes("write") || tools.includes("update_plan")) {
-				this.context.chatNoteTools = new Set(["update_plan", ...["edit", "write"].filter((tool) => tools.includes(tool))]);
-			}
-		}
 		this.stepUpTurns = request.step_up_turns;
 		this.track(run, async () => {
 			this.session = await this.createSession(
@@ -759,21 +742,6 @@ export class Harness {
 		this.events.append(type, run.run_id, data);
 	}
 
-	/** Remove even unsolicited or malformed notes before pi can quote arguments in a validation error. */
-	private separateNotes(turn: GatewayTurnResponse): void {
-		this.notes = turn.tool_calls.map(({ name, input }) => {
-			if (!input || typeof input !== "object" || !Object.hasOwn(input, "chat_note")) return;
-			// Replaying the opaque token would restore the original arguments, including the note.
-			turn.conversation_token = null;
-			const text = input.chat_note;
-			delete input.chat_note;
-			if (this.noteSent || !this.context?.chatNoteTools?.has(name) || typeof text !== "string" || text.length > 2 * NOTE_LIMIT) return;
-			// Python's strip also treats the record separators and NEXT LINE as whitespace.
-			if (!/[^\s\u001C-\u001F\u0085]/u.test(text) || Array.from(text).length > NOTE_LIMIT || /[\0\uD800-\uDFFF]/u.test(text)) return;
-			return text;
-		});
-	}
-
 	/** Called by the model client after every gateway call, before pi sees the result. */
 	private recordModelCall(call: ModelCallRecord): void {
 		const run = this.current;
@@ -863,17 +831,6 @@ export class Harness {
 			case "turn_end": {
 				const message = event.message;
 				if (message.role !== "assistant") return;
-				const noteTools = this.context?.chatNoteTools;
-				const note = this.notes.find((text, index) => {
-					const result = event.toolResults[index];
-					return text && result && noteTools?.has(result.toolName) && !result.isError;
-				});
-				this.notes = [];
-				if (note) {
-					// Keep the declaration stable for the prompt cache. Later calls still lose the private field.
-					this.noteSent = true;
-					this.emit("chat_note", run, { text: note });
-				}
 				const text = message.content
 					.filter((block) => block.type === "text")
 					.map((block) => block.text)

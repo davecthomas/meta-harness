@@ -31,7 +31,6 @@ import {
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { toGatewayMessages, type GatewayMessage } from "./gateway-messages.ts";
-import { offerChatNote } from "./owned-tools.ts";
 
 export const MODEL_CLIENT_PROVIDER = "ai-api-unified";
 export const MODEL_CLIENT_MODEL = "run-model";
@@ -84,8 +83,6 @@ export interface RunContext {
 	thinking?: string;
 	/** The run's output limit, sent as `max_response_tokens` on every turn. */
 	maxOutputTokens: number;
-	/** The tools that take the run's note. Set only for an opted-in start. A follow-up gets its own context, without the offer. */
-	chatNoteTools?: ReadonlySet<string>;
 }
 
 /** One model call, as the model client saw it. */
@@ -135,8 +132,6 @@ export interface ModelClientOptions {
 	gatewayUrl: string;
 	currentRun: () => RunContext;
 	onModelCall?: (call: ModelCallRecord) => void;
-	/** Remove private fields and their replay token before pi sees the turn. */
-	onToolCalls?: (turn: GatewayTurnResponse) => void;
 	/** Total time to keep retrying a turn the gateway never answered. Default 12 minutes. */
 	retryBudgetMs?: number;
 	/** First backoff delay. Doubles each attempt. Default 1 second. */
@@ -360,11 +355,12 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 				let body: unknown = {
 					system_prompt: systemPrompt,
 					messages,
-					tools: tools.map((tool) => {
-						const { name, description, parameters } = offerChatNote(tool, run.chatNoteTools);
+					tools: tools.map((tool) => ({
+						name: tool.name,
+						description: tool.description,
 						// pi tool parameters are JSON Schema; JSON encoding drops TypeBox's symbol keys.
-						return { name, description, input_schema: JSON.parse(JSON.stringify(parameters)) };
-					}),
+						input_schema: JSON.parse(JSON.stringify(tool.parameters)),
+					})),
 					max_response_tokens: run.maxOutputTokens,
 					prompt_cache: { retention: "extended", key: run.cacheKey },
 					...(run.thinking ? { thinking: run.thinking } : {}),
@@ -401,10 +397,9 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 					const code = call.errorCode === undefined ? "" : ` (${call.errorCode})`;
 					throw new Error(`HTTP Gateway answered ${response.status}${code}: ${JSON.stringify(detail ?? json)}`);
 				}
-				const result = json as GatewayTurnResponse;
-				clientOptions.onToolCalls?.(result);
 				// The gateway answers each turn with one JSON body, so this is the turn's only provider event.
 				await options?.onProviderStreamEvent?.(json, model);
+				const result = json as GatewayTurnResponse;
 				call.response = result;
 
 				stream.push({ type: "start", partial: output });
