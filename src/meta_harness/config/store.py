@@ -282,38 +282,47 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
 
 
 def sync_locked(conn: psycopg.Connection) -> list[dict[str, Any]]:
-    """Sets each locked skill (config.skills.locked) to its shipped files, when the active version differs.
+    """Sets each locked skill (config.skills.locked) to its shipped files, when the active version differs, and takes
+    out each locked copy of a skill Muxxy no longer ships: the check refuses every save of a document that holds one.
 
     A locked skill is one the control plane runs or quotes, so a deploy decides what it holds: the stored
     copy that runs load is the shipped one, whatever an earlier version held. Every other skill is left as
-    it is. The change is one new version, origin `shipped`, checked like any save. Returns the versions saved.
+    it is, and rename_skills moves a renamed one. The change is one new version, origin `shipped`, checked like any
+    save. Returns the versions saved.
     """
     from meta_harness.config import skills
 
     names = skills.locked()
     if not names:
         return []
-    shipped = skills.seed_skills()["skills"]
+    shipped, moved = skills.seed_skills()["skills"], skills.renamed()
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("config:skills",))
         held = active(conn, "skills")["document"].get("skills") or {}
         stale = sorted(name for name in names if held.get(name) != shipped[name])
-        if not stale:
+        gone = sorted(
+            name
+            for name, skill in held.items()
+            if name not in names and name not in moved and (skill.get("source") or {}).get("locked")
+        )
+        if not stale and not gone:
             return []
-        document = {"skills": {**held, **{name: shipped[name] for name in stale}}}
+        kept = {name: skill for name, skill in held.items() if name not in gone}
+        document = {"skills": {**kept, **{name: shipped[name] for name in stale}}}
         try:
             check(conn, "skills", document)
         except ConfigError as err:
             log.error(
                 "the locked skills %s were not set to the shipped files: the skills with them would be refused (%s). "
                 "Fix what the error names on the Skills page, then restart the planner",
-                ", ".join(stale),
+                ", ".join([*stale, *gone]),
                 err,
                 extra={"problem": "setup", "fix_at": "config:skills"},
             )
             return []
-        note = f"locked skills set to the shipped files: {', '.join(stale)}"
-        return [_insert(conn, "skills", document, SHIPPED_BY, note, "shipped", None)]
+        notes = [f"locked skills set to the shipped files: {', '.join(stale)}"] if stale else []
+        notes += [f"removed the locked skills Muxxy no longer ships: {', '.join(gone)}"] if gone else []
+        return [_insert(conn, "skills", document, SHIPPED_BY, "; ".join(notes), "shipped", None)]
 
 
 # The lists in a shipped profile whose new members reach a deployment's profile of the same name: the skills

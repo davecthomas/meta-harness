@@ -148,12 +148,7 @@ def needed() -> list[str]:
 
     try:
         document = config_store.current_document("ai_models")
-        # Agent Chat asks for its owner's key in the room.
-        jobs = {
-            name: job
-            for name, job in (document.get("jobs") or {}).items()
-            if name not in (*DEPLOYMENT_PAYS, *user_keys.OWN_KEYS)
-        }
+        jobs = {name: job for name, job in (document.get("jobs") or {}).items() if name not in DEPLOYMENT_PAYS}
         # The router's classifiers count too: they run on the user's keys (run_service/owner_route.py).
         models = ai_models.named({"router": document.get("router") or {}, "jobs": jobs})
     except Exception as err:  # noqa: BLE001 - the page then asks for no key by name; a goal still needs one
@@ -188,12 +183,9 @@ def job_profile(email: str, job: str) -> str | None:
     profile could not be registered: the call then runs on its first model, as it did before."""
     from meta_harness.config import ai_models
 
-    confirmed = job in user_keys.OWN_KEYS
-    models = list(user_keys.chat_models()) if confirmed else ai_models.call_models(job) or []
+    models = ai_models.call_models(job) or []
     mine = sorted(held(email))
     usable = ai_models.for_providers(models, mine)
-    if confirmed and usable != models:
-        raise user_keys.NoKeys("Your model keys changed. Check them in Settings before using Agent Chat.")
     if len(usable) < 2:
         return None
     found, document = user_keys.job_id(email, job), user_keys.profile(email, mine, usable)

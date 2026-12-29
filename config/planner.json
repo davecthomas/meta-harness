@@ -54,14 +54,6 @@
     "cutoff": 0.4,
     "most": 5
   },
-  "chatroom": {
-    "engine": "claude",
-    "model": "claude-haiku-4-5"
-  },
-  "decision": {
-    "engine": "claude",
-    "model": "claude-opus-5-5"
-  },
   "lessons": {
     "engine": "claude",
     "model": "claude-haiku-4-5",
@@ -147,9 +139,6 @@
     ],
     "clean_up": [
       "openai-responses:gpt-6-luna"
-    ],
-    "chatroom": [
-      "claude:claude-haiku-5-5"
     ]
   }
 }
