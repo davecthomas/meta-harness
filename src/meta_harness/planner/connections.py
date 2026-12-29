@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import hmac
 import uuid
-from typing import Any
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -38,9 +38,16 @@ USE_EVERY_SECONDS = 60
 ENDS = Work.for_deployment("connections: end a person's apps with their access")
 
 # A connection that stands: its code was traded, nobody ended it, and it was used in the last 30 days.
-_STANDS = (
+_STANDS = cast(
+    LiteralString,
     "redeemed_at IS NOT NULL AND ended_at IS NULL "
-    f"AND GREATEST(redeemed_at, last_used_at, rotated_at) > now() - interval '{UNUSED_DAYS} days'"
+    f"AND GREATEST(redeemed_at, last_used_at, rotated_at) > now() - interval '{UNUSED_DAYS} days'",
+)
+# Each of the times above as the condition a query asks. The numbers are this module's own, never a caller's.
+_CODE_IN_TIME = cast(LiteralString, f"created_at > now() - interval '{CODE_SECONDS} seconds'")
+_REUSED_IN_TIME = cast(LiteralString, f"rotated_at > now() - interval '{REUSE_SECONDS} seconds'")
+_USE_IS_DUE = cast(
+    LiteralString, f"last_used_at IS NULL OR last_used_at < now() - interval '{USE_EVERY_SECONDS} seconds'"
 )
 
 
@@ -67,8 +74,7 @@ def redeem(conn: psycopg.Connection, connection: str, refresh_hash: str) -> bool
     connection: one of the two who held the code was not the app."""
     with conn.transaction():
         row = conn.execute(
-            "SELECT redeemed_at IS NOT NULL, ended_at IS NOT NULL, "
-            f"created_at > now() - interval '{CODE_SECONDS} seconds' "
+            f"SELECT redeemed_at IS NOT NULL, ended_at IS NOT NULL, {_CODE_IN_TIME} "
             "FROM planner.app_connection WHERE id = %s FOR UPDATE",
             (connection,),
         ).fetchone()
@@ -95,8 +101,7 @@ def rotate(conn: psycopg.Connection, connection: str, old_hash: str, new_hash: s
     that is neither is refused and ends nothing, so nobody ends a connection by guessing."""
     with conn.transaction():
         row = conn.execute(
-            f"SELECT owner, refresh_hash, previous_hash, {_STANDS}, "
-            f"rotated_at > now() - interval '{REUSE_SECONDS} seconds' "
+            f"SELECT owner, refresh_hash, previous_hash, {_STANDS}, {_REUSED_IN_TIME} "
             "FROM planner.app_connection WHERE id = %s FOR UPDATE",
             (connection,),
         ).fetchone()
@@ -122,9 +127,7 @@ def stands(conn: psycopg.Connection, connection: str) -> str | None:
     """The owner of a connection that stands, or None. It writes down that the connection was used, at most once a
     minute, which is what keeps one in use from ending."""
     row = conn.execute(
-        "SELECT owner, last_used_at IS NULL "
-        f"OR last_used_at < now() - interval '{USE_EVERY_SECONDS} seconds' "
-        f"FROM planner.app_connection WHERE id = %s AND {_STANDS}",
+        f"SELECT owner, {_USE_IS_DUE} FROM planner.app_connection WHERE id = %s AND {_STANDS}",
         (connection,),
     ).fetchone()
     if row is None:
