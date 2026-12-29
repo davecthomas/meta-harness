@@ -9,6 +9,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 from meta_harness.planner.service import create_app
 
@@ -145,6 +146,14 @@ def test_a_goal_blocks_by_default_with_ten_percent_overage(world):
     )
     for bad in ({"budget_mode": "stop"}, {"budget_mode": "warn"}, {"budget_overage_percent": -1}):
         assert client.patch(f"/v1/goals/{goal['id']}", json=bad, headers=OPERATOR).status_code == 422
+
+
+@pytest.mark.parametrize("policy", ["block", "track"])
+def test_defaults_say_whether_budgets_stop_work(world, monkeypatch, policy):
+    """A connected app starts no goal where budgets only track spend, so it reads which holds (edge/connect_goals.py)."""
+    client, _, _, _ = world
+    monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: policy)
+    assert client.get("/v1/me/defaults", headers=OPERATOR).json()["budget_policy"] == policy
 
 
 def test_a_goal_created_without_an_overage_takes_the_advanced_default_and_defaults_serve_it(world, monkeypatch):

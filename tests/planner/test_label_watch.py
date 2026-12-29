@@ -264,6 +264,20 @@ def test_a_new_watching_goal_takes_in_the_issues_that_already_have_its_label(api
     assert len(_added(events, ref)) == 1 and swept == [goal["id"]]
 
 
+def test_a_watch_may_leave_its_statement_out(api, app, parts, swept):
+    """A connected app sends only the label: the planner writes the words New goal sends for it."""
+    label = _label()
+    body = {"label": label, "max_usd": "20", "watch": {"repos": []}}
+    before = looks()
+    made = api.post("/v1/goals", json=body, headers=OPERATOR)
+    assert made.status_code == 201, made.text
+    look_ended(before)
+    assert (made.json()["statement"], made.json()["title"]) == (watch.statement(label), watch.title(label))
+    # Words of the person's own are still refused, never dropped.
+    other = api.post("/v1/goals", json={**body, "label": _label(), "statement": "Fix them all."}, headers=OPERATOR)
+    assert other.status_code == 422 and "takes its words from the label" in other.text
+
+
 def test_check_for_new_issues_now_reads_the_label_of_a_watching_goal(api, app, parts):
     _, tracker, _ = parts
     label = _label()

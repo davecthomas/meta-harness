@@ -513,8 +513,10 @@ class GoalIn(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _preset_statement(cls, data: Any) -> Any:
-        """A preset's statement is the server's, so its request may leave it out (self_healing.with_statement)."""
-        return self_healing.with_statement(data)
+        """A preset's statement is the server's, so its request may leave it out (self_healing.with_statement). So
+        may a watching goal's and a pull request goal's, whose words come from the label and the pull request: a
+        connected app sends neither (docs/specs/connect-apps.md). Any other goal still needs its statement."""
+        return pull_request_goal.with_statement(watch.with_statement(self_healing.with_statement(data)))
 
 
 class CancelIn(BaseModel):
@@ -2875,6 +2877,9 @@ def create_app(
             "max_split_parts": split_rule.max_parts(),
             "max_new_tasks": later_work.most(),
             "max_task_usd": f"{ceiling:.2f}",
+            # Whether a budget stops work (`block`) or spend is only recorded (`track`): a connected app starts no
+            # goal under track, since no budget would hold it (edge/connect_goals.py).
+            "budget_policy": config_store.budget_policy(fresh=True),
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),
             # Each kind of task with the models that run it, and every model a user may pick for one.

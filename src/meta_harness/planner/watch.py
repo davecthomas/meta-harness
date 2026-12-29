@@ -100,6 +100,16 @@ def statement(label: str) -> str:
     return f"Fix each open issue labeled {label} as it appears."
 
 
+def with_statement(data: Any) -> Any:
+    """A new goal's request with a watching goal's statement, when it watches a label and leaves the statement
+    out: its words come from its label, so a caller that is not New goal need not know them. Any other request
+    as it came."""
+    if not isinstance(data, dict) or "statement" in data or not data.get("watch"):
+        return data
+    label = data.get("label")
+    return {**data, "statement": statement(label)} if isinstance(label, str) and label else data
+
+
 def refuse_new(label: str | None, max_usd: Any, from_text: bool, stop: str) -> None:
     """Refuses a watching goal that cannot be one: no label, planned from its own words, a stop its type does not
     offer (it never stops after its plan), no budget, or saved while budgets only track spend, when nothing would

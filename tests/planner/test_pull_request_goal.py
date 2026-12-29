@@ -185,6 +185,35 @@ def test_its_stop_decides_whether_muxxy_merges_it_whatever_its_autonomy(world, h
 
 
 @pytest.mark.db
+@pytest.mark.parametrize(
+    ("stop", "words"),
+    [("comment", "Review pull request #{number}."), ("build", "Review and fix pull request #{number}.")],
+)
+def test_a_pull_request_goal_may_leave_its_statement_out(world, host, stop, words):  # noqa: F811
+    """A connected app sends only the pull request: the planner writes the words New goal sends for its stop."""
+    client, _, _, _ = world
+    pr = _fresh(host)
+    body = {"pull_request": pr, "repos": [REPO], "stops_after": stop}
+
+    made = client.post("/v1/goals", json=body, headers=OPERATOR)
+
+    assert made.status_code == 201, made.text
+    assert made.json()["statement"] == words.format(number=pr.rsplit("/", 1)[1])
+    # An address that names no pull request is refused for what it is, not for the words it lacks.
+    bad = client.post("/v1/goals", json={**body, "pull_request": "https://example.com/x"}, headers=OPERATOR)
+    assert bad.status_code == 422 and "is not a GitHub pull request's address" in bad.text
+
+
+@pytest.mark.db
+def test_a_described_goal_still_needs_a_statement(world):  # noqa: F811
+    client, _, _, _ = world
+    refused = client.post("/v1/goals", json={"repos": [REPO], "modality": "feature"}, headers=OPERATOR)
+    assert refused.status_code == 422 and "statement" in refused.text
+    labeled = client.post("/v1/goals", json={"repos": [REPO], "label": "mh:some"}, headers=OPERATOR)
+    assert labeled.status_code == 422 and "statement" in labeled.text
+
+
+@pytest.mark.db
 def test_a_goal_that_stops_after_comment_reviews_once_and_is_met_once_its_review_is_posted(world, host):  # noqa: F811
     client, events, _, tasks = world
 
