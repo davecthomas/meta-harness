@@ -25,8 +25,8 @@ from psycopg.rows import dict_row
 
 CANDIDATE, WAITING, PROPOSED, KEPT, REMOVED = "candidate", "rule", "proposed", "kept", "removed"
 LEARNED, STANDARD = "learned", "standard"
-# The origins Muxxy works with. A row of any other origin was written by an earlier release: no run is given it and no
-# pass reads it.
+# The origins Muxxy works with. A row of any other origin was written by an earlier release: no run is given it, and no
+# pass judges or changes it.
 ORIGINS = [LEARNED, STANDARD]
 # A rule is removed when this many merged pull requests in a row lack it.
 MAX_MISSES = 2
