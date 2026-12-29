@@ -1153,13 +1153,15 @@ def edit(
     events: Events,
     items: list[dict[str, Any]] | None = None,
     issues: list[dict[str, Any]] | None = None,
+    version: int | None = None,
 ) -> dict:
     """Saves an operator's edited plan as the goal's next version, valid or not: its new tasks, and its
     decisions on the goal's issues when given (items; None keeps those of the version before). The summary,
     the gaps and the issues the plan was made over are the planner's, and carry over. An issue the edit no
     longer splits takes its new tasks with it (plans.unsplit), and the plan follows the goal (plans.left).
     issues: the issues the version is made over, for one that takes issues out of the plan (plan_holds.py); None
-    keeps those of the version before."""
+    keeps those of the version before. version: the version the edit was made from, when its sender named one:
+    the save is refused when that is no longer the newest (plans.save)."""
     cleaned = [plans.clean(d) for d in drafts]
     with db.session(autocommit=True) as conn:
         before = plans.latest(conn, goal["id"]) or {}
@@ -1184,6 +1186,7 @@ def edit(
             gaps=list(before.get("gaps") or []),
             gap_choices=dict(before.get("gap_choices") or {}),
             issues=issues,
+            held_to=version,
         )
     emit_saved(events, plan, who)
     return plan
@@ -1310,6 +1313,7 @@ async def approve(
     tracked: bool = True,
     originals: Any = None,
     spec: dict[str, Any] | None = None,
+    version: int | None = None,
 ) -> dict:
     """Applies the goal's plan. Its new tasks become issues, in dependency order, with the goal's label, in
     the tracker `writer` writes to: the goal's own, or the meta-harness's (tracked says which, for the
@@ -1324,7 +1328,12 @@ async def approve(
     Each issue is noted as soon as it exists, so an approval the tracker interrupted is asked again and
     carries on from the next task, making none twice. Settling a decision twice changes nothing.
 
+    version: the version whoever approved named, when they named one. The newest plan is read here, after the
+    approval was claimed, so a version saved since the claim would be the one applied. Held to a version, the
+    approval stops before it writes anything.
+
     Raises:
+        plans.NotNewest: version is given, and the plan has a newer one. Nothing was written.
         PlanError: The goal has no plan, the plan is invalid, or the tracker refused: its reason is given.
         NoPickupStatus: The plan has new tasks and the project has no pick-up status to file them in.
     """
@@ -1336,6 +1345,8 @@ async def approve(
     plan = await asyncio.to_thread(load)
     if plan is None:
         raise PlanError("the goal has no plan yet: its planning task has not ended")
+    if version is not None and plan["version"] != version:
+        raise plans.NotNewest(version, plan["version"])
     if plan["invalid"]:
         raise PlanError(f"the plan cannot be approved: {'; '.join(plan['invalid'])}")
     # Looked at again here: a draft may have been edited since its planning run ended. New issues go nowhere while
