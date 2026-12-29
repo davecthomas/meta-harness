@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.edge import connect_tools
+from meta_harness.edge import connect_plans, connect_tools
 from meta_harness.edge.directory import Directory
 
 from .connecting import DAVE, ORIGIN, Planner, asked, connected, edge_over, tool
@@ -36,6 +36,9 @@ def goal(**over: Any) -> dict[str, Any]:
         "autonomy": "standard",
         "auto_merge": False,
         "repos": ["acme/web"],
+        # The deployment stops a goal at its budget, and where this goal stops (planner/budget.py `view`).
+        "budget_policy": "block",
+        "budget_block_at": "55.00",
         **over,
     }
 
@@ -764,11 +767,233 @@ def test_a_plan_again_that_got_no_answer_is_sent_once_and_says_to_look(client, p
     assert len(replanned(planner)) == 1, "never sent again"
 
 
+# ---- approve_plan ----
+
+APPROVE = f"POST /v1/goals/{GOAL}/approve"
+MADE = {"api": "github:acme/web#11", "store": "github:acme/web#12"}
+
+
+def approved(status: str = "active", **over: Any) -> dict[str, Any]:
+    """The plan route's answer once version 3 is approved: its tasks exist, and the goal moved on."""
+    return shown(
+        status=status,
+        approved_at="2026-12-29T10:00:00+00:00",
+        approved_by=DAVE,
+        approved_version=3,
+        plan={"created": MADE},
+        decision={"state": "approved", "says": "The plan is approved."},
+        **over,
+    )
+
+
+def running(made: int = 1) -> dict[str, Any]:
+    """The plan route's answer while an approval runs, with this many of the plan's two tasks made so far."""
+    some = dict(list(MADE.items())[:made])
+    return shown(plan={"created": some}, approving=True, decision={"state": "approving", "says": "Starting."})
+
+
+def approvals(planner: Planner) -> list[dict[str, Any]]:
+    """Each approval the planner was sent, as the whole body."""
+    return [json.loads(each.content) for each in planner.calls("POST", f"/v1/goals/{GOAL}/approve")]
+
+
+def test_approve_plan_approves_the_version_it_names_and_says_what_starts(client, planner, token):
+    planner.answers[APPROVE] = approved()
+
+    done = tool(client, token, "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert not done["refused"], done["text"]
+    assert approvals(planner) == [{"version": 3}]
+    assert done["facts"] == {
+        "goal": {
+            "id": GOAL,
+            "title": "Add exports",
+            "status": "active",
+            "link": LINK,
+            "max_usd": "50",
+            "autonomy": "standard",
+        },
+        "version": 3,
+        "approved": True,
+        "approving": None,
+        "approve_error": None,
+    }
+    assert "Approved version 3." in done["text"]
+    assert "Its 2 new tasks are issues now, and Muxxy starts work on them." in done["text"]
+    assert "Budget: $50" in done["text"] and "Autonomy: Standard" in done["text"]
+    assert "A person merges each pull request." in done["text"]
+    assert as_person(planner) == [f"GET /v1/goals/{GOAL}", APPROVE], "the goal is checked first, and sent once"
+    (sent,) = planner.calls("POST", f"/v1/goals/{GOAL}/approve")
+    assert (sent.headers["x-mh-actor"], sent.headers["x-mh-role"]) == (DAVE, "muxxy_dev")
+
+
+def test_approving_the_plan_of_a_goal_that_stops_after_its_plan_says_nothing_is_built_yet(client, planner, token):
+    planner.answers[APPROVE] = approved("paused")
+
+    done = tool(client, token, "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert not done["refused"] and done["facts"]["approved"] and done["facts"]["goal"]["status"] == "paused"
+    assert "Approved version 3." in done["text"] and "starts work" not in done["text"]
+    assert f"The person starts the build in Muxxy: {LINK}" in done["text"]
+
+
+@pytest.mark.parametrize(
+    ("held", "says"),
+    [
+        ({"max_usd": None, "budget_block_at": None}, "has no budget"),
+        ({"budget_policy": "track", "budget_block_at": None}, "stops no goal at a budget"),
+        # A goal read that does not say where it stops is one nothing is known to stop.
+        ({"budget_block_at": None}, "stops no goal at a budget"),
+        ({"budget_policy": None}, "stops no goal at a budget"),
+        ({"auto_merge": True}, "merges its pull requests with nobody asked"),
+        ({"autonomy": "full"}, "merges its pull requests with nobody asked"),
+        ({"autonomy": "yolo"}, "merges its pull requests with nobody asked"),
+    ],
+)
+def test_approve_plan_refuses_a_goal_no_budget_holds_or_no_person_merges(tmp_path, held, says):
+    """An app may approve with nobody asked because the goal's budget caps what the work spends and a person
+    merges each pull request. Where either is not so, the person approves in Muxxy."""
+    planner = planner_with({GOAL: goal(**held)})
+    planner.answers[APPROVE] = approved()
+    with edge_over(tmp_path, planner) as client:
+        refused = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert refused["refused"] and says in refused["text"], refused["text"]
+    assert refused["text"].endswith(f"The person approves it in Muxxy: {LINK}/plan")
+    assert approvals(planner) == [] and as_person(planner) == [f"GET /v1/goals/{GOAL}"]
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "version 2 is no longer the plan's newest: version 3 is. Read the plan again and decide on version 3",
+        "a planned task would remove or loosen a check, a limit or a review. Answer the plan's question about it "
+        f"on the Plan tab first: {GUARD}",
+        "the planning task is still drafting: wait for its plan",
+    ],
+    ids=["an old version", "an open question about a guard", "still drafting"],
+)
+def test_approve_plan_passes_on_why_the_planner_refuses_with_the_link(client, planner, token, why):
+    planner.answers[APPROVE] = lambda request: httpx.Response(409, json={"detail": why, "kind": "yours"})
+
+    refused = tool(client, token, "approve_plan", {"goal": GOAL, "version": 2})
+
+    assert refused == {"text": f"{why}\n{LINK}/plan", "facts": None, "refused": True}
+    assert approvals(planner) == [{"version": 2}]
+    assert as_person(planner) == [f"GET /v1/goals/{GOAL}", APPROVE], "no plan is read: nothing is running"
+
+
+def test_an_approval_slower_than_the_wait_answers_with_how_far_it_got_and_is_sent_once(
+    client, planner, token, monkeypatch
+):
+    """An approval can run for minutes. The tool waits for it a while, then reads the plan and says how many of
+    its tasks exist. The planner carries the approval on (test_connect_planner.py)."""
+    import asyncio
+
+    asks = connect_tools.AsThePerson.ask
+
+    async def slow_to_approve(self: Any, caller: Any, method: str, path: str, **sent: Any) -> Any:
+        answer = await asks(self, caller, method, path, **sent)
+        if method == "POST":
+            await asyncio.sleep(30)
+        return answer
+
+    monkeypatch.setattr(connect_plans, "APPROVE_WAIT_SECONDS", 0.3)
+    monkeypatch.setattr(connect_tools.AsThePerson, "ask", slow_to_approve)
+    planner.answers[APPROVE] = approved()
+    planner.answers[f"GET /v1/goals/{GOAL}/plan"] = running(1)
+
+    going = tool(client, token, "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert not going["refused"], going["text"]
+    assert going["facts"]["approved"] is False and going["facts"]["approving"] == {"created": 1, "of": 2}
+    assert going["facts"]["goal"]["status"] == "planning"
+    assert "The approval of version 3 is running: 1 of its 2 tasks exist so far." in going["text"]
+    assert "get_plan" in going["text"]
+    assert approvals(planner) == [{"version": 3}], "never sent again"
+    assert as_person(planner) == [f"GET /v1/goals/{GOAL}", APPROVE, f"GET /v1/goals/{GOAL}/plan"]
+
+
+def test_an_approval_already_running_answers_with_how_far_it_got(client, planner, token):
+    why = "this plan is being approved already: its tasks are being created now. Nothing more is needed"
+    planner.answers[APPROVE] = lambda request: httpx.Response(
+        409, json={"detail": why, "kind": "yours", "error": "ApprovalRunning"}
+    )
+    planner.answers[f"GET /v1/goals/{GOAL}/plan"] = running(1)
+
+    going = tool(client, token, "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert not going["refused"], going["text"]
+    assert going["facts"]["approving"] == {"created": 1, "of": 2} and going["facts"]["approved"] is False
+    assert "1 of its 2 tasks exist so far" in going["text"]
+
+
+STOPPED_WHY = "the tracker refused the second task. Approve again to finish: the tasks already created are kept"
+
+
+@pytest.mark.parametrize("how", ["no answer", "a failure part way"])
+@pytest.mark.parametrize(
+    ("then", "refused", "says"),
+    [
+        (running(1), False, "1 of its 2 tasks exist so far"),
+        (approved(), False, "Approved version 3."),
+        (shown(approve_error=STOPPED_WHY), True, f"The last approval stopped: {STOPPED_WHY}"),
+        (shown(), True, "the approval may have started"),
+        # Another version is the approved one: nothing says this one was.
+        (shown(approved_version=2, approved_at="2026-12-28T10:00:00+00:00"), True, "the approval may have started"),
+    ],
+    ids=["running", "finished", "stopped", "nothing shows", "another version approved"],
+)
+def test_an_approval_with_no_answer_is_sent_once_and_says_what_the_plan_shows(tmp_path, how, then, refused, says):
+    """The approval may have started, and it creates issues: nothing sends it a second time."""
+
+    def no_answer(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("the planner took too long", request=request)
+
+    planner = planner_with(plan=then)
+    planner.answers[APPROVE] = (
+        no_answer if how == "no answer" else lambda request: httpx.Response(502, json={"detail": "It broke."})
+    )
+    with edge_over(tmp_path, planner) as client:
+        answered = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert answered["refused"] is refused and says in answered["text"], answered["text"]
+    assert "It broke." not in answered["text"]
+    assert len(approvals(planner)) == 1, "never sent again"
+    if refused:
+        assert "get_plan" in answered["text"] or STOPPED_WHY in answered["text"]
+
+
+def test_an_approval_whose_plan_cannot_be_read_afterwards_says_to_look(client, planner, token):
+    def no_answer(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("the planner took too long", request=request)
+
+    planner.answers[APPROVE] = no_answer
+    planner.answers[f"GET /v1/goals/{GOAL}/plan"] = lambda request: httpx.Response(503, json={"detail": "Away."})
+
+    unsure = tool(client, token, "approve_plan", {"goal": GOAL, "version": 3})
+
+    assert unsure["refused"] and "the approval may have started" in unsure["text"] and "get_plan" in unsure["text"]
+    assert len(approvals(planner)) == 1
+
+
+def test_approve_plan_is_marked_as_an_action_that_changes_things(client, token):
+    tools = {each["name"]: each for each in asked(client, token, "tools/list").json()["result"]["tools"]}
+
+    described = tools["approve_plan"]
+
+    assert described["annotations"]["destructiveHint"] is True and described["annotations"]["readOnlyHint"] is False
+    assert "only after the person has seen this version and clearly said to approve it" in described["description"]
+    assert "spends the goal's budget" in described["description"]
+    assert set(described["inputSchema"]["required"]) == {"goal", "version"}
+
+
 # ---- every tool that changes a plan ----
 
 CHANGES = [
     ("edit_plan", {"version": 3, "change": [{"id": "api", "title": "x"}]}),
     ("plan_again", {"version": 3, "note": "Use CSV."}),
+    ("approve_plan", {"version": 3}),
 ]
 
 
