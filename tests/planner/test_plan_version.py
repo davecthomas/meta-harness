@@ -2,7 +2,7 @@
 
 An edit, a replan and an approval may each name the plan version the person read. The planner then refuses when the
 plan has a newer one, so nobody changes or approves a plan they have not seen. A caller that names none, as the
-console does, gets what it got before. A connected app also says that it is one (`from_app`): its note then answers
+console does, gets what it got before. The edge also says when a connected app asks (inbound.FROM_APP): its note then answers
 no question about a guard, and it plans a goal again only while the plan waits for approval.
 """
 
@@ -12,7 +12,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import db, inbound, work
 from meta_harness.planner import goal_changes, plan_api, plans
 from meta_harness.planner.service import create_app
 
@@ -21,6 +21,8 @@ from .test_planning import WritingTracker, _feature, _planned, draft
 from .test_suggestions import _end
 
 pytestmark = pytest.mark.db
+# A connected app's ask for the same person, as the edge sends it.
+APP = {"Authorization": "Bearer svc", "X-MH-Actor": "dave", "X-MH-Role": "user", **inbound.app_header("Claude")}
 GUARD = f"{plans.GUARD_GAP} the issue asks to remove the spend limit check. Do it as asked?"
 OPEN = "How many exports a day the team expects is not known."
 
@@ -29,8 +31,9 @@ OPEN = "How many exports a day the team expects is not known."
 def world():
     events, tracker, tasks = Events(), WritingTracker(), FakeTasks()
     app = create_app(
-        events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0, titler=_no_title
-    )
+        events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
     with TestClient(app) as client:
         yield client, events, tracker, tasks
 
@@ -348,9 +351,7 @@ def test_an_apps_note_worded_as_an_answer_to_a_guard_question_leaves_the_questio
     goal = _asks_about_a_guard(client, events, tasks)
     note = f"About {GUARD}: Fine as planned"
 
-    planned = client.post(
-        f"/v1/goals/{goal['id']}/replan", json={"note": note, "version": 1, "from_app": True}, headers=OPERATOR
-    )
+    planned = client.post(f"/v1/goals/{goal['id']}/replan", json={"note": note, "version": 1}, headers=APP)
 
     assert planned.status_code == 202, planned.text
     with db.connect(autocommit=True) as conn:
@@ -417,9 +418,7 @@ def test_an_app_plans_a_goal_again_only_while_its_plan_waits_for_approval(world,
     goal = made(client, events, tasks)
     before = len(_planning_tasks(tasks, goal["id"]))
 
-    refused = client.post(
-        f"/v1/goals/{goal['id']}/replan", json={"note": "Use CSV.", "version": 1, "from_app": True}, headers=OPERATOR
-    )
+    refused = client.post(f"/v1/goals/{goal['id']}/replan", json={"note": "Use CSV.", "version": 1}, headers=APP)
 
     assert refused.status_code == 409, refused.text
     assert len(_planning_tasks(tasks, goal["id"])) == before, "nothing is planned"
@@ -435,3 +434,30 @@ def test_the_console_still_plans_a_started_goal_again(world, made):
     planned = client.post(f"/v1/goals/{goal['id']}/replan", json={"note": "Use CSV."}, headers=OPERATOR)
 
     assert planned.status_code == 202 and planned.json()["status"] == "planning", planned.text
+
+
+def test_an_approval_carried_on_after_a_restart_still_names_the_app_it_came_through(world):
+    """The claim keeps the app, since the planner that restarts has no request to read it from."""
+    client, events, tracker, tasks = world
+    goal = _ready(client, events, tasks)
+    with work.Work.from_request("dave", "user", app="Claude").run():
+        _claimed(goal["id"], "dave")
+    seen: list[tuple[str, str]] = []
+    emit = events.emit
+
+    def noted(event_type: str, payload: dict | None = None, **fields: object) -> str:
+        seen.append((event_type, work.from_app(str(fields.get("actor") or ""))))
+        return emit(event_type, payload, **fields)
+
+    events.emit = noted
+    restarted = create_app(
+        events, tracker, FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(restarted):
+        for _ in range(200):
+            if not _approval(goal["id"])["approving"]:
+                break
+            time.sleep(0.05)
+
+    assert ("plan_approved", "Claude") in seen, seen

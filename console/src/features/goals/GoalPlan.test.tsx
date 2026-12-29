@@ -1136,6 +1136,12 @@ test("the approved plan view names who approved it", async () => {
   expect(section.textContent).toContain("Plan version 1, approved by dave, ");
 });
 
+test("the approved plan view names the connected app it was approved through", async () => {
+  approvedServing({ approved_by: "dave", approved_by_app: "Claude", approved_version: 1 }, []);
+  render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+  expect((await screen.findByTestId("approved-plan")).textContent).toContain("Plan version 1, approved by dave, using Claude, ");
+});
+
 test("a kept issue whose task merged shows its state now and links to its task and pull request, with the reason under Details", async () => {
   approvedServing({ approved_by: "Muxxy", approved_version: 1 }, [MERGED]);
   render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);

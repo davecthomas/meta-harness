@@ -91,7 +91,11 @@ class Planner:
             return {"redeemed": True}
         standing = kept is not None and kept.redeemed and not kept.ended
         if parts[1] == "stands":
-            return {"owner": kept.owner if kept is not None and standing else None}
+            return (
+                {"owner": kept.owner, "app": kept.app}
+                if kept is not None and standing
+                else {"owner": None, "app": None}
+            )
         if parts[1] == "rotate":
             if kept is None or not standing or body["client_hash"] != kept.client_hash:
                 return {"owner": None}

@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import inbound
 from meta_harness.edge import connect_plans, connect_tools
 from meta_harness.edge.directory import Directory
 
@@ -743,7 +744,9 @@ def test_plan_again_starts_a_planning_run_as_an_app_on_the_version_it_names(clie
     again = tool(client, token, "plan_again", {"goal": GOAL, "version": 3, "note": "Use CSV, not JSON."})
 
     assert not again["refused"], again["text"]
-    assert replanned(planner) == [{"note": "Use CSV, not JSON.", "version": 3, "from_app": True}]
+    assert replanned(planner) == [{"note": "Use CSV, not JSON.", "version": 3}]
+    (sent,) = planner.calls("POST", f"/v1/goals/{GOAL}/replan")
+    assert sent.headers[inbound.FROM_APP] == "Claude", "the planner is told an app asks"
     assert again["facts"] == {
         "goal": {
             "id": GOAL,

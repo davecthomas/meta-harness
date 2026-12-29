@@ -80,7 +80,7 @@ GOAL_COLUMNS = (
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
     "create_epic, epic_ref, source, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
-    "budget_reached_month, sysadmin_stop_reason, pull_request"
+    "budget_reached_month, sysadmin_stop_reason, pull_request, created_by_app"
 )
 # The goal's type, the stage it stops after, the stage it is in, and how the stage it stopped after ended. The store
 # writes them and holds them on every goal row it reads, only goal_types reads them, and goal_types.give takes them off
@@ -299,10 +299,10 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
             f"create_epic, source, audience, start_after, start_after_refs, watch, goal_type, stops_after, "
-            f"stage, pull_request) "
+            f"stage, pull_request, created_by_app) "
             f"VALUES (%s, %s, %s, %s, %s, %s, "
             f"'operator', %s, %s, %s, %s, CASE WHEN %s IN ('active', 'reviewing') THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            f"%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {ROW_COLUMNS}",
             (
                 goal_id,
@@ -339,6 +339,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.stops_after,
                 goal.stage,
                 goal.pull_request,
+                work.from_app(created_by) or None,
             ),
         )
         return _goal(cur.fetchone())

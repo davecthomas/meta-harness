@@ -108,8 +108,8 @@ out.
 `create_goal` takes the start, its source, and optionally repos, title, budget, autonomy and the stage to stop after.
 
 - **Budget.** The saved one, or a lower one named in the chat. A higher one is refused, with a link to Settings. With
-  none saved, the app is told to ask the person for an amount, never to choose one, and the deployment's cap for one
-  goal applies. Under `track`, every start is refused, as a watch is today, since no budget would hold.
+  none saved, the goal is refused whatever amount the app sends, with a link to Settings: nothing shows that the
+  person chose the amount. Under `track`, every start is refused, as a watch is today, since no budget would hold.
 - **How many.** A person's apps may create at most 10 goals in 24 hours. Each may start a paid planning run, and an app
   can repeat itself.
 - **Autonomy.** Chill or Standard: the one named, else the saved one. Assertive and YOLO are refused when named, since
@@ -125,8 +125,17 @@ out.
 - A create that got no answer is never sent again, a deploy's restart included (`retrying.ONCE`). The answer says to
   look in `list_goals` first. An edit, a new planning run and an approval are sent once too.
 
-These limits live in the tools, since the planner cannot tell a chat from the console. That is enough because the
-access token opens nothing but the tools.
+These limits live in the tools. That is enough because the access token opens nothing but the tools.
+
+### What the history says
+
+The edge sends the planner the name the app gave itself with each call (`X-MH-App`), and passes on no such header from a
+browser. Each event of the person's that a call records carries the name as its `app` tag: a goal created, a plan edited,
+a plan approved, a note added. The goal, the plan version and the approval keep it too, so the console says "ana@example.com,
+using Claude". What the planner does under its own name is no app's. A local stack has no sign-in, so it says "a local app".
+
+`app_connected` is recorded when the app trades its code, and `app_disconnected` when the person presses Disconnect. Both
+name the person and the app.
 
 ### Goals that merge themselves
 
@@ -163,8 +172,8 @@ become merged code, and on a repo that deploys on merge, deployed code. For a sy
   person asks again or the app checks.
 - **`edit_plan`** takes only the changes and applies them to the version it names. A task it does not mention stays.
 - **`plan_again`** costs money. Its description tells the app to say so, with the limit, before calling it. It works
-  only while the plan waits for approval, since planning a started goal again holds up its work. `ReplanIn` gains a flag
-  the tool sends, and the planner then never reads the note as an answer to a question.
+  only while the plan waits for approval, since planning a started goal again holds up its work. The planner
+  knows an app asks (below), and then never reads the note as an answer to a question.
 - **`approve_plan`** is marked as an action that changes things, so an app that asks before such actions asks. Its
   description says to call it only after the person has seen this version and clearly said to approve it. The answer
   says what starts now. An approval can run for minutes, so the tool answers within 40 seconds with how far it got,
@@ -236,11 +245,14 @@ Part 1:
 - Two refreshes with one token inside 60 seconds give the same successor.
 - An app the person disconnected is refused at its next call. A person sees and ends only their own connections.
 - Each of the five starts sends the planner the right goal. The watched label and the pull request are not started.
-- No budget anywhere saves nothing. A budget above the saved one, `track`, an eleventh goal in a day, Assertive, YOLO
+- No saved budget makes no goal, with or without an amount from the app. A budget above the saved one, `track`, an eleventh goal in a day, Assertive, YOLO
   and Merge are refused. A saved Assertive or YOLO makes a Standard goal.
 - A Muxxy dev's tools show and change no goal another person owns.
 - A sysadmin's connection is sent as a Muxxy dev.
 - By hand after the deploy, before anyone is told: Claude Code and Claude on the web each connect and create a goal.
+
+- Connecting and disconnecting are recorded. A goal, a plan edit and an approval made from an app name it, and the
+  person's own do not.
 
 Part 2:
 

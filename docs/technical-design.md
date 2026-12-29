@@ -740,7 +740,8 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   that changes on each use. The edge signs each value with a key made for its kind from `MH_SESSION_KEY`
   (`edge/connect_tokens.py`). The planner keeps each connection in `planner.app_connection`
   (`planner/connections.py`), with hashes and no token. The edge asks it on every call, so Disconnect in Settings
-  works at once. The limits on what an app may do are in [the spec](specs/connect-apps.md).
+  works at once. The edge names the app to the planner (`inbound.FROM_APP`), so the history marks each goal, plan
+  edit and approval made through it with the name it gave (`work.from_app`). The limits on what an app may do are in [the spec](specs/connect-apps.md).
 - **Logs for admins.** `GET /v1/admin/logs` reads the services' and the edge's logs from Cloud Logging
   (`edge/logs.py`), 500 entries a page, newest first. Google allows 60 reads a minute for each project, so the Logs
   page reads an older page only when someone scrolls to it, and Follow reads only the newest page. An older page is

@@ -28,7 +28,7 @@ interface Chosen {
 }
 
 const connectedApps = () =>
-  read<ConnectedAppList>("/v1/me/connections", { on: ["account"], every: { ms: 60_000, why: "no event says that an app connected or was used" } });
+  read<ConnectedAppList>("/v1/me/connections", { on: ["account"], every: { ms: 60_000, why: "no event says that an app was used" } });
 
 // The connect feature's calls; src/api.ts spreads them into `api`.
 export const connectApi = {

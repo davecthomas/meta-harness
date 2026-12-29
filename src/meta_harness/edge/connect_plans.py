@@ -11,7 +11,7 @@ since the planner cannot tell a chat from the console:
 - A tool that changes the plan names the version the person read. The planner refuses it when the plan has a newer
   one (planner/plans.py `NotNewest`), so nothing is decided on a plan nobody read.
 - A send that changes something is sent once. With no answer, the tool says it may have happened and to look.
-- `plan_again` says it is an app's ask (`from_app`): the planner then plans only a goal whose plan waits for
+- The planner knows an app asks (inbound.FROM_APP). For `plan_again` it then plans only a goal whose plan waits for
   approval, and reads no answer to a question in the note. It asks for no run for a goal stopped at its budget, whose
   planning task the scheduler would never start.
 - An app may approve with nobody asked, since Muxxy cannot tell a person's yes from an app's own decision. That is
@@ -857,7 +857,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
                 # The planner would make the planning task and the scheduler would never start it
                 # (scheduler/admission.py): the plan would read as being drafted until the budget is raised.
                 return refused(BUDGET_SPENT.format(link=link))
-            body = {"note": note.strip(), "version": version, "from_app": True}
+            body = {"note": note.strip(), "version": version}
             # From here a run may have started whatever comes back, and a run costs money: nothing sends it twice.
             sent = True
             try:

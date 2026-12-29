@@ -53,6 +53,8 @@ INSTRUCTIONS = (
 
 OTHER_SITE = "Muxxy's tools take no request from this site."
 SIGN_IN_FIRST = "Connect this app to Muxxy first: sign in where the WWW-Authenticate header says."
+# What the history calls an app that calls a local stack, where none signs in to say its name.
+LOCAL_APP = "a local app"
 NOBODY_LOCAL = "nobody is signed in: set MH_CONSOLE_DEV_IDENTITY"
 
 
@@ -67,6 +69,8 @@ class Caller:
     role: str
     # The connection the app holds, or "" with no sign-in, where there is none to count goals against.
     connection: str
+    # The name the app gave itself, which the history shows beside the person's (inbound.FROM_APP).
+    app: str
 
 
 def caller_of(context: Context) -> Caller:
@@ -134,7 +138,7 @@ def register(
             if not local_identity:
                 return _refusal(401, NOBODY_LOCAL)
             return await asyncio.to_thread(on_the_list, local_identity) or Caller(
-                local_identity, role(local_identity), ""
+                local_identity, role(local_identity), "", LOCAL_APP
             )
         signer, connections, at = signed
         sign_in = {"WWW-Authenticate": f'Bearer resource_metadata="{at.resource_metadata}"'}
@@ -148,13 +152,13 @@ def register(
         if refused is not None:
             return refused
         try:
-            owner = await connections.stands(connection)
+            found = await connections.stands(connection)
         except PlannerAway as err:
             # Not a 401: told to sign in again, the app would throw away tokens that still work.
             return _refusal(503, str(err), {"Retry-After": str(RETRY_SECONDS)})
-        if owner is None or owner.lower() != who.lower():
+        if found is None or found[0].lower() != who.lower():
             return _refusal(401, SIGN_IN_FIRST, sign_in)
-        return Caller(who, role(who), connection)
+        return Caller(who, role(who), connection, found[1])
 
     # The gate checks where a request comes from, and Muxxy's hosts check the Host header, so the library's own
     # check of both, made for a server on a developer's machine, is off.

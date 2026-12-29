@@ -4740,7 +4740,7 @@ def create_app(
     refresh.register(app, operator, events, tracker, tasks)
     cancel_tasks_api.register(app, operator, events, tasks, goal_lock)
     notices.register(app, operator)
-    connections_api.register(app, operator)
+    connections_api.register(app, operator, events)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator, events)

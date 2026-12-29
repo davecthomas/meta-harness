@@ -18,7 +18,7 @@ from typing import Any
 from mcp.server.mcpserver import Context
 from mcp_types import CallToolResult, TextContent
 
-from meta_harness import remote, retrying
+from meta_harness import inbound, remote, retrying
 from meta_harness.edge.connect_mcp import Caller, caller_of
 from meta_harness.edge.connect_oauth import PlannerAway
 
@@ -34,7 +34,8 @@ NO_SUCH_GOAL = "You have no goal with this id. Call list_goals to see your goals
 
 
 class AsThePerson:
-    """The planner, asked as the person an app is connected for, with their role, as the console's requests are."""
+    """The planner, asked as the person an app is connected for, with their role, as the console's requests are, and
+    with the app's name, so the history tells what the app did from what the person did in Muxxy."""
 
     def __init__(self, planner: remote.Remote, service_key: str) -> None:
         self._planner = planner
@@ -51,6 +52,7 @@ class AsThePerson:
             remote.Unreachable: It gave no answer.
         """
         headers = {**self._signed, "X-MH-Actor": caller.who, "X-MH-Role": caller.role}
+        headers |= inbound.app_header(caller.app)
         if once:
             sent["extensions"] = {retrying.ONCE: True}
         return await self._planner.call(method, path, headers=headers, **sent)

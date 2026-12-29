@@ -8,10 +8,10 @@ it raises the error itself, with `inbound.found` for a row that is not there.
 import re
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket
+from fastapi import Depends, FastAPI, WebSocket
 from fastapi.testclient import TestClient
 
-from meta_harness import errors, inbound, said
+from meta_harness import errors, inbound, said, work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 # The translator's own modules, which pass a framework error through.
@@ -132,3 +132,26 @@ def test_a_read_that_fails_answers_502_with_what_to_do_and_a_refusal_passes_thro
             raise errors.NotThere("no such task")
     except errors.NotThere as err:
         assert err.answers() == 404
+
+
+def test_only_the_edge_says_a_request_came_through_a_connected_app() -> None:
+    """The edge names a role on everything it forwards. A service's own call that names an app is not believed, and a
+    name with any letter arrives as the app gave it."""
+    app = FastAPI()
+    calling = inbound.identify({"svc": "edge"}, {"op": "dave"})
+
+    @app.get("/through")
+    async def through(who: inbound.Caller = Depends(calling)) -> dict[str, str]:
+        return {"app": work.current().app, "theirs": work.from_app(who.actor), "planners": work.from_app("planner")}
+
+    client, named = TestClient(app), inbound.app_header("Café 助手")
+    edge = {"Authorization": "Bearer svc", "X-MH-Actor": "ana@example.com", "X-MH-Role": "user"}
+    none = {"app": "", "theirs": "", "planners": ""}
+    assert client.get("/through", headers={**edge, **named}).json() == {
+        **none,
+        "app": "Café 助手",
+        "theirs": "Café 助手",
+    }
+    assert client.get("/through", headers=edge).json() == none
+    assert client.get("/through", headers={"Authorization": "Bearer svc", **named}).json() == none
+    assert client.get("/through", headers={"Authorization": "Bearer op", **named}).json() == none

@@ -398,14 +398,16 @@ def test_a_watched_label_and_a_pull_request_are_saved_not_started(client, planne
         ("50", 50, "50", None),
         ("50", 80, None, f"{ORIGIN}/settings"),
         ("50", 50.01, None, f"{ORIGIN}/settings"),
-        (None, None, None, "Ask the person"),
-        (None, 30, "30", None),
+        (None, None, None, f"{ORIGIN}/settings"),
+        # An amount the app sent, which nothing shows the person chose.
+        (None, 30, None, f"{ORIGIN}/settings"),
         ("50", 0, None, "more than 0"),
         ("50", -5, None, "more than 0"),
     ],
 )
 def test_the_budget(tmp_path, saved, named, sent, says):
-    """The saved budget, or a lower one named in the chat. An app never picks an amount, and never raises one."""
+    """The saved budget, or a lower one named in the chat. An app never picks an amount: with none
+    saved it makes no goal, whatever amount it sends. It never raises one."""
     planner = planner_with({**SAVED, "max_usd": saved})
     with edge_over(tmp_path, planner) as client:
         token = connected(client)["access_token"]
@@ -502,7 +504,7 @@ def test_a_pull_request_goal_merges_only_when_the_app_says_so(tmp_path, stop, se
 
 @pytest.mark.parametrize(
     ("saved", "policy", "says"),
-    [({"max_usd": None}, "block", "No budget is saved"), ({}, "track", "only records what is spent")],
+    [({"max_usd": None}, "block", "has no saved budget"), ({}, "track", "only records what is spent")],
 )
 def test_a_goal_that_merges_itself_still_needs_a_budget_that_holds(tmp_path, saved, policy, says):
     planner = allowing(saved, GET_v1_me_defaults={"budget_policy": policy})

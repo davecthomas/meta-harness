@@ -19,7 +19,7 @@ from __future__ import annotations
 import hmac
 import uuid
 from datetime import datetime
-from typing import Any, LiteralString, cast
+from typing import Any, LiteralString, NamedTuple, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -52,6 +52,13 @@ _USE_IS_DUE = cast(
 )
 
 
+class Connected(NamedTuple):
+    """Whose a connection is, and the name its app gave itself."""
+
+    owner: str
+    app: str
+
+
 def _same(one: str | None, other: str | None) -> bool:
     """Whether two hashes are the same, compared in constant time. None is no hash, and matches nothing."""
     return bool(one) and bool(other) and hmac.compare_digest(str(one), str(other))
@@ -69,29 +76,28 @@ def make(conn: psycopg.Connection, owner: str, app: str) -> str:
     return connection
 
 
-def redeem(conn: psycopg.Connection, connection: str, client_hash: str, refresh_hash: str) -> bool:
-    """Trades a connection's code, once: True, and the connection stands with this refresh token, which works for
-    this client alone. False for a code
-    older than a minute, an ended connection and one that does not exist. A second trade is False too, and ends the
-    connection: one of the two who held the code was not the app."""
+def redeem(conn: psycopg.Connection, connection: str, client_hash: str, refresh_hash: str) -> Connected | None:
+    """Trades a connection's code, once: whose it is, and the connection stands with this refresh token, which works
+    for this client alone. None for a code older than a minute, an ended connection and one that does not exist. A
+    second trade is None too, and ends the connection: one of the two who held the code was not the app."""
     with conn.transaction():
         row = conn.execute(
-            f"SELECT redeemed_at IS NOT NULL, ended_at IS NOT NULL, {_CODE_IN_TIME} "
+            f"SELECT redeemed_at IS NOT NULL, ended_at IS NOT NULL, {_CODE_IN_TIME}, owner, app "
             "FROM planner.app_connection WHERE id = %s FOR UPDATE",
             (connection,),
         ).fetchone()
         if row is None:
-            return False
-        redeemed, ended, fresh = row
+            return None
+        redeemed, ended, fresh, owner, app = row
         if redeemed and not ended:
             conn.execute("UPDATE planner.app_connection SET ended_at = now() WHERE id = %s", (connection,))
         if redeemed or ended or not fresh:
-            return False
+            return None
         conn.execute(
             "UPDATE planner.app_connection SET redeemed_at = now(), client_hash = %s, refresh_hash = %s WHERE id = %s",
             (client_hash, refresh_hash, connection),
         )
-        return True
+        return Connected(str(owner), str(app))
 
 
 def rotate(conn: psycopg.Connection, connection: str, client_hash: str, old_hash: str, new_hash: str) -> str | None:
@@ -128,18 +134,18 @@ def rotate(conn: psycopg.Connection, connection: str, client_hash: str, old_hash
         return None
 
 
-def stands(conn: psycopg.Connection, connection: str) -> str | None:
-    """The owner of a connection that stands, or None. It writes down that the connection was used, at most once a
+def stands(conn: psycopg.Connection, connection: str) -> Connected | None:
+    """Whose a connection that stands is, or None. It writes down that the connection was used, at most once a
     minute, which is what keeps one in use from ending."""
     row = conn.execute(
-        f"SELECT owner, {_USE_IS_DUE} FROM planner.app_connection WHERE id = %s AND {_STANDS}",
+        f"SELECT owner, app, {_USE_IS_DUE} FROM planner.app_connection WHERE id = %s AND {_STANDS}",
         (connection,),
     ).fetchone()
     if row is None:
         return None
-    if row[1]:
+    if row[2]:
         conn.execute("UPDATE planner.app_connection SET last_used_at = now() WHERE id = %s", (connection,))
-    return str(row[0])
+    return Connected(str(row[0]), str(row[1]))
 
 
 def take_goal(conn: psycopg.Connection, connection: str) -> datetime | None:
@@ -189,15 +195,15 @@ def of(conn: psycopg.Connection, owner: str) -> list[dict[str, Any]]:
         ).fetchall()
 
 
-def end(conn: psycopg.Connection, owner: str, connection: str) -> bool:
-    """Ends one of the person's connections, at once. False when it is not theirs, does not exist or ended
+def end(conn: psycopg.Connection, owner: str, connection: str) -> str | None:
+    """Ends one of the person's connections, at once, and returns its app's name. None when it is not theirs, does not exist or ended
     before."""
     ended = conn.execute(
         "UPDATE planner.app_connection SET ended_at = now() WHERE id = %s AND lower(owner) = %s "
-        "AND ended_at IS NULL RETURNING id",
+        "AND ended_at IS NULL RETURNING app",
         (connection, owner.strip().lower()),
     ).fetchone()
-    return ended is not None
+    return str(ended[0]) if ended else None
 
 
 def end_all(conn: psycopg.Connection, owner: str) -> None:

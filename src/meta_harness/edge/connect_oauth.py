@@ -233,10 +233,11 @@ class Connections:
         answered = await self._ask("POST", f"/v1/connections/{connection}/redeem", sent)
         return answered.get("redeemed") is True
 
-    async def stands(self, connection: str) -> str | None:
-        """The owner of a connection that still stands, or None once it ended or went a month unused."""
-        owner = (await self._ask("POST", f"/v1/connections/{connection}/stands")).get("owner")
-        return str(owner) if owner else None
+    async def stands(self, connection: str) -> tuple[str, str] | None:
+        """The owner of a connection that still stands and the name its app gave itself, or None once it ended or
+        went a month unused."""
+        found = await self._ask("POST", f"/v1/connections/{connection}/stands")
+        return (str(found["owner"]), str(found["app"])) if found.get("owner") else None
 
     async def take_goal(self, connection: str) -> str | None:
         """The place this call took among the goals the connection's owner may make from their apps in a day, or

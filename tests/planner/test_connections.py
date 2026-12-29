@@ -47,10 +47,12 @@ def http(migrated: Any) -> Iterator[TestClient]:  # noqa: F811
         found.execute("DELETE FROM planner.console_user")
         found.execute("DELETE FROM planner.invite_domain")
         found.execute("INSERT INTO planner.invite_domain (domain) VALUES ('example.com')")
+    events = Events()
     app = create_app(
-        Events(), FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        events, FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
         titler=_no_title,
     )  # fmt: skip
+    app.state.events = events
     with TestClient(app) as client:
         yield client
 
@@ -86,20 +88,20 @@ def test_a_code_is_redeemed_once_and_a_second_try_ends_the_connection(conn):
     connection = connections.make(conn, owner, "Claude Code")
     assert connections.stands(conn, connection) is None, "nothing stands before its code is traded"
 
-    assert connections.redeem(conn, connection, APP, _hash()) is True
-    assert connections.stands(conn, connection) == owner
+    assert connections.redeem(conn, connection, APP, _hash()).owner == owner
+    assert connections.stands(conn, connection).owner == owner
 
-    assert connections.redeem(conn, connection, APP, _hash()) is False
+    assert connections.redeem(conn, connection, APP, _hash()) is None
     assert connections.stands(conn, connection) is None, "a code used twice ends what the first use made"
-    assert connections.redeem(conn, connection, APP, _hash()) is False, "and an ended one is never traded"
+    assert connections.redeem(conn, connection, APP, _hash()) is None, "and an ended one is never traded"
 
 
 def test_a_code_is_refused_after_a_minute(conn):
     connection = connections.make(conn, _person(), "Claude Code")
     _move(conn, connection, created_at="61 seconds")
-    assert connections.redeem(conn, connection, APP, _hash()) is False
+    assert connections.redeem(conn, connection, APP, _hash()) is None
     assert connections.stands(conn, connection) is None
-    assert connections.redeem(conn, "no-such-connection", APP, _hash()) is False
+    assert connections.redeem(conn, "no-such-connection", APP, _hash()) is None
 
 
 def test_a_refresh_token_rotates_and_the_one_before_it_works_for_a_minute(conn):
@@ -115,7 +117,7 @@ def test_a_refresh_token_rotates_and_the_one_before_it_works_for_a_minute(conn):
     assert (_row(conn, connection)["refresh_hash"], _row(conn, connection)["previous_hash"]) == (second, first)
     # The old token names only its own successor.
     assert connections.rotate(conn, connection, APP, first, _hash()) is None
-    assert _row(conn, connection)["refresh_hash"] == second and connections.stands(conn, connection) == owner
+    assert _row(conn, connection)["refresh_hash"] == second and connections.stands(conn, connection).owner == owner
 
     third = _hash()
     assert connections.rotate(conn, connection, APP, second, third) == owner
@@ -139,7 +141,7 @@ def test_an_unknown_refresh_token_is_refused_and_ends_nothing(conn):
     connection, first = _connected(conn, owner)
     assert connections.rotate(conn, connection, APP, _hash(), _hash()) is None
     assert connections.rotate(conn, "no-such-connection", APP, first, _hash()) is None
-    assert connections.stands(conn, connection) == owner
+    assert connections.stands(conn, connection).owner == owner
     assert _row(conn, connection)["refresh_hash"] == first
 
 
@@ -147,7 +149,7 @@ def test_a_refresh_token_works_only_for_the_client_that_traded_the_code(conn):
     owner = _person()
     connection, first = _connected(conn, owner)
     assert connections.rotate(conn, connection, "b" * 64, first, _hash()) is None
-    assert connections.stands(conn, connection) == owner, "and nobody ends a connection by trying"
+    assert connections.stands(conn, connection).owner == owner, "and nobody ends a connection by trying"
     assert connections.rotate(conn, connection, APP, first, _hash()) == owner
 
 
@@ -155,10 +157,10 @@ def test_a_connection_ends_after_30_days_unused(conn):
     owner = _person()
     connection, first = _connected(conn, owner)
     _move(conn, connection, redeemed_at="29 days")
-    assert connections.stands(conn, connection) == owner
+    assert connections.stands(conn, connection).owner == owner
     used = _row(conn, connection)["last_used_at"]
     assert used is not None
-    assert connections.stands(conn, connection) == owner
+    assert connections.stands(conn, connection).owner == owner
     assert _row(conn, connection)["last_used_at"] == used, "a use is recorded at most once a minute"
 
     _move(conn, connection, redeemed_at="2 days", last_used_at="31 days")
@@ -239,18 +241,18 @@ def test_a_person_sees_and_ends_only_their_own(http, conn):
     listed = http.get("/v1/me/connections", headers=_as(ana)).json()["connections"]
     assert [(each["id"], each["app"]) for each in listed] == [(hers, "Claude Code")]
     assert listed[0]["created_at"] and "refresh_hash" not in listed[0]
-    assert http.post(f"/v1/connections/{hers}/stands", headers=SERVICE).json() == {"owner": ana}
+    assert http.post(f"/v1/connections/{hers}/stands", headers=SERVICE).json()["owner"] == ana
 
     assert http.delete(f"/v1/me/connections/{hers}", headers=_as(ben)).status_code == 404
     # An admin's role reads no more of another person's connections than a user's.
     assert http.delete(f"/v1/me/connections/{hers}", headers=_as(ben, "admin")).status_code == 404
-    assert http.post(f"/v1/connections/{hers}/stands", headers=SERVICE).json() == {"owner": ana}
+    assert http.post(f"/v1/connections/{hers}/stands", headers=SERVICE).json()["owner"] == ana
 
     assert http.delete(f"/v1/me/connections/{hers}", headers=_as(ana)).status_code == 200
     assert http.get("/v1/me/connections", headers=_as(ana)).json() == {"connections": []}
-    assert http.post(f"/v1/connections/{hers}/stands", headers=SERVICE).json() == {"owner": None}
+    assert http.post(f"/v1/connections/{hers}/stands", headers=SERVICE).json() == {"owner": None, "app": None}
     assert http.delete(f"/v1/me/connections/{hers}", headers=_as(ana)).status_code == 404, "it ended already"
-    assert connections.stands(conn, his) == ben
+    assert connections.stands(conn, his).owner == ben
 
 
 def test_the_service_routes_rotate_a_token_and_count_goals(http):
@@ -287,7 +289,7 @@ def test_ending_a_persons_access_ends_their_connections(http, conn):
     http.post("/v1/admin/users/seed", json={"users": [{"email": ROOT, "role": "admin"}]}, headers=SERVICE)
     assert http.post("/v1/admin/users", json={"email": pat}, headers=_as(ROOT, "admin")).status_code == 201
     connection, first = _connected(conn, pat)
-    assert connections.stands(conn, connection) == pat
+    assert connections.stands(conn, connection).owner == pat
 
     assert http.delete(f"/v1/admin/users/{pat}", headers=_as(ROOT, "admin")).status_code == 200
     assert connections.stands(conn, connection) is None
@@ -313,5 +315,27 @@ def test_a_console_user_cannot_call_the_service_routes(http, conn, role):
     for method, path, body in calls:
         refused = http.request(method, path, json=body, headers=_as(ana, role))
         assert refused.status_code == 403, (method, path, refused.text)
-    assert connections.stands(conn, connection) == ana
+    assert connections.stands(conn, connection).owner == ana
     assert _row(conn, connection)["refresh_hash"] == first
+
+
+def test_an_app_that_connects_and_one_its_person_disconnects_is_recorded_as_theirs(http):
+    """Connected is when the app trades its code, not Allow, which gives it nothing. A refused trade, and a second
+    Disconnect, record nothing."""
+    ana, recorded = _person(), http.app.state.events.stored
+    made = http.post("/v1/connections", json={"owner": ana, "app": "Claude Code"}, headers=SERVICE).json()["id"]
+    assert not recorded, "nothing is connected yet"
+
+    trade = {"client_hash": APP, "refresh_hash": _hash()}
+    assert http.post(f"/v1/connections/{made}/redeem", json=trade, headers=SERVICE).json() == {"redeemed": True}
+    assert http.post(f"/v1/connections/{made}/stands", headers=SERVICE).json() == {"owner": ana, "app": "Claude Code"}
+    assert http.delete(f"/v1/me/connections/{made}", headers=_as(_person("ben"))).status_code == 404
+    assert http.delete(f"/v1/me/connections/{made}", headers=_as(ana)).status_code == 200
+    assert http.delete(f"/v1/me/connections/{made}", headers=_as(ana)).status_code == 404
+    assert http.post(f"/v1/connections/{made}/redeem", json=trade, headers=SERVICE).json() == {"redeemed": False}
+
+    said = {"app": "Claude Code", "connection": made}
+    assert [(each["event_type"], each["actor"], each["payload"]) for each in recorded.values()] == [
+        ("app_connected", ana, said),
+        ("app_disconnected", ana, said),
+    ]

@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import inbound, owners, spoken
 from meta_harness import work as works
+from meta_harness.events.client import Events
 from meta_harness.planner import connections
 
 # A SHA-256 in hex.
@@ -72,8 +73,9 @@ def _served(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def register(app: FastAPI, operator: Callable[..., str]) -> None:
-    """Adds the routes of a person's connected apps."""
+def register(app: FastAPI, operator: Callable[..., str], events: Events) -> None:
+    """Adds the routes of a person's connected apps. An app that connects, and one its person disconnects, is
+    recorded as that person's doing."""
 
     def run[T](what: Callable[..., T], *args: Any) -> T:
         with app.state.pool.connection() as conn:
@@ -93,8 +95,11 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
     async def redeem(connection_id: str, body: RedeemIn, who: str = Depends(operator)) -> dict:
         """Trades the connection's code for its first refresh token, once: `{redeemed}`."""
         _service_only()
-        redeemed = await asyncio.to_thread(run, connections.redeem, connection_id, body.client_hash, body.refresh_hash)
-        return {"redeemed": redeemed}
+        made = await asyncio.to_thread(run, connections.redeem, connection_id, body.client_hash, body.refresh_hash)
+        if made is not None:
+            # The app is connected once it holds its tokens: Allow alone gives it none.
+            events.emit("app_connected", {"app": made.app, "connection": connection_id}, actor=made.owner)
+        return {"redeemed": made is not None}
 
     @app.post("/v1/connections/{connection_id}/rotate", openapi_extra=spoken.route(EDGE_ONLY))
     async def rotate(connection_id: str, body: RotateIn, who: str = Depends(operator)) -> dict:
@@ -107,9 +112,10 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
 
     @app.post("/v1/connections/{connection_id}/stands", openapi_extra=spoken.route(EDGE_ONLY))
     async def stands(connection_id: str, who: str = Depends(operator)) -> dict:
-        """Whose the connection is, when it still stands: `{owner}`, null when it does not."""
+        """Whose the connection is and its app's name, when it still stands: `{owner, app}`, null when it does not."""
         _service_only()
-        return {"owner": await asyncio.to_thread(run, connections.stands, connection_id)}
+        found = await asyncio.to_thread(run, connections.stands, connection_id)
+        return {"owner": found.owner if found else None, "app": found.app if found else None}
 
     @app.post("/v1/connections/{connection_id}/goal", openapi_extra=spoken.route(EDGE_ONLY))
     async def take_goal(connection_id: str, who: str = Depends(operator)) -> dict:
@@ -143,6 +149,7 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
     async def disconnect(connection_id: str, who: str = Depends(operator)) -> dict:
         """Disconnects one of the caller's apps, at once, and answers the ones still connected."""
         owner = (works.current().for_user or "").strip().lower()
-        ended = bool(owner) and await asyncio.to_thread(run, connections.end, owner, connection_id)
-        inbound.found(ended or None, "connected app")
+        ended = await asyncio.to_thread(run, connections.end, owner, connection_id) if owner else None
+        inbound.found(ended, "connected app")
+        events.emit("app_disconnected", {"app": ended, "connection": connection_id}, actor=owner)
         return await asyncio.to_thread(mine)

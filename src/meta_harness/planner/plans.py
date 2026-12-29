@@ -31,14 +31,14 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import call_provenance, errors
+from meta_harness import call_provenance, errors, work
 from meta_harness.planner import person_steps, split_rule
 from meta_harness.trackers import refs as tracker_refs, registry as tracker_registry
 from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 PLAN_COLUMNS = (
-    "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
+    "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_by_app, created_at, items, summary, "
     "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts, later, notes, waits, waits_at, "
     "starts_without"
 )
@@ -1091,8 +1091,8 @@ def save(
         waits = [{k: v for k, v in w.items() if k != "failed"} for w in stands.get("waits") or [] if w["ref"] in still]
         cur.execute(
             "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, task_id, note, created_by, items, "
-            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts, later, notes, waits, starts_without) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts, later, notes, waits, starts_without, "
+            "created_by_app) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {PLAN_COLUMNS}",
             (
                 goal_id,
@@ -1115,6 +1115,7 @@ def save(
                 Jsonb([str(line).strip() for line in notes if str(line).strip()]),
                 Jsonb(waits),
                 Jsonb(chosen),
+                work.from_app(created_by) or None,
             ),
         )
         return _plan(cur.fetchone())
@@ -1312,10 +1313,10 @@ def claim_approval(
         hold_goal(conn, goal_id)
         claimed = conn.execute(
             "UPDATE planner.goal SET approving_at = now(), approve_error = NULL, approving_by = %s, "
-            "approving_track = %s, approving_version = %s WHERE id = %s "
+            "approving_track = %s, approving_version = %s, approving_app = %s WHERE id = %s "
             "AND (status = 'planning' OR intake_at IS NOT NULL) "
             "AND (approving_at IS NULL OR approving_at < now() - make_interval(mins => %s))",
-            (by, track, version, goal_id, APPROVAL_CLAIM_MINUTES),
+            (by, track, version, work.from_app(by) or None, goal_id, APPROVAL_CLAIM_MINUTES),
         )
         if claimed.rowcount != 1:
             return False
@@ -1338,19 +1339,20 @@ _RESUMABLE = (
 )
 
 
-def resumable_approvals(conn: psycopg.Connection) -> list[tuple[str, str, bool, int]]:
+def resumable_approvals(conn: psycopg.Connection) -> list[tuple[str, str, bool, int, str | None]]:
     """The approvals a stopped planner left that name who approved: the goal, the person, whether into the
-    goal's tracker, and the plan version the claim names, which the approval carried on is held to. Each claim is
+    goal's tracker, the plan version the claim names, which the approval carried on is held to, and the connected app the
+    person approved through, None for none. Each claim is
     renewed, so it holds while the planner starting now carries it on."""
     with conn.transaction():
         rows = conn.execute(
             "UPDATE planner.goal SET approving_at = now() WHERE approving_at IS NOT NULL AND id IN ("
             + _RESUMABLE
             + ") "
-            "RETURNING id, approving_by, COALESCE(approving_track, true), approving_version",
+            "RETURNING id, approving_by, COALESCE(approving_track, true), approving_version, approving_app",
             (APPROVAL_CLAIM_MINUTES,),
         ).fetchall()
-    return [(row[0], row[1], bool(row[2]), int(row[3])) for row in rows]
+    return [(row[0], row[1], bool(row[2]), int(row[3]), row[4]) for row in rows]
 
 
 # How often a running approval says it is still alive, well inside APPROVAL_CLAIM_MINUTES: an approval of a large
@@ -1390,7 +1392,7 @@ def end_approval(conn: psycopg.Connection, goal_id: str, error: str | None = Non
     with conn.transaction():
         conn.execute(
             "UPDATE planner.goal SET approving_at = NULL, approve_error = %s, approving_by = NULL, "
-            "approving_track = NULL, approving_version = NULL WHERE id = %s",
+            "approving_track = NULL, approving_version = NULL, approving_app = NULL WHERE id = %s",
             (error, goal_id),
         )
 

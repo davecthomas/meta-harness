@@ -156,6 +156,8 @@ export interface Goal {
   max_parallel?: number | null;
   priority: number;
   created_by: string;
+  // The connected app they created it through, by the name it gave itself; null when they did it in Muxxy.
+  created_by_app?: string | null;
   // Who owns the goal, by email, and by the name the Goals page's User column shows: their first name, else their
   // email, or Sysadmin for a goal no person owns.
   owner?: string;

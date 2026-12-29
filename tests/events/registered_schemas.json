@@ -5695,5 +5695,37 @@
       "repo"
     ],
     "additionalProperties": true
+  },
+  "app_connected v1": {
+    "type": "object",
+    "properties": {
+      "app": {
+        "type": "string"
+      },
+      "connection": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "app",
+      "connection"
+    ],
+    "additionalProperties": true
+  },
+  "app_disconnected v1": {
+    "type": "object",
+    "properties": {
+      "app": {
+        "type": "string"
+      },
+      "connection": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "app",
+      "connection"
+    ],
+    "additionalProperties": true
   }
 }

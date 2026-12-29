@@ -40,6 +40,9 @@ _acts_as: contextvars.ContextVar[str] = contextvars.ContextVar("mh_acting_as", d
 # reads them (spend.record).
 _about_goal: contextvars.ContextVar[str] = contextvars.ContextVar("mh_about_goal", default="")
 _about_task: contextvars.ContextVar[str] = contextvars.ContextVar("mh_about_task", default="")
+# The connected app the running work was asked for through, by the name it gave itself, or "" for none. Only a `Work`
+# sets it, and the history reads it (from_app).
+_app: contextvars.ContextVar[str] = contextvars.ContextVar("mh_from_app", default="")
 
 
 def _name(user: str | None) -> str | None:
@@ -80,6 +83,9 @@ class Work:
     # several, or not known. They say nothing of who reads, who pays or who acts.
     goal_id: str = ""
     task_id: str = ""
+    # The connected app the person asked through, by the name it gave itself (docs/specs/connect-apps.md). Empty: they
+    # asked in Muxxy. It decides who the history says acted, and what an app may not do for its person.
+    app: str = ""
 
     @property
     def is_admin(self) -> bool:
@@ -96,6 +102,7 @@ class Work:
         reading: bool = False,
         for_reading: str | None = None,
         for_role: str | None = None,
+        app: str = "",
     ) -> Work:
         """A request's work.
 
@@ -108,7 +115,9 @@ class Work:
 
         reading: the request reads widely (inbound.reads_every_goal). A service's request for a user reads so only
         when the user's own request did too (for_reading), so a change never reads more through the service it
-        calls."""
+        calls.
+
+        app: the connected app the edge says the person asked through."""
         named_actor = bool(actor and actor.strip())
         if named_actor and role is not None:
             user, said = _name(actor), access_levels.role_of(role)
@@ -120,7 +129,7 @@ class Work:
             user, said = _name(actor), access_levels.USER
         else:
             user, said = None, ""
-        return cls(for_user=user, role=said, payer=user, payer_named=False, reading=bool(user) and reading)
+        return cls(for_user=user, role=said, payer=user, payer_named=False, reading=bool(user) and reading, app=app)
 
     @classmethod
     def for_goal(cls, goal: dict[str, Any]) -> Work:
@@ -170,6 +179,10 @@ class Work:
         """This work about one goal, one task, or a task of a goal. Empty or None: none."""
         return dataclasses.replace(self, goal_id=str(goal_id or ""), task_id=str(task_id or ""))
 
+    def through(self, app: str | None) -> Work:
+        """This work asked for through a connected app. Empty or None: in Muxxy."""
+        return dataclasses.replace(self, app=app or "")
+
     def seen_by(self, user: str | None, role: str = access_levels.USER) -> Work:
         """This work reading as another user, in their role. None: everything."""
         found = _name(user)
@@ -186,6 +199,7 @@ class Work:
             (user_keys._repo, user_keys._repo.set(self.repo)),
             (_about_goal, _about_goal.set(self.goal_id)),
             (_about_task, _about_task.set(self.task_id)),
+            (_app, _app.set(self.app)),
         ]
 
     def begin(self) -> None:
@@ -224,4 +238,11 @@ def current() -> Work:
         reading=owners.reading(),
         goal_id=_about_goal.get(),
         task_id=_about_task.get(),
+        app=_app.get(),
     )
+
+
+def from_app(actor: str | None) -> str:
+    """The connected app through which `actor` did what the running work records, or "" when they did it in Muxxy.
+    What a service does under its own name in the same work, such as the planner naming a new goal, is no app's."""
+    return _app.get() if actor and not owners.is_service_actor(actor) else ""

@@ -15,10 +15,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import db, inbound
 from meta_harness.config import store as config_store
 from meta_harness.edge import app as edge
 from meta_harness.edge import connect_tools
+from meta_harness.events.client import new_event
 from meta_harness.planner.service import create_app
 
 from planner.test_planner import REPO, Events, FakeTasks, FakeTracker, _no_title, migrated, registry  # noqa: F401
@@ -47,6 +48,15 @@ class ToPlanner(httpx.MockTransport):
         self.pool = ThreadPoolExecutor()
 
 
+class Recorded(Events):
+    """The planner's events, each with the tags the real client gives it (events/client.py new_event)."""
+
+    def emit(self, event_type: str, payload: dict | None = None, **fields: Any) -> str:
+        return super().emit(
+            event_type, payload, **{**fields, "tags": new_event(event_type, "planner", **fields).get("tags") or {}}
+        )
+
+
 @contextlib.contextmanager
 def edge_over_planner(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch, events: Any, tracker: Any, tasks: Any
@@ -62,6 +72,12 @@ def edge_over_planner(
     )  # fmt: skip
     (tmp_path / "index.html").write_text("<div id=root></div>")
     with TestClient(planner) as behind:
+        # Every goal needs a saved budget (connect_goals.NO_BUDGET).
+        person = {"Authorization": f"Bearer {SERVICE_KEY}", "X-MH-Actor": DAVE, "X-MH-Role": "user"}
+        settings = behind.get("/v1/me/settings", headers=person).json()
+        settings["planner"] = {**(settings.get("planner") or {}), "max_usd": "50"}
+        saved = behind.put("/v1/me/settings", json=settings, headers=person)
+        assert saved.status_code == 200, saved.text
 
         def network(request: httpx.Request) -> httpx.Response:
             sent = behind.request(
@@ -335,3 +351,45 @@ def test_an_approval_slower_than_the_tools_wait_answers_with_its_progress_and_st
     assert [each.title for each in tracker.created] == ["Build store", "Build api"], "each task once"
     after = tool(client, token, "get_plan", {"goal": goal})["facts"]
     assert (after["goal"]["status"], after["approving"], after["approve_error"]) == ("active", None, None)
+
+
+def test_the_history_tells_what_an_app_did_from_what_its_person_did(
+    migrated: Any,  # noqa: F811
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The goal, the plan edit and the approval an app made carry the name it gave, in the events and in what the
+    console shows. The person's own edit carries none, and a browser cannot send the name."""
+    events, tracker, tasks = Recorded(), WritingTracker(), FakeTasks()
+    with edge_over_planner(tmp_path, monkeypatch, events, tracker, tasks) as client:
+        token = connected(client)["access_token"]
+        goal = _goal_with_a_plan(client, token, events, tasks)
+        change = {"goal": goal, "version": 1, "change": [{"id": "api", "title": "Serve the exports"}]}
+        assert not tool(client, token, "edit_plan", change)["refused"]
+        signed_in(client)
+        drafts = client.get(f"/v1/goals/{goal}/plan").json()["plan"]["drafts"]
+        from_console = {**FROM_CONSOLE, **inbound.app_header("Claude")}
+        own = client.put(f"/v1/goals/{goal}/plan", json={"drafts": drafts}, headers=from_console)
+        assert own.status_code == 200, own.text
+        client.cookies.clear()
+        done = tool(client, token, "approve_plan", {"goal": goal, "version": 3})
+        assert not done["refused"], done["text"]
+        signed_in(client)
+        assert client.get(f"/v1/goals/{goal}").json()["created_by_app"] == "Claude"
+        versions = client.get(f"/v1/goals/{goal}/plan/versions").json()["versions"]
+        assert [each["created_by_app"] for each in versions] == [None, "Claude", None]
+        shown = client.get(f"/v1/goals/{goal}/plan").json()
+        assert (shown["approved_by"], shown["approved_by_app"]) == (DAVE, "Claude")
+
+    told = [
+        (each["event_type"], each["actor"], each["tags"].get("app"))
+        for each in events.stored.values()
+        if each["event_type"] in ("goal_created", "plan_saved", "plan_approved")
+    ]
+    assert told == [
+        ("goal_created", DAVE, "Claude"),
+        ("plan_saved", "planner", None),
+        ("plan_saved", DAVE, "Claude"),
+        ("plan_saved", DAVE, None),
+        ("plan_approved", DAVE, "Claude"),
+    ]

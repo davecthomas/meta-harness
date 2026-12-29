@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { through } from "../../connect/through";
 import { type ReactNode } from "react";
 import { Group, Text } from "@mantine/core";
 import { ActsAs } from "../ActsAs";
@@ -47,7 +48,7 @@ export function SettingsTab({ goal, changes, saveField }: GoalTabProps) {
           )],
           [STRICT_LABEL, <StrictIssuesEdit goal={goal} readOnly={!changes} save={(fields) => saveField(fields as Partial<Goal>)} />],
           ["Mark new files with their run", <ProvenanceEdit goal={goal} readOnly={!changes} save={(fields) => saveField(fields as Partial<Goal>)} />],
-          ["Created", <Text size="sm">{goal.created_by}, {dateTimeWithZone(goal.created_at)}</Text>],
+          ["Created", <Text size="sm">{through(goal.created_by, goal.created_by_app)}, {dateTimeWithZone(goal.created_at)}</Text>],
           ...(goal.closed_at ? [[goal.status === "met" ? "Met" : "Ended", <Text size="sm">{dateTimeWithZone(goal.closed_at)}</Text>] as [string, ReactNode]] : []),
         ]}
       />

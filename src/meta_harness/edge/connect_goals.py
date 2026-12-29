@@ -6,7 +6,8 @@ Each tool calls the planner's own routes as the person, with their role, as the 
 is held to live here, since the planner cannot tell a chat from the console, and the access token opens nothing but
 these tools:
 
-- A goal spends at most the person's saved budget. A chat may name less, never more, and never picks an amount.
+- A goal spends at most the person's saved budget. A chat may name less, never more. With none saved, it creates no
+  goal, since nothing else would keep the app from picking the amount.
 - No goal starts where budgets only track spend, since no budget would stop it.
 - A goal runs at Chill or Standard and is never told to merge by itself, unless the person turned on in Settings that
   their apps may (planner/settings.py `apps_may_merge`). The other levels merge with nobody asked.
@@ -85,10 +86,10 @@ LIST_GOALS = (
 CREATE_GOAL = (
     "Creates a goal in Muxxy for the person. A goal spends real money, up to its budget, so call this only when "
     "the person asked for the goal. The budget is the person's saved one, or a lower amount they named: never "
-    "choose an amount, and ask them when none is saved. A goal from issues, a document or a description starts "
-    "at once and waits for the person to approve its plan. A watched label and a pull request are saved, and the "
-    "person starts them in Muxxy. At most 10 goals in 24 hours. If the answer says Muxxy may have made the goal, "
-    "call list_goals before you try again."
+    "choose an amount. With none saved, Muxxy refuses, and the person saves one in Settings. A goal from issues, a "
+    "document or a description starts at once and waits for the person to approve its plan. A watched label and a "
+    "pull request are saved, and the person starts them in Muxxy. At most 10 goals in 24 hours. If the answer says "
+    "Muxxy may have made the goal, call list_goals before you try again."
 )
 
 FIELDS = {
@@ -138,8 +139,8 @@ OVER_SAVED = (
     "the saved budget in Settings: {settings}"
 )
 NO_BUDGET = (
-    "No budget is saved for a new goal. Ask the person how much this goal may spend, in US dollars, and send that "
-    "as max_usd. Do not choose an amount for them."
+    "{who} has no saved budget, so an app cannot create a goal for them. They save one in Settings, and then you can "
+    "try again: {settings}"
 )
 ONLY_TRACKS = (
     "This Muxxy only records what is spent and stops no goal at a budget, so an app cannot create a goal here. "
@@ -359,10 +360,11 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
             # Only a budget that stops work holds a goal made from a chat. Anything else is read as none.
             return _refused(ONLY_TRACKS.format(new=new_goal))
         saved_budget = budget_of(saved.get("max_usd")) if saved.get("max_usd") is not None else None
+        if saved_budget is None:
+            # Whatever amount the app sent: nothing shows the person chose it.
+            return _refused(NO_BUDGET.format(who=caller.who, settings=page(ctx, "/settings")))
         named = budget_of(asked.max_usd) if asked.max_usd is not None else None
-        if named is None and saved_budget is None:
-            return _refused(NO_BUDGET)
-        if named is not None and saved_budget is not None and named > saved_budget:
+        if named is not None and named > saved_budget:
             over = OVER_SAVED.format(
                 asked=display.money(named),
                 saved=display.money(saved_budget),
@@ -371,7 +373,6 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
             )
             return _refused(over)
         max_usd = named if named is not None else saved_budget
-        assert max_usd is not None
         held = str(saved.get("autonomy") or ("full" if saved.get("auto_merge") else "standard"))
         lowered = asked.autonomy is None and held in MERGES_ITSELF and not may_merge
         autonomy = LEVELS[asked.autonomy.strip().lower()] if asked.autonomy else ("standard" if lowered else held)

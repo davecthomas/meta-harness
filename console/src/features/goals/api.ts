@@ -309,7 +309,7 @@ export interface OpenPull {
   why_not: string;
 }
 
-export interface PlanVersion { version: number; source: string; created_by: string; created_at: string; note: string | null; stopped_at: string | null; tasks: number; problems: number }
+export interface PlanVersion { version: number; source: string; created_by: string; created_by_app?: string | null; created_at: string; note: string | null; stopped_at: string | null; tasks: number; problems: number }
 
 // A goal's plan as the planner shows it: its newest version, or none while the first is drafted.
 export interface GoalPlan {
@@ -326,6 +326,8 @@ export interface GoalPlan {
   approved_at: string | null;
   // Who approved the version (Muxxy for its own approval) and which version it was; null when not known.
   approved_by?: string | null;
+  // The connected app they approved through; null when they did it in Muxxy.
+  approved_by_app?: string | null;
   approved_version?: number | null;
   // An approval is creating the plan's tasks now (plan.created grows as each exists), and why the last one
   // stopped when it did not finish.
@@ -378,6 +380,8 @@ export interface GoalPlan {
     note: string | null;
     created: Record<string, string>;
     created_by: string;
+    // The connected app they made it through; null when they did it in Muxxy.
+    created_by_app?: string | null;
     created_at: string;
     // The model call that wrote this version; null when it is not known, and for a version a person edited.
     provenance?: CallProvenance | null;

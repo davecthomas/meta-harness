@@ -61,7 +61,7 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.trackers.own import SCHEME as OWN
-from meta_harness.work import Work
+from meta_harness.work import Work, current
 
 log = logging.getLogger("meta_harness.planner")
 # How long a read of the plan waits for an ended planning task's plan to be collected before it answers with
@@ -201,10 +201,6 @@ class ReplanIn(BaseModel):
     # The version the person read and asks to have planned again. Sent, the run starts only when it is still the
     # newest (plans.NotNewest). Left out, as the console leaves it, the newest version is planned again.
     version: int | None = None
-    # Whether a connected app asks (edge/connect_plans.py), which the planner cannot tell from the console by
-    # itself. Its note then answers no question about a task that loosens a guard, and the goal is planned again
-    # only while its plan waits for approval.
-    from_app: bool = False
 
 
 class GapDismissIn(BaseModel):
@@ -262,9 +258,9 @@ MUXXY_ACTORS = ("planner", "muxxy")
 
 
 def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
-    """Who approved the goal's plan last, and which version: the newest plan_approved event. Muxxy's own
-    approval reads as Muxxy. A plan with no approval is not looked up. Events that cannot be read give nothing, and the page still shows the plan."""
-    nobody: dict = {"approved_by": None, "approved_version": None}
+    """Who approved the goal's plan last, and which version: the newest plan_approved event. `approved_by_app`
+    is the connected app they approved through, null when they did it in Muxxy. Muxxy's own approval reads as Muxxy. A plan with no approval is not looked up. Events that cannot be read give nothing, and the page still shows the plan."""
+    nobody: dict = {"approved_by": None, "approved_by_app": None, "approved_version": None}
     if not approved:
         return nobody
     try:
@@ -288,6 +284,7 @@ def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
             log.warning("goal %s: could not read Muxxy's plan steps: %s", goal_id, err, extra={"problem": "defect"})
     return {
         "approved_by": ("Muxxy" if own else actor) or None,
+        "approved_by_app": None if own else (last.get("tags") or {}).get("app"),
         "approved_version": int(version) if version is not None else None,
     }
 
@@ -575,13 +572,13 @@ def register(
         offers Plan again (goal_moves.replannable). A note is saved as a change: a start refused after that answers
         with `said`, why no run started, and the note stays saved (goal_changes_apply.revise).
 
-        A connected app's ask (`from_app`) is refused for a goal whose plan does not wait for approval, since
+        A connected app's ask (Work.app) is refused for a goal whose plan does not wait for approval, since
         planning a started goal again holds up its work. Its note answers no question."""
         goal = load(goal_id, access_levels.CHANGE)
         if goal["status"] == goal_types.REVIEWING:
             # It has no plan yet: its document changes where it lives, and Review again reads it.
             raise errors.NotNow(plain_words.REVIEW_FIRST)
-        from_app = bool(body and body.from_app)
+        from_app = bool(current().app)
         held = body.version if body else None
         if from_app:
             await asyncio.to_thread(waits_for_approval, goal)
@@ -986,7 +983,7 @@ def register(
         """Carries on each approval a stopped planner left, as the person who approved it: a deploy restarts the
         planner while plans are approved, and the person was told nothing more was needed. Returns the goals."""
 
-        def left() -> list[tuple[str, str, bool, int]]:
+        def left() -> list[tuple[str, str, bool, int, str | None]]:
             with db.session(autocommit=True) as conn:
                 return plans.resumable_approvals(conn)
 
@@ -995,7 +992,7 @@ def register(
                 plans.end_approval(conn, goal_id, why)
 
         resumed: list[str] = []
-        for goal_id, who, track, version in await asyncio.to_thread(left):
+        for goal_id, who, track, version, through in await asyncio.to_thread(left):
             # Each on its own: one goal that cannot be read holds no other goal's claim.
             try:
                 goal = await asyncio.to_thread(load, goal_id)
@@ -1007,7 +1004,7 @@ def register(
                     end, goal_id, f"the planner restarted, and could not carry the approval on: {err}. Approve again"
                 )
                 continue
-            with Work.for_goal(goal).run():
+            with Work.for_goal(goal).through(through).run():
                 # Held to the version its claim names: one saved since is not what the person approved.
                 started_approval(goal_id, who, track, passes.once, version)
             resumed.append(goal_id)

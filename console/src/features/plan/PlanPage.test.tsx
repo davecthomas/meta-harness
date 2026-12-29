@@ -187,10 +187,11 @@ test("open questions show a few and count the rest", () => {
 
 test("the history lists the plan's versions, newest first, and is left out for a single one", () => {
   const v = (version: number, source: string, by: string, tasks: number) => ({ version, source, created_by: by, created_at: "2026-11-25T10:00:00Z", note: null, stopped_at: version === 1 ? "turns" : null, tasks, problems: 0 });
-  const { unmount } = shown(<History versions={[v(1, "planned", "planner", 44), v(2, "edited", "dave", 45)]} />);
+  const { unmount } = shown(<History versions={[v(1, "planned", "planner", 44), v(2, "edited", "dave", 45), { ...v(3, "edited", "dave", 46), created_by_app: "Claude" }]} />);
   const items = screen.getByTestId("plan-history").textContent ?? "";
   expect(items.indexOf("Version 2")).toBeLessThan(items.indexOf("Version 1"));
   expect(items).toContain("Edited by dave · 45 tasks");
+  expect(items).toContain("Edited by dave, using Claude · 46 tasks");
   expect(items).toContain("stopped at its turns limit");
   unmount();
   shown(<History versions={[v(1, "planned", "planner", 44)]} />);
