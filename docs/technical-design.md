@@ -1467,7 +1467,10 @@ is a stop after `plan` (`goal_types.asked_stop`). Only the request carries it: `
 - `goal_types.worked_out` works a new goal's type out from its fields. A watch of System health's label on a
   sysadmin goal is `self_healing` (`goal_types.is_self_healing`, which `self_healing.is_goal` asks), and any other
   watch is `watch`. A saved specification makes `spec`, a planned modality makes `describe`, and the rest are
-  `issues`. Every goal stores its type: the create route stores one, and each goal from before types had its type
+  `issues`. New goal names the modality. A request that names none, as one made by voice does, gets it from
+  `goal_types.asked_modality` as the create route begins: a planned one when it gives a description and nothing to
+  work on (a label, issues, a specification, a pull request, or a tracker's assigned issues), so it makes a `describe`
+  goal. Every goal stores its type: the create route stores one, and each goal from before types had its type
   stored as the planner started. A row with none, which only `store.create` makes, works as its fields make it.
 - `goal_types.stop_from` gives the stored stop when the type offers it, else the type's last stage.
 - `goal_types.stage_from` works the stage out from the status and the plan: `plan` before the plan's approval and
@@ -1958,15 +1961,15 @@ action `no_repo_found` (`planner/actions.py`) tells the goal's owner that Muxxy 
 the Change goal page at its repos step. The Repos row of the goal's Overview shows the repos and Muxxy's reasons.
 
 A console user may also create a goal with no repos. `POST /v1/goals` allows that only with their own GitHub
-access (`owners.asking()` is set and GitHub sign-in is set up), for a goal planned from its description or from a
-specification sent as text, and with no picked issues. Any other request with no repos is refused with "Pick its
-repos: a goal that takes issues by label or by key, or plans from a specification issue, needs them." A goal that
-watches a label is not refused ("Watching a label", below). For an
-allowed request the route calls `repo_pick.pick` under the request's `Work` before it saves, with the goal's
-title, statement and specification text, then saves the goal with the picked repos and sets their
-`repo_reasons`. When the pick fails or names no repo, the route refuses the request with the pick's reason and
-saves nothing, so a stored goal always has a repo. New goal leaves Repositories optional for these goals, and
-the goal page shows each picked repo's reason.
+access (`owners.asking()` is set and GitHub sign-in is set up), for a goal planned from its description or from
+a specification sent as text, or one with picked issues. A request that gives only a description is planned from
+it ([Goal types](#goal-types)). Any other request with no repos is refused with "Pick its repos: a goal that
+takes issues by label or by key, or plans from a specification issue, needs them." A goal that watches a label
+is not refused ("Watching a label", below). For an allowed request the route calls `repo_pick.pick` under the
+request's `Work` before it saves, with the goal's title, statement and specification text, then saves the goal
+with the picked repos and sets their `repo_reasons`. When the pick fails or names no repo, the route refuses the
+request with the pick's reason and saves nothing, so a stored goal always has a repo. New goal leaves
+Repositories optional for these goals, and the goal page shows each picked repo's reason.
 
 **An issue whose code is in another repo** (`planner/issue_repo.py`). A goal's repos can be wrong for one of its
 issues: New goal fills in the last goal's repos, and a Jira issue that names no repo takes the goal's one repo
@@ -3414,6 +3417,12 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   their titles (`which`) and Muxxy asks which. With no name a tool answers about the one the conversation is
   on: the goal or task a tool last spoke of, or the one on the person's open page since (the `page` frame). So
   "this goal", "it" and "tell me more" need no name.
+- **A goal by voice** (`planner/talk_actions.py`). Muxxy creates a goal through the create route, as the person. One
+  that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
+  types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or
+  an input it cannot take), the planner sends the console an `open` frame for New goal, as Muxxy sends one for any
+  page it opens. Muxxy then says why the goal was not created and that New goal is open. The form opens with nothing
+  filled in, and one the person has already started keeps its answers. When another system failed, nothing opens.
 - **What to say next.** After each tool call the planner sends the console `suggest`: up to four short things
   the person can say, from what the tool returned. After a need: "Tell me more" and "Next". After the goals:
   one to ask about by title. After a goal: "What is in its plan?". After an answer that asks which: the titles.

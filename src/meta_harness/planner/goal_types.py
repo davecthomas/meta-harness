@@ -475,6 +475,15 @@ def stop_fields(stop: str) -> dict[str, Any]:
     return {"stops_after": stop}
 
 
+def asked_modality(modality: str | None, names_work: bool) -> str:
+    """The modality of a new goal, from what its request gives: the one it names, else the one its other fields make
+    it. A request that names something to work on (names_work: a label, issues, a document, a pull request) is for work
+    that exists. One that gives only a description is planned from it, as New goal's description card asks for."""
+    if modality is not None:
+        return modality
+    return "fix" if names_work else "feature"
+
+
 def asked_stop(stops_after: str | None, plan_only: bool | None) -> str | None:
     """The stage a new goal's request asks it to stop after: its stops_after. A New goal page loaded before
     stops_after, its form half filled, is not reloaded by a new version and sends only plan_only, and True there asks

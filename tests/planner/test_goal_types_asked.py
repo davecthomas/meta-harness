@@ -223,6 +223,22 @@ def test_a_goal_not_saved_yet_plans_from_text_with_a_specification_or_a_planned_
 
 
 @pytest.mark.parametrize(
+    ("modality", "names_work", "asked"),
+    [
+        # A request that names no modality: its description alone is planned from, and work it names is worked on.
+        (None, False, "feature"),
+        (None, True, "fix"),
+        # One the request names stands, whatever else it gives.
+        ("fix", False, "fix"),
+        ("feature", True, "feature"),
+        ("nope", False, "nope"),
+    ],
+)
+def test_a_request_that_names_no_modality_gets_the_one_its_other_fields_make(modality, names_work, asked):
+    assert goal_types.asked_modality(modality, names_work) == asked
+
+
+@pytest.mark.parametrize(
     ("goal", "ending"),
     [
         # Paused at its stop after plan, once the plan is approved.

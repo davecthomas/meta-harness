@@ -604,7 +604,7 @@ def test_a_goal_that_asks_takes_an_issue_assigned_to_the_meta_harness_with_no_la
     # With neither a label, picked issues nor assigned ones, a goal has nothing to take in.
     refused = client.post(
         "/v1/goals",
-        json={"statement": "Fix bugs", "repos": [REPO], "tracker_settings": {"project": "VL"}},
+        json={"statement": "Fix bugs", "repos": [REPO], "modality": "fix", "tracker_settings": {"project": "VL"}},
         headers=OPERATOR,
     )
     assert refused.status_code == 422 and "assigned to Muxxy" in refused.json()["detail"]

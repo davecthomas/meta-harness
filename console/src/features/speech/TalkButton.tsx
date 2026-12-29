@@ -4,6 +4,7 @@ import { ActionIcon, Popover, Tooltip } from "@mantine/core";
 import { useAccess } from "../../access";
 import { api } from "../../api";
 import { givenBy, keysShown } from "../../commands";
+import { anyUnsaved } from "../../components/UnsavedChanges";
 import { useData } from "../../data";
 import { FEATURES } from "../index";
 import { speechApi } from "./api";
@@ -66,10 +67,12 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
       const [path, query = ""] = address.split("?");
       const route = FEATURES.flatMap((f) => f.routes).find((r) => matchPath({ path: r.path, end: true }, path));
       if (!route || (route.area && !access.reads(route.area))) return false;
+      // Already open, with something unsaved: New goal opened again would drop what the person has filled in.
+      if (!query && path === pathname && anyUnsaved()) return true;
       navigate(query ? `${path}?${query}` : path);
       return true;
     },
-    [access, navigate],
+    [access, navigate, pathname],
   );
   useEffect(() => conversation.can({ pages, open: openPage }), [conversation, pages, openPage]);
 

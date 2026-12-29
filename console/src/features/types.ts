@@ -29,8 +29,9 @@ export interface Feature {
     // The sends the page's forms run, which the page's command names (commands.ts Command.names).
     names?: readonly SendName[];
   }[];
-  // A page the navigation cannot hold: one that takes a goal or a task, beside its route. The address keeps `:goal` or
-  // `:task` where the id goes, and `takes` says which (the planner's shape).
+  // A page the features' navigation does not hold, beside its route: New goal, whose button the pane draws itself, or
+  // one that takes a goal or a task. The address keeps `:goal` or `:task` where the id goes, and `takes` says which (the
+  // planner's shape).
   pages?: {
     label: string;
     says: string;

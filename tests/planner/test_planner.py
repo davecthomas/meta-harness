@@ -1178,7 +1178,8 @@ def test_a_goal_made_from_picked_issues_with_no_label_takes_in_only_those(api, p
 
 
 def test_a_goal_needs_a_label_or_picked_issues(api):
-    refused = api.post("/v1/goals", json={"statement": "Nothing.", "repos": [REPO]}, headers=OPERATOR)
+    over_issues = {"statement": "Nothing.", "repos": [REPO], "modality": "fix"}
+    refused = api.post("/v1/goals", json=over_issues, headers=OPERATOR)
     assert refused.status_code == 422 and "label" in refused.text
 
 

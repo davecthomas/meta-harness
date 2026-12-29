@@ -12,6 +12,7 @@ import { fakeTalk, PCM, type FakeTalk } from "./fakeTalk";
 import { talk, whyNot } from "./talk";
 import { TalkButton } from "./TalkButton";
 import { AccessProvider, useServedAccess } from "../../access";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 
 // The access the console reads from GET /v1/me, as App provides every page (access.ts).
 function FromMe({ children }: { children: ReactNode }) {
@@ -42,6 +43,12 @@ function Go({ to }: { to: string }) {
   return <button onClick={() => navigate(to)}>go</button>;
 }
 
+// New goal with something filled in, which it would drop if it were opened again.
+function HalfFilled() {
+  useUnsavedChanges({ dirty: true, describe: "the new goal", discard: () => undefined });
+  return <Where />;
+}
+
 // The header's button on a fake conversation, for a person Muxxy says `may` talk or not. The conversation holds
 // the same answer against a press as the console's own does (talk.ts). send: answers a send, in place of `{}`. task:
 // answers a read of task t-1.
@@ -64,6 +71,7 @@ function show(
         <FromMe><TalkButton conversation={fake.conversation} /></FromMe>
         <Routes>
           <Route path="/" element={<Go to="/goals/g-1" />} />
+          <Route path="/goals/new" element={<HalfFilled />} />
           <Route path="/goals/:goalId" element={<><p>the goal</p><Where /></>} />
           <Route path="/sysadmin/logs" element={<Where />} />
           <Route path="/tasks/:taskId" element={<p>the task</p>} />
@@ -367,6 +375,17 @@ test("an open frame opens a console route as a link does, tab included, and answ
   // Logs is an area this person lacks.
   expect(await ask("o-4", "/sysadmin/logs")).toEqual({ type: "opened", id: "o-4", ok: false });
   expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
+});
+
+test("New goal opened again keeps what the person has filled in", async () => {
+  const fake = show();
+  const socket = await turnOn(fake);
+  hear(fake, { type: "open", id: "o-1", address: "/goals/new?step=3&from=describe" });
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/new?step=3&from=describe"));
+
+  hear(fake, { type: "open", id: "o-2", address: "/goals/new" });
+  await waitFor(() => expect(sent(socket.sent).filter((frame) => frame.type === "opened")).toContainEqual({ type: "opened", id: "o-2", ok: true }));
+  expect(screen.getByTestId("where").textContent).toBe("/goals/new?step=3&from=describe");
 });
 
 test("an open frame opens Logs for a sysadmin", async () => {
