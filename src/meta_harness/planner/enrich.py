@@ -161,16 +161,18 @@ def check_settings() -> None:
 
 def prompt(known: Known, max_issues: int) -> prompts.Prompt:
     """The model's input: the facts, then the statement, each between markers
-    (config/prompts/improve-goal-input.txt)."""
+    (config/prompts/improve-goal-input.txt). A fact the goal lacks is left out: given an empty title, label and
+    list of issues, the model wrote a sentence into the statement saying the goal had none."""
     facts = {
-        "title": known.title or None,
+        "title": known.title,
         "repos": known.repos,
-        "tracker": known.tracker or None,
-        "project": known.project or None,
-        "label": known.label or None,
+        "tracker": known.tracker,
+        "project": known.project,
+        "label": known.label,
         "issues": [{**issue, "body": (issue.get("body") or "")[:BODY_CHARS]} for issue in known.issues[:max_issues]],
     }
-    return prompts.render("improve-goal-input", facts=json.dumps(facts, indent=1), statement=known.statement.strip())
+    given = {name: value for name, value in facts.items() if value}
+    return prompts.render("improve-goal-input", facts=json.dumps(given, indent=1), statement=known.statement.strip())
 
 
 def fitted(statement: str) -> str:

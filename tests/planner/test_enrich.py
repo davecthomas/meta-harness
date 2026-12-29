@@ -294,6 +294,32 @@ def test_goal_enrich_settings_are_checked(monkeypatch):
             enrich.check_settings()
 
 
+def test_the_model_is_given_only_the_facts_the_goal_has():
+    """Given an empty title, label and list of issues, the model wrote into the statement that the goal had none."""
+    bare = enrich.prompt(enrich.Known(statement="Show a throbbing indicator.", repos=["acme/web"]), 5).text
+    assert json.loads(bare.split("--- facts ---")[1].split("--- end of facts ---")[0]) == {"repos": ["acme/web"]}
+
+    issue = {"ref": "jira:WEB-11", "title": "Saving twice makes two records", "body": "Two orders are created."}
+    whole = enrich.Known(
+        statement="Fix saving.",
+        title="Save bugs",
+        repos=["acme/web"],
+        tracker="jira",
+        project="WEB",
+        label="save-bugs",
+        issues=[issue],
+    )
+    given = json.loads(enrich.prompt(whole, 5).text.split("--- facts ---")[1].split("--- end of facts ---")[0])
+    assert given == {
+        "title": "Save bugs",
+        "repos": ["acme/web"],
+        "tracker": "jira",
+        "project": "WEB",
+        "label": "save-bugs",
+        "issues": [issue],
+    }
+
+
 def test_a_long_statement_is_cut_at_a_sentence():
     text = "One sentence. " * 400
     cut = enrich.fitted(text)
