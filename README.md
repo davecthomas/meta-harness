@@ -512,12 +512,18 @@ same address.
 
 Your browser opens Muxxy. Sign in with Google and press **Allow**. There is no key to copy.
 
-| Tool | Does |
-|---|---|
-| `list_repos`, `list_goals` | List your repos and your open goals |
-| `create_goal` | Creates a goal from issues, a document, a description, a watched label or a pull request |
-| `get_plan`, `edit_plan`, `plan_again`, `approve_plan` | Read, change and approve a goal's plan |
-| `get_progress` | Shows where each task stands |
+The server gives an app these eight tools:
+
+| Tool | What it does | Can it spend money? |
+|---|---|---|
+| `list_repos` | Lists the repos you can name in a goal | No |
+| `list_goals` | Lists your open goals, each with its status and a link | No |
+| `create_goal` | Creates a goal from issues, a document, a description, a watched label or a pull request | Yes, up to the goal's budget |
+| `get_plan` | Shows a goal's plan: its tasks, open questions and what it may cost | No |
+| `edit_plan` | Changes, adds or removes tasks in a plan | No |
+| `plan_again` | Has Muxxy plan the goal again, with a note on what to change | Yes, for the planning run |
+| `approve_plan` | Approves a plan, which starts the work | Yes, up to the goal's budget |
+| `get_progress` | Shows where each task stands, its pull request and why it stopped | No |
 
 An app can't spend more than your saved budget on a goal, and it creates at most 10 goals in
 24 hours. It can't create or approve goals that merge themselves unless you allow that in
