@@ -527,7 +527,7 @@ def create_app(
     # Added last, so it is outermost: it compresses a JSON answer for a browser that takes it, and leaves a stream.
     app.add_middleware(GZipMiddleware, exclude_content_types=("text/event-stream",))
 
-    def signed_in(request: Request) -> tuple[str, JSONResponse | None]:
+    def signed_in(request: Request) -> tuple[str, Response | None]:
         """Who is asking, and the refusal to send when they may not. With Google sign-in on, only a
         valid session counts; locally, MH_CONSOLE_DEV_IDENTITY names the operator."""
         if verify is not None:

@@ -212,7 +212,10 @@ class Connections:
             # The retries logged each try. The error is not chained: what a log holds of it could hold a hash.
             raise PlannerAway(*PLANNER_AWAY) from None
         except remote.Refused:
-            log.error("The planner refused the edge's %s %s for a connected app", method, path)
+            # A sibling service's refusal: its older code while a deploy runs both, or a key the two do not share.
+            log.error(
+                "The planner refused the edge's %s %s for a connected app", method, path, extra={"problem": "outside"}
+            )
             raise PlannerAway(*PLANNER_AWAY) from None
 
     async def make(self, owner: str, app: str) -> str:
