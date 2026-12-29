@@ -19,6 +19,7 @@ import { keysApi } from "./features/keys/api";
 import { speechApi } from "./features/speech/api";
 import { narrativesApi } from "./features/narratives/api";
 import { celebrateApi } from "./features/celebrate/api";
+import { connectApi } from "./features/connect/api";
 
 // No page calls the service itself: it shows a described read with useData and runs a described send with
 // useAction (data.test.tsx), so `call` stays here.
@@ -155,6 +156,8 @@ export interface Goal {
   max_parallel?: number | null;
   priority: number;
   created_by: string;
+  // The connected app they created it through, by the name it gave itself; null when they did it in Muxxy.
+  created_by_app?: string | null;
   // Who owns the goal, by email, and by the name the Goals page's User column shows: their first name, else their
   // email, or Sysadmin for a goal no person owns.
   owner?: string;
@@ -591,7 +594,7 @@ export const api = {
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
   // Read before anyone is signed in, when no stream is open.
-  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config", { on: [] }),
+  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null; mcp_address?: string | null }>("/auth/config", { on: [] }),
   signIn: (credential: string) =>
     send<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }, { changes: [{ kinds: ["account"] }] }),
   signOut: () => send<{ signed_out: boolean }>("/auth/logout", { method: "POST" }, {}),
@@ -663,6 +666,7 @@ export const api = {
   ...speechApi,
   ...narrativesApi,
   ...celebrateApi,
+  ...connectApi,
 };
 
 // One server-sent-event stream for many tasks: the event service's tail, filtered by task ids.

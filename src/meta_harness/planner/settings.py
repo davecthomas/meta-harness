@@ -87,6 +87,9 @@ class UserSettings(BaseModel):
     appearance: Literal["light", "dark", "system"] = "system"
     # Browser notifications for new inbox items, once the operator allows them in the browser.
     notifications: bool = False
+    # Whether an app the user connected may create and approve goals that merge with nobody asked, which are Assertive
+    # and YOLO ones. The app's tools hold it (edge/connect_goals.py, connect_plans.py), and only the console sets it.
+    apps_may_merge: bool = False
 
 
 def read(conn: psycopg.Connection, identity: str) -> UserSettings:

@@ -97,15 +97,34 @@ def _cut(text: str, most: int) -> str:
     return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
 
+# What an address that names no pull request is told.
+NOT_AN_ADDRESS = "{pull_request!r} is not a GitHub pull request's address: pick the pull request from the list"
+
+
+def with_statement(data: Any) -> Any:
+    """A new goal's request with a pull request goal's statement, when it names a pull request and leaves the
+    statement out: the words New goal sends for its stop, so a caller that is not New goal need not know them. Any
+    other request as it came.
+
+    Raises:
+        ValueError: The address names no GitHub pull request, so there is no number to write."""
+    if not isinstance(data, dict) or "statement" in data or not isinstance(data.get("pull_request"), str):
+        return data
+    try:
+        _, number = code_hosts.pr_number(data["pull_request"])
+    except code_hosts.CodeHostError as err:
+        raise ValueError(NOT_AN_ADDRESS.format(pull_request=data["pull_request"])) from err
+    words = REVIEW_ONLY if data.get("stops_after") == goal_types.COMMENT else REVIEW_AND_FIX
+    return {**data, "statement": words.format(number=number)}
+
+
 def asked_repo(pull_request: str, repos: list[str]) -> str:
     """The repo a request's pull request is in, once the request names no other: a pull request goal works in that
     repo alone. Raises YoursToFix for a URL that names no GitHub pull request, or another repo beside it."""
     try:
         repo, _ = code_hosts.pr_number(pull_request)
     except code_hosts.CodeHostError as err:
-        raise errors.YoursToFix(
-            f"{pull_request!r} is not a GitHub pull request's address: pick the pull request from the list"
-        ) from err
+        raise errors.YoursToFix(NOT_AN_ADDRESS.format(pull_request=pull_request)) from err
     others = [name for name in repos if name.lower() != repo.lower()]
     if others:
         raise errors.YoursToFix(

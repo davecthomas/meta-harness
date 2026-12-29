@@ -1,3 +1,4 @@
+import { through } from "../connect/through";
 import { draftingSince, planningElapsed } from "./planClock";
 import { TicketText } from "../../components/TicketText";
 import { useNow } from "../../clock";
@@ -593,7 +594,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           ) : (
           <Group gap="sm">
             <Text size="sm">
-              {plannedIn(plan, shown.planning_asked_at, drafting, now)}Version {plan.version}, {plan.source === "planned" ? "made by the planner" : plan.source === "suggested" ? (plan.created_by === "planner" ? "with the planner's own fix" : `the planner's fix, accepted by ${plan.created_by}`) : `edited by ${plan.created_by}`}, {dateTimeWithZone(plan.created_at)}.
+              {plannedIn(plan, shown.planning_asked_at, drafting, now)}Version {plan.version}, {plan.source === "planned" ? "made by the planner" : plan.source === "suggested" ? (plan.created_by === "planner" ? "with the planner's own fix" : `the planner's fix, accepted by ${plan.created_by}`) : `edited by ${through(plan.created_by, plan.created_by_app)}`}, {dateTimeWithZone(plan.created_at)}.
               {base.length > 0 && <> Its new tasks will carry the label <Badge variant="outline" tt="none" radius="sm">{shown.label}</Badge></>}
             </Text>
             {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">The planning task's run</Anchor>}
@@ -804,7 +805,7 @@ function approvedHere(shown: Plan | undefined, version: number): boolean {
 
 // Who approved the version and when, such as "Approved by Muxxy, Dec 18, 2026, 3:05 PM CST".
 function approvalSaid(shown: Plan): string {
-  return `Approved${shown.approved_by ? ` by ${shown.approved_by}` : ""}, ${dateTimeWithZone(shown.approved_at!)}`;
+  return `Approved${shown.approved_by ? ` by ${through(shown.approved_by, shown.approved_by_app)}` : ""}, ${dateTimeWithZone(shown.approved_at!)}`;
 }
 
 // When the version was approved, or else saved. Nothing for one a planning run wrote whose call's time shows below it.
@@ -844,7 +845,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
   }, [replan]);
   const plan = shown?.plan;
   const approved = shown?.approved_at ?? null;
-  const by = shown?.approved_by ? ` by ${shown.approved_by},` : "";
+  const by = shown?.approved_by ? ` by ${through(shown.approved_by, shown.approved_by_app)},` : "";
   if (!plan || (!approved && shown?.decision?.state !== "not_approved")) return null;
   const drafts = inOrder(plan.drafts);
   const items = plan.items ?? [];

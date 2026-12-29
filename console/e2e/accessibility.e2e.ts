@@ -18,7 +18,7 @@ const ROUTES = [
   "/goals/g-1?tab=settings", "/goals/g-1/plan", "/goals/g-1/change", "/tasks", "/tasks?show=all", "/tasks/t-1", "/tasks/t-2?tab=checks", "/tasks/t-9",
   "/repos", "/repos?tab=activity", "/performance", "/config", "/settings", "/setup", "/help",
   "/sysadmin", "/sysadmin/users", "/sysadmin/users?tab=activity", "/sysadmin/pages", "/sysadmin/deploys", "/sysadmin/health", "/sysadmin/logs",
-  "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/scale", "/sysadmin/reviewers", "/github/connected",
+  "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/scale", "/sysadmin/reviewers", "/github/connected", "/connect",
 ];
 // Views a route shows only once a control on it is picked: the route, and the label of the control to pick.
 // The goal's Graph draws each issue with a task as a link, so its tab walk and contrast cover the nodes.

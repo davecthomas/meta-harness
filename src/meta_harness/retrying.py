@@ -12,6 +12,8 @@ What may be sent again depends on whether the service can have acted on the firs
 - A request that may have been acted on (a read timeout, a dropped reply, 500, 502, 504) is repeated only when
   repeating it is harmless: GET, HEAD, OPTIONS, PUT and DELETE, and a POST the client marks with `safe`, such as
   a search.
+- A request its caller marks `ONCE` is repeated only when nothing can have acted on it, whatever its method. A
+  service that stops answers 503 to a request it had begun (`RESTARTING`), so that one is not sent again either.
 - An upload (`Remote.upload`) is passed on as it is read, so it is never whole in memory and is sent once. Its
   caller sends it again from the start.
 
@@ -62,6 +64,10 @@ NOT_SENT_HEADER = "X-MH-Not-Sent"
 # Marks a request whose body is read as it is sent (httpx's `extensions`): remote.Remote.upload sets it. A body like
 # that can be read only once, so the request has one try.
 UPLOAD = "mh_upload"
+# Marks a request that may be acted on once at most (httpx's `extensions`): a save that a repeat would find already
+# made, or a goal a repeat would make twice.
+ONCE = "mh_once"
+
 # Never reached the service, so sending it again cannot do anything twice.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 TURNED_AWAY = frozenset({429, 503})
@@ -144,7 +150,8 @@ class _Tries:
     def __init__(self, request: httpx.Request, policy: Policy, safe: Safe) -> None:
         self.request = request
         self.policy = policy
-        self.repeatable = request.method in SAFE_METHODS or safe(request)
+        self.once = bool(request.extensions.get(ONCE))
+        self.repeatable = not self.once and (request.method in SAFE_METHODS or safe(request))
         self.started = time.monotonic()
         self.attempt = 0
         self.where = f"{request.method} {request.url.host}{request.url.path}"
@@ -199,6 +206,8 @@ class _Tries:
     def after_response(self, response: httpx.Response) -> tuple[bool, float | None]:
         """Whether the response is a transient failure, and the wait before trying again if there is one."""
         status = response.status_code
+        if self.once and response.headers.get(RESTARTING) == "1":
+            return False, None
         told_when = status == 403 and asked_wait(response) is not None
         if status in TURNED_AWAY or told_when or (status in MAYBE_ACTED_ON and self.repeatable):
             return True, self._wait(f"answered {status}", asked_wait(response))

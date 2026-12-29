@@ -28,7 +28,7 @@ def versions(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
     its tasks became issues (`built`). The tasks themselves are left out: `plans.at` reads one version whole."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT version, source, created_by, created_at, note, stopped_at, jsonb_array_length(drafts) AS tasks, "
+            "SELECT version, source, created_by, created_by_app, created_at, note, stopped_at, jsonb_array_length(drafts) AS tasks, "
             "jsonb_array_length(invalid) AS problems, coalesce(created, '{}'::jsonb) <> '{}'::jsonb AS built "
             "FROM planner.plan WHERE goal_id = %s ORDER BY version",
             (goal_id,),

@@ -28,7 +28,7 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from meta_harness import display, kept, owners, passes, remote, retrying, spoken_calls
-from meta_harness.work import Work
+from meta_harness.work import Work, from_app
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.events.client")
@@ -63,7 +63,10 @@ def stable_event_id(*parts: object, since: object = None) -> str:
 
 
 def new_event(event_type: str, source: str, payload: dict[str, Any] | None = None, **fields: Any) -> dict[str, Any]:
-    """An event ready to append: a fresh event_id and the current time, plus any envelope fields."""
+    """An event ready to append: a fresh event_id and the current time, plus any envelope fields. What a person did
+    through a connected app carries the app's name as its `app` tag, so the history tells the two apart."""
+    if app := from_app(fields.get("actor")):
+        fields["tags"] = {**(fields.get("tags") or {}), "app": app}
     return {
         "event_id": str(uuid.uuid4()),
         "event_type": event_type,

@@ -2289,6 +2289,14 @@ REGISTRY: list[EventType] = [
         _object({"login": {"type": "string"}, "scopes": {"type": "string"}}, ["login"]),
     ),
     EventType("github_disconnected", 1, _object({})),
+    # A person connected an AI app, such as Claude Code, to Muxxy, or disconnected it (planner/connections_api.py).
+    # The actor is the person. app: the name the app gave itself. Never a token.
+    *(
+        EventType(
+            name, 1, _object({"app": {"type": "string"}, "connection": {"type": "string"}}, ["app", "connection"])
+        )
+        for name in ("app_connected", "app_disconnected")
+    ),
     # New goal showed an operator an open goal like the one they were writing, or the operator said what it is
     # (planner/similar_goals.py). answer: shown, opened, not_duplicate, same_work, different. The cut-off is
     # set from these. The new goal's description is never recorded.
@@ -2634,6 +2642,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "filed_issue_pickup": ("issue", "needs"),
     "follow_ups_added": ("goal",),
     "follow_ups_filed": ("goal",),
+    "app_connected": ("account",),
+    "app_disconnected": ("account",),
     "github_connected": ("account", "needs"),
     "github_disconnected": ("account", "needs"),
     # Whose GitHub connection a goal acts as decides whether it asks for a missing permission (actions.for_scopes).

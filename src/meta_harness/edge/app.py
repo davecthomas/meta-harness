@@ -94,6 +94,8 @@ from meta_harness import environment
 from meta_harness import inbound
 from meta_harness import user_keys
 from meta_harness.edge import talk
+from meta_harness.edge import connect_goals, connect_mcp, connect_oauth, connect_plans, connect_progress
+from meta_harness.edge import connect_tokens, connect_tools
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -526,7 +528,7 @@ def create_app(
     # Added last, so it is outermost: it compresses a JSON answer for a browser that takes it, and leaves a stream.
     app.add_middleware(GZipMiddleware, exclude_content_types=("text/event-stream",))
 
-    def signed_in(request: Request) -> tuple[str, JSONResponse | None]:
+    def signed_in(request: Request) -> tuple[str, Response | None]:
         """Who is asking, and the refusal to send when they may not. With Google sign-in on, only a
         valid session counts; locally, MH_CONSOLE_DEV_IDENTITY names the operator."""
         if verify is not None:
@@ -539,11 +541,16 @@ def create_app(
             who = local_identity
             if not who:
                 return "", JSONResponse({"detail": "nobody is signed in: set MH_CONSOLE_DEV_IDENTITY"}, status_code=401)
+        return who, on_the_list(who)
+
+    def on_the_list(who: str) -> Response | None:
+        """The refusal for a person the user list does not let in, or None for one it does. Asked on every
+        request, so a person taken off the list is refused at once, whatever they still hold."""
         if not users.ready():
-            return who, not_ready()
+            return not_ready()
         if not users.allowed(who):
-            return who, private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
-        return who, None
+            return private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
+        return None
 
     def not_ready() -> Response:
         """The edge has not read the console's users yet, as on a fresh instance while the planner restarts.
@@ -578,6 +585,8 @@ def create_app(
     def auth_config() -> Response:
         # The version and commit are public: the sign-in footer shows them, and /v1/version needs a session.
         body = {"google_client_id": client_id or None, "version": __version__, "commit": deployed_commit()}
+        # Where an AI app connects, for Settings to show: null where it is the address the console was opened at.
+        body["mcp_address"] = connect_oauth.addresses(origins).resource if origins else None
         return private(JSONResponse(body))
 
     @app.post("/auth/google", openapi_extra=_unspoken(NEEDS_SIGN_IN))
@@ -663,6 +672,25 @@ def create_app(
                 f"A conversation opens only from {origin}.", "Open the console there and press Talk with Muxxy."
             )
         await talk.carry(await inbound.accept(websocket), admit, planner)
+
+    if verify is not None and signing_key and origins:
+        # An AI app signs in as a person (docs/specs/connect-apps.md). With no Google sign-in there is no session
+        # to allow an app from and no key to sign its tokens with, so there are no such routes.
+        signer, connections = connect_tokens.Signer(signing_key), connect_oauth.Connections(planner, key)
+        connect_oauth.register(app, signer, connections, origins, signed_in, foreign)
+        app_signs_in = (signer, connections, connect_oauth.addresses(origins))
+        tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), app_signs_in)
+        as_person = connect_tools.AsThePerson(planner, key)
+        connect_goals.add(tools, as_person, connections, origin)
+        connect_plans.add(tools, as_person, origin)
+        connect_progress.add(tools, as_person, origin)
+    elif verify is None:
+        # A local stack: the tools answer as the console does, as MH_CONSOLE_DEV_IDENTITY, and count no goals.
+        tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), None, local_identity)
+        as_person = connect_tools.AsThePerson(planner, key)
+        connect_goals.add(tools, as_person, None, origin)
+        connect_plans.add(tools, as_person, origin)
+        connect_progress.add(tools, as_person, origin)
 
     @app.post("/auth/logout", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_out() -> Response:

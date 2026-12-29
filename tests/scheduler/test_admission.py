@@ -735,6 +735,32 @@ async def test_a_goal_in_planning_runs_its_planning_task_and_nothing_else(repo):
     assert result.held[other] == "goal g-plan is planning"
 
 
+async def test_a_goal_in_planning_that_spent_to_its_blocking_line_starts_no_planning_task(repo):
+    """Plan again makes a planning task whatever the goal has spent (a person's ask checks no budget in the planner).
+    This hold is what keeps that task from running once the goal's budget is spent. Where budgets only track spend,
+    the planner serves no blocking line and the task starts."""
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g-spent"] = {
+        "status": "planning",
+        "max_usd": "1.00",
+        "budget_mode": "block",
+        "budget_block_at": "1.05",
+    }
+    goals.goals["g-track"] = {"status": "planning", "max_usd": "1.00", "budget_mode": "block", "budget_block_at": None}
+    spent, plans = {}, {}
+    for goal_id in goals.goals:
+        done = tasks.add(f"{repo}-{goal_id}-done", status="ready", goal_id=goal_id)
+        spent[done] = [Decimal("1.05")]
+        plans[goal_id] = tasks.add(f"{repo}-{goal_id}-plan", goal_id=goal_id)
+        tasks.tasks[plans[goal_id]]["task_type"] = "plan"
+    admission, started = _admission(tasks, goals, Events(spent=spent))
+
+    result = await admission.pass_once()
+
+    assert started == [plans["g-track"]]
+    assert "spent $1.05 of its $1.00 budget, and stops at $1.05" in result.held[plans["g-spent"]]
+
+
 async def test_a_goal_reviewing_its_document_runs_only_its_review_and_fix_by_their_kind(repo):
     """In reviewing, the tasks whose kind is the document's review or its fix start (tasks/kinds.py), and no other
     task of the goal: not a plan's review, not an ordinary task, whatever its ref says."""

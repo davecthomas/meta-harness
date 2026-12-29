@@ -86,6 +86,7 @@ BY_TASK = (
 )
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
 BY_OWNER = (
+    "planner.app_connection",
     "planner.talk_line",
     "planner.user_notice",
 )

@@ -2,6 +2,7 @@ import { setVoice } from "../../said";
 import { GitHubSection } from "../github/GitHubConnect";
 import { MyTrust } from "./MyTrust";
 import { ModelKeysSection } from "../keys/ModelKeys";
+import { ConnectedApps } from "../connect/ConnectedApps";
 import { UnderstoodSection } from "../speech/UnderstoodSection";
 import { AccountChoice, TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
 import { RepoSettings } from "./RepoSettings";
@@ -135,6 +136,7 @@ export function SettingsPage() {
       <MyTrust />
       <GitHubSection />
       <ModelKeysSection />
+      <ConnectedApps mayMerge={settings.apps_may_merge ?? false} save={save} />
       <Paper p="md" withBorder maw={720} mb="lg">
         <Title order={2} size="h4" mb="sm">New goal defaults</Title>
         <Facts

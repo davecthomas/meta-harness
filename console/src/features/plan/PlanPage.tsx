@@ -1,3 +1,4 @@
+import { through } from "../connect/through";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { TicketText } from "../../components/TicketText";
 import { Alert, Anchor, Badge, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, Timeline, UnstyledButton } from "@mantine/core";
@@ -359,7 +360,7 @@ export function History({ versions }: { versions: PlanVersion[] }) {
         {[...versions].reverse().map((v) => (
           <Timeline.Item key={v.version} title={<Text size="sm" fw={600}>Version {v.version}</Text>}>
             <Text size="sm" c="dimmed">
-              {MADE_BY[v.source] ?? v.source}{v.source === "edited" ? ` by ${v.created_by}` : ""} · {v.tasks} task{v.tasks === 1 ? "" : "s"} · {dateTimeWithZone(v.created_at)}
+              {MADE_BY[v.source] ?? v.source}{v.source === "edited" ? ` by ${through(v.created_by, v.created_by_app)}` : ""} · {v.tasks} task{v.tasks === 1 ? "" : "s"} · {dateTimeWithZone(v.created_at)}
               {v.stopped_at ? ` · stopped at its ${v.stopped_at} limit` : ""}
             </Text>
           </Timeline.Item>

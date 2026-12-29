@@ -31,14 +31,14 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import call_provenance
+from meta_harness import call_provenance, errors, work
 from meta_harness.planner import person_steps, split_rule
 from meta_harness.trackers import refs as tracker_refs, registry as tracker_registry
 from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 PLAN_COLUMNS = (
-    "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
+    "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_by_app, created_at, items, summary, "
     "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts, later, notes, waits, waits_at, "
     "starts_without"
 )
@@ -66,6 +66,32 @@ OPENINGS = {
     SAME_WORK: "Same work as",
     OTHER_REPO: "In another repo:",
 }
+
+
+class NotNewest(errors.NotNow):
+    """A change or an approval named a plan version, and the plan has a newer one: whoever asked has not read what
+    they would change or approve. A caller reads the class's code (errors.code) to tell it from the other
+    refusals, and reads the plan again. `facts` holds both versions."""
+
+    def __init__(self, named: int, newest: int | None) -> None:
+        self.named, self.newest = named, newest
+        if newest is None:
+            super().__init__(f"this goal has no plan yet, so it has no version {named}.", "Read the plan again")
+        else:
+            super().__init__(
+                f"version {named} is no longer the plan's newest: version {newest} is.",
+                f"Read the plan again and decide on version {newest}",
+            )
+
+    @property
+    def facts(self) -> dict[str, Any]:
+        return {"named": self.named, "newest": self.newest}
+
+
+class ApprovalRunning(errors.NotNow):
+    """Another approval of the plan holds it, and ends on its own. YOLO waits on this class, and a caller of the
+    route reads its code (errors.code), to tell it from a plan that cannot be approved, so the class keeps its
+    name."""
 
 
 # The sizes a plan's task may have been given (sizing.py); any other value is dropped.
@@ -1005,6 +1031,7 @@ def save(
     invalid_facts: dict[str, dict[str, Any]] | None = None,
     later: list[str] | None = None,
     notes: list[str] | None = None,
+    held_to: int | None = None,
 ) -> dict:
     """Saves the plan as the goal's next version. source: planned (from a planning task) or edited.
     stopped_at: the limit its planning run ended at, when it ended at one. invalid_facts: the kind and facts of
@@ -1014,12 +1041,29 @@ def save(
     plan's points for after the release, None to keep those of the version before.
 
     The issues a person chose to start its tasks without stay so in the next version of a plan that still waits,
-    whatever a planning run writes. A person's own edit that names one again takes the choice back."""
+    whatever a planning run writes. A person's own edit that names one again takes the choice back.
+
+    held_to: the version this one was made from, when whoever saves it named one. It is checked once the goal's row
+    is held, so of two saves made from one version only the first is kept. Such a save is also refused while an
+    approval runs: the approval creates the tasks of the version it claimed, and a version saved meanwhile would
+    stand as the goal's approved plan with nobody having approved it.
+
+    Raises:
+        NotNewest: held_to is not the newest version. Nothing is saved.
+        ApprovalRunning: held_to is given, and an approval of the plan is running. Nothing is saved.
+    """
     drafts, items = with_full_refs(drafts, items or [], issues or [])
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         cur.execute("SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s", (goal_id,))
         version = cur.fetchone()["v"] + 1
+        if held_to is not None:
+            if held_to != version - 1:
+                raise NotNewest(held_to, version - 1 or None)
+            if approval(conn, goal_id)["approving"]:
+                raise ApprovalRunning(
+                    "an approval of this plan is running, so the plan cannot change.", "Wait for the approval to end"
+                )
         # A question about a task that loosens a guard is a person's to answer: a planner fix or a revision that
         # leaves it out does not answer it. It goes on into each new version until a person dismisses or answers
         # it, which takes it out of the version it was asked on (dismiss_gap).
@@ -1047,8 +1091,8 @@ def save(
         waits = [{k: v for k, v in w.items() if k != "failed"} for w in stands.get("waits") or [] if w["ref"] in still]
         cur.execute(
             "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, task_id, note, created_by, items, "
-            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts, later, notes, waits, starts_without) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts, later, notes, waits, starts_without, "
+            "created_by_app) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {PLAN_COLUMNS}",
             (
                 goal_id,
@@ -1071,6 +1115,7 @@ def save(
                 Jsonb([str(line).strip() for line in notes if str(line).strip()]),
                 Jsonb(waits),
                 Jsonb(chosen),
+                work.from_app(created_by) or None,
             ),
         )
         return _plan(cur.fetchone())
@@ -1244,21 +1289,44 @@ APPROVAL_CLAIM_MINUTES = 15
 
 
 def claim_approval(
-    conn: psycopg.Connection, goal_id: str, by: str | None = None, track: bool = True, version: int | None = None
+    conn: psycopg.Connection,
+    goal_id: str,
+    by: str | None = None,
+    track: bool = True,
+    version: int | None = None,
+    held: bool = False,
 ) -> bool:
     """Claim the goal's plan for one approval, so two never both create its issues. False while another
     approval holds the claim. The claim keeps who approved, whether into the goal's tracker (track) and the plan
     version they approved, so a planner that restarts under the approval carries it on as they asked
-    (resumable_approvals)."""
+    (resumable_approvals).
+
+    held: the approval is of exactly `version`, which whoever approves named. The goal's row is held first and the
+    newest version read after, in a statement of its own. A save holds that row while it writes the next version
+    (save), and one statement that both waited for the row and read the versions would still see them as they
+    were before it waited, and claim a plan nobody had read.
+
+    Raises:
+        NotNewest: held, and the plan has a newer version. No claim is left.
+    """
     with conn.transaction():
+        hold_goal(conn, goal_id)
         claimed = conn.execute(
             "UPDATE planner.goal SET approving_at = now(), approve_error = NULL, approving_by = %s, "
-            "approving_track = %s, approving_version = %s WHERE id = %s "
+            "approving_track = %s, approving_version = %s, approving_app = %s WHERE id = %s "
             "AND (status = 'planning' OR intake_at IS NOT NULL) "
             "AND (approving_at IS NULL OR approving_at < now() - make_interval(mins => %s))",
-            (by, track, version, goal_id, APPROVAL_CLAIM_MINUTES),
+            (by, track, version, work.from_app(by) or None, goal_id, APPROVAL_CLAIM_MINUTES),
         )
-        return claimed.rowcount == 1
+        if claimed.rowcount != 1:
+            return False
+        if held:
+            row = conn.execute("SELECT max(version) FROM planner.plan WHERE goal_id = %s", (goal_id,)).fetchone()
+            newest = row[0] if row else None
+            if version is None or newest != version:
+                # Raised inside the transaction, which takes the claim back.
+                raise NotNewest(version or 0, newest)
+        return True
 
 
 # A claim a planner carries on after a restart: it names who approved, its goal is still planning or its intake is
@@ -1271,18 +1339,20 @@ _RESUMABLE = (
 )
 
 
-def resumable_approvals(conn: psycopg.Connection) -> list[tuple[str, str, bool]]:
-    """The approvals a stopped planner left that name who approved: the goal, the person and whether into the
-    goal's tracker. Each claim is renewed, so it holds while the planner starting now carries it on."""
+def resumable_approvals(conn: psycopg.Connection) -> list[tuple[str, str, bool, int, str | None]]:
+    """The approvals a stopped planner left that name who approved: the goal, the person, whether into the
+    goal's tracker, the plan version the claim names, which the approval carried on is held to, and the connected app the
+    person approved through, None for none. Each claim is
+    renewed, so it holds while the planner starting now carries it on."""
     with conn.transaction():
         rows = conn.execute(
             "UPDATE planner.goal SET approving_at = now() WHERE approving_at IS NOT NULL AND id IN ("
             + _RESUMABLE
             + ") "
-            "RETURNING id, approving_by, COALESCE(approving_track, true)",
+            "RETURNING id, approving_by, COALESCE(approving_track, true), approving_version, approving_app",
             (APPROVAL_CLAIM_MINUTES,),
         ).fetchall()
-    return [(row[0], row[1], bool(row[2])) for row in rows]
+    return [(row[0], row[1], bool(row[2]), int(row[3]), row[4]) for row in rows]
 
 
 # How often a running approval says it is still alive, well inside APPROVAL_CLAIM_MINUTES: an approval of a large
@@ -1322,7 +1392,7 @@ def end_approval(conn: psycopg.Connection, goal_id: str, error: str | None = Non
     with conn.transaction():
         conn.execute(
             "UPDATE planner.goal SET approving_at = NULL, approve_error = %s, approving_by = NULL, "
-            "approving_track = NULL, approving_version = NULL WHERE id = %s",
+            "approving_track = NULL, approving_version = NULL, approving_app = NULL WHERE id = %s",
             (error, goal_id),
         )
 

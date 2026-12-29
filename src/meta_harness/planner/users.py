@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 from meta_harness import errors
 from meta_harness import work
 from meta_harness.events.client import stable_event_id
-from meta_harness.planner import trust
+from meta_harness.planner import connections, trust
 
 ROLES = ("admin", "muxxy_dev", "user")
 Role = Literal["admin", "muxxy_dev", "user"]
@@ -294,7 +294,10 @@ def deprovision(conn: psycopg.Connection, email: str) -> dict:
             f"RETURNING {COLUMNS}",
             (email,),
         )
-        return _user(cur.fetchone())
+        user = _user(cur.fetchone())
+        # Their connected apps end with their access, so inviting them again brings none back.
+        connections.end_all(conn, email)
+        return user
 
 
 def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int:
