@@ -5,6 +5,8 @@ import { useAction, type Run } from "../../action";
 import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useData } from "../../data";
+import { useSaveSettings } from "../settings/saveSettings";
+import { AppsMayMerge } from "./AppsMayMerge";
 
 // What the edge answers a request it cannot read: one that expired, was changed, or was never its own.
 const NOT_READABLE = 422;
@@ -19,8 +21,11 @@ export function ConnectPage() {
   const { data: found, error, more, status } = useData(request ? api.connectDetails(request) : null);
   const title = found ? `Connect ${found.app} to Muxxy?` : "Connect an app";
   usePageTitle(title);
-  // The person's own setting for every app they connect, so the list below says all this one could do.
-  const mayMerge = useData(api.settings()).data?.apps_may_merge ?? false;
+  // The person's own setting for every app they connect: the list says all this one could do, and the switch under it
+  // changes it here, as Settings does. With the settings unread, the page shows no switch and still connects.
+  const settings = useData(api.settings()).data;
+  const mayMerge = settings?.apps_may_merge ?? false;
+  const save = useSaveSettings();
   // One action for both buttons: while one is carried out, the other waits, and the pair says it is busy.
   const action = useAction();
   // Sends the choice, then the browser to where the edge says: back to the app.
@@ -59,9 +64,10 @@ export function ConnectPage() {
               <List.Item>Create goals, which spend up to your saved budget</List.Item>
               <List.Item>Change a goal's plan, and ask Muxxy to plan it again, which costs money</List.Item>
               <List.Item>Approve a plan, which starts work that spends the goal's budget</List.Item>
-              {mayMerge && <List.Item>Create and approve goals that merge themselves, since you turned that on in Settings</List.Item>}
+              {mayMerge && <List.Item>Create and approve goals that merge themselves</List.Item>}
             </List>
           </div>
+          {settings && <AppsMayMerge mayMerge={mayMerge} save={save} />}
           <Group gap="sm" align="flex-start" aria-busy={action.busy || undefined}>
             <ActionButton action={action} doing="Allowing…" run={choose(api.connectAllow)}>Allow</ActionButton>
             <ActionButton action={action} variant="default" doing="Canceling…" run={choose(api.connectCancel)}>Cancel</ActionButton>

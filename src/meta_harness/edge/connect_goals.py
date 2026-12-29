@@ -173,8 +173,9 @@ STARTED_ALONE = "It has started, and Muxxy approves its plan with nobody asked: 
 MERGES_ALONE = "It merges its pull requests with nobody asked, as the person allowed in Settings."
 NOT_STARTED = "{title} is saved and not started. Open {link} to start it."
 LOWERED = (
-    "It runs at Standard: your saved autonomy is {saved}, which merges with nobody asked. You can raise it on the "
-    "goal's page."
+    "It runs at Standard: your saved autonomy is {saved}, which merges with nobody asked, and your apps may not create "
+    "such goals. You can raise this one on its page. To use {saved} from your apps, turn on Goals that merge "
+    "themselves in Settings, under Connected apps: {settings}"
 )
 
 
@@ -417,11 +418,12 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
         # A pull request goal merges by where it stops, and any other by its level (planner/goal_types.py `merging`).
         alone = goal.get("stops_after") == "merge" if asked.start == "pull_request" else autonomy in MERGES_ITSELF
         going = STARTED_ALONE if autonomy == APPROVES_ITSELF else STARTED
+        apps_switch = page(ctx, "/settings#connected-apps")
         lines = [
             MADE.format(title=title, budget=display.money(max_usd), level=LEVEL_NAMES[autonomy]),
             going.format(link=link) if started else NOT_STARTED.format(title=title, link=link),
             *([MERGES_ALONE] if alone else []),
-            *([LOWERED.format(saved=LEVEL_NAMES[held])] if lowered else []),
+            *([LOWERED.format(saved=LEVEL_NAMES[held], settings=apps_switch)] if lowered else []),
             *facts["said"],
         ]
         return Said("\n".join(lines), facts, ended=f"made goal {made['id']}")

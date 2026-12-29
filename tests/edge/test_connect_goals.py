@@ -484,6 +484,8 @@ def test_autonomy(tmp_path, saved, named, sent, says):
     assert goal["autonomy"] == sent and "auto_merge" not in goal
     assert made["facts"]["autonomy"] == sent
     assert (says in made["text"]) if says else ("saved autonomy" not in made["text"])
+    # A goal lowered to Standard says where the person lets their apps use the level they saved.
+    assert ("/settings#connected-apps" in made["text"]) is bool(says)
 
 
 def allowing(saved: dict[str, Any], **answers: Any) -> Planner:

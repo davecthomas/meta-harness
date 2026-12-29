@@ -64,7 +64,8 @@ routes beside it. The first address in `MH_CONSOLE_ORIGIN` is the console origin
    wrote cannot send the code to them. The page signs the person in if needed. It is a page of the console because the
    session cookie is `SameSite=Strict`, so the first request that comes from another site has no session.
 4. The page shows the app's name, the host it returns to, who is signed in, and what the app will be able to do. It
-   says the name is the app's own claim. For a return to this computer it warns to go on only if the person just
+   says the name is the app's own claim. It has the switch for goals that merge themselves (below), as Settings does.
+   For a return to this computer it warns to go on only if the person just
    started this. **Allow** and **Cancel**. Allow is a change like any other, taken only from the console's own address.
 5. Allow makes a connection and gives the app a code. The app trades the code for tokens.
 
@@ -117,7 +118,8 @@ out.
 - **How many.** A person's apps may create at most 10 goals in 24 hours. Each may start a paid planning run, and an app
   can repeat itself.
 - **Autonomy.** Chill or Standard: the one named, else the saved one. Assertive and YOLO are refused when named, since
-  both merge with nobody asked. A saved Assertive or YOLO becomes Standard, and the answer says so. The person can
+  both merge with nobody asked. A saved Assertive or YOLO becomes Standard, and the answer says so, with a
+  link to the switch. The person can
   raise it in the console, or let their apps use those levels (below).
 - **Repos.** The ones named, else the saved ones, else Muxxy picks, where New goal lets it.
 - **Starting.** Issues, a document and a description start at once: each waits for an approved plan. A watched label
@@ -143,8 +145,9 @@ name the person and the app.
 
 ### Goals that merge themselves
 
-Settings, under Connected apps, has a switch: **Let connected apps create and approve goals that merge themselves**. It
-is off until the person turns it on, and it covers every app they connect. It is `apps_may_merge` in their own settings
+Settings, under Connected apps, has a switch: **Let connected apps create and approve goals that merge themselves**. The
+Allow page has it too, so a person who works in those levels can turn it on as they connect. Pressing Allow alone never
+turns it on. It is off until the person turns it on, and it covers every app they connect. It is `apps_may_merge` in their own settings
 (`planner/settings.py`). An app cannot set it, since its token opens only the tools, and each change to it is recorded.
 
 With it on:

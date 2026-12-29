@@ -69,11 +69,49 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(sent).toEqual([{ path: "/auth/connect/details", body: { request: REQUEST } }]);
 });
 
-test("a person who lets apps make goals that merge themselves is told this app can too", async () => {
+const MERGES = "Create and approve goals that merge themselves";
+const mergeSwitch = () => screen.findByRole("switch", { name: "Let connected apps create and approve goals that merge themselves" });
+
+test("a person who lets apps make goals that merge themselves is told this app can too, with the switch on", async () => {
   edge({ "/v1/me/settings": () => respond({ planner: { repos: [] }, apps_may_merge: true }) });
   show();
 
-  expect(await screen.findByText("Create and approve goals that merge themselves, since you turned that on in Settings")).toBeTruthy();
+  expect(await screen.findByText(MERGES)).toBeTruthy();
+  expect(((await mergeSwitch()) as HTMLInputElement).checked).toBe(true);
+});
+
+test("the switch for goals that merge themselves is off until the person turns it on here, which saves it", async () => {
+  let saved = { planner: { repos: ["acme/web"] }, apps_may_merge: false };
+  const sent = edge({ "/v1/me/settings": () => respond(saved) });
+  const answered = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/settings" && init?.body) saved = JSON.parse(String(init.body));
+    return answered(url, init);
+  });
+  show();
+  const field = (await mergeSwitch()) as HTMLInputElement;
+  expect(field.checked).toBe(false);
+  expect(screen.queryByText(MERGES)).toBeNull();
+
+  fireEvent.click(field);
+
+  expect(await screen.findByText(MERGES)).toBeTruthy();
+  // The one setting changes and the rest are sent as they were.
+  expect(sent.filter((each) => each.path === "/v1/me/settings")).toEqual([
+    { path: "/v1/me/settings", body: { planner: { repos: ["acme/web"] }, apps_may_merge: true } },
+  ]);
+});
+
+test("Allow alone leaves the switch as it was", async () => {
+  const sent = edge({ "/v1/me/settings": () => respond({ planner: { repos: [] }, apps_may_merge: false }) });
+  const went = leaving();
+  show();
+  await mergeSwitch();
+
+  fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+
+  await waitFor(() => expect(went).toEqual([ALLOWED]));
+  expect(sent.map((each) => each.path)).toEqual(["/auth/connect/details", "/auth/connect/allow"]);
 });
 
 test("Allow sends the browser to the address in the edge's answer", async () => {
