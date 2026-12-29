@@ -8,6 +8,7 @@ import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
 import { pullOf, type PullPick } from "../PullRequestPick";
 import { moneyShort } from "../../../display";
+import { withSetting } from "../../trackers/GoalTrackerFields";
 import { isSource, offers, type Source } from "./sources";
 
 export type LabeledIssue = LabelIssue & { repo: string };
@@ -220,6 +221,19 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const madeLine = stopNamed && source !== "self_healing" ? [madeAnswer, stopNamed].filter(Boolean).join(" · ") : madeAnswer;
   const runsAnswer = `${stopNamed && source === "self_healing" ? `${stopNamed} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
 
+  // Picks where the goal stops. A goal that stops before its plan makes no work items, so it starts with no epic.
+  // Moving the stop back to the plan or the build offers the epic again.
+  function chooseStop(next: Stage): void {
+    setStopAfter(next);
+    const before = (stage: Stage | null) => stage !== null && stages.indexOf(stage) < stages.indexOf("plan");
+    if (stages.includes("plan") && before(next) !== before(stopShown)) setCreateEpic(!before(next));
+  }
+
+  // The issue the goal's tasks go under, "" for none.
+  function setParent(ref: string): void {
+    setTrackerSettings(withSetting(trackerSettings, "parent", ref));
+  }
+
   // Fills every value from a goal row.
   function fromGoal(goal: Goal): void {
     const v = valuesOf(goal);
@@ -273,7 +287,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     overage, setOverage, overageDefault, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
     watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stageLabels, mergesByStop, stopsAfter, stopShown, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
-    whereAnswer, madeAnswer: madeLine, runsAnswer, fromGoal, followOn,
+    whereAnswer, madeAnswer: madeLine, runsAnswer, fromGoal, followOn, chooseStop, setParent,
   };
 }
 

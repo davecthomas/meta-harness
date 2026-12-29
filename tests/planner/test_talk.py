@@ -192,6 +192,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
         "ask",
         "do",
         "open",
+        "form",
     ]
     assert skills.shipped_text(talk.SKILL) in start["system_prompt"] and "Tone:" in start["system_prompt"]
     first, second = gateway.results

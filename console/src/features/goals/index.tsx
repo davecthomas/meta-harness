@@ -30,6 +30,7 @@ export const feature: Feature = {
       phrases: ["open New goal", "open the new goal page", "show me the new goal form", "take me to New goal"],
       address: "/goals/new",
       takes: {},
+      form: true,
     },
   ],
   nav: [

@@ -523,7 +523,7 @@ class Opens(Screen):
     async def send(self, kind: str, **fields: object) -> None:
         await super().send(kind, **fields)
         if kind == "open" and self.answer is not None:
-            talk_actions.opened(self.console, {"type": "opened", "id": fields["id"], **self.answer})
+            talk_actions.answered(self.console, {"type": "opened", "id": fields["id"], **self.answer})
 
 
 def _open(session: talk_tools.Session, screen: Screen, **given: object) -> tuple[dict, bool, talk_tools.Took]:

@@ -40,6 +40,12 @@ export interface Similar {
   // Called before a save: resolves true when the save may go on. With a row still showing it asks the one
   // question first, in question, and resolves when the operator has answered.
   beforeSave: () => Promise<boolean>;
+  // Whether a save made now asks that question before it goes on.
+  asksFirst: () => boolean;
+  // The question while it is asked, "" while it is not, and the buttons that answer it. goesOn: whether the save that
+  // waits goes on once it is pressed.
+  asks: string;
+  answers: { label: string; press: () => void; goesOn: boolean }[];
   // The goal was saved: what the operator said is recorded with the goal it became.
   saved: (goalId: string) => void;
 }
@@ -129,13 +135,14 @@ export function useSimilarGoals(description: string): Similar {
     };
   }, [text, check]);
 
+  const asksFirst = useCallback(() => rows.length > 0 && !said.current, [rows]);
   const beforeSave = useCallback(() => {
-    if (!rows.length || said.current) return Promise.resolve(true);
+    if (!asksFirst()) return Promise.resolve(true);
     setAsking({ goal: rows[0], same: false });
     return new Promise<boolean>((resolve) => {
       answer.current = resolve;
     });
-  }, [rows]);
+  }, [asksFirst, rows]);
 
   const decide = (go: boolean) => {
     answer.current?.(go);
@@ -164,47 +171,49 @@ export function useSimilarGoals(description: string): Similar {
   // sits with the description (panel).
   let panel: ReactNode = null;
   let question: ReactNode = null;
+  let asks = "";
+  let answers: Similar["answers"] = [];
   if (asking) {
     const { goal, same } = asking;
+    asks = `Is this the same work as "${goal.title}"?`;
+    answers = same
+      ? [{ label: "Create this one anyway", press: () => decide(true), goesOn: true }]
+      : [
+          {
+            label: "Yes, same work",
+            press: () => {
+              said.current = { goal, answer: "same_work" };
+              void record((run) => run(api.answerSimilar(goal, "same_work")));
+              setAsking({ goal, same: true });
+            },
+            goesOn: false,
+          },
+          {
+            label: "No, different",
+            press: () => {
+              said.current = { goal, answer: "different" };
+              decide(true);
+            },
+            goesOn: true,
+          },
+        ];
     question = (
       <Paper withBorder p="md" radius="md" data-testid="similar-question" role="group" aria-label="Is this the same work?" aria-busy={answering.busy || undefined}>
         <Stack gap="sm">
           <Group gap={6}>
-            <Text size="sm" fw={600}>Is this the same work as "{goal.title}"?</Text>
+            <Text size="sm" fw={600}>{asks}</Text>
             {answering.busy && <Loader size={12} aria-label="Saving your answer" />}
           </Group>
-          {!same ? (
-            <Group gap="xs">
-              <Button
-                size="xs"
-                variant="default"
-                onClick={() => {
-                  said.current = { goal, answer: "same_work" };
-                  void record((run) => run(api.answerSimilar(goal, "same_work")));
-                  setAsking({ goal, same: true });
-                }}
-              >
-                Yes, same work
-              </Button>
-              <Button
-                size="xs"
-                variant="default"
-                onClick={() => {
-                  said.current = { goal, answer: "different" };
-                  decide(true);
-                }}
-              >
-                No, different
-              </Button>
-            </Group>
-          ) : (
-            <Group gap="xs">
+          <Group gap="xs">
+            {same && (
               <Button size="xs" component="a" href={`/goals/${goal.goal_id}`} target="_blank" rel="noreferrer" rightSection={<IconExternalLink size={14} />}>
                 Open that goal
               </Button>
-              <Button size="xs" variant="default" onClick={() => decide(true)}>Create this one anyway</Button>
-            </Group>
-          )}
+            )}
+            {answers.map(({ label, press }) => (
+              <Button key={label} size="xs" variant="default" onClick={press}>{label}</Button>
+            ))}
+          </Group>
           {answering.failed && <Failed failure={answering.failed} />}
         </Stack>
       </Paper>
@@ -229,5 +238,5 @@ export function useSimilarGoals(description: string): Similar {
   } else if (failed) {
     panel = <Text size="xs" c="dimmed" data-testid="similar-failed">Could not look for similar goals: {failed}. You can still save.</Text>;
   }
-  return { panel, question, beforeSave, saved };
+  return { panel, question, beforeSave, asksFirst, asks, answers, saved };
 }

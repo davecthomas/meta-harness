@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-46c9a7c1ad78:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-import { useAction, type Action, type Run } from "../../action";
+import { useAction, type Action, type Failure, type Run } from "../../action";
 import { Failed } from "../../components/Failed";
 import { useState } from "react";
 import { Alert, Anchor, Button, Group, List, Stack, Text } from "@mantine/core";
@@ -14,11 +14,14 @@ import { SubTitle } from "../../components/ui";
 // What was there is one click away (Undo). The service sends two questions at most, and only what the planner
 // cannot settle by reading the repository: they are listed under the field, to be answered in the description
 // itself. A failed call leaves the description as it was typed.
-export function ImproveGoal({
+//
+// useImprove holds the call and what came of it, for the page to give to ImproveGoal, which draws it. The page reads
+// `improving` to say inside the field that the model is writing, and New goal gives `ask` and the open questions to a
+// spoken conversation too.
+export function useImprove({
   statement,
   context,
   onAccept,
-  action,
   settle,
 }: {
   // The description as it is now: what the new one is written from.
@@ -27,21 +30,17 @@ export function ImproveGoal({
   context: Omit<EnrichRequest, "statement">;
   // Takes the new text: fills the form's field, or saves it on the goal. A refusal throws, for this to show.
   onAccept: (statement: string) => Promise<void> | void;
-  // The page's own action for Improve with AI, when the field it fills says inside it that the model is writing:
-  // the page reads the action's busy.
-  action?: Action;
   // Waits for an edit still being saved and gives the description as saved, or nothing if there was none.
   settle?: () => Promise<string | undefined>;
-}) {
-  const own = useAction();
-  const improving = action ?? own;
+}): Improve {
+  const improving = useAction();
   const undoing = useAction();
   // What the model wrote and the description it replaced, until the operator moves on.
   const [done, setDone] = useState<(GoalProposal & { original: string }) | null>(null);
 
   const ask = () => {
     undoing.clear();
-    return improving.act(improve);
+    return improving.outcome(improve);
   };
 
   async function improve(run: Run) {
@@ -59,6 +58,24 @@ export function ImproveGoal({
       setDone(null);
     });
   };
+  return { improving, undoing, done, ask, undo, forget: () => setDone(null) };
+}
+
+export interface Improve {
+  improving: Action;
+  undoing: Action;
+  // The last rewrite, with what the description was before it, or null when none stands.
+  done: (GoalProposal & { original: string }) | null;
+  // Rewrites the description, and resolves why it was not, or null once it is.
+  ask: () => Promise<Failure | null>;
+  undo: (original: string) => Promise<boolean>;
+  // The rewrite no longer stands: the goal starts from something else.
+  forget: () => void;
+}
+
+// statement: the description as it is now.
+export function ImproveGoal({ statement, improve }: { statement: string; improve: Improve }) {
+  const { improving, undoing, done, ask, undo } = improve;
   const failed = improving.failed ?? undoing.failed;
 
   return (
