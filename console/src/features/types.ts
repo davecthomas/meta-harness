@@ -39,6 +39,8 @@ export interface Feature {
     address: string;
     takes: Record<string, { kind: "goal" | "task" }>;
     area?: Area | readonly Area[];
+    // Whether the page has a form that voice can fill in (speech/form.ts).
+    form?: true;
   }[];
   // What the feature lets a person do besides opening a navigation entry, which is a command already
   // (commands.ts): declared in the feature's commands.ts, beside its routes.

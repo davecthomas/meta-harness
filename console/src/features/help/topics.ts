@@ -504,7 +504,9 @@ export const TOPICS: Topic[] = [
         items: [
           "Ask about a goal, a plan or a task by its name. Say \"this goal\" for the one on the open page.",
           "Ask for any page by name, such as \"Open the logs\". Muxxy opens it if you may.",
-          "Say what to do, such as \"Pause it\" or \"Merge the task\". For a setting or a form, Muxxy can open its page, and you fill it in.",
+          "Say what to do, such as \"Pause it\" or \"Merge the task\".",
+          "Say \"Make a new goal\". Muxxy opens New goal, asks for what it needs and fills in the form as you answer. You can also click and type. Muxxy saves the goal only after you say yes.",
+          "Muxxy can open the page of a setting or any other form, and you fill it in.",
           "Say \"Next\" to hear the next thing that needs you. The panel under the button shows more you can say, and you can press one in place of saying it.",
           "Talk over Muxxy at any time, and it stops to listen.",
         ],

@@ -93,7 +93,7 @@ class Screen:
     async def send(self, kind: str, **fields: object) -> None:
         if kind == "open":
             self.opened.append(fields["address"])
-            talk_actions.opened(self.console, {"type": "opened", "id": fields["id"], "ok": True})
+            talk_actions.answered(self.console, {"type": "opened", "id": fields["id"], "ok": True})
 
 
 @pytest.fixture(autouse=True)

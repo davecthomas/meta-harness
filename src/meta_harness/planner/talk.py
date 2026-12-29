@@ -7,11 +7,14 @@ answers only from what its tools return (talk_tools.py), and its instructions ar
 
 Between the console and the planner, sound is bytes both ways. The console sends `pages` first (what it can
 open for the person), then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open
-page shows), `opened` (what a page it was asked to open did) and `end`. An older console also sends `commands`
-first, which is read and ignored. The planner sends `started`, the gateway's own frames a person's screen draws
-(`PASSED`), `understood` for each thing Muxxy understood, `suggest` after each tool call (things the person can
-say next), `ask`, `answered` and `open` (a question to show, the question over, the page to open), and last
-`ended`, with why the conversation ended and what it cost.
+page shows), `form` (the form on its open page that voice can fill in, or null once there is none: talk_form.py),
+`opened` and `filled` (what a page it was asked to open did, and a form it was asked to fill in) and `end`. An older
+console also sends `commands` first, which is read and ignored. The planner sends `started`, the gateway's own frames
+a person's screen draws (`PASSED`), `understood` for each thing Muxxy understood, `suggest` after each tool call
+(things the person can say next), `ask`, `answered`, `open` and `fill` (a question to show, the question over, the
+page to open, what to fill in on the form and the button to press), and last `ended`, with why the conversation ended
+and what it cost. Each side ignores a frame it does not know, since a deploy runs an old one of either beside a new
+one.
 
 No sound and none of the words are kept. For each tool call, and each reply with none, the planner keeps one
 line of what Muxxy understood, which holds no words either (talk_lines.py). One log line says who talked, for
@@ -25,6 +28,7 @@ import functools
 import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -40,6 +44,7 @@ from meta_harness.planner import (
     planning,
     talk_actions,
     talk_catalog,
+    talk_form,
     talk_lines,
     talk_tools,
     talk_turns,
@@ -176,8 +181,10 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
         if kind == "page":
             # The page the person has open now: "this goal" means the one it shows.
             held.session.on(goal=str(sent.get("goal") or "")[:ID_MOST], task=str(sent.get("task") or "")[:ID_MOST])
-        elif kind == "opened":
-            talk_actions.opened(held.console, sent)
+        elif kind == "form":
+            held.console.shows(sent.get("form"))
+        elif kind in ("opened", "filled"):
+            talk_actions.answered(held.console, sent)
         elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
             # Words typed or a suggestion pressed, such as Yes: the person has spoken.
             held.spoke(str(sent["text"]))
@@ -256,56 +263,37 @@ async def _answered(
     await _to(held.person, "suggest", say=talk_tools.said_next(held.session, name, result, failed))
 
 
-async def _finds(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
-    """Answers one call to `find`. It runs beside the model's frames, as a command does, so a slow search never holds
-    the model's voice."""
+# A tool that runs beside the model's frames: what the call gave, and where to note what the planner made of it.
+Beside = Callable[[Any, talk_tools.Took], Awaitable[tuple[dict[str, Any], bool]]]
+
+
+def _beside(held: _Held) -> dict[str, Beside]:
+    """The tools that run beside the model's frames, by name, so a slow search, route or page never holds the model's
+    voice or a spoken yes. Each runs as the person the conversation is for."""
+    session, console, work = held.session, held.console, held.work
+    return {
+        FIND: lambda given, took: talk_tools.answer(session, FIND, given, took),
+        talk_actions.TOOL: lambda given, took: talk_actions.ask(session, work, given, took),
+        talk_actions.DO: lambda given, took: talk_actions.do(session, console, work, given, took),
+        talk_actions.OPEN: lambda given, took: talk_actions.open_page(session, console, given, took),
+        talk_actions.FORM: lambda given, took: talk_actions.fill_form(session, console, work, given, took),
+    }
+
+
+async def _runs(held: _Held, talk: ai.Conversation, call: dict[str, Any], name: str, tool: Beside) -> None:
+    """Answers one call to a tool that runs beside the model's frames."""
     took = talk_tools.Took()
-    result, failed = await talk_tools.answer(held.session, FIND, call.get("input"), took)
+    result, failed = await tool(call.get("input"), took)
     try:
-        await _answered(held, talk, call, FIND, result, failed, took)
+        await _answered(held, talk, call, name, result, failed, took)
     except ai.AiError:
-        # The model's side went while the search ran. Nothing is lost: the person can ask again.
-        pass
-
-
-async def _asks(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
-    """Answers one call to `ask`: a found question route, called as the person the conversation is for. It runs
-    beside the model's frames, as `find` does."""
-    took = talk_tools.Took()
-    result, failed = await talk_actions.ask(held.session, held.work, call.get("input"), took)
-    try:
-        await _answered(held, talk, call, talk_actions.TOOL, result, failed, took)
-    except ai.AiError:
-        # The model's side went while the route answered. Nothing is lost: the person can ask again.
-        pass
-
-
-async def _opens(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
-    """Answers one call to `open`: a found page, shown in the person's console. It runs beside the model's frames,
-    since the console may take a while to say it opened."""
-    took = talk_tools.Took()
-    result, failed = await talk_actions.open_page(held.session, held.console, call.get("input"), took)
-    try:
-        await _answered(held, talk, call, talk_actions.OPEN, result, failed, took)
-    except ai.AiError:
-        # The model's side went while the console opened the page. The page stands.
-        pass
-
-
-async def _makes(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
-    """Answers one call to `do`: a found change, asked about first unless it runs at once. It runs beside the
-    model's frames, so a slow route never holds the model's voice or a spoken yes."""
-    took = talk_tools.Took()
-    result, failed = await talk_actions.do(held.session, held.console, held.work, call.get("input"), took)
-    try:
-        await _answered(held, talk, call, talk_actions.DO, result, failed, took)
-    except ai.AiError:
-        # The model's side went while the route answered. The change stands, and the page shows it.
+        # The model's side went while the tool ran. What it did stands, the page shows it, and the person can ask again.
         pass
 
 
 async def _from_model(held: _Held, talk: ai.Conversation) -> None:
     """Passes the model's sound and frames to the person, and answers its tool calls, until its side ends."""
+    beside = _beside(held)
     async for frame in talk:
         if isinstance(frame, bytes):
             await held.person.send(frame)
@@ -331,25 +319,10 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
             held.heard = False
             held.turns.call()
             name = str(frame.get("name") or "")
-            if name == FIND:
-                search = passes.once("talk: find", _finds(held, talk, frame), everywhere=True)
-                held.runs.add(search)
-                search.add_done_callback(held.runs.discard)
-                continue
-            if name == talk_actions.TOOL:
-                question = passes.once("talk: ask", _asks(held, talk, frame), everywhere=True)
-                held.runs.add(question)
-                question.add_done_callback(held.runs.discard)
-                continue
-            if name == talk_actions.DO:
-                change = passes.once("talk: do", _makes(held, talk, frame), everywhere=True)
-                held.runs.add(change)
-                change.add_done_callback(held.runs.discard)
-                continue
-            if name == talk_actions.OPEN:
-                page = passes.once("talk: open", _opens(held, talk, frame), everywhere=True)
-                held.runs.add(page)
-                page.add_done_callback(held.runs.discard)
+            if (tool := beside.get(name)) is not None:
+                running = passes.once(f"talk: {name}", _runs(held, talk, frame, name, tool), everywhere=True)
+                held.runs.add(running)
+                running.add_done_callback(held.runs.discard)
                 continue
             took = talk_tools.Took()
             result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)
@@ -384,7 +357,7 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
     if not here:
         held.reason = YOU
         return
-    system, tools = instructions(), [*talk_tools.schemas(), talk_actions.OPEN_SCHEMA]
+    system, tools = instructions(), [*talk_tools.schemas(), talk_actions.OPEN_SCHEMA, talk_form.FORM_SCHEMA]
     mine = works.current()
     # What the person sends is read from the first opening to the end, across every opening after it.
     up: asyncio.Task[None] | None = None

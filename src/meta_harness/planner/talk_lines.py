@@ -29,7 +29,7 @@ from meta_harness import said as plain_words
 from meta_harness.planner import talk_actions, talk_tools
 from meta_harness.work import Work
 
-# How a line ended: a command ran or a page opened; a command came back as a question; the planner or the
+# How a line ended: a command ran, a page opened or a form was filled in; a command came back as a question; the planner or the
 # console refused it; a tool failed or the console said nothing in time; a tool answered, or Muxxy replied with
 # no tool call; the answer asked the person for more.
 RAN, ASKED, REFUSED, FAILED, ANSWERED, UNCLEAR = "ran", "asked", "refused", "failed", "answered", "unclear"
@@ -43,6 +43,7 @@ TOOLS = (
     talk_actions.TOOL,
     talk_actions.DO,
     talk_actions.OPEN,
+    talk_actions.FORM,
 )
 # How many of a person's conversations the log serves, and the longest reason a line keeps.
 CONVERSATIONS, REASON_MOST = 50, 300
@@ -120,10 +121,10 @@ def ended(result: dict[str, Any], failed: bool, took: talk_tools.Took) -> str:
         return REFUSED
     if failed or took.failed:
         return FAILED
-    if result.get("ran") or result.get("opened"):
-        return RAN
     if result.get("ask"):
         return ASKED
+    if any(result.get(done) for done in ("ran", "opened", "filled", "pressed")):
+        return RAN
     if result.get("which") or result.get("tell"):
         return UNCLEAR
     return ANSWERED
@@ -155,6 +156,10 @@ def _says(line: Line) -> str:
             (f"Understood: {line.label.rstrip('.')}{named}." if line.label else "Understood a page."),
             "Not opened:",
         )
+    elif line.tool == talk_actions.FORM:
+        if line.ended == ANSWERED:
+            return f"Looked at {line.label}."
+        what, refused = f"Understood: {line.label}." if line.label else "Understood a form.", "Not done:"
     elif line.tool == TOOL:
         named = f", '{line.about_title}'" if line.about_title else ""
         what, refused = (f"Understood: {line.label}{named}." if line.label else "Understood a command."), "Not run:"

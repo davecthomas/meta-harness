@@ -3399,12 +3399,14 @@ bytes, and everything else as the gateway's frames.
 The planner holds the conversation (`planner/talk.py`). A person's console opens `WS /v1/me/talk`, and the route
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
-- **Frames.** Sound is bytes both ways. The console sends `commands` first (what it can run for the person),
-  then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `ran`
-  (what a command did) and `end`. The planner sends `started` with the sample rates and the time limit, then the
-  gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as
-  they are, an `understood` frame for each thing Muxxy understood, a `suggest` frame after each tool call,
-  `ask`, `answered` and `run` for a command, and last one `ended` frame before it closes the socket.
+- **Frames.** Sound is bytes both ways. The console sends `pages` first (the pages it can open for the person),
+  then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `form`
+  (the open page's form, null once it has none), `opened` and `filled` (what came of a page to open and a form to
+  fill in) and `end`. The planner sends `started` with the sample rates and the time limit, then the gateway's own
+  `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, an
+  `understood` frame for each thing Muxxy understood, a `suggest` frame after each tool call, `ask` and `answered`
+  around a question, `open` and `fill` for a page and a form, and last one `ended` frame before it closes the
+  socket. Each side ignores a frame it does not know, so an old console and a new planner run side by side.
 - **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
   gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
 - **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
@@ -3437,8 +3439,27 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
   types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or
   an input it cannot take), the planner sends the console an `open` frame for New goal, as Muxxy sends one for any
-  page it opens. Muxxy then says why the goal was not created and that New goal is open. The form opens with nothing
-  filled in, and one the person has already started keeps its answers. When another system failed, nothing opens.
+  page it opens, and fills the form in with what the person asked for. Muxxy then says why the goal was not created and
+  goes on from the form's open step. A form the person has already started keeps its answers. When another system
+  failed, nothing opens.
+- **A form by voice** (`planner/talk_form.py`, `planner/talk_actions.py`). A console page can give the conversation its
+  form: the steps with what each asks and lacks, the fields with their values and choices, and the buttons. The console
+  sends it in a `form` frame, and again when it changes. The model gets one tool, `form`, which returns the form, sets
+  fields and presses a button. New goal is the one page that gives its form, so Muxxy fills it in with the person when
+  they ask for a new goal (the skill's "A new goal").
+
+  The planner matches each value by its field's kind, as it does every spoken input: a repo or a choice with the field's
+  own list, a spec with the repo's files. It sends nothing for a value that fits none, and tells the model why. What
+  fits goes to the console in one `fill` frame, with the button to press. Some fields show only once another is set, as
+  most of New goal's do once it says what the goal starts from. Those go in the next frame.
+
+  Each form has a version, which goes up when the person or a fill changes it. A `fill` names the version the model
+  was last told. The console does nothing with one made against an older version and answers with the form as it is, so
+  the person's own click or key press stands.
+
+  A button that saves asks first. The first call returns a question, as `do` returns one for a change, and the button is
+  pressed on a second call after a clear yes, on the version the question was about. The console holds the same rule: it
+  presses such a button only when the frame says the person agreed.
 - **What to say next.** After each tool call the planner sends the console `suggest`: up to four short things
   the person can say, from what the tool returned. After a need: "Tell me more" and "Next". After the goals:
   one to ask about by title. After a goal: "What is in its plan?". After an answer that asks which: the titles.
@@ -3516,7 +3537,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 
   | `ended` | When |
   |---|---|
-  | `ran` | A command ran, or a page opened |
+  | `ran` | A command ran, a page opened, or a form was filled in |
   | `asked` | A command came back as a question |
   | `refused` | The planner or the console refused it: a command the console did not send, one the person had not spoken for, or one the console said no to |
   | `failed` | A tool failed, or the console said nothing in time |
@@ -3576,6 +3597,13 @@ The button is in the console's header beside Needs you, for every signed-in pers
   person can say next, and why it ended. `talk.ts` makes the console's one conversation on a real socket and the
   browser's sound. A test makes one on fakes (`fakeTalk.ts`). `TalkButton.tsx` and `TalkPanel.tsx` draw what it
   shows, and `TalkButton.tsx` hands it what the console can do for this person (`can`).
+- **A page's form.** While a conversation is on, a page can give it its form with `useSpokenForm`
+  (`useSpokenForm.ts`, in the shape of `form.ts`). The page gives its own values, its own setters and its buttons' own
+  handlers, so the conversation keeps no copy and a save goes through the page's one save. A fill sets one value at a
+  time and waits until the page shows it. It then opens the next step while the open one lacks nothing. The answer waits
+  up to 45 seconds for a description Muxxy is writing and for the choices of a field the open step needs. A page that
+  has a form says so in its feature's `pages` entry (`form: true`), and the console says it opened that page only once
+  it has told the form. New goal gives its form in `goals/steps/SpokenGoal.tsx`.
 - **A press** starts a conversation, and a second press ends it. The button, ⌘. or Ctrl+., and "Talk with Muxxy"
   in the command palette are one command (`speech.talk`) and press the same conversation. `GET /v1/me/talk` says
   whether the person can talk. When they cannot, the button is dimmed and its tooltip names what turns it on: the

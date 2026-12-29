@@ -8,9 +8,11 @@ import { forget, shown } from "../../data";
 import { theme } from "../../theme";
 import type { Talk } from "./api";
 import { talkCommand } from "./commands";
+import type { Conversation } from "./conversation";
 import { fakeTalk, PCM, type FakeTalk } from "./fakeTalk";
 import { talk, whyNot } from "./talk";
 import { TalkButton } from "./TalkButton";
+import { useSpokenForm } from "./useSpokenForm";
 import { AccessProvider, useServedAccess } from "../../access";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 
@@ -43,9 +45,10 @@ function Go({ to }: { to: string }) {
   return <button onClick={() => navigate(to)}>go</button>;
 }
 
-// New goal with something filled in, which it would drop if it were opened again.
-function HalfFilled() {
+// New goal with something filled in, which it would drop if it were opened again. It gives the conversation its form.
+function HalfFilled({ conversation }: { conversation: Conversation }) {
   useUnsavedChanges({ dirty: true, describe: "the new goal", discard: () => undefined });
+  useSpokenForm(conversation, { name: "New goal", page: "/goals/new", about: "", step: 3, steps: [], fields: [], buttons: [], next: null, busy: false, asks: "", questions: [] });
   return <Where />;
 }
 
@@ -71,7 +74,7 @@ function show(
         <FromMe><TalkButton conversation={fake.conversation} /></FromMe>
         <Routes>
           <Route path="/" element={<Go to="/goals/g-1" />} />
-          <Route path="/goals/new" element={<HalfFilled />} />
+          <Route path="/goals/new" element={<HalfFilled conversation={fake.conversation} />} />
           <Route path="/goals/:goalId" element={<><p>the goal</p><Where /></>} />
           <Route path="/sysadmin/logs" element={<Where />} />
           <Route path="/tasks/:taskId" element={<p>the task</p>} />
@@ -377,7 +380,7 @@ test("an open frame opens a console route as a link does, tab included, and answ
   expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
 });
 
-test("New goal opened again keeps what the person has filled in", async () => {
+test("New goal opened again keeps what the person has filled in, and its form is told before it is said to be open", async () => {
   const fake = show();
   const socket = await turnOn(fake);
   hear(fake, { type: "open", id: "o-1", address: "/goals/new?step=3&from=describe" });
@@ -386,6 +389,7 @@ test("New goal opened again keeps what the person has filled in", async () => {
   hear(fake, { type: "open", id: "o-2", address: "/goals/new" });
   await waitFor(() => expect(sent(socket.sent).filter((frame) => frame.type === "opened")).toContainEqual({ type: "opened", id: "o-2", ok: true }));
   expect(screen.getByTestId("where").textContent).toBe("/goals/new?step=3&from=describe");
+  expect(sent(socket.sent).map((frame) => frame.type).filter((type) => type === "form" || type === "opened")).toEqual(["form", "opened", "opened"]);
 });
 
 test("an open frame opens Logs for a sysadmin", async () => {

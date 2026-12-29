@@ -18,6 +18,9 @@ export function pullOf(url: string, title = ""): PullPick | null {
   return found ? { repo: found[1], number: Number(found[2]), url: url.trim(), title } : null;
 }
 
+// An open pull request of a repo's as a goal picks it.
+export const pickOf = (repo: string, { number, url, title }: OpenPull): PullPick => ({ repo, number, url, title });
+
 // What a pull request is called in the list: its number, its title and who opened it.
 const named = (pull: OpenPull): string => `#${pull.number} ${pull.title}${pull.author ? ` (${pull.author})` : ""}${pull.draft ? " · draft" : ""}`;
 
@@ -65,7 +68,7 @@ export function PullRequestPick({ repo, value, onChange }: { repo: string | unde
         nothingFoundMessage={pulls?.length ? "No open pull request matches." : `${repo} has no open pull request.`}
         onChange={(url) => {
           const pull = (pulls ?? []).find((p) => p.url === url);
-          onChange(pull ? { repo, number: pull.number, url: pull.url, title: pull.title } : null);
+          onChange(pull ? pickOf(repo, pull) : null);
         }}
         data-testid="pull-pick"
       />
