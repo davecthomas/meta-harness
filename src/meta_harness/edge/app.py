@@ -94,6 +94,7 @@ from meta_harness import environment
 from meta_harness import inbound
 from meta_harness import user_keys
 from meta_harness.edge import talk
+from meta_harness.edge import connect_oauth, connect_tokens
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -663,6 +664,18 @@ def create_app(
                 f"A conversation opens only from {origin}.", "Open the console there and press Talk with Muxxy."
             )
         await talk.carry(await inbound.accept(websocket), admit, planner)
+
+    if verify is not None and signing_key and origins:
+        # An AI app signs in as a person (docs/specs/connect-apps.md). With no Google sign-in there is no session
+        # to allow an app from and no key to sign its tokens with, so there are no such routes.
+        connect_oauth.register(
+            app,
+            connect_tokens.Signer(signing_key),
+            connect_oauth.Connections(planner, key),
+            origins,
+            signed_in,
+            foreign,
+        )
 
     @app.post("/auth/logout", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_out() -> Response:

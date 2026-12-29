@@ -13,6 +13,8 @@ dependencies = [
     "httpx==0.29.0",
     "jinja2==3.1.6",
     "jsonschema==4.26.0",
+    # The protocol and the sign-in routes an AI app connects through (edge/connect_mcp.py, edge/connect_oauth.py).
+    "mcp==2.4.1",
     "psycopg-pool==3.3.4",
     "psycopg[binary]==3.3.10",
     "pyjwt[crypto]==2.15.1",
