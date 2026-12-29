@@ -85,7 +85,7 @@ CREATE_GOAL = (
     "the person asked for the goal. The budget is the person's saved one, or a lower amount they named: never "
     "choose an amount, and ask them when none is saved. A goal from issues, a document or a description starts "
     "at once and waits for the person to approve its plan. A watched label and a pull request are saved, and the "
-    "person starts them in Muxxy. At most 10 goals in 24 hours. If the answer says the goal may have been made, "
+    "person starts them in Muxxy. At most 10 goals in 24 hours. If the answer says Muxxy may have made the goal, "
     "call list_goals before you try again."
 )
 
@@ -152,10 +152,10 @@ TEN_A_DAY = (
     "in Muxxy, or try again later: {new}"
 )
 MAY_EXIST = (
-    "Muxxy did not answer in time, so the goal may have been made. Call list_goals to look before you try again, "
-    "so it is not made twice."
+    "Muxxy did not answer in time, so it may have made the goal. Call list_goals to look before you try again, "
+    "so you do not make it twice."
 )
-TOO_SLOW = "Muxxy took too long to answer, and nothing was created. Try again in a minute."
+TOO_SLOW = "Muxxy took too long to answer, and created nothing. Try again in a minute."
 NO_GOALS = "You have no open goals."
 NO_REPOS = "There are no repos to name yet. Add one in Muxxy: {repos}"
 MADE = "Created the goal {title}. Budget: {budget}. Autonomy: {level}."

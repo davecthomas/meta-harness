@@ -521,7 +521,7 @@ def test_a_create_that_got_no_answer_is_sent_once_and_says_to_look(client, plann
 
     made = tool(client, token, "create_goal", DESCRIBED)
 
-    assert made["refused"] and "list_goals" in made["text"] and "may have been made" in made["text"]
+    assert made["refused"] and "list_goals" in made["text"] and "may have made the goal" in made["text"]
     assert len(planner.calls("POST", "/v1/goals")) == 1, "never sent again"
     (kept,) = planner.connections.values()
     assert kept.goals == 1, "the goal may exist, so its place is kept"
@@ -534,7 +534,7 @@ def test_a_planner_that_fails_part_way_may_have_made_the_goal(client, planner, t
 
     made = tool(client, token, "create_goal", DESCRIBED)
 
-    assert made["refused"] and "list_goals" in made["text"] and "may have been made" in made["text"]
+    assert made["refused"] and "list_goals" in made["text"] and "may have made the goal" in made["text"]
     assert "It broke." not in made["text"]
     assert len(planner.calls("POST", "/v1/goals")) == 1, "never sent again"
     (kept,) = planner.connections.values()
@@ -557,7 +557,7 @@ def test_a_create_cut_off_after_it_was_sent_says_the_goal_may_exist(client, plan
 
     made = tool(client, token, "create_goal", DESCRIBED)
 
-    assert made["refused"] and "list_goals" in made["text"] and "may have been made" in made["text"]
+    assert made["refused"] and "list_goals" in made["text"] and "may have made the goal" in made["text"]
     (kept,) = planner.connections.values()
     assert kept.goals == 1, "its place is kept"
 
