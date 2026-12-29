@@ -498,7 +498,7 @@ export const TOPICS: Topic[] = [
     slug: "talk",
     title: "Talk with Muxxy",
     blocks: [
-      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone. Muxxy says what needs you first. Press again to end the conversation. Your own [model key](#set-up) pays for it." },
+      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone. Muxxy says what needs you first. Press again to end the conversation. The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
       {
         kind: "list",
         items: [

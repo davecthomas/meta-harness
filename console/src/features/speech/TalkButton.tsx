@@ -101,6 +101,8 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const barred = on ? null : whyNot(may, access.changes("ai_models"));
   const label = barred ? barred.tip : on ? "End the conversation" : talkCommand.label;
   const tip = barred || !talkCommand.keys ? label : `${label} (${keysShown(talkCommand.keys)})`;
+  // The button throbs from the press until Muxxy speaks, and again when it listens after being cut off.
+  const throbbing = !barred && (now.state === "opening" || now.state === "listening");
   // The robot dims while the person speaks, and the person while Muxxy does.
   const faint = barred ? "both" : now.state === "speaking" && !now.you ? "person" : now.state === "listening" && now.you ? "robot" : null;
 
@@ -126,7 +128,8 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
           <ActionIcon
             variant={on ? "light" : "default"}
             size="lg"
-            className="header-touch"
+            className={throbbing ? "header-touch mh-listen-throb" : "header-touch"}
+            data-throbbing={throbbing || undefined}
             aria-label={label}
             aria-disabled={barred ? true : undefined}
             aria-busy={now.state === "opening" || undefined}

@@ -156,6 +156,35 @@ test("Muxxy's voice plays and `interrupted` stops it, and the side that is not s
   expect([faint("person"), faint("robot")]).toEqual(["1", "1"]);
 });
 
+test("the button throbs from the press while Muxxy listens, stops while it speaks and when the conversation ends", async () => {
+  const fake = show();
+  const throbbing = () => button().dataset.throbbing === "true";
+  expect(throbbing()).toBe(false);
+  fireEvent.click(button());
+  expect(button().dataset.state).toBe("opening");
+  expect(throbbing()).toBe(true);
+  await act(() => fake.started());
+  await waitFor(() => expect(button().dataset.state).toBe("listening"));
+  expect(throbbing()).toBe(true);
+  expect(screen.getByTestId("talk-listening").className).toBe("mh-listen-throb");
+  hear(fake, PCM(8));
+  expect(button().dataset.state).toBe("speaking");
+  expect(throbbing()).toBe(false);
+  hear(fake, { type: "interrupted" });
+  expect(throbbing()).toBe(true);
+  fireEvent.click(button());
+  hear(fake, { type: "ended", reason: "you", says: "You ended the conversation.", usd: "0" });
+  await screen.findByTestId("talk-ended");
+  expect(throbbing()).toBe(false);
+});
+
+test("a barred button never throbs", async () => {
+  show(NO_KEY, ["admin"]);
+  await waitFor(() => expect(button().dataset.state).toBe("barred"));
+  expect(button().dataset.throbbing).toBeUndefined();
+  expect(button().className).not.toContain("mh-listen-throb");
+});
+
 test("the words of both sides show under the button, newest last, and no live region holds them", async () => {
   const fake = show();
   await turnOn(fake);
