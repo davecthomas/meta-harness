@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Badge, Button, Group, NavLink, Paper, ScrollArea, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { api, type PullDiff } from "../../api";
+import { Hunk, TINTS, usePageTheme } from "../../code/Code";
+import { languageOfPath } from "../../code/languages";
 import { ErrorAlert } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
 import { pressKeys } from "../../components/press";
@@ -36,7 +38,15 @@ export function parsePatch(patch: string | null): PatchLine[] {
   return out;
 }
 
-const COLORS = { add: "var(--mantine-color-teal-light)", del: "var(--mantine-color-red-light)", hunk: "var(--mantine-color-blue-light)", ctx: "transparent" };
+// The lines in runs that are next to each other in the file: each header starts one.
+function hunksOf(lines: PatchLine[]): PatchLine[][] {
+  const out: PatchLine[][] = [];
+  for (const line of lines) {
+    if (line.kind === "hunk" || !out.length) out.push([]);
+    out[out.length - 1].push(line);
+  }
+  return out;
+}
 
 function Num({ n }: { n: number | null }) {
   return <span style={{ display: "inline-block", width: 44, textAlign: "right", paddingRight: 8, color: "var(--mantine-color-dimmed)", userSelect: "none" }}>{n ?? ""}</span>;
@@ -57,7 +67,8 @@ export function Changes({ taskId, comments = true }: { taskId: string; comments?
 
   const files = diff?.files ?? [];
   const file = files[at];
-  const lines = useMemo(() => parsePatch(file?.patch ?? null), [file]);
+  const hunks = useMemo(() => hunksOf(parsePatch(file?.patch ?? null)), [file]);
+  const theme = usePageTheme();
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -91,16 +102,14 @@ export function Changes({ taskId, comments = true }: { taskId: string; comments?
   if (error && !diff) return <ErrorAlert error={error} />;
   if (!diff) return <Text size="sm" c="dimmed">Reading the pull request…</Text>;
   const inRange = (n: number | null) => n !== null && range !== null && n >= range[0] && n <= range[1];
-  const left = lines.filter((l) => l.kind !== "add");
-  const right = lines.filter((l) => l.kind !== "del");
 
-  const row = (l: PatchLine, i: number, side: "old" | "new" | "both") => {
+  const row = (l: PatchLine, code: ReactNode, i: number, side: "old" | "new" | "both") => {
     const n = side === "old" ? l.old : l.new;
     const body = (
       <>
         {side === "both" ? <><Num n={l.old} /><Num n={l.new} /></> : <Num n={n} />}
         {l.kind === "add" ? "+" : l.kind === "del" ? "-" : " "}
-        {l.text}
+        {code}
       </>
     );
     // A line on the new side takes a comment: a click, Enter or Space picks it, and with Shift grows the pick to it.
@@ -108,20 +117,25 @@ export function Changes({ taskId, comments = true }: { taskId: string; comments?
       const line = l.new;
       return (
         <div
-          key={`${side}-${i}`}
+          key={i}
           role="button"
           tabIndex={0}
           onClick={(e) => pick(line, e.shiftKey)}
           onKeyDown={pressKeys((e) => pick(line, e.shiftKey))}
           data-testid={`line-${line}`}
-          style={{ background: inRange(line) ? "var(--mantine-color-yellow-light)" : COLORS[l.kind], whiteSpace: "pre", cursor: "pointer" }}
+          style={{ background: inRange(line) ? "var(--mantine-color-yellow-light)" : TINTS[l.kind], whiteSpace: "pre", cursor: "pointer" }}
         >
           {body}
         </div>
       );
     }
-    return <div key={`${side}-${i}`} style={{ background: COLORS[l.kind], whiteSpace: "pre", cursor: "default" }}>{body}</div>;
+    return <div key={i} style={{ background: TINTS[l.kind], whiteSpace: "pre", cursor: "default" }}>{body}</div>;
   };
+
+  // Each line's code in its file's colors, inside the row the page draws for it.
+  const column = (side: "old" | "new" | "both") => hunks.map((lines, n) => (
+    <Hunk key={`${file.path}-${n}`} component="div" lines={lines} language={languageOfPath(file.path)} theme={theme} side={side}>{(l, code, i) => row(l, code, i, side)}</Hunk>
+  ));
 
   return (
     <Stack gap="sm">
@@ -150,11 +164,11 @@ export function Changes({ taskId, comments = true }: { taskId: string; comments?
           <Paper withBorder p={0} style={{ overflow: "auto", maxHeight: "60vh", fontFamily: "var(--mantine-font-family-monospace)", fontSize: 12 }}>
             {split ? (
               <Group gap={0} align="flex-start" wrap="nowrap">
-                <div style={{ flex: 1, minWidth: 0 }}>{left.map((l, i) => row(l, i, "old"))}</div>
-                <div style={{ flex: 1, minWidth: 0, borderLeft: "1px solid var(--mantine-color-default-border)" }}>{right.map((l, i) => row(l, i, "new"))}</div>
+                <div style={{ flex: 1, minWidth: 0 }}>{column("old")}</div>
+                <div style={{ flex: 1, minWidth: 0, borderLeft: "1px solid var(--mantine-color-default-border)" }}>{column("new")}</div>
               </Group>
             ) : (
-              lines.map((l, i) => row(l, i, "both"))
+              column("both")
             )}
           </Paper>
           {range && (

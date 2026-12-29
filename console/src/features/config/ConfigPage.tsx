@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Alert, Badge, Button, Center, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
 import { atLeast, Holds, useAccess } from "../../access";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
+import { CodeBlock } from "../../code/Code";
+import { JSON_CODE } from "../../code/languages";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadOnlyNotice } from "../../components/ReadOnlyLabel";
 import { SideScroll } from "../../components/SideScroll";
@@ -334,7 +336,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
       </DataTable>
 
       <Modal opened={viewing !== null} onClose={() => setViewing(null)} size="xl" title={viewing ? `${summary.title}, version ${viewing.version}` : ""}>
-        {viewing && <Code block style={{ maxHeight: "70vh", overflow: "auto" }}>{JSON.stringify(viewing.document, null, 2)}</Code>}
+        {viewing && <CodeBlock style={{ maxHeight: "70vh", overflow: "auto" }} language={JSON_CODE} text={JSON.stringify(viewing.document, null, 2)} />}
       </Modal>
       {changes && reviewing && (
         <ReviewDialog

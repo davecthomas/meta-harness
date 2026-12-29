@@ -27,6 +27,9 @@ export default defineConfig({
       },
     },
   },
+  // The worker that colors code (src/code/tokenizer.worker.ts) fetches each language's grammar as a file of its own the
+  // first time it needs it, which only a worker built as a module can do.
+  worker: { format: "es" },
   // A test may take this long. Vitest's own limit of 5 seconds failed tests that pass alone in a fraction of it,
   // once the whole suite ran at once on a busy machine. A passing test is not slowed by it. The limit for one wait
   // inside a test is in src/test-setup.ts.
