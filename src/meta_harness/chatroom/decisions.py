@@ -13,7 +13,7 @@ With no ADR agent the owner types the decision, and it stays in the room.
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -168,7 +168,7 @@ def _begin(
     request_id: str,
     *,
     settles: bool = True,
-) -> Callable[[], Awaitable[None]]:
+) -> Callable[[], Coroutine[Any, Any, None]]:
     """Keeps an ask about a post and returns the work that writes its answer, for the caller to run once it let go of
     the room's lock. settles: whether the answer may be a question for the owner."""
     _open(conn, owner, entry_id, None)

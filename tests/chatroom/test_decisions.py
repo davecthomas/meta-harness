@@ -536,21 +536,27 @@ def _on_again(room: Form) -> None:
         pytest.param(_off, id="agents are off"),
     ],
 )
-async def test_muxxy_asks_nothing_about_a_thread_that(room: Form, thread: Callable[[Form], object]) -> None:
+async def test_muxxy_asks_nothing_about_a_thread_that(
+    room: Form, monkeypatch: pytest.MonkeyPatch, thread: Callable[[Form], object]
+) -> None:
+    checked = AsyncMock()
+    monkeypatch.setattr(repos, "check", checked)
     thread(room)
     await room.offer()
     assert not room.told and not room.asks()
+    checked.assert_not_awaited()
 
 
 async def test_an_ask_of_muxxys_that_failed_gets_one_more_try_on_a_later_pass(room: Form) -> None:
     entry = room.says()
     room.answer = tools.Rejected("length")
-    for _ in range(3):
+    for calls in (1, 2, 2):
         await jobs.resume()
+        assert len(room.told) == calls
         # Nothing else in the room is waiting for a pass.
         room.conn.execute("UPDATE chatroom.chat_room SET announced_revision = revision WHERE owner = %s", (room.owner,))
     assert room.asks() == [(entry["id"], f"auto:{entry['id']}:{number}", "failed") for number in (1, 2)]
-    assert len(room.told) == 2 and room.offers() == []
+    assert room.offers() == []
 
 
 async def test_a_pass_asks_about_five_threads_at_most_and_the_oldest_first(room: Form) -> None:
@@ -633,8 +639,11 @@ async def test_only_a_ready_decision_from_an_architects_thread_is_offered_newest
     room.ask(room.says())
     room.answer = ANSWER
     room.ask(room.says(seat=None))
-    entries = [room.says(), room.says("proposal")]
+    entries = [room.says(), room.says("proposal"), declined := room.says("proposal")]
     await room.offer()
+    assert room.offers()[0]["entry"] == declined
+    with db.session(Work.from_request(room.owner, "user")) as conn:
+        _decide(conn, room.owner, entries.pop(), declined["seq"], "decline")
     offers = room.offers()
     assert [one["entry"]["id"] for one in offers] == [entry["id"] for entry in reversed(entries)]
     monkeypatch.setattr(repos, "check", AsyncMock(side_effect=errors.NotNow(repos.ACCESS)))

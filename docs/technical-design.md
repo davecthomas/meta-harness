@@ -769,8 +769,28 @@ nothing. Threads that cite each other can go together. A thread the owner keeps 
 or compares. Cleanup keeps the run's source keys so a repeated event can't bring the discussion back.
 A database trigger still blocks edits and deletes outside that transaction.
 
-Log ADR opens the decision form under the post. The owner can ask the ADR agent to weigh the discussion before
-accepting a proposal. The service checks the last sequence the person read so a new objection gets a hearing.
+The architects settle design choices among themselves, and the ADR agent writes each one up as a decision. The owner
+approves it or leaves it. Nobody asks them a question.
+
+Muxxy asks the ADR agent by itself once a thread's discussion ends (`decisions.offer`, after the replies in each
+Chatroom recovery turn). `drafts.DUE` says which threads those are:
+
+- An architect opened the thread with an insight or a proposal in the last 24 hours, since the owner turned agents on.
+- No architect still has to reply in it, and it is no comparison.
+- It has no decision, and the ADR agent has written nothing for it.
+
+One pass makes at most five asks, oldest thread first. An ask that fails gets one more try on a later pass. Muxxy asks
+nothing while agents are off, a key is missing or a limit is reached. These asks run on the ADR agent's current model
+list and count toward the room's two limits. The answer is ready to approve, or it names the rule that says it
+already. It can't be a question.
+
+`GET /v1/chatroom/offers` lists the decisions that are ready or being written, newest thread first, 50 at most. Each
+has the thread's first post, the draft, the `seen` a save sends and the `thread` that Clean up takes to delete it. A
+decision the repo has already isn't offered.
+
+Log ADR opens the same draft in the decision form under a post. The owner can ask the ADR agent there about any post,
+with a note, and only that ask can come back with a question to settle first. The service checks the last sequence the
+person read so a new objection gets a hearing.
 Saving leaves the thread open. To change an accepted decision, the owner replies to it and checks
 Propose a change to this decision. The proposal names the decision it would replace. Accepting it keeps the old
 record and links the two. Saving that change to the repo replaces the linked ADR there too. An unrelated decision
@@ -820,10 +840,12 @@ A run that Muxxy asked to write rules reports when it changes a rules file. An e
 event, so that run reports once its summary arrives. So does a run that changed a rules file unasked. The architects
 read these records and never the file.
 
-The architects speak directly to the developer. Their records include the developer's first name when available,
-never a guess based on an email or login. The plain-language skill uses the developer's chosen tone, then the
-speaking architect's voice sets the wording. Both run in one call ([Skills](#skills)). The ADR agent has its own
-skills: it writes the decision and rule without carrying the conversation's greetings into the repo.
+The architects talk to each other. They speak to the developer only in a direct answer, whose records include the
+developer's first name when available, never a guess based on an email or login. Three steps set the wording in one
+call ([Skills](#skills)): `plain-decision` says each choice for a person who hasn't read the code, the plain-language
+skill uses the developer's chosen tone, then the speaking architect's voice has the last word. File, function and
+setting names stay in the evidence. The ADR agent runs `plain-decision` too, after its own skills. Its rule keeps the
+exact names, since coding agents read it, and the conversation's greetings stay out of the repo.
 
 `tools.py` checks the model's `signal` before it reads an unsolicited post. A run needs `durable_choice` plus a
 distinct alternative and reason. A counterpoint needs `changes_decision` and a reason the parent didn't give.
@@ -5594,7 +5616,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | On `plan_updated`, the Chatroom recovery checks for a new approach in the worker's plan. An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
-| A run reports work or ends | `issue_planned`, `plan_summarized`, `guidance_write_asked`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
+| A run reports work or ends | `issue_planned`, `plan_summarized`, `guidance_write_asked`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. The ADR agent then writes up each thread whose discussion ended. | Nobody. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |

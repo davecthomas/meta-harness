@@ -8,7 +8,7 @@ description: How to weigh a discussion and word the architecture decision it lea
 ## Weigh it first
 
 1. Find the choice: what people will do from now on that they did not have to do before. When a post holds several choices, take the one the owner's note asks for. With no note, take the one that outlasts the task, such as an interface, a data format, a boundary or a way of working.
-2. Read each objection, measured fact and alternative in the thread. An objection nobody answered is an open question when its answer would change the decision. With no note, nobody will answer it: take the option the thread and the rules support best, and give what is still open as a point.
+2. Read each objection, measured fact and alternative in the thread. An objection nobody answered is an open question when its answer would change the decision. With no note, nobody will answer it. Take the option the thread and the rules support best, and give what is still open as a point.
 3. Compare the choice with every current decision and every line of the rules file. The same answer to the same question is already decided. A different answer to the same question goes against it. A line about another subject is no conflict.
 4. Set how far the decision reaches: what it covers, and what it leaves out. Go no further than the thread supports. One measured case sets no limit for every case.
 
