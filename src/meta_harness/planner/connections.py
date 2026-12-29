@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hmac
 import uuid
+from datetime import datetime
 from typing import Any, LiteralString, cast
 
 import psycopg
@@ -68,8 +69,9 @@ def make(conn: psycopg.Connection, owner: str, app: str) -> str:
     return connection
 
 
-def redeem(conn: psycopg.Connection, connection: str, refresh_hash: str) -> bool:
-    """Trades a connection's code, once: True, and the connection stands with this refresh token. False for a code
+def redeem(conn: psycopg.Connection, connection: str, client_hash: str, refresh_hash: str) -> bool:
+    """Trades a connection's code, once: True, and the connection stands with this refresh token, which works for
+    this client alone. False for a code
     older than a minute, an ended connection and one that does not exist. A second trade is False too, and ends the
     connection: one of the two who held the code was not the app."""
     with conn.transaction():
@@ -86,28 +88,31 @@ def redeem(conn: psycopg.Connection, connection: str, refresh_hash: str) -> bool
         if redeemed or ended or not fresh:
             return False
         conn.execute(
-            "UPDATE planner.app_connection SET redeemed_at = now(), refresh_hash = %s WHERE id = %s",
-            (refresh_hash, connection),
+            "UPDATE planner.app_connection SET redeemed_at = now(), client_hash = %s, refresh_hash = %s WHERE id = %s",
+            (client_hash, refresh_hash, connection),
         )
         return True
 
 
-def rotate(conn: psycopg.Connection, connection: str, old_hash: str, new_hash: str) -> str | None:
+def rotate(conn: psycopg.Connection, connection: str, client_hash: str, old_hash: str, new_hash: str) -> str | None:
     """Replaces a connection's refresh token with its successor, and returns the connection's owner, or None when
     the old token is refused.
 
     The token that works now is replaced. The one before it, sent again within a minute, is answered the same way
     and changes nothing, when it names the same successor. Sent later than that, it ends the connection. A token
-    that is neither is refused and ends nothing, so nobody ends a connection by guessing."""
+    that is neither, or that another client sends, is refused and ends nothing, so nobody ends a connection by
+    guessing."""
     with conn.transaction():
         row = conn.execute(
-            f"SELECT owner, refresh_hash, previous_hash, {_STANDS}, {_REUSED_IN_TIME} "
+            f"SELECT owner, refresh_hash, previous_hash, client_hash, {_STANDS}, {_REUSED_IN_TIME} "
             "FROM planner.app_connection WHERE id = %s FOR UPDATE",
             (connection,),
         ).fetchone()
-        if row is None or not row[3]:
+        if row is None:
             return None
-        owner, current, previous, _, recent = row
+        owner, current, previous, client, standing, recent = row
+        if not standing or not _same(client_hash, client):
+            return None
         if _same(old_hash, current):
             conn.execute(
                 "UPDATE planner.app_connection SET previous_hash = refresh_hash, refresh_hash = %s, "
@@ -137,16 +142,16 @@ def stands(conn: psycopg.Connection, connection: str) -> str | None:
     return str(row[0])
 
 
-def take_goal(conn: psycopg.Connection, connection: str) -> bool:
+def take_goal(conn: psycopg.Connection, connection: str) -> datetime | None:
     """Takes a place among the ten goals the connection's owner may make from their apps in 24 hours, counted over
-    all their connections, ended ones too. False when none is left, and for a connection that does not stand. Two
+    all their connections, ended ones too, and returns when it was taken, which names it. None when none is left, and for a connection that does not stand. Two
     requests at once wait for each other, so both cannot take the tenth."""
     with conn.transaction():
         row = conn.execute(
             f"SELECT lower(owner) FROM planner.app_connection WHERE id = %s AND {_STANDS}", (connection,)
         ).fetchone()
         if row is None:
-            return False
+            return None
         owner = row[0]
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"app-connection-goals:{owner}",))
         made = conn.execute(
@@ -155,21 +160,22 @@ def take_goal(conn: psycopg.Connection, connection: str) -> bool:
             (owner,),
         ).fetchone()
         if made is not None and made[0] >= GOALS_A_DAY:
-            return False
-        conn.execute(
+            return None
+        taken = conn.execute(
             "UPDATE planner.app_connection SET goals_made = array_append(ARRAY(SELECT made FROM unnest(goals_made) "
-            "AS made WHERE made > now() - interval '24 hours'), clock_timestamp()) WHERE id = %s",
+            "AS made WHERE made > now() - interval '24 hours'), clock_timestamp()) WHERE id = %s "
+            "RETURNING goals_made[cardinality(goals_made)]",
             (connection,),
-        )
-        return True
+        ).fetchone()
+        return taken[0] if taken else None
 
 
-def give_back_goal(conn: psycopg.Connection, connection: str) -> None:
-    """Gives back the place the connection took last, for a goal the planner refused to make."""
+def give_back_goal(conn: psycopg.Connection, connection: str, place: datetime) -> None:
+    """Gives back the place `take_goal` returned, for a goal the planner refused to make. Asked twice, as a retry may,
+    it gives back that place alone."""
     conn.execute(
-        "UPDATE planner.app_connection SET goals_made = goals_made[1:cardinality(goals_made) - 1] "
-        "WHERE id = %s AND cardinality(goals_made) > 0",
-        (connection,),
+        "UPDATE planner.app_connection SET goals_made = array_remove(goals_made, %s) WHERE id = %s",
+        (place, connection),
     )
 
 

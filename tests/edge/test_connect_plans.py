@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from meta_harness.edge import connect_plans, connect_tools
 from meta_harness.edge.directory import Directory
 
-from .connecting import DAVE, ORIGIN, Planner, asked, connected, edge_over, tool
+from .connecting import DAVE, ORIGIN, Planner, asked, connected, cut_short, edge_over, tool
 
 ANA = "ana@example.com"
 GOAL = "g-1"
@@ -116,6 +116,11 @@ def planner_with(goals: dict[str, dict[str, Any]] | None = None, plan: Any = Non
     found: dict[str, Any] = {f"GET /v1/goals/{each}": row for each, row in held.items()}
     found[f"GET /v1/goals/{GOAL}/plan"] = shown() if plan is None else plan
     return Planner(answers={**found, **answers})
+
+
+def no_answer(request: httpx.Request) -> httpx.Response:
+    """The planner took the request and its answer was lost."""
+    raise httpx.ReadTimeout("the planner took too long", request=request)
 
 
 def as_person(planner: Planner) -> list[str]:
@@ -652,6 +657,45 @@ def test_a_version_saved_while_the_app_edited_is_refused_in_the_planners_words(c
     assert len(saved(planner)) == 1 and saved(planner)[0]["version"] == 3
 
 
+@pytest.mark.parametrize("answer", [no_answer, cut_short, lambda request: httpx.Response(502, json={})])
+def test_an_edit_that_got_no_answer_is_sent_once_and_says_to_look(client, planner, token, answer):
+    """Sent again, the edit would meet the version it had just saved, and the app would hear that someone else
+    changed the plan."""
+    planner.answers[f"PUT /v1/goals/{GOAL}/plan"] = answer
+
+    unsure = tool(client, token, "edit_plan", {"goal": GOAL, "version": 3, "change": [{"id": "api", "title": "x"}]})
+
+    assert unsure["refused"] and "may have saved the edit" in unsure["text"] and "get_plan" in unsure["text"]
+    assert len(saved(planner)) == 1, "never sent again"
+
+
+def test_edit_plan_names_the_tasks_the_planner_took_out_with_a_split(tmp_path):
+    """An issue that is no longer split loses the tasks that replaced it (planner/plans.py `unsplit`)."""
+    split = item("github:acme/web#7", "split", replaced_by=["store"])
+    planner = planner_with(plan=shown(plan={"items": [split]}))
+    saves(planner, drafts=[draft("api", ("store",))])
+    with edge_over(tmp_path, planner) as client:
+        edited = tool(
+            client,
+            connected(client)["access_token"],
+            "edit_plan",
+            {
+                "goal": GOAL,
+                "version": 3,
+                "change": [{"id": "store", "title": "x"}],
+                "issues": [{"ref": "github:acme/web#7", "decision": "keep"}],
+            },
+        )
+
+    assert edited["facts"]["changed"] == {
+        "changed": [],
+        "added": [],
+        "removed": ["store"],
+        "issues": ["github:acme/web#7"],
+    }
+    assert "Removed: store." in edited["text"]
+
+
 def test_edit_plan_on_a_goal_with_no_plan_yet_is_refused(tmp_path):
     planner = planner_with(plan=shown(plan=None, decision={"state": "drafting", "says": "Writing the plan."}))
     saves(planner)
@@ -779,17 +823,16 @@ def test_plan_again_says_when_the_note_was_saved_and_no_run_started(client, plan
     assert "Muxxy is planning this goal again" not in again["text"]
 
 
-@pytest.mark.parametrize("how", ["no answer", "a failure part way", "the tool's own limit"])
+@pytest.mark.parametrize("how", ["no answer", "a restart", "a failure part way", "the tool's own limit"])
 def test_a_plan_again_that_got_no_answer_is_sent_once_and_says_to_look(client, planner, token, monkeypatch, how):
     """The run may have started, and it costs money: nothing sends it a second time."""
     import asyncio
 
-    def no_answer(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("the planner took too long", request=request)
-
     replans(planner)
     if how == "no answer":
         planner.answers[REPLAN] = no_answer
+    elif how == "a restart":
+        planner.answers[REPLAN] = cut_short
     elif how == "a failure part way":
         planner.answers[REPLAN] = lambda request: httpx.Response(500, json={"detail": "It broke."})
     else:
@@ -975,7 +1018,11 @@ def test_an_approval_already_running_answers_with_how_far_it_got(client, planner
 STOPPED_WHY = "the tracker refused the second task. Approve again to finish: the tasks already created are kept"
 
 
-@pytest.mark.parametrize("how", ["no answer", "a failure part way"])
+@pytest.mark.parametrize(
+    "answer",
+    [no_answer, cut_short, lambda request: httpx.Response(502, json={"detail": "It broke."})],
+    ids=["no answer", "a restart", "a failure part way"],
+)
 @pytest.mark.parametrize(
     ("then", "refused", "says"),
     [
@@ -988,16 +1035,10 @@ STOPPED_WHY = "the tracker refused the second task. Approve again to finish: the
     ],
     ids=["running", "finished", "stopped", "nothing shows", "another version approved"],
 )
-def test_an_approval_with_no_answer_is_sent_once_and_says_what_the_plan_shows(tmp_path, how, then, refused, says):
+def test_an_approval_with_no_answer_is_sent_once_and_says_what_the_plan_shows(tmp_path, answer, then, refused, says):
     """The approval may have started, and it creates issues: nothing sends it a second time."""
-
-    def no_answer(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("the planner took too long", request=request)
-
     planner = planner_with(plan=then)
-    planner.answers[APPROVE] = (
-        no_answer if how == "no answer" else lambda request: httpx.Response(502, json={"detail": "It broke."})
-    )
+    planner.answers[APPROVE] = answer
     with edge_over(tmp_path, planner) as client:
         answered = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
 
@@ -1009,9 +1050,6 @@ def test_an_approval_with_no_answer_is_sent_once_and_says_what_the_plan_shows(tm
 
 
 def test_an_approval_whose_plan_cannot_be_read_afterwards_says_to_look(client, planner, token):
-    def no_answer(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("the planner took too long", request=request)
-
     planner.answers[APPROVE] = no_answer
     planner.answers[f"GET /v1/goals/{GOAL}/plan"] = lambda request: httpx.Response(503, json={"detail": "Away."})
 

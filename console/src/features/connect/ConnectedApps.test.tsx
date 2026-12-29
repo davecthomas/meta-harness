@@ -13,15 +13,18 @@ afterEach(() => {
 
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+// Where the edge says an app connects, which need not be the address this page is open at.
+const ADDRESS = "https://muxxy.example/mcp";
 const CLAUDE = { id: "c-1", app: "Claude", created_at: "2026-12-20T15:04:00+00:00", last_used_at: "2026-12-28T09:30:00+00:00" };
 const CODE = { id: "c-2", app: "Claude Code", created_at: "2026-12-27T11:00:00+00:00", last_used_at: null };
 
 // The planner, as the section sees it. reads: every read of the list. sent: every change, by method and path.
-function show(first: unknown[], answer?: (method: string, url: string) => Response) {
+function show(first: unknown[], answer?: (method: string, url: string) => Response, mcpAddress: string | null = ADDRESS) {
   const reads: string[] = [];
   const sent: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
+    if (url === "/auth/config") return Promise.resolve(respond({ google_client_id: "client-1", mcp_address: mcpAddress }));
     if (method === "GET") reads.push(url);
     else sent.push(`${method} ${url}`);
     return Promise.resolve(answer?.(method, url) ?? respond({ connections: first }));
@@ -41,7 +44,7 @@ test("each connected app is listed with when it connected and when it was last u
   expect(code.textContent).toContain("Claude Code");
   expect(code.textContent).toContain("Not used yet");
   expect(within(claude).getByRole("button", { name: "Disconnect Claude" })).toBeTruthy();
-  expect(screen.getByTestId("mcp-address").textContent).toBe(`${window.location.origin}/mcp`);
+  expect((await screen.findByTestId("mcp-address")).textContent).toBe(ADDRESS);
   expect(screen.getByRole("button", { name: "Copy the address" })).toBeTruthy();
 });
 
@@ -79,7 +82,7 @@ test("with no app connected, the section says how to connect one", async () => {
   expect(none.textContent).toContain("No app is connected.");
   const how = screen.getByTestId("connected-apps-how").textContent ?? "";
   expect(how).toContain("add this address to it as an MCP server");
-  expect(screen.getByTestId("mcp-address").textContent).toBe(`${window.location.origin}/mcp`);
+  expect((await screen.findByTestId("mcp-address")).textContent).toBe(ADDRESS);
   expect(screen.queryByRole("button", { name: /^Disconnect/ })).toBeNull();
 });
 
@@ -87,6 +90,12 @@ test("a list that cannot be read says why, and still shows the address", async (
   show([], () => respond({ detail: "Muxxy is restarting." }, 503));
 
   expect((await screen.findByTestId("error-alert")).textContent).toContain("Muxxy is restarting.");
-  expect(screen.getByTestId("mcp-address").textContent).toBe(`${window.location.origin}/mcp`);
+  expect((await screen.findByTestId("mcp-address")).textContent).toBe(ADDRESS);
   expect(screen.queryByTestId("connected-apps-none")).toBeNull();
+});
+
+test("on a local stack, whose edge names no address, it is the one this page is open at", async () => {
+  show([], undefined, null);
+
+  expect((await screen.findByTestId("mcp-address")).textContent).toBe(`${window.location.origin}/mcp`);
 });

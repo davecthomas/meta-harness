@@ -13,8 +13,10 @@ import type { ConnectedApp } from "./api";
 // once (planner/connections.py).
 export function ConnectedApps() {
   const { data: found, error, more, refreshing } = useData(api.connectedApps());
-  // Every path of the console's address goes to the edge, which serves the apps there (edge/connect_mcp.py).
-  const address = `${window.location.origin}/mcp`;
+  // The edge says where an app connects (edge/connect_oauth.py, `addresses`): an app refuses to sign in at any other
+  // address, and the console may be open at a second one. It names none on a local stack, where it is this one.
+  const config = useData(api.authConfig());
+  const address = config.data || config.error ? config.data?.mcp_address ?? `${window.location.origin}/mcp` : null;
   const apps = found?.connections ?? null;
   return (
     <Paper p="md" withBorder maw={720} mb="lg" id="connected-apps" data-testid="connected-apps">
@@ -32,10 +34,12 @@ export function ConnectedApps() {
         </Stack>
       )}
       <Text size="sm" mb={6} data-testid="connected-apps-how">To connect an app, add this address to it as an MCP server. The app then opens Muxxy, where you allow it.</Text>
-      <Group gap={6}>
-        <Code data-testid="mcp-address">{address}</Code>
-        <CopyId id={address} what="the address" />
-      </Group>
+      {address ? (
+        <Group gap={6}>
+          <Code data-testid="mcp-address">{address}</Code>
+          <CopyId id={address} what="the address" />
+        </Group>
+      ) : <Loader size="sm" />}
     </Paper>
   );
 }

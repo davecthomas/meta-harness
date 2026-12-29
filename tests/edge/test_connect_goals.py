@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from meta_harness.edge import app as edge
 from meta_harness.edge import connect_oauth, connect_tools, talk
 from meta_harness.edge.directory import Directory
+from meta_harness.planner import store
 
 from .connecting import (
     DAVE,
@@ -27,6 +28,7 @@ from .connecting import (
     allowed,
     asked,
     connected,
+    cut_short,
     edge_over,
     pkce,
     refreshed,
@@ -476,7 +478,7 @@ def test_merge_is_not_a_stop_a_chat_can_choose(client, planner, token):
     # A pull request goal stops after its fix unless the chat says to stop sooner. Left out, the planner's own
     # default could merge, so the stop is always sent.
     assert not tool(client, token, "create_goal", pull)["refused"]
-    assert not tool(client, token, "create_goal", {**pull, "stop_after": "comment"})["refused"]
+    assert not tool(client, token, "create_goal", {**pull, "stop_after": " Comment "})["refused"]
     assert [goal["stops_after"] for goal in goals_sent(planner)] == ["build", "comment"]
 
 
@@ -521,11 +523,14 @@ def test_the_eleventh_goal_is_refused_and_a_refused_goal_does_not_count(client, 
     assert kept.goals == 10
 
 
-def test_a_create_that_got_no_answer_is_sent_once_and_says_to_look(client, planner, token):
-    def no_answer(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("the planner took too long", request=request)
+def no_answer(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("the planner took too long", request=request)
 
-    planner.answers["POST /v1/goals"] = no_answer
+
+@pytest.mark.parametrize("answer", [no_answer, cut_short])
+def test_a_create_that_got_no_answer_is_sent_once_and_says_to_look(client, planner, token, answer):
+    """A planner a deploy stops part way may have saved the goal too."""
+    planner.answers["POST /v1/goals"] = answer
 
     made = tool(client, token, "create_goal", DESCRIBED)
 
@@ -645,6 +650,8 @@ def test_a_devs_list_leaves_out_the_teams_goals(client, planner, token):
     assert "Ana" not in listed["text"] and "Dark mode" in listed["text"] and f"{ORIGIN}/goals/g-5" in listed["text"]
     (read,) = planner.calls("GET", "/v1/goals")
     assert read.url.params["mine"] == "true"
+    # The planner leaves out the finished ones, so they take no place among the 100 the list holds.
+    assert set(read.url.params["status"].split(",")) == set(store.OPEN_GOAL_STATUSES)
     planner.answers["GET /v1/goals"] = {"goals": []}
     assert tool(client, token, "list_goals")["text"] == "You have no open goals."
 

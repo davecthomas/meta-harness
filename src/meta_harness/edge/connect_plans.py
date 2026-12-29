@@ -634,16 +634,26 @@ def edited(plan: dict[str, Any], repos: list[str], edit: Edit) -> Edited | str:
     return Edited([*drafts, *added], items, changed)
 
 
-def saved_of(about: dict[str, Any], named: int, changed: dict[str, list[str]], shown: dict[str, Any]) -> Said:
-    """What `edit_plan` answers once the planner saved the edit, from the planner's answer for the new version."""
+def saved_of(about: dict[str, Any], read: dict[str, Any], changed: dict[str, list[str]], shown: dict[str, Any]) -> Said:
+    """What `edit_plan` answers once the planner saved the edit, from the planner's answer for the new version.
+
+    read: the plan the edit was made on. What was removed is what the saved plan no longer holds, since the planner
+    also takes out the tasks of an issue that is no longer split (planner/plans.py `unsplit`)."""
     plan = shown.get("plan") or {}
     version = plan.get("version")
+    kept = {str(each.get("draft_id")) for each in plan.get("drafts") or []}
+    ids = [str(each.get("draft_id")) for each in read.get("drafts") or []]
+    changed = {
+        **changed,
+        "changed": [name for name in changed["changed"] if name in kept],
+        "removed": [name for name in ids if name not in kept],
+    }
     cannot = [str(each) for each in plan.get("invalid_said") or plan.get("invalid") or []]
     asks = str((shown.get("decision") or {}).get("says") or "")
     facts = {
         "goal": about,
         "version": version,
-        "from_version": named,
+        "from_version": read["version"],
         "changed": changed,
         "cannot_approve": cannot,
         "asks": asks,
@@ -804,8 +814,10 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
             # The planner checks the version again in the transaction that saves the edit.
             body = {"drafts": result.drafts, "items": result.items, "version": version}
             sent = True
-            shown, unsure = await once(planner.ask(caller, "PUT", f"/v1/goals/{goal}/plan", json=body), EDIT_UNSURE)
-            return unsure or saved_of(about(ctx, found), version, result.changed, shown)
+            shown, unsure = await once(
+                planner.ask(caller, "PUT", f"/v1/goals/{goal}/plan", once=True, json=body), EDIT_UNSURE
+            )
+            return unsure or saved_of(about(ctx, found), plan, result.changed, shown)
 
         def late() -> Said:
             return refused(EDIT_UNSURE, "no answer") if sent else connect_tools.too_slow()
@@ -838,7 +850,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
             sent = True
             try:
                 shown, unsure = await once(
-                    planner.ask(caller, "POST", f"/v1/goals/{goal}/replan", json=body), RUN_UNSURE
+                    planner.ask(caller, "POST", f"/v1/goals/{goal}/replan", once=True, json=body), RUN_UNSURE
                 )
             except remote.Refused as err:
                 if err.status != 409:
@@ -876,7 +888,9 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
             sent = True
             try:
                 async with asyncio.timeout(APPROVE_WAIT_SECONDS):
-                    shown = await planner.ask(caller, "POST", f"/v1/goals/{goal}/approve", json={"version": version})
+                    shown = await planner.ask(
+                        caller, "POST", f"/v1/goals/{goal}/approve", once=True, json={"version": version}
+                    )
                 return approval_of(told, version, shown, answered=True)
             except TimeoutError:
                 # The planner carries the approval on: the plan says how far it is.

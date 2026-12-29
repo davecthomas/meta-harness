@@ -17,7 +17,7 @@ from typing import Any
 from mcp.server.mcpserver import Context
 from mcp_types import CallToolResult, TextContent
 
-from meta_harness import remote
+from meta_harness import remote, retrying
 from meta_harness.edge.connect_mcp import Caller, caller_of
 from meta_harness.edge.connect_oauth import PlannerAway
 
@@ -36,14 +36,19 @@ class AsThePerson:
         self._planner = planner
         self._signed = remote.bearer(service_key)
 
-    async def ask(self, caller: Caller, method: str, path: str, **sent: Any) -> Any:
+    async def ask(self, caller: Caller, method: str, path: str, once: bool = False, **sent: Any) -> Any:
         """The planner's answer to one call.
+
+        once: the call changes something, so it is not sent again once the planner may have acted on it. The tool
+            says it may have happened instead.
 
         Raises:
             remote.Refused: The planner refused, with its words in `detail`.
             remote.Unreachable: It gave no answer.
         """
         headers = {**self._signed, "X-MH-Actor": caller.who, "X-MH-Role": caller.role}
+        if once:
+            sent["extensions"] = {retrying.ONCE: True}
         return await self._planner.call(method, path, headers=headers, **sent)
 
 

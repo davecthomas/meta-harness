@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI
@@ -43,10 +44,13 @@ class MakeIn(BaseModel):
 
 
 class RedeemIn(BaseModel):
+    # The client the code was given to: its refresh tokens work for no other.
+    client_hash: str = _HASH
     refresh_hash: str = _HASH
 
 
 class RotateIn(BaseModel):
+    client_hash: str = _HASH
     old_hash: str = _HASH
     new_hash: str = _HASH
 
@@ -89,13 +93,17 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
     async def redeem(connection_id: str, body: RedeemIn, who: str = Depends(operator)) -> dict:
         """Trades the connection's code for its first refresh token, once: `{redeemed}`."""
         _service_only()
-        return {"redeemed": await asyncio.to_thread(run, connections.redeem, connection_id, body.refresh_hash)}
+        redeemed = await asyncio.to_thread(run, connections.redeem, connection_id, body.client_hash, body.refresh_hash)
+        return {"redeemed": redeemed}
 
     @app.post("/v1/connections/{connection_id}/rotate", openapi_extra=spoken.route(EDGE_ONLY))
     async def rotate(connection_id: str, body: RotateIn, who: str = Depends(operator)) -> dict:
         """Replaces the connection's refresh token: `{owner}`, null when the old token is refused."""
         _service_only()
-        return {"owner": await asyncio.to_thread(run, connections.rotate, connection_id, body.old_hash, body.new_hash)}
+        owner = await asyncio.to_thread(
+            run, connections.rotate, connection_id, body.client_hash, body.old_hash, body.new_hash
+        )
+        return {"owner": owner}
 
     @app.post("/v1/connections/{connection_id}/stands", openapi_extra=spoken.route(EDGE_ONLY))
     async def stands(connection_id: str, who: str = Depends(operator)) -> dict:
@@ -105,15 +113,17 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
 
     @app.post("/v1/connections/{connection_id}/goal", openapi_extra=spoken.route(EDGE_ONLY))
     async def take_goal(connection_id: str, who: str = Depends(operator)) -> dict:
-        """Takes a place among the ten goals its owner's apps may make in a day: `{taken}`."""
+        """Takes a place among the ten goals its owner's apps may make in a day: `{place}`, when it was taken,
+        or null when none is left."""
         _service_only()
-        return {"taken": await asyncio.to_thread(run, connections.take_goal, connection_id)}
+        place = await asyncio.to_thread(run, connections.take_goal, connection_id)
+        return {"place": place.isoformat() if place else None}
 
     @app.delete("/v1/connections/{connection_id}/goal", openapi_extra=spoken.route(EDGE_ONLY))
-    async def give_back_goal(connection_id: str, who: str = Depends(operator)) -> dict:
-        """Gives back the place the connection took last, for a goal the planner refused."""
+    async def give_back_goal(connection_id: str, place: datetime, who: str = Depends(operator)) -> dict:
+        """Gives back the place that was taken then, for a goal the planner refused."""
         _service_only()
-        await asyncio.to_thread(run, connections.give_back_goal, connection_id)
+        await asyncio.to_thread(run, connections.give_back_goal, connection_id, place)
         return {"given_back": True}
 
     @app.get(

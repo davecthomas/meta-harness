@@ -60,7 +60,7 @@ null, `ended_at` null, `refresh_hash text` null, `previous_hash text` null, `rot
 - `rotate(conn, id: str, old_hash: str, new_hash: str) -> str | None`: the owner, or None when refused.
 - `stands(conn, id: str) -> str | None`: the owner of a redeemed connection not ended and used or rotated in the last 30
   days, recording the use at most once a minute.
-- `take_goal(conn, id: str) -> bool`, `give_back_goal(conn, id: str) -> None`: a place among the owner's 10 in 24 hours,
+- `take_goal(conn, id: str) -> datetime | None`, `give_back_goal(conn, id: str, place: datetime) -> None`: a place among the owner's 10 in 24 hours,
   counted over all their connections, ended ones too. Lock by owner, so two at once cannot both take the tenth.
 - `of(conn, owner: str) -> list[dict]`: redeemed and standing ones, newest first: `id, app, created_at, last_used_at`.
 - `end(conn, owner: str, id: str) -> bool`, `end_all(conn, owner: str) -> None`.

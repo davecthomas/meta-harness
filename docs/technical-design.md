@@ -748,7 +748,8 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
 
 **When they fail.** The edge waits about 20 seconds for a restarting service. It tries again if the request never
 reached the service or is safe to repeat. A service that stops gives open requests 5 seconds, then answers each still
-running with a 503 marked `X-MH-Restarting` (`inbound.answered_at_stop`). The console marks a change that saves
+running with a 503 marked `X-MH-Restarting` (`inbound.answered_at_stop`). A connected app's tool sends each change once
+(`retrying.ONCE`), and tells the app to look when no answer came. The console marks a change that saves
 nothing, such as a draft, with `X-MH-Repeatable: 1`. The edge sends a read or a marked change that a restart cut
 short again once the service is back. One that timed out it sends once, since each try can pay for a model call.
 Otherwise, it asks the user to check before trying again. If the planner is

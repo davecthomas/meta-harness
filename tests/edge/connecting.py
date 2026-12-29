@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from fastapi.testclient import TestClient
 
+from meta_harness import retrying
 from meta_harness.edge import app as edge
 
 ORIGIN = "https://console.example.test"
@@ -34,11 +35,17 @@ class Kept:
     app: str
     redeemed: bool = False
     ended: bool = False
+    client_hash: str = ""
     refresh_hash: str = ""
     previous_hash: str = ""
     # Whether the token before the newest was replaced less than a minute ago.
     just_rotated: bool = False
-    goals: int = 0
+    # The places its goals hold among the day's ten.
+    places: list[str] = field(default_factory=list)
+
+    @property
+    def goals(self) -> int:
+        return len(self.places)
 
 
 @dataclass
@@ -80,13 +87,13 @@ class Planner:
                 if kept is not None:
                     kept.ended = True
                 return {"redeemed": False}
-            kept.redeemed, kept.refresh_hash = True, body["refresh_hash"]
+            kept.redeemed, kept.client_hash, kept.refresh_hash = True, body["client_hash"], body["refresh_hash"]
             return {"redeemed": True}
         standing = kept is not None and kept.redeemed and not kept.ended
         if parts[1] == "stands":
             return {"owner": kept.owner if kept is not None and standing else None}
         if parts[1] == "rotate":
-            if kept is None or not standing:
+            if kept is None or not standing or body["client_hash"] != kept.client_hash:
                 return {"owner": None}
             if body["old_hash"] == kept.refresh_hash:
                 kept.previous_hash, kept.refresh_hash, kept.just_rotated = kept.refresh_hash, body["new_hash"], True
@@ -98,15 +105,15 @@ class Planner:
             return {"owner": None}
         assert parts[1] == "goal", request.url.path
         if kept is None:
-            return {"taken": False}
+            return {"place": None}
         if request.method == "DELETE":
-            kept.goals -= 1
+            kept.places = [each for each in kept.places if each != request.url.params["place"]]
             return {"given_back": True}
         made = sum(each.goals for each in self.connections.values() if each.owner == kept.owner)
         if not standing or made >= 10:
-            return {"taken": False}
-        kept.goals += 1
-        return {"taken": True}
+            return {"place": None}
+        kept.places.append(secrets.token_hex(8))
+        return {"place": kept.places[-1]}
 
     def calls(self, method: str, path: str) -> list[httpx.Request]:
         """The requests the planner got for one call."""
@@ -204,9 +211,14 @@ def traded(client: TestClient, app_id: str, code: str, verifier: str, redirect: 
     return client.post("/token", data=form)
 
 
-def refreshed(client: TestClient, app_id: str, refresh_token: str) -> httpx.Response:
+def cut_short(request: httpx.Request) -> httpx.Response:
+    """The planner's answer to a request it had begun when a deploy stopped it (inbound.answered_at_stop)."""
+    return httpx.Response(503, json={"detail": "Restarting."}, headers={"retry-after": "0", retrying.RESTARTING: "1"})
+
+
+def refreshed(client: TestClient, app_id: str, refresh_token: str, **more: str) -> httpx.Response:
     """What the edge answers an app that refreshes its tokens."""
-    form = {"grant_type": "refresh_token", "client_id": app_id, "refresh_token": refresh_token}
+    form = {"grant_type": "refresh_token", "client_id": app_id, "refresh_token": refresh_token, **more}
     return client.post("/token", data=form)
 
 

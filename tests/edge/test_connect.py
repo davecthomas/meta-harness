@@ -118,6 +118,7 @@ def test_every_address_an_app_reads_names_one_issuer(tmp_path, origins):
     assert server.json()["issuer"] == ORIGIN
     assert resource.json()["authorization_servers"] == [ORIGIN]
     assert back["iss"] == ORIGIN
+    assert client.get("/auth/config").json()["mcp_address"] == f"{ORIGIN}/mcp", "what Settings shows"
     assert connect_oauth.addresses([ORIGIN]) == connect_oauth.Addresses(issuer=ORIGIN, resource=f"{ORIGIN}/mcp")
 
 
@@ -284,6 +285,25 @@ def test_two_refreshes_with_one_token_give_the_same_next_one(tmp_path):
     assert kept.ended
     newest = refreshed(client, app["client_id"], first.json()["refresh_token"])
     assert newest.status_code == 400 and newest.json()["error"] == "invalid_grant"
+
+
+def test_a_refresh_that_names_a_scope_works_and_one_from_another_client_does_not(tmp_path):
+    planner = Planner()
+    client = edge_over(tmp_path, planner)
+    app = connected(client)
+    (kept,) = planner.connections.values()
+
+    other = refreshed(client, client_id(client, name="Another app"), app["refresh_token"])
+    assert other.status_code == 400 and other.json()["error"] == "invalid_grant" and not kept.ended
+
+    scoped = refreshed(client, app["client_id"], app["refresh_token"], scope="openid mcp:tools")
+    assert scoped.status_code == 200, scoped.text
+    assert scoped.json()["refresh_token"] != app["refresh_token"]
+
+
+def test_a_token_request_too_large_to_be_one_is_refused(tmp_path):
+    refused = refreshed(edge_over(tmp_path, Planner()), "x" * 20_000, "y")
+    assert refused.status_code == 400 and refused.json()["error"] == "invalid_request"
 
 
 @pytest.mark.parametrize("token", ["", "nothing", "a.b", "0" * 32 + "." + "A" * 43, "x" * 5000])

@@ -21,7 +21,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -38,6 +38,7 @@ from mcp.server.auth.provider import (
 from mcp.server.auth.routes import AUTHORIZATION_PATH, TOKEN_PATH, create_auth_routes
 from mcp.shared.auth import InvalidRedirectUriError, OAuthClientInformationFull, OAuthToken
 from pydantic import AnyHttpUrl, AnyUrl, ValidationError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from meta_harness import errors, inbound, remote, spoken
 from meta_harness.edge import connect_tokens
@@ -86,6 +87,7 @@ OFF_THE_LIST = (
 )
 NOT_REGISTERED = "This address is not one the app registered"
 NEEDS_NO_SECRET = 'Muxxy connects only apps that hold no secret: register with "token_endpoint_auth_method": "none"'
+FORM_TOO_LARGE = "Send the token request as a form of at most 16 KB"
 NOT_AN_OBJECT = "Send the app's details as one JSON object of at most 16 KB"
 BAD_GRANTS = 'Muxxy gives an app a code to trade: "grant_types" may hold "authorization_code" and "refresh_token" only'
 BAD_CHALLENGE = "Send a PKCE code_challenge made with S256"
@@ -199,7 +201,9 @@ class Connections:
         self._planner = planner
         self._as_the_edge = remote.bearer(service_key)
 
-    async def _ask(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _ask(
+        self, method: str, path: str, body: dict[str, Any] | None = None, params: dict[str, str] | None = None
+    ) -> dict[str, Any]:
         """The planner's answer.
 
         Raises:
@@ -207,7 +211,7 @@ class Connections:
         """
         try:
             sent = {} if body is None else {"json": body}
-            return await self._planner.call(method, path, headers=self._as_the_edge, **sent)
+            return await self._planner.call(method, path, headers=self._as_the_edge, params=params, **sent)
         except remote.Unreachable:
             # The retries logged each try. The error is not chained: what a log holds of it could hold a hash.
             raise PlannerAway(*PLANNER_AWAY) from None
@@ -222,9 +226,11 @@ class Connections:
         """A new connection for this person's app: its id."""
         return str((await self._ask("POST", "/v1/connections", {"owner": owner, "app": app}))["id"])
 
-    async def redeem(self, connection: str, refresh_hash: str) -> bool:
-        """Whether the connection's code was traded now, for the first time and in time."""
-        answered = await self._ask("POST", f"/v1/connections/{connection}/redeem", {"refresh_hash": refresh_hash})
+    async def redeem(self, connection: str, client_hash: str, refresh_hash: str) -> bool:
+        """Whether the connection's code was traded now, for the first time and in time. Its refresh tokens then
+        work for this client alone."""
+        sent = {"client_hash": client_hash, "refresh_hash": refresh_hash}
+        answered = await self._ask("POST", f"/v1/connections/{connection}/redeem", sent)
         return answered.get("redeemed") is True
 
     async def stands(self, connection: str) -> str | None:
@@ -232,24 +238,26 @@ class Connections:
         owner = (await self._ask("POST", f"/v1/connections/{connection}/stands")).get("owner")
         return str(owner) if owner else None
 
-    async def take_goal(self, connection: str) -> bool:
-        """Whether the connection's owner had a place left among the goals their apps may make in a day, which
-        this call took."""
-        return (await self._ask("POST", f"/v1/connections/{connection}/goal")).get("taken") is True
+    async def take_goal(self, connection: str) -> str | None:
+        """The place this call took among the goals the connection's owner may make from their apps in a day, or
+        None when none was left."""
+        place = (await self._ask("POST", f"/v1/connections/{connection}/goal")).get("place")
+        return str(place) if place else None
 
-    async def give_back_goal(self, connection: str) -> None:
-        """Gives back the place the connection took last, for a goal the planner refused to make."""
-        await self._ask("DELETE", f"/v1/connections/{connection}/goal")
+    async def give_back_goal(self, connection: str, place: str) -> None:
+        """Gives back one place, for a goal the planner refused to make. Sent twice, it gives back only that one."""
+        await self._ask("DELETE", f"/v1/connections/{connection}/goal", params={"place": place})
 
-    async def rotate(self, connection: str, old_hash: str, new_hash: str) -> str | None:
-        """The owner of the connection whose refresh token was replaced, or None when the old one is refused."""
-        sent = {"old_hash": old_hash, "new_hash": new_hash}
+    async def rotate(self, connection: str, client_hash: str, old_hash: str, new_hash: str) -> str | None:
+        """The owner of the connection whose refresh token was replaced, or None when the old one is refused, or
+        another client sent it."""
+        sent = {"client_hash": client_hash, "old_hash": old_hash, "new_hash": new_hash}
         owner = (await self._ask("POST", f"/v1/connections/{connection}/rotate", sent)).get("owner")
         return str(owner) if owner else None
 
 
 def _named(client_id: str) -> str:
-    """What a sealed request and a code hold of the client they are for."""
+    """What a sealed request, a code and a connection hold of the client they are for."""
     return hashlib.sha256(client_id.encode()).hexdigest()
 
 
@@ -342,7 +350,10 @@ class Provider(OAuthAuthorizationServerProvider[Code, Refresh, AccessToken]):
         """The first tokens of a connection. The planner takes a code once: a second trade ends the connection,
         since two holders of one code means it leaked."""
         refresh = connect_tokens.new_refresh(authorization_code.connection)
-        if not await self.connections.redeem(authorization_code.connection, connect_tokens.hashed(refresh)):
+        redeemed = await self.connections.redeem(
+            authorization_code.connection, _named(client.client_id), connect_tokens.hashed(refresh)
+        )
+        if not redeemed:
             log.info("The code for connection %s was refused", authorization_code.connection)
             raise TokenError("invalid_grant", CODE_REFUSED)
         log.info("%s's app traded its code (connection %s)", authorization_code.subject, authorization_code.connection)
@@ -363,7 +374,10 @@ class Provider(OAuthAuthorizationServerProvider[Code, Refresh, AccessToken]):
         for a minute, and the planner ends the connection when it is used later than that."""
         replaced_by = connect_tokens.next_refresh(self.signer, refresh_token.token)
         owner = await self.connections.rotate(
-            refresh_token.connection, connect_tokens.hashed(refresh_token.token), connect_tokens.hashed(replaced_by)
+            refresh_token.connection,
+            _named(client.client_id),
+            connect_tokens.hashed(refresh_token.token),
+            connect_tokens.hashed(replaced_by),
         )
         if owner is None:
             log.info("A refresh token for connection %s was refused", refresh_token.connection)
@@ -382,17 +396,54 @@ def _private(response: Response) -> Response:
     return response
 
 
-async def _sent(request: Request) -> Any:
-    """The JSON a request holds, or None when it is not JSON or is larger than a sign-in request may be."""
+async def _body(request: Request) -> bytes | None:
+    """What a request holds, or None when it is larger than a sign-in request may be."""
     held = b""
     async for piece in request.stream():
         held += piece
         if len(held) > BODY_MOST:
             return None
+    return held
+
+
+async def _sent(request: Request) -> Any:
+    """The JSON a request holds, or None when it is not JSON or is larger than a sign-in request may be."""
+    held = await _body(request)
     try:
-        return json.loads(held)
+        return None if held is None else json.loads(held)
     except ValueError:
         return None
+
+
+class NoScope:
+    """The library's token route, handed each form with its `scope` left out. A connection opens the same tools
+    whatever an app asks for (Client.validate_scope), and the library refuses a refresh that names a scope the
+    first tokens did not have, which would sign the app out."""
+
+    def __init__(self, serve: ASGIApp) -> None:
+        self.serve = serve
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        request = Request(scope, receive)
+        if not request.headers.get("content-type", "").startswith("application/x-www-form-urlencoded"):
+            await self.serve(scope, receive, send)
+            return
+        held = await _body(request)
+        if held is None:
+            too_large = {"error": "invalid_request", "error_description": FORM_TOO_LARGE}
+            await JSONResponse(too_large, status_code=400, headers=NO_STORE)(scope, receive, send)
+            return
+        fields = [each for each in parse_qsl(held, keep_blank_values=True) if each[0] != b"scope"]
+        form = urlencode(fields).encode()
+        headers = [each for each in scope["headers"] if each[0] != b"content-length"]
+        unread = [{"type": "http.request", "body": form, "more_body": False}]
+
+        async def receiving() -> Message:
+            return unread.pop() if unread else await receive()
+
+        await self.serve(
+            {**scope, "headers": [*headers, (b"content-length", str(len(form)).encode())]}, receiving, send
+        )
 
 
 def _app_name(sent: Any, redirects: list[str]) -> str:
@@ -487,8 +538,11 @@ def register(
         return JSONResponse(made, status_code=201, headers=NO_STORE)
 
     # The library's own routes, which ask the provider. Its metadata and register routes are left out.
-    served = create_auth_routes(provider, AnyHttpUrl(at.issuer))
-    app.router.routes.extend(one for one in served if one.path in (AUTHORIZATION_PATH, TOKEN_PATH))
+    for one in create_auth_routes(provider, AnyHttpUrl(at.issuer)):
+        if one.path == TOKEN_PATH:
+            one.app = NoScope(one.app)
+        if one.path in (AUTHORIZATION_PATH, TOKEN_PATH):
+            app.router.routes.append(one)
 
     async def asked(request: Request) -> tuple[str, dict[str, Any], Response | None]:
         """Who is on the Connect page and the sealed request it sent, or the refusal to answer with: nobody

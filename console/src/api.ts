@@ -592,7 +592,7 @@ export const api = {
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
   // Read before anyone is signed in, when no stream is open.
-  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config", { on: [] }),
+  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null; mcp_address?: string | null }>("/auth/config", { on: [] }),
   signIn: (credential: string) =>
     send<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }, { changes: [{ kinds: ["account"] }] }),
   signOut: () => send<{ signed_out: boolean }>("/auth/logout", { method: "POST" }, {}),

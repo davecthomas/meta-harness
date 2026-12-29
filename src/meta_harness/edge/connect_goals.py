@@ -37,8 +37,9 @@ from meta_harness.edge.connect_tools import refused as _refused
 
 # The goals a list holds at most, newest first.
 LIST_MOST = 100
-# A goal that is over: the tools list the open ones.
-OVER = ("met", "canceled")
+# The statuses of a goal that is not over (planner/store.py `OPEN_GOAL_STATUSES`; a test compares the two). The planner
+# is asked for these alone, so finished goals take no place in the list.
+OPEN = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
 
 Start = Literal["issues", "document", "description", "watch_label", "pull_request"]
 # What each start is made from, among the fields that say where a goal's work comes from: the ones it needs, and
@@ -247,9 +248,10 @@ def goal_of(asked: Asked, saved: dict[str, Any], max_usd: Decimal, autonomy: str
     """The goal the planner is sent, with the fields New goal sends for this start and no others."""
     goal: dict[str, Any] = {"modality": MODALITY[asked.start], "start": asked.start not in SAVED_NOT_STARTED}
     goal |= {"max_usd": plain(max_usd), "autonomy": autonomy}
+    stop = (asked.stop_after or "").strip().lower()
     if asked.start == "pull_request":
         # Left out, the planner's own default could come to merge: a chat's goal says where it stops.
-        goal |= {"pull_request": asked.pull_request, "repos": [], "stops_after": asked.stop_after or "build"}
+        goal |= {"pull_request": asked.pull_request, "repos": [], "stops_after": stop or "build"}
     else:
         # A watch's repos are a limit on where it looks, so the saved ones are not put in their place.
         repos = asked.repos or ([] if asked.start == "watch_label" else list(saved.get("repos") or []))
@@ -265,8 +267,8 @@ def goal_of(asked: Asked, saved: dict[str, Any], max_usd: Decimal, autonomy: str
         goal["tracker"] = asked.tracker
     if asked.project:
         goal["tracker_settings"] = {"project": asked.project}
-    if asked.stop_after and asked.start != "pull_request":
-        goal["stops_after"] = asked.stop_after.strip().lower()
+    if stop and asked.start != "pull_request":
+        goal["stops_after"] = stop
     return goal
 
 
@@ -295,12 +297,13 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
     @server.tool(description=LIST_GOALS, annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
     async def list_goals(ctx: Context) -> CallToolResult:
         async def work(caller: Caller) -> Said:
-            found = await planner.ask(caller, "GET", "/v1/goals", params={"mine": "true", "limit": str(LIST_MOST)})
+            only = {"mine": "true", "status": ",".join(OPEN), "limit": str(LIST_MOST)}
+            found = await planner.ask(caller, "GET", "/v1/goals", params=only)
             # The person's own: their role may read their team's goals too, and an app is shown none of those.
             own = [
                 each
                 for each in found.get("goals") or []
-                if str(each.get("owner") or "").lower() == caller.who.lower() and each.get("status") not in OVER
+                if str(each.get("owner") or "").lower() == caller.who.lower() and each.get("status") in OPEN
             ]
             goals = [
                 {
@@ -349,21 +352,22 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
             autonomy = "standard"
         goal = goal_of(asked, saved, max_usd, autonomy)
 
-        if connections is not None and not await connections.take_goal(caller.connection):
+        place = await connections.take_goal(caller.connection) if connections is not None else None
+        if connections is not None and place is None:
             return _refused(TEN_A_DAY.format(who=caller.who, new=new_goal))
         # From here the goal may exist whatever comes back, so nothing sends it a second time.
         asked.progress.sent = True
         try:
-            made = await planner.ask(caller, "POST", "/v1/goals", json=goal)
+            made = await planner.ask(caller, "POST", "/v1/goals", once=True, json=goal)
         except remote.Refused as err:
             if err.status >= 500:
                 # The planner failed part way: it may have saved the goal first.
                 return _refused(MAY_EXIST, "no answer")
             asked.progress.sent = False
-            if connections is not None:
+            if connections is not None and place is not None:
                 # The planner's refusal is what the app is told, whether or not the place came back.
                 with contextlib.suppress(PlannerAway):
-                    await connections.give_back_goal(caller.connection)
+                    await connections.give_back_goal(caller.connection, place)
             raise
         except remote.Unreachable:
             return _refused(MAY_EXIST, "no answer")

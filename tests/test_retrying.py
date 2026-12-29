@@ -82,6 +82,33 @@ def test_a_read_and_a_post_marked_safe_are_repeated_after_any_transient_failure(
     assert _client(handler, safe=retrying.always).post("https://x.test/find").status_code == 200 and len(seen) == 2
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE"])
+@pytest.mark.parametrize("step", ["restarting", 500, 502, httpx.ReadTimeout])
+def test_a_request_marked_once_is_not_repeated_after_anything_may_have_acted_on_it(method, step):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if step == "restarting":
+            return httpx.Response(503, headers={retrying.RESTARTING: "1"})
+        if isinstance(step, type):
+            raise step("no", request=request)
+        return httpx.Response(step)
+
+    client = _client(handler, safe=retrying.always)
+    try:
+        assert client.request(method, "https://x.test/x", extensions={retrying.ONCE: True}).status_code >= 500
+    except httpx.ReadTimeout:
+        assert step is httpx.ReadTimeout
+    assert len(seen) == 1
+
+
+def test_a_request_marked_once_is_still_repeated_when_nothing_acted_on_it():
+    handler, seen = _flaky(httpx.ConnectError, 503, 429, 200)
+    once = {retrying.ONCE: True}
+    assert _client(handler).post("https://x.test/make", extensions=once).status_code == 200 and len(seen) == 4
+
+
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 422])
 def test_a_refusal_that_would_repeat_is_returned_at_once(status):
     handler, seen = _flaky(status)

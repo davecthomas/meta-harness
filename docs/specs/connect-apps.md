@@ -78,7 +78,8 @@ routes beside it. The first address in `MH_CONSOLE_ORIGIN` is the console origin
   other route accepts it, and a session or a ticket does not open `/mcp`.
 - **Refresh token**: replaced at each use, and ends 30 days after its last use. The one before it still works for 60
   seconds and gives the same successor, since an app may lose an answer or refresh twice at once. The successor is
-  worked out from the old token with a server key. Used later than that, the old one ends the connection.
+  worked out from the old token with a server key. Used later than that, the old one ends the connection. It works only
+  for the client that traded the code.
 - The planner keeps connections in one new table: owner, app name, created, last used, ended, and hashes of the
   code and refresh tokens. It never keeps a token. The edge reaches it through service-only routes.
 - Every `/mcp` request checks the user list, as every console request does, and asks the planner whether the
@@ -121,7 +122,8 @@ out.
 - **Pull request.** Stops after Comment or Build. Merge is refused.
 - **Answer.** The goal's name, status, link, budget and autonomy, what happens next, and whatever the planner said.
 - The planner's own refusals are passed on as written.
-- A create that got no answer is never sent again. The answer says to look in `list_goals` first.
+- A create that got no answer is never sent again, a deploy's restart included (`retrying.ONCE`). The answer says to
+  look in `list_goals` first. An edit, a new planning run and an approval are sent once too.
 
 These limits live in the tools, since the planner cannot tell a chat from the console. That is enough because the
 access token opens nothing but the tools.

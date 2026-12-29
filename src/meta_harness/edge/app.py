@@ -584,6 +584,8 @@ def create_app(
     def auth_config() -> Response:
         # The version and commit are public: the sign-in footer shows them, and /v1/version needs a session.
         body = {"google_client_id": client_id or None, "version": __version__, "commit": deployed_commit()}
+        # Where an AI app connects, for Settings to show: null where it is the address the console was opened at.
+        body["mcp_address"] = connect_oauth.addresses(origins).resource if origins else None
         return private(JSONResponse(body))
 
     @app.post("/auth/google", openapi_extra=_unspoken(NEEDS_SIGN_IN))
