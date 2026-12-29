@@ -165,13 +165,14 @@ async def test_the_largest_request_keeps_the_architects_voice_last_after_plain_l
     # The records' room counts the two quotes around them.
     await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * (tools.CONTEXT_BYTES - 2), schema)
     [request] = gateway.seen
-    assert len(request.content) <= model.TURN.max_bytes == 16384
+    assert len(request.content) <= model.TURN.max_bytes == 16640
     system = json.loads(request.content)["system_prompt"]
     reader = prompts.render("chatroom-reader", tone="formal")
     parts = [
-        "Address them by the first name in `developer`",
-        "Only the owner can settle an ADR",
+        "Never ask the developer anything",
+        "The ADR agent writes the choice up as a decision, and the developer approves it",
         "direct: Answer the developer's question",
+        "use the first name in `developer`",
         "note: Default to signal routine and tool quiet.",
         "Use durable_choice only",
         "auto: Default to repeat and quiet.",
@@ -179,6 +180,7 @@ async def test_the_largest_request_keeps_the_architects_voice_last_after_plain_l
         "Don't repeat a teammate's warning.",
         "Put record numbers only in sources.",
         rules.block(),
+        f'name="plain-decision">\n{skills.shipped_text("plain-decision")}\n</skill>',
         f'name="speak-simply">\n{reader}\n\n{skills.shipped_text("speak-simply")}\n</skill>',
         *(
             f'<skill label="{voice}" name="{name}">\n{skills.shipped_text(name)}\n</skill>'

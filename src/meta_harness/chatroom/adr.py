@@ -1,9 +1,10 @@
 """The ADR agent: it writes a post of a thread up as a decision, with the rule for the repo's AGENTS.md
 (docs/specs/repo-decisions.md).
 
-It is no architect. It has no seat, it writes only when the decision form asks, and what it writes is a draft that only
-the form shows (chatroom/drafts.py). It names a line of the file or a current decision by the number it was given, so
-it cannot make one up. The room's owner decides what to save.
+It is no architect. It has no seat, and what it writes is a draft for the room's owner to approve (chatroom/drafts.py).
+It writes when the decision form asks, and when Muxxy asks because the architects' discussion ended
+(decisions.offer). It names a line of the file or a current decision by the number it was given, so it cannot make one
+up.
 """
 
 import json
@@ -33,10 +34,12 @@ LINE = 2_000
 
 
 def chain() -> list[skill_chain.Link]:
-    """The skills the answer runs, in order: how to weigh and word a decision, how to write the rule, then the
-    plain-language skill, told who reads it and the tone the work in effect asks for."""
+    """The skills the answer runs, in order: how to weigh and word a decision, how to write the rule, how to say it to a
+    person who hasn't read the code, then the plain-language skill, told who reads it and the tone the work in effect
+    asks for."""
     reader = prompts.render("adr-reader", tone=writing.tone())
-    return ["adr-review", "agents-md-rule", skill_chain.Step(writing.filed()["plain_skill"], told=reader)]
+    plain = skill_chain.Step(writing.filed()["plain_skill"], told=reader)
+    return ["adr-review", "agents-md-rule", "plain-decision", plain]
 
 
 def _bytes(record: object) -> int:
@@ -124,12 +127,13 @@ class Records:
         line = self.lines[number] if number else ""
         return line.lstrip("#").strip() if line.startswith("#") else ""
 
-    def read(self, answer: dict[str, Any]) -> dict[str, Any]:
+    def read(self, answer: dict[str, Any], *, settles: bool = True) -> dict[str, Any]:
         """The answer with each number turned into what it stands for. Its texts are not checked yet (`write`).
+        settles: as for `schema`.
 
         Raises:
             tools.Rejected: It leaves out a field, or names a number it was not given."""
-        if next(Draft202012Validator(SCHEMA).iter_errors(answer), None):
+        if next(Draft202012Validator(schema(settles)).iter_errors(answer), None):
             raise tools.Rejected("fields")
         line, decision, view = answer["said_by_line"], answer["said_by_decision"], answer["view"]
         if view == SETTLE and not answer["question"]:
@@ -187,9 +191,14 @@ _FIELDS: dict[str, dict[str, Any]] = {
     **{key: _text(LIMITS[key]) for key in ("title", "stands", "why", "rule")},
     "heading": _maybe(_NUMBER),
 }
-# Every field is required, and null says one has no use: a model that writes in the schema's order can skip an optional
-# field and never return to it.
-SCHEMA = {"type": "object", "required": list(_FIELDS), "properties": _FIELDS, "additionalProperties": False}
+
+
+def schema(settles: bool) -> dict[str, Any]:
+    """What an answer must hold. settles: whether it may leave the owner a question to settle first. Every field is
+    required, and null says one has no use: a model that writes in the schema's order can skip an optional field and
+    never return to it."""
+    properties = _FIELDS if settles else {**_FIELDS, "view": {"enum": [READY, DECIDED]}}
+    return {"type": "object", "required": list(_FIELDS), "properties": properties, "additionalProperties": False}
 
 
 async def _checked(text: str, most: int) -> str:
@@ -200,8 +209,11 @@ async def _checked(text: str, most: int) -> str:
     return checked
 
 
-async def write(owner: str, role: str, confirmed: str, records: Records) -> tuple[dict[str, Any], dict[str, Any]]:
+async def write(
+    owner: str, role: str, confirmed: str, records: Records, *, settles: bool = True
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """One paid call, and the draft it gives with the call that wrote it. confirmed: the models the owner was shown.
+    settles: whether it may leave a question open. It may not when Muxxy asks, since nobody is there to answer one.
 
     Raises:
         tools.Rejected: The answer cannot be used.
@@ -216,10 +228,10 @@ async def write(owner: str, role: str, confirmed: str, records: Records) -> tupl
         confirmed,
         prompts.render("adr-decision"),
         records.request(),
-        SCHEMA,
+        schema(settles),
         chain=chain,
     )
-    draft = records.read(answer)
+    draft = records.read(answer, settles=settles)
     for key in ("title", "rule"):
         draft[key] = " ".join(draft[key].split())
     for key, most in LIMITS.items():

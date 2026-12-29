@@ -107,6 +107,7 @@ def test_a_locked_skill_is_always_the_shipped_files_and_every_other_skill_is_ope
         "agents-md-rule",
         "review-core",
         "plain-finding",
+        "plain-decision",
         "pull-request-review",
     }
     held = {**shipped, "tidy-notes": _skill()}

@@ -22,6 +22,12 @@ ON = {"enabled": True, "generation": 0, "model": MODEL, "request_id": "on"}
 QUESTION = {"repo": REPO, "kind": "message", "text": "Can a receipt arrive late?", "ask": 3, "request_id": "ask"}
 
 
+def _speaking(owner: str, job: str = model.JOB) -> dict:
+    """The architects have a model here. The ADR agent has none, so it writes nothing up."""
+    problem = "Choose a model." if job == model.DECISION else None
+    return {"model": "speaker", "problem": problem, "day": {}, "month": {}}
+
+
 @pytest.fixture
 def speakers(client: TestClient, conn: Connection, monkeypatch: pytest.MonkeyPatch) -> Room:
     room = Room()
@@ -29,7 +35,11 @@ def speakers(client: TestClient, conn: Connection, monkeypatch: pytest.MonkeyPat
     conn.execute(
         "INSERT INTO planner.console_user(email, invited_by, status) VALUES (%s, 'test', 'active')", (room.owner,)
     )
-    monkeypatch.setattr(model, "status", lambda owner: room.settings.copy())
+    monkeypatch.setattr(
+        model,
+        "status",
+        lambda owner, job=model.JOB: room.settings | ({"model": room.decision_model} if job == model.DECISION else {}),
+    )
     monkeypatch.setattr(model, "ask", room.ask)
     scopes = {s["repo_name"]: s for s in (TICKETS, LABELS)}
     monkeypatch.setattr(repos, "resolve", AsyncMock(side_effect=scopes.__getitem__))
@@ -48,6 +58,9 @@ def _enable(client: TestClient, speakers: Room) -> None:
 def test_only_the_owner_opts_in_and_repeating_consent_never_buys_more_names(client: TestClient, speakers: Room) -> None:
     before = client.get(f"{URL}/room").json()
     assert before["agents_available"] and not before["enabled"] and before["agents"] == []
+    assert before["decision_model"] == "adr-writer", "turning agents on pays for the ADR agent too"
+    speakers.decision_model = ""
+    assert client.get(f"{URL}/room").json()["decision_model"] is None
     assert client.post(f"{URL}/entries", json=QUESTION).status_code == 422
     assert client.put(f"{URL}/agents", json={**ON, "model": "old"}).status_code == 409
     assert not speakers.calls
@@ -229,7 +242,7 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
 ) -> None:
     ask = AsyncMock(side_effect=[wrote(OPENING), ai.AiError("No answer is left.")])
     monkeypatch.setattr(model, "ask", ask)
-    monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
+    monkeypatch.setattr(model, "status", _speaking)
     monkeypatch.setattr(changes, "announce", AsyncMock())
     owner = {"X-MH-Actor": records.owner, "X-MH-Role": "user"}
     ids = {"task_id": records.task_id, "run_id": records.run_id}
@@ -320,7 +333,7 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     opening = {**OPENING, "text": f"The {role} flagged a missing receipt on retry."}
     ask = AsyncMock(side_effect=[wrote(opening), wrote(COUNTERPOINT, "b")])
     monkeypatch.setattr(model, "ask", ask)
-    monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
+    monkeypatch.setattr(model, "status", _speaking)
     monkeypatch.setattr(changes, "announce", AsyncMock())
     owner = {"X-MH-Actor": records.owner, "X-MH-Role": "user"}
     ids = {"task_id": records.task_id, "run_id": records.run_id}
@@ -377,7 +390,7 @@ async def test_a_quote_is_redacted_and_kept_as_the_run_wrote_it(
     assert await records.offer() and await records.send(start)
     records.add("plan_summarized", {"summary": f"{summary}. {SECRET}"})
     monkeypatch.setattr(model, "ask", AsyncMock(side_effect=[wrote(OPENING), ai.AiError("No answer is left.")]))
-    monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None})
+    monkeypatch.setattr(model, "status", _speaking)
     with records.work.run():
         await agents.run(records.owner, "user")
         with db.session() as owned:
@@ -394,7 +407,7 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
     first = {**OPENING, "text": "The worker plans to keep receipts across retries."}
     ask = AsyncMock(side_effect=[wrote(first), wrote(COUNTERPOINT), wrote({"tool": "quiet", "signal": "routine"})])
     monkeypatch.setattr(model, "ask", ask)
-    monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None})
+    monkeypatch.setattr(model, "status", _speaking)
     monkeypatch.setattr(changes, "announce", AsyncMock())
     monkeypatch.setattr(service.following, "start", lambda *args: [])
     ready = asyncio.Event()

@@ -215,6 +215,7 @@ export const USED_BY_MUXXY: Record<string, string> = {
   "agents-md-rule": "The ADR agent in Agent Chat follows it when it writes the decision's rule",
   "review-core": "Every review Muxxy runs follows it first: of a plan, a document or a pull request",
   "plain-finding": "Every review Muxxy runs follows it to say each finding in plain words first",
+  "plain-decision": "The architects and the ADR agent in Agent Chat follow it to say each choice in plain words",
   "pull-request-review": "Every review of a pull request follows it",
 };
 

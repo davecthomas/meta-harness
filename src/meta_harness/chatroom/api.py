@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from meta_harness import db, errors, inbound, outbound, owners, spoken
-from meta_harness.chatroom import agents, cleanup, decisions, jobs, notes, repos, store, voices
+from meta_harness.chatroom import agents, cleanup, decisions, jobs, model, notes, repos, store, voices
 from meta_harness.chatroom.categories import CATEGORIES
 
 Key = Annotated[str, Field(min_length=1, max_length=128)]
@@ -122,6 +122,8 @@ def _room(name: str, status: dict) -> dict:
         "agents": [{**a, "skill": voices.instructions(a["voice"])} for a in status["agents"]],
         "categories": CATEGORIES,
         "tasks": notes.active(name) if status["enabled"] else [],
+        # What turning agents on also spends on, so the page can say so.
+        "decision_model": model.status(name, model.DECISION)["model"] or None,
         "next_check": (datetime.now(UTC) + timedelta(seconds=jobs.INTERVAL)).isoformat(),
     }
 
@@ -234,6 +236,11 @@ async def ask(entry_id: Key, body: Ask) -> dict:
     return answer
 
 
+async def offers(repo_id: Key | None = None) -> dict:
+    """The decisions the ADR agent has ready for the owner to approve, and the ones it is writing."""
+    return await decisions.offers(owner(), repo_id)
+
+
 async def decide(entry_id: Key, body: Decision) -> dict:
     """Decide from the saved discussion, even after the repo or task has gone. Only the repo's ADR needs the repo."""
     name = owner()
@@ -289,6 +296,7 @@ def routes(caller: Callable) -> APIRouter:
     router.get("/cleanup", openapi_extra=UNSPOKEN)(preview)
     router.post("/cleanup", openapi_extra=UNSPOKEN)(remove)
     router.get("/entries", openapi_extra=UNSPOKEN)(entries)
+    router.get("/offers", openapi_extra=UNSPOKEN)(offers)
     router.post("/search", openapi_extra=UNSPOKEN)(search)
     router.post("/entries", openapi_extra=UNSPOKEN)(post)
     router.get("/entries/{entry_id}/draft", openapi_extra=UNSPOKEN)(draft)

@@ -292,13 +292,12 @@ def context(conn: Connection, t: dict, scopes: list[dict], evidence: list[dict])
     speakers = voices.seats(conn, owner)
     if len(speakers) != 4:
         raise errors.NotNow()
-    developer = users.first_names(conn, [owner]).get(owner, "")
+    # Only the answer to the developer's own post may address them.
+    developer = users.first_names(conn, [owner]).get(owner, "") if t["kind"] == "direct" else ""
     mixed = len(scopes) == 2
     history = _history(conn, t, scopes[0], mixed)
     if t["kind"] == "note":
-        return tools.Invitation(
-            speakers, None, t["note"], evidence, _matches(conn, t, history, evidence), developer=developer
-        )
+        return tools.Invitation(speakers, None, t["note"], evidence, _matches(conn, t, history, evidence))
     thread = {e["id"]: e for e in history if e["root_id"] == t["root_id"]}
     parent, root = thread[t["parent_id"]], thread[t["root_id"]]
     proposal = _proposal(conn, owner, parent)

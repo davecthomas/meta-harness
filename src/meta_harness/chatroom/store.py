@@ -200,6 +200,14 @@ def get(conn: Connection, owner: str, entry_id: str) -> dict:
         return _public(inbound.found(cur.fetchone(), "thread"))
 
 
+def several(conn: Connection, owner: str, entry_ids: list[str]) -> list[dict]:
+    """Read these entries as `get` does, newest first."""
+    _owner(conn, owner)
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(PUBLIC + "WHERE e.owner = %s AND e.id = ANY(%s) ORDER BY e.seq DESC", (owner, entry_ids))
+        return [_public(row) for row in cur]
+
+
 def _retry(conn: Connection, owner: str, request_id: str, expected: dict) -> str | None:
     """Match checked fields before testing anything that may have changed since the first save."""
     if not request_id or not request_id.strip():

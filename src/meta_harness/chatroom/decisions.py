@@ -1,15 +1,19 @@
-"""What the decision form reads and does: ask the ADR agent, then save what it wrote (docs/specs/repo-decisions.md).
+"""Ask the ADR agent for a decision, offer what it wrote, then save what the owner approves
+(docs/specs/repo-decisions.md).
 
-An ask answers at once and the model writes behind it, since a request can end before the ADR agent does. The owner
-decides. Their save names a draft, and the words and the model call come from that draft (chatroom/drafts.py). When
-they add the decision to the repo's ADR, the planner keeps it first, so a save it refuses leaves nothing in the room.
+Muxxy asks by itself once the architects are done with a thread (`offer`), and the owner reads each decision that is
+ready (`offers`). They can also ask from the form of any post (`ask`). That ask answers at once and the model writes
+behind it, since a request can end before the ADR agent does.
+
+A save names a draft, and the words and the model call come from that draft (chatroom/drafts.py). When the owner adds
+the decision to the repo's ADR, the planner keeps it first, so a save it refuses leaves nothing in the room.
 
 With no ADR agent the owner types the decision, and it stays in the room.
 """
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -17,7 +21,7 @@ from typing import Any
 from psycopg import Connection
 
 from meta_harness import ai, clients, db, errors, inbound, outbound, passes
-from meta_harness.chatroom import adr, changes, drafts, model, repos, store, tools, turns, voices
+from meta_harness.chatroom import adr, changes, cleanup, drafts, model, repos, store, tools, turns, voices
 from meta_harness.planner import decisions as repo_decisions
 from meta_harness.tasks.client import TaskApiError
 
@@ -28,6 +32,8 @@ IN_ADR = "This decision is in the repo's ADR already."
 IN_ROOM = "Agent Chat has this decision already. Add it to the repo's ADR, or cancel."
 OWN_WORDS = "Decline a proposal in your own words."
 NOT_NAMED = "Choose only decisions and lines the ADR agent named."
+# The most asks Muxxy makes by itself in one pass for one owner, and the most decisions one read offers.
+ASKS, OFFERS = 5, 50
 
 
 @dataclass(frozen=True)
@@ -79,6 +85,15 @@ def _settings(owner: str) -> tuple[str, str | None]:
     return settings["model"], (None if on else OFF) or settings["problem"] or model.over(owner)
 
 
+async def _reach(scope: dict) -> tuple[str, str, str | None]:
+    """A post's repo as `Agent` holds it, with its rules file, and why its owner can't reach it when they can't."""
+    try:
+        repo = (await repos.check(scope))["repo_name"]
+    except errors.NotNow as err:
+        return "", repo_decisions.FILE, str(err)
+    return repo, (await asyncio.to_thread(repo_decisions.standing, repo)).file, None
+
+
 async def _agent(owner: str, entry_id: str) -> Agent:
     models, problem = await asyncio.to_thread(_settings, owner)
     unreadable = None
@@ -88,15 +103,13 @@ async def _agent(owner: str, entry_id: str) -> Agent:
             others = _scopes(conn, owner, store.get(conn, owner, entry_id))[1:]
         except errors.NotNow as err:
             others, unreadable = [], str(err)
-    repo = ""
+    repo, file, lost = await _reach(scope)
     try:
-        repo = (await repos.check(scope))["repo_name"]
-        for other in others:
+        for other in others if repo else []:
             await repos.check({key: other[key] for key in store.SCOPE})
     except errors.NotNow as err:
-        unreadable = unreadable or str(err)
-    file = (await asyncio.to_thread(repo_decisions.standing, repo)).file if repo else repo_decisions.FILE
-    return Agent(models, problem or unreadable, repo, file)
+        lost = str(err)
+    return Agent(models, problem or unreadable or lost, repo, file)
 
 
 def _shown(conn: Connection, owner: str, entry_id: str, agent: Agent) -> dict[str, Any]:
@@ -145,6 +158,26 @@ def _records(conn: Connection, owner: str, entry_id: str, repo: str, note: str) 
     )
 
 
+def _begin(
+    conn: Connection,
+    owner: str,
+    role: str,
+    entry_id: str,
+    agent: Agent,
+    note: str,
+    request_id: str,
+    *,
+    settles: bool = True,
+) -> Callable[[], Awaitable[None]]:
+    """Keeps an ask about a post and returns the work that writes its answer, for the caller to run once it let go of
+    the room's lock. settles: whether the answer may be a question for the owner."""
+    _open(conn, owner, entry_id, None)
+    records = _records(conn, owner, entry_id, agent.repo, note)
+    draft_id = drafts.begin(conn, owner, entry_id, request_id, note)
+    store.bump(conn, owner)
+    return partial(_write, owner, role, draft_id, agent.model, records, settles)
+
+
 async def ask(
     owner: str, role: str, entry_id: str, note: outbound.Checked | None, shown_model: str, request_id: str
 ) -> dict[str, Any]:
@@ -160,13 +193,78 @@ async def ask(
             raise errors.YoursToFix(agent.problem)
         if agent.model != shown_model:
             raise errors.YoursToFix(model.ADR_CHANGED)
-        _open(conn, owner, entry_id, None)
-        records = _records(conn, owner, entry_id, agent.repo, words)
-        draft_id = drafts.begin(conn, owner, entry_id, request_id, words)
-        store.bump(conn, owner)
+        write = _begin(conn, owner, role, entry_id, agent, words, request_id)
         answer = _shown(conn, owner, entry_id, agent)
-    passes.once("write a decision", _write(owner, role, draft_id, shown_model, records))
+    passes.once("write a decision", write())
     return answer
+
+
+async def offer(owner: str, role: str) -> None:
+    """Asks the ADR agent to write up each thread the architects are done with, so its owner only has to approve. What
+    can't be written now, because of a limit, a setting or a repo it can't reach, waits for a later pass."""
+    asked: set[str] = set()
+    lost: set[str] = set()
+    while len(asked) < ASKS:
+        # Read again for each one: a call takes minutes, and the owner may decide or delete a thread meanwhile.
+        with db.session() as conn:
+            due = drafts.due(conn, owner)
+        waiting = [one for one in due if one["id"] not in asked and one["repo_id"] not in lost]
+        if not waiting or (await asyncio.to_thread(_settings, owner))[1]:
+            return
+        root_id, repo_id = waiting[0]["id"], waiting[0]["repo_id"]
+        agent = await _agent(owner, root_id)
+        if agent.problem:
+            lost.add(repo_id)
+            continue
+        with db.session() as conn:
+            store.lock(conn, owner)
+            thread = next((one for one in drafts.due(conn, owner) if one["id"] == root_id), None)
+            if not thread:
+                continue
+            request_id = f"{drafts.AUTO}{root_id}:{thread['tries'] + 1}"
+            write = _begin(conn, owner, role, root_id, agent, "", request_id, settles=False)
+        asked.add(root_id)
+        await write()
+
+
+async def offers(owner: str, repo_id: str | None) -> dict[str, Any]:
+    """The decisions ready for this owner to approve and the ones being written, newest thread first. Each is a thread
+    an architect opened, and `thread` is what cleanup takes to delete it."""
+    with db.session() as conn:
+        # Read first, so the answer is never older than the revision it gives.
+        revision = store.overview(conn, owner)["revision"]
+        threads = {
+            row["root_id"]: row
+            for row in cleanup.candidates(conn, owner, repo_id)
+            if row["draft"] and not row["decision"]
+        }
+        written = {
+            root_id: (asks.writing, asks.draft if asks.draft and asks.draft["answer"]["view"] == adr.READY else None)
+            for root_id, asks in drafts.forms(conn, owner, list(threads)).items()
+        }
+        ready = [root_id for root_id, (writing, draft) in written.items() if writing or draft]
+        entries = [entry for entry in store.several(conn, owner, ready) if entry["seat"]][:OFFERS]
+        scopes = [store.scope(conn, owner, entry["id"]) for entry in entries]
+    # Each repo is asked for once, however many threads it has.
+    reached = {key: await _reach(dict(key)) for key in dict.fromkeys(tuple(scope.items()) for scope in scopes)}
+    found = []
+    for entry, scope in zip(entries, scopes, strict=True):
+        repo, file, _ = reached[tuple(scope.items())]
+        writing, draft = written[entry["id"]]
+        thread = threads[entry["id"]]
+        found.append(
+            {
+                "entry": entry,
+                "posts": thread["posts"],
+                "writing": writing,
+                "draft": drafts.shown(draft) if draft else None,
+                "adds": bool(repo),
+                "file": file,
+                "seen": thread["seen"],
+                "thread": {key: thread[key] for key in cleanup.Thread.model_fields},
+            }
+        )
+    return {"offers": found, "revision": revision}
 
 
 def _why(err: Exception) -> str:
@@ -175,10 +273,10 @@ def _why(err: Exception) -> str:
     return (str(err) if isinstance(err, errors.YoursToFix | errors.SettingError) else "") or UNWRITABLE
 
 
-async def _write(owner: str, role: str, draft_id: str, shown_model: str, records: adr.Records) -> None:
+async def _write(owner: str, role: str, draft_id: str, shown_model: str, records: adr.Records, settles: bool) -> None:
     """The work behind an ask. It always ends the draft, so the form never waits for one that will not come."""
     try:
-        draft, made_by = await adr.write(owner, role, shown_model, records)
+        draft, made_by = await adr.write(owner, role, shown_model, records, settles=settles)
         end = partial(drafts.finish, answer=draft, made_by=made_by)
     except Exception as err:  # noqa: BLE001 - the owner is told, and the log keeps no word of a private thread
         code = err.reason if isinstance(err, tools.Rejected) else err.finish if isinstance(err, ai.AiError) else ""
