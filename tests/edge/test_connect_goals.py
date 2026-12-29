@@ -93,6 +93,24 @@ def token(client) -> str:
     return connected(client)["access_token"]
 
 
+def test_the_server_tells_an_app_to_start_new_work_only_when_the_person_names_muxxy(client, token):
+    hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "an app", "version": "1"}}
+
+    told = asked(client, token, "initialize", hello).json()["result"]["instructions"]
+
+    assert "Start new work in Muxxy only when the person names Muxxy" in told
+    assert "or has told you before that such work goes to it" in told
+    assert "they need not name Muxxy again to ask about that goal, change its plan or approve it" in told
+
+
+def test_each_tool_names_muxxy_in_its_first_sentence_since_an_app_has_other_tools_for_repos_and_plans(client, token):
+    tools = asked(client, token, "tools/list").json()["result"]["tools"]
+
+    unnamed = [each["name"] for each in tools if "Muxxy" not in each["description"].split(". ")[0]]
+
+    assert tools and unnamed == []
+
+
 def test_an_app_connects_from_its_first_401_and_calls_a_tool(client, planner):
     """The whole sign-in: 401, metadata, register, authorize, Allow, code, token, a tool call, refresh."""
     first = asked(client, None, "tools/list")
