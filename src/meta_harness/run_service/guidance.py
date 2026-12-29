@@ -8,8 +8,7 @@ no call to the code host. The harness puts it at the end of the run's system pro
 the lines that say whose rules win where.
 
 A coding run whose task holds the repo's claim is also asked to write the root file: the file itself when the repo has
-none, and the rules the planner has for it (planner/repo_rules.py). A rule people decided is in force before the file
-says it, so every run is given it with the guidance until then.
+none, and the rules the planner has for it (planner/repo_rules.py).
 """
 
 import asyncio
@@ -23,29 +22,21 @@ from temporalio import activity
 from meta_harness import clients, db, prompts
 from meta_harness.issue_text import issue_paths
 from meta_harness.planner import repo_rules
-from meta_harness.run_service import events
 from meta_harness.run_service.shared import HarnessRequest
 from meta_harness.work import Work
 
 # The most guidance a run carries, in bytes of the files' text. This repo's own AGENTS.md is about 13 KB.
 LIMIT_BYTES = 32 * 1024
 NAMES = ("AGENTS.md", "CLAUDE.md")
-# The version of guidance_write_asked an ask is recorded at: v2 names the decisions (events/types.py).
-ASK_VERSION = 2
 
 
 @dataclass(frozen=True)
 class Rule:
-    """One rule of the repo as the planner gives it to a run. A rule Muxxy learned says the tasks it came from. A rule
-    people decided says its decision, the heading it goes under and the lines of the file it takes the place of."""
+    """One rule of the repo as the planner gives it to a run. A rule Muxxy learned says the tasks it came from."""
 
     text: str
     origin: str = repo_rules.LEARNED
     tasks: tuple[str, ...] = ()
-    decision: str = ""
-    title: str = ""
-    heading: str = ""
-    lines: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, row: dict[str, Any]) -> "Rule":
@@ -54,24 +45,11 @@ class Rule:
             text=row["text"],
             origin=row.get("origin") or repo_rules.LEARNED,
             tasks=tuple(row.get("tasks") or ()),
-            decision=row.get("decision") or "",
-            title=row.get("title") or "",
-            heading=row.get("heading") or "",
-            lines=tuple(row.get("lines") or ()),
         )
 
 
 def _learned(rule: Rule) -> str:
     return f"- {rule.text} (from {', '.join(rule.tasks)})" if rule.tasks else f"- {rule.text}"
-
-
-def _decided(rule: Rule) -> str:
-    said = [prompts.render("guidance-decision", rule=rule.text, title=rule.title)]
-    if rule.heading:
-        said.append(prompts.render("guidance-decision-under", heading=rule.heading))
-    said += [prompts.render("guidance-decision-over", line=line) for line in rule.lines]
-    # Under the rule's own line, so they read as facts about it. A prompt is given without its outer spaces.
-    return "\n  ".join(part.text for part in said)
 
 
 class Kind(NamedTuple):
@@ -85,7 +63,6 @@ class Kind(NamedTuple):
 
 # Each kind of rule by its origin, in the order a run is asked for them.
 KINDS = {
-    repo_rules.DECIDED: Kind("decided", "guidance-decisions", _decided),
     repo_rules.STANDARD: Kind("standard", "guidance-standards", lambda rule: f"- {rule.text}"),
     repo_rules.LEARNED: Kind("learned", "guidance-rules-v2", _learned),
 }
@@ -105,8 +82,8 @@ def add() -> str:
 
 def write_ask(missing: bool, rules: Sequence[Rule], file: str = "AGENTS.md") -> str:
     """What a coding run is asked to write into the repo's root guidance file, `file`: an AGENTS.md when the repo
-    has none, the rules people decided, Muxxy's standard design and scope rules the repo has not been offered yet, and
-    the rules Muxxy learned from earlier work there."""
+    has none, Muxxy's standard design and scope rules the repo has not been offered yet, and the rules Muxxy learned
+    from earlier work there."""
     if not rules:
         return add() if missing else ""
     file = "AGENTS.md" if missing else file
@@ -116,19 +93,6 @@ def write_ask(missing: bool, rules: Sequence[Rule], file: str = "AGENTS.md") -> 
         lines += [prompts.render(kind.asks, file=file).text, *(kind.line(rule) for rule in mine)]
     lines.append(prompts.render("guidance-end").text)
     return "\n".join(lines)
-
-
-def asked(run_id: str, file: str, missing: bool, rules: Sequence[Rule]) -> dict[str, Any]:
-    """The guidance_write_asked event's payload, at ASK_VERSION: what the run was asked to write."""
-    of = {origin: [rule for rule in rules if rule.origin == origin] for origin in KINDS}
-    return {
-        "run_id": run_id,
-        "file": file,
-        "missing": missing,
-        "learned": [{"text": rule.text, "tasks": list(rule.tasks)} for rule in of[repo_rules.LEARNED]],
-        "standard": [rule.text for rule in of[repo_rules.STANDARD]],
-        "decisions": [{"id": rule.decision, "title": rule.title, "text": rule.text} for rule in of[repo_rules.DECIDED]],
-    }
 
 
 Git = Callable[..., Awaitable[str]]
@@ -180,25 +144,17 @@ class Guidance:
 
     @property
     def text(self) -> str:
-        """The guidance as the run reads it, empty when the repo has none."""
-        return self.told()
-
-    def told(self, decided: Sequence[Rule] = ()) -> str:
-        """The guidance as the run reads it, between markers that name its files, with the rules people decided that
-        the root file does not say yet. Empty when there is neither."""
-        if not self.texts and not decided:
+        """The guidance as the run reads it, between markers that name its files. Empty when the repo has none."""
+        if not self.texts:
             return ""
         # The preamble: Muxxy's rules win on how the run works; the repo's on how its code is written.
-        named = ", ".join(self.texts) or "decided rules"
+        named = ", ".join(self.texts)
         lines = [prompts.render("guidance-start", files=named).text, prompts.render("guidance-preamble").text]
         if self.cut or self.left_out:
             cut = [prompts.render("guidance-cut", path=path, kb=str(LIMIT_BYTES // 1024)).text for path in self.cut]
             lines.append(prompts.render("guidance-not-all", missing=", ".join([*cut, *self.left_out])).text)
         for path, text in self.texts.items():
             lines += ["", f"=== {path} ===", text.rstrip()]
-        if decided:
-            lines += ["", prompts.render("guidance-decided", file=self.root_path or "AGENTS.md").text]
-            lines += [_decided(rule) for rule in decided]
         lines.append(prompts.render("guidance-end").text)
         return "\n".join(lines)
 
@@ -278,36 +234,29 @@ async def read(git: Git, prompt: str) -> Guidance:
     return found
 
 
-class Ask(NamedTuple):
-    """What a coding run is asked to write into the root file: the words it reads, and the rules in them."""
-
-    text: str = ""
-    rules: Sequence[Rule] = ()
-
-
-async def ask_to_write(tag: str, request: HarnessRequest, found: Guidance) -> Ask:
+async def ask_to_write(tag: str, request: HarnessRequest, found: Guidance) -> str:
     """What a coding run is asked to write into AGENTS.md, when its task holds the repo's claim: the file itself
-    when the repo has none, and the rules the planner has for it (planner/repo_rules.py). Recorded on the task as
-    guidance_write_asked, so Agent Chat can say which rules a change to the file came from."""
+    when the repo has none, and the rules the planner has for it (planner/repo_rules.py). Empty when it is asked for
+    neither."""
     if not request.adds_guidance or not request.task_id:
-        return Ask()
+        return ""
     waiting = await _waiting(tag, request.repo, found, request.task_id)
     # The rules go into the root file the run read, AGENTS.md or CLAUDE.md, so a repo's own file keeps speaking
     # for it; a repo with neither gets an AGENTS.md.
     missing = not found.root_path
     file = found.root_path or "AGENTS.md"
     if not missing and not waiting:
-        return Ask()
+        return ""
     try:
         claimed = await asyncio.to_thread(claim, request.repo, request.task_id, request.run_id, _ended)
     except Exception as err:  # noqa: BLE001 - a later coding run asks again
         activity.logger.warning(
             "%s could not claim adding %s's AGENTS.md: %s", tag, request.repo, err, extra={"problem": "work"}
         )
-        return Ask()
+        return ""
     if not claimed:
         print(f"{tag} another task is writing {request.repo}'s AGENTS.md", flush=True)
-        return Ask()
+        return ""
     rules: list[Rule] = []
     if waiting:
         try:
@@ -320,29 +269,13 @@ async def ask_to_write(tag: str, request: HarnessRequest, found: Guidance) -> As
                 "%s could not take %s's waiting rules: %s", tag, request.repo, err, extra={"problem": "work"}
             )
     if not missing and not rules:
-        return Ask()
+        return ""
     adding = [f"{len(mine)} {kind.name} rule{'s' if len(mine) != 1 else ''}" for kind, mine in _by_kind(rules)]
     print(
         f"{tag} the run writes {request.repo}'s {file}" + (f", adding {' and '.join(adding)}" if adding else ""),
         flush=True,
     )
-    # A task sent back with no pull request numbers its runs from 1 again, so the workflow run is in the event id.
-    again = activity.info().workflow_run_id if activity.in_activity() else None
-    try:
-        await asyncio.to_thread(
-            events.append,
-            "guidance_write_asked",
-            asked(request.run_id, file, missing, rules),
-            schema_version=ASK_VERSION,
-            task_id=request.task_id,
-            run_id=request.run_id,
-            event_id=events.stable_id(request.run_id, "guidance_write_asked", since=again),
-        )
-    except Exception as err:  # noqa: BLE001 - the run is still asked; only the record of it is missing
-        activity.logger.warning(
-            "%s could not record the rules the run is asked to write: %s", tag, err, extra={"problem": "work"}
-        )
-    return Ask(write_ask(missing, rules, file), rules)
+    return write_ask(missing, rules, file)
 
 
 def _ended(task_id: str) -> bool:
@@ -364,30 +297,10 @@ async def _waiting(tag: str, repo: str, found: Guidance, task_id: str) -> list[d
         return []
     try:
         return await asyncio.to_thread(
-            lambda: clients.planner().repo_guidance_seen(
-                repo, found.root_blob, found.root_text, task_id, found.root_path
-            )
+            lambda: clients.planner().repo_guidance_seen(repo, found.root_blob, found.root_text, task_id)
         )
     except Exception as err:  # noqa: BLE001 - the run goes on; the next coding run tells it again
         activity.logger.warning(
             "%s could not tell the planner %s's AGENTS.md: %s", tag, repo, err, extra={"problem": "work"}
         )
         return []
-
-
-async def decided(tag: str, repo: str, found: Guidance, writing: Sequence[Rule] = ()) -> list[Rule]:
-    """The rules people decided for the repo that this run's copy of the root file does not say, less the ones the run
-    is asked to write (writing), which it reads there. None when the planner cannot be asked: the run goes on
-    without them, as it does without the rest of its guidance."""
-    if not clients.has_key():
-        return []
-    try:
-        rows = await asyncio.to_thread(lambda: clients.planner().repo_guidance_decided(repo))
-    except Exception as err:  # noqa: BLE001 - the run can still do its task
-        activity.logger.warning(
-            "%s could not read the rules people decided for %s: %s", tag, repo, err, extra={"problem": "work"}
-        )
-        return []
-    known = {rule.text for rule in writing}
-    rules = [rule for rule in map(Rule.read, rows) if rule.text not in known]
-    return [rule for rule in rules if not repo_rules.settled(found.root_text, rule.text, rule.lines)]

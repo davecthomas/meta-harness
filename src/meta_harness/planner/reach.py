@@ -237,10 +237,9 @@ async def repos_of(
 
 
 async def readable(who: str) -> set[str] | None:
-    """The repos, lowercased, whose own facts the caller is shown: what the code host said of them (repo_health.py) and
-    what was decided about them (decisions_api.py). None for every repo. Those are kept once for every caller, so a
-    console user held to their own GitHub access sees them only for a repo that access reaches. An admin sees every
-    repo's."""
+    """The repos, lowercased, whose own facts the caller is shown: what the code host said of them (repo_health.py).
+    None for every repo. Those are kept once for every caller, so a console user held to their own GitHub access sees
+    them only for a repo that access reaches. An admin sees every repo's."""
     if owners.asking_admin() or not own_access():
         return None
     return set(await repos_of(who, write=False))

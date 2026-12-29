@@ -1381,9 +1381,8 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
     except Exception as err:  # noqa: BLE001 - the run goes on without it
         activity.logger.warning("%s could not read the repository's guidance: %s", tag, err, extra={"problem": "work"})
         return ""
-    ask = await guidance.ask_to_write(tag, request, found)
-    told = found.told(await guidance.decided(tag, request.repo, found, ask.rules))
-    given = "\n\n".join(part for part in (told, ask.text) if part)
+    asked = await guidance.ask_to_write(tag, request, found)
+    given = "\n\n".join(part for part in (found.text, asked) if part)
     if not found.files:
         print(f"{tag} the repository has no AGENTS.md or CLAUDE.md at {found.base[:12]}", flush=True)
         return given

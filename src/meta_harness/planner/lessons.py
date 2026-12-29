@@ -21,7 +21,7 @@ origin `standard`). They wait as rules from the first time a coding run there te
 then go the way a learned rule goes: proposed with the task that holds the repo's claim, kept while the file says
 them, and never offered again once a person takes one out.
 
-planner/repo_rules.py holds every change of a rule. A rule a person decided (planner/decisions.py) goes the same way.
+planner/repo_rules.py holds every change of a rule.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from meta_harness import acting, ai, db, errors, work
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.config import skills
-from meta_harness.planner import decisions, repo_rules, sizing, store
+from meta_harness.planner import repo_rules, sizing, store
 from meta_harness.tasks import reviews
 
 log = logging.getLogger("meta_harness.planner")
@@ -168,31 +168,27 @@ def _session() -> Any:
     return db.session(work.Work.for_deployment("the rules Muxxy learns for a repo's AGENTS.md"), autocommit=True)
 
 
-def seen(repo: str, blob: str, text: str, task_id: str = "", path: str = "") -> list[dict[str, Any]]:
+def seen(repo: str, blob: str, text: str, task_id: str = "") -> list[dict[str, Any]]:
     """Keeps the repo's AGENTS.md as a coding run read it, and returns the rules waiting to go into it, with the
     ones already proposed with the run's task, since a later run of that task may start again from the base.
 
-    path: the file's name, AGENTS.md or CLAUDE.md, empty when the repo has neither. A repo is offered each standard
-    rule once (repo_rules.offer). A standard rule rules.md no longer holds is not offered."""
+    A repo is offered each standard rule once (repo_rules.offer). A standard rule rules.md no longer holds is not
+    offered."""
     standard = skills.standard_rules()
     with _session() as conn:
         conn.execute(
-            "INSERT INTO planner.repo_guidance (repo, blob, text, path) VALUES (%s, %s, %s, %s) "
-            "ON CONFLICT (repo) DO UPDATE "
-            "SET blob = EXCLUDED.blob, text = EXCLUDED.text, path = EXCLUDED.path, seen_at = now()",
-            (repo, blob, text, path),
+            "INSERT INTO planner.repo_guidance (repo, blob, text) VALUES (%s, %s, %s) ON CONFLICT (repo) DO UPDATE "
+            "SET blob = EXCLUDED.blob, text = EXCLUDED.text, seen_at = now()",
+            (repo, blob, text),
         )
         repo_rules.offer(conn, repo, standard)
         return repo_rules.waiting(conn, repo, task_id, [key for key, _ in standard])
 
 
 def take(repo: str, task_id: str, ids: list[int]) -> list[dict[str, Any]]:
-    """Proposes these waiting rules with the task whose run adds them to AGENTS.md (repo_rules.take). One a person
-    decided says the decision it came from, its heading and the lines it takes the place of."""
+    """Proposes these waiting rules with the task whose run adds them to AGENTS.md (repo_rules.take)."""
     with _session() as conn:
-        taken = repo_rules.take(conn, repo, task_id, ids)
-        decided = decisions.behind(conn, [rule["id"] for rule in taken if rule["origin"] == repo_rules.DECIDED])
-    return [{**rule, **decided.get(rule["id"], {})} for rule in taken]
+        return repo_rules.take(conn, repo, task_id, ids)
 
 
 def _read(events: Any, **filters: str) -> list[dict[str, Any]]:
@@ -457,10 +453,9 @@ async def _learn_repo(repo: str, guidance: str, items: list[dict], ask: Ask, cha
     )
 
 
-async def check_kept(tasks: Any, ask: Ask = _ask, moved: Callable[[str], None] = lambda repo: None) -> None:
+async def check_kept(tasks: Any, ask: Ask = _ask) -> None:
     """Marks each rule Muxxy added kept or removed, by what the repo's AGENTS.md says now. Asked when the file
-    changed since the last check, or when a task that proposed rules has merged. moved: told of each repo where a
-    rule a person decided is now somewhere else."""
+    changed since the last check, or when a task that proposed rules has merged."""
     with _session() as conn:
         repos = conn.execute(
             "SELECT g.repo, g.blob, g.text, g.checked_blob, g.seen_at FROM planner.repo_guidance g WHERE EXISTS (SELECT 1 FROM "
@@ -468,13 +463,7 @@ async def check_kept(tasks: Any, ask: Ask = _ask, moved: Callable[[str], None] =
         ).fetchall()
     for repo, blob, text, checked, seen_at in repos:
         try:
-            with _session() as conn:
-                before = decisions.places(conn, repo)
             await _check_repo(repo, blob, text, checked, seen_at, tasks, ask)
-            with _session() as conn:
-                after = decisions.places(conn, repo)
-            if after != before:
-                moved(repo)
         except Exception as err:  # noqa: BLE001 - checked again next pass
             log.warning("lessons: could not check %s's AGENTS.md: %s", repo, err, extra={"problem": "work"})
 
@@ -496,7 +485,7 @@ async def _check_repo(
         elif status == "closed" and _after(seen_at, task.get("updated_at")):
             merged.append(rule)
             if task.get("goal_id"):
-                # A standard rule and a decided one name no goal until a task adds them.
+                # A standard rule names no goal until a task adds it: that task's goal pays for checking it.
                 with _session() as conn:
                     repo_rules.paid_by(conn, rule["id"], str(task["goal_id"]))
     judged = [r for r in rules if r["status"] == "kept"] + merged
@@ -508,7 +497,6 @@ async def _check_repo(
         said |= await _said_otherwise(repo, text, unclear, ask)
     waiting = {r["id"] for r in merged}
     with _session() as conn:
-        said -= decisions.unfinished(conn, waiting & said, text)
         repo_rules.keep(conn, [r["id"] for r in judged if r["id"] in said])
         for rule in judged:
             if rule["id"] in said:
@@ -557,4 +545,4 @@ async def turn(events: Any, tasks: Any, host: code_hosts.CodeHost) -> None:
         await learn(events, tasks, host)
     except errors.MuxxyError as err:
         log.warning("lessons: the day's evidence could not be read: %s", err, extra={"problem": "work"})
-    await check_kept(tasks, moved=lambda repo: decisions.changed(events, repo))
+    await check_kept(tasks)
