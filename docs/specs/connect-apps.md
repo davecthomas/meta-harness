@@ -158,6 +158,10 @@ is sent and a newer version exists, the planner refuses:
 
 The console sends none and behaves as before.
 
+**Where a chat cannot approve.** A goal with no budget, a Muxxy that only tracks spend, and a goal that merges its pull
+requests by itself. The limit below is accepted only because a budget caps the spend and a person merges. Where either
+is not so, the tool refuses and links to the goal in Muxxy.
+
 **The limit we accept.** Muxxy cannot tell a person's yes from an app's own decision. An app with its prompts turned
 off can approve a plan by itself. The budget caps what it spends, and a person still merges each pull request.
 
