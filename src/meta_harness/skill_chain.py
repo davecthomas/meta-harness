@@ -4,10 +4,8 @@ A caller names the skills in the order they run. One prompt holds them all, and 
 the ones before it gave, so the last skill has the final word on the wording. The model runs the whole chain before
 it answers, so a chain costs one call however many skills it has.
 
-    voice = skill_chain.OneOf({"Skeptic": "chat-skeptic", "Historian": "chat-historian"})
-    answer = await skill_chain.ask(
-        work.current(), "chatroom", model, system, prompt, SCHEMA, chain=[voice, "speak-simply"], max_tokens=400
-    )
+    chain = [skill_chain.Step("plain-finding", told=reader), "speak-simply"]
+    answer = await skill_chain.ask(work, "clean_up", model, system, prompt, SCHEMA, chain=chain, max_tokens=400)
 
 Each skill is a locked one, read from its shipped file, so a pull request decides what a chain says. A service whose
 code runs a chain passes it to `check` at startup. The words around the skills are the skill-chain prompts in

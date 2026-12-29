@@ -61,7 +61,6 @@ HEALTH = "health"
 HEALTH_BRIEF = "health_brief"
 LOGS = "logs"
 REVIEWERS = "reviewers"
-CHATROOM = "chatroom"
 KILL_SWITCH = "kill_switch"
 VERSION = "version"
 DEPLOYS = "deploys"
@@ -138,8 +137,6 @@ TABLE: dict[str, dict[str, str]] = {
     # Reviewer findings (/v1/reviewers): the route counts only the tasks the asker reads and whose spend they see
     # (tasks/store.py readable_figures), so each reader sees their own, and a Muxxy dev the system goals' too.
     REVIEWERS: _row(READ, READ, READ),
-    # Each person changes only their own room. A sysadmin sees no other room, even on a wide read.
-    CHATROOM: _row(CHANGE, CHANGE, CHANGE),
     # The kill switch (/v1/kill-switch): the banner says it is on and who can lift it.
     KILL_SWITCH: _row(CHANGE, READ, READ),
     # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains, and the
@@ -232,7 +229,6 @@ PATHS: dict[str, str] = {
     "/v1/sysadmin/health-brief": HEALTH_BRIEF,
     "/v1/admin/logs": LOGS,
     "/v1/reviewers": REVIEWERS,
-    "/v1/chatroom": CHATROOM,
     "/v1/kill-switch": KILL_SWITCH,
     "/v1/version": VERSION,
     "/v1/admin/deploys": DEPLOYS,
@@ -267,8 +263,9 @@ SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
 # change's push, and the presses on a change that waits for an approval (tasks/service.py loads each with
 # store.get_to_approve, and tasks/approvals.py holds each to who may approve that change).
 CHANGES_ON_READ = frozenset({"/v1/config/skills/source"})
-# Search takes its words in the body to keep them out of URLs and access logs.
-READS_ON_POST = frozenset({"/v1/chatroom/search"})
+# A read that takes its words in the body of a POST, which keeps them out of URLs and access logs, is listed here. No
+# route does so today.
+READS_ON_POST: frozenset[str] = frozenset()
 APPROVES = frozenset(
     {
         ("POST", "/v1/tasks/{task_id}/merge"),

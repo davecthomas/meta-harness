@@ -101,8 +101,6 @@ log = logging.getLogger("meta_harness.edge")
 ROUTES: list[tuple[str, str, str]] = [
     ("/v1/goals", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/repos", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
-    # What people decided about each repo, for the Repos page's ADR tab (planner/decisions_api.py).
-    ("/v1/repo-decisions", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/labels", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/trackers", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/activity", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
@@ -145,7 +143,6 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/reviewers", "MH_TASKS_URL", "http://127.0.0.1:8302"),
     ("/v1/events", "MH_EVENTS_URL", "http://127.0.0.1:8301"),
     ("/v1/kill-switch", environment.MH_SCHEDULER_URL.name, environment.MH_SCHEDULER_URL.default),
-    ("/v1/chatroom", environment.MH_CHATROOM_URL.name, environment.MH_CHATROOM_URL.default),
 ]
 # A deploy restarts each service for a few seconds. A request that cannot connect is tried again for this
 # long: a refused connection means the service never saw it, so even a change is safe to send again.
@@ -215,13 +212,7 @@ def forwarded_path(request: Request) -> str:
 
 def service_only(method: str, path: str) -> bool:
     """Whether a request is one only a control-plane service may make, never a browser."""
-    # Only the worker can ask for an offer or send a note from a run.
-    if path in ("/v1/chatroom/offer", "/v1/chatroom/notes"):
-        return True
     if path == "/v1/events" or path.startswith("/v1/events/"):
-        return method in WRITE_METHODS
-    # A decision's rule goes into a repo's rules file. Only Agent Chat's service saves one, from what its agent wrote.
-    if path == "/v1/repo-decisions":
         return method in WRITE_METHODS
     # Submitting a task names its repo, which the run service clones and pushes to. Only the planner does it.
     if path == "/v1/tasks":
@@ -244,8 +235,6 @@ def target_for(path: str) -> str | None:
         return (environment.MH_PLANNER_URL() or "http://127.0.0.1:8303").rstrip("/")
     for prefix, env, default in ROUTES:
         if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
-            if env == environment.MH_CHATROOM_URL.name:
-                return fallback.address(environment.MH_CHATROOM_URL).rstrip("/")
             return environment.by_name(env, default).rstrip("/")
     return None
 
@@ -425,8 +414,6 @@ def create_app(
     directory: Directory | None = None,
     sysadmins: set[str] | None = None,
 ) -> FastAPI:
-    # Check the address at startup without making sign-in depend on a running Chatroom.
-    fallback.address(environment.MH_CHATROOM_URL)
     # A bad list of the servers that hold only task sandboxes falls back to none and is logged (fallback.py).
     added_servers.there()
     app_dir = dist or REPO_ROOT / "console" / "dist"

@@ -39,7 +39,6 @@ UNITS = (
     "mh-tasks",
     "mh-planner",
     "mh-scheduler",
-    "mh-chatroom",
     "mh-worker",
     "mh-gateway",
     "mh-egress",

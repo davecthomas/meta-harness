@@ -283,6 +283,7 @@ REGISTRY: list[EventType] = [
     ),
     # What Muxxy asked a coding run to write into the repo's root rules file: the rules it learned there, each with the
     # tasks it came from, and its standard rules. missing: the repo had no such file, so the run is asked to add one.
+    # Nothing records one, v1 or v2: both stay for those already recorded.
     EventType(
         "guidance_write_asked",
         1,
@@ -303,8 +304,7 @@ REGISTRY: list[EventType] = [
             ["run_id", "file", "missing", "learned", "standard"],
         ),
     ),
-    # v2 also says which rules people decided (planner/decisions.py), each with its decision, so Agent Chat's report
-    # names the decision a change to the file came from.
+    # v2 also holds the rules people decided, each with its decision.
     EventType(
         "guidance_write_asked",
         2,
@@ -332,8 +332,7 @@ REGISTRY: list[EventType] = [
             ["run_id", "file", "missing", "learned", "standard", "decisions"],
         ),
     ),
-    # A person decided something about a repo, or the rule of a decision moved: into a pull request, into the file or
-    # out of it (planner/decisions.py). It says only which repo, since it reaches every console.
+    # A person decided something about a repo. Nothing records one: the type stays for those already recorded.
     EventType("repo_decision_changed", 1, _object({"repo": {"type": "string"}}, ["repo"])),
     # A run was stopped because a service it was given had stopped: its database, or the egress proxy.
     EventType("run_service_lost", 1, _object({"reason": {"type": "string"}}, ["reason"])),
@@ -1588,7 +1587,7 @@ REGISTRY: list[EventType] = [
             ["owner", "kind", "key"],
         ),
     ),
-    # Only the owner hears that the room changed. No entry or source belongs in the event.
+    # A person's own conversations changed. Nothing records one: the type stays for those already recorded.
     EventType(
         "chatroom_changed",
         1,
@@ -2617,7 +2616,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "budget_hold": ("task", "needs"),
     # Whichever of the three the row found is: a goal, one of its issues, or a task.
     "change_found": ("goal", "task", "issue", "needs"),
-    "chatroom_changed": ("chatroom",),
+    "chatroom_changed": (),
     "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
@@ -2732,7 +2731,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "pull_request_reviewed": ("task",),
     "pull_request_summary": ("task", "issue"),
     "remedy_applied": ("task", "needs"),
-    "repo_decision_changed": ("decision",),
+    "repo_decision_changed": (),
     "review_hold": ("task", "needs"),
     "review_proceeded": ("task", "needs"),
     "review_submitted": ("task",),
@@ -2836,14 +2835,10 @@ CHANGED = (
     "health",
     # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
     "notices",
-    # The signed-in person's private room.
-    "chatroom",
-    # What people decided about each repo, and where each decision's rule is.
-    "decision",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).
-EVERYONES = ("config", "outside", "decision")
+EVERYONES = ("config", "outside")
 # The kinds that are a person's own. An event that names one reaches the person who did it.
 OWN = ("account",)
 
