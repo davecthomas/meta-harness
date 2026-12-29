@@ -2,6 +2,7 @@ import { createEvent, fireEvent, render, screen, waitFor } from "@testing-librar
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { afterEach, expect, test, vi } from "vitest";
+import { colorOf, colorsHere } from "../../code/testColors";
 import { theme } from "../../theme";
 import { Changes, parsePatch } from "./Changes";
 
@@ -107,4 +108,34 @@ test("Post comment is busy from the press, and a failure shows beside it", async
   expect(post.parentElement?.contains(failed)).toBe(true);
   // The comment stays, to post again.
   expect((screen.getByLabelText("Comment") as HTMLTextAreaElement).value).toBe("Name it better.");
+});
+
+test("a changed line keeps its marker, its numbers and its tint, and its code takes the file's colors in both views", async () => {
+  const colors = colorsHere();
+  const patch = "@@ -1,2 +1,2 @@\n import re\n-return 1\n+return 'a'\n@@ -9 +9 @@\n-x = 1\n+x = 2";
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ repo: "o/r", number: 7, head_sha: "abc", state: "open", files: [{ path: "a.py", status: "modified", additions: 2, deletions: 2, patch }] }), { status: 200 })));
+  render(
+    <MantineProvider theme={theme}>
+      <Changes taskId="t-1" />
+    </MantineProvider>,
+  );
+  const added = await screen.findByTestId("line-2");
+  const [words, tint] = [added.textContent, added.style.background];
+  expect(words).toBe("2+return 'a'");
+  await colors.colored();
+  expect(added.textContent).toBe(words);
+  expect(added.style.background).toBe(tint);
+  expect(tint).toBe("var(--code-added)");
+  expect(colorOf("'a'", added)).not.toBe("");
+
+  fireEvent.click(screen.getByText("Split"));
+  await colors.colored();
+  const [split] = screen.getAllByTestId("line-2");
+  expect(split.textContent).toBe("2+return 'a'");
+  expect(colorOf("'a'", split)).not.toBe("");
+  // The old side shows the line as it was, in its own colors, and none of what was added.
+  const old = split.parentElement!.parentElement!.previousElementSibling!;
+  expect(old.textContent).toContain("2-return 1");
+  expect(old.textContent).not.toContain("'a'");
+  expect(colorOf("return", old)).not.toBe("");
 });

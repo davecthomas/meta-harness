@@ -302,3 +302,6 @@ from colliding:
 - Every list of tasks is drawn by `TaskList` (`console/src/features/tasks/TaskList.tsx`). A new column goes there, so it
   shows on every page. A page picks its optional columns and fills the select and actions slots; it keeps no table of
   tasks of its own. `console/src/data.test.tsx` fails a file that does.
+- Every block of code and every diff is drawn by `console/src/code/Code.tsx` (`CodeBlock`, `Parts` for a text with code
+  in it, `Hunk` for a diff's lines), which colors it. `console/src/code/Code.test.tsx` fails a file that draws one
+  another way, and lists the files whose block shows words.

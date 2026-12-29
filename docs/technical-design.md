@@ -6297,6 +6297,17 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   shows the exact model version, the time and the request ID, with a button that copies the ID. A fallback says "A
   fallback model answered". With no version it shows the model's name and "Version not reported". A call that is not
   known draws nothing. `modelName` (`toolCalls.ts`) gives the Terminal and the task page's tile the exact version.
+- **Code:** `code/Code.tsx` draws every block of code and every diff, in the colors VS Code gives it. `CodeBlock` is a
+  block on a page, `Parts` a text with code in it, such as a line of a terminal, and `Hunk` one hunk of a diff.
+  The text shows at once, and its colors follow in the same font on the same lines. Shiki works them out in one
+  Web Worker (`code/tokenizer.worker.ts`), which starts with the first code shown and fetches a language's grammar
+  with its first block, so coloring never holds up the page. `code/tokens.ts` asks for a block when it is near
+  the view, asks once for the same text, language and theme, and drops a block that leaves the page before its turn.
+  The answer holds the length and color of each piece and no text, so colors can't change what a diff says.
+  The language comes from a file's path, a command, the name on a fenced block or a diff's file header
+  (`code/languages.ts`), and code that names none stays plain. In a diff, each line keeps its marker and its added or
+  removed background, and its code has its file's colors. A command's output shows the colors its escape codes name. A
+  terminal is always dark, and code on a page follows the page's theme.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Numbers, money and dates:** the services write each number, amount, date and time for people with
   `display.py`, and the console with `console/src/display.ts`. Each has one function for each kind of value: an

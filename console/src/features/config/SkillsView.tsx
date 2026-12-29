@@ -1,7 +1,9 @@
 import { type ReactNode, useState } from "react";
-import { ActionIcon, Alert, Anchor, Badge, Button, Code, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Badge, Button, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconDownload, IconLock, IconTrash } from "@tabler/icons-react";
 import { api, type SkillEntry } from "../../api";
+import { CodeBlock } from "../../code/Code";
+import { languageOfPath } from "../../code/languages";
 import { ActionButton } from "../../components/ActionButton";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { DataTable, Empty } from "../../components/ui";
@@ -34,7 +36,7 @@ function SkillFiles({ skill }: { skill: SkillEntry }) {
         <div key={path}>
           <Text ff="monospace" size="sm" fw={600} mb={4}>{path}</Text>
           <ScrollArea.Autosize mah="45vh" type="auto">
-            <Code block>{skill.files[path]}</Code>
+            <CodeBlock language={languageOfPath(path)} text={skill.files[path]} />
           </ScrollArea.Autosize>
         </div>
       ))}

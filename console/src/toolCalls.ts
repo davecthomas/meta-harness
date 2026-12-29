@@ -1,5 +1,7 @@
 // Created by the meta-harness in run t-2b069d4cd0f3:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { JSON_CODE, languageOfPath, SHELL } from "./code/languages";
+import { codePart, languageOfOutput, type Block, type Part } from "./code/parts";
 import { callDuration, money, numberShort } from "./display";
 
 // How many lines of an output show before the rest folds away.
@@ -41,10 +43,21 @@ function field(args: Record<string, unknown>, key: string): string {
 }
 
 // A tool call as a person reads it: a command as it would be typed, a file tool with its file.
-export function callText(tool: string, value: unknown): string {
+export function callParts(tool: string, value: unknown): Part[] {
   const args = argsOf(value);
-  if (tool === "bash" && field(args, "command")) return `$ ${field(args, "command")}`;
-  return named(tool, args) ?? `${tool} ${short(value ?? {}, 160)}`;
+  if (tool === "bash" && field(args, "command")) return ["$ ", codePart(SHELL, field(args, "command"))];
+  const words = named(tool, args);
+  return words === null ? [`${tool} `, codePart(JSON_CODE, short(value ?? {}, 160))] : [words];
+}
+
+// A command that only prints one file, or some of its lines: cat, head, tail or sed -n, maybe after a cd.
+const PRINTS = /^\s*(?:cd [^\s;&|]+ && )?(?:cat|(?:head|tail|sed -n)(?: (?:-[a-z]?\d*|\+?\d+|(["']?)[\d,$p]+\1))*) ([\w./@+-]*[\w])\s*$/;
+
+// The file whose text a call gives back, as its arguments name it; "" when it gives back anything else.
+export function fileShown(tool: string, value: unknown): string {
+  const args = argsOf(value);
+  if (tool === "read") return field(args, "path");
+  return tool === "bash" ? PRINTS.exec(field(args, "command"))?.[2] ?? "" : "";
 }
 
 function named(tool: string, args: Record<string, unknown>): string | null {
@@ -67,21 +80,30 @@ export function callTitle(tool: string, value: unknown): string {
   return named(tool, args) ?? `${tool} ${short(value ?? {}, 120)}`;
 }
 
+// The arguments that hold a file's text, in the tools that change a file.
+const FILE_TEXT = new Set(["content", "oldText", "newText"]);
+
 // The whole call: a command as typed, or one `name: value` line for each other argument.
-export function callBody(tool: string, value: unknown): string {
+export function bodyParts(tool: string, value: unknown): Part[] {
   const args = argsOf(value);
   const command = field(args, "command");
-  if (tool === "bash" && command) return command;
+  if (tool === "bash" && command) return [codePart(SHELL, command)];
   const keys = Object.keys(args);
-  if (keys.length === 0) return sent(value).text;
-  return keys
-    .map((key) => {
-      const v = args[key];
-      if (typeof v === "string") return `${key}: ${v}`;
-      if (v && typeof v === "object") return `${key}:\n${JSON.stringify(v, null, 2).replace(/^/gm, "  ")}`;
-      return `${key}: ${String(v)}`;
-    })
-    .join("\n");
+  if (keys.length === 0) return [sent(value).text];
+  const language = languageOfPath(field(args, "path"));
+  return keys.flatMap((key, i): Part[] => {
+    const v = args[key];
+    const name = `${i ? "\n" : ""}${key}:`;
+    if (typeof v === "string") return FILE_TEXT.has(key) ? [`${name} `, codePart(language, v)] : [`${name} ${v}`];
+    if (v && typeof v === "object") return [`${name}\n`, codePart(JSON_CODE, JSON.stringify(v, null, 2), 0, Infinity, "  ")];
+    return [`${name} ${String(v)}`];
+  });
+}
+
+// What a call gave back as code: colored by the escape codes in it, as a diff, or as the file it shows (`file`).
+export function outputBlock({ first, rest }: OutputText, file = ""): Block {
+  const text = [...first, ...rest].join("\n");
+  return { language: languageOfOutput(text) || languageOfPath(file), text };
 }
 
 export interface OutputText {

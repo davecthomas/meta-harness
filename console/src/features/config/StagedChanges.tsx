@@ -1,7 +1,10 @@
-import { useState, type ReactNode } from "react";
-import { Alert, Button, Code, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
+import { useMemo, useState, type ReactNode } from "react";
+import { Alert, Button, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { useAction, type Run } from "../../action";
+import { CodeBlock, DiffBlock } from "../../code/Code";
+import type { DiffLine } from "../../code/diff";
+import { JSON_CODE } from "../../code/languages";
 import { ActionButton } from "../../components/ActionButton";
 import { number } from "../../display";
 import { describeChanges, lineDiff } from "./staging";
@@ -30,6 +33,20 @@ export function StagedBar(props: { count: number; version: number; onEdit: () =>
   );
 }
 
+// The lines of two documents that differ, each with the two around it that do not. Lines with others left out between
+// them are in hunks of their own.
+function changedLines(before: string, after: string): DiffLine[] {
+  const all = lineDiff(before, after);
+  let hunk = 0;
+  return all.flatMap(({ sign, text }, i): DiffLine[] => {
+    if (sign === " " && all.slice(Math.max(0, i - 2), i + 3).every((line) => line.sign === " ")) {
+      hunk++;
+      return [];
+    }
+    return [{ kind: sign === "+" ? "add" : sign === "-" ? "del" : "ctx", mark: `${sign} `, text, language: JSON_CODE, hunk }];
+  });
+}
+
 // The review before a save: the staged changes as a diff against the active version, and the note the
 // version history shows. While the save runs, the review stays open and its Save button shows it.
 export function ReviewDialog(props: {
@@ -50,7 +67,7 @@ export function ReviewDialog(props: {
   const saving = useAction();
   const changes = describeChanges(props.before, props.after);
   const draft = json ? JSON.stringify(props.after, null, 2) : "";
-  const lines = json === "changes" ? lineDiff(JSON.stringify(props.before, null, 2), draft) : [];
+  const lines = useMemo(() => (json === "changes" ? changedLines(JSON.stringify(props.before, null, 2), draft) : []), [json, props.before, draft]);
   return (
     <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${number(props.version + 1)}`} size="xl">
       <Stack gap="md">
@@ -79,12 +96,7 @@ export function ReviewDialog(props: {
             <Text size="sm" fw={500}>{json === "draft" ? "Current draft: everything you're about to save." :
               `Changes from version ${number(props.version)}: − removed from the saved version, + added to your draft. Unmarked lines are unchanged.`}</Text>
             <ScrollArea.Autosize mah="35vh">
-              <Code block>
-                {json === "draft" ? draft : lines
-                  .filter((l, i, all) => l.sign !== " " || all.slice(Math.max(0, i - 2), i + 3).some((x) => x.sign !== " "))
-                  .map((l) => `${l.sign} ${l.text}`)
-                  .join("\n")}
-              </Code>
+              {json === "draft" ? <CodeBlock language={JSON_CODE} text={draft} /> : <DiffBlock lines={lines} />}
             </ScrollArea.Autosize>
           </Stack>
         )}
