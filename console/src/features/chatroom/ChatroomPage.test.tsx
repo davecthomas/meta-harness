@@ -861,7 +861,7 @@ test("an empty room tells the owner that the architects can start on their own",
 
 test("the subtitle says who settles a design choice and who approves it", async () => {
   await discuss([], active);
-  expect(await screen.findByText("Your architects settle design choices. You approve the ones that become rules.")).toBeTruthy();
+  expect(await screen.findByText("Your architects settle design choices, and you approve the ones that become rules.")).toBeTruthy();
 });
 
 test("the Agents panel shows a failed response even when older threads exist", async () => {
