@@ -23,7 +23,11 @@ function Turn({ state }: { state: Shown["state"] }) {
       ? [<Loader key="i" size={14} aria-hidden="true" />, "Connecting"]
       : state === "speaking"
         ? [<IconVolume key="i" size={16} color="var(--mantine-color-violet-6)" aria-hidden="true" />, "Muxxy is speaking"]
-        : [<IconMicrophone key="i" size={16} color="var(--mantine-primary-color-filled)" aria-hidden="true" />, "Listening"];
+        : [
+            <span key="i" className="mh-listen-throb" data-testid="talk-listening" style={{ display: "inline-flex", borderRadius: "50%" }}>
+              <IconMicrophone size={16} color="var(--mantine-primary-color-filled)" aria-hidden="true" />
+            </span>, "Listening",
+          ];
   return (
     <Group gap={6} wrap="nowrap" data-testid="talk-turn" data-state={state}>
       {icon}

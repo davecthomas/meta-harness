@@ -77,6 +77,16 @@
   }
 }
 
+/* A ring that grows and fades around what shows Muxxy is listening (the Talk button, the panel's microphone). */
+@keyframes mh-listen-throb {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--mantine-primary-color-filled) 55%, transparent); }
+  100% { box-shadow: 0 0 0 9px transparent; }
+}
+.mh-listen-throb { animation: mh-listen-throb 1.4s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .mh-listen-throb { animation: none; }
+}
+
 /* Controls show where they start and end (theme.ts, borderColors.control). A default button, a checkbox and a
    segmented control take the same edge as an input. */
 .mantine-Button-root[data-variant="default"],
