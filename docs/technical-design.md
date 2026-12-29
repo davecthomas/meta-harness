@@ -754,7 +754,7 @@ Chatroom runs separately on port 8305 (`mh chatroom serve`). The edge forwards `
 It has its own item in the console's left navigation. Each person, including a sysadmin, sees only their own room.
 Postgres holds every conversation and decision to its owner's row rule. The service checks repo access and identity before a new post.
 
-The page opens on the decisions to approve, which it reads from `GET /v1/chatroom/offers`. Each shows what was decided
+The page opens on the decisions to approve, which it reads from `GET /v1/chatroom/offers`. Each shows the decision
 and why. More detail holds the rule, what the ADR agent weighed, what the decision replaces and the model call that
 wrote it. Approve saves the decision. It goes into the repo's ADR when the person may add one there, and otherwise stays
 in the room. Delete removes the decision and its discussion after asking. Everything else sits behind one button, Show

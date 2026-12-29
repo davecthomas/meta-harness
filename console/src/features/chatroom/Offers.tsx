@@ -71,7 +71,7 @@ function Card({ offer, open, deleted }: Actions & { offer: Offer }) {
         <Group gap="xs" wrap="nowrap" align="flex-start">
           {draft && !writing && <Approve key={draft.id} offer={offer} draft={draft} />}
           <ConfirmButton label="Delete" variant="default" color="red" style={{ flexShrink: 0 }} title="Delete this decision?" cancel="Cancel"
-            says="This deletes the decision and its whole discussion, with any posts of yours. You can't undo this."
+            says="This deletes the decision and its whole discussion, with any posts and drafts of yours. You can't undo this."
             onConfirm={async (run) => deleted((await run(api.deleteChatThreads([offer.thread]))).deleted)} />
         </Group>
       </Stack>

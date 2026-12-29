@@ -203,7 +203,7 @@ export interface Offer {
   // Whether the viewer may add a decision to the repo, and the name of its rules file.
   adds: boolean;
   file: string;
-  // The last post of the thread the draft was written for. A save sends it back.
+  // What a save sends as the last post its owner read.
   seen: number;
   thread: ThreadVersion;
 }
