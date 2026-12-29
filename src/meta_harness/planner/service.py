@@ -209,7 +209,7 @@ from meta_harness.planner import (
     filings,
 )
 from meta_harness.planner import gateway_version_api, muxxy_devs
-from meta_harness.planner import milestones, notices
+from meta_harness.planner import connections_api, milestones, notices
 from meta_harness.planner import refs as ref_rule
 from meta_harness.planner import pickup_api, plan_waits
 from meta_harness.planner.watch import WatchIn
@@ -4735,6 +4735,7 @@ def create_app(
     refresh.register(app, operator, events, tracker, tasks)
     cancel_tasks_api.register(app, operator, events, tasks, goal_lock)
     notices.register(app, operator)
+    connections_api.register(app, operator)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator, events)

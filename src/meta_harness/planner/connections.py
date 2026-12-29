@@ -1,0 +1,201 @@
+"""The apps a person connected to Muxxy, such as Claude Code (docs/specs/connect-apps.md).
+
+A connection is one row of `planner.app_connection`. The edge makes it when the person presses Allow and gives the
+app a code. The app trades the code for tokens once, within a minute (`redeem`), and from then on the connection
+stands until the person disconnects it, their access to Muxxy ends, or it goes 30 days unused. The edge asks
+whether it stands on every request the app makes (`stands`).
+
+Muxxy keeps no token. The edge signs and reads them, and gives this module only their SHA-256: the refresh token
+that works now, and the one before it. A refresh token is replaced each time it is used (`rotate`). The one before
+it still works for a minute and names the same successor, since an app may lose an answer or refresh twice at
+once. Used later than that, it ends the connection: somebody else may hold it.
+
+A person's apps make at most ten goals in 24 hours, counted over all their connections (`take_goal`): each goal may
+start a paid planning run, and an app can repeat itself.
+"""
+
+from __future__ import annotations
+
+import hmac
+import uuid
+from typing import Any
+
+import psycopg
+from psycopg.rows import dict_row
+
+from meta_harness import db
+from meta_harness.work import Work
+
+# How long a code can be traded after Allow, and how long the refresh token before the newest still works.
+CODE_SECONDS = 60
+REUSE_SECONDS = 60
+# A connection no request has used for this long has ended.
+UNUSED_DAYS = 30
+# How many goals a person's apps may make in a day, and how often a use is written down.
+GOALS_A_DAY = 10
+USE_EVERY_SECONDS = 60
+# A sysadmin ends another person's connections with their access, so that step reads as the deployment's own.
+ENDS = Work.for_deployment("connections: end a person's apps with their access")
+
+# A connection that stands: its code was traded, nobody ended it, and it was used in the last 30 days.
+_STANDS = (
+    "redeemed_at IS NOT NULL AND ended_at IS NULL "
+    f"AND GREATEST(redeemed_at, last_used_at, rotated_at) > now() - interval '{UNUSED_DAYS} days'"
+)
+
+
+def _same(one: str | None, other: str | None) -> bool:
+    """Whether two hashes are the same, compared in constant time. None is no hash, and matches nothing."""
+    return bool(one) and bool(other) and hmac.compare_digest(str(one), str(other))
+
+
+def make(conn: psycopg.Connection, owner: str, app: str) -> str:
+    """Makes a connection for the person who pressed Allow, and returns its id. It stands once its code is traded.
+
+    app: the name the app gave itself."""
+    connection = uuid.uuid4().hex
+    conn.execute(
+        "INSERT INTO planner.app_connection (id, owner, app) VALUES (%s, %s, %s)",
+        (connection, owner.strip().lower(), app),
+    )
+    return connection
+
+
+def redeem(conn: psycopg.Connection, connection: str, refresh_hash: str) -> bool:
+    """Trades a connection's code, once: True, and the connection stands with this refresh token. False for a code
+    older than a minute, an ended connection and one that does not exist. A second trade is False too, and ends the
+    connection: one of the two who held the code was not the app."""
+    with conn.transaction():
+        row = conn.execute(
+            "SELECT redeemed_at IS NOT NULL, ended_at IS NOT NULL, "
+            f"created_at > now() - interval '{CODE_SECONDS} seconds' "
+            "FROM planner.app_connection WHERE id = %s FOR UPDATE",
+            (connection,),
+        ).fetchone()
+        if row is None:
+            return False
+        redeemed, ended, fresh = row
+        if redeemed and not ended:
+            conn.execute("UPDATE planner.app_connection SET ended_at = now() WHERE id = %s", (connection,))
+        if redeemed or ended or not fresh:
+            return False
+        conn.execute(
+            "UPDATE planner.app_connection SET redeemed_at = now(), refresh_hash = %s WHERE id = %s",
+            (refresh_hash, connection),
+        )
+        return True
+
+
+def rotate(conn: psycopg.Connection, connection: str, old_hash: str, new_hash: str) -> str | None:
+    """Replaces a connection's refresh token with its successor, and returns the connection's owner, or None when
+    the old token is refused.
+
+    The token that works now is replaced. The one before it, sent again within a minute, is answered the same way
+    and changes nothing, when it names the same successor. Sent later than that, it ends the connection. A token
+    that is neither is refused and ends nothing, so nobody ends a connection by guessing."""
+    with conn.transaction():
+        row = conn.execute(
+            f"SELECT owner, refresh_hash, previous_hash, {_STANDS}, "
+            f"rotated_at > now() - interval '{REUSE_SECONDS} seconds' "
+            "FROM planner.app_connection WHERE id = %s FOR UPDATE",
+            (connection,),
+        ).fetchone()
+        if row is None or not row[3]:
+            return None
+        owner, current, previous, _, recent = row
+        if _same(old_hash, current):
+            conn.execute(
+                "UPDATE planner.app_connection SET previous_hash = refresh_hash, refresh_hash = %s, "
+                "rotated_at = now() WHERE id = %s",
+                (new_hash, connection),
+            )
+            return str(owner)
+        if not _same(old_hash, previous):
+            return None
+        if recent:
+            return str(owner) if _same(new_hash, current) else None
+        conn.execute("UPDATE planner.app_connection SET ended_at = now() WHERE id = %s", (connection,))
+        return None
+
+
+def stands(conn: psycopg.Connection, connection: str) -> str | None:
+    """The owner of a connection that stands, or None. It writes down that the connection was used, at most once a
+    minute, which is what keeps one in use from ending."""
+    row = conn.execute(
+        "SELECT owner, last_used_at IS NULL "
+        f"OR last_used_at < now() - interval '{USE_EVERY_SECONDS} seconds' "
+        f"FROM planner.app_connection WHERE id = %s AND {_STANDS}",
+        (connection,),
+    ).fetchone()
+    if row is None:
+        return None
+    if row[1]:
+        conn.execute("UPDATE planner.app_connection SET last_used_at = now() WHERE id = %s", (connection,))
+    return str(row[0])
+
+
+def take_goal(conn: psycopg.Connection, connection: str) -> bool:
+    """Takes a place among the ten goals the connection's owner may make from their apps in 24 hours, counted over
+    all their connections, ended ones too. False when none is left, and for a connection that does not stand. Two
+    requests at once wait for each other, so both cannot take the tenth."""
+    with conn.transaction():
+        row = conn.execute(
+            f"SELECT lower(owner) FROM planner.app_connection WHERE id = %s AND {_STANDS}", (connection,)
+        ).fetchone()
+        if row is None:
+            return False
+        owner = row[0]
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"app-connection-goals:{owner}",))
+        made = conn.execute(
+            "SELECT count(*) FROM planner.app_connection c, unnest(c.goals_made) AS made "
+            "WHERE lower(c.owner) = %s AND made > now() - interval '24 hours'",
+            (owner,),
+        ).fetchone()
+        if made is not None and made[0] >= GOALS_A_DAY:
+            return False
+        conn.execute(
+            "UPDATE planner.app_connection SET goals_made = array_append(ARRAY(SELECT made FROM unnest(goals_made) "
+            "AS made WHERE made > now() - interval '24 hours'), clock_timestamp()) WHERE id = %s",
+            (connection,),
+        )
+        return True
+
+
+def give_back_goal(conn: psycopg.Connection, connection: str) -> None:
+    """Gives back the place the connection took last, for a goal the planner refused to make."""
+    conn.execute(
+        "UPDATE planner.app_connection SET goals_made = goals_made[1:cardinality(goals_made) - 1] "
+        "WHERE id = %s AND cardinality(goals_made) > 0",
+        (connection,),
+    )
+
+
+def of(conn: psycopg.Connection, owner: str) -> list[dict[str, Any]]:
+    """The person's connections that stand, newest first: `id`, `app`, `created_at` and `last_used_at`."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT id, app, created_at, last_used_at FROM planner.app_connection "
+            f"WHERE lower(owner) = %s AND {_STANDS} ORDER BY created_at DESC, id",
+            (owner.strip().lower(),),
+        ).fetchall()
+
+
+def end(conn: psycopg.Connection, owner: str, connection: str) -> bool:
+    """Ends one of the person's connections, at once. False when it is not theirs, does not exist or ended
+    before."""
+    ended = conn.execute(
+        "UPDATE planner.app_connection SET ended_at = now() WHERE id = %s AND lower(owner) = %s "
+        "AND ended_at IS NULL RETURNING id",
+        (connection, owner.strip().lower()),
+    ).fetchone()
+    return ended is not None
+
+
+def end_all(conn: psycopg.Connection, owner: str) -> None:
+    """Ends every connection of a person whose access to Muxxy ended, so that inviting them again brings none
+    back. Part of the caller's transaction."""
+    with db.step_as(conn, ENDS):
+        conn.execute(
+            "UPDATE planner.app_connection SET ended_at = now() WHERE lower(owner) = %s AND ended_at IS NULL",
+            (owner.strip().lower(),),
+        )
