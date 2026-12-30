@@ -491,8 +491,11 @@ Expired holds the history. Nobody has to dismiss old warnings one at a time.
 The first PR needs no new measurements or trial. Start `health/policy.py` with the shared human-action rule.
 Use today's `applies`, priority, dismissal, setup, filing and hold records. Have `health/store.attention` and
 `planner/actions.for_health` consume that result. Keep `planner/needs.py` as the source for Needs you.
-An optional File issue button or `unsure` verdict alone no longer puts a normal suggestion on either list.
-Keep the button on the detail page. Preserve current high decisions, setup and internal failures, SEND holds and failed repairs.
+An optional File issue button or `unsure` verdict alone puts no suggestion on either list.
+With automatic filing on, even a high suggestion can wait for evidence. Keep it visible with its priority and the File issue button.
+Do not recommend filing or dismissal while the check remains inconclusive.
+Test that a change to the code or a 50% rise in the weekly count can lead to one automatic filing without a person.
+Preserve explicit filing approvals, setup and internal failures, Send holds, reopen decisions and failed repairs.
 Leave the automatic filing queue to the next pass. An untried item needs no help.
 Group matching decisions only after evaluating each report. Keep separate decisions on different issues.
 
