@@ -553,7 +553,7 @@ def create_app(
             return private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
         return None
 
-    def access(request: Request) -> tuple[str, str, JSONResponse | None]:
+    def access(request: Request) -> tuple[str, str, Response | None]:
         """Check access and role together off the event loop. Either can wait for the planner."""
         who, denied = signed_in(request)
         return who, role_of(who, view_of(request)) if denied is None else "", denied
