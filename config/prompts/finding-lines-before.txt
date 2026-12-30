@@ -1,0 +1,3 @@
+--- the reviewer's own lines, which break these rules: $broken ---
+$lines
+--- end of the lines ---

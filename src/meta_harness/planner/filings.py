@@ -515,6 +515,17 @@ def _row(key: str) -> dict[str, Any] | None:
     return {"ref": row[0]} if row else None
 
 
+def filed_as(ref: str, start: str) -> bool:
+    """Whether Muxxy filed the issue, or the one it is a part of, under a key that starts so: what it was filed for."""
+    with db.session(autocommit=True) as conn:
+        found = conn.execute(
+            "SELECT 1 FROM planner.filing WHERE starts_with(key, %(start)s) AND (ref = %(ref)s OR ref IN "
+            "(SELECT ref FROM planner.issue_link WHERE %(ref)s = ANY(split_into))) LIMIT 1",
+            {"start": start, "ref": ref},
+        ).fetchone()
+    return found is not None
+
+
 def _start(key: str, repo: str, goal_id: str) -> None:
     with db.session(autocommit=True) as conn:
         conn.execute(

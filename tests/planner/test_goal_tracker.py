@@ -38,11 +38,11 @@ class FakeJira(FakeTracker):
         # The refs assigned to the meta-harness's Jira account.
         self.assigned: set[str] = set()
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         self.told.append(("status", ref, status))
         if status == "done":
             self.issues[ref].state = "closed"
-        return True
+        return status
 
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
         self.told.append(("link", ref, pr_url))
@@ -92,12 +92,12 @@ class FakeJira(FakeTracker):
 class FakeGitHub(FakeTracker):
     scheme = "github"
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         # As the adapter does: done closes the issue.
         self.statuses = [*getattr(self, "statuses", []), (ref, status)]
         if status == "done":
             self.issues[ref].state = "closed"
-        return True
+        return status
 
     def bound(self, source):
         return self
@@ -604,7 +604,7 @@ def test_a_goal_that_asks_takes_an_issue_assigned_to_the_meta_harness_with_no_la
     # With neither a label, picked issues nor assigned ones, a goal has nothing to take in.
     refused = client.post(
         "/v1/goals",
-        json={"statement": "Fix bugs", "repos": [REPO], "tracker_settings": {"project": "VL"}},
+        json={"statement": "Fix bugs", "repos": [REPO], "modality": "fix", "tracker_settings": {"project": "VL"}},
         headers=OPERATOR,
     )
     assert refused.status_code == 422 and "assigned to Muxxy" in refused.json()["detail"]
@@ -706,7 +706,7 @@ def test_the_trackers_list_serves_what_the_last_check_of_each_sign_in_found(worl
 def test_the_planner_starts_the_sign_in_check_and_a_save_of_the_trackers_asks_for_one(monkeypatch):
     started = []
     monkeypatch.setattr(
-        passes, "every", lambda name, seconds, turn, everywhere=False: started.append((name, seconds, everywhere))
+        passes, "every", lambda name, seconds, turn, everywhere=False, **_: started.append((name, seconds, everywhere))
     )
     app = create_app(
         Events(), Trackers([FakeGitHub(), FakeJira()]), FakeTasks(), operator_keys={"op-key": "dave@example.com"},

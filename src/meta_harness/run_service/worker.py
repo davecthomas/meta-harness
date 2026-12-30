@@ -22,8 +22,10 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
-from meta_harness import charter, clients, fallback, local_repos, prompts
+from meta_harness import charter, clients, environment, errors, fallback, local_repos, prompts
 from meta_harness.config import advanced
+from meta_harness.config import skills as shipped_skills
+from meta_harness.outbound import findings
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
@@ -58,10 +60,11 @@ from meta_harness.run_service.change_gate import approval_due
 from meta_harness.run_service.base_activities import bring_base
 from meta_harness.run_service.base_checks import known_base_checks, run_base_checks
 from meta_harness.run_service.budget_activities import budget_hold, goal_budget, goal_parallel_budget
-from meta_harness.run_service.prompt_activities import record_prompt
+from meta_harness.run_service.prompt_activities import REVIEW_SKILL, record_prompt
 from meta_harness.run_service.resume_activities import resume_state
 from meta_harness.run_service.restart_activities import close_for_restart
 from meta_harness.run_service.shared import TASK_QUEUE, TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE
+from meta_harness.run_service.slot_activities import ask_run_slot, give_up_run_slot
 from meta_harness.run_service.task_activities import (
     load_task,
     record_attempt,
@@ -103,6 +106,10 @@ def _configure_logging() -> None:
 
 # How long a stopping worker lets its running activities finish (mh-worker.service's TimeoutStopSec is longer).
 GRACEFUL_STOP = timedelta(seconds=60)
+
+# How many activities the worker runs at once. It follows every run on every server, and each wait for a pull request's
+# checks takes a place too. The SDK's own limit of 100 would leave runs waiting with task sandboxes free.
+ACTIVITIES_AT_ONCE = 500
 
 
 # The Advanced settings the worker reads (config/advanced.py), which it checks as it starts.
@@ -159,6 +166,8 @@ ACTIVITIES = (
     goal_budget,
     goal_parallel_budget,
     budget_hold,
+    ask_run_slot,
+    give_up_run_slot,
     keep_paused_work,
     step_up_work,
     base_health,
@@ -186,6 +195,7 @@ async def main() -> None:
         sys.exit(1)
     try:
         writing_rules.check_settings()
+        findings.check_settings()
     except RuntimeError as err:
         print(f"[worker] the writing pass's settings are not usable: {err}", flush=True)
         sys.exit(1)
@@ -200,9 +210,20 @@ async def main() -> None:
         print(f"[worker] a prompt is not usable: {err}", flush=True)
         sys.exit(1)
     try:
+        # Every review's prompt holds this skill's text, with the text of the skill it builds on.
+        shipped_skills.check_locked([REVIEW_SKILL])
+    except RuntimeError as err:
+        print(f"[worker] the pull request review skill is not usable: {err}", flush=True)
+        sys.exit(1)
+    try:
         provenance_headers.check_settings()
     except RuntimeError as err:
         print(f"[worker] the provenance header settings are not usable: {err}", flush=True)
+        sys.exit(1)
+    try:
+        clients.check_servers_key()
+    except errors.SettingError as err:
+        print(f"[worker] the key for added servers is not usable: {err}", flush=True)
         sys.exit(1)
     try:
         local_repos.check_settings()
@@ -213,6 +234,9 @@ async def main() -> None:
     # still starts. Each is read again where it is used: a task it loads, a run's lease and its new files, a merge,
     # the run folder sweep, a model call and the writing pass.
     advanced.check_settings(WORKER_READS)
+    # The scheduler's address, which each run records its sandbox's slot with (scheduler/client.py). Read now, so a bad
+    # one is in the report below rather than found at the first run.
+    fallback.address(environment.MH_SCHEDULER_URL)
     # Which settings fell back to their default (fallback.py), for what needs the operator. A report that cannot
     # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
     # falls back or is fixed, so a sysadmin's save clears it with no restart.
@@ -230,6 +254,7 @@ async def main() -> None:
         # The first is outermost: the errors interceptor reports a failure of the acting lookup like any activity's.
         interceptors=[ErrorsInterceptor(), ActingInterceptor()],
         activities=list(ACTIVITIES),
+        max_concurrent_activities=ACTIVITIES_AT_ONCE,
         # A cancel reaches an activity only in the reply to a heartbeat. The SDK holds
         # heartbeats back to 0.8 x the heartbeat timeout by default (8 s here); this
         # sends them every second, so a cancel stops pi within about a second.
@@ -244,7 +269,12 @@ async def main() -> None:
         loop.add_signal_handler(signum, stop.set)
     async with worker:
         print(f"[worker] polling task queue {TASK_QUEUE} on {TEMPORAL_ADDRESS}", flush=True)
-        sweeping = passes.every("run-folders", max(run_folders.SWEEP_SECONDS, 60.0), run_folders.sweep_async)
+        sweeping = passes.every(
+            "run-folders",
+            max(run_folders.SWEEP_SECONDS, 60.0),
+            run_folders.sweep_async,
+            why="It reads the disk, which sends no events.",
+        )
         await stop.wait()
         sweeping.cancel()
         print("[worker] shutting down", flush=True)

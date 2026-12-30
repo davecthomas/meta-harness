@@ -319,6 +319,10 @@ class Plan:
         brackets, what is wrong, and a line starting "Change:" with what would settle it."""
         return review_run.parse_findings(review, round_no, "r", KINDS, _CHANGE)
 
+    def passages(self, goal_id: str, version: Any, findings: list[dict[str, Any]]) -> list[str]:
+        """None: a finding is about whole planned tasks, which its evidence names."""
+        return [""] * len(findings)
+
     def extra(self, item: dict, person: str) -> dict[str, Any]:
         # A plan's table keeps only what every review has.
         return {}
@@ -371,9 +375,10 @@ async def collect(goal: dict, tasks: Any, events: Any, issues_of: Any) -> dict |
 
 async def _revise(goal: dict, collected: dict, tasks: Any, events: Any, issues_of: Any) -> None:
     """The obvious next step, taken without asking: the planner revises its own plan for what blocks, while the
-    reviewed version is still the newest and this run of reviews has a round left."""
-    findings = collected["findings"]
-    blocking = [f for f in findings if f["severity"] == review_run.BLOCKING]
+    reviewed version is still the newest and this run of reviews has a round left. What blocks may be an earlier
+    round's finding this review raised again (review_run.once), so each is settled by its id, wherever it is held."""
+    findings = [f for f in collected["findings"] if f["status"] == review_run.OPEN]
+    blocking = review_run.blocking(findings)
     if not blocking or collected["state"] == "canceled" or collected["round"] >= max_rounds():
         return
     version = collected["version"]
@@ -406,13 +411,7 @@ async def _revise(goal: dict, collected: dict, tasks: Any, events: Any, issues_o
             extra={"problem": "work"},
         )
         return
-    await asyncio.to_thread(
-        review_run.write,
-        PLAN,
-        goal["id"],
-        version,
-        findings=[{**f, "status": review_run.REVISED} if f["severity"] == review_run.BLOCKING else f for f in findings],
-    )
+    await asyncio.to_thread(settle, goal["id"], [f["id"] for f in blocking], review_run.REVISED)
 
 
 def open_blocking(goal_id: str) -> list[dict]:

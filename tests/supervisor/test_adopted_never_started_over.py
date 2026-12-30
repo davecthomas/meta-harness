@@ -27,7 +27,7 @@ def test_no_start_over_is_picked_or_offered_for_a_pull_request_muxxy_did_not_ope
     adopted = {"id": "t-1", "status": "review_unresolved", "kind": kinds.PULL_REQUEST, "pr_url": "https://x/pull/1"}
     ordinary = {**adopted, "kind": ""}
 
-    assert loop._start_over_left(adopted) is False
+    assert loop.start_over_left(adopted) is False
     offered = (moves.served(_standing(), adopted) or {}).get("moves") or []
     assert "start_over" not in offered and "fix_again" in offered
     assert "start_over" in ((moves.served(_standing(), ordinary) or {}).get("moves") or [])

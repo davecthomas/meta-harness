@@ -61,7 +61,7 @@ export interface ReadKeys {
 }
 
 // What the service found for each key, checked: an issue another goal holds is no issue to take.
-function checkKeys(found: FoundKey[], goalId?: string): ReadKeys {
+export function checkKeys(found: FoundKey[], goalId?: string): ReadKeys {
   const taken: ReadKeys["taken"] = [];
   const why: string[] = [];
   for (const { key, issue, why: reason } of found) {

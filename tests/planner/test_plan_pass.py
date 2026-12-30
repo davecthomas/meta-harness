@@ -43,7 +43,7 @@ def _passes(client, times: int = 1) -> None:
     state = client.app.state
     for _ in range(times):
         mine = [g for g in state.planning_goals() if g["id"] in _MADE]
-        asyncio.run(state.each(mine, state.plan_turn, "turn of its plan"))
+        asyncio.run(state.each(mine, state.plan_turn, "turn of its plan", state.in_planning))
 
 
 # The goals the running test made, which its passes are for.

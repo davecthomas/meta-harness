@@ -1,8 +1,8 @@
 """Each summary call System health makes (health/summary.py), counted so no more than its day's limit go out.
 
-Each call sent has a row, at its cost: what the gateway answered, or 0 for a call that failed once sent, since the
-gateway gives no cost for one. A call refused before it left is not counted. What every model call costs is
-recorded where every cost is (ai.ask): this record is only the count.
+Each call sent has a row, at its cost: what the gateway answered, or 0 for a call that failed once sent. A call
+refused before it left is not counted. What every model call costs, a failed one included, is recorded where every
+cost is (ai.ask): this record is only the count.
 """
 
 import logging

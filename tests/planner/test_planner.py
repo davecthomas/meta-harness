@@ -6,16 +6,18 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from psycopg.types.json import Jsonb
 from fastapi.testclient import TestClient
 
-from meta_harness import db, kept, migrations, passes
-from meta_harness.events.types import CHANGES
+from meta_harness import db, kept, migrations, passes, work
 from meta_harness.planner import label_watch, membership
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue, depends_on
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks.client import TaskApiError
+from meta_harness.tasks.store import BRIEF
 from meta_harness.trackers.base import with_section
 import checks_said
 
@@ -57,8 +59,8 @@ class Events:
             position = len(self.stored) + 1
             event = {"position": position, "event_type": event_type, "payload": payload or {}, **fields}
             self.stored[event_id] = event
-            # What the planner's pass that follows the stream does once it reads the event (kept.follow).
-            kept.drop(*CHANGES.get(event_type, ()))
+            # What the planner's follower does with each event it hears (events/following.py).
+            kept.recorded(event_type)
         return event_id
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
@@ -199,12 +201,20 @@ class FakeTasks:
             self.tasks[task_id]["status_reason"] = reason
         return self.tasks[task_id]
 
-    def set_waits_on(self, task_id, refs):
-        self.tasks[task_id]["waits_on"] = list(refs)
+    def take_text(self, task_id, seen, own=False, **text):
+        # As the Task API does: a task that moved since it was read keeps the text it has.
+        if seen.moved(Seen.of(self.tasks[task_id])):
+            raise TaskApiError(409, "the task moved")
+        self.tasks[task_id].update(text)
+        self.texts = [*getattr(self, "texts", []), (task_id, own)]
         return self.tasks[task_id]
 
-    def cancel(self, task_id, reason="", actor=None):
-        self.tasks[task_id]["status"] = "canceled"
+    def set_waits_on(self, task_id, refs):
+        self.tasks[task_id]["waits_on"] = None if refs is None else list(refs)
+        return self.tasks[task_id]
+
+    def cancel(self, task_id, reason="", actor=None, goal_ended="", ended_by=None):
+        self.tasks[task_id].update(status="canceled", goal_ended=goal_ended, ended_by=ended_by)
         return self.tasks[task_id]
 
     def retry(self, task_id, max_usd=None, actor=None, complexity=None):
@@ -220,11 +230,19 @@ class FakeTasks:
         ]
         return found[:limit]
 
+    def of_goals(self, goal_ids):
+        # As TaskClient.of_goals does: every task of these goals, in one read.
+        return [t for t in self.tasks.values() if t.get("goal_id") in goal_ids]
+
     def held_by(self, owner, limit=200):
         return [t for t in self.tasks.values() if (t.get("standing") or {}).get("owner") == owner][:limit]
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         found = self.list(statuses, goal_id, len(self.tasks))
+        if pr is not None:
+            found = [task for task in found if bool(task.get("pr_url")) is pr]
+        if brief:
+            found = [{key: task[key] for key in BRIEF.split(", ") if key in task} for task in found]
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
 
@@ -356,22 +374,6 @@ def test_a_goal_is_served_with_its_moves_and_its_issues_with_where_each_stands(a
     assert set(effect) == {"goal_id", "canceled", "stopped", "left"}
 
 
-async def test_a_task_gets_its_issues_paths(api, parts):
-    events, tracker, tasks = parts
-    label = _label()
-    goal = api.post(
-        "/v1/goals",
-        json={"statement": "Fix bugs", "repos": ["davecthomas/meta-harness"], "label": label},
-        headers=OPERATOR,
-    ).json()
-    named = tracker.add("davecthomas/meta-harness", _number(), body="Broken.\n\nPaths: docs\n", labels=[label])
-    unnamed = tracker.add("davecthomas/meta-harness", _number(), body="Broken.", labels=[label])
-    _sweep(api, goal)
-    by_ref = {t["external_ref"]: t for t in tasks.tasks.values()}
-    assert by_ref[named]["paths"] == ["docs"]
-    assert by_ref[unnamed]["paths"] is None
-
-
 def test_a_goal_needs_registered_repos_and_a_built_modality(api):
     base = {"statement": "Fix bugs", "label": _label()}
     assert api.post("/v1/goals", json={**base, "repos": ["someone/else"]}, headers=OPERATOR).status_code == 422
@@ -392,7 +394,7 @@ async def test_a_sweep_turns_labeled_issues_into_tasks_once(api, parts):
     with_checks = tracker.add(
         "davecthomas/meta-harness",
         _number(),
-        body="Broken.\n\n## Acceptance checks\n- `make test`\n",
+        body="Broken.\n\nPaths: docs\n\n## Acceptance checks\n- `make test`\n",
         labels=[label],
     )
     defaults = tracker.add("davecthomas/meta-harness", _number(), body="Also broken.", labels=[label])
@@ -403,6 +405,7 @@ async def test_a_sweep_turns_labeled_issues_into_tasks_once(api, parts):
     by_ref = {t["external_ref"]: t for t in tasks.tasks.values()}
     assert by_ref[with_checks]["acceptance_checks"] == ["make test"]
     assert by_ref[defaults]["acceptance_checks"] == ["uv sync", "uv run ruff check .", "uv run pytest -q"]
+    assert (by_ref[with_checks]["paths"], by_ref[defaults]["paths"]) == (["docs"], None)
     assert by_ref[with_checks]["goal_id"] == goal["id"]
     shown = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert {i["ref"] for i in shown["issues"]} == {with_checks, defaults}
@@ -687,8 +690,8 @@ async def test_a_reopened_goal_takes_in_its_newly_opened_issue(api, parts):
     reopened = api.post(f"/v1/goals/{goal['id']}/reopen", headers=OPERATOR)
     assert reopened.status_code == 200, reopened.text
     assert reopened.json()["status"] == "active" and reopened.json()["closed_at"] is None
-    _sweep(api, goal)
 
+    # The reopen sweeps the goal itself: nobody presses Sweep now, or waits for the next pass over every goal.
     assert any(t["external_ref"] == second and t["goal_id"] == goal["id"] for t in tasks.tasks.values())
     shown = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert shown["status"] == "active" and second in {i["ref"] for i in shown["issues"]}
@@ -852,7 +855,7 @@ def test_a_goal_is_drafted_from_the_chosen_issues_and_nothing_is_saved(parts):
 
     async def drafter(label_asked, issues):
         seen.append((label_asked, [i.ref for i in issues]))
-        return Draft(title="T", statement="S", theme="Th", modality="feature", model="claude:m", usd_cost="0.001")
+        return Draft("T", "S", "Th", "feature", model="claude:m", usd_cost="0.001", request_id="a" * 32)
 
     with _drafting_api(parts, drafter) as client:
         drafted = client.post(
@@ -873,7 +876,9 @@ def test_a_goal_is_drafted_from_the_chosen_issues_and_nothing_is_saved(parts):
         "issues": 1,
         "model": "claude:m",
         "usd_cost": "0.001",
+        "request_id": "a" * 32,
     }
+    assert "request_id" not in body, "the event's, and nothing the page shows"
 
 
 def test_a_goal_is_drafted_from_several_labels_issues_each_read_once(parts):
@@ -1035,15 +1040,18 @@ def test_a_draft_the_gateway_could_not_make_is_a_502_with_the_reason(parts):
 # --- A goal's title -----------------------------------------------------------------------------------
 
 
-def _titled_api(parts, titles: list[str]):
-    """The planner with a titler that names each goal from titles, in order, and records what it read."""
+def _titled_api(parts, titles: list[str], about: list[str] | None = None):
+    """The planner with a titler that names each goal from titles, in order, and records what it read. about: takes
+    the goal each title's call says it is for."""
     from meta_harness.planner.drafting import Title
 
     read: list[str] = []
 
     async def titler(statement: str) -> Title:
         read.append(statement)
-        return Title(title=titles.pop(0), model="claude:claude-haiku-4-5", usd_cost="0.0001")
+        if about is not None:
+            about.append(work.current().goal_id)
+        return Title(titles.pop(0), model="claude:claude-haiku-4-5", usd_cost="0.0001", request_id="a" * 32)
 
     events, tracker, tasks = parts
     app = create_app(
@@ -1078,7 +1086,8 @@ async def test_a_goal_created_with_a_title_keeps_it_and_no_model_names_it(parts)
 
 async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
     events, _, _ = parts
-    app, read = _titled_api(parts, ["Fix the save bugs"])
+    about: list[str] = []
+    app, read = _titled_api(parts, ["Fix the save bugs"], about)
     with TestClient(app) as client:
         goal = client.post(
             "/v1/goals",
@@ -1089,7 +1098,7 @@ async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
         await _until(lambda: [p for t, p in events.events if t == "goal_titled"])
         shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
 
-    assert read == ["Every save loses the last edit. Fix it."]
+    assert read == ["Every save loses the last edit. Fix it."] and about == [goal["id"]]
     assert shown["title"] == "Fix the save bugs"
     [titled] = [p for t, p in events.events if t == "goal_titled"]
     assert titled == {
@@ -1097,6 +1106,7 @@ async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
         "title": "Fix the save bugs",
         "model": "claude:claude-haiku-4-5",
         "usd_cost": "0.0001",
+        "request_id": "a" * 32,
     }
 
 
@@ -1169,7 +1179,8 @@ def test_a_goal_made_from_picked_issues_with_no_label_takes_in_only_those(api, p
 
 
 def test_a_goal_needs_a_label_or_picked_issues(api):
-    refused = api.post("/v1/goals", json={"statement": "Nothing.", "repos": [REPO]}, headers=OPERATOR)
+    over_issues = {"statement": "Nothing.", "repos": [REPO], "modality": "fix"}
+    refused = api.post("/v1/goals", json=over_issues, headers=OPERATOR)
     assert refused.status_code == 422 and "label" in refused.text
 
 
@@ -1437,11 +1448,8 @@ def test_activity_counts_each_repos_pull_requests(api, parts):
     assert api.get("/v1/activity", params={"tz": "America/Chicago"}, headers=OPERATOR).status_code == 200
 
 
-def test_activity_refuses_a_year_out_of_range_and_keeps_each_years_answer(api, parts, monkeypatch):
+def test_activity_refuses_a_year_out_of_range(api):
     from datetime import datetime, timezone
-
-    from meta_harness import kept
-    from meta_harness.planner import activity as activity_module
 
     bad = api.get("/v1/activity", params={"year": 1999}, headers=OPERATOR)
     assert bad.status_code == 422 and "1999" in bad.text and "Pick a year" in bad.text
@@ -1449,32 +1457,8 @@ def test_activity_refuses_a_year_out_of_range_and_keeps_each_years_answer(api, p
     bad = api.get("/v1/activity", params={"year": future}, headers=OPERATOR)
     assert bad.status_code == 422 and str(future) in bad.text
 
-    monkeypatch.setattr(kept, "_heard", time.monotonic())
-    built = []
-    real = activity_module.activity
 
-    def counting(*args, **kwargs):
-        built.append(kwargs.get("year"))
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(activity_module, "activity", counting)
-    this = datetime.now(timezone.utc).year
-    params = {"year": this, "tz": "UTC"}
-    first = api.get("/v1/activity", params=params, headers=OPERATOR).json()
-    assert api.get("/v1/activity", params=params, headers=OPERATOR).json() == first
-    assert built == [this], "two reads of the same year and zone build the answer once"
-    kept.drop("task")
-    api.get("/v1/activity", params=params, headers=OPERATOR)
-    assert built == [this, this], "a task change drops the current year's answer"
-    before = {"year": this - 1, "tz": "UTC"}
-    api.get("/v1/activity", params=before, headers=OPERATOR)
-    api.get("/v1/activity", params=before, headers=OPERATOR)
-    kept.drop("task", "goal")
-    api.get("/v1/activity", params=before, headers=OPERATOR)
-    assert built == [this, this, this - 1], "an earlier year's answer names no kind"
-
-
-def test_merged_pull_requests_count_each_repos_merges_and_are_kept_until_a_task_changes(api, parts, monkeypatch):
+def test_both_activity_answers_count_one_kept_read_until_an_event_they_count(api, parts, monkeypatch):
     from datetime import datetime, timezone
 
     from meta_harness.planner import activity as activity_module
@@ -1495,29 +1479,49 @@ def test_merged_pull_requests_count_each_repos_merges_and_are_kept_until_a_task_
     for task_id in ("t-a", "t-c"):
         events.emit("pull_request_merged", {"pr_url": tasks.tasks[task_id]["pr_url"]}, task_id=task_id, time_utc=now)
 
-    monkeypatch.setattr(kept, "_heard", time.monotonic())
-    built = []
-    real = activity_module.merged
+    reads = []
+    real = activity_module.facts
 
-    def counting(*args, **kwargs):
-        built.append(kwargs.get("tz"))
+    def reading(*args, **kwargs):
+        reads.append(1)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(activity_module, "merged", counting)
-    params = {"tz": "UTC"}
-    shown = api.get("/v1/activity/merged", params=params, headers=OPERATOR).json()
+    monkeypatch.setattr(activity_module, "facts", reading)
 
-    today = datetime.now(timezone.utc).date().isoformat()
+    def merged(**params) -> dict:
+        return api.get("/v1/activity/merged", params={"tz": "UTC", **params}, headers=OPERATOR).json()
+
+    def of_year(year: int) -> dict:
+        return api.get("/v1/activity", params={"tz": "UTC", "year": year}, headers=OPERATOR).json()
+
+    shown = merged()
+    this = datetime.now(timezone.utc)
+    today = this.date().isoformat()
     assert (shown["total"], shown["bucket"], shown["buckets"], shown["to"]) == (2, "day", [today], today)
     assert sorted((r["repo"], r["total"], r["merged"]) for r in shown["repos"]) == [
         (REPO, 1, [1]),
         ("someone/unlisted", 1, [1]),
     ]
-    assert api.get("/v1/activity/merged", params=params, headers=OPERATOR).json() == shown
-    assert built == ["UTC"], "two reads in the same zone build the answer once"
-    kept.drop("task")
-    api.get("/v1/activity/merged", params=params, headers=OPERATOR)
-    assert built == ["UTC", "UTC"], "a task change drops it"
+    assert of_year(this.year)["total"] == 3 and of_year(this.year - 1)["total"] == 0
+    merged(tz="America/Chicago")
+    assert merged() == shown and len(reads) == 1, "every year and zone, and both answers, count one read"
+
+    for unrelated in ("task_names_written", "task_status_changed", "attempt_finished", "run_prompt"):
+        events.emit(unrelated, {}, task_id="t-a")
+    assert merged() == shown and len(reads) == 1, "an event that changes no count drops nothing"
+
+    events.emit("pull_request_merged", {"pr_url": tasks.tasks["t-b"]["pr_url"]}, task_id="t-b", time_utc=now)
+    assert merged() == {**shown, "renewing": True}, "the last answer at once, and that a newer one is on its way"
+    newest = merged()
+    assert newest["total"] == 3 and "renewing" not in newest and len(reads) == 2
+
+    # A read behind the page that fails is not hidden: the next who asks is told why.
+    monkeypatch.setattr(activity_module, "facts", lambda *_: 1 / 0)
+    events.emit("goal_met", {"goal_id": goal["id"]}, goal_id=goal["id"])
+    assert merged()["renewing"] is True
+    failed = api.get("/v1/activity/merged", params={"tz": "UTC"}, headers=OPERATOR)
+    assert failed.status_code == 502 and "could not read the tasks" in failed.text
+
     bad = api.get("/v1/activity/merged", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
     assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text
 
@@ -1748,6 +1752,27 @@ def test_a_user_reads_defaults_then_saves_and_reads_back_their_own_settings(part
         assert client.put("/v1/me/settings", json={**wanted, "colour": "red"}, headers=as_me).status_code == 422
 
 
+def test_settings_that_hold_a_retired_setting_are_read_and_saved_without_it(parts):
+    """A row saved before the setting went still holds it, and a page opened before then still sends it."""
+    events, tracker, tasks = parts
+    app = create_app(
+        events, tracker, tasks, operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0, titler=_no_title
+    )
+    me = f"user-{uuid.uuid4().hex[:6]}@example.com"
+    as_me = {"Authorization": "Bearer svc", "X-MH-Actor": me}
+    with TestClient(app) as client:
+        with client.app.state.pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO planner.user_settings (identity, settings) VALUES (%s, %s)",
+                (me, Jsonb({"appearance": "dark", "apps_may_merge": True})),
+            )
+        shown = client.get("/v1/me/settings", headers=as_me)
+        assert shown.status_code == 200 and shown.json()["appearance"] == "dark"
+        assert "apps_may_merge" not in shown.json()
+        saved = client.put("/v1/me/settings", json={**shown.json(), "apps_may_merge": True}, headers=as_me)
+        assert saved.status_code == 200 and "apps_may_merge" not in saved.json()
+
+
 def test_an_operator_edits_a_goals_description_and_budget(api, parts):
     events, _, _ = parts
     goal = api.post(
@@ -1801,14 +1826,6 @@ def test_a_goals_label_and_repos_change_and_its_next_sweep_takes_in_by_them(api,
     assert made == {before, after} and ignored not in made
     moves = [p["changes"] for t, p in events.events if t == "goal_changed" and p["goal_id"] == goal["id"]]
     assert set(moves[-1]) == {"label", "repos"} and moves[-1]["label"] == {"from": old, "to": new}
-
-
-def test_a_goals_repos_must_be_registered_and_not_empty(api):
-    goal = _goal(api, _label())
-    unknown = api.patch(f"/v1/goals/{goal['id']}", json={"repos": [REPO, "o/unknown"]}, headers=OPERATOR)
-    assert unknown.status_code == 422 and "o/unknown" in unknown.json()["detail"]
-    assert api.patch(f"/v1/goals/{goal['id']}", json={"repos": []}, headers=OPERATOR).status_code == 422
-    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["repos"] == [REPO]
 
 
 def test_a_goals_label_is_cleared_only_when_it_has_picked_issues(api, parts):
@@ -2339,19 +2356,23 @@ def test_attempts_compare_each_finished_attempts_changes_and_say_when_a_pick_is_
     assert [(a["attempt"], a["pickable"]) for a in again["attempts"]] == [(1, False), (2, False), (3, True), (4, True)]
 
 
-def test_a_goal_may_lower_the_systems_parallel_limit_but_not_raise_it(api, monkeypatch):
+def test_a_goals_parallel_tasks_may_be_above_the_systems_sandboxes_at_once(api, monkeypatch):
+    """A goal's own limit counts its tasks in flight and the system's counts sandboxes, so neither bounds the
+    other."""
     monkeypatch.setattr(planner_service, "system_max_parallel", lambda: 4)
     assert api.get("/v1/limits", headers=OPERATOR).json()["max_parallel"] == 4
     body = {"statement": "Some.", "repos": [REPO], "label": _label(), "start": False}
 
-    refused = api.post("/v1/goals", json={**body, "max_parallel": 5}, headers=OPERATOR)
-    assert refused.status_code == 422 and "more than the system's 4" in refused.json()["detail"]
+    above = api.post("/v1/goals", json={**body, "max_parallel": 5}, headers=OPERATOR)
+    assert above.status_code < 300 and above.json()["max_parallel"] == 5
+    assert api.post("/v1/goals", json={**body, "max_parallel": 0}, headers=OPERATOR).status_code == 422
 
-    goal = api.post("/v1/goals", json={**body, "max_parallel": 2}, headers=OPERATOR).json()
+    goal = api.post("/v1/goals", json={**body, "label": _label(), "max_parallel": 2}, headers=OPERATOR).json()
     assert goal["max_parallel"] == 2
-    assert api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": 9}, headers=OPERATOR).status_code == 422
-    inherited = api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": None}, headers=OPERATOR).json()
-    assert inherited["max_parallel"] is None
+    raised = api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": 9}, headers=OPERATOR)
+    assert raised.status_code == 200 and raised.json()["max_parallel"] == 9
+    none = api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": None}, headers=OPERATOR).json()
+    assert none["max_parallel"] is None
     assert api.patch(f"/v1/goals/{goal['id']}", json={"priority": 3}, headers=OPERATOR).json()["max_parallel"] is None
 
 

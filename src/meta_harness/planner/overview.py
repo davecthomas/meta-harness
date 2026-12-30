@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
 from meta_harness import access_levels, db, display, outbound, owners, spend
-from meta_harness.shown import task_name
+from meta_harness.shown import task_name, waits_on_person
 from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
@@ -62,6 +62,7 @@ from meta_harness.planner import actions, drafting, planning, store, updates, us
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import work
 from meta_harness import ai, prompts
 from meta_harness import inbound
@@ -247,6 +248,8 @@ class Written:
     finished: str = ""
     model: str = ""
     usd_cost: str = "0"
+    # The model call that wrote it (ai.Answer.call), for its event alone.
+    request_id: str = ""
 
 
 @dataclass
@@ -255,6 +258,8 @@ class Answered:
     in_record: bool = True
     model: str = ""
     usd_cost: str = "0"
+    # The model call that wrote it (ai.Answer.call), for its event alone.
+    request_id: str = ""
     # The steps the answer tells the operator to take: [{"goal_id": ..., "action": ...}].
     suggests: list[dict[str, str]] = field(default_factory=list)
 
@@ -376,7 +381,7 @@ def goal_facts(
             else None
         ),
         "tasks": sorted(
-            ([t["id"], t["status"], bool(t.get("pr_url")), bool(t.get("waiting_on"))] for t in tasks),
+            ([t["id"], t["status"], bool(t.get("pr_url")), bool(waits_on_person(t))] for t in tasks),
             key=lambda row: row[0],
         ),
         "needs_operator": needs(goal, links, tasks),
@@ -663,7 +668,7 @@ async def _structured(
     purpose: str | None = None,
     config: dict[str, Any] | None = None,
     last: prompts.Piece = "",
-) -> dict[str, Any]:
+) -> ai.Answer:
     """One model call for the Overview, a narrative or next steps (meta_harness/ai.py), with the writing rules
     after its prompt and then `last`, and its answer when the model finished. config: the caller's model and its
     max_response_tokens, the Overview's by default."""
@@ -682,7 +687,7 @@ async def _structured(
         )
     except errors.MuxxyError as err:
         raise OverviewError(str(err)) from err
-    return answer.raw
+    return answer
 
 
 async def answer_question(
@@ -700,13 +705,14 @@ async def answer_question(
     prompt = prompts.render(
         "overview-answer-input", facts=json.dumps(given, indent=1, default=str), question=json.dumps(question)
     )
-    result = await _structured(system, prompt, ANSWER_SCHEMA, transport)
-    data = result["data"]
+    answer = await _structured(system, prompt, ANSWER_SCHEMA, transport)
+    data = answer.data
     return Answered(
         answer=str(data.get("answer") or "").strip(),
         in_record=data.get("in_record") is not False,
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
+        request_id=answer.call.request_id,
         suggests=[
             {"goal_id": str(step.get("goal_id") or "").strip(), "action": str(step.get("action") or "").strip()}
             for step in data.get("suggests") or []
@@ -727,8 +733,8 @@ async def write_report(
         last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     # The planner's whole voice: tone, detail, and the length its detail allows a report.
-    result = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)
-    data = result["data"]
+    answer = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)
+    data = answer.data
 
     def items(name: str, keys: tuple[str, ...]) -> list[dict[str, str]]:
         return [{k: str(item.get(k) or "").strip() for k in keys} for item in data.get(name) or []]
@@ -741,7 +747,8 @@ async def write_report(
         spend=str(data.get("spend") or "").strip(),
         finished=str(data.get("finished") or "").strip(),
         model=str(config["model"]),
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
+        request_id=answer.call.request_id,
     )
 
 
@@ -958,6 +965,8 @@ class Overview:
         mine = lambda event: ((event.get("payload") or {}).get("owner") or None) == self.owner  # noqa: E731
         for event in sorted(filter(mine, found), key=lambda e: int(e["position"])):
             report = dict(event.get("payload") or {})
+            # The record's, and no part of what the page is given.
+            report.pop("request_id", None)
             day = str(report.get("written_at") or event.get("time_utc") or "")[:10]
             self.spent[day] = self.spent.get(day, Decimal(0)) + _cost(report)
             self.latest = report
@@ -1180,7 +1189,7 @@ class Overview:
             report["writing"] = passed
         if self.owner:
             report["owner"] = self.owner
-        self.events.emit(EVENT, report, actor="planner")
+        self.events.emit(EVENT, {**report, "request_id": written.request_id}, actor="planner")
         self.latest = report
         self.spent[_today()] = self.spent_today() + _cost(report)
         return self.view(written=True)
@@ -1248,7 +1257,7 @@ class Overview:
                 answer["writing"] = passed
             if self.owner:
                 answer["owner"] = self.owner
-            self.events.emit(ASKED, answer, actor=who)
+            self.events.emit(ASKED, {**answer, "request_id": answered.request_id}, actor=who)
             self.spent[_today()] = self.spent_today() + _cost(answer)
             shown = {k: v for k, v in answer.items() if k != "writing"}
             if checked is None:
@@ -1337,13 +1346,37 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
     POST /v1/overview/ask {question, since?}
     """
 
-    @app.get("/v1/overview/spend-today")
+    @app.get(
+        "/v1/overview/spend-today",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says what the work you can see spent today and which tasks cost the most.",
+                (
+                    "what did we spend today",
+                    "how much was spent today",
+                    "show today's spend",
+                ),
+            )
+        ),
+    )
     async def overview_spend_today(who: str = Depends(operator)) -> dict:
         """What every task the asker can see spent today (UTC), and the TOP_TASKS that cost the most: the figure
         the report's facts carry, from the same function, so the page and the report agree."""
         return (await asyncio.to_thread(tasks_spent_today, overview.events)).served()
 
-    @app.get("/v1/overview/report")
+    @app.get(
+        "/v1/overview/report",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Reads the latest Overview report on what is moving, what is stuck and what needs you.",
+                (
+                    "show the overview report",
+                    "what is moving and what is stuck",
+                    "give me the overview",
+                ),
+            )
+        ),
+    )
     async def overview_report(
         since: str | None = Query(default=None, max_length=64), who: str = Depends(operator)
     ) -> dict:
@@ -1362,7 +1395,21 @@ def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | O
         # What each goal in the report needs now, for the buttons on its rows.
         return {**shown, "actions": await asyncio.to_thread(overview.actions, shown.get("report"))}
 
-    @app.post("/v1/overview/ask")
+    @app.post(
+        "/v1/overview/ask",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Answers a question about the work from the record the Overview report is written from.",
+                (
+                    "ask the overview {question}",
+                    "what does the record say about {question}",
+                    "answer my question about the work",
+                ),
+                takes={"body.question": spoken.Input.words()},
+                question=True,
+            )
+        ),
+    )
     async def overview_ask(body: Question, who: str = Depends(operator)) -> dict:
         """The answer to the operator's question about the work, from the record the report is written from.
         in_record is false when the record does not hold the answer. Past the day's max_usd it answers 429 with

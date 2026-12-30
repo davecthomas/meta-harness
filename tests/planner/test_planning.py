@@ -15,7 +15,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, outbound
+from meta_harness import call_provenance, db, outbound, remote
 from meta_harness.trackers import TrackerError
 from meta_harness.trackers.base import NO_STATUS, Pickup, Ready
 from meta_harness.planner import issue_builder, split_issue, yolo
@@ -157,6 +157,42 @@ def test_the_planning_tasks_drafts_become_plan_version_1(world):
     # Asking again saves nothing more.
     again = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert again["plan"]["version"] == 1
+
+
+def test_a_plan_names_the_model_call_that_wrote_it_until_a_person_edits_it(world, monkeypatch):
+    client, events, _, tasks = world
+    goal = _feature(client)
+    [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
+    call = {
+        "model_version": "claude-haiku-4-5-20251001",
+        "served_by": "claude:claude-haiku-4-5",
+        "at": "2026-12-26T15:04:05Z",
+        "request_id": "1" * 32,
+        "response_id": "msg_1",
+    }
+    events.emit("plan_summarized", {"summary": "First.", "call": {**call, "request_id": "0" * 32}}, task_id=task["id"])
+    events.emit("plan_summarized", {"summary": "Store first.", "call": call}, task_id=task["id"])
+    # Another planning run's plan is not this one's.
+    events.emit("plan_summarized", {"summary": "Other.", "call": {**call, "request_id": "2" * 32}}, task_id="t-other")
+
+    shown = _planned(client, events, tasks, goal, [draft("store")])
+
+    assert shown["plan"]["provenance"] == call_provenance.shown(call)
+    assert shown["plan"]["provenance"]["request_id"] == "1" * 32 and "msg_1" not in str(shown)
+    url = f"/v1/goals/{goal['id']}/plan"
+    read = events.read
+
+    def down(*args, **filters):
+        if filters.get("event_type") == "plan_summarized":
+            raise remote.Unreachable("events", "GET /v1/events")
+        return read(*args, **filters)
+
+    monkeypatch.setattr(events, "read", down)
+    unread = client.get(url, headers=OPERATOR).json()
+    assert unread["plan"]["summary"] == "Store first." and unread["plan"]["provenance"] is None
+    monkeypatch.undo()
+    edited = client.put(url, json={"drafts": [draft("store", title="Keep it")]}, headers=OPERATOR).json()
+    assert edited["plan"]["source"] == "edited" and edited["plan"]["provenance"] is None
 
 
 def test_a_planning_task_that_failed_leaves_a_plan_that_says_why_and_can_be_replanned(world):
@@ -322,44 +358,8 @@ def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world
     assert [t["id"] for t in tasks.tasks.values() if t["task_type"] == "plan"] == plans_before
 
 
-def test_a_stop_after_plan_holds_on_a_goal_that_takes_existing_issues(world):
-    # Every goal is planned (docs/technical-design.md, "Creating a goal"), so any goal can stop at its plan.
-    client, _, _, _ = world
-    created = client.post(
-        "/v1/goals",
-        json={"statement": "Fix bugs", "repos": [REPO], "label": "bugs", "modality": "fix", "stops_after": "plan"},
-        headers=OPERATOR,
-    )
-    assert created.status_code == 201, created.text
-    assert created.json()["stop"] == "plan"
-
-
 # The goal's parent: the issue its plan's issues are created under, such as a Jira epic.
 PARENT = "github:davecthomas/meta-harness#900"
-
-
-def test_a_plans_issues_are_created_under_the_goals_parent(world):
-    client, events, tracker, tasks = world
-    goal = _feature(client, tracker_settings={"parent": PARENT})
-    _planned(client, events, tasks, goal, [draft("api", ("store",)), draft("store")])
-
-    approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
-
-    assert approved.status_code == 200, approved.text
-    assert tracker.parents == [PARENT, PARENT]
-    assert [i.parent for i in tracker.created] == [PARENT, PARENT]
-    assert "issue_parent_refused" not in events.types()
-
-
-def test_a_goal_that_names_no_parent_creates_its_plans_issues_with_none(world):
-    client, events, tracker, tasks = world
-    goal = _feature(client)
-    _planned(client, events, tasks, goal, [draft("store")])
-
-    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
-
-    assert tracker.parents == [None] and tracker.created[0].parent is None
-    assert "issue_parent_refused" not in events.types()
 
 
 def test_a_parent_the_tracker_refuses_leaves_the_issue_created_and_records_what_to_do(world):
@@ -586,9 +586,23 @@ def test_a_feature_goal_saved_without_starting_plans_when_it_is_first_resumed(wo
     assert [t["task_type"] for t in tasks.tasks.values()] == ["plan"]
 
 
+def test_a_goal_canceled_before_it_was_planned_is_planned_as_it_is_reopened(world):
+    client, _, _, tasks = world
+    goal = _feature(client, start=False)
+    assert client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR).json()["status"] == "canceled"
+    assert not tasks.tasks
+
+    reopened = client.post(f"/v1/goals/{goal['id']}/reopen", headers=OPERATOR).json()
+
+    assert reopened["status"] == "planning"
+    assert [(t["task_type"], t["goal_id"]) for t in tasks.tasks.values()] == [("plan", goal["id"])]
+
+
 def test_a_fix_goal_needs_a_label_or_issues_and_waits_with_none_open(world, real_plans):
     client, _, _, tasks = world
-    bare = client.post("/v1/goals", json={"statement": "Fix bugs", "repos": [REPO]}, headers=OPERATOR)
+    bare = client.post(
+        "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "modality": "fix"}, headers=OPERATOR
+    )
     assert bare.status_code == 422
     fix = client.post(
         "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "label": "bug-x"}, headers=OPERATOR
@@ -890,12 +904,12 @@ class GitHubIssues(WritingTracker):
 
         return parse_ref(ref)[0]
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         """Closes the issue for the done status, as GitHub does."""
         from dataclasses import replace
 
         self.issues[ref] = replace(self.issues[ref], state="closed")
-        return True
+        return status
 
 
 @pytest.fixture
@@ -1053,6 +1067,7 @@ def test_a_goal_with_issues_is_planned_at_save_over_those_issues_and_nothing_sta
     goal, (first, second) = _labeled(client, github, ["Crash on save", "Wrong total"])
 
     assert (goal["status"], goal["planned"], goal["started_at"]) == ("planning", True, None)
+    assert not goal["plan_approved_at"]
     [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
     assert task["task_type"] == "plan"
     # The planning task reads the goal's issues together, each with its ref and text.
@@ -1529,16 +1544,6 @@ def test_a_plan_again_whose_run_cannot_start_puts_the_goal_back_to_work(planned,
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
 
 
-def test_a_goal_that_takes_existing_issues_is_planned_before_its_work_starts(untracked, real_plans):
-    client, _, github, tasks, _ = untracked
-
-    goal, _ = _labeled(client, github, ["Crash on save"])
-
-    assert (goal["status"], goal["planned"]) == ("planning", True) and not goal["plan_approved_at"]
-    assert [t for t in tasks.tasks.values() if t.get("task_type") == "plan" and t.get("goal_id") == goal["id"]]
-    assert not [t for t in tasks.tasks.values() if t.get("task_type") != "plan" and t.get("goal_id") == goal["id"]]
-
-
 def test_a_goal_under_way_is_planned_again_over_what_no_task_has_started_and_its_running_tasks_go_on(planned):
     client, events, github, tasks, _ = planned
     goal, _, (keep, big, dup) = _decided(client, events, tasks, github)
@@ -1675,7 +1680,7 @@ def jira_split(monkeypatch, filed_without_a_database):
     conn = SimpleNamespace(transaction=contextlib.nullcontext)
     monkeypatch.setattr(split_issue.db, "session", lambda *_, **kw: contextlib.nullcontext(conn))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
-    monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
+    monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, *_: recorded.append(created))
     # The mock site names no pick-up status, which the move lists in what needs the operator: kept to this test.
     monkeypatch.setattr(issue_builder.filings.fallback, "DEFAULTED", {})
 

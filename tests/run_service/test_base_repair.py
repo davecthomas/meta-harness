@@ -327,13 +327,18 @@ async def test_a_merge_starts_the_repair_of_a_failing_base_and_does_not_wait_for
     assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
     assert base_repair.current(repo)["state"] == "failed", "a base that stays failed holds no merge either"
 
+    looked: list[str] = []
+
     async def down(name, branch):
+        looked.append(branch)
         raise CodeHostError("GitHub is down")
 
     monkeypatch.setattr(code_hosts.GitHub, "branch_head", staticmethod(down))
     assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
+    assert looked == ["main"]
     wait["minutes"] = 0
     assert (await run(activities.repair_base, BaseRepairRequest(repo, "main"))).state == "healthy"
+    assert looked == ["main"], "a policy with no wait does not look at the base"
 
 
 def _merge_world(host, monkeypatch):

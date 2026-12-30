@@ -26,6 +26,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness import db
 from meta_harness.run_service import events, routing
+from meta_harness.run_service.base_activities import stands_at
 from meta_harness import code_hosts
 from meta_harness.run_service.shared import Attempt, Candidate, PublishResult
 from meta_harness.run_service.task_activities import _task_api_error, _tasks
@@ -64,6 +65,9 @@ class ResumeState:
     last_by: Candidate | None = None
     # The task's highest route number so far, which the new workflow's routes are numbered after (0 for none).
     route_no: int = 0
+    # The pull request's last commit that changed the work. Empty with no pull request, and in a history from before the
+    # field: its head stands in for it.
+    work_sha: str = ""
 
 
 def _earlier_runs(task_id: str, began: str | None = None) -> tuple[list[Attempt], list[Attempt]]:
@@ -222,4 +226,5 @@ async def resume_state(task_id: str) -> ResumeState:
         clean_head=clean_head,
         clean=clean,
         route_no=route_no,
+        work_sha=(await stands_at(task_id, repo, published.base, pr_url, published.commit)).work,
     )

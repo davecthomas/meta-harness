@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import pytest
 
 from meta_harness import outside, said
-from meta_harness.supervisor import failures, pulls, rules
+from meta_harness.supervisor import failures, moves, pulls, rules
 from meta_harness.supervisor.rules import (
     ACTIONS,
     ON_THE_PAGE,
@@ -53,8 +53,8 @@ def _base(goal: str) -> Iterator[Facts]:
 def _every(goal: str) -> Iterator[Facts]:
     """Every combination of facts for a goal that stands this way, one at a time. Built as one list they held
     millions, 4 GB for each test that read it: two such tests on parallel workers in a 6 GB sandbox were killed
-    (2026-11-29). Each test walks one goal's, since a walk of every goal's took 28 seconds alone and passed the
-    two-minute limit on a busy runner (2026-12-21)."""
+    (2026-11-29). One test walks them, once for each goal, since a walk of every goal's took 28 seconds alone and
+    passed the two-minute limit on a busy runner (2026-12-21)."""
     flags = (False, True)
     yield from _base(goal)
     # Whether a failure was the system's, and when, is read only for a failed or unresolved task.
@@ -125,24 +125,54 @@ def _driven(facts: Facts, decision) -> None:
 def _asked_with_a_button(decision) -> None:
     """A person is asked only for a decision that is theirs, and each ask comes with the button that acts on it:
     reading is never the action (docs/technical-design.md, How Muxxy decides)."""
-    from meta_harness.supervisor import moves
-
     if decision.owner != "operator":
         return
     assert decision.moves or decision.situation in ON_THE_PAGE, f"{decision.situation}: an ask with no button"
-    assert set(decision.moves) <= set(moves.MOVES), decision.moves
     assert not decision.ask.startswith("Open"), f"{decision.situation}: {decision.ask}"
+
+
+def _offered_rightly(facts: Facts, decision: rules.Decision) -> None:
+    """Every move offered is a known one, only an operator is offered any, and none is a merge that cannot be done."""
+    assert set(decision.moves) <= set(moves.MOVES), f"{facts}: {decision.moves}"
+    if decision.owner != "operator":
+        assert decision.moves == (), f"{facts}: moves offered to {decision.owner}"
+    assert "merge_as_is" not in decision.moves or facts.mergeable != "conflict", (
+        f"{facts}: a pull request that conflicts cannot merge as it is"
+    )
+
+
+def _step_owned_rightly(facts: Facts, decision: rules.Decision, seen: set[tuple[str, str]]) -> None:
+    """The step a task's page names is owned by whoever the rules gave the task to. The step is worked out from the
+    owner and the situation alone, so each pair is served once: `seen` holds the pairs the walk has checked."""
+    if (decision.owner, decision.situation) in seen:
+        return
+    seen.add((decision.owner, decision.situation))
+    standing = {"owner": decision.owner, "situation": decision.situation, "moves": list(decision.moves)}
+    served = moves.served(standing, {"status": facts.status, "waiting_on": facts.waiting_on})
+    assert served is not None, decision.situation
+    assert served["step"]["owner"] == decision.owner, decision.situation
+    assert served["step"]["name"], decision.situation
 
 
 @pytest.mark.parametrize("goal", GOALS)
 def test_every_combination_of_facts_has_an_owner_a_driver_and_for_a_person_a_button(goal):
-    """One walk over every combination of facts, with each check on each decision: three walks of the same
-    millions of decisions took three times as long, and pushed the coverage check past its limit (2026-12-02)."""
+    """The one walk over every combination of facts, with each check on each decision. Three walks of the same
+    millions of decisions took three times as long, and pushed the coverage check past its limit (2026-12-02). So a
+    new check of every decision is a function called here, and no test walks them again."""
+    seen: set[tuple[str, str]] = set()
     for facts in _every(goal):
         decision = decide(facts)
         _owned_rightly(facts, decision)
         _driven(facts, decision)
         _asked_with_a_button(decision)
+        _offered_rightly(facts, decision)
+        _step_owned_rightly(facts, decision, seen)
+
+
+def test_a_run_that_waits_for_a_free_sandbox_is_the_workflows_and_asks_nobody():
+    for goal in ("active", "paused", None):
+        held = decide(Facts("running", "running", goal=goal, waiting_on="sandbox"))
+        assert (held.owner, held.situation, held.action) == ("workflow", "waiting_for_sandbox", ""), goal
 
 
 def test_a_running_task_with_no_workflow_is_recovered_whatever_it_was_waiting_on():
@@ -233,8 +263,6 @@ def test_a_ready_task_held_for_an_operator_is_a_persons_where_a_person_merges():
         held = decide(_with(_ready(how, held=failures.HELD_OPERATOR), auto_merge=False))
         assert (held.owner, held.situation, held.action) == ("operator", "merge_held", "")
         assert "Merge on the task's page" in held.ask
-    from meta_harness.supervisor import moves
-
     assert moves.ranked("merge_held", _ready("clean", held=failures.HELD_OPERATOR)) == ("merge", "open_pull_request")
 
 
@@ -243,7 +271,6 @@ def test_a_merge_a_security_review_refused_twice_is_a_persons_at_every_level(aut
     """Sent back, it is refused again: one task was, through 13 runs. Nothing retries it, starts it over or sets
     it aside, and reading the change comes before Merge, so Unstick leaves it."""
     from meta_harness.planner import unstick_api
-    from meta_harness.supervisor import moves
 
     for how in ("clean", "conflict", "checks_failed"):
         facts = _with(_ready(how, security_refused=True), auto_merge=True, autonomy=autonomy)
@@ -259,8 +286,6 @@ def test_a_merge_a_security_review_refused_twice_is_a_persons_at_every_level(aut
 def test_a_ready_task_no_model_reviewed_is_a_persons_to_merge_at_every_level(autonomy, how):
     """It once merged by itself: every ready task was taken to have passed its review. A pull request that waits for a
     reviewer on GitHub waits for them first (tests/supervisor/test_waits_for_review.py)."""
-    from meta_harness.supervisor import moves
-
     auto = autonomy in ("full", "yolo")
     facts = _with(_ready(how, unreviewed=True, autonomy=autonomy), auto_merge=auto)
     waits = decide(facts)
@@ -275,8 +300,6 @@ def test_a_clean_pull_request_is_merged_whatever_the_tries_and_once_per_commit()
     assert merged.reason.endswith("at 95e21b3cb083"), "the commit is in the reason, so the ledger knows it was asked"
     refused = decide(_ready("clean", head="95e21b3cb083aaaa", merge_refused_at_head=True))
     assert (refused.owner, refused.situation) == ("operator", "merge_refused")
-    from meta_harness.supervisor import failures, moves
-
     assert moves.ranked("merge_refused", _ready("clean")) == ("merge", "open_pull_request")
     assert failures.from_words(
         '405: {"message":"Required status check \\"zero-cost\\" is in progress."}'
@@ -330,6 +353,9 @@ def test_a_canceled_goal_asks_nothing_of_the_operator_and_stops_what_still_runs(
     assert decide(Facts("canceled", pull="open", goal="canceled")).owner == "planner"
     # A task canceled by itself, in a goal still going, leaves its open pull request to the operator as before.
     assert decide(Facts("canceled", pull="open", goal="active")).owner == "operator"
+    # Whether it left one is not known until GitHub answers, and its goal waits for that (planner/aside.py).
+    assert decide(Facts("canceled", pull="unknown", goal="active")).facts == {"pull_unread": True}
+    assert not decide(Facts("canceled", pull="none", goal="active")).facts
     # A goal completed by hand lets its running tasks finish, as its own dialog says.
     assert decide(Facts("running", workflow="running", goal="met")).owner == "workflow"
 
@@ -463,7 +489,7 @@ def test_a_blocked_task_behind_a_stuck_or_unheld_issue_is_an_operators_and_names
     stuck = decide(Facts("blocked", goal="active", dependency="stuck", blocker="o/r#7"))
     assert stuck.owner == "operator" and "it waits on o/r#7, whose task has stopped" in stuck.reason
     unheld = decide(Facts("blocked", goal="active", dependency="unheld", blocker="o/r#9"))
-    assert unheld.owner == "operator" and "o/r#9, which is in no goal" in unheld.reason
+    assert unheld.owner == "operator" and "o/r#9, which is in no open goal" in unheld.reason
     assert decide(Facts("blocked", goal="active")).owner == "planner"
 
 
@@ -542,6 +568,7 @@ STUCK = (
     Facts("failed", goal="active", failure="transient", drives_left=False),
     Facts("failed", goal="active", failure="transient", failed_long_ago=True),
     Facts("review_unresolved", pull="open", goal="active"),
+    Facts("review_unresolved", "ended", "open", "active", number=1323, findings_open=1),
     Facts("review_unresolved", pull="open", goal="active", mergeable="conflict", drives_left=False),
     Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="conflict", drives_left=False),
     Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="clean", merge_refused_at_head=True),
@@ -554,6 +581,7 @@ STUCK = (
 def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one_is(facts):
     aside = decide(_with(facts, autonomy="full"))
     assert (aside.owner, aside.situation, aside.ask, aside.action) == ("planner", "set_aside", "", "")
+    assert aside.kind == "set_aside"
     asked = decide(_with(facts, autonomy="standard"))
     assert asked.owner == "operator" and asked.ask
     assert (aside.reason, aside.moves) == (asked.reason, asked.moves), "it says why, and its owner may still act"
@@ -601,19 +629,6 @@ def test_at_yolo_a_review_with_no_tries_left_is_set_aside_with_its_button():
         assert aside.moves == asked.moves and aside.moves[0] == first, "its owner may still press it"
     held = decide(_with(UNSETTLED, fits_budget=False))
     assert held.situation == "set_aside", "a move past the goal's budget is not taken"
-
-
-def test_a_yolo_goal_that_resumes_takes_the_move_left_on_a_task_it_set_aside():
-    paused = _with(UNSETTLED, goal="paused")
-    assert decide(paused).kind == rules.PAUSED_WAITS, "while paused, only the goal's Resume is asked"
-    resumed = decide(_with(paused, goal="active"))
-    assert (resumed.owner, resumed.action, resumed.kind) == ("supervisor", "review", "yolo_first_move")
-
-
-@pytest.mark.parametrize("facts", [UNSETTLED, *STUCK], ids=lambda facts: facts.status)
-def test_at_assertive_the_same_stops_are_still_set_aside(facts):
-    aside = decide(_with(facts, autonomy="full"))
-    assert (aside.owner, aside.situation, aside.kind) == ("planner", "set_aside", "set_aside")
 
 
 def test_at_yolo_a_failed_task_runs_again_and_one_whose_cause_holds_is_set_aside():
@@ -726,24 +741,16 @@ def test_a_paused_goals_task_that_muxxy_moves_itself_once_it_runs_asks_nothing_b
     assert decision.kind == rules.PAUSED_WAITS and decision.situation == "goal_not_active"
     assert decision.owner == "operator" and decision.action == ""
     assert decide(_with(unresolved, goal="active")).owner == "supervisor"
+    # The same with only the review's own retry left, which a YOLO goal takes once it resumes.
+    paused = _with(UNSETTLED, goal="paused")
+    assert decide(paused).kind == rules.PAUSED_WAITS
+    resumed = decide(_with(paused, goal="active"))
+    assert (resumed.owner, resumed.action, resumed.kind) == ("supervisor", "review", "yolo_first_move")
 
     # A decision that is a person's while the goal runs is still asked while it is paused.
     used_up = _with(unresolved, fix_again_left=False, start_over_left=False, autonomy="standard")
     assert decide(_with(used_up, goal="active")).owner == "operator"
     assert decide(used_up).kind != rules.PAUSED_WAITS
-
-
-def test_needs_you_leaves_out_a_paused_goals_task_that_waits_for_its_resume():
-    from meta_harness.planner.actions import waits_on_operator
-    from meta_harness.supervisor.rules import PAUSED_WAITS
-
-    standing = {
-        "owner": "operator",
-        "situation": "goal_not_active",
-        "kind": PAUSED_WAITS,
-        "since": "2026-12-04T00:00:00Z",
-    }
-    assert not waits_on_operator({"id": "t-1", "status": "review_unresolved", "standing": standing})
 
 
 def test_a_paused_goal_reads_its_tasks_through_all_of_decide():

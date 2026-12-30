@@ -23,6 +23,7 @@ const ALL: Costs = {
   totals: [0, 7.45, 1.26],
   trend: { slope: 0.63, start: 2.27, end: 3.53 },
   total: 8.71, daily_average: 2.9033, previous_total: 4, change_percent: 117.8, projected_month: 105.9, delivered: 1, per_delivered: 8.71,
+  active_users: 2, user_days: 3, per_active_user: 2.9,
   top_tasks: [{ task_id: "t-1", title: "Fix it", usd: 3.25 }],
   labels: {},
   choices: { source: ["cloud", "model"], kind: ["planning", "task"], goal: ["g-a"], repo: ["o/r"], model: ["claude-sonnet-5"], operator: ["dave@example.com", "pat@example.com"] },
@@ -215,13 +216,28 @@ test("under All, a cloud bill that cannot be read is said above totals that leav
   expect(screen.getByTestId("cost-stats").textContent).toContain("$4.51");
 });
 
-test("the Google Cloud page links to the console and shows no costs", async () => {
+test("the Google Cloud page links to each server and the console and shows no costs", async () => {
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url.startsWith("/v1/admin/deploys") ? { version: "1.0.0", commit: null, revision: null, project: "p-1", region: "us-central1", zone: "us-central1-a" } : {};
+    const servers = [{ name: "mh-server-2", said: "Server 2" }];
+    const body = url.startsWith("/v1/admin/cloud") ? { project: "p-1", region: "us-central1", zone: "us-central1-a", servers } : {
+      provider_setup: {
+        google: { configured: false, setting: "GOOGLE_GEMINI_API_KEY" },
+        openai: { configured: true, setting: "OPENAI_API_KEY" },
+        bedrock: { configured: false, setting: null },
+      },
+    };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><CloudPage /></MemoryRouter></MantineProvider>);
-  expect(await screen.findByText("The VM")).toBeTruthy();
+  const linked = (title: string) => screen.getByText(title).closest("a")?.getAttribute("href");
+  expect(await screen.findByText("The main server")).toBeTruthy();
+  expect(linked("The main server")).toContain("/zones/us-central1-a/instances/mh-vm?project=p-1");
+  expect(linked("Server 2")).toContain("/zones/us-central1-a/instances/mh-server-2?project=p-1");
+  expect((await screen.findByText("Model providers")).closest("section")?.id).toBe("model-providers");
+  expect(linked("GOOGLE_GEMINI_API_KEY")).toContain("/secret/GOOGLE_GEMINI_API_KEY/versions?project=p-1");
+  expect(screen.getByText("Not configured")).toBeTruthy();
+  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(screen.queryByText("Amazon Bedrock")).toBeNull();
   expect(screen.queryByText("Cloud costs")).toBeNull();
   expect(screen.queryByTestId("cost-stats")).toBeNull();
 });
@@ -264,15 +280,15 @@ test("unticking a harness takes it off the chart and its figure away, and the ot
 
 test("both cost charts draw a line at each change of the VM's size, named by the new size", async () => {
   const mark = {
-    at: "2026-11-10T17:37:49+00:00", machine_type: "n2-standard-48", slots: 14, label: "n2-standard-48, 14 slots",
-    change: "e2-standard-32, 12 slots to n2-standard-48, 14 slots",
+    at: "2026-11-10T17:37:49+00:00", machine_type: "n2-standard-48", slots: 14, label: "n2-standard-48, 14 task sandboxes",
+    change: "e2-standard-32, 12 task sandboxes to n2-standard-48, 14 task sandboxes",
   };
-  const later = { ...mark, at: "2026-11-20T00:00:00+00:00", machine_type: "e2-highmem-16", label: "e2-highmem-16, 12 slots" };
+  const later = { ...mark, at: "2026-11-20T00:00:00+00:00", machine_type: "e2-highmem-16", label: "e2-highmem-16, 12 task sandboxes" };
   show(() => ({ ...ALL, marks: [mark, later] }), "/sysadmin/costs", { ...HARNESSES, marks: [mark] });
   const drawn = (await screen.findByTestId("cost-chart")).querySelectorAll("[data-mark]");
   expect([...drawn].map((m) => m.getAttribute("data-mark"))).toEqual(["n2-standard-48"]);
-  expect(drawn[0].textContent).toContain("n2-standard-48, 14 slots");
-  expect(drawn[0].getAttribute("aria-label")).toContain(": e2-standard-32, 12 slots to n2-standard-48, 14 slots");
+  expect(drawn[0].textContent).toContain("n2-standard-48, 14 task sandboxes");
+  expect(drawn[0].getAttribute("aria-label")).toContain(": e2-standard-32, 12 task sandboxes to n2-standard-48, 14 task sandboxes");
   const running = (await screen.findByTestId("harness-chart")).querySelectorAll("[data-mark]");
   expect([...running].map((m) => m.getAttribute("data-mark"))).toEqual(["n2-standard-48"]);
 });
@@ -287,6 +303,7 @@ test("every figure on the Costs page says what it means, cost per delivered task
   show(() => ALL);
   const stats = await screen.findByTestId("cost-stats");
   expect(stats.textContent).toContain("Cost per delivered task$8.711 task merged");
+  expect(stats.textContent).toContain("Cost per active user per day$2.902 users worked on goals");
   for (const tile of stats.children) expect(within(tile as HTMLElement).getAllByRole("button", { name: /^About / })).toHaveLength(1);
 });
 
@@ -314,4 +331,10 @@ test("a section folds away under its title, and stays folded the next time the p
   fireEvent.click(title);
   expect(title.getAttribute("aria-expanded")).toBe("false");
   expect(window.localStorage.getItem("mh:fold:/sysadmin/costs:cost-breakdown")).toBe("closed");
+});
+
+test("the cost per active user tile says when no one worked on a goal", async () => {
+  show(() => ({ ...ALL, active_users: 0, user_days: 0, per_active_user: null }));
+  const stats = await screen.findByTestId("cost-stats");
+  expect(stats.textContent).toContain("Cost per active user per day–No one worked on a goal in these days");
 });

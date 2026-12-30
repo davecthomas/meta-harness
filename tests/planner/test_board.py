@@ -78,15 +78,6 @@ def test_a_set_aside_issue_the_needs_ask_about_is_on_the_board_and_not_listed_as
     assert second["column"] != "attention" and second["set_aside"] == "it failed twice"
 
 
-def test_an_open_set_aside_issue_nobody_is_asked_about_is_stopped():
-    aside = _row(set_aside="its review found problems", task_id="t1", task_status="review_unresolved")
-
-    found = _place([aside], [_task("t1", "review_unresolved")])
-
-    assert found["github:o/r#1"]["column"] == "stopped"
-    assert found["github:o/r#1"]["set_aside"] == "its review found problems"
-
-
 def test_a_set_aside_issue_with_no_task_is_stopped_and_says_it_is_set_aside():
     aside = _row(set_aside="it has gaps", held_reason="gaps: x")
 
@@ -268,20 +259,6 @@ def test_columns_follow_the_work_running_review_done_and_queued():
     assert found["github:o/r#4"]["says"] == "Waits on 1 issue to its left"
 
 
-def test_a_split_issue_stands_where_its_parts_do():
-    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
-    running = _row("github:o/r#2", task_id="t2", task_status="running")
-    done = _row("github:o/r#3", task_id="t3", task_status="closed", state="closed")
-    found = _place([parent, running, done])
-    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == (
-        "running",
-        "Split into 2 parts: 1 done, 1 at work",
-    )
-    running.update(task_status="closed", state="closed")
-    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
-    assert _place([parent, running, done])["github:o/r#1"]["column"] == "done"
-
-
 def test_an_ended_goal_says_what_each_issue_was_left_as():
     rows = [_row("github:o/r#1", task_id="t1", task_status="failed"), _row("github:o/r#2")]
     found = _place(rows, status="canceled")
@@ -408,6 +385,8 @@ def test_an_open_split_issue_stands_where_its_parts_do_and_runs_only_while_a_par
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "stopped"
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "running")) == "running"
     assert _column(_part(11, "failed"), _split(1, 11, 12), _part(12, "queued")) == "stopped"
+    one_left = _place([_split(1, 11, 12), _closed(11), _part(12, "running")])[_ref(1)]
+    assert (one_left["column"], one_left["says"]) == ("running", "Split into 2 parts: 1 done, 1 at work")
     assert _column(_split(1, 11, 12), _closed(11), _closed(12)) == "done"
     merged = _part(11, "closed", pr_url=PR, pr_state="merged")
     assert _column(_split(1, 11, 12), merged, _part(12, "closed")) == "done"
@@ -567,6 +546,7 @@ def test_a_split_issue_has_no_card_and_opens_its_parts_tasks():
         "parts": [{"ref": "github:o/r#2", "task_id": "t2"}, {"ref": "github:o/r#3", "task_id": None}],
     }
     assert found["github:o/r#2"]["card"] is True
+    assert found["github:o/r#2"]["opens"] == {"kind": "task", "task_id": "t2"}
 
 
 def test_the_planner_counts_an_issue_by_the_rule_its_card_is_served_by():
@@ -587,11 +567,6 @@ def test_the_planner_counts_an_issue_by_the_rule_its_card_is_served_by():
     assert board.counts(own, _task("t1", "closed")) is False
 
 
-def test_an_issue_with_a_task_opens_its_task():
-    found = _place([_row(task_id="t1", task_status="running")], [_task("t1", "running")])
-    assert found["github:o/r#1"]["opens"] == {"kind": "task", "task_id": "t1"}
-
-
 def test_a_queued_issue_with_no_task_opens_why_it_waits():
     first = _row("github:o/r#1")
     second = _row("github:o/r#2", depends_on=["github:o/r#1"])
@@ -604,9 +579,9 @@ def test_a_queued_issue_with_no_task_opens_why_it_waits():
 
 
 def test_a_task_the_goals_cancel_ended_is_not_done_even_when_cancel_closed_its_issue():
-    ended = {"task_status": "canceled", "state": "closed", "task_status_reason": "its goal was canceled"}
+    ended = {"task_status": "canceled", "state": "closed", "task_goal_ended": "canceled"}
     assert _column(_merged(pr_url=None, pr_state=None, **ended)) == "canceled"
-    elsewhere = {"task_status": "canceled", "state": "closed", "task_status_reason": "its issue #5 was closed"}
+    elsewhere = {"task_status": "canceled", "state": "closed", "task_goal_ended": ""}
     assert _column(_merged(pr_url=None, pr_state=None, **elsewhere)) == "done"
 
 
@@ -646,17 +621,19 @@ def test_the_issues_route_serves_changed_at(world):  # noqa: F811
     assert again[started]["changed_at"] == "2024-05-06T07:08:09+00:00"
 
 
-def test_a_canceled_task_is_in_canceled_and_a_failed_or_set_aside_one_is_in_stopped():
+def test_a_canceled_task_is_in_canceled_set_aside_or_not_and_a_failed_or_set_aside_one_is_in_stopped():
     canceled = _row("github:o/r#1", task_id="t1", task_status="canceled", task_status_reason="a person canceled it")
     failed = _row("github:o/r#2", task_id="t2", task_status="failed")
-    aside = _row("github:o/r#3", task_id="t3", task_status="canceled", set_aside="it failed twice")
+    aside = _row("github:o/r#3", task_id="t3", task_status="failed", set_aside="it failed twice")
+    without = _row("github:o/r#5", task_id="t5", task_status="canceled", set_aside="its task was canceled")
     unplanned = _row("github:o/r#4", set_aside="it has gaps")
     found = _place(
-        [canceled, failed, aside, unplanned],
-        [_task("t1", "canceled"), _task("t2", "failed"), _task("t3", "canceled")],
+        [canceled, failed, aside, unplanned, without],
+        [_task("t1", "canceled"), _task("t2", "failed"), _task("t3", "failed"), _task("t5", "canceled")],
     )
     assert board.COLUMNS[-2:] == ("stopped", "canceled")
-    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == ("canceled", "Canceled")
+    for n in (1, 5):
+        assert (found[f"github:o/r#{n}"]["column"], found[f"github:o/r#{n}"]["says"]) == ("canceled", "Canceled")
     assert [found[f"github:o/r#{n}"]["column"] for n in (2, 3, 4)] == ["stopped"] * 3
 
 
@@ -666,7 +643,7 @@ def test_a_task_the_goals_cancel_ended_is_canceled_and_one_canceled_for_a_closed
         state="closed",
         task_id="t1",
         task_status="canceled",
-        task_status_reason=board.GOAL_CANCELED_REASON,
+        task_goal_ended="canceled",
     )
     elsewhere = _row(
         "github:o/r#2", state="closed", task_id="t2", task_status="canceled", task_status_reason="its issue closed"

@@ -7,7 +7,7 @@ import uuid
 
 import httpx
 
-from meta_harness import code_hosts
+from meta_harness import ai, code_hosts
 from meta_harness import retrying
 import pytest
 
@@ -15,7 +15,7 @@ from meta_harness import db
 from fastapi.testclient import TestClient
 
 from meta_harness.config import kinds
-from meta_harness.planner import progress, sizing, splits
+from meta_harness.planner import copies, progress, sizing, splits
 from meta_harness.planner.service import create_app
 from meta_harness.planner.sizing import size_issue  # as it is, before conftest.py turns it off with no gateway
 from meta_harness.planner.tracker import Issue
@@ -80,22 +80,20 @@ def test_checks_the_issue_has_that_the_model_calls_missing_are_a_doubt_with_its_
     assert (outcome.missing, outcome.doubts) == (["testable_outcome"], [])
 
 
-def test_an_issue_with_no_checks_section_is_missing_them_whatever_the_model_says():
-    issue = _issue("Fix it.\n\nPaths: src", paths=("src",))
-    for said in ([], ["acceptance_checks"], ["paths"]):
-        data = {"size": "small", "reasons": [], "missing": said, "missing_reason": "none listed", "split": []}
-        sized = sizing.parse(data, issue, "m", "0")
-        assert sized.missing == ["acceptance_checks"], said
-        assert [d["part"] for d in sized.doubts] == (["paths"] if "paths" in said else []), said
-
-
-def test_an_issue_with_no_paths_line_is_missing_it_whatever_the_model_says():
-    issue = _issue(f"Fix it.\n\n{CHECKS}", checks=("make test",))
-    for said in ([], ["paths"], ["acceptance_checks"], ["acceptance_checks", "paths"]):
+@pytest.mark.parametrize(
+    ("issue", "lacks", "has"),
+    [
+        (_issue("Fix it.\n\nPaths: src", paths=("src",)), "acceptance_checks", "paths"),
+        (_issue(f"Fix it.\n\n{CHECKS}", checks=("make test",)), "paths", "acceptance_checks"),
+    ],
+    ids=["no checks section", "no paths line"],
+)
+def test_an_issue_is_missing_the_part_it_lacks_whatever_the_model_says(issue, lacks, has):
+    for said in ([], [lacks], [has], [has, lacks]):
         data = {"size": "small", "reasons": [], "missing": said, "missing_reason": "checks look thin", "split": []}
         sized = sizing.parse(data, issue, "m", "0")
-        assert sized.missing == ["paths"], said
-        assert [d["part"] for d in sized.doubts] == (["acceptance_checks"] if "acceptance_checks" in said else []), said
+        assert sized.missing == [lacks], said
+        assert [d["part"] for d in sized.doubts] == ([has] if has in said else []), said
 
 
 def test_a_sizing_stored_before_doubts_still_reads():
@@ -145,11 +143,12 @@ def test_the_shipped_sizing_settings_pass_their_check():
 async def test_sizing_is_one_structured_call_with_the_configured_model(monkeypatch):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw-key")
-    seen = []
+    seen, ids = [], []
     answer = {"size": "large", "reasons": ["many files"], "missing": [], "split": ["One", "Two"]}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
+        ids.append(request.headers[ai.REQUEST_ID])
         return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.0003"})
 
     sized = await sizing.size_issue(
@@ -158,6 +157,8 @@ async def test_sizing_is_one_structured_call_with_the_configured_model(monkeypat
 
     config = sizing.settings()
     assert (sized.size, sized.split, sized.usd_cost) == ("large", ["One", "Two"], "0.0003")
+    assert sized.request_id == ids[0]
+    assert "request_id" not in sized.record(_issue("Do it all.")), "its event's, and not the issue link's"
     assert sized.model == f"{config['engine']}:{config['model']}"
     assert (seen[0]["engine"], seen[0]["model"]) == (config["engine"], config["model"])
     assert "--- issue ---" in seen[0]["prompt"] and "Do it all." in seen[0]["prompt"]
@@ -190,7 +191,8 @@ class FakeSizer:
         if self.off:
             return None
         answer = self.answers.get(issue.ref, {"size": "small", "reasons": [], "missing": [], "split": []})
-        return sizing.parse(answer, issue, "openai-decisions:gpt-6-luna", "0.0002")
+        sized = sizing.parse(answer, issue, "openai-decisions:gpt-6-luna", "0.0002")
+        return dataclasses.replace(sized, request_id="a" * 32)
 
 
 @pytest.fixture
@@ -281,11 +283,12 @@ def test_a_large_issue_muxxy_does_not_split_is_held_with_its_split_until_an_oper
 
     assert swept["held"] == [ref] and _task(tasks, ref) is None
     [sized] = _payloads(events, "issue_sized")
-    assert (sized["ref"], sized["size"], sized["split"], sized["model"]) == (
+    assert (sized["ref"], sized["size"], sized["split"], sized["model"], sized["request_id"]) == (
         ref,
         "large",
         ["Titles", "Labels"],
         "openai-decisions:gpt-6-luna",
+        "a" * 32,
     )
     card = _shown(client, goal)[ref]
     assert card["size"] == "large" and card["split"] == ["Titles", "Labels"] and card["paths"] == ["console"]
@@ -328,26 +331,6 @@ def test_an_issue_with_a_gap_runs_with_the_gap_shown_and_its_size_sets_the_spend
     assert _task(tasks, own)["max_usd"] == "1.50", "the issue's own limit comes first"
     assert _shown(client, goal)[gap]["missing"] == ["paths"]
     assert _shown(client, goal)[own]["missing"] == []
-
-
-def test_a_strict_goal_runs_an_issue_the_model_doubts_and_its_card_shows_the_doubt(world):
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-    reason = "make test does not cover the parser"
-    sizer.answers[ref] = {
-        "size": "small",
-        "reasons": [],
-        "missing": ["acceptance_checks"],
-        "missing_reason": reason,
-        "split": [],
-    }
-
-    _sweep(client, goal)
-
-    card = _shown(client, goal)[ref]
-    assert card["missing"] == [] and card["held_reason"] is None and _task(tasks, ref) is not None
-    assert card["doubts"] == [{"part": "acceptance_checks", "reason": reason}]
 
 
 def test_a_strict_goal_runs_an_issue_whose_checks_the_model_doubts_with_the_doubt_on_its_card(world):
@@ -648,7 +631,8 @@ def test_an_issue_with_no_checks_anywhere_is_sized_and_runs_with_the_gap_shown(w
 
     assert swept["refused"] == [] and swept["joined"] == [ref]
     assert [p["ref"] for p in _payloads(events, "issue_sized")] == [ref]
-    assert _task(tasks, ref)["acceptance_checks"] == [], "it runs with no checks"
+    task = _task(tasks, ref)
+    assert (task["status"], task["acceptance_checks"]) == ("queued", []), "it runs with no checks"
     card = _shown(client, goal)[ref]
     assert card["missing"] == ["acceptance_checks"] and card["refused_reason"] is None
 
@@ -866,16 +850,6 @@ def test_an_issue_removed_from_its_goal_while_its_task_is_made_has_its_task_canc
     assert link["dropped"] and link["task_id"] is None, "it stays removed, with no task recorded"
 
 
-def test_an_issue_the_goal_still_covers_is_joined_with_its_task_as_before(world):
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-
-    swept = _sweep(client, goal)
-
-    assert swept["joined"] == [ref] and _task(tasks, ref)["status"] == "queued"
-
-
 def test_an_open_issue_whose_task_was_canceled_goes_back_to_work(world):
     # #256: an issue whose task was canceled sat open, holding its goal from being met, with nothing on it.
     client, events, tracker, tasks, sizer = world
@@ -883,6 +857,7 @@ def test_an_open_issue_whose_task_was_canceled_goes_back_to_work(world):
     ref = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
     _sweep(client, goal)
     task = _task(tasks, ref)
+    assert task["words"] == copies.issue_words("Fix it", tracker.issues[ref].body)
     tasks.cancel(task["id"], "canceled from the console")
     # The issue is edited while its task is canceled: the task goes back to work from what it says now.
     tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], title="Fix it properly")
@@ -891,6 +866,7 @@ def test_an_open_issue_whose_task_was_canceled_goes_back_to_work(world):
 
     assert swept["retaken"] == [task["id"]] and tasks.renewed == [task["id"]]
     assert _task(tasks, ref)["title"] == "Fix it properly"
+    assert _task(tasks, ref)["words"] == copies.issue_words("Fix it properly", tracker.issues[ref].body)
     assert _task(tasks, ref)["status"] == "queued" and len(tasks.tasks) == 1, "the same task, not a second one"
     assert _sweep(client, goal)["retaken"] == [], "a task back at work is left alone"
 
@@ -1080,8 +1056,6 @@ def test_a_copy_of_an_issue_the_goal_already_has_is_held_naming_the_first_and_ma
 
 
 def test_two_issues_are_one_piece_of_work_by_their_plan_or_their_text_and_never_by_a_bare_title():
-    from meta_harness.planner import copies
-
     from meta_harness.run_service import provenance
 
     stamp = provenance.line(provenance.Provenance(provenance.ISSUE, goal="g-1", task="t-plan", by="dave"))
@@ -1167,7 +1141,7 @@ def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_o
     async def set_status(ref, status):
         statuses.append((ref, status))
         tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], state="closed")
-        return True
+        return status
 
     tracker.set_status = set_status
     goal = _goal(client)
@@ -1262,7 +1236,11 @@ async def test_a_split_draft_names_for_each_part_the_earlier_parts_it_waits_for(
 
     def handler(request: httpx.Request) -> httpx.Response:
         asked.append(json.loads(request.content))
-        return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.001"})
+        # A model is sure to answer only with the fields that the schema it is sent requires.
+        part_schema = asked[-1]["response_schema"]["properties"]["parts"]["items"]
+        fields = part_schema["properties"].keys() & part_schema["required"]
+        written = {"parts": [{name: said for name, said in one.items() if name in fields} for one in answer["parts"]]}
+        return httpx.Response(200, json={"data": written, "finish_reason": "complete", "usd_cost": "0.001"})
 
     drafts, _, _ = await splits.draft(_issue("Everything.", paths=("console", "src")), [], httpx.MockTransport(handler))
 
@@ -1336,6 +1314,14 @@ def test_a_split_issue_is_never_asked_about_and_counts_done_once_its_parts_are()
     assert updates.actionable(needs, {"status": "active"}, links, []) == []
     assert "Nothing is needed from the operator" in updates.stage(links[0], None, False)
     assert not sweep.issues_done(links)
+    # A part the goal goes on without leaves the split nothing to do, once another part is done.
+    aside = {**links[2], "set_aside": "its task was canceled"}
+    assert sweep.issues_done([links[0], links[1], aside])
+    assert not sweep.issues_done([links[0], {**aside, "ref": "jira:VL-2"}, aside]), "nothing of it was done"
+    # So does a part that was split again, once its own parts are.
+    again = {**links[2], "split_into": ["jira:VL-4"], "run_anyway": None}
+    assert not sweep.issues_done([links[0], links[1], again, {**aside, "ref": "jira:VL-4", "set_aside": None}])
+    assert sweep.issues_done([links[0], links[1], again, {**aside, "ref": "jira:VL-4"}])
     links[2]["state"] = "closed"
     assert sweep.issues_done(links), "a split issue whose parts are done counts as done, whatever its tracker says"
     assert splits.short("github:o/r#12") == "#12" and splits.short("jira:VL-1") == "VL-1"
@@ -1433,3 +1419,24 @@ def test_the_sizing_pace_is_checked_at_startup(monkeypatch):
         sizing.check_settings()
     monkeypatch.setattr(sizing, "settings", lambda: {k: v for k, v in shipped.items() if k != "max_per_minute"})
     sizing.check_settings()
+
+
+def test_run_anyway_takes_words_that_name_the_issue_and_uses_ref_when_given_both(world, held_large, unplanned):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = held_large(goal)
+    _sweep(client, goal)
+    url = f"/v1/goals/{goal['id']}/issues/run-anyway"
+    number = ref.rsplit("#", 1)[-1]
+
+    neither = client.post(url, json={}, headers=OPERATOR)
+    nothing_fits = client.post(url, json={"words": "issue 7"}, headers=OPERATOR)
+    assert neither.status_code == nothing_fits.status_code == 422
+    assert _payloads(events, "issue_released") == []
+
+    both = client.post(url, json={"ref": ref, "words": "issue 7"}, headers=OPERATOR)
+    assert both.status_code == 200 and both.json()["ref"] == ref
+
+    again = client.post(url, json={"words": f"issue {number}"}, headers=OPERATOR)
+    assert again.status_code == 409, "the words found the issue, which is released already"
+    assert ref in again.json()["detail"]

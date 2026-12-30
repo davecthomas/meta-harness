@@ -9,9 +9,10 @@ import { theme } from "../../theme";
 import { buttonLabel } from "../../commands";
 import { COMMANDS, FEATURES } from "..";
 import { TRUST_LEVELS } from "../../components/TrustLevel";
-import { linksIn } from "./HelpPage";
+import { addressOf, linksIn } from "./HelpPage";
 import { feature } from "./index";
 import { MOVED, TOPICS, type Block } from "./topics";
+import { OPENING, SECTIONS, sectionOf } from "./sections";
 
 function Where() {
   const { pathname, hash } = useLocation();
@@ -32,6 +33,24 @@ function show(path: string, access: Access = accessOf({ roles: ["admin"] })) {
   );
 }
 
+// Every page of Help at once: /help and each section's page, for the tests that read every topic as drawn.
+function showAll(access: Access = accessOf({ roles: ["admin"] })) {
+  render(
+    <MantineProvider theme={theme}>
+      <AccessProvider value={access}>
+        {["/help", ...SECTIONS.map((s) => `/help/${s.slug}`)].map((path) => (
+          <MemoryRouter key={path} initialEntries={[path]}>
+            <Routes>{feature.routes.map((r) => <Route key={r.path} path={r.path} element={r.element} />)}</Routes>
+          </MemoryRouter>
+        ))}
+      </AccessProvider>
+    </MantineProvider>,
+  );
+}
+
+const CLOSED = TOPICS.filter((t) => OPENING.includes(t.slug));
+const IN_SECTIONS = TOPICS.filter((t) => !OPENING.includes(t.slug));
+
 // Every string a block shows.
 function words(block: Block): string[] {
   return block.kind === "terms" ? block.items.flat() : block.kind === "steps" || block.kind === "list" ? block.items : [block.text];
@@ -47,57 +66,84 @@ afterEach(() => {
   delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
 
-test("Help is one page in the order a new user needs it, with the sysadmin's topics last", () => {
-  show("/help");
-
-  const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-  expect(titles).toEqual(TOPICS.map((t) => t.title));
-  expect(titles.slice(0, 6)).toEqual(["What Muxxy is for", "First principles", "What Muxxy does", "Set up your account", "Where issues come from", "Create a goal"]);
-  const first = titles.findIndex((title) => title?.startsWith("For the sysadmin"));
-  expect(first).toBeGreaterThan(0);
-  expect(titles.slice(first).every((title) => title?.startsWith("For the sysadmin"))).toBe(true);
-  expect(titles[first - 1]).toBe("For Muxxy devs: work on Muxxy itself");
+test("sections.ts lists the 14 sections in order, and each topic but the opening three is in exactly one", () => {
+  expect(SECTIONS.map((s) => s.slug)).toEqual([
+    "get-started", "create-a-goal", "plans-and-approvals", "issues", "follow-the-work", "reviews-and-merging", "when-something-goes-wrong",
+    "talk", "budgets-and-spending", "repos-and-performance", "for-muxxy-devs", "setup-and-users", "models-and-configuration", "health-and-logs",
+  ]);
+  expect(SECTIONS.slice(-3).map((s) => s.group)).toEqual(["For sysadmins", "For sysadmins", "For sysadmins"]);
+  expect(SECTIONS.slice(0, -3).every((s) => s.group === undefined)).toBe(true);
+  expect(OPENING.every((slug) => SLUGS.has(slug))).toBe(true);
+  for (const t of IN_SECTIONS) expect(SECTIONS.filter((s) => s.topics.includes(t.slug)).map((s) => s.slug), t.slug).toHaveLength(1);
+  for (const slug of SECTIONS.flatMap((s) => s.topics)) expect(IN_SECTIONS.map((t) => t.slug)).toContain(slug);
 });
 
-test("the page links to each of its topics, and each topic can be linked to", () => {
+test("/help shows the three opening topics and a Contents list with a link to each section and topic", () => {
   show("/help");
+  expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([...CLOSED.map((t) => t.title), "Contents"]);
+  expect(CLOSED.map((t) => t.slug)).toEqual(["why", "first-principles", "how-it-works"]);
+  const hrefs = Array.from(screen.getByTestId("help-sections").querySelectorAll("a")).map((a) => a.getAttribute("href"));
+  expect(hrefs).toEqual(SECTIONS.flatMap((s) => [`/help/${s.slug}`, ...s.topics.map((t) => `/help/${s.slug}#${t}`)]));
+});
 
-  const links = Array.from(screen.getByTestId("help-sections").querySelectorAll("a"));
-  expect(links.map((a) => a.getAttribute("href"))).toEqual(TOPICS.map((t) => `/help#${t.slug}`));
+test("/help/create-a-goal has its name as the h1 and title, and no second heading for its one topic", () => {
+  show("/help/create-a-goal");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Create a goal");
+  expect(document.title).toBe("Help: Create a goal \u00b7 Muxxy");
+  expect(screen.queryAllByRole("heading", { level: 2 }).filter((h) => h.textContent === TOPICS.find((t) => t.slug === "new-goal")!.title)).toEqual([]);
+  expect(document.getElementById("new-goal")).toBeTruthy();
+});
+
+test("/help/get-started lists its topics as links at the top, each under a heading", () => {
+  show("/help/get-started");
+  const links = Array.from(screen.getByTestId("help-topics").querySelectorAll("a")).map((a) => a.getAttribute("href"));
+  expect(links).toEqual(["set-up", "settings", "github-admins"].map((t) => `/help/get-started#${t}`));
+  expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(3);
+});
+
+test("each topic can be linked to, and no slug is used twice", () => {
   expect(SLUGS.size).toBe(TOPICS.length);
-  for (const t of TOPICS) expect(document.getElementById(t.slug)).toBeTruthy();
+  showAll();
+  for (const t of TOPICS) expect(document.getElementById(t.slug), t.slug).toBeTruthy();
 });
 
 // The areas each role is served (planner/access_levels.py), of those Help reads.
 const DEV = accessOf({ areas: { own_goal: "change", team_goal: "read" } });
 const USER = accessOf({ areas: { own_goal: "change", team_goal: "none" } });
 
-test.each([["a Muxxy dev", DEV, true], ["a sysadmin", accessOf({ roles: ["admin"] }), true], ["a regular user", USER, false]] as const)("the topic for Muxxy devs shows to who reads the team's goals: %s", (_who, access, shown) => {
+test.each([["a Muxxy dev", DEV, true], ["a sysadmin", accessOf({ roles: ["admin"] }), true], ["a regular user", USER, false]] as const)("the section for Muxxy devs shows to who reads the team's goals: %s", (_who, access, shown) => {
   show("/help", access);
-  expect(document.getElementById("muxxy-devs") !== null).toBe(shown);
+  expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For Muxxy devs" }) !== null).toBe(shown);
   expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For Muxxy devs: work on Muxxy itself" }) !== null).toBe(shown);
-  expect(screen.queryByText("What you are responsible for") !== null).toBe(shown);
-  // Every other topic shows to everyone, but the one on how a dev's level is worked out.
+  // Every other section shows to everyone, but the sysadmin's trust topic.
   const sysadmin = access.reads("users");
-  expect(document.getElementById("sysadmin-trust") !== null).toBe(sysadmin);
-  expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(TOPICS.length - (shown ? 0 : 1) - (sysadmin ? 0 : 1));
+  expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: /^For the sysadmin: how far a Muxxy dev is trusted/ }) !== null).toBe(sysadmin);
+  expect(within(screen.getByTestId("help-sections")).getAllByRole("link")).toHaveLength(
+    SECTIONS.length + IN_SECTIONS.length - (shown ? 0 : 2) - (sysadmin ? 0 : 1),
+  );
+});
+
+test.each([["a Muxxy dev", DEV, true], ["a regular user", USER, false]] as const)("/help/for-muxxy-devs opens the topic only for who reads the team's goals: %s", (_who, access, shown) => {
+  show("/help/for-muxxy-devs", access);
+  expect(screen.getByTestId("where").textContent).toBe(shown ? "/help/for-muxxy-devs" : "/help");
+  expect(screen.queryByText("What you are responsible for") !== null).toBe(shown);
 });
 
 test.each([["a Muxxy dev", DEV], ["a regular user", USER]] as const)("the whole Help of %s says nothing of a score or of how a trust level is worked out", (_who, access) => {
-  show("/help", access);
+  showAll(access);
   const text = [...document.querySelectorAll("nav, section")].map((part) => part.textContent).join("\n");
   expect(text).toContain("For the sysadmin: users and invitations");
   // The words of the sysadmin's own topic on it, which a sysadmin does read.
   expect(text).not.toMatch(/\bscores?\b|trust record|numbers (that|behind)[^.]*(trust|level)|how often a trusted|mark(ed)? as reverted|back to New/i);
   expect(text).not.toMatch(/spot[- ]check[^.]*\d|\d[^.]*spot[- ]check/i);
   // No link they see leads to a topic they do not.
-  const topics = [...document.querySelectorAll('a[href^="/help#"]')].map((a) => a.getAttribute("href")!.split("#")[1]);
+  const topics = [...document.querySelectorAll('a[href^="/help"][href*="#"]')].map((a) => a.getAttribute("href")!.split("#")[1]);
   expect(topics.length).toBeGreaterThan(0);
   expect(topics.filter((slug) => !document.getElementById(slug))).toEqual([]);
 });
 
 test("a sysadmin's Help says where a dev's score, record and numbers are", () => {
-  show("/help");
+  show("/help/setup-and-users");
   const text = document.getElementById("sysadmin-trust")!.textContent ?? "";
   for (const said of ["score", "trust record", "Mark as reverted", "Start over", "numbers that decide a level", "spot check"]) expect(text).toContain(said);
 });
@@ -120,12 +166,12 @@ test("every link from a topic leads to a topic or to a page of the console", () 
 });
 
 test("every link is drawn, with no link or code mark left in the words", () => {
-  show("/help");
+  showAll();
   for (const t of TOPICS) {
     const section = document.getElementById(t.slug)!;
     expect(section.textContent).not.toMatch(/\]\(|`/);
     const drawn = Array.from(section.querySelectorAll("a")).map((a) => a.getAttribute("href"));
-    expect(drawn).toEqual(LINKS.filter((l) => l.from === t.slug).map(({ to }) => (to.startsWith("#") ? `/help${to}` : to)));
+    expect(drawn).toEqual(LINKS.filter((l) => l.from === t.slug).map(({ to }) => addressOf(to)));
   }
 });
 
@@ -139,8 +185,9 @@ test("every link into Help from the rest of the console leads to a topic", () =>
 
 test("How I decide opens where Help says what the Task Manager does", () => {
   show("/help#stuck-tasks");
+  expect(screen.getByTestId("where").textContent).toBe("/help/when-something-goes-wrong#stuck-tasks");
   const section = document.getElementById("stuck-tasks")!;
-  expect(within(section).getAllByRole("heading", { level: 3 })[0].textContent).toBe("What the Task Manager does");
+  expect(within(section).getAllByRole("heading", { level: 2 })[0].textContent).toBe("What the Task Manager does");
 });
 
 test("a link to another topic goes there, and pressing it again goes there again", () => {
@@ -148,43 +195,58 @@ test("a link to another topic goes there, and pressing it again goes there again
   Element.prototype.scrollIntoView = function (this: Element) {
     scrolled(this.id);
   };
-  show("/help");
-  const link = within(screen.getByTestId("help-sections")).getByText("Budgets and spending");
+  show("/help/get-started");
+  const link = Array.from(screen.getByTestId("help-topics").querySelectorAll("a"))[1];
   fireEvent.click(link);
-  expect(screen.getByTestId("where").textContent).toBe("/help#spend-limits");
+  expect(screen.getByTestId("where").textContent).toBe("/help/get-started#settings");
   fireEvent.click(link);
-  expect(scrolled.mock.calls).toEqual([["spend-limits"], ["spend-limits"]]);
+  expect(scrolled.mock.calls).toEqual([["settings"], ["settings"]]);
 });
 
 test("no topic calls the product the meta-harness", () => {
   expect(JSON.stringify(TOPICS)).not.toMatch(/meta-harness/i);
 });
 
-test("the left pane has one Help entry, with no list under it", () => {
+test("the left pane has one Help entry, with the list of sections under it", () => {
   expect(feature.nav).toHaveLength(1);
-  expect(feature.nav[0].history).toBeUndefined();
+  expect(feature.nav[0].history).toBeDefined();
 });
 
-test("an address from when a topic had its own page opens the one page at that topic", () => {
-  show("/help/spend-limits");
-  expect(screen.getByTestId("where").textContent).toBe("/help#spend-limits");
+test.each([
+  ["/help#spend-limits", "/help/budgets-and-spending#spend-limits"],
+  ["/help/spend-limits", "/help/budgets-and-spending#spend-limits"],
+  ["/help#why", "/help#why"],
+  ["/help#first-principles", "/help#first-principles"],
+  ["/help#how-it-works", "/help#how-it-works"],
+  ["/help/no-such-thing", "/help"],
+  ["/help/issues", "/help/issues"],
+  ...Object.entries(MOVED).flatMap(([old, now]) => [`/help#${old}`, `/help/${old}`].map((from) => [from, addressOf(`#${now}`)])),
+  ["/help/talk-and-agent-chat#agent-chat", "/help/talk#talk"],
+])("the address %s lands on %s", (from, to) => {
+  show(from);
+  const where = screen.getByTestId("where").textContent;
+  expect(where).toBe(to);
 });
 
-test.each(["why", "first-principles", "the-goal", "who-is-talking", "stuck-tasks", "spend-limits"])("the address of the old topic %s still opens a topic", (old) => {
-  const now = MOVED[old] ?? old;
-  expect(SLUGS.has(now)).toBe(true);
-  show(`/help#${old}`);
-  expect(screen.getByTestId("where").textContent).toBe(`/help#${now}`);
+test("/help/issues shows the Issues section, and an unknown address shows /help", () => {
+  show("/help/issues");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Issues");
+  expect(document.getElementById("issues")).toBeTruthy();
 });
 
-test("an old topic's own page opens at the topic that covers it now", () => {
-  show("/help/who-is-talking");
-  expect(screen.getByTestId("where").textContent).toBe("/help#how-it-works");
+test("/help/no-such-thing shows Help", () => {
+  show("/help/no-such-thing");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Help");
+  expect(screen.getByText("Contents")).toBeTruthy();
 });
 
-test("an address that names no topic opens Help at its start", () => {
-  show("/help/no-such-topic");
-  expect(screen.getByTestId("where").textContent).toBe("/help");
+test("every #slug link in a topic resolves to the page that holds that topic", () => {
+  for (const { to } of LINKS.filter((l) => l.to.startsWith("#"))) {
+    const slug = to.slice(1);
+    const section = sectionOf(slug);
+    expect(addressOf(to), to).toBe(section ? `/help/${section.slug}${to}` : `/help${to}`);
+    expect(section !== undefined || OPENING.includes(slug), slug).toBe(true);
+  }
 });
 
 // Pause is a goal's button, and a task's page offers Cancel while it is not closed or canceled (moves.CANCELABLE). The

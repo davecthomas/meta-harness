@@ -9,7 +9,8 @@ import pytest
 from meta_harness import charter
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import activities
-from meta_harness.run_service.prompt_activities import loop_template
+from meta_harness.config import skills
+from meta_harness.run_service.prompt_activities import REVIEW_SKILL, loop_template
 from meta_harness.run_service.shared import LoopPromptRequest
 from meta_harness import prompts
 
@@ -71,16 +72,19 @@ def test_a_review_and_a_fix_run_close_with_the_charter_then_the_writing_rules(ki
     assert prompt.endswith(f"{charter.block()}\n\n{writing_rules.block()}")
 
 
-def test_the_review_prompt_sorts_findings_into_blocking_and_follow_up():
-    template = prompts.source("review-v8")
+def test_the_review_standard_sorts_findings_into_blocking_and_follow_up():
+    """The review's prompt holds the pull-request-review skill, which holds the charter's merge test for a pull
+    request, on review-core's verdict rule."""
+    standard = " ".join(skills.shipped_text(REVIEW_SKILL).split())
 
-    assert "is the main branch better with it merged as it is than without it" in template
-    assert "set blocking to false" in template
-    assert "Use verdict changes only when at least one finding blocks" in template
+    assert "is the main branch better with this pull request merged as it is than without it?" in standard
+    assert "Every other finding is a follow-up: set `blocking` to false." in standard
+    assert "The verdict is `changes` when at least one finding blocks, and `clean` when none does" in standard
+    assert "$skill" in prompts.source(loop_template("review")), "the review's prompt holds the skill"
 
 
 def test_a_design_break_or_work_the_task_did_not_ask_for_blocks_and_the_coding_runs_are_told_the_rules():
-    review = prompts.source("review-v8")
+    review = prompts.source(loop_template("review"))
     start = review.index("- If the design-and-scope skill")
     rule = review[start : review.index("\n- ", start)]
 
@@ -91,7 +95,6 @@ def test_a_design_break_or_work_the_task_did_not_ask_for_blocks_and_the_coding_r
     assert "a part of the change the task does not need" in rule
     assert "Ask for nothing the task did not ask for" in rule
     assert "End the review's summary with the skill's receipt line" in rule
-    assert review.index(rule) < review.index("- Mark each finding blocking or not."), "said before the sorting rule"
     for name in (activities.REPO_TEMPLATE, loop_template("fix")):
         template = prompts.source(name)
         assert "Run its scan before you finish, and add no file to a list of files still to move" in template

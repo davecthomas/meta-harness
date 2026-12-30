@@ -1,5 +1,5 @@
-"""A pull request goal: one pull request Muxxy did not open, which its one task reviews and fixes
-(goal_types.PULL_REQUEST, docs/specs/review-and-fix-a-pull-request.md).
+"""A pull request goal: one pull request Muxxy did not open, which its one task reviews, and fixes unless the goal stops
+after comment (goal_types.PULL_REQUEST).
 
     GET /v1/repos/{owner}/{name}/pulls   the repo's open pull requests, each with whether it can be picked and why not
 
@@ -21,6 +21,7 @@ it, so the list shows what that access shows.
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from meta_harness import spoken
 import psycopg
 from fastapi import Depends, FastAPI
 
@@ -35,8 +36,17 @@ NOT_INTO_DEFAULT = "It merges into {base}. Muxxy reviews only pull requests into
 HEAD_IS_DEFAULT = "Its branch is the default branch, and Muxxy never pushes fixes there."
 STACKED = "Another open pull request merges into its branch, so a fix here would change that one too."
 PROTECTED = "Its branch is protected, so Muxxy cannot push fixes to it."
+# What a person who asks for a merge on Muxxy's own repo is told (refuse_merge_on_own): why not, then where the goal
+# stops, for a new goal or one made already, then who merges it, for a sysadmin or anyone else.
+NOT_BY_ITSELF = "Sorry, Muxxy can't merge this pull request by itself, because Muxxy didn't open it and it changes Muxxy's own code."
+PICK_ANOTHER_STOP = "Stop after Review, comment, and fix instead."
+KEEPS_ITS_STOP = "This goal still stops after Review, comment, and fix."
+MERGE_IT_YOURSELF = "When it's ready, you can merge it yourself."
+ASKS_A_SYSADMIN = "When it's ready, Muxxy asks a sysadmin to merge it."
 # What the goal's statement is when the person wrote nothing: the console sends it, so the request always has one.
 REVIEW_AND_FIX = "Review and fix pull request #{number}."
+# The same, for a goal that stops after comment.
+REVIEW_ONLY = "Review pull request #{number}."
 # The longest goal title (service.GoalIn) and task title (tasks.service.TaskIn).
 GOAL_TITLE_CHARS = 80
 TASK_TITLE_CHARS = 300
@@ -87,15 +97,34 @@ def _cut(text: str, most: int) -> str:
     return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
 
+# What an address that names no pull request is told.
+NOT_AN_ADDRESS = "{pull_request!r} is not a GitHub pull request's address: pick the pull request from the list"
+
+
+def with_statement(data: Any) -> Any:
+    """A new goal's request with a pull request goal's statement, when it names a pull request and leaves the
+    statement out: the words New goal sends for its stop, so a caller that is not New goal need not know them. Any
+    other request as it came.
+
+    Raises:
+        ValueError: The address names no GitHub pull request, so there is no number to write."""
+    if not isinstance(data, dict) or "statement" in data or not isinstance(data.get("pull_request"), str):
+        return data
+    try:
+        _, number = code_hosts.pr_number(data["pull_request"])
+    except code_hosts.CodeHostError as err:
+        raise ValueError(NOT_AN_ADDRESS.format(pull_request=data["pull_request"])) from err
+    words = REVIEW_ONLY if data.get("stops_after") == goal_types.COMMENT else REVIEW_AND_FIX
+    return {**data, "statement": words.format(number=number)}
+
+
 def asked_repo(pull_request: str, repos: list[str]) -> str:
     """The repo a request's pull request is in, once the request names no other: a pull request goal works in that
     repo alone. Raises YoursToFix for a URL that names no GitHub pull request, or another repo beside it."""
     try:
         repo, _ = code_hosts.pr_number(pull_request)
     except code_hosts.CodeHostError as err:
-        raise errors.YoursToFix(
-            f"{pull_request!r} is not a GitHub pull request's address: pick the pull request from the list"
-        ) from err
+        raise errors.YoursToFix(NOT_AN_ADDRESS.format(pull_request=pull_request)) from err
     others = [name for name in repos if name.lower() != repo.lower()]
     if others:
         raise errors.YoursToFix(
@@ -143,15 +172,27 @@ async def checked(pull_request: str) -> tuple[str, int, str]:
     return found.url, number, found.title
 
 
-def refuse_merge_on_own(repos: list[str], stop: str) -> None:
+def refuse_merge_on_own(repos: list[str], stop: str, made: bool = False) -> None:
     """Refuses a pull request goal on Muxxy's own repo that would merge: a change there waits for the people who may
-    approve it (change_gate.py), and a pull request someone else wrote names none of them. It may review and fix, and a
-    person merges it."""
-    if stop == goal_types.MERGE and muxxy_devs.on_muxxy(repos):
-        raise errors.YoursToFix(
-            f"Muxxy does not merge a pull request it did not open on its own repo, {muxxy_devs.own_repo()}: stop after "
-            "Review and fix, and merge it yourself"
-        )
+    approve it (change_gate.py), and a pull request Muxxy did not open names none of them. It may review, and review
+    and fix, and a person merges it. The refusal says who that is: a sysadmin who asks, and else the sysadmin
+    whom Muxxy asks. A Muxxy dev, trusted or not, cannot merge it, since its commits came from outside Muxxy
+    (change_gate.need_of).
+
+    made: whether the goal is made already and is being changed, so it keeps the stop it has."""
+    if stop != goal_types.MERGE or not muxxy_devs.on_muxxy(repos):
+        return
+    stops = KEEPS_ITS_STOP if made else PICK_ANOTHER_STOP
+    merges = MERGE_IT_YOURSELF if owners.asking() is None or owners.asking_admin() else ASKS_A_SYSADMIN
+    raise errors.YoursToFix(f"{NOT_BY_ITSELF} {stops} {merges}")
+
+
+def refuse_merging(goal: dict[str, Any]) -> None:
+    """Refuses to turn merging on for a goal made already (store.update), by the repo its pull request is in: the
+    goal's own list of repos can change in the same save."""
+    pull = goal.get("pull_request")
+    repos = [code_hosts.pr_number(str(pull))[0]] if pull else list(goal.get("repos") or [])
+    refuse_merge_on_own(repos, goal_types.MERGE, made=True)
 
 
 # The unique index that holds a pull request to one open goal (planner migration 0132).
@@ -198,24 +239,31 @@ def task_ref(goal_id: str) -> str:
     return f"pull-request:{goal_id}"
 
 
+def task_kind(goal: dict[str, Any]) -> str:
+    """The kind of the goal's one task: PULL_REQUEST_REVIEW for a goal that stops after comment, which only reviews
+    (goal_types.reviews_only), else PULL_REQUEST, which reviews and fixes."""
+    return kinds.PULL_REQUEST_REVIEW if goal_types.reviews_only(goal) else kinds.PULL_REQUEST
+
+
 def task_fields(goal: dict[str, Any]) -> dict[str, Any]:
-    """The goal's one task, as the Task API takes it, besides the goal and its priority (sweep.new_task): a task of
-    kind PULL_REQUEST on the goal's pull request, its text the goal's statement, with no acceptance checks or paths.
-    Its type is feature, which says nothing of the merge's kind (run_service workflows.version_kind)."""
+    """The goal's one task, as the Task API takes it, besides the goal, its priority and its kind (sweep.new_task,
+    `task_kind`): a task on the goal's pull request, its text the goal's statement, with no acceptance checks or
+    paths. Its type is feature, which says nothing of the merge's kind (run_service workflows.version_kind)."""
     repo, number = code_hosts.pr_number(str(goal["pull_request"]))
     title = str(goal.get("title") or "").removeprefix(f"Review #{number}: ")
+    reviews = task_kind(goal) == kinds.PULL_REQUEST_REVIEW
     return {
         "repo": repo,
         "task_type": "feature",
-        "title": _cut(f"Review and fix #{number}: {title}", TASK_TITLE_CHARS),
-        "description": str(goal.get("statement") or REVIEW_AND_FIX.format(number=number)),
+        "title": _cut(f"{'Review' if reviews else 'Review and fix'} #{number}: {title}", TASK_TITLE_CHARS),
+        "description": str(goal.get("statement") or (REVIEW_ONLY if reviews else REVIEW_AND_FIX).format(number=number)),
         "acceptance_checks": [],
         "pr_url": goal["pull_request"],
     }
 
 
 def its_task(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The goal's one task among its tasks, in any status: the one of kind PULL_REQUEST on its pull request."""
+    """The goal's one task among its tasks, in any status: the one of either adopted kind on its pull request."""
     return next(
         (task for task in tasks if kinds.adopted(task) and task.get("external_ref") == task_ref(str(goal["id"]))),
         None,
@@ -223,8 +271,9 @@ def its_task(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any
 
 
 def met(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> bool:
-    """Whether the goal is done: its task closed, so its pull request merged, by Muxxy or by hand. A task canceled
-    because its pull request closed without merging is not, and the goal waits for its owner."""
+    """Whether the goal is done: its task closed, so its pull request merged, by Muxxy or by hand, or for a goal that
+    stops after comment its review was posted. A task canceled because its pull request closed without merging is
+    not, and the goal waits for its owner."""
     task = its_task(goal, tasks)
     return task is not None and task.get("status") == "closed"
 
@@ -237,7 +286,20 @@ def register(
     """Adds the route. readable(names, who) gives each repo's name if the caller may read it, or answers 404, and
     names whose access the call uses."""
 
-    @app.get("/v1/repos/{owner}/{name}/pulls")
+    @app.get(
+        "/v1/repos/{owner}/{name}/pulls",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the open pull requests of a repo and says which ones a goal can work on.",
+                (
+                    "which pull requests are open in {repo}",
+                    "list the open pull requests in {repo}",
+                    "show open pull requests for {repo}",
+                ),
+                takes={"repo": spoken.Input.repo()},
+            )
+        ),
+    )
     async def open_pulls(owner: str, name: str, who: str = Depends(operator)) -> dict:
         """The repo's open pull requests, the most recently changed first, each with whether a pull request goal can
         work on it and why not. A local repo has none."""

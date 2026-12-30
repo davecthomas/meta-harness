@@ -29,11 +29,15 @@ def test_a_branch_that_requires_checks_with_no_run_is_missing_them_not_passed():
     assert code_hosts.github.checks_state([], []).state == "none"
 
 
-def test_a_running_or_failed_check_says_more_than_a_missing_one():
+def test_a_running_failed_or_stopped_check_says_more_than_a_missing_one():
     running = CheckRun("e2e", "in_progress", None, "")
     assert code_hosts.github.checks_state([GITGUARDIAN, running], REQUIRED).state == "pending"
     failed = CheckRun("e2e", "completed", FAILED, "")
     assert code_hosts.github.checks_state([GITGUARDIAN, failed], REQUIRED).state == "failed"
+    stopped = CheckRun("e2e", "completed", STOPPED, "", stop=TIME_LIMIT)
+    found = code_hosts.github.checks_state([GITGUARDIAN, stopped], REQUIRED)
+    assert (found.state, found.stopped) == ("stopped", ["e2e"])
+    assert found.missing == ["console", "control-plane", "harness-pi", "image-checks"]
     every = [CheckRun(name, "completed", PASSED, "") for name in REQUIRED]
     assert code_hosts.github.checks_state([GITGUARDIAN, *every], REQUIRED).state == "passed"
 

@@ -148,7 +148,7 @@ def test_folders_on_the_way_to_the_paths_nearest_first():
     ("repo", "template", "given"),
     [
         ("o/r", "", True),
-        ("o/r", "review-v8", True),
+        ("o/r", "review-v9", True),
         ("o/r", "plan-v1", True),
         ("o/r", SECURITY_TEMPLATE, False),
         ("", "", False),

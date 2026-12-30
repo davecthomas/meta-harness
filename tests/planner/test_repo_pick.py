@@ -110,6 +110,23 @@ def test_an_unreadable_github_connection_says_to_connect_github(model, offered):
     assert model.calls == []
 
 
+def test_a_step_that_waited_for_the_goal_plans_it_as_it_is_now_and_pays_for_no_second_pick(world, model, offered):  # noqa: F811
+    """A request and the turn its change wakes take the goal one at a time, and the second plans the goal as the
+    first left it. Planned from the row it was handed before it waited, a goal whose owner was already asked to
+    choose its repos had a model paid to pick them again."""
+    client, _, _, tasks = world
+    goal = _made(client, tasks)
+    [before] = [row for row in client.app.state.planning_goals() if row["id"] == goal["id"]]
+    assert before["repos"] == [] and before["repo_reasons"] is None
+    with db.connect(autocommit=True) as conn:
+        # Whoever held the goal first found no repo for it, and asked its owner.
+        conn.execute("UPDATE planner.goal SET repo_reasons = '{}' WHERE id = %s", (goal["id"],))
+
+    asyncio.run(client.app.state.plan_turn(before))
+
+    assert model.calls == [] and _planning_tasks(tasks, goal) == []
+
+
 def test_the_pass_saves_the_picked_repos_before_it_plans_in_them(world, model, offered):  # noqa: F811
     client, events, _, tasks = world
     goal = _made(client, tasks)

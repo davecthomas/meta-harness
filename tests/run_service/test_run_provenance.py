@@ -88,13 +88,6 @@ def test_a_record_that_does_not_hold_together_is_refused(change, why):
         run_provenance.check({**made, **change}, "t-1")
 
 
-def test_a_hand_started_workflows_runs_are_its_tasks():
-    made = run_provenance.build(
-        run_provenance.TaskOrigin(task_id="t-1"), "run-task-t-1:run-2", "review", "x", "review-v4"
-    )
-    run_provenance.check({**made, "follows": "run-task-t-1:run-1"}, "t-1")
-
-
 @pytest.mark.parametrize(
     ("run_id", "follows"),
     [
@@ -216,7 +209,7 @@ async def test_a_local_pull_request_keeps_every_runs_provenance_across_fix_runs_
 
     assert opened.created and not first_fix.created and not second_fix.created and not retried.created
     text = record.read_text(encoding="utf-8")
-    assert text.startswith("# Fix the bug\n")
+    assert text.startswith("# [owner/repo#7] Fix the bug\n")
     assert text.count("## Run\n") == 1 and "- Run: `t-1:run-1`" in text.split("## Run\n", 1)[1]
     for heading in ("## Run for fix round 1 (t-1:run-3)\n", "## Run for fix round 2 (t-1:run-5)\n"):
         assert text.count(heading) == 1

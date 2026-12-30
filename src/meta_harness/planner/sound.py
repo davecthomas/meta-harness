@@ -12,33 +12,42 @@ A watching goal's intake goes on the same way when its plan still has a problem 
 (plan_holds.py): there an issue the problem is about is taken out of the plan and held, instead of left out.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness.planner import plans, split_rule
+from meta_harness import said as plain_words
+from meta_harness.planner import plans, split_rule, splits
 
 
 @dataclass
 class Sound:
     """The part to go on with, and what is left out: each with its name, title and why. issues: the issues the part
-    is made over."""
+    is made over. waits: each issue held only because it waits on another issue that is held, with that issue."""
 
     drafts: list[dict[str, Any]]
     items: list[dict[str, Any]]
     left_out: list[dict[str, str]]
     issues: list[dict[str, Any]]
+    waits: dict[str, str] = field(default_factory=dict)
 
 
-def part(
-    plan: dict[str, Any], repos: list[str], problems: list[tuple[list[str], str]], hold: bool = False
-) -> Sound | None:
-    """The plan's sound part; None when there is none, or it cannot be told. problems: for each, the names of
-    the tasks and issues it is about, and what is wrong. hold: the plan is a watching goal's intake, whose issues
-    left out are held rather than decided on (plan_holds.py): they leave the part with their decisions, and the
-    part is checked as an intake's plan, which may keep no issue."""
+@dataclass
+class Spread:
+    """What the problems of a plan reach: why each name is left out or held, as the plan's problems and what waits on
+    them say it, and each issue held only because it waits on a held issue, with that issue."""
+
+    why: dict[str, str]
+    titles: dict[str, str]
+    waits: dict[str, str]
+
+
+def spread(plan: dict[str, Any], problems: list[tuple[list[str], str]], hold: bool = False) -> Spread | None:
+    """The problems' reach through the plan: every name a problem is about, with all that waits on it, and each
+    issue of an intake (hold) that waits on a held issue. None when a problem names no part of the plan, or the
+    plan has no problem. problems and hold: as `part` says."""
     drafts, items, issues = (list(plan.get(key) or []) for key in ("drafts", "items", "issues"))
     titles = {i["ref"]: i.get("title") or i["ref"] for i in issues} | {d["draft_id"]: d["title"] for d in drafts}
     why: dict[str, str] = {}
@@ -53,15 +62,21 @@ def part(
     waits |= {i["ref"]: i["depends_on"] for i in items if i["decision"] == plans.KEEP}
     refs = {i["ref"] for i in issues}
 
+    waits_held: dict[str, str] = {}
+
     def gone(name: str) -> str:
-        """How the part says a name it goes on without: an issue held, or a task left out."""
-        return "is on hold" if hold and name in refs else "was left out"
+        """How a name the part goes on without is said: an issue held by its key, or a task left out by its title."""
+        if hold and name in refs:
+            return plain_words.PLAN_WAIT_HELD.format(key=splits.short(name))
+        return f"it waits on {titles.get(name, name)}, which was left out"
 
     while True:
         more: dict[str, str] = {}
         for name, on in waits.items():
             if name not in why and (dep := next((d for d in on if d in why), None)):
-                more[name] = f"it waits on {titles.get(dep, dep)}, which {gone(dep)}"
+                more[name] = gone(dep)
+                if hold and dep in refs and name in refs:
+                    waits_held[name] = dep
         for item in items:
             group = [item["ref"], *item["replaced_by"]]
             if item["decision"] == plans.SPLIT and any(name in why for name in group):
@@ -72,6 +87,21 @@ def part(
         if not more:
             break
         why |= more
+    return Spread(why, titles, waits_held)
+
+
+def part(
+    plan: dict[str, Any], repos: list[str], problems: list[tuple[list[str], str]], hold: bool = False
+) -> Sound | None:
+    """The plan's sound part; None when there is none, or it cannot be told. problems: for each, the names of
+    the tasks and issues it is about, and what is wrong. hold: the plan is a watching goal's intake, whose issues
+    left out are held rather than decided on (plan_holds.py): they leave the part with their decisions, and the
+    part is checked as an intake's plan, which may keep no issue."""
+    reach = spread(plan, problems, hold)
+    if reach is None:
+        return None
+    why, titles = reach.why, reach.titles
+    drafts, items, issues = (list(plan.get(key) or []) for key in ("drafts", "items", "issues"))
     kept = [d for d in drafts if d["draft_id"] not in why]
     if hold:
         decided = [i for i in items if i["ref"] not in why]
@@ -86,7 +116,7 @@ def part(
     if plans.validate(kept, repos, decided, issues, split_rule.max_parts(), intake=hold):
         return None
     left = [{"name": n, "title": titles.get(n, n), "why": said} for n, said in why.items()]
-    return Sound(kept, decided, left, issues)
+    return Sound(kept, decided, left, issues, reach.waits)
 
 
 def keep(conn: psycopg.Connection, goal_id: str, left_out: list[dict[str, str]]) -> None:

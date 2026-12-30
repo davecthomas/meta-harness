@@ -93,8 +93,8 @@ def test_a_run_that_changed_nothing_without_blocked_is_still_permanent_and_not_a
 
 BROKE = {
     "status": "failed",
-    "status_reason": 'run 1 stopped because its sandbox stopped working: every call returns only "..."; it needs a '
-    "sandbox whose tools answer",
+    "status_reason": 'run 1 stopped because its task sandbox stopped working: every call returns only "..."; it needs '
+    "a sandbox whose tools answer",
     "reason_kind": "sandbox_broke",
     "reason_facts": {"run": 1, "what": 'every call returns only "..."', "needs": "a sandbox whose tools answer"},
 }
@@ -111,11 +111,18 @@ def test_a_sandbox_that_broke_is_retried_without_asking_at_standard_and_above_an
         assert (decision.owner, decision.action, decision.situation) == ("supervisor", "retry", "retry_due")
 
 
+@pytest.mark.parametrize("said_as", ["its task sandbox", "its sandbox"])
+def test_a_record_without_its_cause_is_read_from_the_sentence_as_written_now_and_before(said_as):
+    record = {"status": "failed", "status_reason": BROKE["status_reason"].replace("its task sandbox", said_as)}
+    assert f"because {said_as} stopped working" in record["status_reason"]
+    assert failures.of(record).kind == failures.TRANSIENT
+
+
 def test_a_sandbox_that_broke_is_worded_as_its_own_stop_with_the_agents_words():
     from meta_harness.supervisor import explain
 
     card = explain.diagnose(BROKE)
     assert card["kind"] == "sandbox_broke"
-    assert "its sandbox stopped working" in card["cause"] and 'returns only "..."' in card["cause"]
+    assert "its task sandbox stopped working" in card["cause"] and 'returns only "..."' in card["cause"]
     assert card["fix"] == explain.RETRY
     assert said.stop(card) == (card["cause"], card["fix"])

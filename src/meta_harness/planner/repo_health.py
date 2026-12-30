@@ -22,7 +22,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import acting, code_hosts, db, kept, owners, said, work
+from meta_harness import acting, code_hosts, db, kept, owners, said, spoken, work
 from meta_harness.shown import task_name
 from meta_harness.planner import goal_standing, membership
 from meta_harness.planner import base_fix, goal_types, reach, repos, store
@@ -320,15 +320,6 @@ def _reaches(name: str) -> bool:
     return True
 
 
-async def _shown(who: str) -> set[str] | None:
-    """The repos, lowercased, whose check names, check times and last deploy the caller is shown; None for every
-    repo. The code host is read once for every caller, so a console user held to their own GitHub access sees
-    them only for a repo that access reaches (`reach.py`). An admin sees every repo's."""
-    if owners.asking_admin() or not reach.own_access():
-        return None
-    return set(await reach.repos_of(who, write=False))
-
-
 # How often the checks each repo shows are read again from the code host, off any page's wait.
 RENEW_SECONDS = 30.0
 # The most a kept answer stands without an event dropping it.
@@ -336,9 +327,15 @@ KEPT_SECONDS = 60.0
 # How long the code host's last good read of a repo is shown once the pass stops renewing it: a repo that left
 # every open goal and the registry drops out after this long.
 LAST_READ_SECONDS = 600.0
-# Who the code host's reads are kept for: one read serves every caller, and `_shown` holds each answer to the
+# Who the code host's reads are kept for: one read serves every caller, and `reach.readable` holds each answer to the
 # repos its caller may read.
 EVERY_CALLER = "every caller"
+
+
+REPO_HEALTH_SPOKEN = spoken.Spoken(
+    "Says how healthy each repo's base branch is and which repos fail.",
+    ("how healthy are my repos", "which repos are failing", "how is the base branch of each repo"),
+)
 
 
 def register(
@@ -355,7 +352,7 @@ def register(
     The answer is kept by who may see it (`kept.py`) and dropped by a change to a repo's base or checks. What
     the code host said of each repo is kept apart, as its last good read, and renewed by the pass, so a page's
     read never waits on the code host once it has been read, and an unreachable host leaves the last read in
-    place for LAST_READ_SECONDS. Each answer holds it only for the repos its caller is shown (`_shown`)."""
+    place for LAST_READ_SECONDS. Each answer holds it only for the repos its caller may read (`reach.readable`)."""
     answers = kept.Answers()
     # Each repo's usual check times, check names and last deploy as the code host last said them.
     host = kept.Answers()
@@ -405,7 +402,7 @@ def register(
         usual: dict[str, dict[str, int]] = {}
         deploys: dict[str, dict] = {}
         every: dict[str, list[str]] = {}
-        shown = await _shown(who)
+        shown = await reach.readable(who)
         for name, reader in (await asyncio.to_thread(names)).items():
             key = name.lower()
             if shown is not None and key not in shown:
@@ -422,7 +419,7 @@ def register(
         failing = sum(1 for r in found if r["base"] and r["base"]["state"] == FAILING and not r["held_by"])
         return {"repos": found, "failing": failing}, True
 
-    @app.get("/v1/repos/health")
+    @app.get("/v1/repos/health", openapi_extra=spoken.route(REPO_HEALTH_SPOKEN))
     async def repos_health(who: str = Depends(operator)) -> dict:
         """Each repo with an open goal or a registry entry, a failing base first: how its base stands, how long
         its checks usually take and which were re-run for failing by chance, the work there, the last change

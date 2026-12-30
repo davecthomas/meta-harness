@@ -68,6 +68,28 @@ test("a hold for budget is a wait with its reason, how long it lasted, and what 
   expect(rows(path).map((r) => r.steps[0].title)).toEqual(["Queued", "Fix run", "Waiting for more budget"]);
 });
 
+test("a wait for a free sandbox is a step that ends when the run has one", () => {
+  const path = steps([
+    ...START(), ...run(1, "task", "complex", 600, "3.50"), ...OPENED(),
+    ev("sandbox_wait", { waiting: true }, 1),
+    ev("sandbox_wait", { waiting: false }, 900),
+    ...run(2, "review", "review", 50, "0.19"),
+  ]);
+  const wait = path.find((s) => s.title === "Waiting for a free task sandbox")!;
+  expect(wait).toMatchObject({ kind: "wait", detail: "", tone: "plain" });
+  expect(Date.parse(wait.end!) - Date.parse(wait.start)).toBe(900_000);
+});
+
+test("a run that starts again on another server says so on its own step", () => {
+  const text = "This run's server stopped or was removed. Muxxy starts the run again by itself on another server, from the files it had at the start.";
+  expect(STEP_EVENTS).toContain("run_moved");
+  const path = steps([
+    ...START(), ev("run_prompt", { kind: "task", run_id: "t:run-1" }, 0, { run_id: "t:run-1" }),
+    ev("run_moved", { from_server: "mh-server-1", to_server: "control", said: said(text, "run_moved") }, 90, { run_id: "t:run-1" }),
+  ]);
+  expect(path.at(-1)).toMatchObject({ title: "Task run", end: null, notes: [text] });
+});
+
 test("a task the supervisor sends back for its merge shows where it was parked, for how long, and the return", () => {
   const path = steps([
     ...START(), ...run(1, "task", "complex", 600, "3.50"), ...OPENED(), ...run(2, "review", "review", 50, "0.19"), REVIEWED(1, "clean", 0),

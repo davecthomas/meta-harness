@@ -1,11 +1,12 @@
-import { setVoice } from "../../said";
 import { GitHubSection } from "../github/GitHubConnect";
 import { MyTrust } from "./MyTrust";
 import { ModelKeysSection } from "../keys/ModelKeys";
+import { ConnectedApps } from "../connect/ConnectedApps";
 import { UnderstoodSection } from "../speech/UnderstoodSection";
 import { AccountChoice, TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
 import { RepoSettings } from "./RepoSettings";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useSaveSettings } from "./saveSettings";
+import { useEffect, type ReactNode } from "react";
 import { Paper, Stack, Text, Title, useMantineColorScheme } from "@mantine/core";
 import { api, type UserSettings } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -13,8 +14,8 @@ import { AutonomyPicker, autonomyOf, mergesItself } from "../goals/autonomy";
 import { ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
 import { Failed } from "../../components/Failed";
 import { Refreshing } from "../../components/Refreshing";
-import { fresh, useData } from "../../data";
-import { NotSent, useAction, type Run } from "../../action";
+import { useData } from "../../data";
+import { useAction, type Run } from "../../action";
 import { money } from "../../display";
 import { SettingLink } from "../../components/SettingLink";
 
@@ -65,31 +66,10 @@ export function SettingsPage() {
   const repos = useData(api.repos()).data?.map((r) => r.name) ?? [];
   // The sysadmin's defaults, shown where the user has set no value of their own.
   const defaults = useData(api.settingDefaults()).data;
-  // Saves run one at a time, each after the one before it has stored, so a second commit made while the
-  // first is in flight builds on the first's result instead of the settings both started from.
-  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const save = useSaveSettings();
   const autonomy = useAction();
   const { setColorScheme } = useMantineColorScheme();
 
-  // Saves one field, its send through the field's `run`. A failure stays beside the field with the reason.
-  function save(change: (s: UserSettings) => UserSettings, run: Run): Promise<void> {
-    const go = async (): Promise<void> => {
-      // From the settings as they are now, not as this page loaded them: a page left open saved its old copy
-      // over a choice made since, and a user's YOLO went back to Standard (2026-11-29).
-      let now: UserSettings;
-      try {
-        now = await fresh(api.settings());
-      } catch {
-        throw new NotSent("Muxxy could not read your settings, so it saved nothing. Try again.", "");
-      }
-      const stored = await run(api.saveSettings(change(now)));
-      // What Muxxy says on every page follows the voice just saved, without a reload.
-      setVoice({ tone: stored.overrides?.voice?.tone ?? defaults?.voice?.tone, detail: stored.overrides?.voice?.detail ?? defaults?.voice?.detail });
-    };
-    const next = queue.current.then(go, go);
-    queue.current = next;
-    return next;
-  }
   const savePlanner = (fields: Partial<UserSettings["planner"]>, run: Run) => save((s) => ({ ...s, planner: { ...s.planner, ...fields } }), run);
 
   const trackerDefaults = useTrackerDefaults();
@@ -135,7 +115,8 @@ export function SettingsPage() {
       <MyTrust />
       <GitHubSection />
       <ModelKeysSection />
-      <Paper p="md" withBorder maw={720} mb="lg">
+      <ConnectedApps />
+      <Paper p="md" withBorder maw={720} mb="lg" id="new-goal-defaults">
         <Title order={2} size="h4" mb="sm">New goal defaults</Title>
         <Facts
           items={[

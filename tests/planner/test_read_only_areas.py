@@ -6,6 +6,7 @@ get 403 with who can do it on everything else.
 """
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 import pytest
 from fastapi import FastAPI
@@ -124,6 +125,28 @@ def test_the_planner_answers_each_area_as_the_edge_does(planner):
                     wrong.append(f"{role} {method} {path}: {answer.status_code} {answer.text[:160]}")
     assert seen > 60, "every area route of the planner is enumerated"
     assert wrong == [], "\n".join(wrong)
+
+
+def test_scale_and_cost_says_who_added_a_server_only_to_a_reader_of_the_users(planner):
+    """Scale and cost is totals alone, which everyone reads. The email of whoever pressed Add a server is a person's."""
+    from costs import added_servers
+
+    # The page lists every change of the servers too, and an earlier test may have left one.
+    with added_servers.one_main_server() as conn:
+        conn.execute(
+            "INSERT INTO costs.size_ask (asked_at, machine_type, servers, asked_by, tries, settled_at, outcome) "
+            "VALUES (%s, '', '{\"mh-server-1\": \"e2-highmem-8\"}', 'ada@example.com', 3, now(), 'failed')",
+            (datetime.now(UTC),),
+        )
+        admin, *others = [planner.get("/v1/costs/scale", headers=_as(role)) for role in ("admin", *ROLES)]
+    assert admin.status_code == 200, admin.text
+    [asked] = admin.json()["resizes"]
+    assert asked["asked_by"] == "ada@example.com" and asked["added"] == ["Server 1"]
+    for other in others:
+        assert other.status_code == 200, other.text
+        [told] = other.json()["resizes"]
+        assert "ada@example.com" not in other.text and told["added"] == ["Server 1"]
+        assert other.json()["sizes"] == admin.json()["sizes"]
 
 
 def test_the_edges_own_calls_for_the_users_need_no_role(planner):

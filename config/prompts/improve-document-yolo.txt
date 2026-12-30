@@ -1,1 +1,1 @@
-This goal is YOLO: answer each question that is not about scope, as the skill says, and write your choice into the document.
+This goal is YOLO: Muxxy has answered each question it can. Write each answer you are given into the document, and leave a question that has no answer as it is.

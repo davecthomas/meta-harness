@@ -78,7 +78,7 @@ def _nothing(others: dict[str, dict[str, Any]]) -> Decimal | None:
     return None
 
 
-def _no_choices() -> list[str]:
+def _no_choices(others: dict[str, dict[str, Any]]) -> list[str]:
     return []
 
 
@@ -103,7 +103,7 @@ class Setting:
     most: Callable[[dict[str, dict[str, Any]]], Decimal | None] = _nothing
     # What the highest value is, said after it in a reason, with what to do.
     most_is: str = ""
-    # The kinds `most` reads, which `value` reads beside the Advanced document.
+    # The kinds `most` and `choices` read, which `value` reads beside the Advanced document.
     reads: tuple[str, ...] = ()
     # For SIZES: the type of each size's value.
     each: str = ""
@@ -120,8 +120,9 @@ class Setting:
     read_from: str = ""
     # For a whole number the Advanced tab shows as a switch: the value it stores when turned on. Off stores 0.
     switch_on: int | None = None
-    # For CHOICE: every value a save takes, which `GET /v1/config` serves for the field to offer.
-    choices: Callable[[], list[str]] = _no_choices
+    # For CHOICE: every value a save takes, given the other kinds' documents, which `GET /v1/config` serves for the
+    # field to offer.
+    choices: Callable[[dict[str, dict[str, Any]]], list[str]] = _no_choices
 
 
 def _no_size_default() -> Decimal:
@@ -250,15 +251,20 @@ def _planning_limit() -> Decimal:
     return Decimal("1.00")
 
 
+def _whole_days_rule(given: Any) -> list[str]:
+    """Whole days only, for a setting that counts them: its type takes a part of a day too."""
+    return [] if Decimal(str(given)) % 1 == 0 else ["autoscale_days must be a whole number of days, such as 28"]
+
+
 def _constant(found: Any) -> Callable[[], Any]:
     return lambda: found
 
 
-def _locales() -> list[str]:
+def _locales(others: dict[str, dict[str, Any]]) -> list[str]:
     return display.locales()
 
 
-def _time_zones() -> list[str]:
+def _time_zones(others: dict[str, dict[str, Any]]) -> list[str]:
     return display.time_zones()
 
 
@@ -446,7 +452,7 @@ SETTINGS: dict[str, Setting] = {
             type=WHOLE_NUMBER,
             label="Turns before a stronger model takes over",
             # 50: of the standard tier's finished runs from 2026-11-15 to 2026-12-21, 99% were done by turn 54, and
-            # every run that hit its 80-turn limit was still going here (docs/specs/run-step-up.md).
+            # every run that hit its 80-turn limit was still going here.
             default=_constant(50),
             source="constant",
             least=Decimal(0),
@@ -488,6 +494,70 @@ SETTINGS: dict[str, Setting] = {
             default=_sandbox_services_default,
             source="environment",
             read_from=environment.MH_SANDBOX_SERVICES.name,
+        ),
+        # How many task sandboxes the work needs, worked out from demand (costs/sizing.py).
+        Setting(
+            key="autoscale_minutes",
+            section="runs",
+            type=WHOLE_NUMBER,
+            label="Minutes work must want a task sandbox to count",
+            default=_constant(10),
+            source="constant",
+            least=Decimal(1),
+            most=_at_most(60),
+        ),
+        Setting(
+            key="autoscale_repeat_days",
+            section="runs",
+            type=WHOLE_NUMBER,
+            label="Days a level must be reached",
+            default=_constant(2),
+            source="constant",
+            least=Decimal(1),
+            most=_at_most(7),
+        ),
+        Setting(
+            key="autoscale_days",
+            section="runs",
+            type=DAYS,
+            label="Days of demand Muxxy reads",
+            default=_constant(28),
+            source="constant",
+            least=Decimal(7),
+            # As long as the scheduler keeps each minute's demand (scheduler/slots.py KEPT_DAYS).
+            most=_at_most(90),
+            rule=_whole_days_rule,
+        ),
+        Setting(
+            key="autoscale_spare_percent",
+            section="runs",
+            type=PERCENT,
+            label="Spare room on the servers",
+            default=_constant(15),
+            source="constant",
+            least=Decimal(0),
+            most=_at_most(100),
+        ),
+        # Whether Muxxy adds and removes servers for task sandboxes by itself (costs/autoscale.py).
+        Setting(
+            key="autoscale",
+            section="runs",
+            type=SWITCH,
+            label="Auto-scaling",
+            default=_constant(False),
+            source="constant",
+        ),
+        # The most the servers that hold only task sandboxes may cost together, whoever adds one. The code that holds
+        # them to it is costs/added.py alone.
+        Setting(
+            key="added_servers_month_usd",
+            section="runs",
+            type=WHOLE_DOLLARS,
+            label="Most to spend on added servers per month",
+            default=_constant(300),
+            source="constant",
+            least=Decimal(0),
+            most=_at_most(1500),
         ),
         Setting(
             key="merge_wait_minutes",
@@ -583,6 +653,9 @@ SETTINGS: dict[str, Setting] = {
 
 # The other kinds a setting's range reads.
 READS = tuple(sorted({kind for setting in SETTINGS.values() for kind in setting.reads}))
+# Settings that are gone, which a stored document may still name: the sizes auto-scaling once kept the main server
+# between. The next save drops them, on the console (advanced.ts ADVANCED_REMOVED) and here (put).
+REMOVED = ("autoscale_ceiling", "autoscale_floor")
 # The settings that moved here from another kind: the kind and the dotted path of the key there, which the seed
 # copies from.
 MOVED: dict[str, tuple[str, str]] = {
@@ -654,8 +727,6 @@ _OTHER_WORDS = {
 
 def _rule_words(setting: Setting, kind: str, most: Decimal | None) -> str:
     """What a value of a type and the setting's range must be, in words."""
-    if kind == CHOICE:
-        return f'a value from its list on the Advanced tab, such as "{setting.default()}"'
     if kind not in NUMBERS:
         return _OTHER_WORDS[kind]
     words = _NUMBER_WORDS[kind]
@@ -696,9 +767,15 @@ def _one(setting: Setting, kind: str, name: str, given: Any, most: Decimal | Non
         return [f"{name} must be {_rule_words(setting, kind, most)}"]
     if kind == READERS and not _readers(given):
         return [f"{name} must be {_rule_words(setting, kind, most)}"]
-    if kind == CHOICE and (not isinstance(given, str) or given not in setting.choices()):
-        return [f"{name} must be {_rule_words(setting, kind, most)}"]
     return setting.rule(given)
+
+
+def _choice(setting: Setting, given: Any, others: dict[str, dict[str, Any]]) -> list[str]:
+    """Problems with a value picked from the setting's list."""
+    if isinstance(given, str) and given in setting.choices(others):
+        return setting.rule(given)
+    example = setting.default() or next(iter(setting.choices(others)), "")
+    return [f'{setting.key} must be a value from its list on the Advanced tab, such as "{example}"']
 
 
 def _readers(given: Any) -> bool:
@@ -713,6 +790,8 @@ def _readers(given: Any) -> bool:
 def problems(setting: Setting, given: Any, others: dict[str, dict[str, Any]]) -> list[str]:
     """Problems with a setting's value, given the other kinds' documents. Each reason starts with what it is about:
     the setting's key, or `<key>.<size>` for one size, so the console shows it beside that field."""
+    if setting.type == CHOICE:
+        return _choice(setting, given, others)
     most = setting.most(others)
     if setting.type != SIZES:
         return _one(setting, setting.type, setting.key, given, most)
@@ -733,16 +812,46 @@ def problems(setting: Setting, given: Any, others: dict[str, dict[str, Any]]) ->
 
 
 def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None) -> list[str]:
-    """The save's check: every reason the document is refused. others: the other kinds' active documents, which a
+    """The save's check: every reason the document is refused. A setting that is gone (REMOVED) is ignored, so a stored
+    document that names one loads. others: the other kinds' active documents, which a
     range may read, such as the task policy's most one task may spend."""
     if not isinstance(document, dict):
         return ["the Advanced settings must be an object of settings, by key"]
     others = others or {}
-    reasons = [f"{key} is not an Advanced setting. Remove it" for key in document if key not in SETTINGS]
+    reasons = [
+        f"{key} is not an Advanced setting. Remove it" for key in document if key not in SETTINGS and key not in REMOVED
+    ]
     for setting in SETTINGS.values():
         if setting.key in document:
             reasons += problems(setting, document[setting.key], others)
     return reasons
+
+
+def put(conn: "psycopg.Connection", changes: dict[str, Any], who: str, note: str) -> dict[str, Any] | None:
+    """Saves these settings, whose values the caller has checked. Returns the version saved, None when each has that
+    value. The rest of the document is kept as it is and not checked again, so no other setting can stop it. Where
+    services read files, no one saves a setting, and nothing changes."""
+    from meta_harness.config import store
+
+    if not store.from_database():
+        return None
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{KIND}",))
+        document = store.active(conn, KIND)["document"]
+        if all(key in document and document[key] == given for key, given in changes.items()):
+            return None
+        kept = {key: given for key, given in document.items() if key not in REMOVED}
+        return store._insert(conn, KIND, {**kept, **changes}, who, note, "edit", None)
+
+
+def turn_off_autoscale(conn: "psycopg.Connection", who: str, note: str) -> dict[str, Any] | None:
+    """Turns off Auto-scaling, when a person adds or removes a server. Returns the version saved, None when it was
+    off."""
+    from meta_harness.config import store
+
+    if not store.from_database() or store.active(conn, KIND)["document"].get("autoscale") is not True:
+        return None
+    return put(conn, {"autoscale": False}, who, note)
 
 
 def _normal(kind: str, given: Any) -> Any:
@@ -811,9 +920,9 @@ def _said_default(setting: Setting, default: Any) -> str:
     return json.dumps(default, default=str)
 
 
-# How a message that names a setting says a sysadmin can change it, before the field's name (rule 11 of
-# docs/specs/advanced-settings.md): every message the server writes about a setting says "A sysadmin can raise" or
-# "A sysadmin can turn on" with the field's name, or the same words inside a sentence.
+# How a message that names a setting says a sysadmin can change it, before the field's name: every message the server
+# writes about a setting says "A sysadmin can raise" or "A sysadmin can turn on" with the field's name, or the same
+# words inside a sentence.
 CAN_CHANGE = ("sysadmin can raise ", "sysadmin can turn on ")
 
 
@@ -896,22 +1005,50 @@ def value(key: str, *, settled: bool = False) -> Any:
 
     setting = SETTINGS[key]
     read = store.settled_document if settled else store.current_document
-    try:
-        default, held_from = default_of(setting)
-    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
-        default, held_from = setting.default(), None
+    default, held_from = _default(setting)
     try:
         document = read(KIND)
         others = {kind: read(kind) for kind in setting.reads}
     except Exception:  # noqa: BLE001 - an unreadable document answers the default, as a setting left out does
         return default
+    return _taken(setting, document, others, default, held_from)
+
+
+def values(*keys: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Several settings from one read of the documents, each as `value` gives it, and the Advanced document they were
+    read from. A reader that takes settings together uses it: with a read for each, one that failed would leave it
+    some settings as saved and the rest at their defaults, such as auto-scaling on with a limit nobody set. When
+    a document cannot be read, every setting is its default and the document is None."""
+    from meta_harness.config import store
+
+    settings = [SETTINGS[key] for key in keys]
+    try:
+        document = store.current_document(KIND)
+        others = {kind: store.current_document(kind) for kind in {kind for s in settings for kind in s.reads}}
+    except Exception:  # noqa: BLE001 - unreadable documents answer every default together, never a part of them
+        return {setting.key: _default(setting)[0] for setting in settings}, None
+    return {setting.key: _taken(setting, document, others, *_default(setting)) for setting in settings}, document
+
+
+def _default(setting: Setting) -> tuple[Any, Any]:
+    """A setting's default as a reader uses it and the value it was held from (default_of), or the shipped default
+    when the document that default is read from cannot be read."""
+    try:
+        return default_of(setting)
+    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
+        return setting.default(), None
+
+
+def _taken(setting: Setting, document: Any, others: dict[str, dict[str, Any]], default: Any, held_from: Any) -> Any:
+    """A setting's value in the documents read, with what `value` records of it: a stored value the check refuses, a
+    default held to the range, or neither."""
     found, reasons = resolved(setting, document, others)
     if reasons:
-        _fell_back(setting, document[key], default, reasons)
-    elif held_from is not None and key not in document:
+        _fell_back(setting, document[setting.key], default, reasons)
+    elif held_from is not None and setting.key not in document:
         _held(setting, held_from, default)
     else:
-        fallback.clear(f"{KIND}.{key}")
+        fallback.clear(f"{KIND}.{setting.key}")
     return found
 
 
@@ -951,7 +1088,7 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
     default, and least, above and most where its type has them, with or_zero when 0 is taken too and switch_on for a
     number the tab shows as a switch. A choice setting serves every value a save takes (choices). A size setting
     serves the default of each size, and the setting a size left out takes (falls_to). document: the active Advanced document, which a size's
-    default reads; others: the other kinds' active documents, which a range reads."""
+    default reads; others: the other kinds' active documents (READS)."""
     found: dict[str, dict[str, Any]] = {}
     for setting in SETTINGS.values():
         kind = setting.each if setting.type == SIZES else setting.type
@@ -981,7 +1118,7 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
         if setting.switch_on is not None:
             entry["switch_on"] = setting.switch_on
         if setting.type == CHOICE:
-            entry["choices"] = setting.choices()
+            entry["choices"] = setting.choices(others)
         found[setting.key] = entry
     return found
 

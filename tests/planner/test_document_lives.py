@@ -68,13 +68,13 @@ def prepared(monkeypatch) -> list[tuple[str, str, str, str]]:
     return sent
 
 
-async def test_an_issue_gets_the_findings_in_one_comment_as_a_models_words(prepared):
+async def test_an_issue_gets_the_findings_in_one_comment_as_they_were_written(prepared):
     tracker = Tracker()
 
     told = await document_lives.Issue(tracker).tell(GOAL, SPEC, "d1-1, Blocks: who may export?", "muxxy")
 
     assert told is True
-    assert prepared == [("d1-1, Blocks: who may export?", REF, outbound.COMMENT, outbound.GENERATED)]
+    assert prepared == [("d1-1, Blocks: who may export?", REF, outbound.COMMENT, outbound.AS_WRITTEN)]
     assert tracker.comments == [(REF, "prepared: d1-1, Blocks: who may export?")]
 
 

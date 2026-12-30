@@ -12,6 +12,9 @@ It stops for what it must not decide or cannot settle:
 - Serious problems a review found that the planner could not fix. After MAX_TRIES fix runs, the tasks they are
   about are left out and the rest goes on (sound.py). A problem about the whole plan leaves no sound part, so
   the plan waits with it shown. A plan is never approved with a serious problem open.
+- A plan that finds every part of its goal already done (plans.all_done) is no failure and is not planned again:
+  its decision has no button, so no step is taken and no `replan` stop is said. The goal's owner finishes it
+  (actions.FINISH).
 - A plan that still cannot be approved after MAX_TRIES planning runs. A watching goal's intake goes on then with
   the part its problems are not about, and holds the issues they are about (plan_holds.py). With no part sound,
   it holds every issue of the plan and ends the intake.
@@ -33,7 +36,7 @@ from typing import Any
 
 from meta_harness import db, outside
 from meta_harness.config import kinds
-from meta_harness.planner import plan_pass
+from meta_harness.planner import plan_pass, wakes
 from meta_harness.config import store as config_store
 from meta_harness.supervisor import moves
 
@@ -158,10 +161,11 @@ def for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool = Fa
     A yolo goal's plan that holds nothing for its owner is `quiet`: Muxxy writes, reviews, fixes and approves it
     itself, so the page draws no decision for it, and nothing of those steps is offered (no button, no link,
     no review to run). It speaks again when it holds the goal for the person: a question about a task that
-    loosens a guard, the budget, or a step Muxxy stopped at."""
+    loosens a guard, the budget, or a step Muxxy stopped at, or a plan that finds every part of the goal already
+    done, which asks its owner to finish the goal."""
     shown = _for_page(goal, plan, decision, has_sound)
     mine = goal.get("autonomy") == YOLO and plan_pass.planning(goal) and plan is not None and allowed()
-    if mine and not shown.get("buttons") and shown.get("state") != "asks":
+    if mine and not shown.get("buttons") and shown.get("state") not in ("asks", "already_done"):
         kept = {key: value for key, value in shown.items() if key != "link"}
         return {**kept, "quiet": True, "review_button": None, "review_again": None, "questions": []}
     return shown
@@ -346,6 +350,7 @@ async def step(
             # handed to its owner. The next pass takes it again, and waits while that system is down.
             unclaim(goal["id"], action, int(plan["version"]))
             outside.gave_up(system, str(getattr(err, "detail", err)))
+            wakes.tries_again(goal["id"])
             log.info(
                 "goal %s: YOLO could not take %s yet (%s: %s), and it is tried again next pass",
                 goal["id"], action, type(err).__name__, getattr(err, "detail", err),

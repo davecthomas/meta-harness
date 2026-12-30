@@ -69,6 +69,13 @@ export const REMEDIES: Remedy[] = [
     off: "Off: an issue too large for one pull request waits for you to split it or run it as one",
     on: (n) => `The planner splits an issue too large for one pull request into smaller issues, up to ${n} tr${n === 1 ? "y" : "ies"}. Then the issue waits for you.`,
   },
+  {
+    name: "first_change",
+    label: "File a change a task needs first",
+    tip: "How many times the planner looks for the issue that makes a change another task needs first, and files one when none does.",
+    off: "Off: a task that needs another change first waits for the default branch to change, and after a day it waits for you",
+    on: (n) => `When a task needs another change merged first, the planner looks for the open issue in its goal that makes the change. If none does, it files one. It does this up to ${times(n)} for each issue. The task goes on once that issue closes.`,
+  },
   // One setting for a failed check's run again and a stopped check's start (run_service/checks_again.py): a pull
   // request's failed check runs again once for the task, the default branch's up to the number.
   {

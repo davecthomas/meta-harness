@@ -22,6 +22,11 @@ A page reads the list again when the stream of changes names the needs (`CHANGES
 reads nothing on a pace. Some changes have no event of their own, such as a goal that stood still long enough to
 be stuck. The planner's `watch` pass reads the whole list on a pace and tells each change with a
 `needs_changed` event.
+
+Every open tab reads the list after the same change, so the route serves it kept for each person (`served`) until
+the next change of those kinds, and for WATCH_SECONDS at most; the watch reads it fresh. A build reads the open
+goals' tasks in one Task API read, and each goal's own rows in one session (`goal_rows`), so what grows with the
+number of open goals is the database alone.
 """
 
 import asyncio
@@ -30,7 +35,9 @@ import functools
 import json
 import logging
 import threading
-from datetime import timedelta
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -38,7 +45,8 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, acting, db, github_user, kept, outside, owners
+from meta_harness import access_levels, acting, db, github_user, kept, outside, owners, spoken
+from meta_harness.config import model_alerts
 from meta_harness.shown import task_name
 from meta_harness import said as plain_words
 from meta_harness.health import destination
@@ -167,7 +175,7 @@ def sysadmins_part(listed: set[str], waiting: list[dict]) -> list[dict]:
             goals = [store.get(conn, goal_id) for goal_id in sorted({*_held_for_access(conn), *stopped} - listed)]
         for goal in goals:
             if asks_of(goal) and not acting.of(goal):
-                theirs, _ = _needs_part(goal, functools.partial(stopped.get, goal["id"], []))
+                theirs, _, _ = _needs_part(goal, functools.partial(membership.current, stopped.get(goal["id"], [])))
                 found += [need for need in theirs if for_sysadmins(need)]
     return found
 
@@ -209,23 +217,57 @@ def _by_access(goal: dict, found: list[dict], tasks: list[dict] | None = None) -
     return [need for need in found if need["action"] != "grant_github"]
 
 
-def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
+@dataclass(frozen=True)
+class GoalRows:
+    """The planner's own rows a goal's needs are worked out from (of_goal): its issues' links, its latest plan, the
+    goals it waits for, whether its Start would find something to plan, and its plan's open suggestion."""
+
+    links: list[dict]
+    plan: dict | None
+    awaited: list[dict]
+    startable: bool
+    suggestion: dict | None
+
+
+def _goal_records(conn: Any, goal: dict) -> tuple[list[dict], dict | None, list[dict], bool]:
+    """The goal's links, latest plan, the goals it waits for and whether its Start would find something to plan,
+    read on one connection."""
+    links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
+    waits = bool(goal.get("start_after"))
+    awaited = start_after.standing(conn, goal) if waits else []
+    # Whether its Start would find something to plan, which decides whether Start now is its need.
+    startable = start_after.startable(conn, goal) if waits else True
+    return links, plan, awaited, startable
+
+
+def goal_rows(goal: dict) -> GoalRows:
+    """The goal's rows (GoalRows), read in one session, so the plan is read once: gather_both reads each goal's this
+    way, where a session for each row once made the list's time grow with the number of open goals."""
+    from meta_harness.planner import suggestions
+
+    with db.session(autocommit=True) as conn:
+        links, plan, awaited, startable = _goal_records(conn, goal)
+        read, _ = planning.as_read(goal, plan, None)
+        suggestion = suggestions.of_plan(conn, goal["id"], plan) if plan_pass.planning(read) else None
+    return GoalRows(links, plan, awaited, startable, suggestion)
+
+
+def of_goal(goal: dict, tasks: list[dict], most: int = ALL, rows: GoalRows | None = None) -> list[dict]:
     """What the goal needs now from the person reading it, from its records and these tasks of its
     (actions.for_goal). Every page that shows a goal's needs reads them here: its list, its Board and the
-    Overview.
+    Overview. rows: the goal's rows when the caller read them already (goal_rows); read here when None.
 
     The goal is most often read well before its plan (gather_both reads every goal, then each goal's tasks), so
     the plan read decides whether the planner is still writing it (planning.as_read)."""
     from meta_harness.planner import suggestions
 
-    with db.session(autocommit=True) as conn:
-        links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
-        waits = bool(goal.get("start_after"))
-        awaited = start_after.standing(conn, goal) if waits else []
-        # Whether its Start would find something to plan, which decides whether Start now is its need.
-        startable = start_after.startable(conn, goal) if waits else True
-    goal, _ = planning.as_read(goal, plan, None)
-    suggestion = suggestions.current(goal["id"]) if plan_pass.planning(goal) else None
+    if rows is None:
+        with db.session(autocommit=True) as conn:
+            links, plan, awaited, startable = _goal_records(conn, goal)
+        planned = plan_pass.planning(planning.as_read(goal, plan, None)[0])
+        rows = GoalRows(links, plan, awaited, startable, suggestions.current(goal["id"]) if planned else None)
+    goal, _ = planning.as_read(goal, rows.plan, None)
+    plan = rows.plan
     if plan_pass.planning(goal):
         from meta_harness.planner import plan_review
 
@@ -240,15 +282,15 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
             goal,
             actions.for_goal(
                 goal,
-                links,
+                rows.links,
                 tasks,
                 plan,
-                suggestion,
+                rows.suggestion,
                 most,
                 base_fix.needs_asking(goal),
                 missing_scopes(goal),
-                awaited,
-                startable,
+                rows.awaited,
+                rows.startable,
                 limits=check_limits.for_goal(goal),
                 stage=stages.asks(goal),
                 app_page=app_page(goal),
@@ -444,9 +486,38 @@ def invites_part() -> list[dict]:
         return []
 
 
+def servers_part() -> list[dict]:
+    """What the servers for task sandboxes need of a sysadmin (costs/autoscale.py needs): one to add or remove with
+    auto-scaling off, a limit the work needs more than, and a change Muxxy could not make."""
+    from meta_harness.costs import autoscale
+
+    try:
+        with db.session(autocommit=True) as conn:
+            found = autoscale.needs(conn, datetime.now(UTC))
+        return [
+            *actions.for_servers(found["room"]),
+            *actions.for_servers_limit(found["limit"]),
+            *actions.for_failed_servers(found["failed"]),
+        ]
+    except Exception as err:  # noqa: BLE001 - the other needs are still the answer
+        log.warning("could not read the size of VM the work needs: %s", err, extra={"problem": "defect"})
+        return []
+
+
 def gather(tasks: Any, events: Any = None) -> list[dict]:
     """Everything that needs the operator now (gather_both, without what waits on nobody)."""
     return gather_both(tasks, events)[0]
+
+
+# The reads a build of the list could not make, for the build served asks for (served): a list a failed read left a
+# part out of is served and never kept. None outside such a build.
+_unread: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("needs_unread", default=None)
+
+
+def _missed(what: str) -> None:
+    """Notes a read this build of the list could not make (_unread)."""
+    if (unread := _unread.get()) is not None:
+        unread.append(what)
 
 
 def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
@@ -457,7 +528,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     listed on the sysadmin's Health page (planner/health_api.py), and reaches this list only as a decision. A
     goal that cannot be read is logged and left out; the rest are still listed. The held work is in no need: it
     is listed by itself, each item with the system that holds it (`held_by`), so a page can show it without
-    deciding anything."""
+    deciding anything. Each read that failed is noted for served (_missed)."""
     found: list[dict] = []
     held: list[dict] = []
     with db.session(autocommit=True) as conn:
@@ -467,18 +538,25 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     owners.give(goals)
     goals = [goal for goal in goals if answers(goal)]
     if goals:
+        tasks_of = _tasks_of(tasks, goals)
         # Each goal in a copy of the caller's context, so it is read as the same work, by the same reader.
         with ThreadPoolExecutor(max_workers=GOALS_AT_ONCE, thread_name_prefix="needs") as pool:
-            parts = [pool.submit(contextvars.copy_context().run, _goal_part, goal, tasks) for goal in goals]
-            for part in parts:
-                its_needs, its_held = part.result()
+            parts = [
+                pool.submit(contextvars.copy_context().run, _goal_part, goal, functools.partial(tasks_of, goal["id"]))
+                for goal in goals
+            ]
+            for goal, part in zip(goals, parts, strict=True):
+                its_needs, its_held, read = part.result()
                 found += its_needs
                 held += its_held
+                if not read:
+                    _missed(goal["id"])
     # Read once, for the tasks of no goal and for what waits for a sysadmin.
     waiting: list[dict] = []
     try:
         waiting = tasks.held_by("operator")
     except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
+        _missed("held by operator")
         log.warning(
             "could not read the tasks of no goal that wait on the operator: %s", err, extra={"problem": "outside"}
         )
@@ -489,6 +567,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             if not task.get("goal_id") and (system := held_by(task)):
                 held.append(_waits(system, "open_task", task.get("title") or task["id"], None, task_id=task["id"]))
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
+        _missed("held by outside")
         log.info("the tasks of no goal that an outage holds could not be read, and are read again: %s", err)
     for task in waiting:
         if not task.get("goal_id"):
@@ -497,6 +576,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         try:
             found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
+            _missed("settings reports")
             log.warning("could not read the services' settings reports: %s", err, extra={"problem": "outside"})
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
         found += [{**need, "goal": ""} for need in unmoved_part(events)]
@@ -506,6 +586,15 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     # Only a sysadmin changes users, so only a sysadmin is asked, and each one sees every unsent invite.
     if owners.changes_area(access_levels.USERS):
         found += [{**need, "goal": ""} for need in invites_part()]
+    if owners.changes_area("ai_models"):
+        try:
+            found += [{**need, "goal": ""} for need in actions.for_models(model_alerts.in_use())]
+        except Exception as err:  # noqa: BLE001 - the rest of the list still stands
+            _missed("models in use")
+            log.warning("could not check which models need replacing: %s", err, extra={"problem": "defect"})
+    # Only a sysadmin adds and removes servers, on the Scale and cost page.
+    if owners.changes_area(access_levels.SCALE):
+        found += [{**need, "goal": ""} for need in servers_part()]
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
     found = [
@@ -517,14 +606,38 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     return [{**need, "key": key_of(need), "said": actions.said_of(need)} for need in found], apart
 
 
-def _needs_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict], list[dict] | None]:
-    """One goal's needs, each with the goal's title, and the goal's current tasks they are worked out from. read: reads
-    those tasks. A goal that cannot be read is logged and has no needs and None, so the other goals' are still
-    listed."""
+def _tasks_of(tasks: Any, goals: list[dict]) -> Callable[[str], list[dict]]:
+    """Each of these goals' current tasks (membership.current), by goal id, from one read of the Task API for these
+    goals alone (TaskClient.of_goals). A read for each goal grew with the number of open goals, and a read of every
+    task with the closed tasks of ended goals. When the read fails, each goal's read raises its error, so each goal is
+    logged and left out, as when its own read failed (_needs_part)."""
+    wanted = {goal["id"] for goal in goals}
+    try:
+        # Each task is checked again for its goal: a task service from before goal_ids, still running while a deploy
+        # restarts the services one at a time, answers with every task.
+        found = membership.current([task for task in tasks.of_goals(sorted(wanted)) if task.get("goal_id") in wanted])
+    except Exception as err:  # noqa: BLE001 - each goal's part logs it (_needs_part)
+        failed = err
+
+        def unread(goal_id: str) -> list[dict]:
+            raise failed
+
+        return unread
+    by_goal: dict[str, list[dict]] = {goal_id: [] for goal_id in wanted}
+    for task in found:
+        by_goal[task["goal_id"]].append(task)
+    return by_goal.__getitem__
+
+
+def _needs_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict], list[dict] | None, GoalRows | None]:
+    """One goal's needs, each with the goal's title, the goal's current tasks they are worked out from, and its rows
+    (goal_rows). read: reads those tasks, already through membership.current. A goal that cannot be read is logged
+    and has no needs and None, so the other goals' are still listed."""
     title = goal.get("title") or (goal.get("statement") or "")[:120]
     try:
-        its_tasks = membership.current(read())
-        return [{**need, "goal": title} for need in of_goal(goal, its_tasks)], its_tasks
+        its_tasks = read()
+        rows = goal_rows(goal)
+        return [{**need, "goal": title} for need in of_goal(goal, its_tasks, rows=rows)], its_tasks, rows
     except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
         # Most often the task API did not answer.
         log.warning(
@@ -534,21 +647,20 @@ def _needs_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict],
             err,
             extra={"problem": "outside"},
         )
-        return [], None
+        return [], None, None
 
 
-def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
-    """One goal's part of gather_both: its needs, and the work an outside system holds of it. A goal that cannot be read
-    has no part (_needs_part)."""
-    found, its_tasks = _needs_part(goal, functools.partial(tasks.list, None, goal["id"], None))
-    if its_tasks is None:
-        return [], []
-    held: list[dict] = []
+def _goal_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict], list[dict], bool]:
+    """One goal's part of gather_both: its needs, the work an outside system holds of it, and whether both were read.
+    read: reads the goal's current tasks. A goal that cannot be read has no part (_needs_part)."""
+    found, its_tasks, rows = _needs_part(goal, read)
+    if its_tasks is None or rows is None:
+        return [], [], False
     try:
-        held = waiting_of_goal(goal, its_tasks)
+        return found, waiting_of_goal(goal, its_tasks, rows.links), True
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         log.info("goal %s: what an outage holds of it could not be read, and is read again: %s", goal["id"], err)
-    return found, held
+        return found, [], False
 
 
 def unmoved_part(events: Any) -> list[dict]:
@@ -623,6 +735,9 @@ def key_of(need: dict) -> str:
     if need["action"] == plan_questions.NEED:
         # The issue is outside the goal, so two goals' plans may each ask about it.
         return f"{need['action']}:{need['goal_id']}:{need['ref']}"
+    if need["action"] == actions.ANSWER_DOCUMENT:
+        # A review asks its questions one at a time: words typed for one are never another's.
+        return f"{need['action']}:{need['goal_id']}:{need['question']['key']}"
     about = (
         need.get("task_id")
         or need.get("ref")
@@ -713,6 +828,41 @@ def informing(events: Any, who: str) -> list[dict]:
     return found
 
 
+# The list as each person was last served it (served). Every open tab reads the list again after a change, so the
+# reads that follow one change build it once. It is dropped by the kinds of change the console's read of it is on
+# ("needs" and "config"), and by System health's (HEALTH_KINDS), whose part an admin's list holds.
+_served_answers = kept.Answers()
+SERVED_KINDS = ("needs", *HEALTH_KINDS)
+
+
+def served(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
+    """What gather_both answers for the person asking, kept for them until a change of a kind in SERVED_KINDS, and
+    for WATCH_SECONDS at most. An answer a failed read left a part out of is served and not kept, so the next read
+    tries again (_unread). Like every kept answer with no time limit of its own, it is served only while the
+    event stream was heard lately (kept.py). A change no event says, such as a goal that stood still long enough to be
+    stuck, the watch tells with needs_changed, which drops it. The watch reads gather_both itself, never this."""
+    who = owners.asking() or ""
+    # The window of WATCH_SECONDS the read falls in: an answer built in an earlier one is never served.
+    window = int(time.monotonic() // WATCH_SECONDS)
+    return _served_answers.answer(
+        ("needs", who, window),
+        kept.audience(owners.asking_role(), who),
+        functools.partial(_built, tasks, events),
+        kinds=SERVED_KINDS,
+    )
+
+
+def _built(tasks: Any, events: Any) -> tuple[tuple[list[dict], list[dict]], bool]:
+    """A build of the list as kept.Answers takes it: gather_both's answer, and whether every read it needs
+    answered, so it may be kept."""
+    unread: list[str] = []
+    noted = _unread.set(unread)
+    try:
+        return gather_both(tasks, events), not unread
+    finally:
+        _unread.reset(noted)
+
+
 class Read(BaseModel):
     # The items an Inbox showed: no more than it is served.
     keys: list[str] = Field(max_length=informs.NEWEST)
@@ -722,7 +872,20 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
     """Adds the routes. tasks: the Task API client; events: the event client, for the services' settings reports
     and what informs a sysadmin."""
 
-    @app.get("/v1/needs")
+    @app.get(
+        "/v1/needs",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists everything that needs you now, and how many.",
+                (
+                    "what needs me",
+                    "what is waiting on me",
+                    "show what needs my attention",
+                    "how many things need me",
+                ),
+            )
+        ),
+    )
     async def needs(who: str = Depends(operator)) -> dict:
         """Everything that needs the operator now, and how many: the one list the console's Needs you, its
         inbox and its counts are drawn from. `waiting` is apart from it: the work a system outside Muxxy holds,
@@ -731,11 +894,18 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any, events: Any
         link and no action, until they read it. It is not counted either. Like every list, it holds the person's
         own work (inbound.reads_every_goal), so a sysadmin's holds no other user's goal."""
         (found, held), told = await asyncio.gather(
-            asyncio.to_thread(gather_both, tasks, events), asyncio.to_thread(informing, events, who)
+            asyncio.to_thread(served, tasks, events), asyncio.to_thread(informing, events, who)
         )
         return {"needs": found, "count": len(found), "waiting": held, "informs": told}
 
-    @app.post("/v1/sysadmin/informs/read")
+    @app.post(
+        "/v1/sysadmin/informs/read",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A sysadmin marks notices read by their keys, which no one says. Mark them read in the Inbox."
+            )
+        ),
+    )
     def read_informs(body: Read, who: str = Depends(operator)) -> dict:
         """Marks these informing items read for the sysadmin asking, so they leave their Inbox. Only who they are
         served to may: the access table holds the route to access_levels.INFORMS, the rule `informing` serves by."""

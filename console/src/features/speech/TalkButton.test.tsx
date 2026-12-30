@@ -1,18 +1,20 @@
 import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../../api";
 import { forget, shown } from "../../data";
 import { theme } from "../../theme";
-import { COMMANDS } from "../index";
 import type { Talk } from "./api";
 import { talkCommand } from "./commands";
+import type { Conversation } from "./conversation";
 import { fakeTalk, PCM, type FakeTalk } from "./fakeTalk";
 import { talk, whyNot } from "./talk";
 import { TalkButton } from "./TalkButton";
+import { useSpokenForm } from "./useSpokenForm";
 import { AccessProvider, useServedAccess } from "../../access";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 
 // The access the console reads from GET /v1/me, as App provides every page (access.ts).
 function FromMe({ children }: { children: ReactNode }) {
@@ -33,9 +35,21 @@ const NO_MODEL: Talk = { enabled: false, chosen: false, providers: [] };
 
 const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
+function Where() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
+}
+
 function Go({ to }: { to: string }) {
   const navigate = useNavigate();
   return <button onClick={() => navigate(to)}>go</button>;
+}
+
+// New goal with something filled in, which it would drop if it were opened again. It gives the conversation its form.
+function HalfFilled({ conversation }: { conversation: Conversation }) {
+  useUnsavedChanges({ dirty: true, describe: "the new goal", discard: () => undefined });
+  useSpokenForm(conversation, { name: "New goal", page: "/goals/new", about: "", step: 3, steps: [], fields: [], buttons: [], next: null, busy: false, asks: "", questions: [] });
+  return <Where />;
 }
 
 // The header's button on a fake conversation, for a person Muxxy says `may` talk or not. The conversation holds
@@ -60,7 +74,9 @@ function show(
         <FromMe><TalkButton conversation={fake.conversation} /></FromMe>
         <Routes>
           <Route path="/" element={<Go to="/goals/g-1" />} />
-          <Route path="/goals/:goalId" element={<p>the goal</p>} />
+          <Route path="/goals/new" element={<HalfFilled conversation={fake.conversation} />} />
+          <Route path="/goals/:goalId" element={<><p>the goal</p><Where /></>} />
+          <Route path="/sysadmin/logs" element={<Where />} />
           <Route path="/tasks/:taskId" element={<p>the task</p>} />
           <Route path="/settings" element={<p>settings</p>} />
           <Route path="/config" element={<p>configuration</p>} />
@@ -149,6 +165,35 @@ test("Muxxy's voice plays and `interrupted` stops it, and the side that is not s
   expect([faint("person"), faint("robot")]).toEqual(["1", "0.35"]);
   hear(fake, { type: "user_speech_ended" });
   expect([faint("person"), faint("robot")]).toEqual(["1", "1"]);
+});
+
+test("the button throbs from the press while Muxxy listens, stops while it speaks and when the conversation ends", async () => {
+  const fake = show();
+  const throbbing = () => button().dataset.throbbing === "true";
+  expect(throbbing()).toBe(false);
+  fireEvent.click(button());
+  expect(button().dataset.state).toBe("opening");
+  expect(throbbing()).toBe(true);
+  await act(() => fake.started());
+  await waitFor(() => expect(button().dataset.state).toBe("listening"));
+  expect(throbbing()).toBe(true);
+  expect(screen.getByTestId("talk-listening").className).toBe("mh-listen-throb");
+  hear(fake, PCM(8));
+  expect(button().dataset.state).toBe("speaking");
+  expect(throbbing()).toBe(false);
+  hear(fake, { type: "interrupted" });
+  expect(throbbing()).toBe(true);
+  fireEvent.click(button());
+  hear(fake, { type: "ended", reason: "you", says: "You ended the conversation.", usd: "0" });
+  await screen.findByTestId("talk-ended");
+  expect(throbbing()).toBe(false);
+});
+
+test("a barred button never throbs", async () => {
+  show(NO_KEY, ["admin"]);
+  await waitFor(() => expect(button().dataset.state).toBe("barred"));
+  expect(button().dataset.throbbing).toBeUndefined();
+  expect(button().className).not.toContain("mh-listen-throb");
 });
 
 test("the words of both sides show under the button, newest last, and no live region holds them", async () => {
@@ -271,46 +316,43 @@ test("the button, the shortcut and the palette press the console's one conversat
 // The panel's parts. jsdom never places a popover, so its buttons are asked for as hidden.
 const question = () => screen.queryByTestId("talk-question");
 const pressIn = (name: string) => fireEvent.click(within(screen.getByTestId("talk-question")).getByRole("button", { name, hidden: true }));
-const lines = () => [...screen.getByTestId("talk-words").children].map((line) => [(line as HTMLElement).dataset.state ?? (line as HTMLElement).dataset.role, line.textContent]);
-const ranAs = (frames: (string | ArrayBuffer)[]) => sent(frames).filter((frame) => frame.type === "ran");
 
-test("Muxxy is told the registry's commands, and an admin's only for an admin", async () => {
+test("Muxxy is told the pages this person may open and no commands, and an admin's only for an admin", async () => {
   const told = async (fake: FakeTalk) => {
     await waitFor(() => expect(button().dataset.state).toBe("off"));
-    const frame = sent((await turnOn(fake)).sent)[1];
-    expect(frame.type).toBe("commands");
-    return frame.commands as { id: string; asks: boolean }[];
+    const frames = sent((await turnOn(fake)).sent);
+    expect(frames.map((frame) => frame.type)).not.toContain("commands");
+    const frame = frames[1];
+    expect(frame.type).toBe("pages");
+    return frame.pages as { address: string; may_open: boolean }[];
   };
   const mine = await told(show());
-  expect(mine.find((command) => command.id === "tasks.merge")).toMatchObject({ label: "Merge the task's pull request", takes: ["task"], asks: true, changes: true });
-  expect(mine.map((command) => command.id)).not.toContain("pages.users");
+  const users = (pages: { address: string; may_open: boolean }[]) => pages.find((page) => page.address === "/sysadmin/users")?.may_open;
+  expect(users(mine)).toBe(false);
   cleanup();
   forget();
   const fake = show(CAN, ["operator", "admin"]);
   await waitFor(() => expect(shown(api.me())?.roles).toContain("admin"));
-  expect((await told(fake)).map((command) => command.id)).toContain("pages.users");
+  expect(users(await told(fake))).toBe(true);
 });
 
-test("a question shows what will happen, to what, for how much, and its buttons answer Yes and No", async () => {
+test("a question shows what will happen, to what and for how much, and its buttons answer Yes and No", async () => {
   const fake = show();
   const socket = await turnOn(fake);
-  hear(fake, { type: "ask", id: "c-1", command: "goals.raise_budget", given: { goal: "g-1", amount: 60 }, about: "Speed up the build" });
+  hear(fake, { type: "ask", id: "c-1", says: "Raises the goal's budget.", given: { goal: "g-1", amount: 60 }, about: "Speed up the build" });
   hear(fake, { type: "suggest", say: ["Yes", "No"] });
-  const asks = COMMANDS.find((command) => command.id === "goals.raise_budget")?.asks;
-  expect(question()?.textContent).toBe(`Raise the goal's budgetGoalSpeed up the buildAmount$60${asks?.says}${asks?.confirm}No`);
+  expect(question()?.textContent).toBe("Muxxy asksGoalSpeed up the buildAmount$60Raises the goal's budget.YesNo");
   // The question's buttons are the only yes and no on the panel.
   expect(screen.queryByText("You can say")).toBeNull();
-  expect(screen.queryByRole("dialog", { name: asks?.title })).toBeNull();
-  pressIn(asks?.confirm ?? "");
+  pressIn("Yes");
   expect(sent(socket.sent).at(-1)).toEqual({ type: "text", text: "Yes" });
   // A second press would answer whatever Muxxy asks next.
   for (const each of within(question()!).getAllByRole<HTMLButtonElement>("button", { hidden: true })) expect(each.disabled).toBe(true);
   hear(fake, { type: "answered", id: "c-1" });
   expect(question()).toBeNull();
 
-  // A command whose button asks nothing is asked about too, with its own sentence under its button's own label.
-  hear(fake, { type: "ask", id: "c-2", command: "tasks.tell", given: { task: "t-1", words: "Keep the old API." }, about: "Export button" });
-  expect(question()?.textContent).toBe("Tell the task's agentTaskExport buttonWordsKeep the old API.Sends the task's agent a message it reads at its next turn.SendNo");
+  hear(fake, { type: "ask", id: "c-2", says: "Sends the task's agent a message.", given: { task: "t-1", words: "Keep the old API." }, about: "Export button" });
+  expect(question()?.textContent).toBe("Muxxy asksTaskExport buttonWordsKeep the old API.Sends the task's agent a message.YesNo");
   pressIn("No");
   expect(sent(socket.sent).at(-1)).toEqual({ type: "text", text: "No" });
   // A question still open goes with the conversation.
@@ -318,60 +360,43 @@ test("a question shows what will happen, to what, for how much, and its buttons 
   expect(question()).toBeNull();
 });
 
-test("a command runs its send once with no question of its own, and its line says what was done and to what", async () => {
-  const sends: { url: string; method?: string }[] = [];
-  let finish: () => void = () => undefined;
-  const fake = show(CAN, ["operator"], (url, init) => {
-    sends.push({ url, method: init.method });
-    return new Promise((resolve) => (finish = () => resolve(new Response(JSON.stringify({ id: "t-1", title: "Export button", status: "running" }), { status: 200 }))));
-  });
-  const socket = await turnOn(fake);
-  hear(fake, { type: "transcript", role: "user", text: "Yes.", final: true });
-  hear(fake, { type: "run", id: "c-1", command: "tasks.merge", given: { task: "t-1" } });
-  await waitFor(() => expect(sends).toEqual([{ url: "/v1/tasks/t-1/merge", method: "POST" }]));
-  await waitFor(() => expect(lines()).toEqual([["user", "YouYes."], ["doing", "Merge the task's pull request: Export button"]]));
-  expect(ranAs(socket.sent)).toEqual([]);
-  finish();
-  await waitFor(() => expect(ranAs(socket.sent)).toEqual([{ type: "ran", id: "c-1", ok: true, says: "" }]));
-  expect(lines()[1]).toEqual(["done", "DoneMerge the task's pull request: Export button"]);
-  expect(screen.queryByRole("dialog", { name: "Merge this pull request?" })).toBeNull();
-  expect(sends).toHaveLength(1);
-});
-
-test("asked aloud to merge a change that a person approves, Muxxy opens the task's page and merges nothing", async () => {
-  const approval = { waits: true, sent_back: false, needs: "sysadmin", why: "new_dev", yolo: false, presses: ["yolo", "merge"], merges: true };
-  let row: object | null = { id: "t-1", title: "Export button", status: "ready", approval };
-  const sends: string[] = [];
-  const fake = show(CAN, ["operator"], (url) => (sends.push(url), answer({})), () => (row ? answer(row) : answer({ detail: "Not now." }, 400)));
-  const socket = await turnOn(fake);
-  hear(fake, { type: "run", id: "c-1", command: "tasks.merge", given: { task: "t-1" } });
-  expect(await screen.findByText("the task")).toBeTruthy();
-  const says = "A change to Muxxy is approved on its task's page, which is open now. Read the change there.";
-  await waitFor(() => expect(ranAs(socket.sent)).toEqual([{ type: "ran", id: "c-1", ok: false, says }]));
-  // Its row could not be read, so Muxxy cannot tell whether a merge would approve it.
-  row = null;
-  hear(fake, { type: "run", id: "c-2", command: "tasks.merge", given: { task: "t-1" } });
-  await waitFor(() => expect(ranAs(socket.sent).at(-1)).toEqual({ type: "ran", id: "c-2", ok: false, says: "Muxxy could not read the task, so it did not merge it. Ask again." }));
-  expect(sends).toEqual([]);
-});
-
-test("a command the service refuses tells Muxxy and the person the same sentence a page shows", async () => {
-  const fake = show(CAN, ["operator"], () => answer({ detail: "Two checks are still running." }, 409));
-  const socket = await turnOn(fake);
-  hear(fake, { type: "run", id: "c-1", command: "tasks.merge", given: { task: "t-1" } });
-  const says = "Two checks are still running. Nothing changed.";
-  await waitFor(() => expect(ranAs(socket.sent)).toEqual([{ type: "ran", id: "c-1", ok: false, says }]));
-  await waitFor(() => expect(lines()).toEqual([["failed", `FailedMerge the task's pull request: Export button${says}`]]));
-  // Muxxy says it aloud, so no live region reads it over it.
-  expect(screen.getByTestId("talk-words").querySelector("[aria-live], [role=status], [role=alert], [role=log]")).toBeNull();
-});
-
-test("a command that opens a page opens it, says what it opened and tells Muxxy the new page", async () => {
+test("an open frame opens a console route as a link does, tab included, and answers whether it opened", async () => {
   const fake = show();
   const socket = await turnOn(fake);
-  hear(fake, { type: "run", id: "c-1", command: "goals.settings", given: { goal: "g-1" } });
-  expect(await screen.findByText("the goal")).toBeTruthy();
-  await waitFor(() => expect(lines()).toEqual([["done", "OpenedThe goal's settings: Speed up the build"]]));
-  expect(ranAs(socket.sent)).toEqual([{ type: "ran", id: "c-1", ok: true, says: "" }]);
-  expect(sent(socket.sent).filter((frame) => frame.type === "page").at(-1)).toMatchObject({ goal: "g-1" });
+  const opened = () => sent(socket.sent).filter((frame) => frame.type === "opened");
+  const ask = async (id: string, address: string) => {
+    hear(fake, { type: "open", id, address });
+    await waitFor(() => expect(opened().find((frame) => frame.id === id)).toBeDefined());
+    return opened().find((frame) => frame.id === id);
+  };
+  expect(await ask("o-1", "/goals/g-1?tab=plan")).toEqual({ type: "opened", id: "o-1", ok: true });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=plan");
+  expect(await ask("o-2", "/goals/g-1?tab=work")).toEqual({ type: "opened", id: "o-2", ok: true });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
+  expect(await ask("o-3", "/nowhere/at/all")).toEqual({ type: "opened", id: "o-3", ok: false });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
+  // Logs is an area this person lacks.
+  expect(await ask("o-4", "/sysadmin/logs")).toEqual({ type: "opened", id: "o-4", ok: false });
+  expect(screen.getByTestId("where").textContent).toBe("/goals/g-1?tab=work");
+});
+
+test("New goal opened again keeps what the person has filled in, and its form is told before it is said to be open", async () => {
+  const fake = show();
+  const socket = await turnOn(fake);
+  hear(fake, { type: "open", id: "o-1", address: "/goals/new?step=3&from=describe" });
+  await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/goals/new?step=3&from=describe"));
+
+  hear(fake, { type: "open", id: "o-2", address: "/goals/new" });
+  await waitFor(() => expect(sent(socket.sent).filter((frame) => frame.type === "opened")).toContainEqual({ type: "opened", id: "o-2", ok: true }));
+  expect(screen.getByTestId("where").textContent).toBe("/goals/new?step=3&from=describe");
+  expect(sent(socket.sent).map((frame) => frame.type).filter((type) => type === "form" || type === "opened")).toEqual(["form", "opened", "opened"]);
+});
+
+test("an open frame opens Logs for a sysadmin", async () => {
+  const fake = show(CAN, ["operator", "admin"]);
+  await waitFor(() => expect(shown(api.me())?.roles).toContain("admin"));
+  const socket = await turnOn(fake);
+  hear(fake, { type: "open", id: "o-1", address: "/sysadmin/logs" });
+  await waitFor(() => expect(sent(socket.sent).filter((frame) => frame.type === "opened")).toEqual([{ type: "opened", id: "o-1", ok: true }]));
+  expect(screen.getByTestId("where").textContent).toBe("/sysadmin/logs");
 });

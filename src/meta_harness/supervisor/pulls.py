@@ -1,6 +1,7 @@
 """How an open pull request stands for a merge, from what the code host says of it and its head's checks, and how
 a pull request's end ends the task that held it."""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -18,6 +19,9 @@ CLOSED_REASON = "its pull request was closed without merging"
 # (run_service/checks_again.py restart). A queued or running task's end is read again before the Task Manager acts on
 # it, so a read kept from that moment never stops its run (supervisor/loop.py _facts).
 SETTLES = timedelta(minutes=5)
+# How long the stop of a run waits to learn where its closed pull request stood, and then to tell the run. The run may
+# spend meanwhile, so each wait is short and the stop goes out whatever comes of them.
+STOOD_SECONDS = 10.0
 # How the Task Manager's cancel of a task's run starts its reason when the task's pull request merged or closed
 # outside Muxxy. The run reads the reason (workflow.cancellation_reason) and ends the task as that end, not as
 # canceled (run_service/workflows.py).
@@ -103,6 +107,12 @@ def mergeable(pull: dict[str, Any], checks: str) -> str:
     if state == "blocked":
         return "checks_pending" if checks == "none" else "blocked"
     return "unknown"
+
+
+def starting_over(task: Mapping[str, Any]) -> bool:
+    """Whether the task was started over and its run has not opened the new pull request yet. Its pr_url still names the
+    one it left, which is not its work. The record of the new one ends the `restart` (tasks/store.py set_status)."""
+    return task.get("resume") == "restart"
 
 
 def closes(task: dict[str, Any]) -> bool:

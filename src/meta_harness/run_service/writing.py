@@ -409,12 +409,49 @@ def read_back(text: str) -> list[str]:
     return [line.strip() for line in READ_BACK.findall(prose)] + checks
 
 
+def _prose(text: str) -> str:
+    """A text without its links, its URLs and the marks round its code spans, for its names and paths to be read from."""
+    return URL.sub(" ", MARKDOWN_LINK.sub("]", text.replace("`", " ")))
+
+
+def paths(text: str) -> list[str]:
+    """The paths a text names, in code spans or not, outside links and URLs (PATH)."""
+    return [p for p in PATH.findall(_prose(text)) if p.count("/") >= 2 or "." in p.rsplit("/", 1)[-1]]
+
+
+def named_in_code(text: str) -> list[str]:
+    """The names of code in a text, in code spans or not, outside links, URLs and paths (CODE_NAME)."""
+    return CODE_NAME.findall(PATH.sub(" ", _prose(text)))
+
+
 def code_names(prose: str) -> list[str]:
-    """The names of code and the paths in prose, in code spans or not, outside links and URLs: what an engineer's
-    text keeps as written (CODE_NAME, PATH). A name a rewrite puts in a code span is still kept."""
-    plain = URL.sub(" ", MARKDOWN_LINK.sub("]", prose.replace("`", " ")))
-    paths = [p for p in PATH.findall(plain) if p.count("/") >= 2 or "." in p.rsplit("/", 1)[-1]]
-    return paths + CODE_NAME.findall(PATH.sub(" ", plain))
+    """The names of code and the paths in prose: what an engineer's text keeps as written. A name a rewrite puts in a
+    code span is still kept."""
+    return paths(prose) + named_in_code(prose)
+
+
+# A <details> section of Markdown opens and closes on these.
+DETAILS = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
+FENCE_MARK = re.compile(r"^( {0,3})(`{3,}|~{3,})(.*)$")
+
+
+def closed(text: str) -> str:
+    """The text with the code block and the <details> sections it leaves open closed at its end, so what comes after
+    it is not drawn inside them. A text cut short leaves one open, and so may a model."""
+    fence, sections = "", 0
+    for line in text.splitlines():
+        mark = FENCE_MARK.match(line)
+        if fence:
+            # A block ends on its own marks, as many or more, with nothing after them.
+            if mark and mark.group(2).startswith(fence.strip()) and not mark.group(3).strip():
+                fence = ""
+        elif mark and not (mark.group(2)[0] == "`" and "`" in mark.group(3)):
+            fence = mark.group(1) + mark.group(2)
+        else:
+            for found in DETAILS.finditer(CODE_SPAN.sub("", line)):
+                sections = max(0, sections - 1) if found.group(1) else sections + 1
+    ends = ([f"\n{fence}"] if fence else []) + ["\n\n</details>"] * sections
+    return text.rstrip() + "".join(ends) if ends else text
 
 
 def kept_parts(text: str, reader: str = ENGINEER) -> dict[str, Counter]:
@@ -542,7 +579,7 @@ async def rewrite(
     written = str(data.get("text") or "").strip()
     if not written:
         raise WritingError("the model wrote nothing")
-    return written, str(result.get("usd_cost") or "0")
+    return written, answer.usd
 
 
 def _last_step(outcome: Outcome, original: str, reader: str) -> Outcome:

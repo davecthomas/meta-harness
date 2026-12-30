@@ -5,6 +5,7 @@ import { Refreshing } from "../../components/Refreshing";
 import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from "../../components/ui";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { date, money } from "../../display";
+import { TASK_SANDBOX_INFO } from "../config/advanced";
 
 // The answer's types live with its read in api.ts.
 export type { SystemStats, UserStats, UserStatsAnswer } from "./api";
@@ -13,7 +14,8 @@ const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "Ope
 const when = (at: string | null) => (at ? date(at) : "Never");
 
 // The sysadmin console's first page: every user with their sign-in, goals, tasks, spend, keys and GitHub
-// connection. It lists no goal and no task: what a user works on is theirs alone.
+// connection. It lists no goal and no task: what a user works on is theirs alone. Someone who reads no other user
+// gets the same totals and their own row.
 export function UserStatsPage() {
   usePageTitle("User statistics");
   const { data: found, error, refreshing } = useData(api.userStats());
@@ -29,10 +31,11 @@ export function UserStatsPage() {
           <StatTile label="Open goals" value={found.totals.open_goals} />
           <StatTile label="Running tasks" value={found.totals.running_tasks} />
           <StatTile label="Spent" value={money(found.totals.spent_usd)} />
-          {found.capacity && <StatTile label="Sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} />}
-          {found.capacity && <StatTile label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
+          {found.capacity && <StatTile label="Task sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} info={TASK_SANDBOX_INFO} />}
+          {found.capacity && <StatTile label="Waiting for a task sandbox" value={found.capacity.waiting_for_sandbox} />}
         </StatGrid>
       )}
+      {found?.scope === "own" && <Text size="sm" mb="md" data-testid="own-scope">The totals count everyone who uses Muxxy. The table shows only you.</Text>}
       {found && users.length === 0 && !found.system && <Empty>No user yet. Invite one on the Users page.</Empty>}
       {(users.length > 0 || found?.system) && (
         <DataTable head={["User", "Last sign-in", "Goals", "Tasks", "Spent", "Model keys", "GitHub"]} minWidth={860}>

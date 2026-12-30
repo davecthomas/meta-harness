@@ -35,16 +35,6 @@ export function budgetLine(goal: CostRow): string {
   return `${percent(usedPercent(goal) ?? 0)} used`;
 }
 
-export type SortKey = "newest" | "cost" | "used";
-
-// The goals in the order asked for: newest first (as the API lists them), most expensive first, or most of
-// their budget used first. A goal whose cost is unknown, or with no budget when sorting by use, goes last.
-export function sortGoals<T extends CostRow>(goals: T[], key: SortKey): T[] {
-  if (key === "newest") return goals;
-  const value = (g: T) => (key === "cost" ? costOf(g) : usedPercent(g));
-  return [...goals].sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
-}
-
 // What the listed goals cost together, how many costs could not be read, and their budgets together when
 // every one has a budget. A goal whose spend is its owner's alone (spendHidden) counts in none of them: hidden says
 // how many those are.

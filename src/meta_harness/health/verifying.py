@@ -57,6 +57,9 @@ from meta_harness import db, outbound, outside, owners, shown, work
 from meta_harness.health import filing, rules
 from meta_harness.health import store as health_store
 from meta_harness import code_hosts
+from meta_harness.planner import own_edits
+from meta_harness.planner import store as planner_store
+from meta_harness.tasks import rows as task_rows
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, TrackerError
 
 log = logging.getLogger("meta_harness.health")
@@ -162,14 +165,13 @@ class Work:
 def _work(conn: psycopg.Connection, refs: list[str]) -> dict[str, Work]:
     """The work on each of these issues, by ref; an issue no goal ever held is left out. A task's status is read
     from the task service's row, as the planner's other reads of a goal's tasks do (goal_edits.py)."""
-    from meta_harness.planner import store as planner_store
-
     with conn.cursor(row_factory=dict_row) as cur:
         rows = cur.execute(
             "SELECT l.ref, l.goal_id, g.status AS goal_status, l.dropped, l.state, l.task_id, "
-            "t.status AS task_status, l.split_into FROM planner.issue_link l "
-            "LEFT JOIN planner.goal g ON g.id = l.goal_id LEFT JOIN tasks.task t ON t.id = l.task_id "
-            "WHERE l.ref = ANY(%s) OR l.ref IN (SELECT unnest(split_into) FROM planner.issue_link WHERE ref = ANY(%s))",
+            f"t.status AS task_status, l.split_into FROM ({planner_store.LINKS_TO_JOIN}) l "
+            f"LEFT JOIN ({planner_store.GOALS_TO_JOIN}) g ON g.id = l.goal_id "
+            f"LEFT JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.ref = ANY(%s) OR l.ref IN "
+            f"(SELECT unnest(split_into) FROM ({planner_store.LINKS_TO_JOIN}) whole WHERE ref = ANY(%s))",
             (refs, refs),
         ).fetchall()
     links = {str(row["ref"]): row for row in rows}
@@ -330,8 +332,8 @@ def record(events: Any, signature: str, state: str, was: str, reason: str, goal_
 
 def _sysadmins(goal_id: str) -> bool:
     """Whether the goal is a sysadmin goal, which only a sysadmin sees (owners.for_sysadmin)."""
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        goal = cur.execute("SELECT audience FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+    with db.session(autocommit=True) as conn:
+        goal, _ = owners.goal_access(conn, goal_id)
     return goal is not None and owners.for_sysadmin(goal)
 
 
@@ -517,10 +519,10 @@ def _holder(ref: str, goal: str) -> str:
     """The goal that holds the issue when it is another than the one whose work fixed the problem (goal); "" when
     that one holds it, or none does."""
     with db.session(autocommit=True) as conn:
-        row = conn.execute("SELECT goal_id FROM planner.issue_link WHERE ref = %s AND NOT dropped", (ref,)).fetchone()
-    if row is None or str(row[0]) == goal:
+        link = planner_store.link(conn, ref)
+    if link is None or link["dropped"] or str(link["goal_id"]) == goal:
         return ""
-    return str(row[0])
+    return str(link["goal_id"])
 
 
 def _gone(err: TrackerError) -> bool:
@@ -560,7 +562,7 @@ async def _close(writer: Any, problem: dict[str, Any]) -> str:
     if issue.state != "open" and issue.closed_as == CLOSED_WONT_DO:
         return f"a person closed {ref} as won't do, so it was left as it is"
     if issue.state == "open":
-        await writer.set_status(ref, DONE)
+        await own_edits.move(writer, ref, DONE)
     if not problem.get("verified_commented"):
         await filing._comment(writer, ref, verified_text(problem))
         await asyncio.to_thread(_update, signature, rules.FIX_MERGED, "verified_commented = true", ())
@@ -599,7 +601,7 @@ async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
     await filing._label(writer, ref, False, issue)
     await asyncio.to_thread(filing._set, signature, issue_labeled=False)
     if issue.state != "open":
-        await writer.set_status(ref, TODO)
+        await own_edits.move(writer, ref, TODO)
     await filing._comment(writer, ref, text)
     return Refiled()
 

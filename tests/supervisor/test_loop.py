@@ -1,20 +1,29 @@
 """A pass of the supervisor against Postgres, with the Task API, Temporal and the code host faked."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
 
 import dataclasses
 
 import pytest
+import starts
+
+from temporalio.service import RPCError, RPCStatusCode
 
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
-from meta_harness import db, migrations
+from meta_harness import db, migrations, remote
 from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError, PullRequest
-from meta_harness.supervisor import loop, standing
-from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
+from meta_harness.run_service import base_activities
+from meta_harness.stop_steps.checked import Seen
+from meta_harness.stop_steps.stops import Commits
+from meta_harness.supervisor import loop, pulls, standing
+from meta_harness.supervisor.loop import GRACE, Supervisor, TemporalWorkflows, spent_so_far
 from meta_harness.tasks.client import TaskApiError
 
 pytestmark = pytest.mark.db
@@ -53,7 +62,7 @@ class Tasks:
         self.tasks[task_id] = {"id": task_id, "status": status, "repo": REPO, "goal_id": None, **fields}
         return self.tasks[task_id]
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         found = [t for t in self.tasks.values() if not statuses or t["status"] in statuses]
         return {"tasks": found[offset : offset + limit], "total": len(found)}
 
@@ -68,7 +77,7 @@ class Tasks:
         task["status"] = "canceled" if task.get("cancel_requested") else "queued"
         return task
 
-    def drive(self, task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None):
+    def drive(self, task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None, seen=None):
         self.driven.append((task_id, action, why, spent_usd))
         self.uncounted += [] if counted else [task_id]
         task = self.tasks[task_id]
@@ -89,12 +98,14 @@ class Tasks:
         self.tasks[task_id].update(waiting_on=None, max_usd=max_usd)
         return self.tasks[task_id]
 
-    def cancel(self, task_id, reason="", actor=None):
+    def cancel(self, task_id, reason="", actor=None, goal_ended=""):
         self.canceled.append((task_id, reason))
-        self.tasks[task_id]["status"] = "canceled"
+        self.tasks[task_id].update(status="canceled", goal_ended=goal_ended)
         return self.tasks[task_id]
 
-    def set_status(self, task_id, status, reason=None, **fields):
+    def set_status(self, task_id, status, reason=None, seen=None, **fields):
+        if seen is not None and seen.moved(Seen.of(self.tasks[task_id])):
+            raise TaskApiError(409, "the task moved")
         self.tasks[task_id].update(status=status, status_reason=reason)
         return self.tasks[task_id]
 
@@ -119,12 +130,19 @@ class Workflows:
         self.states: dict[str, str] = {}
         # Each run the Task Manager stopped because its pull request ended outside Muxxy: (task, state, pr_url).
         self.stopped: list[tuple[str, str, str]] = []
+        # What happens to the task between the pass's list and the stop of its run.
+        self.moves: Any = None
 
     async def state(self, task_id):
         return self.states.get(task_id, "none")
 
-    async def end_at_pull_request(self, task_id, state, pr_url):
+    async def end_at_pull_request(self, task_id, state, pr_url, stands, still):
+        if self.moves is not None:
+            self.moves()
+        if not await still():
+            return False
         self.stopped.append((task_id, state, pr_url))
+        self.stood = await stands() if stands is not None else None
         return self.states.get(task_id) == "running"
 
 
@@ -284,6 +302,48 @@ async def test_a_recovery_the_task_service_refuses_is_tried_again_after_a_longer
     assert (await supervisor.pass_once(datetime.now(UTC) + GRACE + timedelta(minutes=2))).recovered == [task["id"]]
 
 
+async def test_a_step_that_was_not_answered_ends_no_pass_and_is_decided_again_from_where_the_task_stands(world):
+    """The Task API waits for the planner, which waits for the task's tracker. It may have taken the step by then."""
+    supervisor, tasks, _, workflows, _ = world
+    unanswered, other = tasks.add("running"), tasks.add("running")
+    plain = tasks.recover
+
+    def recover(task_id: str, *said: Any) -> dict[str, Any]:
+        answer = plain(task_id, *said)
+        if task_id == unanswered["id"]:
+            raise remote.Unreachable("tasks", "POST /v1/tasks/t/recover")
+        return answer
+
+    tasks.recover = recover
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+    result = await supervisor.pass_once(start + GRACE + timedelta(seconds=30))
+    assert result.recovered == [other["id"]] and len(result.errors) == 1
+    assert "did not answer" in _standing(unanswered["id"])["last_error"]
+    with db.connect() as conn:
+        tried = "SELECT count(*) FROM supervisor.remedy WHERE task_id = %s"
+        assert conn.execute(tried, (unanswered["id"],)).fetchone() == (0,), "nobody knows whether it was tried"
+    await supervisor.pass_once(start + GRACE + timedelta(minutes=5))
+    assert [each[0] for each in tasks.recovered] == [unanswered["id"], other["id"]], "it is queued, so nothing is due"
+
+
+async def test_a_task_whose_action_fails_for_days_is_tried_each_hour_and_stops_no_other_task(world):
+    supervisor, tasks, _, workflows, _ = world
+    stuck = tasks.add("running")
+    tasks.refuse = "the task service is down"
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+    await supervisor.pass_once(start + GRACE + timedelta(seconds=30))
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE supervisor.standing SET attempts = 500 WHERE task_id = %s", (stuck["id"],))
+    tasks.refuse, other = None, tasks.add("running")
+
+    waited = await supervisor.pass_once(start + GRACE + timedelta(minutes=50))
+    assert (waited.looked_at, waited.recovered) == (2, [])
+    due = await supervisor.pass_once(start + GRACE + timedelta(minutes=70))
+    assert sorted(due.recovered) == sorted([stuck["id"], other["id"]])
+
+
 async def test_a_parked_task_no_sweep_covers_is_ended_when_its_pull_request_ends(world):
     supervisor, tasks, events, _, host = world
     url = f"https://github.com/{REPO}/pull"
@@ -308,6 +368,27 @@ async def test_a_parked_task_no_sweep_covers_is_ended_when_its_pull_request_ends
     assert host.reads == reads
 
 
+@pytest.mark.parametrize("state", ["merged", "closed"])
+async def test_a_parked_task_started_again_as_its_pull_request_was_read_is_not_ended_by_it(world, state):
+    supervisor, tasks, events, _, host = world
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/16")
+    host.pulls[16] = state
+    read = host.read_pull_request
+
+    async def started_over(repo, number):
+        tasks.tasks[task["id"]] = {**task, "status": "queued", "resume": "restart", "retries": 1}
+        return await read(repo, number)
+
+    host.read_pull_request = started_over
+    result = await supervisor.pass_once()
+    assert result.ended == [] and result.errors == []
+    assert tasks.tasks[task["id"]]["status"] == "queued"
+    told = {kind for kind, _, _ in events.emitted} & {"pull_request_merged", "pull_request_closed"}
+    assert told == ({"pull_request_merged"} if state == "merged" else set()), (
+        "only a merge stands whatever the task does"
+    )
+
+
 async def test_tasks_of_an_ended_goal_that_have_not_started_are_canceled(world):
     supervisor, tasks, _, _, _ = world
     canceled_goal, met_goal, active_goal = _goal("canceled"), _goal("met"), _goal("active")
@@ -322,6 +403,8 @@ async def test_tasks_of_an_ended_goal_that_have_not_started_are_canceled(world):
         queued["id"]: "its goal was canceled, so it will never start",
         blocked["id"]: "its goal was completed, so it will never start",
     }
+    # Each keeps how its goal ended, so a goal reopened later does not go on without it (planner/aside.py).
+    assert (queued["goal_ended"], blocked["goal_ended"]) == ("canceled", "met")
     assert kept["status"] == "blocked" and _standing(kept["id"])["owner"] == "planner"
 
 
@@ -728,7 +811,7 @@ async def test_a_start_over_keeps_what_the_task_spent_and_needs_room_for_one_mor
 
 
 async def test_checks_that_never_report_are_set_aside_after_a_day(world):
-    supervisor, tasks, _, _, host = world
+    supervisor, tasks, events, _, host = world
     task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/31", goal_id=_auto_merge_goal())
     host.pulls, host.raw = {31: "open"}, {31: {"mergeable": True, "mergeable_state": "blocked"}}
     start = datetime.now(UTC)
@@ -741,6 +824,8 @@ async def test_checks_that_never_report_are_set_aside_after_a_day(world):
     assert (found["owner"], found["situation"]) == ("planner", "set_aside")
     await supervisor.pass_once(start + timedelta(hours=26))
     assert _standing(task["id"])["situation"] == "set_aside", "it stays set aside while it still waits"
+    [stop] = [payload for event_type, payload, _ in events.emitted if event_type == "task_stopped"]
+    assert (stop["task"], stop["goal"], stop["goal_owner"]) == (task["id"], task["goal_id"], "dave"), "recorded once"
 
 
 async def test_a_task_that_failed_in_an_outage_is_retried_after_a_wait_and_one_that_failed_itself_is_not(world):
@@ -971,7 +1056,7 @@ async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):
     )
     sent: list[str] = []
 
-    def manual_first(task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None):
+    def manual_first(task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None, seen=None):
         # The operator's retry reaches the Task API between the supervisor's read and its drive.
         sent.append("operator")
         tasks.tasks[task_id].update(status="queued", drives=0, retries=1)
@@ -1050,6 +1135,184 @@ async def test_a_running_task_of_a_paused_goal_whose_pull_request_merged_outside
     )
 
 
+async def test_a_run_stopped_at_a_closed_pull_request_is_told_where_that_stood(world, monkeypatch):
+    # A person may have pushed before they closed it. A merged one closes its task, which makes no stop.
+    supervisor, tasks, _, workflows, host = world
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("abc", "w1"))
+    closed = tasks.add("running", pr_url=f"https://github.com/{REPO}/pull/61")
+    workflows.states[closed["id"]] = "running"
+    host.pulls[61] = "closed"
+    await supervisor.pass_once()
+    assert workflows.stopped == [(closed["id"], "closed", closed["pr_url"])] and workflows.stood == Commits("abc", "w1")
+
+
+class _Temporal:
+    """Temporal with one task's workflows, which share an id, as the Task Manager's client reaches them. ran: the run ids,
+    the newest last. sent: what each was sent."""
+
+    def __init__(self, tell: Any = None) -> None:
+        self.ran = ["run-1"]
+        self.sent: list[tuple[str, str, Any]] = []
+        self.tell = tell
+
+    def get_workflow_handle(self, task_id: str, *, run_id: str | None = None) -> Any:
+        async def signal(name: str, *, args: list[str]) -> None:
+            if self.tell is not None:
+                await self.tell()
+            self.sent.append((run_id or self.ran[-1], name, args))
+
+        async def cancel(*, reason: str) -> None:
+            if run_id not in (None, self.ran[-1]):
+                raise RPCError("that run has ended", RPCStatusCode.NOT_FOUND, b"")
+            self.sent.append((run_id or self.ran[-1], "cancel", reason))
+
+        async def describe() -> Any:
+            return SimpleNamespace(run_id=self.ran[-1], status=None)
+
+        return SimpleNamespace(signal=signal, cancel=cancel, describe=describe)
+
+
+def _reached(monkeypatch: pytest.MonkeyPatch, temporal: _Temporal) -> TemporalWorkflows:
+    workflows = TemporalWorkflows()
+    monkeypatch.setattr(workflows, "_client", temporal)
+    return workflows
+
+
+async def _stands() -> Commits:
+    return Commits("h1", "w1")
+
+
+async def _still() -> bool:
+    return True
+
+
+_CLOSED = f"https://github.com/{REPO}/pull/61"
+
+
+async def test_where_the_pull_request_stood_reaches_the_workflow_before_its_cancel(monkeypatch):
+    async def unknown() -> None:
+        return None
+
+    cancel = ("run-1", "cancel", pulls.cancel_reason("closed", _CLOSED))
+    sent = []
+    for stands in (_stands, unknown, None):
+        temporal = _Temporal()
+        assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, stands, _still)
+        sent.append(temporal.sent)
+    assert sent == [[("run-1", "pull_stood", ["h1", "w1"]), cancel], [cancel], [cancel]]
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+async def test_no_run_is_canceled_for_a_task_that_moved_since_its_pull_requests_end_was_decided(
+    monkeypatch, state: str
+):
+    async def moved() -> bool:
+        return False
+
+    temporal = _Temporal()
+    workflows = _reached(monkeypatch, temporal)
+    assert not await workflows.end_at_pull_request("t-1", state, _CLOSED, _stands, moved)
+    assert temporal.sent == []
+
+
+async def test_a_task_that_cannot_be_read_again_says_nothing_of_temporal(monkeypatch):
+    async def unread() -> bool:
+        raise TaskApiError(503, "no answer")
+
+    temporal, gave_up = _Temporal(), []
+    monkeypatch.setattr(loop.outside, "gave_up", lambda *said: gave_up.append(said))
+    workflows = _reached(monkeypatch, temporal)
+    with pytest.raises(TaskApiError):
+        await workflows.end_at_pull_request("t-1", "closed", _CLOSED, _stands, unread)
+    assert (temporal.sent, gave_up, workflows._client) == ([], [], temporal)
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [
+        # Each start of a task with this pull request makes it another try, and a run lost and found again moves its
+        # status without one.
+        {"retries": 1},
+        {"status": "queued"},
+        {"status_changed_at": "2026-12-10T12:09:00+00:00"},
+        {"pr_url": None},
+    ],
+    ids=lambda moved: next(iter(moved)),
+)
+async def test_a_task_that_starts_again_while_the_pass_runs_keeps_its_new_run(world, moved: dict[str, Any]):
+    """The pass lists every task first, and a start keeps the pull request that ended."""
+    supervisor, tasks, events, workflows, host = world
+    url = f"https://github.com/{REPO}/pull/61"
+    tasks.page = lambda *asked, **filters: {
+        "tasks": [dict(task) for task in tasks.tasks.values()],
+        "total": len(tasks.tasks),
+    }
+    at = "2026-12-10T12:00:00+00:00"
+    task = tasks.add("running", pr_url=url, retries=0, status_changed_at=at)
+    workflows.states[task["id"]] = "running"
+    host.pulls[61] = "closed"
+    workflows.moves = lambda: task.update(moved)
+    result = await supervisor.pass_once()
+    assert (workflows.stopped, result.errors) == ([], [])
+    assert not [each for each in events.emitted if each[0] == "pull_request_closed"], "the end is still to be told"
+    workflows.moves = None
+    task.update(status="running", pr_url=url)
+    await supervisor.pass_once()
+    assert workflows.stopped == [(task["id"], "closed", url)]
+
+
+@pytest.mark.parametrize("when", ["the task is read", "it is read", "it is told"])
+async def test_a_run_that_began_since_is_never_canceled_for_the_pull_request_of_the_one_before(monkeypatch, when: str):
+    async def begins_again() -> None:
+        temporal.ran.append("run-2")
+
+    async def reads() -> Commits:
+        if when == "it is read":
+            await begins_again()
+        return await _stands()
+
+    async def still() -> bool:
+        if when == "the task is read":
+            await begins_again()
+        return True
+
+    temporal = _Temporal(begins_again if when == "it is told" else None)
+    assert not await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, reads, still)
+    assert [each for each in temporal.sent if each[0] == "run-2" or each[1] == "cancel"] == []
+
+
+@pytest.mark.parametrize("fails", ["it raises", "it hangs"])
+async def test_a_run_is_canceled_when_it_cannot_be_told_where_its_pull_request_stood(monkeypatch, fails: str):
+    async def deaf() -> None:
+        if fails == "it hangs":
+            await asyncio.Event().wait()
+        raise RPCError("the signal was refused", RPCStatusCode.UNAVAILABLE, b"")
+
+    temporal = _Temporal(deaf)
+    monkeypatch.setattr(pulls, "STOOD_SECONDS", 0.05)
+    assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, _stands, _still)
+    assert temporal.sent == [("run-1", "cancel", pulls.cancel_reason("closed", _CLOSED))]
+
+
+@pytest.mark.parametrize("fails", ["it raises", "it hangs"])
+async def test_a_run_is_stopped_when_where_its_closed_pull_request_stood_cannot_be_read(world, monkeypatch, fails: str):
+    from meta_harness.planner import sweep
+
+    async def unread(task: dict, pull: object) -> None:
+        if fails == "it hangs":
+            await asyncio.Event().wait()
+        raise RuntimeError("no answer")
+
+    supervisor, tasks, _, workflows, host = world
+    monkeypatch.setattr(sweep, "stands_at", unread)
+    monkeypatch.setattr(pulls, "STOOD_SECONDS", 0.05)
+    closed = tasks.add("running", pr_url=f"https://github.com/{REPO}/pull/61")
+    workflows.states[closed["id"]] = "running"
+    host.pulls[61] = "closed"
+    await supervisor.pass_once()
+    assert workflows.stopped == [(closed["id"], "closed", closed["pr_url"])] and workflows.stood is None
+
+
 async def test_a_queued_task_sent_back_to_its_pull_request_is_ended_as_its_pull_request_ended(world):
     from meta_harness.supervisor import pulls
 
@@ -1115,7 +1378,7 @@ async def test_a_task_started_over_ends_as_merged_once_a_person_merges_its_new_p
         task_id = task_store.create(conn, "dave", made)[0]["id"]
         task_store.set_status(conn, task_id, "running", "Muxxy started the task's run")
         task_store.set_status(conn, task_id, "ready", "its review passed", pr_url=old)
-        task_store.requeue(conn, task_id, "restart", None, "dave")
+        starts.requeue(conn, task_id, "restart", None, "dave")
         task_store.set_status(conn, task_id, "running", "Muxxy started the task's run", reason_kind="run_started")
         tasks.tasks[task_id] = task_store.get(conn, task_id)
     workflows.states[task_id] = "running"

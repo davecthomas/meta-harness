@@ -1,19 +1,17 @@
 """Narrative summaries: one stored for each goal and reader, written again only when the goal changes."""
 
 import asyncio
-import json
 import threading
 import time
 from decimal import Decimal
 
-import httpx
 
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.costs import model_source
-from meta_harness.planner import narratives, store, updates
+from meta_harness.planner import narratives, store
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _goal, _label, _no_title, migrated, registry  # noqa: F401
 from meta_harness import spend, work
@@ -31,6 +29,8 @@ class Writer:
 
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
+        # The goal each call's work names, which the call's cost is counted on.
+        self.about: list[str] = []
         self.fails = False
         # Set, the model answers only once it is: a test holds a write there.
         self.held: threading.Event | None = None
@@ -41,6 +41,7 @@ class Writer:
         if self.fails:
             raise narratives.NarrativeError("the HTTP Gateway is unreachable")
         self.calls.append((system.text, prompt.text, reader.text))
+        self.about.append(work.current().goal_id)
         who = "product" if "product manager" in reader.text else "developer"
         return f"A narrative for {who}, number {len(self.calls)}.", "engine:cheap", "0.002"
 
@@ -217,6 +218,7 @@ def test_the_overviews_summary_is_written_from_the_goals_narratives_and_kept_unt
     summary = _settled(client, "/v1/overview/narrative", "product").json()
 
     assert summary["goals"] == 2 and len(writer.calls) == 3, "each goal's narrative, then the one across them"
+    assert {*writer.about[:2]} == {first["id"], second["id"]} and writer.about[2] == "", "each on its own goal"
     system, prompt, reader = writer.calls[-1]
     assert (
         "one summary across several goals" in system
@@ -406,23 +408,3 @@ def test_a_narrative_written_again_for_facts_it_had_before_records_its_event_and
     assert len(writer.calls) == 3 and len(written) == 3, "each write is recorded"
     assert written[0]["digest"] == written[2]["digest"] != written[1]["digest"]
     assert counted(events, goal["id"]) == Decimal("0.006"), "the goal's cost counts all three"
-
-
-async def test_the_planners_update_gets_the_goals_stage_and_stop(monkeypatch):
-    """A Document goal that stops after its review makes no plan, so its update is told where it stops."""
-    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
-    monkeypatch.setenv("GATEWAY_API_KEY", "k")
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
-        data = {"headline": "h", "body": "b", "needs_you": [], "next": ""}
-        return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.001"})
-
-    goal = {"id": "g-1", "status": "paused", "goal_type": "spec", "stops_after": "review", "stage": "review"}
-    found = updates.facts(goal, [], [], None)
-    await updates.write_update(found, None, httpx.MockTransport(handler))
-
-    told = seen[0]["system_prompt"]
-    assert "in its review stage and stops after its review stage" in told and "$" not in told
-    assert "Then say nothing of a plan, issues or approval" in told

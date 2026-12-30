@@ -17,7 +17,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import ai, errors, outbound, owners, prompts
+from meta_harness import ai, errors, outbound, owners, prompts, spoken
 from meta_harness.events.client import Events
 from meta_harness.inbound import Caller
 from meta_harness.outbound import rules as writing_rules
@@ -41,6 +41,8 @@ RECORD_EVENT_TYPES = (
     "merge_checks",
     "budget_hold",
     "review_hold",
+    "sandbox_wait",
+    "run_moved",
     "operator_message",
     "task_question_answered",
 )
@@ -138,7 +140,17 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Ca
         )
         return task, newest["events"]
 
-    @app.post("/v1/tasks/{task_id}/questions")
+    @app.post(
+        "/v1/tasks/{task_id}/questions",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Asks Muxxy a question about the task, which it answers from the task's record.",
+                ("ask Muxxy about the task", "why did the task stop", "what happened to the task"),
+                takes={"task_id": spoken.Input.task(), "question": spoken.Input.words()},
+                question=True,
+            )
+        ),
+    )
     async def ask(task_id: str, body: QuestionIn, who: Caller = Depends(caller)) -> dict:
         """Answers an operator's question about a task from its record, and records both as task events.
 
@@ -160,5 +172,6 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Ca
             "usd_cost": result.usd,
         }
         events.emit("task_question_asked", {"question": question}, task_id=task_id, actor=who.actor)
-        events.emit("task_question_answered", said, task_id=task_id, actor="muxxy")
+        kept = {**said, "request_id": result.call.request_id}
+        events.emit("task_question_answered", kept, task_id=task_id, actor="muxxy")
         return said

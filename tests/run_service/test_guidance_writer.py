@@ -58,7 +58,7 @@ def test_a_claim_passes_on_once_its_task_has_ended_and_never_on_a_timer(store):
         # A workflow that started under the coding prompt of the release before keeps its name in prepare's result.
         ("o/r", "task", "repo-task-v6", True),
         ("o/r", "task", "plan-v1", False),
-        ("o/r", "review", "review-v8", False),
+        ("o/r", "review", "review-v9", False),
         ("o/r", "fix", "fix-v5", False),
         ("o/r", "review", SECURITY_TEMPLATE, False),
         ("", "task", REPO_TEMPLATE, False),
@@ -104,10 +104,18 @@ async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(
         base="b", files=[{"path": "AGENTS.md", "blob": "x"}], root_path="AGENTS.md", root_blob="x", root_text="# Rules"
     )
 
-    asked = await activities._ask_to_write("[t]", _coding_run(), found)
+    asked = await guidance.ask_to_write("[t]", _coding_run(), found)
 
     assert planner.seen == [("o/r", "x", "# Rules", "t-1")], "the planner is told the file the run read, and the task"
     assert ("- Run make check. (from t-3, t-4)" in asked) is claimed
+
+
+async def test_a_run_whose_waiting_rules_another_task_took_is_asked_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
+    monkeypatch.setattr(activities.clients, "planner", Planner)
+    monkeypatch.setattr(Planner, "repo_guidance_take", lambda self, repo, task_id, ids: [])
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
+    assert await guidance.ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md")) == ""
 
 
 class PlannerWithStandard(Planner):
@@ -146,7 +154,7 @@ async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_roo
         root_blob="x" if written else "",
     )
 
-    asked = await activities._ask_to_write("[t]", _coding_run(), found)
+    asked = await guidance.ask_to_write("[t]", _coding_run(), found)
 
     standard = asked.index("- Do the whole task and nothing more.")
     assert asked.index("Muxxy's rules for design and scope") < standard < asked.index("- Run make check. (from t-3)")
@@ -161,4 +169,4 @@ async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_roo
 
 async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch):
     monkeypatch.setattr(activities.clients, "planner", lambda: pytest.fail("not asked"))
-    assert await activities._ask_to_write("[t]", _coding_run(adds=False), guidance.Guidance()) == ""
+    assert await guidance.ask_to_write("[t]", _coding_run(adds=False), guidance.Guidance()) == ""

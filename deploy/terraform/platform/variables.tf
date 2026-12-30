@@ -24,6 +24,12 @@ variable "subnet_range" {
   default = "10.10.0.0/24"
 }
 
+variable "server_subnet_range" {
+  description = "The added servers' addresses. Outside subnet_range, whose every address reaches the services' ports."
+  type        = string
+  default     = "10.10.1.0/24"
+}
+
 variable "vm_ip" {
   description = "The VM's fixed internal address, which the edge is told."
   type        = string

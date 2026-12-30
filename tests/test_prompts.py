@@ -12,7 +12,7 @@ import meta_harness
 from meta_harness import issue_text, prompts
 from meta_harness.health import assess, summary
 from meta_harness.planner import overview, planning, split_rule, voice
-from meta_harness.run_service import activities, security_review
+from meta_harness.run_service import activities, guidance, security_review
 from meta_harness.run_service.prompt_activities import LOOP_TEMPLATES
 from meta_harness.run_service.shared import DEFAULT_TEMPLATE
 
@@ -126,7 +126,14 @@ def _named_in_code() -> set[str]:
 
 
 # Prompts the release before still renders while a deploy restarts the services. A later pull request deletes them.
-FOR_THE_RELEASE_BEFORE: set[str] = {"goal-update", "goal-update-v2", "goal-update-v3", "next-steps"}
+FOR_THE_RELEASE_BEFORE: set[str] = {
+    "talk",
+    "goal-update",
+    "goal-update-v2",
+    "goal-update-v3",
+    "next-steps",
+    "review-v8",
+}
 
 
 def test_every_prompt_in_the_folder_is_one_the_code_uses():
@@ -146,6 +153,7 @@ def test_every_prompt_in_the_folder_is_one_the_code_uses():
         *voice.PROMPTS,
         *split_rule.PROMPTS,
         *issue_text.PROMPTS,
+        *(kind.asks for kind in guidance.KINDS.values()),
         *_named_in_code(),
         *FOR_THE_RELEASE_BEFORE,
     }
@@ -186,21 +194,27 @@ def test_no_prompt_is_kept_beside_the_code():
     assert not beside, f"prompts live in config/prompts: {beside}"
 
 
+# The modules whose `ask` calls a model. skill_chain's takes the prompts in the places ai.ask does.
+ASKED_THROUGH = ("ai", "skill_chain")
+
+
 def _ai_names(tree: ast.Module) -> tuple[set[str], set[str]]:
-    """The names a module calls ai.ask through: the names it gives the ai module, and those it gives ask itself."""
-    modules, asks = {"ai"}, set()
+    """The names a module asks a model through: the names it gives the modules in ASKED_THROUGH, and those it gives
+    their ask itself."""
+    paths = {f"meta_harness.{name}" for name in ASKED_THROUGH}
+    modules, asks = set(ASKED_THROUGH), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            modules |= {a.asname for a in node.names if a.name == "meta_harness.ai" and a.asname}
+            modules |= {a.asname for a in node.names if a.name in paths and a.asname}
         elif isinstance(node, ast.ImportFrom) and node.module == "meta_harness":
-            modules |= {a.asname or a.name for a in node.names if a.name == "ai"}
-        elif isinstance(node, ast.ImportFrom) and node.module == "meta_harness.ai":
+            modules |= {a.asname or a.name for a in node.names if a.name in ASKED_THROUGH}
+        elif isinstance(node, ast.ImportFrom) and node.module in paths:
             asks |= {a.asname or a.name for a in node.names if a.name == "ask"}
     return modules, asks
 
 
 def _asks(tree: ast.Module) -> list[ast.Call]:
-    """Every call to ai.ask in a module, under whatever name it imports it."""
+    """Every call to ai.ask or skill_chain.ask in a module, under whatever name it imports it."""
     modules, asks = _ai_names(tree)
     return [
         node
@@ -267,7 +281,7 @@ def _is_render(node: ast.AST, rendered: set[str] = frozenset()) -> bool:
 
 
 def _prompt_args(call: ast.Call) -> list[ast.AST]:
-    """The system prompt and the prompt an ai.ask call passes: its fourth and fifth arguments. Arguments it
+    """The system prompt and the prompt a call to a model passes: its fourth and fifth arguments. Arguments it
     spreads with * or ** count as prompts, since no one can read which they are."""
     named = [k.value for k in call.keywords if k.arg in ("system", "prompt") or k.arg is None]
     spread = [a for a in call.args if isinstance(a, ast.Starred)]
@@ -275,7 +289,7 @@ def _prompt_args(call: ast.Call) -> list[ast.AST]:
 
 
 def _breaks(rel: str) -> list[str]:
-    """The ai.ask calls of a module that pass text prompts.render did not return, and whether it renders none."""
+    """The calls to a model in a module that pass text prompts.render did not return, and whether it renders none."""
     tree = ast.parse((SRC / rel).read_text(encoding="utf-8"))
     rendered = _rendered(tree)
     found = [
@@ -291,8 +305,8 @@ def _modules() -> list[str]:
 
 
 def test_a_model_is_asked_only_with_a_prompt_from_the_folder():
-    """A module outside NOT_MOVED passes ai.ask the Prompt prompts.render returned, whole, so the call records
-    which prompt it used (docs/technical-design.md, "Prompts in one folder")."""
+    """A module outside NOT_MOVED passes ai.ask or skill_chain.ask the Prompt prompts.render returned, whole, so the call
+    records which prompt it used (docs/technical-design.md, "Prompts in one folder")."""
     callers = [rel for rel in _modules() if rel not in NOT_MOVED and _asks(ast.parse((SRC / rel).read_text()))]
 
     broken = [line for rel in callers for line in _breaks(rel)]
@@ -328,6 +342,10 @@ def test_a_module_that_moved_its_prompts_leaves_the_list():
         ("def f(s: prompts.Prompt, p: str):\n    ai.ask(w, 'j', m, s, p, S)", True),
         ("def s() -> prompts.Prompt: ...\nai.ask(w, 'j', m, charter.after(s()), prompts.render('b'), S)", False),
         ("def s() -> str: ...\nai.ask(w, 'j', m, s(), prompts.render('b'), S)", True),
+        ("p = prompts.render('a')\nskill_chain.ask(w, 'j', m, charter.after(p), p, S, chain=C)", False),
+        ("skill_chain.ask(w, 'j', m, 's', prompts.render('b'), S, chain=C)", True),
+        ("from meta_harness import skill_chain as chained\nchained.ask(w, 'j', m, 's', 'p', S, chain=C)", True),
+        ("from meta_harness.skill_chain import ask\nask(w, 'j', m, 's', 'p', S, chain=C)", True),
     ],
 )
 def test_the_rule_reads_every_way_a_module_can_ask_a_model(tmp_path, monkeypatch, code, breaks):

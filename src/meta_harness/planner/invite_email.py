@@ -21,6 +21,8 @@ from typing import Any
 
 import psycopg
 from fastapi import Depends, FastAPI
+
+from meta_harness import spoken
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 
@@ -88,13 +90,32 @@ def current(conn: psycopg.Connection) -> dict[str, Any]:
 def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
     """Adds the routes. Every user reads the invite email, and only a sysadmin changes it (access_levels.INVITES)."""
 
-    @app.get("/v1/admin/invite-email")
+    @app.get(
+        "/v1/admin/invite-email",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says the subject and body of the email Muxxy sends to a new user.",
+                (
+                    "what does the invite email say",
+                    "show the invite email",
+                    "read me the invitation email",
+                ),
+            )
+        ),
+    )
     def read(who: str = Depends(operator)) -> dict:
         """The invite email's subject and body, and the names Muxxy fills in."""
         with app.state.pool.connection() as conn:
             return current(conn)
 
-    @app.put("/v1/admin/invite-email")
+    @app.put(
+        "/v1/admin/invite-email",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The subject and body are long text with names Muxxy fills in. A sysadmin edits them on the Invite email page in the admin area."
+            )
+        ),
+    )
     def save(body: InviteEmailIn, who: str = Depends(operator)) -> dict:
         """Save the invite email's subject and body. The next invite sent uses them."""
         reasons = check(body.subject, body.body)
@@ -111,7 +132,19 @@ def register(app: FastAPI, operator: Callable[..., Any], events: Any) -> None:
         events.emit("invite_email_changed", {"subject": saved["subject"], "shipped": False}, actor=who)
         return saved
 
-    @app.delete("/v1/admin/invite-email")
+    @app.delete(
+        "/v1/admin/invite-email",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Goes back to the invite email Muxxy ships with.",
+                (
+                    "reset the invite email",
+                    "use the default invite email",
+                    "go back to the standard invitation",
+                ),
+            )
+        ),
+    )
     def reset(who: str = Depends(operator)) -> dict:
         """Go back to the invite email Muxxy ships with. With none saved, nothing changes."""
         with app.state.pool.connection() as conn:

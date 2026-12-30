@@ -49,7 +49,7 @@ MOVES = {
     "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub.",
     "add_model_key": "Open Settings at Model keys, to add a model key.",
     "edit_issue": "Open the task's issue on the code host, to edit what it asks for.",
-    "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the sandbox.",
+    "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the task sandbox.",
     "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
     # What a task's own page holds a form for: each is a move like any other, drawn by its own panel.
     # One move for both holds: the page's panel draws the control for the budget the hold names (budget_request).
@@ -225,7 +225,7 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("reopen_pull_request", "cancel")
     if situation == "parked_no_pull_request":
         return ("start_over", "cancel")
-    if situation in ("blocked_on_stuck", "blocked_on_unheld"):
+    if situation in ("blocked_on_stuck", "blocked_on_aside", "blocked_on_circle", "blocked_on_unheld"):
         return ("open_goal", "cancel")
     if situation == "blocked_no_goal":
         return ("cancel",)
@@ -441,6 +441,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
         task,
         "review_clean_conflict" if standing.get("review_passed") else situation,
         bool(standing.get("review_conflicts")),
+        standing,
     )
     standing = {**standing, "step": step_of(owner, situation)}
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):
@@ -455,7 +456,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     passed = claim_passed(task)
     if passed:
         offered = [*CLAIMED[passed], *offered]
-    waits = str(task.get("waiting_on") or "")
+    waits = shown.waits_on_person(task)
     offered = [
         move
         for move in offered

@@ -17,7 +17,7 @@ def _as(user: str, role: str = "user") -> dict:
     return {"Authorization": "Bearer svc", "X-MH-Actor": user, "X-MH-Role": role}
 
 
-def test_the_sysadmin_sees_each_users_counts_and_a_regular_user_is_refused():
+def test_the_sysadmin_sees_each_users_counts_and_anyone_else_the_totals_and_their_own_row():
     ana, admin = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"admin-{uuid.uuid4().hex[:6]}@example.com"
     word = f"walrus{uuid.uuid4().hex[:8]}"
     with db.connect(autocommit=True) as conn:
@@ -50,16 +50,25 @@ def test_the_sysadmin_sees_each_users_counts_and_a_regular_user_is_refused():
                 (uuid.uuid4().hex, goal["id"], ana),
             )
 
-        refused = client.get("/v1/sysadmin/users", headers=_as(ana))
-        assert refused.status_code == 403
-
         seen = client.get("/v1/sysadmin/users", headers=_as(admin, "admin"))
         assert seen.status_code == 200, seen.text
+        assert seen.json()["scope"] == "all" and seen.json()["system"]
         hers = next(u for u in seen.json()["users"] if u["email"] == ana)
         assert (hers["goals"], hers["open_goals"], hers["tasks"], hers["running_tasks"]) == (1, 1, 1, 1)
         assert hers["spent_usd"] == "2.50" and hers["key_providers"] == ["openai"] and hers["last_sign_in_at"]
         assert seen.json()["totals"]["running_tasks"] >= 1
         assert word not in seen.text and goal["id"] not in seen.text, "counts only: nothing of her work"
+
+        # A regular user and a Muxxy dev get the same totals and their own row, and learn of no other person.
+        for role in ("user", "muxxy_dev"):
+            own = client.get("/v1/sysadmin/users", headers=_as(ana.upper(), role))
+            assert own.status_code == 200, own.text
+            assert own.json()["scope"] == "own" and own.json()["users"] == [hers] and "system" not in own.json()
+            assert own.json()["totals"] == seen.json()["totals"]
+            assert own.json()["capacity"] == seen.json()["capacity"]
+            assert admin not in own.text
+        nobody = client.get("/v1/sysadmin/users", headers=_as("not-a-user@example.com"))
+        assert nobody.json()["users"] == [] and ana not in nobody.text
 
 
 def test_a_goal_reviewing_its_document_or_stalled_counts_as_open():
@@ -101,17 +110,34 @@ def test_a_goal_reviewing_its_document_or_stalled_counts_as_open():
     assert after["open_goals"] == before["open_goals"] + 1, "so is a sysadmin goal reviewing"
 
 
-def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monkeypatch):
+def test_the_sysadmin_sees_sandboxes_in_use_and_the_work_waiting_only_for_one(monkeypatch):
+    from meta_harness import local_repos
+    from meta_harness.config import store as config_store
     from meta_harness.planner import sysadmin
 
+    # The most at once, as the Scale and cost page says it: the task policy's, and never more than the servers hold.
     monkeypatch.setenv("MH_MAX_SANDBOXES", "8")
-    running, waiting, other = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(3))
+    running, between, waiting, other, smoke = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(5))
     with db.connect(autocommit=True) as conn:
         before = sysadmin.capacity(conn)
         conn.execute(
             "INSERT INTO scheduler.repo_area_lock (repo, area, task_id, expires_at) VALUES "
-            "(%s, 'a', %s, now() + interval '1 hour'), (%s, 'b', %s, now() + interval '1 hour')",
-            (f"test/cap-{running}", running, f"test/cap-{running}", running),
+            "(%s, 'a', %s, now() + interval '1 hour'), (%s, 'a', %s, now() + interval '1 hour'), "
+            "(%s, %s, %s, now() + interval '1 hour')",
+            (
+                *(f"test/cap-{running}", running, f"test/cap-{between}", between),
+                *(str(local_repos.smoke_repo()).lower(), smoke, smoke),
+            ),
+        )
+        # Its two attempts at once hold a slot each, its third waits, and its first gave its slot back.
+        conn.execute(
+            "INSERT INTO scheduler.sandbox_slot (run_id, task_id, asked_at, given_at, released_at) VALUES "
+            "(%s, %s, now(), now(), NULL), (%s, %s, now(), now(), NULL), (%s, %s, now(), NULL, NULL), "
+            "(%s, %s, now(), now(), now()), (%s, %s, now(), now(), NULL)",
+            (
+                *(f"{running}:b", running, f"{running}:c", running, f"{running}:d", running),
+                *(f"{running}:a", running, f"{smoke}:a", smoke),
+            ),
         )
         conn.execute(
             "INSERT INTO scheduler.task_hold (task_id, kind, reason) VALUES (%s, 'system_parallel', 'full'), "
@@ -119,14 +145,20 @@ def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monke
             (waiting, other),
         )
         after = sysadmin.capacity(conn)
-        conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (running,))
+        conn.execute("DELETE FROM scheduler.sandbox_slot WHERE task_id IN (%s, %s)", (running, smoke))
+        conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id IN (%s, %s, %s)", (running, between, smoke))
         conn.execute("DELETE FROM scheduler.task_hold WHERE task_id IN (%s, %s)", (waiting, other))
 
     assert after["sandboxes"] == 8
-    assert after["sandboxes_in_use"] - before["sandboxes_in_use"] == 1, "one task, though it holds two areas"
-    assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 1, (
-        "a task waiting on max_parallel waits for a sandbox; a paused goal's task does not"
+    assert after["sandboxes_in_use"] - before["sandboxes_in_use"] == 2, (
+        "the slots held: none for a task between its runs, and a deploy's smoke task is left out"
     )
+    assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 2, (
+        "the run that waits for a slot and the queued task held only for one; a paused goal's task is not"
+    )
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "200")
+    with db.connect(autocommit=True) as conn:
+        assert sysadmin.capacity(conn)["sandboxes"] == config_store.max_parallel() < 200
     monkeypatch.setenv("MH_MAX_SANDBOXES", "many")
     with db.connect(autocommit=True) as conn:
         assert sysadmin.capacity(conn)["sandboxes"] is None

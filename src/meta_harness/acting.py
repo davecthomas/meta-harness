@@ -29,10 +29,11 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 import httpx
-from psycopg.rows import dict_row
 
 from meta_harness import access_levels, db, github_app, github_user
 from meta_harness import errors
+from meta_harness.planner import rows as goal_rows
+from meta_harness.tasks import rows as task_rows
 
 # How long a goal's operator is remembered, so a loop over many tasks does not ask the database for each.
 HELD_SECONDS = 30.0
@@ -103,16 +104,13 @@ def for_approved_merge(who: str) -> str:
     """The GitHub connection of the sysadmin who approved a change to Muxxy's own repo, for the one call that merges
     it; "" when they are no sysadmin now, or have no connection that works. Only run_service/merge_as.py asks, once the
     gate said whose approval lets the change merge. Every other call goes by `of` and `for_repo`."""
-    from meta_harness.planner import muxxy_devs
+    from meta_harness.planner import github_api, muxxy_devs
 
     with db.session(autocommit=True) as conn:
         if who.lower() not in muxxy_devs.sysadmins(conn):
             return ""
         # A connection is kept under the email the console signed them in with, in any case.
-        row = conn.execute(
-            "SELECT identity FROM planner.github_connection WHERE lower(identity) = lower(%s) AND state = 'connected'",
-            (who,),
-        ).fetchone()
+        row = github_api.working_identity(conn, who)
     return str(row[0]) if row and connected(str(row[0])) else ""
 
 
@@ -123,9 +121,8 @@ def of_goal(goal_id: str | None) -> str:
     held = _held.get(goal_id)
     if held and time.monotonic() - held[0] < HELD_SECONDS:
         return held[1]
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT acts_as, owner, created_by, repos FROM planner.goal WHERE id = %s", (goal_id,))
-        row = cur.fetchone()
+    with db.session(autocommit=True) as conn:
+        row = goal_rows.recorded_access(conn, goal_id)
     who = of(row) if row else ""
     _held[goal_id] = (time.monotonic(), who)
     return who
@@ -155,9 +152,8 @@ def of_task(task_id: str | None) -> str:
     """Whose connection a task uses, by its id (`of_task_row`)."""
     if not task_id:
         return ""
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT goal_id, caller FROM tasks.task WHERE id = %s", (task_id,))
-        row = cur.fetchone()
+    with db.session(autocommit=True) as conn:
+        row = task_rows.goal_and_caller(conn, task_id)
     return of_task_row(row) if row else ""
 
 
@@ -192,8 +188,13 @@ def of_activity(fn: Callable[..., Any], args: Sequence[Any], workflow_task: str 
 def set_for(goal_id: str, identity: str) -> None:
     """Record the operator a goal acts as."""
     with db.session(autocommit=True) as conn:
-        conn.execute("UPDATE planner.goal SET acts_as = %s WHERE id = %s", (identity, goal_id))
+        goal_rows.set_acts_as(conn, goal_id, identity)
     _held.pop(goal_id, None)
+
+
+def forget() -> None:
+    """Drops what is remembered of whom each goal acts as, once a person's role changed (`of`)."""
+    _held.clear()
 
 
 def connected(identity: str) -> bool:

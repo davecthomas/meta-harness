@@ -9,10 +9,11 @@ here touches a database or calls a model.
 import contextlib
 import json
 import re
+from dataclasses import replace
 
 import httpx
 
-from meta_harness import prompts
+from meta_harness import prompts, spend
 from meta_harness import said as plain_words
 from meta_harness.supervisor import failures
 from meta_harness.planner import (
@@ -303,7 +304,7 @@ async def test_at_yolo_an_update_keeps_no_need_for_a_step_muxxy_takes(monkeypatc
     async def now(*_):
         return goal, [], plan, None, [], None, {"goal": {"open_issues": 0}, "issues": []}, "digest"
 
-    async def checked(written):
+    async def checked(written, found):
         return None
 
     def save(goal_id, state, written, version=None):
@@ -393,6 +394,8 @@ async def test_narratives_and_next_steps_are_in_the_planners_voice(monkeypatch):
         return text
 
     monkeypatch.setattr(narratives.outbound, "prepare", as_written)
+    # What the day had spent before the one ledger is read from a table (narratives._before).
+    monkeypatch.setitem(spend._limits, "narratives", replace(spend._limits["narratives"], before=None))
     system = prompts.render("narrative-goal", voice=narratives.voiced())
     facts = prompts.render("goal-facts", facts="{}")
     await narratives.write(system, facts, "The reader: A product manager.", httpx.MockTransport(gateway))

@@ -134,7 +134,7 @@ test("a change that does not wait shows nothing, and asks nothing", async () => 
 test("each finding of the review, a failed check and a refused security review are named", async () => {
   served({
     checks: { state: "failed", failed: ["python tests"], missing: [] }, protected_files: [".github/workflows/deploy.yml"],
-    review: { round: 1, verdict: "changes_requested", summary: "One thing to fix.", findings: [{ index: 0, path: "a.py", line: 4, body: "It counts twice." }, { index: 1, path: "a.py", line: 9, body: "Dismissed.", dismissed: { by: "x" } }], head_sha: "0000000", created_at: "2026-12-02T09:00:00Z" } as unknown as Shown["review"],
+    review: { round: 1, verdict: "changes_requested", summary: "One thing to fix.", findings: [{ index: 0, path: "a.py", line: 4, body: "It counts twice.", purpose: "It counts items.", problem: "A total would be too high.", fix: "Count each once.", plain_ok: true }, { index: 1, path: "a.py", line: 9, body: "Dismissed.", dismissed: { by: "x" } }], head_sha: "0000000", created_at: "2026-12-02T09:00:00Z" } as unknown as Shown["review"],
     security_review: { passed: false, summary: "It prints a key.", findings: [{ path: "deploy.yml", line: 12, body: "Prints the deploy key." }], reviewer: "x", reviewed_at: "2026-12-02T09:00:00Z", current: true },
     approved: { by: "dave@example.com", yolo: false, at: "2026-12-01T10:00:00Z", head_sha: "1", ended: "The change got a new commit.", changed_since: ["a.py"] },
   });
@@ -145,9 +145,16 @@ test("each finding of the review, a failed check and a refused security review a
   expect(fact("Protected files")).toBe(".github/workflows/deploy.yml");
   expect(fact("Earlier approval")).toContain("The change got a new commit.Changed since:a.py");
   expect(panel).toContain("Muxxy's review left 1 finding on an earlier commit");
-  expect(panel).toContain("a.py:4 It counts twice.");
+  const [ours, security] = within(screen.getByTestId("approval")).getAllByTestId("review-finding");
+  expect(within(ours).getAllByTestId("plain-line")[1].textContent).toContain("The problem: A total would be too high.");
+  expect(ours.textContent).toContain("a.py:4");
+  expect(ours.textContent).toContain("It counts twice.");
   expect(panel).not.toContain("Dismissed.");
-  expect(panel).toContain("The security review refused itIt prints a key.deploy.yml:12 Prints the deploy key.");
+  expect(panel).toContain("The security review refused itIt prints a key.");
+  // A security review's finding has no plain lines, so its evidence is open.
+  expect((within(security).getByText("More detail").closest("details") as HTMLDetailsElement).open).toBe(true);
+  expect(security.textContent).toContain("deploy.yml:12");
+  expect(security.textContent).toContain("Prints the deploy key.");
 });
 
 test("a security review of an earlier commit says so, and one Muxxy cannot place says only that it is the last", async () => {

@@ -338,12 +338,12 @@ def test_a_service_that_fails_its_health_check_rolls_the_update_back_to_its_unit
 
     assert code == 3, "3 tells the startup script the previous commit is back and healthy"
     assert head == previous
-    # The update stopped at the planner: the scheduler and worker never ran the new commit.
+    # The update stopped at the planner: the later services never ran the new commit.
     assert _starts(calls) == [f"start mh-{name}@1 {new}" for name in ("events", "tasks", "planner")] + [
         f"start mh-{name} {previous}" for name in ("events", "tasks", "planner")
     ], "the rollback put those three back, in order, on the previous commit"
     assert f"deps {previous}" in calls
-    assert not any("mh-scheduler" in c or "mh-worker" in c for c in calls)
+    assert not any(f"mh-{name}" in call for name in ("scheduler", "worker") for call in calls)
     assert calls[0] == "window started" and calls[-1] == "window ended rolled_back"
 
 
@@ -752,6 +752,16 @@ def test_each_service_slot_shares_its_port_and_listens_on_the_own_port_the_updat
     own = re.search(r"--own (\S+)$", start).group(1)
     assert (own.replace("%i", "1"), own.replace("%i", "2")) == (one, two)
     assert len({shared, one, two}) == 3
+    local = (ROOT / "scripts/services.sh").read_text()
+    assert f'"{name} {shared} uv run mh {name} serve --port {shared}"' in local
+    sample = (ROOT / "samples/temporal-run-task/stack.sh").read_text()
+    assert f"{name}) port={shared} ;;" in sample
+    assert shared in sample.split("for port in ")[1].split(";")[0].split()
+
+
+def test_the_sample_restarts_the_same_services_in_deploy_order() -> None:
+    sample = (ROOT / "samples/temporal-run-task/stack.sh").read_text()
+    assert f"for service in {' '.join(SERVICES_NAMES)}; do" in sample
 
 
 def test_a_swap_stops_a_slot_that_was_restarting_so_only_the_new_one_stays_enabled(tmp_path):

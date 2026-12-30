@@ -103,7 +103,7 @@ def test_a_non_admin_cannot_change_configuration_use_the_kill_switch_or_open_adm
     assert client.put("/v1/config/tiers", json={}).status_code == 403
     assert client.post("/v1/config/tiers/rollback", json={}).status_code == 403
     assert client.post("/v1/kill-switch", json={"engaged": True}).status_code == 403
-    assert client.get("/v1/admin/deploys").status_code == 403
+    assert client.get("/v1/admin/cloud").status_code == 403
     assert seen == []
     assert client.get("/v1/config/tiers").status_code == 200, "reading stays open to every operator"
     assert client.get("/v1/kill-switch").status_code == 200
@@ -156,6 +156,41 @@ def test_an_admin_changes_configuration_and_reads_what_is_deployed(tmp_path, mon
     deployed = client.get("/v1/admin/deploys").json()
     assert (deployed["commit"], deployed["revision"]) == ("4a286e3", "mh-edge-00042-abc")
     assert [r.url.path for r in seen] == ["/v1/config/tiers"]
+
+
+def test_everyone_reads_what_is_deployed_and_only_an_admin_where_it_runs(tmp_path, monkeypatch):
+    """The project, region and zone lead into the VM, the logs and the secrets, so the Deploys page's answer, which
+    everyone reads, leaves them out."""
+    monkeypatch.setenv("MH_COMMIT", "4a286e3")
+    monkeypatch.setenv("K_REVISION", "mh-edge-00042-abc")
+    where = {"project": "example-project", "region": "us-central1", "zone": "us-central1-a"}
+    for name, value in where.items():
+        monkeypatch.setenv(f"MH_{name.upper()}", value)
+    ann, _ = _edge(tmp_path, identity="ann@example.com", operators=OPERATORS, admins=("dave@example.com",))
+    (tmp_path / "dave").mkdir()
+    dave, _ = _edge(tmp_path / "dave", identity="dave@example.com", operators=OPERATORS, admins=("dave@example.com",))
+
+    for client in (ann, dave):
+        deployed = client.get("/v1/admin/deploys")
+        assert deployed.status_code == 200 and set(deployed.json()) == {"version", "commit", "revision"}
+    refused = ann.get("/v1/admin/cloud")
+    assert refused.status_code == 403 and "example-project" not in refused.text
+    assert dave.get("/v1/admin/cloud").json() == {**where, "servers": []}
+    monkeypatch.setenv("MH_ADDED_SERVERS", "mh-server-1,mh-server-12")
+    assert dave.get("/v1/admin/cloud").json()["servers"] == [
+        {"name": "mh-server-1", "said": "Server 1"},
+        {"name": "mh-server-12", "said": "Server 12"},
+    ]
+
+
+def test_a_bad_list_of_added_servers_is_named_at_startup_and_adds_no_link(tmp_path, monkeypatch):
+    from meta_harness import fallback
+
+    monkeypatch.setenv("MH_ADDED_SERVERS", "mh-server-1,mh-vm")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    client, _ = _edge(tmp_path, identity="dave@example.com", operators=OPERATORS, admins=("dave@example.com",))
+    assert fallback.DEFAULTED["MH_ADDED_SERVERS"]["fix"] == "Run the deploy again, which sets it"
+    assert client.get("/v1/admin/cloud").json()["servers"] == []
 
 
 def test_an_admin_who_is_not_an_operator_stops_the_edge_naming_the_setting(tmp_path):
@@ -771,6 +806,12 @@ def test_version_names_the_version_and_the_deployed_commit(tmp_path, monkeypatch
     assert seen == []
 
 
+def test_the_gateways_version_comes_from_the_planner(tmp_path):
+    client, seen = _edge(tmp_path)
+    assert client.get("/v1/version/gateway").status_code == 200
+    assert [(r.url.port, r.url.path) for r in seen] == [(8303, "/v1/version/gateway")]
+
+
 NEW_ORIGIN = "https://octofusion-ai.web.app"
 
 
@@ -822,7 +863,7 @@ def test_the_sysadmin_console_is_for_the_accounts_the_deployment_names_and_no_ot
     (tmp_path / "ann").mkdir()
     ann, reached = _edge(tmp_path / "ann", identity="ann@example.com", operators=both, sysadmins=("dave@example.com",))
     assert ann.get("/v1/me").json()["roles"] == ["operator"]
-    for path in ("/v1/sysadmin/users", "/v1/admin/users"):
+    for path in ("/v1/sysadmin/users/activity", "/v1/admin/users"):
         refused = ann.get(path)
         assert refused.status_code == 403
         assert (
@@ -941,7 +982,7 @@ def test_a_sysadmin_views_the_console_as_a_regular_user_and_switches_back(tmp_pa
     }
     # The edge refuses what only an admin may do, and tells the services this is a regular user.
     assert client.get("/v1/admin/users").status_code == 403
-    assert client.get("/v1/admin/deploys").status_code == 403
+    assert client.get("/v1/admin/cloud").status_code == 403
     assert client.put("/v1/config/tiers", json={}, headers={"origin": ORIGIN}).status_code == 403
     seen.clear()
     assert client.get("/v1/goals").status_code == 200

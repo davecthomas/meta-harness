@@ -154,14 +154,14 @@ AUDIT_TYPES = (
 def test_audit_gives_each_reader_the_changes_by_people_they_read():
     """A user and a Muxxy dev read the kill switch turned on or off, and a configuration saved of a kind they read.
     None of them reads a user invited, a role changed or access ended, nor a configuration of a kind they cannot
-    read: the trust numbers, the machine prices, and System health's settings for a user. A sysadmin reads every
+    read: the trust numbers, the other harnesses, and System health's settings for a user. A sysadmin reads every
     one. Each is about no goal, so this is the events rule's own (owners.event_clause), not the console's."""
     mark = uuid.uuid4().hex[:8]
     sent = [
         ("config_changed", 1, {"kind": "repos", "version": 2, "origin": "edit", "note": mark}),
         ("config_changed", 1, {"kind": "advanced", "version": 3, "origin": "edit", "note": mark}),
         ("config_changed", 1, {"kind": "system_health", "version": 4, "origin": "edit", "note": mark}),
-        ("config_changed", 1, {"kind": "machine_prices", "version": 5, "origin": "edit", "note": mark}),
+        ("config_changed", 1, {"kind": "other_harnesses", "version": 5, "origin": "edit", "note": mark}),
         ("config_changed", 1, {"kind": "trust", "version": 6, "origin": "edit", "note": mark}),
         ("kill_switch_changed", 1, {"engaged": True, "reason": mark}),
         ("user_invited", 2, {"email": f"{mark}@example.com", "role": "user"}),

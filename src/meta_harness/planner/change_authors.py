@@ -30,6 +30,8 @@ from meta_harness import db, logins, owners
 from meta_harness.config import trust as settings
 from meta_harness.planner import copies, muxxy_devs, trust
 from meta_harness.planner.tracker import Tracker
+from meta_harness.tasks import approvals
+from meta_harness.tasks import rows as task_rows
 from meta_harness.trackers import own
 from meta_harness.trackers.base import TrackerError, scheme_of
 from meta_harness.work import Work
@@ -127,8 +129,8 @@ def task_of(conn: psycopg.Connection, task_id: str) -> dict[str, Any] | None:
             "SELECT t.id, t.repo, t.pr_url, t.external_ref, t.goal_id, g.owner, g.created_by, g.audience, "
             "l.ref IS NOT NULL AS linked, COALESCE(l.run_anyway OR l.picked, false) AS read_by_owner, "
             "COALESCE(a.steered_by, '{}') AS steered_by "
-            "FROM tasks.task t LEFT JOIN planner.goal g ON g.id = t.goal_id "
-            "LEFT JOIN tasks.approval a ON a.task_id = t.id "
+            "FROM (" + task_rows.TASKS_TO_JOIN + ") t LEFT JOIN planner.goal g ON g.id = t.goal_id "
+            "LEFT JOIN (" + approvals.APPROVALS_TO_JOIN + ") a ON a.task_id = t.id "
             "LEFT JOIN planner.issue_link l ON l.ref = t.external_ref AND l.goal_id = t.goal_id WHERE t.id = %s",
             (task_id,),
         ).fetchone()

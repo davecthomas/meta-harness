@@ -32,6 +32,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
+from meta_harness import spoken
 from meta_harness import access_levels, db, errors, owners, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import goal_moves, goal_types, store
@@ -97,6 +98,16 @@ def title(label: str) -> str:
 
 def statement(label: str) -> str:
     return f"Fix each open issue labeled {label} as it appears."
+
+
+def with_statement(data: Any) -> Any:
+    """A new goal's request with a watching goal's statement, when it watches a label and leaves the statement
+    out: its words come from its label, so a caller that is not New goal need not know them. Any other request
+    as it came."""
+    if not isinstance(data, dict) or "statement" in data or not data.get("watch"):
+        return data
+    label = data.get("label")
+    return {**data, "statement": statement(label)} if isinstance(label, str) and label else data
 
 
 def refuse_new(label: str | None, max_usd: Any, from_text: bool, stop: str) -> None:
@@ -223,10 +234,14 @@ def _time(value: Any) -> datetime:
     return found if found.tzinfo else found.replace(tzinfo=UTC)
 
 
-def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: int | None = None) -> dict[str, Any] | None:
-    """The goal's watch as its page shows it, with `last`; None for a goal that watches nothing. held: how many
-    issues the goal holds, counted where its board counts them, so the line and the board agree. Events that
-    cannot be read leave `last` null and `unread` true, and the goal is still shown."""
+def took_in(
+    goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: Callable[[], int]
+) -> dict[str, Any] | None:
+    """What a watching goal took in, as its page shows it: `last`, `held` and `unread`; None for a goal that watches
+    nothing. It is a key of its own, never part of the goal's `watch`: every list serves `watch` too, and the console
+    puts a list's row over the page's read key by key, which would lose it. held: counts the issues the goal holds,
+    where its board counts them, so the line and the board agree. Events that cannot be read leave `last`
+    null and `unread` true, and the goal is still shown."""
     if not goal.get("watch"):
         return None
     try:
@@ -236,7 +251,15 @@ def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: int 
         last, unread = None, True
     else:
         unread = False
-    return {**goal["watch"], "read_at": goal["watch"].get("read_at"), "last": last, "held": held, "unread": unread}
+    return {"last": last, "held": held(), "unread": unread}
+
+
+WATCH_SPOKEN = spoken.Spoken(
+    "Starts the goal's watch again, or stops it so it ends once its issues are done.",
+    ("watch the goal's label again", "stop watching the goal's label", "switch the goal's watch {on}"),
+    takes={"goal_id": spoken.Input.goal(), "on": spoken.Input.switch()},
+    at_once=True,
+)
 
 
 def register(
@@ -250,7 +273,7 @@ def register(
     """look: looks at a watching goal's label now, behind the request (label_watch.look). served(goal_id): the
     goal as its own read serves it (service.py), which the route answers."""
 
-    @app.post("/v1/goals/{goal_id}/watch")
+    @app.post("/v1/goals/{goal_id}/watch", openapi_extra=spoken.route(WATCH_SPOKEN))
     async def set_watch(goal_id: str, body: WatchSet, who: str = Depends(operator)) -> dict:
         """Stops the goal's watch, or starts it again while the goal is open, and records goal_watch_set. A
         watch that starts again looks at its label at once. 409 for a goal that ended, or when another open

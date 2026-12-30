@@ -1,4 +1,4 @@
-import { Anchor, Popover, Text, UnstyledButton } from "@mantine/core";
+import { Anchor, Popover, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -166,12 +166,13 @@ function local(text: string, until?: string | null): string {
   return text.replace(utc, timeWithZone(at));
 }
 
-// The one fold for text as written: a recorded reason, a model's id, an error's message. Closed until opened.
-export function Details({ children, label = "Details" }: { children: ReactNode; label?: string }) {
+// The one fold for text as written: a recorded reason, a model's id, an error's message. Closed until opened, unless
+// open. drawn: the page draws what it holds, such as a finding's evidence, so that keeps its own size and color.
+export function Details({ children, label = "Details", open = false, drawn = false }: { children: ReactNode; label?: string; open?: boolean; drawn?: boolean }) {
   return (
-    <details data-testid="said-details" style={{ marginTop: 4 }}>
+    <details data-testid="said-details" open={open} style={{ marginTop: 4 }}>
       <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)", color: "var(--mantine-color-dimmed)" }}>{label}</summary>
-      <Text size="xs" c="dimmed" style={WRITTEN}>{children}</Text>
+      {drawn ? <Stack gap={4} mt={4}>{children}</Stack> : <Text size="xs" c="dimmed" component="div" style={WRITTEN}>{children}</Text>}
     </details>
   );
 }

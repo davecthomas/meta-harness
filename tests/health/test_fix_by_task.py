@@ -344,3 +344,23 @@ def test_a_tasks_merges_that_cannot_be_read_wait_for_the_next_pass(conn, caplog)
     assert f"could not read the merges of task {task}" in caplog.text
     # With no events at all, it waits too.
     assert verifying.follow_tasks(None, MERGED) == [] and _row(conn)["state"] == rules.FIXING
+
+
+def test_the_goal_that_holds_an_issue_is_named_when_it_is_not_the_one_that_fixed_it(conn) -> None:
+    assert verifying._holder(REF, "g-0000000000aa") == ""
+    goal = _watching(conn)
+    _take_in(conn, goal)
+    assert (verifying._holder(REF, "g-0000000000aa"), verifying._holder(REF, goal)) == (goal, "")
+    # A goal that let the issue go holds it no longer.
+    planner_store.drop_ref(conn, goal, REF)
+    assert verifying._holder(REF, "g-0000000000aa") == ""
+
+
+def test_the_titles_of_the_goals_and_tasks_a_problem_names_are_read_by_id(conn) -> None:
+    titled, untitled = _watching(conn), _watching(conn)
+    conn.execute("UPDATE planner.goal SET title = 'Fix what is filed' WHERE id = %s", (titled,))
+    task = _task(conn, titled)
+    conn.execute("UPDATE tasks.task SET name = 'the update' WHERE id = %s", (task,))
+    named = [titled, untitled, task, "t-000000000000"]
+    assert filing.titles(named) == {titled: "Fix what is filed", task: "Fix the update"}
+    assert filing.titles(named, with_names=True)[task] == "Fix the update · the update"

@@ -2,15 +2,12 @@
 
 A pull request skips a check its change cannot alter:
 
-- `docs`: every changed file is documentation that no test, build or image reads. It skips every check.
+- `docs`: every changed file is documentation, such as AGENTS.md, that no test, build or image reads. It skips every
+  check.
 - `console`: every one is the console's source or such documentation. Only the console's own check runs. It then also
   runs every Python test that reads the console's source, the files marked console_source, such as the slop scan of
   its strings (tests/outbound/test_fixed_strings.py) and the rule that no page decides from a record's raw fields
   (tests/planner/test_needs.py).
-- `skip`: every one is the console's source or prose a check reads, such as AGENTS.md. It skips the two slow checks,
-  the zero-cost end-to-end check and the sandbox's run of this repo's checks. Both prove the run path: the RunTask
-  workflow, the sandbox image, the egress proxy and the services under them, which such a change cannot alter. They
-  cost four to six minutes that a task's review then waits on.
 - `run`: anything else, and a change with no files listed. Every check runs, except the sandbox's run of this
   repo's checks when the change touches none of the files that check is about (`touches_the_sandbox`).
 
@@ -30,29 +27,19 @@ import sys
 import main_checks
 
 # The jobs each scope skips, by name.
-SLOW = ("zero-cost end-to-end check", "sandbox runs this repo's checks")
 NOT_THE_CONSOLES = (
-    *SLOW,
+    "zero-cost end-to-end check",
+    "sandbox runs this repo's checks",
     "harness server tests",
     "control plane tests",
     "type errors this change adds",
     "what this change adds unchecked",
 )
-SKIPS = {"docs": (*NOT_THE_CONSOLES, "console web app"), "console": NOT_THE_CONSOLES, "skip": SLOW, "run": ()}
+SKIPS = {"docs": (*NOT_THE_CONSOLES, "console web app"), "console": NOT_THE_CONSOLES, "run": ()}
 
-# The console's source, and prose. Not the console's package files or build settings: a dependency or a build
-# change is one the sandbox can meet differently.
-SAFE_PREFIXES = ("console/src/", "docs/")
-SAFE_FILES = ("README.md", "AGENTS.md")
-# Prose no check reads. Not AGENTS.md: tests/planner/test_needs.py reads it.
+# Prose no check reads: tests/test_deploy.py fails a test that reads it.
 DOCS_PREFIXES = ("docs/",)
-DOCS_FILES = ("README.md",)
-
-
-def needs_slow_checks(paths: list[str]) -> bool:
-    """False only for a change that touches nothing but the console's source and the docs."""
-    changed = [path.strip() for path in paths if path.strip()]
-    return not changed or not all(path.startswith(SAFE_PREFIXES) or path in SAFE_FILES for path in changed)
+DOCS_FILES = ("README.md", "AGENTS.md")
 
 
 def only_docs(paths: list[str]) -> bool:
@@ -61,6 +48,8 @@ def only_docs(paths: list[str]) -> bool:
     return bool(changed) and all(path.startswith(DOCS_PREFIXES) or path in DOCS_FILES for path in changed)
 
 
+# Not the console's package files or build settings: a dependency or a build change is one the sandbox can meet
+# differently.
 CONSOLE_PREFIXES = ("console/src/", *DOCS_PREFIXES)
 
 
@@ -113,12 +102,12 @@ def skips(paths: list[str]) -> list[str]:
 
 
 def scope(paths: list[str]) -> str:
-    """`docs`, `console`, `skip` or `run`, as the module docstring says."""
+    """`docs`, `console` or `run`, as the module docstring says."""
     if only_docs(paths):
         return "docs"
     if only_console(paths):
         return "console"
-    return "run" if needs_slow_checks(paths) else "skip"
+    return "run"
 
 
 def git(*args: str) -> str:

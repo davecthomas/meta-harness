@@ -124,34 +124,54 @@ const OPUS = "claude:claude-opus-5-5";
 const SONNET = "claude:claude-sonnet-5-5";
 const HAIKU = "claude:claude-haiku-5-5";
 const EMBEDDING = "openai:text-embedding-3-small";
+const VOICE = "openai-realtime:voice";
+const CATALOG = {
+  read_at: NOW, service_version: "3.4.0", library_version: "4.24.0",
+  provider_setup: {
+    anthropic: { configured: true, setting: "ANTHROPIC_API_KEY" },
+    openai: { configured: true, setting: "OPENAI_API_KEY" },
+    google: { configured: false, setting: "GOOGLE_GEMINI_API_KEY" },
+    bedrock: { configured: false, setting: null },
+  },
+  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions", "gemini:example", "bedrock:example"].map((name) => ({
+    name, provider: name.startsWith("claude:") ? "anthropic" : name.startsWith("gemini:") ? "google" : name.startsWith("bedrock:") ? "bedrock" : "openai",
+    engine: name.split(":")[0], model: name.split(":")[1] ?? "",
+    kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
+    standing: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
+    input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
+    description: name === SONNET ? "Writes and reviews code across several files and explains how the changes fit together." : "For short tasks.",
+    description_url: `https://example.org/models/${name}`,
+    coding_output_limit: name === OPUS || name === SONNET ? 8192 : null,
+  })),
+  engines: [{ engine: "openai-decisions", provider: "openai", lists_models: true }, { engine: "claude", provider: "anthropic", lists_models: true }],
+};
 const AI_MODELS = {
-  allowed: ["openai-decisions", OPUS, SONNET, HAIKU],
+  allowed: ["openai-decisions", OPUS, SONNET, HAIKU, EMBEDDING, VOICE],
   router: {
     tiers: [
-      { name: "easy", description: "Config, copy, a one-file edit.", models: [`harness:pi-lean/${SONNET}`, `harness:pi-lean/${OPUS}`], allowed: [SONNET, OPUS], thinking: "medium" },
-      { name: "standard", description: "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks.", models: [`harness:pi-lean/${OPUS}`, `harness:pi-lean/${SONNET}`], allowed: [OPUS, SONNET], thinking: "medium" },
-      { name: "complex", description: "Work that spans services, a database migration, a workflow change or security-sensitive code.", models: [`harness:pi-careful/${OPUS}`], allowed: [OPUS], thinking: "high" },
+      { name: "easy", description: "Config, copy, a one-file edit.", models: [`harness:pi-lean/${SONNET}`, `harness:pi-lean/${OPUS}`], thinking: "medium" },
+      { name: "standard", description: "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks.", models: [`harness:pi-lean/${OPUS}`, `harness:pi-lean/${SONNET}`], thinking: "medium" },
+      { name: "complex", description: "Work that spans services, a database migration, a workflow change or security-sensitive code.", models: [`harness:pi-careful/${OPUS}`], thinking: "high" },
     ],
     classifier: { engine: "openai-decisions", min_confidence: 0.7, fallbacks: [{ engine: "claude", model: "claude-haiku-5-5" }] },
     default_tier: "standard",
     on_exhausted: "escalate",
   },
   jobs: {
-    plan: { profile: "pi-plan", allowed: [OPUS, SONNET], models: [OPUS] },
-    pr_review: { profile: "pi-review", allowed: [OPUS, SONNET], models: [OPUS, SONNET] },
-    report: { allowed: [HAIKU, SONNET], models: [HAIKU] },
-    similar_goals: { allowed: [EMBEDDING], models: [EMBEDDING] },
+    plan: { profile: "pi-plan", models: [OPUS] },
+    pr_review: { profile: "pi-review", models: [OPUS, SONNET] },
+    report: { models: [HAIKU] },
+    similar_goals: { models: [EMBEDDING] },
   },
 };
 const AI_MODEL_JOBS = {
   jobs: [
-    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: false },
+    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: true },
     { key: "pr_review", name: "Review a pull request", does: "Reads a task's pull request and gives a verdict with findings.", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
-    { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },
-  ],
-  known: [OPUS, SONNET, HAIKU],
-  embedding: EMBEDDING,
+    { key: "similar_goals", name: "Search goals", does: "Turns a search and each goal's title and description into numbers, to find the goals closest in meaning", tool: "", fallback: false, optional: false, many: false },
+  ].map((job) => ({ ...job, catalog: job.key === "similar_goals" ? "embedding" : "completions" })),
+  to_replace: [{ model: CATALOG.models[2], used_by: ["Report on work", "the classifiers"], choices: [CATALOG.models[1], CATALOG.models[0]] }],
 };
 const BASH_ALLOW = ["cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "git", "uv", "npm", "make"];
 const PROFILES = {
@@ -180,14 +200,16 @@ const KINDS: [string, string, string][] = [
   ["system_health", "System health", "How Muxxy files and fixes its own defects, and what those fixes may spend."],
   ["trust", "Trust", "When a Muxxy dev's changes to Muxxy's own repo merge with no second person."],
   ["other_harnesses", "Other harnesses", "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost."],
-  ["machine_prices", "Machine prices", "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page."],
+  ["machine_prices", "Machine prices", "The servers Muxxy can run on and what each costs per hour, for the Scale and cost page."],
 ];
-const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS };
+// The Advanced settings saved: auto-scaling is on, with room for two added servers.
+const ADVANCED = { autoscale: true, added_servers_month_usd: 600 };
+const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS, advanced: ADVANCED };
 // A kind's versions, newest first: the AI models have an edit over the seed, every other kind only its seed.
 function configVersions(kind: string) {
   const seed = { kind, version: 1, document: DOCUMENTS[kind] ?? {}, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
   if (kind !== "ai_models") return [seed];
-  return [{ ...seed, version: 2, document: AI_MODELS, edited_by: "operator@example.com", note: "Review pull requests with a second model after the first", origin: "edit", created_at: NOW }, { ...seed, document: { ...AI_MODELS, jobs: { ...AI_MODELS.jobs, pr_review: { profile: "pi-review", allowed: [OPUS], models: [OPUS] } } } }];
+  return [{ ...seed, version: 2, document: AI_MODELS, edited_by: "operator@example.com", note: "Review pull requests with a second model after the first", origin: "edit", created_at: NOW }, { ...seed, document: { ...AI_MODELS, jobs: { ...AI_MODELS.jobs, pr_review: { profile: "pi-review", models: [OPUS] } } } }];
 }
 
 // The sysadmin's pages: the console's users and how much each uses Muxxy, the invite, the public pages, the
@@ -264,7 +286,8 @@ const PUBLIC_PAGES = {
     { name: "terms", title: "Terms of service", path: "/terms", body: "# Terms of service\n\nYou are responsible for the repositories you connect and the work you merge.\n", shipped: false, saved_by: "operator@example.com", saved_at: NOW },
   ],
 };
-const DEPLOYED = { version: "1.0.0", commit: "abc1234def5678", revision: "mh-edge-00042-xyz", project: "example-project", region: "us-central1", zone: "us-central1-a" };
+const DEPLOYED = { version: "1.0.0", commit: "abc1234def5678", revision: "mh-edge-00042-xyz" };
+const CLOUD = { project: "example-project", region: "us-central1", zone: "us-central1-a" };
 const problem = (more: Record<string, unknown>) => ({
   signature: "sig-cap", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-1 reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested", applies: true, applies_reason: "",
@@ -286,6 +309,16 @@ const HEALTH = {
       cause: { key: "app-permission", title: "The GitHub App cannot change workflow files", remedy: "Give the GitHub App the workflows permission on the repo." },
       open_fix: { label: "Open the GitHub App's settings", href: "https://github.com/settings/installations" },
     }),
+  ],
+};
+// The Health page's Events part (health/event_checks.py): one line is not good and names its problem's card.
+const HEALTH_EVENTS = {
+  arrival: { good: true, at: NOW, says: "", signature: "", seconds: 0.3 },
+  loss: { good: false, at: NOW, says: "events this service recorded were lost: 3 (task_created)", signature: "sig-permission" },
+  changes: { good: true, at: NOW, says: "", signature: "" },
+  passes: [
+    { name: "goal turn", on: [], why: "It reads every goal at each turn.", by_event: 0, by_timer: 1240, last_ran: NOW, last_error: "" },
+    { name: "label watch", on: ["config_changed", "goal_created"], why: "", by_event: 3, by_timer: 12, last_ran: NOW, last_error: "the tracker did not answer" },
   ],
 };
 // The Self-healing system (planner/self_healing.py): what New goal's card sets, with no open goal watching the label, so
@@ -348,18 +381,77 @@ function harnesses(q: URLSearchParams) {
     ],
   };
 }
-const scaleSize = (machine_type: string, vcpus: number, memory_gib: number, usd_per_hour: number, slots: number, waits: number, current = false) => ({
-  machine_type, vcpus, memory_gib, usd_per_hour, slots, vm_per_day: Math.round(usd_per_hour * 24 * 100) / 100,
-  per_day: Math.round((usd_per_hour * 24 + 6.2) * 100) / 100, per_month: Math.round((usd_per_hour * 24 + 6.2) * 30.4), per_task: Math.round(((usd_per_hour * 24 + 6.2) * 7 / 23) * 100) / 100, waits, current,
+// What Muxxy costs with a number of added servers, each with 7 task sandboxes beside the main server's 8, and $188 per
+// month of AI and other cloud.
+const scaleCost = (servers: number) => {
+  const servers_per_month = Math.round((542.57 + 278.82 * servers) * 100) / 100;
+  const per_month = servers_per_month + 188.48;
+  return { servers, slots: 8 + 7 * servers, servers_per_month, per_month, per_task: Math.round((per_month / 30.4 * 7 / 23) * 100) / 100 };
+};
+// 28 days of demand, the first 5 with no record, and two that wanted 14 task sandboxes: one before the added servers, when
+// the main server alone ran 8, and one after.
+const scaleDays = Array.from({ length: 28 }, (_, n) => {
+  const recorded = n >= 5;
+  const wanted = !recorded ? 0 : n === 16 || n === 22 ? 14 : (n * 5) % 9;
+  const slots = n <= 12 ? 12 : n < 20 ? 8 : 22;
+  const day = new Date(Date.UTC(2026, 10, 4 + n)).toISOString().slice(0, 10);
+  return { day, recorded, demand: wanted, alive: Math.min(wanted, slots), waiting: Math.max(wanted - slots, 0), slots, waited_minutes: wanted > slots ? 34 : 0 };
 });
+const cameFrom = scaleDays.filter((d) => d.demand === 14).map((d) => ({ day: d.day, demand: d.demand }));
+const GB = 1024 ** 3;
+const SCALE_NOW = { sandboxes: 4, limit: 22, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the main server", since: "2026-12-01T15:00:00Z", until: null } };
+// Three servers: one ready, one that takes no run and one being removed. The first task's second task sandbox checks
+// its repo's default branch, and two runs wait.
+const IN_SANDBOX = ["Export the report as CSV", "Read the time zone from the profile", "Retry a failed upload", "Name the owner on each row", "Sort the list by date"];
+function scaleServers(all: ReturnType<typeof tasks>) {
+  const since = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const run = (n: number, minutes: number, more: { base_check?: boolean; waits?: boolean } = {}) => {
+    const status = more.waits ? "queued" : "running";
+    // A task with two task sandboxes has run since the first of them.
+    const runs = { run_seconds: 0, running_since: more.waits ? null : since(n ? minutes : 64) };
+    const task = { ...all[0], id: `t-1${n}`, external_ref: `github:o/r#1${n}`, title: IN_SANDBOX[n], status, shown: status, status_reason: null, pr_url: null, standing: null, ...runs };
+    return { run_id: more.base_check ? `${task.id}-base` : `${task.id}:run-1`, since: since(minutes), task, owner: ["Ada", "Grace"][n % 2], base_check: !!more.base_check };
+  };
+  const server = (name: string, room: number, state: string, runs: ReturnType<typeof run>[], why = "") => ({ key: name === "Main server" ? "control" : name.replace("Server ", "mh-server-"), name, machine_type: "e2-highmem-8", usd_per_month: 278.82, room, state, why, in_use: runs.length, runs });
+  return {
+    servers: [
+      { ...server("Main server", 8, "ready", [run(0, 64), run(0, 61, { base_check: true }), run(1, 12)]), machine_type: "e2-highmem-16", usd_per_month: 542.57 },
+      server("Server 1", 7, "not_ready", [], "its disk is almost full"),
+      server("Server 2", 7, "finishing", [run(2, 131)]),
+    ],
+    waiting: [run(3, 4, { waits: true }), run(4, 1, { waits: true })],
+    waiting_total: 2,
+  };
+}
 const SCALE = {
-  from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
-  busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
-  ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
-  sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
+  demand: {
+    days: scaleDays, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
+    marks: [
+      { at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, label: "e2-highmem-16, 8 task sandboxes", short: "e2-highmem-16", change: "n2-standard-48, 12 task sandboxes to e2-highmem-16, 8 task sandboxes" },
+      { at: "2026-11-24T12:00:00Z", machine_type: "e2-highmem-16", slots: 22, label: "3 servers, 22 task sandboxes", short: "3 servers", change: "1 server, 8 task sandboxes to 3 servers, 22 task sandboxes" },
+    ],
+  },
+  // The last 7 of those days: 14 wanted at the busiest, of the 22 there are now, and more free each day since.
+  headroom: { percent: 36.36, busiest: 14, room: 22, days: 7, low: false, per_day: 6.01 },
+  memory: { runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit: 3 },
+  resizes: [
+    { at: "2026-12-01T12:00:00Z", added: [], removed: ["Server 2"], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: null, asked_by: "auto-scaling", outcome: null, tries: 0 },
+    { at: "2026-11-30T12:00:00Z", added: ["Server 3"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: null, asked_by: "ada@example.com", outcome: "failed", tries: 3 },
+    { at: "2026-11-24T12:00:00Z", added: ["Server 1", "Server 2"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: 22, asked_by: "ada@example.com", outcome: "done", tries: 1 },
+    { at: "2026-11-16T17:37:00Z", added: [], removed: [], machine_type: "e2-highmem-16", from_machine_type: "n2-standard-48", slots: 8, asked_by: "ada@example.com", outcome: "done", tries: 1 },
+  ],
+  from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, delivered: 23, region: "us-central1",
+  deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
+  // Auto-scaling is on, and Server 2 goes once the task on it ends.
+  autoscale: {
+    on: true, limit: 600, up_to: 2, waits: "removing", more: 1, goes: [{ key: "mh-server-2", name: "Server 2" }], comes: [], tasks: 1, after: null, tries: 0, raise_to: null,
+    needed: 14, days_read: 28, can_run: 22, usd_per_month: 1100.21, server: { machine_type: "e2-highmem-8", slots: 7, usd_per_month: 278.82 }, room_for_one: false,
+  },
+  // The $600 limit holds the two there are, and the work needs one.
+  by_servers: { rows: [0, 1, 2].map(scaleCost), now: scaleCost(2), pick: 1, other_per_month: 188.48, unpriced: "" },
 };
 
-// The Performance page's key numbers, each goal's cost, and the goals New goal showed as similar.
+// The Performance page's key numbers and each goal's cost.
 function performance(q: URLSearchParams) {
   const both = (average: number, median: number, count: number) => ({ average, median, count });
   return {
@@ -375,7 +467,6 @@ const GOAL_COSTS = {
     { goal_id: "g-2", title: "Held stalled goal", status: "stalled", total: 12, parts: { planning: 2, task: 10 } },
   ],
 };
-const SIMILAR = { cutoff: 0.82, model: EMBEDDING, shown: [{ goal_id: "g-2", title: "Held stalled goal", score: 0.87, answer: "started anyway", new_goal_id: "g-1", by: "operator@example.com", at: NOW }] };
 
 // The goal types as the planner serves them, each with its card in New goal's step 1.
 const GOAL_TYPES = [
@@ -395,6 +486,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/outside") return { down: world === "outage" ? [DOWN] : [], checked_at: NOW };
   if (path === "/v1/kill-switch") return { engaged: false, draining: false, changed_by: "x", reason: null, changed_at: NOW, running: 0 };
   if (path === "/v1/version") return { version: "1.0.0", commit: "abc1234" };
+  if (path === "/v1/version/gateway") return { gateway: "3.2.0", library: "4.22.0" };
   // The planner serves held work apart from what needs a person (needs.py): in an outage, every need here is
   // about held work, so it is served as waiting, with the system that holds it.
   if (path === "/v1/needs") return world === "outage" ? { needs: [], waiting: needs(world).map((n) => ({ ...n, key: `waiting:${n.key}`, asks: "", held_by: SYSTEM })) } : { needs: needs(world) };
@@ -408,6 +500,9 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/me/keys") return { enabled: true, keys: [{ provider: "anthropic", name: "Anthropic", set: true, needed: true, hint: "", set_at: NOW }] };
   if (path === "/v1/github/connection") return { enabled: true, why_off: null, state: "connected", connected: true, login: "operator", scopes: "repo", workflows: true, connected_at: NOW, owners: [] };
   if (path === "/v1/repos/reachable") return { repos: [], owners: [], chosen: [], stale: false, why: null };
+  if (path === "/v1/me/connections") return { connections: [] };
+  // Settings shows the address an AI app connects at.
+  if (path === "/auth/config") return { google_client_id: null, mcp_address: "https://muxxy.example.com/mcp" };
   if (/^\/v1\/tasks\/t-\d\/spend$/.test(path)) return { task_id: "t-1", max_usd: "10.00", runs: [], totals: { usd: "0.00", by_kind: {}, runs: 0, turns: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 } };
   if (path === "/v1/trackers") return { trackers: [] };
   // The locale every page writes numbers, money and dates in (components/DisplayLocale.tsx).
@@ -455,12 +550,13 @@ export function answer(world: World, url: URL): unknown {
     const running = gone.length ? [{ task_id: "t-2", title: "Held unresolved task", repo: "o/r", status: "review_unresolved", pr_url: "https://github.com/o/r/pull/8" }] : [];
     return { removed: gone, added: repos.filter((r) => r !== "o/r"), running, not_started: [], plan: "now", why: null, planning_usd: "5.00", refused: repos.length ? [] : ["a goal needs at least one repo: pick one"] };
   }
-  if (path === "/v1/goals/similar/shown") return SIMILAR;
   if (path === "/v1/performance") return performance(q);
   if (path === "/v1/costs") return costs(q);
   if (path === "/v1/costs/goals") return { from: q.get("from"), to: q.get("to"), ...GOAL_COSTS };
   if (path === "/v1/costs/harnesses") return harnesses(q);
   if (path === "/v1/costs/scale") return SCALE;
+  if (path === "/v1/costs/scale/now") return SCALE_NOW;
+  if (path === "/v1/costs/scale/servers") return scaleServers(all);
   if (path === "/v1/repos/available") return { repos: [{ name: "o/r", private: true }, { name: "o/docs", private: false }], install_urls: ["https://github.com/apps/muxxy/installations/new"] };
   // A repo is named in the path, so a read about the long repo the phone pass serves is answered too.
   if (/^\/v1\/repos\/[^/]+\/[^/]+\/checks$/.test(path)) return { repo: path.split("/").slice(3, 5).join("/"), checks: ["ci", "lint", "deploy"] };
@@ -469,11 +565,11 @@ export function answer(world: World, url: URL): unknown {
       const [active] = configVersions(kind);
       return { kind, title, description, version: active.version, edited_by: active.edited_by, created_at: active.created_at };
     });
-    return { source: "db", max_sandboxes: 8, kinds };
+    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, added_servers_month_usd: { type: "whole_dollars", section: "runs", default: 300, least: "0", above: false, most: "1500" } };
+    return { source: "db", max_sandboxes: 8, autoscale: true, advanced, kinds };
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };
-  if (path === "/v1/config/embedding-models") return { models: [{ name: EMBEDDING }] };
-  if (path === "/v1/config/classifiers") return { engines: [{ engine: "openai-decisions", models: [] }, { engine: "claude", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] }] };
+  if (path === "/v1/config/catalog") return CATALOG;
   if (path === "/v1/config/ai-models") return AI_MODEL_JOBS;
   const kind = /^\/v1\/config\/(\w+)(\/versions)?$/.exec(path);
   // Only the kinds the AI models tab reads have a document here: a tab drawn over an empty one would show nothing.
@@ -484,8 +580,10 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/admin/invite-email") return INVITE;
   if (path === "/v1/admin/pages") return PUBLIC_PAGES;
   if (path === "/v1/admin/deploys") return DEPLOYED;
+  if (path === "/v1/admin/cloud") return CLOUD;
   if (path === "/v1/admin/logs") return LOGS;
   if (path === "/v1/sysadmin/health") return HEALTH;
+  if (path === "/v1/sysadmin/health/events") return HEALTH_EVENTS;
   if (path === "/v1/sysadmin/self-healing") return SELF_HEALING;
   if (path === "/v1/trackers/stuck-follow-ups") return { issues: [], unread: 0 };
   if (path === "/v1/reviewers") return { since: "2026-11-02", until: NOW.slice(0, 10), reviewers: REVIEWERS };
@@ -568,7 +666,8 @@ export async function serve(page: Page, serving: Serving = {}): Promise<{ asked:
     class Quiet { close() {} addEventListener() {} removeEventListener() {} }
     (window as unknown as { EventSource: unknown }).EventSource = Quiet;
   });
-  await page.route(/\/(v1|auth)\//, async (route) => {
+  // Vite also serves source modules such as /src/features/auth/SignIn.tsx.
+  await page.route((url) => /^\/(v1|auth)\//.test(url.pathname), async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     asked.push(`${request.method()} ${url.pathname}`);

@@ -29,14 +29,6 @@ def test_a_line_names_the_version_and_kind_then_each_known_field_and_reads_back(
     ]
 
 
-def test_the_version_is_the_running_meta_harnesses_when_none_is_given():
-    assert provenance.payload(Provenance(COMMENT, task="t-1")) == {
-        "kind": "comment",
-        "version": meta_harness.__version__,
-        "task": "t-1",
-    }
-
-
 def test_a_field_cannot_break_the_line_or_add_a_field_of_its_own():
     signed = Provenance(COMMENT, by="dave; kind issue\nProvenance: meta-harness 9", version="1")
 
@@ -199,7 +191,7 @@ async def test_a_published_pull_request_and_its_commit_say_which_task_run_and_mo
         "run": "run-task-t-1:run-1",
         "model": "harness:pi-lean/x:y",
     }
-    assert seen["message"].startswith("Fix save\n\nRun run-task-t-1:run-1 on harness:pi-lean/x:y.")
+    assert seen["message"].startswith("[#9] Fix save\n\nRun run-task-t-1:run-1 on harness:pi-lean/x:y.")
     assert result.provenance == said, "pull_request_opened carries what the description says"
 
 

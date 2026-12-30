@@ -60,3 +60,15 @@ const OFFERS: Record<Source, readonly Offered[]> = {
   self_healing: [],
 };
 export const offers = (source: Source | null, choice: Offered): boolean => !!source && OFFERS[source].includes(choice);
+
+// Each step's question, by its number in the address (?step=). Steps 2 and 3 ask by what the goal starts from.
+export function questionOf(step: number, source: Source | null): string {
+  if (step === 1) return "What does the goal start from?";
+  if (step === 2) return source === "pull_request" ? "Which repository?" : "Which repositories and issue tracker?";
+  if (step === 4) return "How should it run?";
+  const made: Partial<Record<Source, string>> = { watch: "Which label?", issues: "Which issues?", spec: "Which document?", pull_request: "Which pull request?" };
+  return (source && made[source]) || "What should it do?";
+}
+
+// Whether a card cannot be picked yet: a goal over issues needs an issue tracker that is set up.
+export const blocked = (source: Source, trackersRead: boolean, hasTracker: boolean): boolean => source === "issues" && trackersRead && !hasTracker;

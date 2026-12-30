@@ -47,7 +47,7 @@ def _turn(client, goal: dict) -> None:
     """The goal's turn in the planner's pass, as its sweep runs it."""
     state = client.app.state
     mine = [g for g in state.planning_goals() if g["id"] == goal["id"]]
-    asyncio.run(state.each(mine, state.plan_turn, "turn of its plan"))
+    asyncio.run(state.each(mine, state.plan_turn, "turn of its plan", state.in_planning))
 
 
 def _later_runs(tasks, goal: dict) -> list[dict]:

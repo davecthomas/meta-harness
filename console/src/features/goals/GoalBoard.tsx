@@ -147,7 +147,9 @@ function IssueCard(props: {
   const title = task?.name || task?.title || issue.title || refLabel(issue.ref);
   const checks = issue.checks?.state;
   const split = Boolean(issue.was_split);
-  const held = issue.held_reason && !issue.task_id && !split && issue.state !== "closed" ? issue.held_reason : null;
+  // A task goes on from the words that were read while an outsider's edit of its issue waits, so that hold shows beside it.
+  const holds = !issue.task_id || issue.held_kind === "reread";
+  const held = issue.held_reason && holds && !split && issue.state !== "closed" ? issue.held_reason : null;
   // A gap a held issue's reason already names is not said twice. A split issue's gaps hold nothing.
   const gap = held || split || issue.state === "closed" ? null : gapText(issue.missing);
   const colors = useBoxBorder();
@@ -236,7 +238,7 @@ function IssueCard(props: {
         ) : null}
         {issue.refused_reason && <Text size="xs" c="red"><Said raw={issue.refused_reason} inline /></Text>}
         <SplitNote issue={issue} from={props.from} />
-        {held && issue.size === "large" ? (
+        {held && !issue.task_id && issue.size === "large" ? (
           // Too large for one task: said in parts, since the reason as one sentence is a wall of text.
           <Stack gap={4} data-testid="held-reason">
             <Text size="xs" fw={600} c="orange">Not started: too large for one task</Text>
@@ -256,7 +258,7 @@ function IssueCard(props: {
               {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} makes one larger pull request, which is more likely to need fixes after review.
             </Text>
           </Stack>
-        ) : held && !(issue.set_aside && !props.system && !props.need) ? (
+        ) : held && !(issue.set_aside && !issue.task_id && !props.system && !props.need) ? (
           // The hold in its one served sentence. The reason as recorded, with its author and its files, opens from
           // the button after it. A set-aside issue says it once, in its set-aside line below, beside its button.
           <div data-testid="held-reason">
@@ -281,21 +283,23 @@ function IssueCard(props: {
 // The goal's progress: its tasks done of all, and how many were canceled, and what they spent against its budget. A task is an issue's work:
 // a split issue's parts are its tasks, and the split issue itself is not counted.
 // goal: the goal, for how it stands against its budget: past it, the spend line says so and the bar changes color.
-export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgress[]; spend: Record<string, number>; budget: string | null; onSpend?: () => void; goal?: Goal }) {
+export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgress[]; spend: Record<string, number>; budget: string | null; onSpend?: () => void; goal?: Goal; moved?: number }) {
   // An issue with no card (a split issue) is never counted: its parts did its work.
   const counted = props.issues.filter(hasCard);
   const done = counted.filter((i) => columnOf(i) === "done").length;
   // A canceled task is never done, unless its issue closed elsewhere (the planner puts that one in Done).
   const canceled = counted.filter((i) => (i.shown ?? i.task_status) === "canceled" && columnOf(i) !== "done").length;
+  const moved = props.moved ?? 0;
+  const movedSaid = moved === 1 ? "1 issue now in another goal" : `${moved} issues now in other goals`;
   const spent = props.goal && perMonth(props.goal) ? spentOf(props.goal) : Object.values(props.spend).reduce((a, b) => a + b, 0);
   const budget = props.budget ? Number(props.budget) : null;
-  const projected = projection(spent, done, counted.length);
+  const projected = projection(spent, done, counted.length - canceled);
   const standing = props.goal ? budgetOf(props.goal).state : "ok";
   const words = props.goal ? budgetOf(props.goal).words : null;
   return (
     <Group gap="xl" mb="md" data-testid="goal-progress">
       <Stack gap={2} w={220}>
-        <Text size="xs" c="dimmed">{done} of {counted.length} tasks done{canceled > 0 ? `, ${canceled} canceled` : ""}</Text>
+        <Text size="xs" c="dimmed">{done} of {counted.length} tasks done{canceled > 0 ? `, ${canceled} canceled` : ""}{moved > 0 ? `, ${movedSaid}` : ""}</Text>
         <Progress value={counted.length ? (100 * done) / counted.length : 0} color="teal" aria-label="Tasks done" />
       </Stack>
       {/* A teammate's goal whose spend is its owner's alone (spendHidden) shows no spend. */}
@@ -303,7 +307,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
           {money(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${money(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
-          {projected !== null && done < counted.length && !props.goal?.ended && ` · about ${money(projected)} to finish`}
+          {projected !== null && done < counted.length - canceled && !props.goal?.ended && ` · about ${money(projected)} to finish`}
           {props.onSpend && spent > 0 && (
             <>
               {" · "}

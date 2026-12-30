@@ -1,4 +1,5 @@
 import { ApiError, SAVES_NOTHING, listed, query, read, send, type SendAbout, shows } from "../../client";
+import type { Task } from "../../api";
 import type { SizeMark } from "../performance/api";
 import { viewerZone } from "../../display";
 import type { TrustLevelName } from "../settings/api";
@@ -214,6 +215,49 @@ export interface HealthProblem {
   left_out?: { reason: string; goal_id: string; at: string | null } | null;
 }
 
+// One check of Muxxy's own events (health/event_checks.py). good: null while the check cannot tell. at: when it
+// looked, or when its problem was last logged. says: the problem's own words, or why the check cannot tell.
+// signature: the problem's card, empty when there is none.
+export interface EventCheck {
+  good: boolean | null;
+  at: string | null;
+  says: string;
+  signature: string;
+}
+
+// A repeating pass of the planner: the event types that wake it, or why no event can, how many turns an event and
+// the timer started, when the last one started, and why it failed when it did.
+export interface PassStatus {
+  name: string;
+  on: string[];
+  why: string;
+  by_event: number;
+  by_timer: number;
+  last_ran: string | null;
+  last_error: string;
+}
+
+// The Health page's Events part. seconds: how long the last event the planner sent took to come back.
+export interface HealthEvents {
+  arrival: EventCheck & { seconds: number | null };
+  loss: EventCheck;
+  changes: EventCheck;
+  passes: PassStatus[];
+}
+
+// Muxxy Health in brief (GET /v1/sysadmin/health-brief, health/brief.py): how many problems of one kind are in one
+// service and one state. service: empty for a setup problem, which is no service's.
+export interface HealthLine {
+  kind: "defect" | "setup";
+  service: string;
+  state: string;
+  count: number;
+  last_seen: string | null;
+}
+export interface HealthBrief {
+  lines: HealthLine[];
+}
+
 export interface HealthList {
   problems: HealthProblem[];
   // Problems quiet for over a week, kept for a sysadmin's choice (a kind, or a dismissal for good), or for an open
@@ -277,49 +321,46 @@ export interface HarnessCompare {
   users: number;
   harnesses: HarnessCost[];
   cloud_connected: boolean;
-  // The changes of the VM's size in these days, which the running total draws as lines.
+  // The changes of the servers in these days, which the running total draws as lines.
   marks?: SizeMark[];
 }
 
-// One machine type on the Scale and cost page (GET /v1/costs/scale, costs/scale.py): its run slots, what Muxxy would
-// cost on it, and how many tasks would have waited at the week's busiest moment.
-export interface ScaleSize {
-  machine_type: string;
-  vcpus: number;
-  memory_gib: number;
-  usd_per_hour: number;
+// What Muxxy costs with one number of added servers (GET /v1/costs/scale, costs/scale.py): the task sandboxes they and the
+// main server run, what all the servers cost per month, and what Muxxy costs in all.
+export interface ServersCost {
+  servers: number;
   slots: number;
-  vm_per_day: number;
-  per_day: number;
+  servers_per_month: number;
   per_month: number;
   // Null when no task's pull request merged in the days.
   per_task: number | null;
-  waits: number;
-  current: boolean;
 }
 
-// A size an admin asked the VM to run at with the Restart button (costs/restart.py). outcome is null while a deploy
-// has yet to bring the VM there, then done, failed (every try spent), replaced or canceled.
-export interface SizeAsk {
-  asked_at: string;
-  machine_type: string;
-  asked_by: string;
-  tries: number;
-  settled_at: string | null;
-  outcome: "done" | "failed" | "replaced" | "canceled" | null;
+// Each number of added servers, from 0 to the most the limit allows. now: the same for the servers there are, which may be
+// more than the limit allows until a deploy removes some. pick: the number Muxxy would have, null while nothing says what
+// the work needs. other_per_month: everything but the servers. unpriced: a server's machine type that Machine prices has no
+// price for, which leaves no rows and no now, "" when each has one.
+export interface ServersModel {
+  rows: ServersCost[];
+  now: ServersCost | null;
+  pick: number | null;
+  other_per_month: number;
+  unpriced: string;
 }
 
-// What the Restart button's call did: the ask it recorded and whether GitHub started a deploy for it (why not, when
-// it did not), or the open ask it canceled when the size asked for is the one the VM runs.
-export interface SizeRestart {
-  ask: SizeAsk | null;
-  canceled: SizeAsk | null;
+// What a button of the servers did (costs/by_hand.py): whether it started a deploy, and why GitHub would not start it
+// when it would not. A server that still holds tasks starts none yet.
+export interface ServersChanged {
   started: boolean;
   why: string;
 }
 
-// The model behind the Scale and cost page, from the last 7 full days the bill covers: what they cost, everything but
-// the VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
+// What a button asks for, one of these: so many more servers, one to remove or to keep, the deploy for what is asked for
+// already, or the most to spend on added servers per month.
+export type ServersAsked = { add: number } | { remove: string } | { keep: string } | { now: true } | { limit: number } | { raise_to: number };
+
+// What the Scale and cost page reads: the cost model, with what it is made of, from the last 7 full days the bill covers,
+// then the demand and where the servers stand.
 export interface Scale {
   from: string;
   to: string;
@@ -327,17 +368,188 @@ export interface Scale {
   ai_usd: number;
   cloud_usd: number;
   compute_engine_usd: number;
-  other_per_day: number;
   delivered: number | null;
-  busiest: { at: string; tasks: number } | null;
-  current: { machine_type: string; slots: number | null } | null;
   region: string;
-  // The newest ask in the days, and how many deploys may try one.
-  ask: SizeAsk | null;
-  max_tries: number;
   // The deploys of Muxxy's own repo on GitHub; "" when the repo is not known.
   deploys_url: string;
-  sizes: ScaleSize[];
+  // Null while what the main server runs is not known. A planner from before added servers leaves it out.
+  by_servers?: ServersModel | null;
+  // What the servers' demand was, day by day.
+  demand?: VmDemand;
+  // Null with no recorded day or no limit to count against. A planner from before the figure leaves it out.
+  headroom?: Headroom | null;
+  // Where adding and removing servers stands.
+  autoscale?: AutoscaleStanding;
+  memory?: VmMemory;
+  resizes?: ServersChange[];
+}
+
+// Where adding and removing servers stands (costs/autoscale.py): "" when the servers hold the work; "off_more" and
+// "off_less" when it needs more or fewer and auto-scaling is off, "more" and "less" when Muxxy is about to ask; "days"
+// for one to remove once every day has a record; "adding" and "removing_now" while a deploy does it, "add_waits" and
+// "remove_waits" for the next deploy, and "removing" while the server still holds tasks; "replacing" for a server that
+// takes another's place; "limit" and "no_type" when the limit or Machine prices allows none; and "failed".
+export type ServersCase =
+  | "" | "off_more" | "off_less" | "more" | "less" | "days" | "adding" | "add_waits" | "removing" | "remove_waits"
+  | "removing_now" | "replacing" | "limit" | "no_type" | "failed";
+
+// A server by its name in Google Cloud, which a send takes, and the one people read.
+export interface NamedServer {
+  key: string;
+  name: string;
+}
+
+// Auto-scaling, its limit and the servers (costs/autoscale.py served). limit: the most to spend on added servers per
+// month, null when it cannot be read, and up_to: how many servers it holds. more: how many servers `waits` is about.
+// goes, comes: the servers that go and the ones that are new, and tasks: how many still run on the first. after: when
+// Muxxy starts the deploy by itself. raise_to: the lowest limit that holds what the work needs, null when none may.
+// needed: the task sandboxes the work needs, its spare room among them. can_run, usd_per_month: what the servers there
+// are run and cost together. server: what one more is, null when Machine prices has no type for one. room_for_one:
+// whether the limit holds it.
+export interface AutoscaleStanding {
+  on: boolean;
+  limit: number | null;
+  up_to: number;
+  waits: ServersCase;
+  more: number;
+  goes: NamedServer[];
+  comes: NamedServer[];
+  tasks: number;
+  after: string | null;
+  tries: number;
+  raise_to: number | null;
+  needed: number | null;
+  days_read: number;
+  can_run: number | null;
+  usd_per_month: number | null;
+  server: { machine_type: string; slots: number; usd_per_month: number } | null;
+  room_for_one: boolean;
+}
+
+// Who asked, for what Muxxy asked for by itself (costs/restart.py AUTO).
+export const AUTO_SCALING = "auto-scaling";
+
+// What fills the VM now (GET /v1/costs/scale/now, costs/vm_use.py): the sandboxes alive, the most that may be (null
+// when the setting cannot be read), what waits for one, and the drain while one is on. longest_wait_since: when the
+// longest of the waits began, null when nothing waits. until: when the drain ends by itself, null when no time is known.
+export interface VmNow {
+  sandboxes: number;
+  limit: number | null;
+  waiting: number;
+  longest_wait_since: string | null;
+  tasks_in_flight: number;
+  drain: { by: string; why: string; since: string; until: string | null } | null;
+}
+
+// How a server stands (scheduler/servers.py State).
+export type ServerState = "ready" | "starting" | "updating" | "finishing" | "not_answering" | "not_ready";
+
+// What a task sandbox is used for, or waits for one: its task (null when it is gone), the name of its goal's owner, and
+// since when it is in use or waits. base_check: it checks the repo's default branch for the task, which has a second
+// one for its run.
+export interface SandboxRun {
+  run_id: string;
+  since: string;
+  task: Task | null;
+  owner: string | null;
+  base_check?: boolean;
+}
+
+// One server that runs task sandboxes. key: its name in Google Cloud, MAIN_SERVER for the main one. room: the most it
+// runs at once, null when it has no limit or has not said yet. usd_per_month: null when its machine type has no price.
+// why: what makes it not ready. A reader of no other user is sent neither why nor runs.
+export interface TaskServer {
+  key: string;
+  name: string;
+  usd_per_month: number | null;
+  machine_type: string;
+  room: number | null;
+  state: ServerState;
+  in_use: number;
+  why?: string;
+  runs?: SandboxRun[];
+}
+
+// The main server's key, which no button removes.
+export const MAIN_SERVER = "control";
+
+// Every server and what waits for a task sandbox, next to start first (GET /v1/costs/scale/servers,
+// costs/server_use.py).
+export interface TaskServers {
+  servers: TaskServer[];
+  // The first of what waits, and how many wait in all, as the page's tile counts them.
+  waiting?: SandboxRun[];
+  waiting_total?: number;
+}
+
+// One UTC day's demand (costs/sizing.py): the most sandboxes work wanted for `minutes` minutes in a row, in its two
+// parts, the slots the VM had, and the minutes any work waited for a sandbox.
+export interface VmDemandDay {
+  day: string;
+  recorded: boolean;
+  demand: number;
+  alive: number;
+  waiting: number;
+  slots: number | null;
+  waited_minutes: number;
+}
+
+// The slots work needs, and the ones Muxxy keeps room for: with that many percent more, rounded up to a whole sandbox.
+// The spare is absent from a planner that has yet to restart on the version that serves it (withSpare).
+export interface SlotsNeeded {
+  slots_needed: number;
+  spare_percent?: number;
+  slots_with_spare?: number;
+}
+
+// The days the size is worked out from, oldest first, the slots they need, the days those came from, and the rule: a
+// level counts once it holds for `minutes` minutes on `repeat_days` days, no two of them next to each other.
+export interface VmDemand extends SlotsNeeded {
+  days: VmDemandDay[];
+  came_from: string[];
+  minutes: number;
+  repeat_days: number;
+  days_read: number;
+  days_recorded: number;
+  marks: SizeMark[];
+}
+
+// How much room for task sandboxes the busiest of the last `days` days left free (costs/headroom.py). percent: the share
+// of `room`, the most task sandboxes at once now, that `busiest`, the most work wanted in those days, left free. low:
+// the room no longer holds the busiest and the spare Muxxy keeps. per_day: how fast the share moves, in percent per day,
+// null with one day alone.
+export interface Headroom {
+  percent: number;
+  busiest: number;
+  room: number;
+  days: number;
+  low: boolean;
+  per_day: number | null;
+}
+
+// The memory runs used in the days the demand is read from: the most one used, what is kept for each, and how many
+// sandboxes reached their own limit.
+export interface VmMemory {
+  runs: number;
+  most_bytes: number | null;
+  kept_bytes: number;
+  at_limit: number;
+}
+
+// One change of the servers, or an ask for one (costs/resizes.py). added, removed: their names, both empty for a change
+// of the main server's machine type, from before added servers. slots: the task sandboxes the servers run from then on,
+// null for an ask that is not done. asked_by and tries are null for one nobody asked for on the page, and asked_by is
+// absent for a viewer who reads no other user. outcome is null while it waits for a deploy.
+export interface ServersChange {
+  at: string;
+  added: string[];
+  removed: string[];
+  machine_type: string;
+  from_machine_type: string | null;
+  slots: number | null;
+  asked_by?: string | null;
+  outcome: "done" | "failed" | "replaced" | "canceled" | null;
+  tries: number | null;
 }
 
 // The invite's words as the planner keeps them: the sysadmin's, or the ones Muxxy ships with.
@@ -381,8 +593,11 @@ export interface UserStats {
 export type SystemStats = Pick<UserStats, "goals" | "open_goals" | "tasks" | "running_tasks" | "spent_usd">;
 
 export interface UserStatsAnswer {
+  // own: the viewer reads no other user, so users holds their row alone. Absent from an older planner, which
+  // serves everyone's.
+  scope?: "all" | "own";
   users: UserStats[];
-  // Absent from an older planner.
+  // Absent under the scope own.
   system?: SystemStats;
   totals: { users: number; signed_in: number; open_goals: number; running_tasks: number; spent_usd: string };
   // How full the deployment is. sandboxes: the most it runs at once, null when it sets no limit.
@@ -428,6 +643,10 @@ export interface UserActivityAnswer {
 const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number } | null) =>
   found && { ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) };
 
+// The pace of the two reads that say what the task sandboxes are used for: one pace, so the tile and the servers' boxes
+// agree. It is how often the scheduler looks at each server (scheduler/servers.py LOOK_SECONDS).
+const SANDBOXES_PACE = { ms: 15_000, why: "no event says that a server stopped, or that another user's task got a task sandbox" };
+
 // A Muxxy dev's trust record, and the sends that change it. Each answers the whole record, which shows at once.
 const trustRecord = (email: string) => read<TrustRecordAnswer>(`/v1/admin/users/${encodeURIComponent(email)}/trust`, { on: ["users"] });
 const changesTrust = (email: string, path: string, method: "POST" | "DELETE"): [string, RequestInit, SendAbout] => [
@@ -442,10 +661,16 @@ export const adminApi = {
   // What a span of days cost is added up when it is asked for, and no event changes days gone by.
   costsHarnesses: (span: { from: string; to: string; source?: "model" }) => read<HarnessCompare>("/v1/costs/harnesses" + query(span), { on: [] }),
   costsScale: () =>
-    read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so an ask's progress shows as the deploy brings the VM to it" } }),
-  costsRestart: (machine_type: string) =>
-    // The ask shows on the Scale and cost page, which is read again at the answer.
-    send<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }, { changes: [{ kinds: ["config"] }] }),
+    read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so a deploy's progress shows as it adds and removes servers" } }),
+  // What fills the VM now, apart from the rest of the page: every task that starts, waits or ends changes it, and the
+  // rest is slow to work out. A drain's start and end are a change of config.
+  costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"], every: SANDBOXES_PACE }),
+  // Its rows are keyed by run and two may hold one task, so it names no `rows`: each change reads it again.
+  costsScaleServers: () => read<TaskServers>("/v1/costs/scale/servers", { on: ["task", "config"], every: SANDBOXES_PACE }),
+  // Adds, removes or keeps a server, starts the deploy for what is asked for, or sets or raises the limit on their cost. What
+  // shows it is read again at the answer: Scale and cost, and the needs.
+  scaleServers: (asked: ServersAsked) =>
+    send<ServersChanged>("/v1/costs/scale/servers", { method: "POST", body: JSON.stringify(asked) }, { changes: [{ kinds: ["config", "needs"] }] }),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   // With the unit model-calls, `user` (an email) and `repo` keep only the model calls made for that user and in that repo.
@@ -455,11 +680,10 @@ export const adminApi = {
   // The newest page from `start`, read on a pace while the person follows the log, in view or not.
   logsFollowed: (params: { unit?: string; severity?: string; q?: string; start: string; end?: string; user?: string; repo?: string }) =>
     read<LogPage>("/v1/admin/logs" + query(params), { on: [], every: { ms: 5000, why: "no event names a log line, and Follow shows each as it is logged" }, always: true }),
-  deploys: () =>
-    read<{ version: string; commit: string | null; revision: string | null; project?: string | null; region?: string | null; zone?: string | null }>(
-      "/v1/admin/deploys",
-      { on: [] },
-    ),
+  deploys: () => read<{ version: string; commit: string | null; revision: string | null }>("/v1/admin/deploys", { on: [] }),
+  // Where the deployment runs, for the Google Cloud page's links. servers: those that hold only task sandboxes, each
+  // with its name in Google Cloud and the one people read.
+  cloud: () => read<{ project: string | null; region: string | null; zone: string | null; servers?: { name: string; said: string }[] }>("/v1/admin/cloud", { on: [] }),
   // The console's users: list them, invite one, set a role, end one's access.
   users: () => read<ConsoleUser[]>("/v1/admin/users", { on: ["users"] }, (r: unknown) => listed<ConsoleUser>(r, "users")),
   // The email domains a user may be invited from: read them, or replace them (at least one). The send answers them
@@ -514,6 +738,19 @@ export const adminApi = {
     send<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }), headers: SAVES_NOTHING }, {}),
   // The page says how issues are filed and why System health is off, which a save of its settings changes.
   health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
+  // What is wrong with Muxxy and how far its fix is, for someone who does not read the problems.
+  healthBrief: () =>
+    read<HealthBrief>("/v1/sysadmin/health-brief", {
+      on: [],
+      every: { ms: 60_000, why: "a problem's change is told only to those who read the problems" },
+    }),
+  // How Muxxy's own events are doing, for the page's Events part. A check that finds something wrong logs a problem,
+  // which is a change of health.
+  healthEvents: () =>
+    read<HealthEvents>("/v1/sysadmin/health/events", {
+      on: ["health"],
+      every: { ms: 60_000, why: "a check that finds nothing wrong, and a pass that ran, record no event a page reads" },
+    }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
     read<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number; earlier?: number }>(

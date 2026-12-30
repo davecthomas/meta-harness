@@ -10,7 +10,8 @@ provenance lines name the same goal and planning task) or their bodies match. Th
 waits on and its provenance line are left out of the body: copies made one after another differ in both.
 
 `words_hash` tells whether an issue a tracker gives back says what Muxxy wrote, so a sizing kept when it was
-filed stands (planner/issue_builder.py).
+filed stands (planner/issue_builder.py). `issue_words` tells whether an issue has been edited since its task's text was
+sent, or since Muxxy's own last edit of it.
 """
 
 import hashlib
@@ -64,3 +65,13 @@ def words_hash(title: str, body: str) -> str:
     kept = [line for line in lines if not provenance.LINE.fullmatch(line.strip()) and not _REPO_LINE.match(line)]
     words = _WORD.findall("\n".join([title or "", *kept]).lower())
     return hashlib.sha256(" ".join(words).encode()).hexdigest()
+
+
+# The mark of a checkbox at the start of a line, after any list mark. Jira can give its brackets back escaped.
+_CHECKBOX = re.compile(r"^(\s*(?:(?:[-*+#]+|\d+[.)])\s+)?)\\?\[[ xX]\\?\]", re.MULTILINE)
+
+
+def issue_words(title: str, body: str) -> str:
+    """A hash of an issue's words as its tracker gives them back (words_hash), with checkbox marks left out: a check
+    ticked as the work goes on changes nothing about what the issue asks for."""
+    return words_hash(title, _CHECKBOX.sub(r"\1", body or ""))

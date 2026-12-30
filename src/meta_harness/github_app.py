@@ -145,11 +145,15 @@ class GitHubApps:
             self._tokens[key] = (minted["token"], expires)
             return minted["token"]
 
-    async def may(self, repo: str, permission: str) -> bool:
-        """Whether the App's installation on the repo grants writing this, such as `workflows`."""
+    async def grants(self, repo: str) -> dict[str, str]:
+        """What the App's installation on the repo grants now: each permission's level, by its name."""
         async with self._client(f"Bearer {self._jwt(self.app_for(repo))}") as http:
             found = await _call(http, "GET", f"/repos/{repo}/installation")
-        return (found.get("permissions") or {}).get(permission) == "write"
+        return {str(name): str(level) for name, level in (found.get("permissions") or {}).items()}
+
+    async def may(self, repo: str, permission: str) -> bool:
+        """Whether the App's installation on the repo grants writing this, such as `workflows`."""
+        return (await self.grants(repo)).get(permission) == "write"
 
     async def pages(self) -> dict[str, str]:
         """Each configured App's permissions page, by the owner whose repos it is configured for. An App that

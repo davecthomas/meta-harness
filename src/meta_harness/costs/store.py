@@ -62,9 +62,8 @@ class Cost:
 
     def hour_values(self) -> tuple:
         """The row of the hourly table: the start of the hour it was spent in, in place of its day. A cost with no
-        time is now's when its day is today, else its day's first hour, so it stays in its day."""
-        now = datetime.now(UTC)
-        at = self.at or (now if self.day == now.date() else datetime.combine(self.day, datetime.min.time()))
+        time is its day's first hour's, so it stays in its day."""
+        at = self.at or datetime.combine(self.day, datetime.min.time())
         at = at if at.tzinfo else at.replace(tzinfo=UTC)
         return (at.replace(minute=0, second=0, microsecond=0), *self.values()[1:])
 
@@ -126,16 +125,6 @@ def add(conn: psycopg.Connection, source: str, costs: list[Cost], upto: int, hou
             "(SELECT position FROM costs.harvest WHERE source = %s) - %s",
             (source, source, MARGIN),
         )
-
-
-def record(conn: psycopg.Connection, costs: list[Cost]) -> None:
-    """Add costs a service knows at the moment it spends them, such as a model call no event records. No
-    harvest position moves: these costs come from no harvested source, so nothing counts them again. Each goes to
-    its hour too, the hour it was spent in, or now's."""
-    with conn.transaction():
-        for cost in costs:
-            _insert(conn, cost)
-            _insert(conn, cost, hourly=True)
 
 
 def replace(conn: psycopg.Connection, source: str, first: date, last: date, costs: list[Cost]) -> None:
@@ -268,6 +257,20 @@ def tasks(conn: psycopg.Connection, first: date, last: date, filters: dict[str, 
     return sorted(row[0] for row in conn.execute(query, params).fetchall())
 
 
+def active_users(
+    conn: psycopg.Connection, first: date, last: date, filters: dict[str, list[str]]
+) -> list[tuple[date, str]]:
+    """The (day, user) pairs on which one of the user's goals spent on AI, within the operator filter alone. Only an
+    email is a user: the system's own work names no one."""
+    where, params = _where(first, last, {k: v for k, v in filters.items() if k == "operator"})
+    query = cast(
+        LiteralString,
+        f"SELECT DISTINCT day, operator FROM costs.daily_cost WHERE {where} AND source = 'model' "
+        "AND goal_id <> '' AND usd > 0 AND operator LIKE '%%@%%'",
+    )
+    return conn.execute(query, params).fetchall()
+
+
 def values(conn: psycopg.Connection, dimension: str, filters: dict[str, list[str]]) -> list[str]:
     """Every value a dimension takes, for a filter's choices: within the cost source and operator the filters
     give, but never narrowed by the dimension's own filter, so a value chosen can always be chosen away."""
@@ -283,3 +286,8 @@ def values(conn: psycopg.Connection, dimension: str, filters: dict[str, list[str
         params,
     ).fetchall()
     return [row[0] for row in rows]
+
+
+# The columns of a day's cost that another package's query joins: the query puts this where the table's name would be,
+# and each name in it stays when the table changes.
+DAILY_COSTS_TO_JOIN: LiteralString = "SELECT day, operator, usd FROM costs.daily_cost"

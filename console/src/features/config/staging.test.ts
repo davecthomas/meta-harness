@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
-import { aboutAllowed, countChanges, describeChanges, getIn, isChanged, jobReasonTargets, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
+import { countChanges, describeChanges, getIn, isChanged, jobReasonTargets, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
 
 test("a refused save's reason that names a job lands on that job's row", () => {
-  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {} } };
+  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, size: {} } };
   expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
-  expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not in its allowed models. Add it to the allowed models, or stop using it")).toBe("job:similar_goals:allowed");
+  expect(reasonTarget("ai_models", doc, "Size an issue names a model twice. Remove the repeat")).toBe("job:size");
+  expect(reasonTarget("ai_models", doc, "Size an issue uses claude:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:size");
+  expect(reasonTarget("ai_models", doc, "Search goals uses openai:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:similar_goals");
   expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
   expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
 });
@@ -17,35 +19,19 @@ test("a refused save that finds no second reviewer of a provider lands on Review
   expect(reasonTarget("ai_models", doc, reason)).toBe("job:pr_review");
 });
 
-// The three ways the service refuses an allowed list (`_check_allowed`), for a job, a tier and the classifiers.
-test("each refusal of an allowed list goes under that list, for a job, a tier and the classifiers", () => {
+test("list refusals go under Allowed models and assignment errors stay on their own row", () => {
   const doc = { router: { tiers: [{ name: "standard", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] }, jobs: { plan: {} } };
-  const refusals = (label: string) => [
-    `${label} needs an allowed list of models, each <engine>:<model>. Add the models it may use`,
-    `${label}: the library does not know claude:gone for this job. Remove it, or pick one of the models listed`,
-    `${label} uses claude:claude-sonnet-5-5, which is not in its allowed models. Add it to the allowed models, or stop using it`,
-  ];
-  for (const reason of refusals("Plan a goal")) expect(reasonTarget("ai_models", doc, reason)).toBe("job:plan:allowed");
-  for (const reason of refusals("tier standard")) expect(reasonTarget("ai_models", doc, reason)).toBe("tier:standard:allowed");
-  for (const reason of refusals("the classifiers")) expect(reasonTarget("ai_models", doc, reason)).toBe("classifier:allowed");
-  // A reason about the tier or job itself stays on it, even when it holds the word "allowed".
+  expect(reasonTarget("ai_models", doc, "Muxxy needs at least one embedding model. Leave one on.")).toBe("allowed");
+  expect(reasonTarget("ai_models", doc, "Allowed models: unknown model")).toBe("allowed");
+  expect(reasonTarget("ai_models", doc, "the classifiers use an unknown model")).toBe("classifier");
   expect(reasonTarget("ai_models", doc, "tier standard: thinking huge is not allowed. Use one of low")).toBe("tier:standard:thinking");
   expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
 });
 
-test("aboutAllowed knows each wording only at the start of what follows the list's label", () => {
-  expect(aboutAllowed("needs an allowed list of models, each <engine>:<model>")).toBe(true);
-  expect(aboutAllowed("the library does not know claude:gone for this job. Remove it")).toBe(true);
-  expect(aboutAllowed("uses claude:x, which is not in its allowed models. Add it")).toBe(true);
-  expect(aboutAllowed("thinking huge is not allowed")).toBe(false);
-  expect(aboutAllowed("has no candidates")).toBe(false);
-});
-
-test("the targets of every job's reasons: its row and its allowed list", () => {
+test("job reasons have one target per job", () => {
   const targets = jobReasonTargets();
   expect(targets).toContain("job:plan");
-  expect(targets).toContain("job:plan:allowed");
-  expect(targets).toContain("job:similar_goals:allowed");
+  expect(targets).toContain("job:similar_goals");
 });
 
 test("a candidate splits into its profile and model, and joins back", () => {
@@ -98,7 +84,7 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("repos", { repos: { "o/a": {} } }, "o/a: default_checks must be a list of commands")).toBe("repo:o/a:default_checks");
   expect(reasonTarget("repos", { repos: { "o/a": {} } }, "o/a: tracker must be one of github")).toBe("repo:o/a:tracker");
   expect(reasonTarget("repos", { repos: { "o/a": {} } }, "o/a: a repo's entry is an object")).toBe("repo:o/a");
-  expect(reasonTarget("task_policy", {}, "max_parallel 12 is more than the 8 sandboxes this deployment's VM holds")).toBe("max_parallel");
+  expect(reasonTarget("task_policy", {}, "max_parallel 12 is more than the 8 task sandboxes the server can run")).toBe("max_parallel");
   expect(reasonTarget("task_policy", {}, "reviewer x names harness profile y, which the profiles lack")).toBe("reviewers");
   expect(reasonTarget("task_policy", {}, 'max_goal_usd must be an amount above 0 and at most 1000, such as "100.00"')).toBe("max_goal_usd");
   expect(reasonTarget("task_policy", {}, "max_task_usd must be an amount above 0 and at most 1000")).toBe("max_task_usd");
@@ -109,6 +95,7 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("advanced", {}, "max_usd_by_size must be an object from issue size (small, medium, large) to an amount")).toBe("max_usd_by_size");
   expect(reasonTarget("advanced", {}, 'default_task_usd must be an amount above $0.00 and at most $1,000.00, such as "10.00"')).toBe("default_task_usd");
   expect(reasonTarget("advanced", {}, "max_parallel is not an Advanced setting. Remove it")).toBeNull();
+  expect(reasonTarget("advanced", {}, "added_servers_month_usd must be a whole number of dollars from $0 to $1,500")).toBe("added_servers_month_usd");
 });
 
 // The service's words for a remedy it refuses (`check_task_policy` in config/kinds.py). remedies.retry is the start
@@ -130,10 +117,21 @@ test("a refused save's reason about a task policy switch or the modes lands on i
   expect(reasonTarget("task_policy", {}, "writing_pass must be true or false: false posts what a run wrote")).toBe("writing_pass");
   expect(reasonTarget("task_policy", {}, "credential_redaction must be true or false. True replaces tokens")).toBe("credential_redaction");
   expect(reasonTarget("task_policy", {}, "review.hold_minutes must be a whole number of minutes, 0 or more")).toBe("hold_minutes");
-  expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 sandboxes this deployment's VM holds")).toBe("max_parallel");
+  expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 task sandboxes the server can run")).toBe("max_parallel");
+});
+
+test("a pasted list cannot introduce blank allowed models, coding pairs or classifier fallbacks", () => {
+  expect(shapeProblems("ai_models", {
+    allowed: [" "], jobs: {}, router: { tiers: [{ name: "standard", models: ["harness:pi-lean/"] }], classifier: { fallbacks: [{}] } },
+  })).toEqual([
+    "Remove the blank name from Allowed models",
+    "router.classifier.fallbacks: pick an engine or remove the empty fallback",
+    "router.tiers[0].models: pick a coding model for standard or remove the empty entry",
+  ]);
 });
 
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {
+  expect(shapeProblems("ai_models", { allowed: "x", jobs: {}, router: {} })).toEqual(["allowed must be a list of models"]);
   expect(shapeProblems("tiers", { tiers: [{ name: "standard", models: ["harness:a/b:c"] }], classifier: {} })).toEqual([]);
   expect(shapeProblems("tiers", { tiers: "standard" })).toEqual(["tiers must be a list"]);
   expect(shapeProblems("tiers", { tiers: [{ models: "x" }, 3] })).toEqual(["tiers[0] needs a name", "tiers[0].models must be a list of models", "tiers[1] must be an object"]);

@@ -12,6 +12,8 @@ import asyncio
 
 from meta_harness import db, errors
 from meta_harness.planner import muxxy_devs
+from meta_harness.planner import store as goal_store
+from meta_harness.tasks import store as task_store
 
 NOT_HELD = (
     "nothing was {done}: the owner of this task's goal is not a Muxxy dev, and only a Muxxy dev's goal changes {repo}, "
@@ -32,13 +34,13 @@ def _held(goal_id: str, task_id: str, repo: str) -> bool:
 
     with db.session(autocommit=True) as conn:
         # The task's own goal first: a request from a workflow started before it sent its goal names only the task.
-        row = conn.execute(
-            "SELECT COALESCE((SELECT goal_id FROM tasks.task WHERE id = %s), NULLIF(%s, ''))", (task_id, goal_id)
-        ).fetchone()
-        goal = row[0] if row else None
+        goals, _ = task_store.goals_of(conn, [task_id])
+        goal = goals.get(task_id)
+        if goal is None:
+            goal = goal_id
         if not goal:
             return True
-        found = conn.execute("SELECT owner, created_by FROM planner.goal WHERE id = %s", (goal,)).fetchone()
+        found = goal_store.owner_and_creator(conn, goal)
         # A goal that is not there has no owner to hold the repo.
         owner = owners.owner_of({"owner": found[0], "created_by": found[1]}) if found else ""
         return muxxy_devs.may_hold(conn, owner, [repo])

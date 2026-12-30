@@ -24,8 +24,9 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+from meta_harness.tasks import store as task_store
 from meta_harness.tasks.workflow_changes import MAX_DIFF_CHARS, plainly
-from meta_harness import display, errors, prompts
+from meta_harness import display, errors, outbound, prompts
 
 TEMPLATE = "security-v2"
 # How many fix runs a task gets for what a security review refused, until a person acts on the task. A second
@@ -80,14 +81,15 @@ def verdicts(conn: psycopg.Connection, task_id: str) -> list[dict[str, Any]]:
 def for_page(verdicts: list[dict[str, Any]], files: Sequence[dict[str, Any]] | None) -> dict[str, Any] | None:
     """The verdict a task's page shows: the one on the pull request as it is now, or else the newest. `current` says
     whether it is about the pull request as it is now. It is None when nothing says: GitHub did not answer (files is
-    None), or the review read a workflow change before it was pushed."""
+    None), or the review read a workflow change before it was pushed. The reviewer's words show as written, with
+    credentials redacted (outbound.as_written)."""
     if not verdicts:
         return None
     now = pull_subject(files) if files is not None else ""
     found = next((verdict for verdict in verdicts if now and verdict["subject"] == now), verdicts[-1])
     comparable = bool(now) and found["subject"].startswith(PULL)
     shown = {name: value for name, value in found.items() if name != "subject"}
-    return shown | {"current": found["subject"] == now if comparable else None}
+    return outbound.as_written(shown) | {"current": found["subject"] == now if comparable else None}
 
 
 def keep(conn: psycopg.Connection, task_id: str, subject: str, verdict: Verdict) -> None:
@@ -107,14 +109,10 @@ def take_fix(conn: psycopg.Connection, task_id: str, subject: str) -> bool:
     or merges the task. The first refused change takes it, and keeps it each time it is asked about again, so a
     retried activity, or a merge asked for again at the same commit, still gets its fix run. False for a later
     change, which is then a person's to decide."""
-    row = conn.execute(
-        "UPDATE tasks.task SET security_fixes = security_fixes + 1, security_fix_subject = %s "
-        "WHERE id = %s AND security_fixes < %s RETURNING id",
-        (subject, task_id, FIX_RUNS),
-    ).fetchone()
+    row = task_store.take_security_fix(conn, task_id, subject, FIX_RUNS)
     if row is not None:
         return True
-    taken = conn.execute("SELECT security_fix_subject FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+    taken = task_store.security_fix_subject(conn, task_id)
     return taken is not None and taken[0] == subject
 
 

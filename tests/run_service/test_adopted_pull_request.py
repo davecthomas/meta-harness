@@ -1,5 +1,6 @@
-"""A pull request goal's task works on a pull request Muxxy did not open (tasks/kinds.py PULL_REQUEST,
-docs/specs/review-and-fix-a-pull-request.md): every start goes to the review loop on it, with no coding run.
+"""A pull request goal's task works on a pull request Muxxy did not open (tasks/kinds.py PULL_REQUEST):
+every start goes to the review loop on it, with no coding run. One that
+only reviews (PULL_REQUEST_REVIEW) posts one review and pushes nothing.
 
 The RunTask workflow runs against the review loop's scripted activities, with stand-ins for the task service and for
 resume_state, which reads the pull request. No model, gateway or GitHub is called.
@@ -31,12 +32,20 @@ PR = f"https://github.com/{REPO}/pull/12"
 THEIRS = "dana/fix-login"
 
 
-def _pull(state: str = "open") -> ResumeState:
+def _pull(state: str = "open", work: str = "") -> ResumeState:
     published = PublishResult(branch=THEIRS, base="main", commit="h1", files=[], pr_url=PR, created=False)
-    return ResumeState(pr_state=state, published=published, author=None, attempts=[])
+    return ResumeState(pr_state=state, published=published, author=None, attempts=[], work_sha=work)
 
 
-async def _adopted(env, script: Script, state: ResumeState, resume: str = "", record: str = "", extra=()):  # noqa: F811
+async def _adopted(
+    env,  # noqa: F811
+    script: Script,
+    state: ResumeState,
+    resume: str = "",
+    record: str = "",
+    extra=(),
+    kind: str = kinds.PULL_REQUEST,
+):
     statuses: list[TaskStatusRequest] = []
     routes: list[RouteRecord] = []
 
@@ -57,7 +66,7 @@ async def _adopted(env, script: Script, state: ResumeState, resume: str = "", re
             goal_id="",
             resume=resume,
             task_type="feature",
-            task_kind=kinds.PULL_REQUEST,
+            task_kind=kind,
             external_ref="pull-request:g-1",
         )
 
@@ -80,7 +89,10 @@ async def _adopted(env, script: Script, state: ResumeState, resume: str = "", re
     activities = [*kept, load_task, resume_state, set_task_status, record_route, *extra]
     async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
         handle = await env.client.start_workflow(
-            RunTask.run, RunTaskInput(task="", repo="", task_id="t-1"), id=f"run-task-t-1-{resume}", task_queue=QUEUE
+            RunTask.run,
+            RunTaskInput(task="", repo="", task_id="t-1"),
+            id=f"run-task-t-1-{kind}-{resume}",
+            task_queue=QUEUE,
         )
         result = await handle.result()
         if record:
@@ -120,11 +132,12 @@ async def test_a_pull_request_that_merged_closes_the_task_with_no_run(env):  # n
 async def test_a_pull_request_closed_without_merging_cancels_the_task_with_no_run(env):  # noqa: F811
     script = Script()
 
-    result, statuses, routes = await _adopted(env, script, _pull("closed"))
+    result, statuses, routes = await _adopted(env, script, _pull("closed", work="h0"))
 
     assert not script.runs and not routes, "nothing runs on a closed pull request, and no first run starts"
-    assert (statuses[-1].status, statuses[-1].reason_kind) == ("canceled", "pull_closed_before")
-    assert statuses[-1].pr_url == PR
+    end = statuses[-1]
+    assert (end.status, end.reason_kind) == ("canceled", "pull_closed_before")
+    assert (end.pr_url, end.pull_head, end.work_sha) == (PR, "h1", "h0"), "its stop says where the pull request stood"
 
 
 async def test_a_start_over_of_it_reviews_and_never_closes_the_pull_request(env):  # noqa: F811
@@ -150,6 +163,50 @@ async def test_its_path_has_a_recorded_history(env):  # noqa: F811
     script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["h2"])
 
     await _adopted(env, script, _pull(), record=record)
+
+    assert (HISTORIES / f"{name}.json").is_file()
+
+
+async def test_one_that_only_reviews_posts_one_review_and_pushes_nothing(env):  # noqa: F811
+    script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["h2"])
+
+    result, statuses, routes = await _adopted(env, script, _pull(), kind=kinds.PULL_REQUEST_REVIEW)
+
+    assert [r.prompt for r in script.runs] == ["review"], "one review run, and no fix run for its findings"
+    assert [posted.round_no for posted in script.posted] == [1], "its review is posted on the pull request"
+    assert not script.publish_requests and not script.bases_asked and not script.merge_requests, "nothing pushed"
+    assert result.outcome == "reviewed"
+    assert (statuses[-1].status, statuses[-1].reason_kind, statuses[-1].pr_url) == ("closed", "pull_reviewed", PR)
+
+
+async def test_one_that_only_reviews_still_reviews_when_its_checks_failed(env):  # noqa: F811
+    script = Script(checks={"h1": "failed"}, verdicts=[CLEAN])
+
+    result, statuses, _ = await _adopted(env, script, _pull(), kind=kinds.PULL_REQUEST_REVIEW)
+
+    assert [r.prompt for r in script.runs] == ["review"], "no fix run for the failed check"
+    assert not script.publish_requests and not script.bases_asked
+    reviewing = [s for s in statuses if s.reason_kind == "reviewing"]
+    assert [s.reason_facts.get("found") for s in reviewing] == ["failed"], "the card says the checks failed"
+    assert result.outcome == "reviewed" and statuses[-1].status == "closed"
+
+
+async def test_a_merge_asked_of_one_that_only_reviews_reviews_and_never_merges(env):  # noqa: F811
+    script = Script(verdicts=[CLEAN])
+
+    result, _, _ = await _adopted(env, script, _pull(), resume="merge", kind=kinds.PULL_REQUEST_REVIEW)
+
+    assert [r.prompt for r in script.runs] == ["review"] and not script.merge_requests
+    assert result.outcome == "reviewed"
+
+
+async def test_its_review_only_path_has_a_recorded_history(env):  # noqa: F811
+    # Recorded once, with MH_RECORD_HISTORIES=1, and never rewritten: test_replay replays it against later code.
+    name = "patched-adopted-review-only"
+    record = name if os.environ.get("MH_RECORD_HISTORIES") and not (HISTORIES / f"{name}.json").exists() else ""
+    script = Script(verdicts=[CHANGES])
+
+    await _adopted(env, script, _pull(), record=record, kind=kinds.PULL_REQUEST_REVIEW)
 
     assert (HISTORIES / f"{name}.json").is_file()
 

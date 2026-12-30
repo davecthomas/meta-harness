@@ -125,23 +125,50 @@ def slope(points: list[tuple[int, float]]) -> float | None:
 DAYS_IN = {"hour": 1 / 24, "day": 1, "week": 7, "month": 30}
 
 
-def rates(totals: list[float], delivered: list[int], days: int, bucket: str) -> dict[str, float | None]:
+def rates(
+    totals: list[float], delivered: list[int], active: list[int], days: int, bucket: str
+) -> dict[str, float | None]:
     """How fast each of the page's figures moves, per bucket, at the trend through the buckets' totals: a positive
     rate rises. As the range slides on by a bucket, its total moves by the trend's slope times its buckets, its
     daily average by that over its days, and the month at the trend by the slope times 30 over the bucket's days.
     The cost per delivered task moves at the slope through each bucket's cost per merged task, over the buckets
-    with one. None where there is too little to fit a line."""
+    with one. The cost per active user per day moves at the slope through each bucket's total over its user-days
+    (active), over the buckets with any, and has no rate in hours. None where there is too little to fit a line."""
     found = trend(totals)
     per_task = slope([(n, total / count) for n, (total, count) in enumerate(zip(totals, delivered)) if count])
+    per_user = (
+        None
+        if bucket == "hour"
+        else slope([(n, total / users) for n, (total, users) in enumerate(zip(totals, active)) if users])
+    )
     if found is None:
-        return {"total": None, "daily_average": None, "projected_month": None, "per_delivered": None}
+        return {
+            "total": None,
+            "daily_average": None,
+            "projected_month": None,
+            "per_delivered": None,
+            "per_active_user": None,
+        }
     moved = found["slope"] * len(totals)
     return {
         "total": round(moved, 4),
         "daily_average": round(moved / days, 4),
         "projected_month": round(found["slope"] * 30 / DAYS_IN[bucket], 4),
         "per_delivered": round(per_task, 4) if per_task is not None else None,
+        "per_active_user": round(per_user, 4) if per_user is not None else None,
     }
+
+
+def active_by_bucket(pairs: Iterable[tuple[date, str]], first: date, last: date, bucket: str) -> list[int]:
+    """Each bucket's user-days, from (day, user) pairs: over the bucket's days, the users active each day added up.
+    A user active on two days of a bucket counts twice."""
+    index = {start: n for n, start in enumerate(buckets(first, last, bucket))}
+    counts = [0] * len(index)
+    for day, _ in set(pairs):
+        found = index.get(bucket_start(day, bucket))
+        if found is not None and first <= day <= last:
+            counts[found] += 1
+    return counts
 
 
 def delivered_by_bucket(

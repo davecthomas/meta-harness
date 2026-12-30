@@ -19,6 +19,7 @@ import { keysApi } from "./features/keys/api";
 import { speechApi } from "./features/speech/api";
 import { narrativesApi } from "./features/narratives/api";
 import { celebrateApi } from "./features/celebrate/api";
+import { connectApi } from "./features/connect/api";
 
 // No page calls the service itself: it shows a described read with useData and runs a described send with
 // useAction (data.test.tsx), so `call` stays here.
@@ -84,6 +85,8 @@ export interface Goal {
   // it, as the planner says them.
   ending?: Ending | null;
   ending_said?: string;
+  // The goal's type name (planner/goal_types.py give). Absent from a planner older than it.
+  type?: string;
   // Its type's stages in order, the stage it is in, and the one it stops after (planner/goal_types.py give).
   stages?: Stage[];
   // Each stage's name as the goal's type says it (said.TYPE_STAGE_LABELS): read through stageLabel.
@@ -140,17 +143,21 @@ export interface Goal {
   // Whether the goal is over (met or canceled), and whether it is being planned: which phase its page shows.
   ended?: boolean;
   planning?: boolean;
-  // What the goal watches, when it watches a label (planner/watch.py served); null for a goal that does not.
+  // What the goal watches, when it watches a label (planner/watch.py); null for a goal that does not.
   watch?: GoalWatch | null;
+  // What it took in. Absent on a list's row, so a row put over the page's read never replaces it.
+  took_in?: TookIn | null;
   // "month" when the budget counts one calendar month at a time, as for a watching goal.
   budget_period?: "month" | null;
   // What people asked to change on the goal, oldest first (planner/goal_changes.py). plan_version is null until a
   // plan takes the change in.
   changes?: GoalChange[];
-  // The most of its tasks that run at once; null: the system's, the task policy's max_parallel.
+  // The most of its tasks in flight at once; null: no limit of its own.
   max_parallel?: number | null;
   priority: number;
   created_by: string;
+  // The connected app they created it through, by the name it gave itself; null when they did it in Muxxy.
+  created_by_app?: string | null;
   // Who owns the goal, by email, and by the name the Goals page's User column shows: their first name, else their
   // email, or Sysadmin for a goal no person owns.
   owner?: string;
@@ -195,12 +202,12 @@ export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_bu
 
 // A goal's stages, in the order a goal's work goes through them (planner/goal_types.py), and their names. merge: Muxxy
 // merges each pull request that passes, for a type with that stage; a goal of that type that stops after build leaves
-// its pull requests for a person to merge.
-export type Stage = "review" | "improve" | "plan" | "build" | "merge";
-export const STAGES: Stage[] = ["review", "improve", "plan", "build", "merge"];
-export const STAGE_LABEL: Record<Stage, string> = { review: "Review", improve: "Improve", plan: "Plan", build: "Build", merge: "Merge" };
+// its pull requests for a person to merge. comment: a pull request goal's review alone, posted on the pull request.
+export type Stage = "review" | "improve" | "plan" | "comment" | "build" | "merge";
+export const STAGES: Stage[] = ["review", "improve", "plan", "comment", "build", "merge"];
+export const STAGE_LABEL: Record<Stage, string> = { review: "Review", improve: "Improve", plan: "Plan", comment: "Comment", build: "Build", merge: "Merge" };
 // A stage's name as a goal's type says it, where the type names it its own way (said.TYPE_STAGE_LABELS): a pull
-// request goal's build is its review and its fixes. labels: the type's (GET /v1/goals/types) or the goal's
+// request goal's comment is its review alone, and its build is its review and its fixes. labels: the type's (GET /v1/goals/types) or the goal's
 // (stage_labels), else the usual name.
 export const stageLabel = (stage: Stage, labels?: Partial<Record<string, string>> | null): string => labels?.[stage] ?? STAGE_LABEL[stage] ?? stage;
 // How a goal that stopped after a stage ended (planner/goal_types.py ending).
@@ -240,8 +247,8 @@ export function goalTitle(goal: Pick<Goal, "title" | "statement">): string {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
-// What a goal's status is shown from: a goal row, or a goal in a short list (search, similar goals, a repo's goals, a
-// goal started from What's left), which the planner serves with when it started, how it ended and the words for that.
+// What a goal's status is shown from: a goal row, or a goal in a short list (search, a repo's goals, a goal
+// started from What's left), which the planner serves with when it started, how it ended and the words for that.
 export type GoalShown = Pick<Goal, "status"> & Partial<Pick<Goal, "started_at" | "ending" | "ending_said">>;
 
 // The status a goal shows: one that stopped after a stage shows how it ended, as the planner serves it (`ending`), and
@@ -264,13 +271,17 @@ export function goalLabel(goal: GoalShown, status: string = goalStatus(goal)): s
 }
 
 // A goal's label watch. repos is empty for every repo the owner can push to; stopped_at is set once it stopped.
-// last is what it took in last: when, and which issues.
 export interface GoalWatch {
   repos: string[];
   since: string;
   stopped_at: string | null;
   // When a look first read the label; empty until one has. A goal from before it has none.
   read_at?: string | null;
+}
+
+// What a watching goal took in, which only its own page is served (planner/watch.py took_in).
+export interface TookIn {
+  // What it took in last: when, and which issues.
   last: { at: string; refs: string[] } | null;
   // How many issues the goal holds, counted as its board counts them.
   held?: number | null;
@@ -280,6 +291,8 @@ export interface GoalWatch {
 
 export interface IssueLink {
   ref: string;
+  // A person picked it for the goal by hand; false for one the goal's label took in.
+  picked?: boolean;
   // Why the planner chose the issue's repo, for an issue that named none.
   repo_reason?: string | null;
   task_id: string | null;
@@ -321,7 +334,8 @@ export interface Task {
   external_ref: string;
   repo: string;
   task_type: string;
-  // What it is for beside its type (tasks/kinds.py): "" for an ordinary task, pull_request for a pull request goal's.
+  // What it is for beside its type (tasks/kinds.py): "" for an ordinary task, pull_request or pull_request_review for a
+  // pull request goal's.
   kind?: string;
   title: string;
   // Its short name, from the planner; null until it has one.
@@ -346,7 +360,7 @@ export interface Task {
   attempts?: number;
   // The task's spend limit for all its runs, when it has its own.
   max_usd?: string | null;
-  // What the running task waits on an operator for: "budget" while it is held for budget.
+  // What the running task waits on: "budget" while it is held for budget, "sandbox" while its next run waits for one.
   waiting_on?: string | null;
   // The one status every page shows for it (src/meta_harness/shown.py): its review, hold and goal's pause included.
   shown?: string;
@@ -403,9 +417,8 @@ export interface TaskApproval {
 // detail names what the reason is about: goal_id, the tasks holding the places (holders), shared paths.
 export interface TaskHold {
   reason: string;
-  // system_parallel: running tasks fill the task policy's max_parallel (the name is older than the slots once kept
-  // for System health's goals).
-  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "kill_switch" | "draining" | "start_failed";
+  // system_parallel: every sandbox the task policy's max_parallel allows is in use (the name is older than the slots).
+  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "issue" | "kill_switch" | "draining" | "start_failed";
   since: string;
   last_checked: string;
   detail: Record<string, unknown>;
@@ -562,6 +575,8 @@ export const api = {
   // A deploy restarts the service that sends the stream, so the stream opens again and this is read with
   // everything else shown (data.ts).
   version: () => read<{ version: string; commit: string | null }>("/v1/version", { on: [] }),
+  // The HTTP Gateway that runs and its ai-api-unified library, as the gateway names them. A deploy moves these too.
+  gatewayVersion: () => read<{ gateway: string | null; library: string | null }>("/v1/version/gateway", { on: [] }),
   // role and areas: the person's role and their level for each area of the access table, which access.ts reads (an
   // edge from before them serves `roles` alone). view: for a sysadmin only, whose console they see: their own, a
   // regular user's or a Muxxy dev's.
@@ -579,7 +594,7 @@ export const api = {
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
   // Read before anyone is signed in, when no stream is open.
-  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config", { on: [] }),
+  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null; mcp_address?: string | null }>("/auth/config", { on: [] }),
   signIn: (credential: string) =>
     send<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }, { changes: [{ kinds: ["account"] }] }),
   signOut: () => send<{ signed_out: boolean }>("/auth/logout", { method: "POST" }, {}),
@@ -651,6 +666,7 @@ export const api = {
   ...speechApi,
   ...narrativesApi,
   ...celebrateApi,
+  ...connectApi,
 };
 
 // One server-sent-event stream for many tasks: the event service's tail, filtered by task ids.

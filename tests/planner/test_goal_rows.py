@@ -50,6 +50,16 @@ def test_the_list_and_the_goals_own_read_serve_the_same_row(world):  # noqa: F81
     _same_row(client, goal["id"], "a canceled goal")
 
 
+def test_a_watching_goals_list_row_never_takes_away_what_its_own_read_says_it_holds(world):  # noqa: F811
+    """The console puts a goal's row over its page's read, key by key. What only the page serves was once inside the
+    row's own `watch`, so opening the Goals list made the page say the goal had taken in no issues."""
+    client, events, *_ = world
+    goal = _made(client, _label())
+    _same_row(client, goal["id"], "a goal that watches a label")
+    page = {**_alone(client, goal["id"]), **_listed(client, goal["id"])}
+    assert page["took_in"] == {"last": None, "held": 0, "unread": False}
+
+
 def test_a_goal_read_alone_reads_its_own_open_tasks_and_the_list_reads_them_once_for_all(world, monkeypatch):  # noqa: F811
     client, _, tracker, _ = world
     goal = _goal(client, tracker)

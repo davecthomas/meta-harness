@@ -8,7 +8,7 @@ import pytest
 from .test_costs import SPAN, Events, _harvest, api, clean, migrated  # noqa: F401 - fixtures
 
 from meta_harness import db
-from meta_harness.costs import activity, gateway_source
+from meta_harness.costs import activity
 from meta_harness.costs.gateway_source import cost_of
 
 OPERATOR = {"Authorization": "Bearer op-key"}
@@ -47,8 +47,8 @@ def test_a_gateway_call_records_the_job_it_was_made_for():
     }
     assert cost_of(record, {}).activity == "talk"
     assert cost_of({**record, "workflow_id": "embed"}, {}).activity == "similar_goals"
+    assert activity.NAMES["similar_goals"] == "Search goals"
     assert cost_of({**record, "workflow_id": "unheard-of"}, {}).activity == ""
-    assert gateway_source.KINDS["talk"] == "talk"
 
 
 def test_a_document_run_is_its_own_activity():

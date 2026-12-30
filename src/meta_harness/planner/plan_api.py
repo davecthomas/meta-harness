@@ -2,6 +2,7 @@
 
     GET  /v1/goals/{id}/plan      the newest plan version, and the planning task in flight if there is one;
                                   `planning_usd` is one planning run's limit, null when none is set
+    GET  /v1/goals/{id}/plan/earlier   every issue the plans before the newest decided on (plan_view.earlier)
     PUT  /v1/goals/{id}/plan      save edited drafts as the next version, and cancel a running review
     POST /v1/goals/{id}/replan    start a new planning task, with a note; a running review goes on
     POST /v1/goals/{id}/approve   cancel a running review, create the plan's issues and make the goal active
@@ -9,6 +10,10 @@
     POST /v1/goals/{id}/plan/waits/add      add an issue the plan's tasks wait on to the goal
     POST /v1/goals/{id}/plan/waits/without  start the plan's tasks without an issue they wait on
     POST /v1/goals/enrich, /v1/goals/{id}/enrich/accept   a richer statement, and saving it (enrich.py)
+
+An edit, a replan and an approval may each name the plan `version` they were made on. The planner then refuses
+when the plan has a newer one (plans.NotNewest), so nobody changes or approves a version they have not read. The
+console names none. A connected app always does (edge/connect_plans.py).
 
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
@@ -22,7 +27,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, db, overrides, owners
+from meta_harness import access_levels, db, overrides, owners, spoken
 from meta_harness import said as plain_words
 from meta_harness.said import capped
 from meta_harness.config import advanced
@@ -56,7 +61,7 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.trackers.own import SCHEME as OWN
-from meta_harness.work import Work
+from meta_harness.work import Work, current
 
 log = logging.getLogger("meta_harness.planner")
 # How long a read of the plan waits for an ended planning task's plan to be collected before it answers with
@@ -64,10 +69,88 @@ log = logging.getLogger("meta_harness.planner")
 PLAN_WAIT_SECONDS = 2.0
 
 
-class ApprovalRunning(errors.NotNow):
-    """Another approval of the plan holds it, and ends on its own. YOLO waits on this class, and a caller of the
-    route reads its code (errors.code), to tell it from a plan that cannot be approved, so the class keeps its
-    name."""
+def _says(says: str, phrases: tuple[str, ...], at_once: bool = False, **takes: spoken.Input) -> spoken.Spoken:
+    """A plan route's words: it always takes the goal, plus what else it reads."""
+    return spoken.Spoken(says, phrases, takes={"goal_id": spoken.Input.goal(), **takes}, at_once=at_once)
+
+
+PLAN_SPOKEN = _says(
+    "Reads the goal's plan as it stands: its tasks, sizes, open questions and review.",
+    ("show the plan", "what is the plan for the goal", "read the goal's plan"),
+)
+EARLIER_SPOKEN = _says(
+    "Lists the issues that the goal's earlier plans decided on, with the last decision on each.",
+    ("show the earlier plans", "what did the earlier plans decide", "list the issues planned before"),
+)
+VERSIONS_SPOKEN = _says(
+    "Lists the plan's versions, oldest first, with who made each and when.",
+    ("show the plan versions", "list the versions of the plan", "who changed the plan"),
+)
+VERSION_UNSPOKEN = spoken.Unspoken(
+    "A version is picked by its number, which no one says. Open the version from the plan's History on the Plan page."
+)
+LEFT_OUT_SPOKEN = _says(
+    "Lists what the goal goes on without beside its issues, such as what YOLO left out of the plan.",
+    ("what was left out of the goal", "show what the goal left out", "what does the goal go on without"),
+)
+SAVE_PLAN_UNSPOKEN = spoken.Unspoken(
+    "A saved plan sends the text of every task, which no one says. Edit the plan and save it on the Plan page."
+)
+REVIEW_SETTING_SPOKEN = _says(
+    "Turns the adversarial review of the goal's plan on or off.",
+    ("turn on the plan review", "turn off the plan review", "switch the plan review {on}"),
+    on=spoken.Input.switch(),
+)
+APPROVE_SPOKEN = _says(
+    "Approves the plan and starts the goal, adding its new tasks to the goal's tracker as issues.",
+    ("approve the plan", "approve the plan and start the goal", "start the goal from the plan"),
+)
+REPLAN_SPOKEN = _says(
+    "Asks the planner for a new plan, which replaces this one. Say what to change.",
+    ("plan the goal again", "make a new plan with {note}", "replan the goal"),
+    note=spoken.Input.words(),
+)
+ACCEPT_FIX_SPOKEN = _says(
+    "Makes the planner's fix the plan's next version. You still approve the plan before any task runs.",
+    ("update the plan with the planner's fix", "accept the planner's fix", "take the suggested fix"),
+)
+DISMISS_FIX_SPOKEN = _says(
+    "Leaves the planner's fix behind, so the plan stands as it is.",
+    ("dismiss the planner's fix", "ignore the suggested fix", "keep the plan as it is"),
+)
+REVIEW_SPOKEN = _says(
+    "Has a second model review the plan as it stands now.",
+    ("review the plan", "have the plan reviewed", "run a plan review"),
+    True,
+)
+FIX_FINDINGS_SPOKEN = _says(
+    "Sends the planner back for the review's open findings that block the plan.",
+    ("fix the plan's findings", "fix what the plan review found", "send the planner back on the findings"),
+)
+FINDING_UNSPOKEN = spoken.Unspoken(
+    "A finding is picked by its id, which no one says. Dismiss it beside the finding on the Plan page."
+)
+GAP_UNSPOKEN = spoken.Unspoken(
+    "A gap is sent as its full text with the version it was read on, which no one says. Dismiss it beside the gap on the Plan page."
+)
+UNDO_FIX_SPOKEN = _says(
+    "Puts back the plan the planner's fix replaced.",
+    ("undo the planner's fix", "put back the old plan", "undo the plan fix"),
+)
+ADD_WAITED_SPOKEN = _says(
+    "Adds an issue the plan's tasks wait for to the goal, so the goal does it first. Name the issue by its key or number.",
+    ("add the issue {ref} the plan waits for", "add {ref} to this goal", "let the goal do {ref} first"),
+    ref=spoken.Input.issues(),
+)
+START_WITHOUT_SPOKEN = _says(
+    "Starts the plan's tasks without an issue they wait for. Name the issue by its key or number.",
+    ("start without the issue {ref}", "start the plan without {ref}", "do not wait for {ref}"),
+    ref=spoken.Input.issues(),
+)
+
+
+# Another approval of the plan holds it (plans.py). YOLO takes the class from here.
+ApprovalRunning = plans.ApprovalRunning
 
 
 class DraftIn(BaseModel):
@@ -98,16 +181,26 @@ class PlanIn(BaseModel):
     drafts: list[DraftIn] = Field(max_length=200)
     # The decisions on the issues the goal already had. Left out: those of the version before stay.
     items: list[ItemIn] | None = Field(default=None, max_length=500)
+    # The version the edit was made from. Sent, the edit is refused when the plan has a newer one (plans.NotNewest).
+    # Left out, as the console leaves it, the edit replaces whichever version is newest.
+    version: int | None = None
 
 
 class ApproveIn(BaseModel):
     # Whether the plan's new tasks become issues in the goal's tracker (true), or are kept in the meta-harness
     # alone. Left out: the tracker, as before. A goal with no tracker keeps them either way.
     track: bool = True
+    # The version the person read and approves. Sent, only that version is approved: the approval is refused when
+    # the plan has a newer one, as it starts and again before it writes anything (plans.NotNewest). Left out, as
+    # the console leaves it, the newest version is approved.
+    version: int | None = None
 
 
 class ReplanIn(BaseModel):
     note: str = Field(default="", max_length=4000)
+    # The version the person read and asks to have planned again. Sent, the run starts only when it is still the
+    # newest (plans.NotNewest). Left out, as the console leaves it, the newest version is planned again.
+    version: int | None = None
 
 
 class GapDismissIn(BaseModel):
@@ -123,8 +216,8 @@ class WaitIn(BaseModel):
 
 def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
     """What the plan's figures are worked out from: the spend limit for each task size (Task spend limit by size,
-    on the Advanced settings), and the most of the goal's tasks that run at once. A policy that cannot be read
-    gives none: the figures then count nothing, and the page says the tasks are not sized."""
+    on the Advanced settings), and the most of the goal's tasks that can start at once: its own limit, or the
+    most sandboxes at once when that is less. A policy that cannot be read gives none: the figures then count nothing, and the page says the tasks are not sized."""
     try:
         policy = config_store.current_document("task_policy")
     except Exception:  # noqa: BLE001 - the plan is still shown, without what it may spend
@@ -135,7 +228,12 @@ def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
         size: str(overrides.size_limit(size, limit, ceiling, mine))
         for size, limit in advanced.value("max_usd_by_size").items()
     }
-    return limits, goal.get("max_parallel") or policy.get("max_parallel")
+    try:
+        at_once = config_store.max_parallel()
+    except Exception:  # noqa: BLE001 - a policy with a mistake elsewhere in it still says its number
+        at_once = policy.get("max_parallel")
+    most = [limit for limit in (goal.get("max_parallel"), at_once) if limit]
+    return limits, min(most, default=None)
 
 
 def _planning_usd() -> str | None:
@@ -160,9 +258,9 @@ MUXXY_ACTORS = ("planner", "muxxy")
 
 
 def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
-    """Who approved the goal's plan last, and which version: the newest plan_approved event. Muxxy's own
-    approval reads as Muxxy. A plan with no approval is not looked up. Events that cannot be read give nothing, and the page still shows the plan."""
-    nobody: dict = {"approved_by": None, "approved_version": None}
+    """Who approved the goal's plan last, and which version: the newest plan_approved event. `approved_by_app`
+    is the connected app they approved through, null when they did it in Muxxy. Muxxy's own approval reads as Muxxy. A plan with no approval is not looked up. Events that cannot be read give nothing, and the page still shows the plan."""
+    nobody: dict = {"approved_by": None, "approved_by_app": None, "approved_version": None}
     if not approved:
         return nobody
     try:
@@ -186,8 +284,27 @@ def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
             log.warning("goal %s: could not read Muxxy's plan steps: %s", goal_id, err, extra={"problem": "defect"})
     return {
         "approved_by": ("Muxxy" if own else actor) or None,
+        "approved_by_app": None if own else (last.get("tags") or {}).get("app"),
         "approved_version": int(version) if version is not None else None,
     }
+
+
+def provenance(events: Any, plan: dict) -> dict | None:
+    """The model call that wrote this version of the plan, from the planning run that recorded it. None for a version
+    a person edited, which names no run. Events that cannot be read give nothing, and the page still shows the plan."""
+    if not plan.get("task_id"):
+        return None
+    try:
+        page = events.read(0, 1, before_position=2**62, event_type="plan_summarized", task_id=plan["task_id"])
+    except errors.OutsideError as err:
+        log.warning(
+            "goal %s: could not read which model call wrote its plan: %s",
+            plan["goal_id"],
+            err,
+            extra={"problem": "outside"},
+        )
+        return None
+    return plans.latest_call(page.get("events") or [])
 
 
 def register(
@@ -239,6 +356,21 @@ def register(
             )
         return goal
 
+    def waits_for_approval(goal: dict) -> None:
+        """Refuses a connected app's Plan again unless the goal's plan waits for approval: the goal is planning,
+        and no approval of its plan is running."""
+        if not plan_pass.planning(goal):
+            raise errors.NotNow(
+                f"this goal is {goal['status']}, and an app plans a goal again only while its plan waits for approval.",
+                "Plan it again on the goal's Plan tab",
+            )
+        with db.session(autocommit=True) as conn:
+            approving = plans.approval(conn, goal["id"])["approving"]
+        if approving:
+            raise ApprovalRunning(
+                "an approval of this plan is running, so no planning run can start.", "Wait for the approval to end"
+            )
+
     def stop_review(goal_id: str, who: str, reason: str) -> None:
         """Cancels the goal's running review, which nobody will read now, and keeps what it found. A cancel
         that fails is logged: what the operator asked for goes on."""
@@ -273,11 +405,23 @@ def register(
             outside = [wait["ref"] for wait in (plan or {}).get("waits") or []]
             has_them = store.holding(conn, outside) if plan_pass.planning(goal) else {}
         goal, step = planning.as_read(goal, plan, taken)
+        by_size, parallel = _limits(goal)
         if plan:
             # Why it cannot be approved, for a person: `invalid` is written for the planning model.
-            plan = {**plan, "invalid_said": plans.said(plan, list(goal.get("repos") or []))}
+            plan = {
+                **plan,
+                "invalid_said": plans.said(plan, list(goal.get("repos") or [])),
+                # Every part of the goal is already done: nothing to build, and nothing to plan again.
+                "already_done": plans.all_done(plan),
+                # Its open questions about a task that loosens a guard, which only a person in Muxxy answers: a
+                # connected app tells its person so (edge/connect_plans.py).
+                "guard_gaps": plans.guard_gaps(plan),
+                # Each new task with its size and spend limit. Read-only: a save ignores `limit_usd` (DraftIn).
+                "drafts": plan_view.sized_drafts(plan, by_size),
+                "provenance": provenance(events, plan),
+            }
         suggestion = suggestions.current(goal["id"])
-        glance = plan_view.glance(goal, plan, *_limits(goal)) if plan else None
+        glance = plan_view.glance(goal, plan, by_size, parallel) if plan else None
         review = plan_review.current(goal["id"])
         stands = plan_review.standing(goal, plan)
         yolo_stop = None
@@ -352,14 +496,22 @@ def register(
         though the goal changed while the send ran."""
         return shown(load(goal_id))
 
-    @app.get("/v1/goals/{goal_id}/plan/versions")
+    @app.get("/v1/goals/{goal_id}/plan/versions", openapi_extra=spoken.route(VERSIONS_SPOKEN))
     def plan_versions(goal_id: str, who: str = Depends(operator)) -> dict:
         """The plan's versions, oldest first: who or what made each, when, and how many tasks it had."""
         goal = load(goal_id)
         with db.session(autocommit=True) as conn:
             return owners.spend_shown(goal, {"goal_id": goal["id"], "versions": plan_view.versions(conn, goal["id"])})
 
-    @app.get("/v1/goals/{goal_id}/plan/versions/{version}")
+    @app.get("/v1/goals/{goal_id}/plan/earlier", openapi_extra=spoken.route(EARLIER_SPOKEN))
+    def planned_earlier(goal_id: str, who: str = Depends(operator)) -> dict:
+        """The issues the goal's plans before the newest decided on, the newest plan's first, each once with the last
+        decision on it (plan_view.earlier). The goal's plan and these together are every issue it has planned."""
+        goal = load(goal_id)
+        with db.session(autocommit=True) as conn:
+            return {"goal_id": goal["id"], "issues": plan_view.earlier(conn, goal["id"])}
+
+    @app.get("/v1/goals/{goal_id}/plan/versions/{version}", openapi_extra=spoken.route(VERSION_UNSPOKEN))
     def plan_version(goal_id: str, version: int, who: str = Depends(operator)) -> dict:
         """One version of the plan as Muxxy saved it: each task with the words and the size it was saved with. A
         planning task's page reads the version its run made, which a later version does not replace, and reading
@@ -370,7 +522,7 @@ def register(
         found = inbound.found(plan, f"version {version} of this goal's plan")
         return owners.spend_shown(goal, {"goal_id": goal["id"], "plan": found})
 
-    @app.get("/v1/goals/{goal_id}/plan")
+    @app.get("/v1/goals/{goal_id}/plan", openapi_extra=spoken.route(PLAN_SPOKEN))
     async def read_plan(goal_id: str, who: str = Depends(operator)) -> dict:
         """The goal's plan as it stands. An ended planning task's drafts become the plan when it is first asked
         for, not only at the next sweep. Sizing a plan's tasks can take a minute, so the answer waits a moment
@@ -394,14 +546,14 @@ def register(
             goal = load(goal_id)
         return owners.spend_shown(goal, await asyncio.to_thread(shown, goal))
 
-    @app.put("/v1/goals/{goal_id}/plan")
+    @app.put("/v1/goals/{goal_id}/plan", openapi_extra=spoken.route(SAVE_PLAN_UNSPOKEN))
     async def save_plan(goal_id: str, body: PlanIn, who: str = Depends(operator)) -> dict:
         def save() -> None:
             goal = planning_goal(goal_id)
             if goal.get("plan_task_id"):
                 raise errors.NotNow("the planning task is still drafting: wait for it, or cancel it")
             items = [i.model_dump() for i in body.items] if body.items is not None else None
-            planning.edit(goal, [d.model_dump() for d in body.drafts], who, events, items)
+            planning.edit(goal, [d.model_dump() for d in body.drafts], who, events, items, version=body.version)
             # The review read the version before the edit: its findings are kept, and it stops spending.
             stop_review(goal_id, who, "the operator edited the plan")
 
@@ -410,7 +562,7 @@ def register(
         await look(goal_id)
         return await asyncio.to_thread(shown_now, goal_id)
 
-    @app.post("/v1/goals/{goal_id}/replan", status_code=202)
+    @app.post("/v1/goals/{goal_id}/replan", status_code=202, openapi_extra=spoken.route(REPLAN_SPOKEN))
     async def replan(goal_id: str, body: ReplanIn | None = None, who: str = Depends(operator)) -> dict:
         """Start a new planning task for the goal, with a note. For a goal whose plan is being made
         (plan_pass.planning), its plan is made again. For a planned goal that is under way, the goal goes back to
@@ -418,11 +570,18 @@ def register(
         nothing new starts until the new plan is approved. A goal that only planned goes back to planning too, and
         its new plan's approval pauses it again for Build this plan. Any other goal is refused, by the rule that
         offers Plan again (goal_moves.replannable). A note is saved as a change: a start refused after that answers
-        with `said`, why no run started, and the note stays saved (goal_changes_apply.revise)."""
+        with `said`, why no run started, and the note stays saved (goal_changes_apply.revise).
+
+        A connected app's ask (Work.app) is refused for a goal whose plan does not wait for approval, since
+        planning a started goal again holds up its work. Its note answers no question."""
         goal = load(goal_id, access_levels.CHANGE)
         if goal["status"] == goal_types.REVIEWING:
             # It has no plan yet: its document changes where it lives, and Review again reads it.
             raise errors.NotNow(plain_words.REVIEW_FIRST)
+        from_app = bool(current().app)
+        held = body.version if body else None
+        if from_app:
+            await asyncio.to_thread(waits_for_approval, goal)
         if not plan_pass.planning(goal) and not goal_moves.replannable(goal):
             raise errors.NotNow(
                 f"this goal cannot be planned again: it is {goal['status']}. Reload the page to see what it can do now"
@@ -441,15 +600,26 @@ def register(
                     if note and note.startswith(f"About {gap}:"):
                         plans.dismiss_gap(conn, goal_id, latest["version"], gap, who)
 
+        def newest() -> None:
+            with db.session(autocommit=True) as conn:
+                latest = plans.latest(conn, goal_id)
+            if held is not None and (latest is None or latest["version"] != held):
+                raise plans.NotNewest(held, latest["version"] if latest else None)
+
         async def before_start() -> None:
             if load(goal_id).get("plan_task_id"):
                 raise errors.NotNow(
                     "a planning task is already drafting this goal's plan: wait for it, then look again"
                 )
+            # Before the note is saved: a replan refused for its version leaves nothing behind.
+            await asyncio.to_thread(newest)
             if note:
                 # A note is a described change: it is saved on the goal as one, as POST /changes saves it.
                 await asyncio.to_thread(goal_changes.add, goal_id, note, who, events)
-            await asyncio.to_thread(answered)
+            if not from_app:
+                # Only a person in Muxxy answers for a task that loosens a guard: an app's note is never read as
+                # an answer, whatever its words.
+                await asyncio.to_thread(answered)
 
         said = await goal_changes_apply.revise(
             goal,
@@ -465,7 +635,7 @@ def register(
         answer = await asyncio.to_thread(shown_now, goal_id)
         return {**answer, "said": said} if said else answer
 
-    @app.post("/v1/goals/{goal_id}/suggestion/accept")
+    @app.post("/v1/goals/{goal_id}/suggestion/accept", openapi_extra=spoken.route(ACCEPT_FIX_SPOKEN))
     def accept_suggestion(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make the planner's suggested fix the goal's next plan version, for the operator to approve."""
         goal = planning_goal(goal_id)
@@ -474,7 +644,7 @@ def register(
         suggestions.accept(goal, who, events)
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/review")
+    @app.post("/v1/goals/{goal_id}/plan/review", openapi_extra=spoken.route(REVIEW_SPOKEN))
     async def review_again(goal_id: str, who: str = Depends(operator)) -> dict:
         """Have a second model review the plan as it stands now, whatever the goal's setting and however many
         reviews it has had: the operator asked."""
@@ -489,7 +659,7 @@ def register(
             )
         return await asyncio.to_thread(shown_now, goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/review/fix")
+    @app.post("/v1/goals/{goal_id}/plan/review/fix", openapi_extra=spoken.route(FIX_FINDINGS_SPOKEN))
     async def fix_findings(goal_id: str, who: str = Depends(operator)) -> dict:
         """Send the planner back for the review's findings that block and are still open. Its result is the
         plan's next version, which changes only what the findings name."""
@@ -519,7 +689,9 @@ def register(
         )
         return await asyncio.to_thread(shown_now, goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/review/findings/{finding_id}/dismiss")
+    @app.post(
+        "/v1/goals/{goal_id}/plan/review/findings/{finding_id}/dismiss", openapi_extra=spoken.route(FINDING_UNSPOKEN)
+    )
     def dismiss_finding(goal_id: str, finding_id: str, who: str = Depends(operator)) -> dict:
         """Say a review's finding is not a problem: it stops asking, and the plan's history keeps who said so."""
         planning_goal(goal_id)
@@ -533,7 +705,7 @@ def register(
         )
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/gaps/dismiss")
+    @app.post("/v1/goals/{goal_id}/plan/gaps/dismiss", openapi_extra=spoken.route(GAP_UNSPOKEN))
     def dismiss_gap(goal_id: str, body: GapDismissIn, who: str = Depends(operator)) -> dict:
         """Say one of the plan's open questions is not a problem: it leaves the newest version's gaps, and the
         version keeps who dismissed it. A fix the planner suggested only for dismissed questions goes with them."""
@@ -556,7 +728,7 @@ def register(
             events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/waits/add")
+    @app.post("/v1/goals/{goal_id}/plan/waits/add", openapi_extra=spoken.route(ADD_WAITED_SPOKEN))
     async def add_waited(goal_id: str, body: WaitIn, who: str = Depends(operator)) -> dict:
         """Add an issue the plan's tasks wait on to the goal, which takes it in at once: its label goes on the issue,
         and the plan runs it. No planning run starts. Answers with `said` when the issue could not be moved to its
@@ -566,7 +738,7 @@ def register(
         answer = await asyncio.to_thread(shown_now, goal_id)
         return {**answer, "said": said} if said else answer
 
-    @app.post("/v1/goals/{goal_id}/plan/waits/without")
+    @app.post("/v1/goals/{goal_id}/plan/waits/without", openapi_extra=spoken.route(START_WITHOUT_SPOKEN))
     def start_without(goal_id: str, body: WaitIn, who: str = Depends(operator)) -> dict:
         """Start the plan's tasks without an issue they wait on, whatever their own text says. No planning run
         starts."""
@@ -577,7 +749,7 @@ def register(
     class ReviewSettingIn(BaseModel):
         on: bool
 
-    @app.put("/v1/goals/{goal_id}/plan/review-setting")
+    @app.put("/v1/goals/{goal_id}/plan/review-setting", openapi_extra=spoken.route(REVIEW_SETTING_SPOKEN))
     async def review_setting(goal_id: str, body: ReviewSettingIn, who: str = Depends(operator)) -> dict:
         """Turn the goal's adversarial plan review on or off. On, a plan waiting for approval is reviewed at the
         planner's next pass. Answers the goal as its own read serves it, so a page shows it at once in every
@@ -593,7 +765,7 @@ def register(
         await asyncio.to_thread(turn)
         return await served(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/plan/undo-fix")
+    @app.post("/v1/goals/{goal_id}/plan/undo-fix", openapi_extra=spoken.route(UNDO_FIX_SPOKEN))
     def undo_fix(goal_id: str, who: str = Depends(operator)) -> dict:
         """Put back the plan the planner's applied fix replaced: a person can always decide differently."""
         goal = planning_goal(goal_id)
@@ -603,7 +775,7 @@ def register(
         planning.emit_saved(events, plan, who)
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/suggestion/dismiss")
+    @app.post("/v1/goals/{goal_id}/suggestion/dismiss", openapi_extra=spoken.route(DISMISS_FIX_SPOKEN))
     def dismiss_suggestion(goal_id: str, who: str = Depends(operator)) -> dict:
         """Leave the planner's suggested fix behind: the current plan stands."""
         goal = planning_goal(goal_id)
@@ -611,7 +783,7 @@ def register(
         events.emit("plan_fix_dismissed", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         return shown_now(goal_id)
 
-    @app.post("/v1/goals/{goal_id}/approve")
+    @app.post("/v1/goals/{goal_id}/approve", openapi_extra=spoken.route(APPROVE_SPOKEN))
     async def approve(goal_id: str, body: ApproveIn | None = None, who: str = Depends(operator)) -> dict:
         goal = planning_goal(goal_id)
         track = body.track if body else True
@@ -623,6 +795,9 @@ def register(
                 return plans.latest(conn, goal_id)
 
         approving = await asyncio.to_thread(latest)
+        held = body.version if body else None
+        if held is not None and (approving is None or approving["version"] != held):
+            raise plans.NotNewest(held, approving["version"] if approving else None)
         if intake.starting(goal, approving):
             # The newest plan is the one approved before the intake opened (intake.starting).
             raise errors.NotNow("Muxxy is starting the planner task for the new issues: wait for their plan")
@@ -643,7 +818,9 @@ def register(
 
         def claim() -> bool:
             with db.session(autocommit=True) as conn:
-                return plans.claim_approval(conn, goal_id, who, track, approving["version"] if approving else None)
+                return plans.claim_approval(
+                    conn, goal_id, who, track, approving["version"] if approving else None, held=held is not None
+                )
 
         # One approval at a time. It writes each new task to the tracker, which outlasts a browser's wait, and
         # an operator who saw no answer pressed again: each press created every issue once more.
@@ -657,7 +834,7 @@ def register(
         events.emit("plan_approval_started", {"goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
         # The approval runs as a task of its own, which a request cut short (a browser gone, a planner stopping
         # its requests) does not stop: its answer is this request's when it is still waiting.
-        return await asyncio.shield(started_approval(goal_id, who, track, passes.awaited))
+        return await asyncio.shield(started_approval(goal_id, who, track, passes.awaited, held))
 
     # The approvals running now. A planner that stops cancels them before it lets go of its database, so each
     # keeps its claim, and the planner that starts next carries it on (resume_approvals). Only then: an approval
@@ -665,15 +842,20 @@ def register(
     running_approvals: set[asyncio.Task] = set()
     planner_stopping: list[bool] = []
 
-    def started_approval(goal_id: str, who: str, track: bool, start: Callable[..., asyncio.Task]) -> asyncio.Task:
-        task = start("plan approval", carry_out(goal_id, who, track))
+    def started_approval(
+        goal_id: str, who: str, track: bool, start: Callable[..., asyncio.Task], version: int | None = None
+    ) -> asyncio.Task:
+        task = start("plan approval", carry_out(goal_id, who, track, version))
         running_approvals.add(task)
         task.add_done_callback(running_approvals.discard)
         return task
 
-    async def carry_out(goal_id: str, who: str, track: bool) -> dict:
+    async def carry_out(goal_id: str, who: str, track: bool, version: int | None = None) -> dict:
         """Runs the approval its claim holds to the end, as `who`, into the goal's tracker when `track` asks (and
         when the goal's tracker is the only one there is). Returns the goal's plan as shown.
+
+        version: the plan version the approval is held to, when whoever approved named one, or when a planner
+        that restarted carries the approval on. A plan with a newer version is then not approved.
 
         A stop of the planner leaves the claim as it is, for the next planner to carry the approval on. Any
         other end lets the claim go and keeps why it stopped.
@@ -681,6 +863,7 @@ def register(
         Raises:
             OutsideError: The tracker refused, after creating the tasks it says.
             NotNow: The plan cannot be approved as it stands, with why.
+            plans.NotNewest: The approval is held to a version, and the plan has a newer one.
         """
         goal = load(goal_id)
         writer = goal_tracker(tracker, goal)
@@ -716,6 +899,8 @@ def register(
             def approvable() -> bool:
                 with db.session(autocommit=True) as conn:
                     latest = plans.latest(conn, goal_id)
+                if latest and version is not None and latest["version"] != version:
+                    return False
                 return bool(latest) and not latest["invalid"]
 
             # A review still reading the plan is of no use once the operator approves it as it stands. Only
@@ -731,6 +916,7 @@ def register(
                 tracked,
                 originals=writer,
                 spec=await asyncio.to_thread(specs.of, goal_id),
+                version=version,
             )
 
             def approved() -> None:
@@ -740,7 +926,7 @@ def register(
             await asyncio.to_thread(approved)
             await add_planned_parts(goal, plan)
             await activate(goal_id, who)
-        except planning.PlanError as err:
+        except (planning.PlanError, plans.NotNewest) as err:
             await asyncio.to_thread(end, str(err))
             events.emit(
                 "plan_approval_stopped",
@@ -748,6 +934,9 @@ def register(
                 actor=who,
                 tags={"goal_id": goal_id},
             )
+            if isinstance(err, plans.NotNewest):
+                # Raised as it is: a caller reads its code, and reads the plan again.
+                raise
             kind = errors.OutsideError if isinstance(err, planning.TrackerRefused) else errors.NotNow
             raise kind(str(err)) from err
         except asyncio.CancelledError:
@@ -794,7 +983,7 @@ def register(
         """Carries on each approval a stopped planner left, as the person who approved it: a deploy restarts the
         planner while plans are approved, and the person was told nothing more was needed. Returns the goals."""
 
-        def left() -> list[tuple[str, str, bool]]:
+        def left() -> list[tuple[str, str, bool, int, str | None]]:
             with db.session(autocommit=True) as conn:
                 return plans.resumable_approvals(conn)
 
@@ -803,7 +992,7 @@ def register(
                 plans.end_approval(conn, goal_id, why)
 
         resumed: list[str] = []
-        for goal_id, who, track in await asyncio.to_thread(left):
+        for goal_id, who, track, version, through in await asyncio.to_thread(left):
             # Each on its own: one goal that cannot be read holds no other goal's claim.
             try:
                 goal = await asyncio.to_thread(load, goal_id)
@@ -815,8 +1004,9 @@ def register(
                     end, goal_id, f"the planner restarted, and could not carry the approval on: {err}. Approve again"
                 )
                 continue
-            with Work.for_goal(goal).run():
-                started_approval(goal_id, who, track, passes.once)
+            with Work.for_goal(goal).through(through).run():
+                # Held to the version its claim names: one saved since is not what the person approved.
+                started_approval(goal_id, who, track, passes.once, version)
             resumed.append(goal_id)
         return resumed
 
@@ -871,7 +1061,7 @@ def register(
             return await asyncio.to_thread(keep_sound, goal_id, who)
         raise ValueError(f"{action} is not a step the planner takes for a goal")
 
-    @app.get("/v1/goals/{goal_id}/left-out")
+    @app.get("/v1/goals/{goal_id}/left-out", openapi_extra=spoken.route(LEFT_OUT_SPOKEN))
     def left_out(goal_id: str, who: str = Depends(operator)) -> dict:
         """What the goal goes on without beside its issues: what YOLO left out of its plan, each with why
         (sound.py), and each default branch whose repair did not work, as the action that repairs it."""

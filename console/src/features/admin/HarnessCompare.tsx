@@ -4,7 +4,7 @@ import { Anchor, Checkbox, Group, Paper, Text } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { api, type HarnessCost } from "../../api";
 import { useData } from "../../data";
-import { ChartTable } from "../../components/ChartTable";
+import { ChartTable, cell, timeCell } from "../../components/ChartTable";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Empty, ErrorAlert, FoldSection } from "../../components/ui";
 import { axisTicks, bucketLabel } from "../../components/SeriesChart";
@@ -281,8 +281,9 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
       </div>
       <ChartTable
         caption={`Running total from ${days[0]} to ${days[n - 1]}`}
-        columns={["Day", ...lines.map((line) => line.name)]}
-        rows={days.map((day, i) => [bucketLabel(day, "day"), ...lines.map((line) => money(line.points[i]))])}
+        columns={["Day", "Harness", "Running total"]}
+        named={1}
+        rows={days.flatMap((day, i) => lines.map((line) => [timeCell(bucketLabel(day, "day"), day), cell(line.name), cell(money(line.points[i]), line.points[i])]))}
       />
     </div>
   );

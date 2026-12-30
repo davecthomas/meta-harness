@@ -40,6 +40,7 @@ def _task(status: str = "running", **more) -> dict:
         (_task("running", waiting_on="review"), "paused", "review_window"),
         (_task("running", waiting_on="operator_review"), "active", "person_reviewing"),
         (_task("running", waiting_on="workflow_change"), "active", "needs_approval"),
+        (_task("running", waiting_on="sandbox", reason_kind="waiting_for_sandbox"), "active", "waiting_for_sandbox"),
         # A change to Muxxy's own repo whose review passed is not ready to merge while a person has yet to approve it.
         (_task("ready", approval={"waits": True}), "active", "needs_approval"),
         (_task("ready", approval={"waits": False, "sent_back": True}), "active", "sent_back"),
@@ -180,6 +181,7 @@ def test_a_model_works_on_a_task_while_it_runs_and_holds_for_nothing():
     assert not shown.working(_task("running", pr_url=PR, reason_kind="waiting_for_checks"))
     assert not shown.working(_task("running", pr_url=PR, reason_kind="merge_checks_waiting"))
     assert not shown.working(_task("running", waiting_on="budget"))
+    assert not shown.working(_task("running", waiting_on="sandbox", reason_kind="waiting_for_sandbox"))
     assert not shown.working(_task("ready", pr_url=PR))
     # A kind nobody sorted is not work: a card never says Working for a wait.
     assert not shown.working(_task("running", reason_kind="a_new_wait"))

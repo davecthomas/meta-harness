@@ -131,3 +131,22 @@ test("documentTitle names Review and Improve for a Plan stop and a Build stop", 
   expect(documentTitle("plan")).toBe("Review, improve, and plan from a document");
   expect(documentTitle(null)).toBe("Review, improve, plan, and build from a document");
 });
+
+test.each([
+  ["spec", "review", undefined, "Review a document"],
+  ["spec", "improve", undefined, "Review and improve a document"],
+  ["spec", "plan", ["plan", "build"], "Plan from a document"],
+  ["spec", "build", ["plan", "build"], "Plan and build from a document"],
+  ["pull_request", "comment", undefined, "Review a pull request"],
+  ["pull_request", "build", undefined, "Review and fix a pull request"],
+  ["pull_request", "merge", undefined, "Review, fix, and merge a pull request"],
+  ["watch", "build", undefined, "Watch a label"],
+  ["self_healing", "build", undefined, "Self-healing system"],
+  ["issues", "plan", undefined, "Plan existing issues"],
+  ["issues", "build", undefined, "Plan and build existing issues"],
+  ["describe", "plan", undefined, "Plan from a description"],
+  ["describe", "build", undefined, "Plan and build from a description"],
+])("goalTypeTitle for %s stopping after %s", async (type, stop, stages, title) => {
+  const { goalTypeTitle } = await import("./SpecField");
+  expect(goalTypeTitle(type, stop as never, stages as never)).toBe(title);
+});

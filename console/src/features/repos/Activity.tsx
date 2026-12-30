@@ -1,3 +1,5 @@
+import { OnlyMine, useOnlyMine } from "../../components/OnlyMine";
+import { useAccess } from "../../access";
 import { ActionIcon, Anchor, Center, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
@@ -31,11 +33,15 @@ function yearOf(asked: string | null, current: number): number {
 }
 
 // The pull requests Muxxy has merged over all time, then each repo's days of one calendar year.
+// A sysadmin reads every user's work, with Only mine to narrow it to their own goals (`mine` in the address).
 export function Activity() {
+  const everyone = useAccess().reads("others_goal");
+  const mine = useOnlyMine() && everyone;
   return (
     <>
-      <Merged />
-      <Years />
+      {everyone && <Group justify="flex-end" mb="xs"><OnlyMine /></Group>}
+      <Merged mine={mine} everyone={everyone} />
+      <Years mine={mine} />
     </>
   );
 }
@@ -43,13 +49,13 @@ export function Activity() {
 // Each repo's days of one calendar year, the repos in the planner's order: the most recent contribution first.
 // The year is in the address, so the browser's back and forward buttons step between years. A failed read keeps
 // what the last one found, and so does a new year's read until it lands.
-function Years() {
+function Years({ mine }: { mine: boolean }) {
   const now = useNow(true, 60_000);
   const today = new Date(now);
   const current = today.getFullYear();
   const [params, setParams] = useSearchParams();
   const year = yearOf(params.get("year"), current);
-  const { data: found, error: failed, more } = useData(api.pullRequests(year), { keep: true });
+  const { data: found, error: failed, more } = useData(api.pullRequests(year, mine), { keep: true });
   if (!found && !failed) return <Center h={200}><Loader aria-label="Loading the pull requests" /></Center>;
   const go = (to: number) => setParams((was) => { const next = new URLSearchParams(was); next.set("year", String(to)); return next; });
   const first = found?.first_year ?? year;
@@ -65,7 +71,7 @@ function Years() {
       {found?.repos.length === 0 && (
         <Paper withBorder p="lg" radius="md" data-testid="no-repo-activity">
           <Text fw={600}>No activity in {found.year}</Text>
-          <Text size="sm" c="dimmed">A repository shows here in any year Muxxy works on a pull request in it.</Text>
+          <Text size="sm" c="dimmed">{mine ? "A repository shows here in any year Muxxy works on a pull request in it for one of your goals." : "A repository shows here in any year Muxxy works on a pull request in it."}</Text>
         </Paper>
       )}
       <Stack gap="md">

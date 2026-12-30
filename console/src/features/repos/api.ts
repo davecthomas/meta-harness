@@ -80,6 +80,8 @@ export interface PullRequests {
   first_year: number;
   total: number;
   repos: RepoActivity[];
+  // A newer answer is being built, and the store reads it a moment later (data.ts). Merged pull requests say it too.
+  renewing?: boolean;
 }
 
 // GET /v1/activity/merged: the pull requests Muxxy has merged, in every repo and all time. The buckets run from the
@@ -92,19 +94,21 @@ export interface MergedPullRequests {
   to: string;
   buckets: string[];
   repos: { repo: string; total: number; merged: number[] }[];
+  renewing?: boolean;
 }
 
 export const reposApi = {
-  pullRequests: (year: number) =>
-    read<PullRequests>("/v1/activity" + query({ year, tz: viewerZone() }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
+  pullRequests: (year: number, mine = false) =>
+    read<PullRequests>("/v1/activity" + query({ year, tz: viewerZone(), mine: mine ? "true" : undefined }), { on: ["task", "repo", "goal"] }, (found: PullRequests) => {
       // During a deploy, a planner from before this tab answers with no repos, or with the last days and no year.
       // Shown as it is, that would say there are no pull requests, or show another year's, so it is a failed read.
       if (!Array.isArray(found?.repos) || found.repos.some((r) => !r.days) || found.year !== year) throw new ApiError(502, "Muxxy is being updated");
       return found;
     }),
+  // mine: only the goals the asker owns (a sysadmin's Only mine); the read sends it only when on.
   // A merge is a task's event, so a change of a task reads it again.
-  merged: () =>
-    read<MergedPullRequests>("/v1/activity/merged" + query({ tz: viewerZone() }), { on: ["task"] }, (found: MergedPullRequests) => {
+  merged: (mine = false) =>
+    read<MergedPullRequests>("/v1/activity/merged" + query({ tz: viewerZone(), mine: mine ? "true" : undefined }), { on: ["task"] }, (found: MergedPullRequests) => {
       // During a deploy, a planner from before this read answers with something else: a failed read, not a chart of nothing.
       if (!Array.isArray(found?.repos) || !Array.isArray(found?.buckets)) throw new ApiError(502, "Muxxy is being updated");
       return found;

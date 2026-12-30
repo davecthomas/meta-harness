@@ -5,6 +5,7 @@ import logging
 import re
 
 from meta_harness.outbound import (
+    AS_WRITTEN,
     BODY,
     COMMENT,
     GENERATED,
@@ -92,7 +93,7 @@ class Deslop(Stage):
     name = "deslop"
 
     def applies(self, context: Context) -> bool:
-        return context.source == GENERATED
+        return context.source == GENERATED and not context.private
 
     async def run(self, text: str, context: Context) -> Result:
         # check_all keeps the pass's time limit: a text it does not finish in time goes on as it was.
@@ -185,7 +186,7 @@ class Inert(Stage):
             plain.append(spans)
             mention = (lambda m: f"`{m.group(0)}`") if spans else (lambda m: f"@{ZERO_WIDTH}{m.group(0)[1:]}")
             prose, counts["mention"] = _counted(MENTION.subn(mention, prose), counts["mention"])
-            if context.source == GENERATED:
+            if context.source in (GENERATED, AS_WRITTEN):
                 closing = (lambda m: f"{m.group(1)}`{m.group(2)}`") if spans else _unlinked
                 closed = CLOSING.subn(closing, prose)
                 prose, counts["closing reference"] = _counted(closed, counts["closing reference"])
@@ -230,6 +231,8 @@ class Fit(Stage):
         room = max(limit // 2, limit - sum(len(line) + 1 for line in lines))
         cut = text[:room].rsplit("\n", 1)[0].rstrip()
         over = len(text) - len(cut)
+        # A code block or a <details> section the cut falls in would swallow the note and the lines kept.
+        cut = writing.closed(cut)
         kept = "\n".join(line for line in lines if line not in cut)
         note = f"[Cut: the last {over} characters did not fit here.]"
         return Result(f"{cut}\n\n{note}" + (f"\n\n{kept}" if kept else ""), note=f"cut by {over} characters")

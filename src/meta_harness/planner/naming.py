@@ -88,13 +88,12 @@ async def write(
         )
     except errors.MuxxyError as err:
         raise NamingError(str(err)) from err
-    data, result = answer.data, {"usd_cost": answer.usd}
     asked = {t["id"] for t in batch}
-    names = {str(n.get("id")): str(n.get("name") or "") for n in data.get("names") or [] if n.get("id") in asked}
+    names = {str(n.get("id")): str(n.get("name") or "") for n in answer.data.get("names") or [] if n.get("id") in asked}
     # A short name is shown wherever the task is: it goes through the writing pass like a title.
     plain = await outbound.plain(list(names.values()), outbound.TITLE)
     names = {key: str(made).strip() or name for (key, name), made in zip(names.items(), plain, strict=True)}
-    return names, model, str(result.get("usd_cost") or "0")
+    return names, model, answer.usd
 
 
 def fit(name: str) -> str | None:
@@ -124,7 +123,8 @@ async def name_unnamed(tasks: Any, events: Any, namer: Namer | None = None) -> i
             owner = await asyncio.to_thread(owners.owner_of_goal, goal_id)
             # One call names the batch: it is about a repo only when every task in it is.
             repos = {str(t.get("repo") or "") for t in batch}
-            with work.current().paid_by(owner or None).about(repos.pop() if len(repos) == 1 else "").run():
+            about = repos.pop() if len(repos) == 1 else ""
+            with work.current().paid_by(owner or None).about(about).on(goal_id).run():
                 names, model, cost = await (namer or write)(batch, found["taken"].get(goal_id, []))
         except (NamingError, user_keys.NoKeys) as err:
             for task in batch:

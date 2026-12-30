@@ -326,6 +326,7 @@ def test_a_goal_being_planned_says_so_at_the_top_then_names_the_plan_that_waits(
     writing = _read(client, goal)["standing"]
     assert (writing["state"], writing["stage"], writing["need"]) == ("held", "plan", None)
     assert (writing["reason"], writing["ask"]) == said.stage("plan", "works")
+    assert writing["reason"] == "Muxxy is writing the plan"
 
     _planned(client, events, tasks, goal, [draft("csv")])
 

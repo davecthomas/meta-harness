@@ -41,6 +41,7 @@ from meta_harness.events.client import stable_event_id
 from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates, voice
 from meta_harness.supervisor import ledger
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import passes
 from datetime import datetime
 
@@ -272,12 +273,12 @@ async def write(
     decides what to leave out (a product manager's leaves out code), and an instruction buried under the rules
     was ignored: the Product narrative talked about code. Returns (text, model, cost)."""
     config = settings()
-    result = await overview._structured(system, prompt, SCHEMA, transport, SPEND, config, last=reader)
-    text = str(result["data"].get("narrative") or "").strip()
+    answer = await overview._structured(system, prompt, SCHEMA, transport, SPEND, config, last=reader)
+    text = str(answer.data.get("narrative") or "").strip()
     if not text:
         raise NarrativeError("the model wrote nothing")
     where = outbound.for_console()
-    return str(await outbound.prepare(text, where)), str(config["model"]), str(result.get("usd_cost") or "0")
+    return str(await outbound.prepare(text, where)), str(config["model"]), answer.usd
 
 
 class Writing:
@@ -377,14 +378,17 @@ class Narratives:
         """Writes and stores one narrative. A failure is kept for the next read to say."""
         scope, name = key
         started = time.monotonic()
+        about = "" if scope.startswith(OVERVIEW) else scope
         try:
-            text, model, cost = await self.writer(system, prompt, reader)
+            # The Overview has its goals' narratives written, and its request names none of them.
+            with work.current().on(about).run():
+                text, model, cost = await self.writer(system, prompt, reader)
             replaced = await asyncio.to_thread(_save, scope, name, digest, text, model, cost)
             self.events.emit(
                 "narrative_written",
                 {"scope": scope, "persona": name, "digest": digest, "model": model, "usd_cost": cost},
                 actor="planner",
-                tags={} if scope.startswith(OVERVIEW) else {"goal_id": scope},
+                tags={"goal_id": about} if about else {},
                 event_id=stable_event_id("narrative_written", scope, name, digest, since=replaced),
             )
             log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
@@ -502,12 +506,37 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         found.fix_field = err.fix_field
         return found
 
-    @app.get("/v1/overview/personas")
+    @app.get(
+        "/v1/overview/personas",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the readers a narrative can be written for.",
+                (
+                    "who can the narrative be written for",
+                    "list the narrative readers",
+                    "show the narrative readers",
+                ),
+            )
+        ),
+    )
     def readers(who: str = Depends(operator)) -> dict:
         """The readers a narrative can be written for, for a page to offer."""
         return {"personas": personas(), "enabled": bool(settings()["enabled"])}
 
-    @app.get("/v1/goals/{goal_id}/narrative")
+    @app.get(
+        "/v1/goals/{goal_id}/narrative",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Tells the story of the goal so far, written for the reader named.",
+                (
+                    "tell me the story of the goal",
+                    "write the goal's narrative for {persona}",
+                    "give me the goal's narrative",
+                ),
+                takes={"goal_id": spoken.Input.goal(), "persona": spoken.Input.words()},
+            )
+        ),
+    )
     async def goal_narrative(goal_id: str, persona: str = Query(min_length=1), who: str = Depends(operator)) -> dict:
         """The goal's narrative for that reader: from storage, written again only when the goal has changed."""
         goal = await asyncio.to_thread(load, goal_id)
@@ -516,7 +545,20 @@ def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], d
         except NarrativeError as err:
             raise refused(err) from err
 
-    @app.get("/v1/overview/narrative")
+    @app.get(
+        "/v1/overview/narrative",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Sums up the running goals as one story, written for the reader named.",
+                (
+                    "tell me the story of the running goals",
+                    "write the overview narrative for {persona}",
+                    "give me the overview narrative",
+                ),
+                takes={"persona": spoken.Input.words()},
+            )
+        ),
+    )
     async def overview_narrative(persona: str = Query(min_length=1), who: str = Depends(operator)) -> dict:
         """One summary of the running goals' narratives for that reader, kept until one of them changes."""
         try:

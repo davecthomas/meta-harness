@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from meta_harness import db, outside, said
-from meta_harness.planner import actions, aside, goal_standing, yolo
+from meta_harness.planner import actions, aside, goal_standing, wakes, yolo
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import failures, goals, moves, rules, standing
 from meta_harness.supervisor.loop import MERGE_ASKS_PER_HEAD, RETRY_WINDOW, Supervisor
@@ -374,6 +374,7 @@ def test_case_16_a_problem_that_is_an_outside_systems_outage_is_known_as_one():
 async def test_case_17_a_yolo_plan_step_that_fails_on_infrastructure_waits_and_is_taken_again(monkeypatch, caplog):
     taken: list[str] = []
     given_back: list[tuple] = []
+    monkeypatch.setattr(wakes, "_unfinished", set())
     monkeypatch.setattr(yolo, "claim", lambda goal_id, action, version: True)
     monkeypatch.setattr(yolo, "unclaim", lambda goal_id, action, version: given_back.append((goal_id, action, version)))
     monkeypatch.setattr(yolo, "next_step", lambda goal, plan, decision, sound: "approve_plan")
@@ -390,6 +391,7 @@ async def test_case_17_a_yolo_plan_step_that_fails_on_infrastructure_waits_and_i
     with caplog.at_level(logging.WARNING):
         assert await yolo.step(goal, plan, decision, tracker_down, Recorder()) == ""
     assert given_back == [("g-1", "approve_plan", 3)], "the step is not used up: the next pass takes it again"
+    assert wakes.waits_for_timer("g-1"), "the timer's, since what the step wrote before it failed is paid for again"
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR], (
         "and nothing tells the owner the plan is theirs"
     )
@@ -424,6 +426,40 @@ def test_case_18_a_database_that_cannot_be_read_never_turns_a_failed_task_into_t
     for status in ("failed", "review_unresolved", "ready"):
         task = {"id": "t-1", "status": status, "pr_url": "https://github.com/o/r/pull/1", "standing": served["t-1"]}
         assert actions.waits_on_operator(task) is False, status
+
+
+def test_a_standing_read_that_works_says_the_database_is_back():
+    """A failed read counts against the database, and no read counted for it: three in a window left it unsettled
+    for good, with every run's start held for the window."""
+
+    class Broken:
+        def cursor(self, **kwargs):
+            raise psycopg.OperationalError("connection to server at 10.0.0.5 failed")
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, query, params):
+            pass
+
+        def fetchall(self):
+            return []
+
+    class Works:
+        def cursor(self, **kwargs):
+            return Cursor()
+
+    for _ in range(outside.GIVE_UPS):
+        standing.for_tasks(Broken(), ["t-1"])
+    assert outside.observed().is_down("database")
+
+    assert standing.for_tasks(Works(), ["t-1"]) == {}
+    health = outside.observed()
+    assert not health.is_down("database") and health.of("database").recovered_at is not None
 
 
 def test_case_19_workflows_that_keep_ending_are_muxxys_own_to_retry_not_the_persons():
@@ -649,6 +685,33 @@ async def test_a_quiet_system_is_tried_by_one_task_while_the_others_still_wait(p
     assert len(tasks.driven) == 1, "one try settles it for all: the rest wait for what it finds"
     waiting = [t for t in tasks.tasks.values() if t["status"] == "failed"]
     assert {_standing(t["id"])["owner"] for t in waiting} == {"outside"}
+
+
+SANDBOX_DOWN = (
+    "run 1 on harness:a/b:c ended for good: run_harness failed (SandboxUnavailable): the harness server did not answer"
+)
+
+
+@pytest.mark.db
+async def test_when_a_sandbox_starts_again_every_task_that_waited_on_the_task_machine_goes_in_one_pass(postgres):
+    """On Dec 22, 2026 sandboxes started again after 88 minutes and nothing recorded it, so the waiting tasks came
+    back one every five minutes. The Lease step now records the start (run_service/activities.py, _lease)."""
+    tasks, events, host = Tasks(), Events(), Host()
+    start = datetime.now(UTC)
+    for _ in range(3):
+        tasks.add("failed", status_reason=SANDBOX_DOWN, status_changed_at=(start - timedelta(hours=1)).isoformat())
+    for _ in range(outside.GIVE_UPS):
+        outside.gave_up("sandbox_host", "the harness server did not answer")
+    supervisor = Supervisor(tasks, events, Workflows(), host)
+
+    await supervisor.pass_once(start)
+    assert tasks.driven == [], "nothing is retried into the outage"
+    assert {_standing(t["id"])["outside"] for t in tasks.tasks.values()} == {"sandbox_host"}
+
+    # What a sandbox that starts records.
+    await outside.answered("sandbox_host")
+    await supervisor.pass_once(start + timedelta(seconds=30))
+    assert sorted(d[0] for d in tasks.driven) == sorted(tasks.tasks) and len(tasks.uncounted) == 3
 
 
 @pytest.mark.db

@@ -89,9 +89,10 @@ test("an active watching goal with no issue says what it watches and that none i
 
 test("an issue's repo reason shows beside it", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  // A paused goal opens on the Table, whose rows show it.
   const props = {
-    goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: null, state: "open", depends_on: [], refused_reason: null, repo_reason: "It holds the API." }] },
-    tasks: {}, open: true, changes: true, followUp: true, status: "active", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
+    goal: { id: "g-1", status: "paused", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: null, state: "open", depends_on: [], refused_reason: null, repo_reason: "It holds the API." }] },
+    tasks: {}, open: true, changes: true, followUp: true, status: "paused", progress: null, spend: {}, taskSteps: {}, waiting: null, states: null,
     refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
   } as unknown as GoalTabProps;
   render(

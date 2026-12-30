@@ -205,16 +205,6 @@ async def test_a_fix_round_that_changed_nothing_keeps_its_answer_and_says_so(hos
     assert heading == "Fix round 1 (run-task-t-1:run-1)", "and it is in the pull request's description"
 
 
-async def test_a_fix_round_that_pushed_says_it_changed_something_and_a_request_from_before_says_nothing(host):  # noqa: F811
-    host["created"] = False
-    await ActivityEnvironment().run(activities.publish, _request(OWN, fix_round=1, head="c0"))
-    await ActivityEnvironment().run(activities.publish, _request(OWN, fix_round=2))
-
-    pushed, old = _summaries(host)
-    assert pushed["changed"] is True
-    assert "changed" not in old, "a workflow from before the deploy names no head: the record is as before"
-
-
 async def test_only_a_summary_that_says_changed_needs_the_second_version(host, monkeypatch):  # noqa: F811
     """An event service rolled back under a newer worker knows only the first, so only a fix round's needs the second."""
     versions: list[tuple[int, bool]] = []

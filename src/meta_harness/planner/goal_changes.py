@@ -17,6 +17,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
+from meta_harness import spoken
 from meta_harness import db, errors, inbound
 from meta_harness.planner import store
 
@@ -114,6 +115,13 @@ def mark(conn: psycopg.Connection, goal_id: str, taken: list[dict], version: int
         conn.execute("UPDATE planner.goal SET changes = %s::jsonb WHERE id = %s", (json.dumps(changes), goal_id))
 
 
+CHANGES_SPOKEN = spoken.Spoken(
+    "Saves what should change about the goal and plans the change.",
+    ("change the goal", "change the goal to {text}", "save a change to the goal"),
+    takes={"goal_id": spoken.Input.goal(), "text": spoken.Input.words()},
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -125,7 +133,7 @@ def register(
     apply(goal_id, who, text) lets the saved change revise the plan (goal_changes_apply.py), and returns why no run
     started when its start was refused."""
 
-    @app.post("/v1/goals/{goal_id}/changes")
+    @app.post("/v1/goals/{goal_id}/changes", openapi_extra=spoken.route(CHANGES_SPOKEN))
     async def ask(goal_id: str, body: ChangeIn, who: str = Depends(operator)) -> dict:
         """Save a described change on the goal, let it revise the plan, and return the goal as its own read serves
         it, so a page shows it at once in every list. A start refused once the change is saved answers with

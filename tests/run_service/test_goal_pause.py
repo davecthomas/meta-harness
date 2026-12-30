@@ -11,9 +11,10 @@ import dataclasses
 import os
 from decimal import Decimal
 
+import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
-from temporalio.client import WorkflowHistory
+from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -486,6 +487,55 @@ async def test_a_pause_while_parallel_attempts_run_stops_each_and_each_goes_on_f
     # Four coding runs and the review, $1 each: the paused runs' spend counts.
     assert Decimal(result.spent_usd) == Decimal("5")
     _record(name, history)
+
+
+async def test_parallel_attempts_that_a_pause_left_with_too_little_to_go_on_are_named_in_their_stop(env):  # noqa: F811
+    """Each attempt spent its share before its goal was paused, so neither goes on, and each was recorded then."""
+    script = Script(run_cost="4.99")
+    statuses: list[TaskStatusRequest] = []
+    stop, held = asyncio.Event(), asyncio.Event()
+    activities = parallel([*script.activities(), *_task_activities(True, "")])
+    by_name = {_Definition.from_callable(a).name: a for a in activities}
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest):
+        result = await by_name["run_harness"](request)
+        assert await beating(stop), "the pause stops each attempt"
+        return dataclasses.replace(result, end_reason=STOPPED_BY_OPERATOR)
+
+    @activity.defn(name="deliver_message")
+    async def deliver_message(request: DeliverRequest) -> str:
+        stop.set()
+        return "stopping after this turn"
+
+    @activity.defn(name="keep_paused_work")
+    async def keep_paused_work(run_id: str) -> bool:
+        return True
+
+    @activity.defn(name="set_task_status")
+    async def set_task_status(request: TaskStatusRequest) -> str:
+        statuses.append(request)
+        if request.reason_kind == "paused_with_goal":
+            held.set()
+        return request.status
+
+    replaced = {"run_harness", "deliver_message", "keep_paused_work", "set_task_status"}
+    activities = [a for a in activities if _Definition.from_callable(a).name not in replaced]
+    activities += [run_harness, deliver_message, keep_paused_work, set_task_status]
+    async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=activities):
+        handle = await env.client.start_workflow(
+            RunTask.run, RunTaskInput(task="", repo="", task_id="t-spent"), id="run-task-t-spent", task_queue=QUEUE
+        )
+        await waits.until(lambda: len(script.runs) == 2, "both attempts running")
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=1, text="", when="pause"))
+        await asyncio.wait_for(held.wait(), timeout=30)
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=2, text="", when="resume"))
+        with pytest.raises(WorkflowFailureError):
+            await handle.result()
+
+    end = statuses[-1]
+    assert (end.status, end.reason_kind) == ("failed", "no_attempt_finished")
+    assert end.reason_facts == {"count": 2, "attempts": [1, 2]}
 
 
 async def test_a_pause_after_a_stopped_run_failed_still_stops_the_next_coding_run(env):  # noqa: F811

@@ -61,9 +61,10 @@ CLOSE_FLUSH_SECONDS = 5.0
 MESSAGE_CHARS = 600
 # A warning that is one try of several: the retry rule logs these, and a later try usually works.
 RETRY = re.compile(r"trying again in|try \d+ of \d+|; retrying|will retry|is tried again", re.IGNORECASE)
-# Loggers whose records are never sent: the event client's own (it would report its own failure to report), and
-# libraries that log at warning for what is not this deployment's to fix.
-SKIPPED = ("meta_harness.events", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
+# Loggers whose records are never sent: the event client's own (it would report its own failure to report; what it lost
+# it says under another name once it sends again, events/client.py), and libraries that log at warning for what is not
+# this deployment's to fix.
+SKIPPED = ("meta_harness.events.client", "meta_harness.problems", "httpx", "httpcore", "asyncio", "uvicorn.access")
 # Single records never sent, as (logger, start of message template): a library's line that Muxxy's own code logs again
 # with its cause. The Temporal SDK logs each failed activity attempt with no activity, task or cause, and the run
 # service's errors_interceptor.py logs the same failure naming all three. The SDK's logger adds its details after the

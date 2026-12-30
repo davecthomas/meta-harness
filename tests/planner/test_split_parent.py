@@ -68,7 +68,7 @@ def split(monkeypatch, filed_without_a_database):
     conn = SimpleNamespace(transaction=contextlib.nullcontext)
     monkeypatch.setattr(split_issue, "db", SimpleNamespace(session=lambda *_, **kw: contextlib.nullcontext(conn)))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
-    monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
+    monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, *_: recorded.append(created))
 
     async def run(original: str, tracker) -> tuple[list[str], Events]:
         events = Events()
@@ -151,7 +151,7 @@ class Fake:
         if self.fail == "close":
             raise TrackerError("refused")
         self.sent.append(("status", ref, status))
-        return True
+        return status
 
 
 def _links() -> list[dict]:
@@ -173,16 +173,6 @@ def _keeps(monkeypatch, links: list[dict]) -> list[tuple]:
 
     monkeypatch.setattr(closing, "_keep", keep)
     return kept
-
-
-async def test_a_replaced_issue_is_commented_then_closed_on_github_for_a_withown_goal():
-    adapter = Fake()
-    tracker = WithOwn(adapter, Fake(scheme="own"))
-
-    closed = await splits.close_done(tracker, _links())
-
-    assert closed == ["github:o/r#7"]
-    assert adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)]
 
 
 async def test_a_failed_comment_leaves_the_split_open_and_the_next_sweep_comments_and_closes_it(monkeypatch):

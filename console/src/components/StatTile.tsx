@@ -1,14 +1,46 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Card, Group, Text } from "@mantine/core";
+import { IconArrowRight, IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
+import { money } from "../display";
 import { LabelTip } from "./ui";
 
-// One number a page leads with: its label, the value, and a note or a link where there is one. Every page's
-// tiles are this one, in a StatGrid, so a value is never cut off: the grid gives each tile room for its value
-// and wraps to another row before it squeezes one, and a value too long for its tile breaks onto a second line.
+// Where a figure counted over days is heading, as a service worked it out: how fast it moves per day, or per whatever
+// the figure is counted in (the slope of a best-fit line). show writes the speed, as money unless it says otherwise.
+// good says which way is the good one: "down" for a cost, the default, and "up" for a figure where more is better.
+export interface Heading {
+  value: number | null | undefined;
+  per: string;
+  show?: (speed: number) => string;
+  good?: "up" | "down";
+}
+
+// The arrow and the words for where a figure is heading. The good way is green and the other red. A speed that would
+// be written as zero, such as less than half a cent, reads "Flat". No speed draws nothing.
+export function Rate({ value, per, show = money, good = "down" }: Heading) {
+  if (value === null || value === undefined) return null;
+  const flat = show(Math.abs(value)) === show(0);
+  const heading = flat ? "flat" : value > 0 ? "rising" : "falling";
+  const Icon = flat ? IconArrowRight : value > 0 ? IconTrendingUp : IconTrendingDown;
+  const well = good === "up" ? value > 0 : value < 0;
+  return (
+    <Group gap={4} component="span" wrap="nowrap" data-rate={heading}>
+      <Text span c={flat ? "dimmed" : well ? "teal" : "red"} style={{ display: "inline-flex" }} aria-hidden>
+        <Icon size={16} stroke={2.25} />
+      </Text>
+      {flat ? "Flat" : `${value > 0 ? "Rising" : "Falling"} ${show(Math.abs(value))} per ${per}`}
+    </Group>
+  );
+}
+
+// One number a page leads with: its label, the value, where it is heading, and a note or a link where there is one.
+// Every page's tiles are this one, in a StatGrid, so a value is never cut off: the grid gives each tile room for its
+// value and wraps to another row before it squeezes one, and a value too long for its tile breaks onto a second line.
 export function StatTile(props: {
   label: string;
   value: ReactNode;
+  // Where a value counted over days is heading, on a line of its own under the value. A count of right now has none.
+  rate?: Heading;
   // A caption under the value. One that explains why there is no value (explains) is set larger.
   note?: ReactNode;
   explains?: boolean;
@@ -33,7 +65,12 @@ export function StatTile(props: {
         </Text>
         {props.link && <Text size="sm" c="var(--mantine-color-anchor)">{props.link}</Text>}
       </Group>
-      {props.note && <Text size={props.explains ? "sm" : "xs"} c="dimmed" mt={6}>{props.note}</Text>}
+      {(props.rate || props.note) && (
+        <Text size={props.explains ? "sm" : "xs"} c="dimmed" mt={6}>
+          {props.rate && <Rate {...props.rate} />}
+          {props.rate && props.note ? <span style={{ display: "block" }}>{props.note}</span> : props.note}
+        </Text>
+      )}
     </>
   );
   const said = `${props.label}: ${typeof props.value === "string" || typeof props.value === "number" ? props.value : "loading"}. ${props.link ?? ""}`;

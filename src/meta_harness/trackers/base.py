@@ -147,9 +147,15 @@ class Issue:
     # The status the issue needs before a goal takes it in, when it is in another; NOT_CHOSEN while its project's
     # pick-up status is not chosen. Empty when it is in that status, or its tracker has no statuses.
     awaits_status: str = ""
+    # Whether the tracker counts the status as work under way, whatever its name. False where it has no statuses.
+    in_progress: bool = False
     # How a closed issue was closed (CLOSED_DONE or CLOSED_WONT_DO). Empty while it is open, and where the tracker
     # does not say.
     closed_as: str = ""
+    # When it closed, in ISO 8601. Empty while it is open.
+    closed_at: str = ""
+    # For a pull request, which GitHub numbers and reads as an issue: the issues its text closes. None for an issue.
+    closes: list[str] | None = None
     # The email of who opened the issue, where the tracker gives it (Jira: its reporter's, unless their profile hides
     # it). Empty when the tracker does not say. Who may steer Muxxy's own code is decided by it (planner/muxxy_devs.py).
     author_email: str = ""
@@ -360,9 +366,11 @@ class Tracker(Protocol):
         """Takes the label off the issue. Taking off a label the issue lacks changes nothing."""
         ...
 
-    async def set_status(self, ref: str, status: str) -> bool:
-        """Moves the issue to one of STATUSES, as far as the tracker has such a state. Returns whether the
-        issue changed: False when it was there already or the tracker has no state for it."""
+    async def set_status(self, ref: str, status: str) -> str:
+        """Moves the issue to one of STATUSES, as far as the tracker has such a state. Returns the status it is in
+        now, by the tracker's own name for it, and "" when the issue did not change: it was there already or the
+        tracker has no state for it. Code outside the trackers moves one through `own_edits.move`, which keeps that
+        name."""
         ...
 
     async def close_unplanned(self, ref: str) -> bool:

@@ -245,17 +245,19 @@ AREAS = {
     "trust": (NONE, NONE),
     "system_health": (READ, NONE),
     "other_harnesses": (NONE, NONE),
-    "machine_prices": (NONE, NONE),
+    "machine_prices": (READ, READ),
     "advanced": (READ, READ),
     access_levels.HEALTH: (READ, NONE),
+    access_levels.HEALTH_BRIEF: (READ, READ),
     access_levels.LOGS: (NONE, NONE),
     access_levels.REVIEWERS: (READ, READ),
     access_levels.KILL_SWITCH: (READ, READ),
     access_levels.VERSION: (READ, READ),
-    access_levels.DEPLOYS: (NONE, NONE),
+    access_levels.DEPLOYS: (READ, READ),
+    access_levels.CLOUD: (NONE, NONE),
     access_levels.GETTING_STARTED: (NONE, NONE),
     access_levels.USERS: (NONE, NONE),
-    access_levels.USER_STATISTICS: (NONE, NONE),
+    access_levels.USER_STATISTICS: (READ, READ),
     access_levels.USER_ACTIVITY: (NONE, NONE),
     access_levels.INFORMS: (NONE, NONE),
     access_levels.INVITES: (READ, READ),
@@ -263,7 +265,7 @@ AREAS = {
     access_levels.AUDIT_CHANGES: (READ, READ),
     access_levels.AUDIT_USERS: (NONE, NONE),
     access_levels.COSTS: (NONE, NONE),
-    access_levels.SCALE: (NONE, NONE),
+    access_levels.SCALE: (READ, READ),
     access_levels.HARNESS_COMPARISON: (NONE, NONE),
     access_levels.REPOS_AVAILABLE: (NONE, NONE),
     access_levels.CREDENTIALS: (NONE, NONE),
@@ -274,7 +276,9 @@ READ_ONLY_AREAS = {
     access_levels.LOGS,
     access_levels.REVIEWERS,
     access_levels.VERSION,
+    access_levels.HEALTH_BRIEF,
     access_levels.DEPLOYS,
+    access_levels.CLOUD,
     access_levels.GETTING_STARTED,
     access_levels.USER_STATISTICS,
     access_levels.USER_ACTIVITY,
@@ -312,12 +316,15 @@ def test_every_configuration_kind_is_an_area_of_its_own():
         ("PUT", "/v1/config/tiers", ("tiers", CHANGE)),
         ("POST", "/v1/config/tiers/rollback", ("tiers", CHANGE)),
         ("GET", "/v1/config/ai-models", ("ai_models", READ)),
+        ("POST", "/v1/config/ai-models/preview", ("ai_models", CHANGE)),
+        ("POST", "/v1/config/ai-models/replace", ("ai_models", CHANGE)),
         # It reads any git URL it is given, so it is a change though it is a GET.
         ("GET", "/v1/config/skills/source", ("skills", CHANGE)),
         ("POST", "/v1/config/skills/read", ("skills", CHANGE)),
         ("GET", "/v1/config/nothing-yet", (access_levels.UNLISTED, READ)),
         ("GET", "/v1/config", None),
         ("GET", "/v1/config/models", None),
+        ("GET", "/v1/config/catalog", None),
         ("GET", "/v1/config/embedding-models", None),
         ("GET", "/v1/config/classifiers", None),
         ("GET", "/v1/config/images", None),
@@ -325,6 +332,7 @@ def test_every_configuration_kind_is_an_area_of_its_own():
         ("GET", "/v1/config/tools", None),
         ("GET", "/v1/sysadmin/health", (access_levels.HEALTH, READ)),
         ("GET", "/v1/sysadmin/health-preview", (access_levels.HEALTH, READ)),
+        ("GET", "/v1/sysadmin/health-brief", (access_levels.HEALTH_BRIEF, READ)),
         ("POST", "/v1/sysadmin/health/abc/file", (access_levels.HEALTH, CHANGE)),
         ("GET", "/v1/sysadmin/self-healing", (access_levels.SYSTEM_GOAL, READ)),
         ("GET", "/v1/sysadmin/users", (access_levels.USER_STATISTICS, READ)),
@@ -339,13 +347,17 @@ def test_every_configuration_kind_is_an_area_of_its_own():
         ("POST", "/v1/admin/pages/privacy/preview", (access_levels.PUBLIC_PAGES, CHANGE)),
         ("GET", "/v1/admin/logs", (access_levels.LOGS, READ)),
         ("GET", "/v1/admin/deploys", (access_levels.DEPLOYS, READ)),
+        ("GET", "/v1/admin/cloud", (access_levels.CLOUD, READ)),
         ("GET", "/v1/version", (access_levels.VERSION, READ)),
+        ("GET", "/v1/version/gateway", (access_levels.VERSION, READ)),
         ("GET", "/v1/kill-switch", (access_levels.KILL_SWITCH, READ)),
         ("POST", "/v1/kill-switch", (access_levels.KILL_SWITCH, CHANGE)),
         ("GET", "/v1/reviewers", (access_levels.REVIEWERS, READ)),
         ("POST", "/v1/costs/harvest", (access_levels.COSTS, CHANGE)),
         ("GET", "/v1/costs/scale", (access_levels.SCALE, READ)),
-        ("POST", "/v1/costs/scale/restart", (access_levels.SCALE, CHANGE)),
+        ("GET", "/v1/costs/scale/now", (access_levels.SCALE, READ)),
+        ("GET", "/v1/costs/scale/servers", (access_levels.SCALE, READ)),
+        ("POST", "/v1/costs/scale/servers", (access_levels.SCALE, CHANGE)),
         ("GET", "/v1/costs/harnesses", (access_levels.HARNESS_COMPARISON, READ)),
         ("GET", "/v1/repos/available", (access_levels.REPOS_AVAILABLE, READ)),
         # Each reader's own share of these, which their routes decide.
@@ -358,6 +370,15 @@ def test_every_configuration_kind_is_an_area_of_its_own():
 )
 def test_each_request_names_its_area_by_its_path_and_its_level_by_its_method(method: str, path: str, asked):
     assert access_levels.asks(method, path) == asked
+
+
+def test_a_post_listed_as_a_read_asks_only_to_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = "/v1/sysadmin/health/search"
+    assert access_levels.asks("POST", listed) == (access_levels.HEALTH, CHANGE)
+    monkeypatch.setattr(access_levels, "READS_ON_POST", frozenset({listed}))
+    assert access_levels.asks("POST", listed) == (access_levels.HEALTH, READ)
+    assert access_levels.asks("PUT", listed) == (access_levels.HEALTH, CHANGE), "only a POST carries a read's words"
+    assert access_levels.asks("POST", "/v1/sysadmin/health/abc/file") == (access_levels.HEALTH, CHANGE)
 
 
 def test_the_task_routes_that_approve_ask_approve_and_every_other_write_asks_change():

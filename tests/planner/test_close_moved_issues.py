@@ -45,7 +45,7 @@ def _close(monkeypatch, **kwargs):
     monkeypatch.setattr(cancel_issues, "open_created", found)
     monkeypatch.setattr(cancel_issues.outbound, "for_tracker", for_tracker)
     monkeypatch.setattr(cancel_issues.asyncio, "to_thread", run)
-    done = asyncio.run(cancel_issues.close_created({"id": "g-1"}, tracker, "dave", [], **kwargs))
+    done = asyncio.run(cancel_issues.close_created({"id": "g-1"}, tracker, "dave", [], None, **kwargs))
     return tracker, saved, done
 
 

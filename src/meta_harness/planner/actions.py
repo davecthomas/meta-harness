@@ -19,8 +19,11 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from meta_harness import acting, display, fallback, github_user, outside, owners, shown
 from meta_harness import said as plain_words
+from meta_harness.config import model_alerts
+from meta_harness.costs import machine
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import (
     aside,
     check_limits,
@@ -30,6 +33,7 @@ from meta_harness.planner import (
     intake,
     issue_repo,
     person_steps,
+    plan_holds,
     plan_view,
     plan_pass,
     plan_questions,
@@ -41,6 +45,7 @@ from meta_harness.planner import (
     yolo,
 )
 from meta_harness import code_hosts
+from meta_harness.stop_steps.stops import STOPPED
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
@@ -50,6 +55,8 @@ log = logging.getLogger("meta_harness.planner")
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
 # The need of a task whose pull request waits for its owner's merge: its button merges it.
 MERGE = "merge"
+# The need of a goal whose plan finds every part already done (plans.all_done): its owner finishes it as met.
+FINISH = "finish_goal"
 # The needs a person answers by deciding on the change a task's pull request holds: merge it, or decide on its
 # review, which merges it as it is or sends it back to its fix run (tasks/service.py, store.get_to_approve). With a
 # task that waits on a person's review, or on a workflow change's approval, an Open the task need is one too. Whoever
@@ -89,9 +96,21 @@ SEND_TO_SELF_HEALING = "send_to_self_healing"
 # An invited person whose invite email has no recorded send after a day (for_unsent_invites): its button opens the
 # invite email on the Users page.
 SEND_INVITE = "send_invite"
+# A model in use that has stopped working or is in its last 30 days.
+REPLACE_MODEL = "replace_model"
+# The work needs more servers for task sandboxes, or fewer, with auto-scaling off (for_servers): its button adds or
+# removes them.
+SERVERS_DUE = "servers_due"
+# It needs more of them than the limit on their cost allows (for_servers_limit): its button raises the limit.
+SERVERS_LIMIT = "servers_limit"
+# No deploy could add or remove one (for_failed_servers): its button asks again.
+SERVERS_FAILED = "servers_failed"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
+# The same goal, when what blocks is an open question that waits on its owner (document_questions.waiting): the need
+# carries the question with its answers, beside Review again and Accept as it is.
+ANSWER_DOCUMENT = "answer_document"
 # A goal that stopped after its document's improvement: Plan this document moves its stop on to plan, and plans it.
 # Its need offers Plan and build this document too, a button for each later stop (`stops`, goal_types.later_stops).
 PLAN_DOCUMENT = "plan_document"
@@ -199,6 +218,9 @@ def lifted_by(link: dict) -> str:
     if issue_repo.ruled_out(link):
         return "choose_repo"
     kind = failures.hold_of(link)
+    if kind == plan_holds.HOLD and plan_holds.awaited(link.get("held_cause")):
+        # It moves once the issue it waits on does: nothing is asked of a person here.
+        return ""
     return LIFTS[kind] if kind in LIFTS else UNKNOWN_LIFT
 
 
@@ -256,7 +278,11 @@ def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> 
         # What its run_anyway button says (RUN_LABELS).
         "run_label": run_label(kind) if held else None,
         "held_said": plain_words.held_served(
-            link.get("held_reason"), kind, watching=muxxy_lifts, repo=link.get("held_repo")
+            link.get("held_reason"),
+            kind,
+            watching=muxxy_lifts,
+            repo=link.get("held_repo"),
+            cause=link.get("held_cause"),
         )
         if held
         else None,
@@ -336,6 +362,19 @@ def person_only_hold(goal: dict, link: dict, task: dict | None, shared: Collecti
     return bool(own_lift(link, shared))
 
 
+def edit_waits(goal: dict, link: dict, task: dict | None) -> bool:
+    """Whether an outsider's edit of the issue waits to be read while its task has stopped or is blocked: the task
+    keeps the words that were read until a person presses Run as written. Not until the Task Manager has looked at the
+    task as it stands, since it may ask about the task itself. Not for a task whose cancel answered for the issue, nor in
+    a goal that asks nobody (aside.py)."""
+    if task is None or link.get("state") != "open" or aside.canceled(task):
+        return False
+    if aside.asks_nobody(goal) or failures.hold_of(link) != "reread" or not lifted_by(link):
+        return False
+    standing = task.get("standing")
+    return task.get("status") in (*STOPPED, "blocked") and bool(standing) and not moves.behind(standing, task)
+
+
 def waits_for_another(task: dict | None) -> bool:
     """Whether the task's change to Muxxy's own repo waits for someone other than whoever is asking, who has it in
     their own needs. Its row says what this reader may press (tasks/approval_api.py)."""
@@ -400,7 +439,7 @@ def actionable(
         if link and splits.is_replaced(link) and not need.get("action") == "accept_fix":
             continue
         task = by_id.get((link or {}).get("task_id") or "")
-        wanted = need.get("action") if need.get("action") in ACTIONS else ""
+        wanted = need.get("action") if need.get("action") in (*ACTIONS, FINISH) else ""
         pr = (task or {}).get("pr_url") or ""
         status = (task or {}).get("status")
         if wanted == "accept_fix" and suggestion:
@@ -444,6 +483,8 @@ def actionable(
             action = own_lift(link, shared)
             if not action:
                 continue
+        elif wanted == FINISH and planning:
+            action = FINISH
         elif wanted == "approve_plan" and planning:
             action = of_plan
         elif wanted == "merge" and task and pr and task.get("status") in ("ready", "review_unresolved"):
@@ -782,6 +823,11 @@ def _decision(
             "says": says or f"The planner is revising the plan. It has {_count(tasks, 'task')} so far.",
             "buttons": [],
         }
+    if goal.get("status") == plan_pass.PLANNING_STATUS and plans.all_done(plan):
+        # Nothing is left to build or to plan again. Only a goal in planning: finishing a watching goal with an open
+        # intake would end its watch and leave the intake open. The goal's one need is to finish it (FINISH), so the decision
+        # offers no button.
+        return {"state": "already_done", "says": plain_words.PLAN_ALL_DONE, "buttons": []}
     if plan_pass.planning(goal) and not plan.get("invalid") and not plan.get("stopped_at") and plans.guard_gaps(plan):
         # Asked at every autonomy, YOLO too: Muxxy takes no step on the plan until a person answers.
         return {
@@ -859,7 +905,7 @@ def _decision(
         says = (
             f"The review found {_count(found, 'problem')}. {n} serious {'one is' if n == 1 else 'ones are'} still open."
         )
-        first = str(still[0].get("says") or "").strip()
+        first = plain_lines.brief(still[0], str(still[0].get("says") or "").strip())
         if n == 1 and first and len(says) + len(first) < 270:
             says += f" {first}"
         return {
@@ -955,7 +1001,7 @@ def for_goal(
     its need.
 
     stage: what the stages of the goal's document ask its owner (stages.asks), each as its need: the stage's own
-    (REVIEW_DOCUMENT, IMPROVE_AGAIN), or the next stage's button of a goal that stopped after one (IMPROVE_DOCUMENT,
+    (REVIEW_DOCUMENT, ANSWER_DOCUMENT, IMPROVE_AGAIN), or the next stage's button of a goal that stopped after one (IMPROVE_DOCUMENT,
     PLAN_DOCUMENT). They wait on its owner whatever the goal's autonomy.
 
     app_page: the GitHub App's permission page, for a goal that acts as the App and holds an issue for workflow
@@ -972,7 +1018,9 @@ def for_goal(
         # `actionable` turns this into the plan's fix when it cannot be approved, and drops it while the
         # planner writes a new version. A plan Muxxy approves itself once its owner answers for an issue its tasks
         # wait on asks for that answer alone, below.
-        if plans.guard_gaps(plan) or not plan_questions.held(goal, plan):
+        if goal.get("status") == plan_pass.PLANNING_STATUS and plans.all_done(plan):
+            wanted.append({"what": "", "ref": "", "action": FINISH})
+        elif plans.guard_gaps(plan) or not plan_questions.held(goal, plan):
             wanted.append({"what": "", "ref": "", "action": "approve_plan"})
     by_id = {task["id"]: task for task in tasks}
     held = []
@@ -989,11 +1037,17 @@ def for_goal(
     ]
     # What the goal set aside is asked about only when it got nothing done (aside.py).
     asks_all = goal["status"] == "active" and aside.nothing_done(links)
+    # The issues whose task a person canceled, which nothing asks about again one by one.
+    canceled = []
     for link in links:
         if link.get("state") != "open" or splits.is_replaced(link):
             continue
         task = by_id.get(link.get("task_id") or "")
         if link.get("set_aside"):
+            if aside.canceled(task):
+                # Whoever canceled its task answered for it, so nothing asks about it again.
+                canceled.append(link["ref"])
+                continue
             if asks_all and task is not None:
                 wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
             elif asks_all or person_only_hold(goal, link, task, for_scope):
@@ -1064,6 +1118,16 @@ def for_goal(
     found += for_bases(bases or [])
     # A repo's time limit that is too low for a check, listed once for the repo (check_limits.py).
     found += limits or []
+    # Every task of the goal was canceled and none was done, so it neither ends nor moves: one question for them all. A
+    # goal that still watches its label waits for the next issue instead.
+    if asks_all and not goal_moves.watching(goal) and len(canceled) == sum(not splits.is_replaced(k) for k in links):
+        found.append(canceled_need(canceled))
+    # An outsider's edit of an issue that has a task, when nothing else asks about that issue. It names the issue and no
+    # task: the issue's card says what holds it and has its buttons, and the task's page has neither.
+    asked = {need["ref"] for need in found}
+    for link in links:
+        if link["ref"] not in asked and edit_waits(goal, link, by_id.get(link.get("task_id") or "")):
+            found.append({"what": "", "ref": link["ref"], "action": LIFTS["reread"], "task_id": "", "pr_url": ""})
     # Open issues that nothing moves on, in a goal that asks nothing: Muxxy has no next step for them.
     if stuck := stuck_issues(goal, links, tasks, found, plan, now or datetime.now(UTC)):
         found.append(stuck_need(stuck, tasks))
@@ -1076,7 +1140,7 @@ def for_goal(
             **need,
             # What the button beside it is for, said from the records: a button is never shown bare.
             "what": said(need, goal, by_ref.get(need["ref"]), by_id.get(need["task_id"]), plan),
-            "asks": asks(need, goal, by_id.get(need["task_id"])),
+            "asks": asks(need, goal, by_id.get(need["task_id"]), by_ref.get(need["ref"])),
             "title": _title(by_ref.get(need["ref"]), by_id.get(need["task_id"]))
             or ("GitHub permission" if need["action"] == "grant_github" else "")
             or (need["title"] if need["action"] == plan_questions.NEED else ""),
@@ -1150,8 +1214,8 @@ def moving(task: dict) -> bool:
         return False
     if waits_for_another(task):
         return True
-    if status in ("queued", *shown.LIVE) and not task.get("waiting_on"):
-        # A task that waits on something (a budget, a review, a workflow change) moves only as its record says.
+    if status in ("queued", *shown.LIVE) and not shown.waits_on_person(task):
+        # A task that waits on a person (a budget, a review, a workflow change) moves only as its record says.
         return True
     standing = task.get("standing")
     current = bool(standing) and not moves.behind(standing, task)
@@ -1278,6 +1342,16 @@ def stuck_need(stuck: list[dict], tasks: list[dict]) -> dict:
         "pr_url": "",
         "issues": [link["ref"] for link in stuck],
     }
+
+
+# The same need's sentence for a goal whose every task was canceled: a person did that, so it is no error of Muxxy's.
+ALL_CANCELED = "Every task in this goal was canceled, and none was finished. Run one again, or cancel the goal."
+
+
+def canceled_need(refs: list[str]) -> dict:
+    """The one need of a goal whose every task was canceled. Its button shows the goal's issues, where each offers to
+    run again."""
+    return {"what": ALL_CANCELED, "ref": "", "action": STUCK, "task_id": "", "pr_url": "", "issues": refs}
 
 
 def stuck_said(names: list[str]) -> str:
@@ -1426,7 +1500,7 @@ def base_said(base: dict) -> str:
             said_.append(f"Run {them} again.")
         return " ".join(said_)
     return (
-        f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
+        f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the task sandbox, before any "
         "task changes it. Muxxy tells each task which checks fail, and you can start one task to fix them."
     )
 
@@ -1495,7 +1569,7 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     # or at a time limit that is too low (failures.Read.lift). A review that left findings always is.
     stopped = _by_cause(task) and failures.of(task).lift != failures.WAIT
     unresolved = failures.left_findings(task)
-    return bool(task.get("waiting_on")) or stopped or unresolved or ready
+    return bool(shown.waits_on_person(task)) or stopped or unresolved or ready
 
 
 def held_by_muxxy(task: dict) -> bool:
@@ -1550,10 +1624,14 @@ def after_failure(task: dict) -> str:
     (REOPEN), for a task with a pull request. The task's page when another person's step comes first: its moves offer
     that step, and Retry after it.
     Empty for a cause Muxxy still waits out, which asks nothing. Once what it waits for is back, the Task Manager runs
-    the task again, and asks a person to retry it only when its own tries are used."""
+    the task again, and asks a person to retry it only when its own tries are used. When it asks one for another step,
+    such as the task of the issue this one waits on, no retry can pass: its need is the task's page, which offers it."""
     lift = failures.of(task).lift
     if lift == failures.WAIT:
-        return "retry" if task.get("standing") and waits_on_operator(task) else ""
+        standing = task.get("standing")
+        if not standing or not waits_on_operator(task):
+            return ""
+        return "retry" if "retry" in (standing.get("moves") or ["retry"]) else "open_task"
     if lift == REOPEN and task.get("pr_url"):
         return REOPEN
     return "retry" if lift == failures.RUN else "open_task"
@@ -1650,6 +1728,45 @@ def for_unmoved(items: list[dict]) -> list[dict]:
     return found
 
 
+def model_said(model: str, standing: str, sunset_date: str | None, used_by: list[str]) -> tuple[str, str]:
+    """What changed and which work it affects, in the same words for the notice and the need."""
+    name = model.split(":", 1)[-1]
+    if standing == "retired":
+        title = f"{name} no longer works."
+    elif not sunset_date:
+        title = f"The provider plans to stop offering {name} but has given no date."
+    elif standing == "overdue":
+        title = f"{name} was due to stop working on {display.date(sunset_date)}."
+    else:
+        title = f"{name} stops working on {display.date(sunset_date)}."
+    uses = plans.listed(used_by)
+    verb = "uses" if len(used_by) == 1 else "use"
+    return title, f"{uses[:1].upper()}{uses[1:]} {verb} it."
+
+
+def for_models(alerts: list[model_alerts.Alert]) -> list[dict]:
+    """Ask once per model, starting 30 UTC days before its sunset or as soon as it retires."""
+    through = (datetime.now(UTC).date() + timedelta(days=30)).isoformat()
+    found = []
+    for alert in alerts:
+        if alert.standing == "deprecated" and (not alert.sunset_date or alert.sunset_date > through):
+            continue
+        found.append(
+            {
+                "what": " ".join(model_said(alert.model, alert.standing, alert.sunset_date, alert.used_by)),
+                "ref": "",
+                "action": REPLACE_MODEL,
+                "task_id": "",
+                "pr_url": "",
+                "asks": ASKS[REPLACE_MODEL],
+                "title": alert.model,
+                "signature": alert.model,
+                "goal_id": "",
+            }
+        )
+    return found
+
+
 def for_unsent_invites(rows: list[dict]) -> list[dict]:
     """One need for each person invited more than a day ago with no recorded send (users.unsent). It is gone once
     the invite is sent, the person signs in or they are removed."""
@@ -1669,6 +1786,151 @@ def for_unsent_invites(rows: list[dict]) -> list[dict]:
         }
         for row in rows
     ]
+
+
+def for_servers(room: dict | None) -> list[dict]:
+    """The need to add or remove a server for task sandboxes while auto-scaling is off, from what the work needs
+    (costs/autoscale.py needs), or none. It is gone once the servers hold the work, or once such a change is asked for.
+    add, server: what its button sends (by_hand.py), one of them."""
+    if room is None:
+        return []
+    add, remove = room["add"], room["remove"]
+    return [
+        {
+            "what": servers_said(room),
+            "ref": "",
+            "action": SERVERS_DUE,
+            "task_id": "",
+            "pr_url": "",
+            "asks": ASKS[SERVERS_DUE],
+            "title": "Servers",
+            **({"add": add} if add else {"server": remove}),
+            "goal_id": "",
+            # Which server would go changes with the runs on each, and is the same need.
+            "signature": f"add {add}" if add else "remove",
+        }
+    ]
+
+
+def for_servers_limit(limit: dict | None) -> list[dict]:
+    """The need for a higher limit on what added servers cost, when the work needs more of them than it allows, or none.
+    It is gone once a limit that holds them is saved, or once the work needs fewer. limit: what its button raises it to.
+    more, usd_per_month, autoscale: what that button asks first says of the servers it makes room for."""
+    if limit is None:
+        return []
+    more = limit["more"]
+    return [
+        {
+            "what": f"Work needs {display.number(more)} more server{'' if more == 1 else 's'} than the "
+            f"{display.money_whole(limit['limit'])} limit allows.",
+            "ref": "",
+            "action": SERVERS_LIMIT,
+            "task_id": "",
+            "pr_url": "",
+            "asks": ASKS[SERVERS_LIMIT],
+            "title": "Servers",
+            "limit": limit["raise_to"],
+            "more": more,
+            "usd_per_month": limit["usd_per_month"],
+            "autoscale": limit["autoscale"],
+            "goal_id": "",
+            "signature": f"{limit['raise_to']}",
+        }
+    ]
+
+
+def for_failed_servers(failed: dict | None) -> list[dict]:
+    """The need for a change of the servers that no deploy could make, or none. It is gone once a sysadmin asks again, or
+    once the work needs it no more. link: Muxxy's deploys on GitHub, which show why."""
+    if failed is None:
+        return []
+    return [
+        {
+            "what": failed_servers_said(failed),
+            "ref": "",
+            "action": SERVERS_FAILED,
+            "task_id": "",
+            "pr_url": "",
+            "asks": ASKS[SERVERS_FAILED],
+            "title": "Servers",
+            "goal_id": "",
+            "signature": "add" if failed["adds"] else "remove",
+            "link": failed["link"],
+        }
+    ]
+
+
+def failed_servers_said(failed: dict) -> str:
+    """The change of the servers Muxxy could not make, and how many deploys tried."""
+    adds, goes, tries = failed["adds"], " and ".join(failed["goes"]), failed["tries"]
+    if adds and goes:
+        change = f"replace {goes}"
+    elif adds:
+        change = "add a server" if adds == 1 else f"add {display.number(adds)} servers"
+    else:
+        change = f"remove {goes}"
+    return f"Muxxy could not {change} in {display.number(tries)} deploy{'' if tries == 1 else 's'}."
+
+
+def servers_said(room: dict) -> str:
+    """How many task sandboxes the work wanted and how many the servers need room for with the spare, beside how many
+    they can run, then what the servers to add cost more per month, or the one to remove saves."""
+    held = display.number(room["can_run"])
+    if spare := spare_said(room):
+        wanted = f"{demand_said(room)}.{next_days_said(room)} {spare}, and they can run {held}."
+    else:
+        wanted = f"{demand_said(room)}, and the servers can run {held}.{next_days_said(room)}"
+    if room["usd_per_month"] is None:
+        return wanted
+    amount, add = display.money_whole(room["usd_per_month"]), room["add"]
+    if not add:
+        return f"{wanted} One server fewer costs {amount} less per month."
+    more = "One more server costs" if add == 1 else f"{display.number(add)} more servers cost"
+    return f"{wanted} {more} {amount} more per month."
+
+
+def demand_said(room: dict) -> str:
+    """The task sandboxes the work wanted, as the rule reads them (costs/sizing.py): a level the servers cannot hold with
+    the spare, with its days, else the most it wanted. When some days wanted more, too few of them for the rule, it
+    says how many."""
+    needed, above = room["slots_needed"], room["days_above"]
+    if _too_many(room):
+        return f"Work wanted {machine.task_sandboxes(needed)} on {_days(room['repeat_days'])}"
+    if not needed:
+        held = f"for {display.number(room['minutes'])} minute{'' if room['minutes'] == 1 else 's'} in a row"
+        if above:
+            return f"Work wanted a task sandbox {held} on only {_days(above)}"
+        return f"Work wanted no task sandbox {held}"
+    if above:
+        return f"Work wanted more than {machine.task_sandboxes(needed)} on only {_days(above)}"
+    return f"Work wanted at most {machine.task_sandboxes(needed)}"
+
+
+def next_days_said(room: dict) -> str:
+    """The sentence after demand_said's when the days it counts are more than the rule counts, since some are next to
+    each other (costs/sizing.py counted): two days in a row may be one burst. Empty when there are none."""
+    above, counted = room["days_above"], room["counted_above"]
+    if _too_many(room) or above == counted:
+        return ""
+    return f" Those days count as {_days(counted)}, since {'they' if above == 2 else 'some'} are next to each other."
+
+
+def _too_many(room: dict) -> bool:
+    """Whether the work needs more task sandboxes, the spare among them, than the servers can run."""
+    return room["slots_with_spare"] > room["can_run"]
+
+
+def spare_said(room: dict) -> str:
+    """The room the servers need once Muxxy adds the spare to the task sandboxes the work wanted (costs/sizing.py
+    with_spare), for its caller to end the sentence. Empty when the spare adds no task sandbox."""
+    if room["slots_with_spare"] == room["slots_needed"]:
+        return ""
+    spare, needs = display.percent(room["spare_percent"]), display.number(room["slots_with_spare"])
+    return f"With {spare} spare, the servers need room for {needs}"
+
+
+def _days(count: int) -> str:
+    return f"{display.number(count)} day{'' if count == 1 else 's'}"
 
 
 def said_of(need: dict) -> dict:
@@ -1966,6 +2228,8 @@ def _fix_facts(suggestion: dict) -> dict:
 # What each action asks of the operator, in a word or three: the label a list of needs leads each with.
 ASKS = {
     "approve_plan": "Approve the plan",
+    # A plan that finds every part of its goal already done (plans.all_done): its owner finishes the goal as met.
+    FINISH: "Finish the goal",
     "fix_plan": "Fix the plan",
     "answer_plan": "Answer the plan's question",
     # An issue in no goal that the plan's tasks wait on (plan_questions.NEED): add it to the goal, or start without it.
@@ -1975,6 +2239,8 @@ ASKS = {
     "build_plan": "Build this plan",
     # A goal's document review found something that blocks, or did not finish: Review again, or Accept as it is.
     REVIEW_DOCUMENT: "Decide on the document's review",
+    # A question of the document's review blocks: its answers, or the owner's own words.
+    ANSWER_DOCUMENT: "Answer the document's question",
     # A goal that stopped after its document's improvement: nothing is planned until its owner picks a later stop.
     PLAN_DOCUMENT: "Plan this document",
     # A goal that stopped after its document's review: nothing is fixed or planned until its owner picks a later stop.
@@ -2006,6 +2272,12 @@ ASKS = {
     MOVE_ISSUE: "Move the issue",
     # An invite no one recorded sending a day after it was made, for every sysadmin (for_unsent_invites).
     SEND_INVITE: "Email the invite",
+    REPLACE_MODEL: "Replace the model",
+    # The servers for task sandboxes, for every sysadmin: how many (for_servers), their limit (for_servers_limit), and a
+    # change no deploy could make (for_failed_servers).
+    SERVERS_DUE: "Decide on the number of servers",
+    SERVERS_LIMIT: "Raise the limit on added servers",
+    SERVERS_FAILED: "Try the change of servers again",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
@@ -2048,8 +2320,17 @@ LIFT_ASKS = {
 }
 
 
-def asks(need: dict, goal: dict, task: dict | None) -> str:
-    """The need in a word or three, named for what is asked, since "needs you" alone says nothing."""
+# What an issue held for a wait on a name no plan or issue has asks: planning it again settles it.
+PLAN_AGAIN = "Plan again"
+
+
+def asks(need: dict, goal: dict, task: dict | None, link: dict | None = None) -> str:
+    """The need in a word or three, named for what is asked, since "needs you" alone says nothing. link: the
+    issue it is about, whose hold for a wait on an unknown name asks for Plan again, not an edit."""
+    held = link or {}
+    unknown = failures.hold_of(held) == plan_holds.HOLD and held.get("held_cause") == plans.UNKNOWN_WAIT
+    if need["action"] == "edit_issue" and unknown:
+        return PLAN_AGAIN
     if need["action"] == "open_task" and _by_cause(task or {}):
         return LIFT_ASKS.get(failures.lift_of(task or {}), ASKS["open_task"])
     waiting = (task or {}).get("waiting_on")
@@ -2110,7 +2391,11 @@ def _held_said(link: dict | None) -> str:
     found = link or {}
     if found.get("held_reason") and not found.get("refused_reason"):
         said_now = plain_words.held_text(
-            failures.hold_of(found), None, found.get("held_reason"), repo=found.get("held_repo")
+            failures.hold_of(found),
+            None,
+            found.get("held_reason"),
+            repo=found.get("held_repo"),
+            cause=found.get("held_cause"),
         )
         if said_now:
             return said_now
@@ -2150,6 +2435,14 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
     if action == SEND_INVITE:
         return need.get("what") or "An invite email has not gone out yet."
+    if action == REPLACE_MODEL:
+        return need.get("what") or "A model in use needs a replacement."
+    if action == SERVERS_DUE:
+        return need.get("what") or "The work needs another number of servers."
+    if action == SERVERS_LIMIT:
+        return need.get("what") or "Work needs more servers than the limit on their cost allows."
+    if action == SERVERS_FAILED:
+        return need.get("what") or "Muxxy could not add or remove a server."
     if action == "resume":
         return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
     if action == AWAITED:
@@ -2178,7 +2471,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == SEND_TO_SELF_HEALING:
         return need.get("what") or "A System health problem waits for you to send it to the self-healing goal."
     if action == "fix_base":
-        return need.get("what") or "The repo's default branch fails its checks in the sandbox."
+        return need.get("what") or "The repo's default branch fails its checks in the task sandbox."
     if action == check_limits.ACTION:
         # Worked out with the need (check_limits.said_of), from the same records every page reads.
         return need.get("what") or "A check's time limit is too low in one of this goal's repos."
@@ -2190,10 +2483,12 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return plain_words.review_waits(
             int(need.get("blocking") or 0),
             str(need.get("why") or ""),
-            questions=bool(need.get("questions")),
             improve=bool(need.get("improve")),
             merged=bool(need.get("merged")),
         )
+    if action == ANSWER_DOCUMENT:
+        # Worked out with the need, from the question it carries (stages.Review.asks).
+        return need.get("what") or plain_words.ANSWER_WAITS
     if action in (PLAN_DOCUMENT, IMPROVE_DOCUMENT):
         # How the stage it stopped after ended and what comes next, as the line on its page says it: never the name
         # of a button, since the need draws one for each later stop.
@@ -2206,6 +2501,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             f"its {_count(count, 'task')} {'is' if count == 1 else 'are'} written" if count else "its plan is approved"
         )
         return f"You asked for a plan only, and {written}. {plain_words.PLANNED_NEXT}"
+    if action == FINISH:
+        return plain_words.PLAN_ALL_DONE
     if action == "approve_plan":
         count = len((plan or {}).get("drafts") or [])
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""
@@ -2260,12 +2557,15 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         or held_open
     ):
         why = _held_said(link)
+        if (link or {}).get("task_id"):
+            # Only an outsider's edit holds an issue that has a task (edit_waits).
+            return f"{name} keeps the text it had. {why}"
         return (
             f"{name} has not started. {why}"
             if why[:1].isupper()
             else f"{name} has not started{': ' + why if why else ''}."
         )
-    waiting = (task or {}).get("waiting_on")
+    waiting = shown.waits_on_person(task or {})
     if action == "open_task" and waiting == "budget":
         # The one budget the hold names, from the same request its button reads (asks).
         if ((task or {}).get("budget_request") or {}).get("for") == "goal":

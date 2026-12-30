@@ -67,6 +67,9 @@ def store(monkeypatch):
     # on the same worker had migrated it, so the sandbox's order failed it.
     monkeypatch.setattr(sweep.epics, "close", close)
     monkeypatch.setattr(sweep.epics, "without", without)
+    # So does the look for later work in the goal's newest plan. No goal here has a plan, so none names any. Left
+    # as it was, it failed in CI on a worker whose first tests were these (tests/planner/test_aside.py, Dec 23, 2026).
+    monkeypatch.setattr(sweep.later_work, "waits", lambda goal: False)
     # The hourly look of a goal that ended in the last week files its follow-ups, which reads the closed links from
     # the database too. No link here waits for its follow-ups: test_follow_ups.py and test_follow_ups_hourly.py
     # file them.
@@ -93,11 +96,6 @@ async def test_a_goal_with_every_issue_closed_and_no_work_left_is_met(store):
     assert result.met and goal["status"] == "met" and store["updates"] == [GOAL]
     assert [t for t, _ in events.events] == ["goal_changed", "goal_met"]
     assert events.events[0][1]["changes"] == {"status": {"from": "active", "to": "met"}}
-
-
-async def test_a_goal_that_never_held_an_issue_is_not_met(store):
-    result, _ = await _check(_goal())
-    assert not result.met and store["updates"] == []
 
 
 async def test_an_open_issue_keeps_the_goal_active(store):

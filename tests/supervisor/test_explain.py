@@ -59,7 +59,9 @@ def test_the_wrappers_are_taken_off_the_recorded_error():
 
 def test_an_unknown_failure_is_said_as_recorded():
     failed = explain.diagnose({"status": "failed", "status_reason": "something odd"})
+    assert failed is not None
     assert failed["kind"] == "other:something odd" and failed["summary"] == "The task failed"
+    assert (failed["cause"], failed["fix"]) == ("Muxxy recorded: something odd", explain.RETRY)
     unresolved = explain.diagnose({"status": "review_unresolved", "status_reason": ""})
     assert unresolved["summary"] == "The review loop ended without a clean review"
     assert unresolved["cause"] == "No reason was recorded."

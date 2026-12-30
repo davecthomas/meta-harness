@@ -47,6 +47,13 @@ def test_a_hold_for_the_goals_budget_names_the_goal_and_leaves_the_amount_to_its
     }
 
 
+def test_a_run_needs_what_the_last_run_of_its_kind_cost():
+    runs = [("standard", "6.00"), ("review", "0.40"), ("complex", Decimal("9.50")), ("fix", "2.00"), ("review", None)]
+    assert budget_request.last_cost(runs, "task") == Decimal("9.50")
+    assert budget_request.last_cost(runs, "fix") == Decimal(2)
+    assert budget_request.last_cost(runs, "review") == Decimal(0) == budget_request.last_cost([], "task")
+
+
 def test_any_other_reason_is_no_request():
     assert budget_request.parse(None) is None
     assert budget_request.parse("the budget was raised; carrying on with fix run 2") is None

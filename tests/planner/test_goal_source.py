@@ -22,13 +22,6 @@ def _source(client, goal_id: str):
     return client.get(f"/v1/goals/{goal_id}", headers=OPERATOR).json()["source"]
 
 
-def test_a_goal_from_a_label_records_the_label(world):  # noqa: F811
-    client, *_ = world
-    goal = _goal(client, label="muxxy-pri-2")
-    assert goal["source"] == ["muxxy-pri-2"]
-    assert _source(client, goal["id"]) == ["muxxy-pri-2"]
-
-
 def test_a_goal_from_picked_issues_records_picked_issues(world):  # noqa: F811
     client, _, jira, *_ = world
     ref = jira.add_key(_key(), [])
@@ -89,6 +82,7 @@ def test_a_goal_from_more_than_one_source_keeps_each(world):  # noqa: F811
 def test_a_changed_label_or_description_keeps_the_source(world):  # noqa: F811
     client, *_ = world
     goal = _goal(client, label="muxxy-pri-2")
+    assert goal["source"] == ["muxxy-pri-2"]
     changed = client.patch(
         f"/v1/goals/{goal['id']}", json={"label": "other", "statement": "A new description"}, headers=OPERATOR
     )

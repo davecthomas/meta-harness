@@ -58,16 +58,17 @@ async def test_each_held_task_has_a_kind_and_what_it_names(repo):  # noqa: F811
     assert _hold(first) is None, "a started task waits no longer"
 
 
-async def test_a_task_past_the_systems_limit_names_the_tasks_holding_the_places(repo):  # noqa: F811
+async def test_a_task_past_the_systems_limit_says_how_many_sandboxes_are_in_use(repo):  # noqa: F811
     tasks = Tasks()
     first, second = tasks.add(repo, paths=["a"]), tasks.add(repo, paths=["b"])
-    admission, _ = _admission(tasks, max_running=1)
+    admission, started = _admission(tasks, max_running=1)
 
     await admission.pass_once()
 
     hold = _hold(second)
-    assert hold["kind"] == "system_parallel" and hold["detail"] == {"holders": [first]}
-    assert hold["reason"] == "1 task is running, the most Muxxy runs at once. This one starts when one ends"
+    assert started == [first]
+    assert hold["kind"] == "system_parallel" and hold["detail"] == {"sandboxes": 1}
+    assert hold["reason"] == "The only task sandbox is in use. This task starts when one is free."
 
 
 async def test_a_hold_is_recorded_once_and_survives_a_restart(repo):  # noqa: F811
@@ -142,6 +143,49 @@ def test_the_task_api_serves_a_queued_tasks_hold(repo):  # noqa: F811
 
 
 def test_a_full_set_of_slots_and_an_unread_goal_lift_by_themselves():
-    assert holds.whose("system_parallel", {"holders": ["t-a", "t-b"]})["yours"] is False
+    assert holds.whose("system_parallel", {"sandboxes": 12})["yours"] is False
     assert holds.whose("goal_unread", {"goal_id": "g-1"})["yours"] is False
     assert "system_lane" not in holds.KINDS, "no slots are kept for System health's goals"
+
+
+async def test_with_every_slot_in_use_a_task_has_the_hold_of_whatever_else_holds_it(repo):  # noqa: F811
+    """The slot was checked first, so a task that could not have started anyway was said to wait for a slot."""
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g-paused"] = {"status": "paused", "max_usd": None}
+    goals.goals["g-spent"] = {"status": "budget_exhausted", "max_usd": "1.00"}
+    goals.goals["g-one"] = {"status": "active", "max_usd": None, "max_parallel": 1}
+    running = tasks.add(repo, priority=1, paths=["src/api"], goal_id="g-one")
+    admission, started = _admission(tasks, goals, max_running=1)
+    await admission.pass_once()
+    assert started == [running]
+    paused = tasks.add(repo, goal_id="g-paused")
+    spent = tasks.add(repo, goal_id="g-spent")
+    second = tasks.add(repo, goal_id="g-one")
+    area = tasks.add(repo, paths=["src/api/tasks.py"])
+    only_a_slot = tasks.add(repo, paths=["docs"])
+    beside_it = tasks.add(repo, paths=["docs"])
+
+    result = await admission.pass_once()
+
+    assert result.started == []
+    kinds = {
+        task_id: (_hold(task_id) or {}).get("kind") for task_id in (paused, spent, second, area, only_a_slot, beside_it)
+    }
+    assert kinds == {
+        paused: "goal_status",
+        spent: "goal_budget",
+        second: "goal_parallel",
+        area: "repo_area",
+        only_a_slot: "system_parallel",
+        beside_it: "system_parallel",
+    }
+    with db.connect(autocommit=True) as conn:
+        locked = conn.execute(
+            "SELECT DISTINCT task_id FROM scheduler.repo_area_lock WHERE repo = %s", (repo,)
+        ).fetchall()
+    assert locked == [(running,)], "a task that waits for a slot locks no path, so it is in flight nowhere"
+
+    tasks.tasks[running]["status"] = "closed"
+    assert (await admission.pass_once()).started == [second], (
+        "one slot frees, and one task starts, in the queue's order"
+    )

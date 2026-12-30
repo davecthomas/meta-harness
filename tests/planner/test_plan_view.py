@@ -1,6 +1,9 @@
 """The plan as a person deciding on it needs it: its state, its one decision, a few figures, and its versions."""
 
-from meta_harness.planner import actions, plan_view
+from psycopg.types.json import Jsonb
+
+from meta_harness import db
+from meta_harness.planner import actions, plan_view, store
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import REPO, _feature, _planned, draft
@@ -152,6 +155,48 @@ def test_the_plan_api_gives_the_decision_the_figures_the_changes_and_the_version
     assert [(v["version"], v["source"], v["tasks"]) for v in history] == [(1, "planned", 2), (2, "planned", 3)]
 
 
+def _saved(conn, goal_id: str, version: int, items: list[dict], **more) -> None:
+    conn.execute(
+        "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, created_by, items, issues, created) "
+        "VALUES (%s, %s, %s, '[]', 'planned', 'planner', %s, '[]', %s)",
+        (goal_id, version, Jsonb(more.get("drafts", [])), Jsonb(items), Jsonb(more.get("created", {}))),
+    )
+
+
+def test_the_earlier_list_holds_what_approved_plans_decided_as_it_stands_for_each_issue(world):  # noqa: F811
+    client, *_ = world
+    goal = _feature(client)["id"]
+    person, kept, removed, made = (f"github:{REPO}#{n}-{goal}" for n in range(4))
+
+    def item(ref: str, decision: str = "keep", **more) -> dict:
+        return {"ref": ref, "decision": decision, "reason": "Why.", **more}
+
+    with db.session(autocommit=True) as conn:
+        _saved(
+            conn,
+            goal,
+            100,
+            [item(person, "leave_out", kind="person"), item(kept), item(removed)],
+            drafts=[draft("store"), draft("api", ("store",))],
+            created={"store": kept, "api": made},
+        )
+        # Nobody approved this one, which would have left an issue out, and a later plan took its place.
+        _saved(conn, goal, 101, [item(kept, "leave_out")])
+        _saved(conn, goal, 102, [])
+        store.plan_for_person(conn, goal, person, REPO, "Needs a person: turn it on", None)
+        for ref in (kept, removed, made):
+            store.plan_keep(conn, goal, ref, REPO, [])
+        store.drop_ref(conn, goal, removed)
+        found = {i["ref"]: i for i in plan_view.earlier(conn, goal)}
+
+    # What a plan leaves for a person is the goal's still, and someone has to do it. One a person removed is not.
+    assert set(found) == {person, kept, made}
+    assert (found[person]["decision"], found[person]["kind"]) == ("leave_out", "person")
+    assert (found[kept]["decision"], found[kept]["version"]) == ("keep", 100)
+    # A task the plan wrote is listed as the issue it became, and what it waits on by the issue that became.
+    assert (found[made]["decision"], found[made]["depends_on"]) == ("keep", [kept])
+
+
 def _kept(*refs: str) -> dict:
     return {
         "issues": [{"ref": r, "repo": REPO, "title": r} for r in refs],
@@ -169,3 +214,41 @@ def test_picked_issues_run_as_they_are_count_as_tasks():
     assert mixed["tasks"] == 3, "two new tasks and one picked issue"
     says = actions.plan_decision(GOAL, kept, found)["says"]
     assert says.startswith("3 tasks in 1 repo.") and "Approve the plan to start its 3 tasks." in says
+
+
+def _sized_plan() -> dict:
+    sizes = ("small", "medium", None, "huge")
+    return _plan(drafts=[{**draft(f"t{n}"), **({"size": size} if size else {})} for n, size in enumerate(sizes)])
+
+
+def test_each_new_task_is_read_with_the_spend_limit_of_its_size_and_the_owners_own(monkeypatch):
+    from meta_harness import overrides
+    from meta_harness.planner import plan_api
+
+    monkeypatch.setattr(plan_api.config_store, "current_document", lambda name: {"max_task_usd": "50"})
+    monkeypatch.setattr(plan_api.config_store, "max_parallel", lambda: 4)
+    monkeypatch.setattr(plan_api.advanced, "value", lambda name: dict(BY_SIZE))
+    monkeypatch.setattr(plan_api.owners, "owner_of", lambda goal: "ana")
+    mine = {}
+    monkeypatch.setattr(overrides, "of", lambda user: mine)
+
+    def read() -> list[tuple[str, str | None]]:
+        by_size, _ = plan_api._limits(GOAL)
+        return [(d["size"], d["limit_usd"]) for d in plan_view.sized_drafts(_sized_plan(), by_size)]
+
+    # No size, or a size with no limit, has none.
+    assert read() == [("small", "3.00"), ("medium", "8.00"), ("", None), ("huge", None)]
+    mine["budgets"] = {"medium": "5"}
+    assert read()[1] == ("medium", "5.00"), "the owner's own limit for the size applies"
+
+
+def test_a_reader_who_may_not_see_the_spend_gets_each_tasks_size_and_no_limit():
+    from meta_harness import owners
+
+    plan = {"drafts": plan_view.sized_drafts(_sized_plan(), BY_SIZE)}
+
+    hidden = owners.drop_spend(plan)
+
+    assert [d["size"] for d in hidden["drafts"]] == ["small", "medium", "", "huge"]
+    assert all("limit_usd" not in d for d in hidden["drafts"])
+    assert all("limit_usd" in d for d in plan["drafts"]), "a reader who may see it is served it"

@@ -92,7 +92,6 @@ def patched(monkeypatch):
     monkeypatch.setattr(store, "update", update)
     # Read by the look for another goal that watches a new label (watch.refuse_change): this goal watches none.
     monkeypatch.setattr(store, "get", lambda conn, goal_id: dict(goal))
-    monkeypatch.setattr(planner_service, "system_max_parallel", lambda: 4)
     read_without_a_database(monkeypatch)
     events = Events()
     app = create_app(events, None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0)
@@ -154,7 +153,7 @@ async def test_a_sweep_makes_no_task_for_a_picked_issue_outside_the_goals_repos(
     monkeypatch.setattr(sweep, "_take_in", take_in)
     goal = {"id": "g-1", "repos": [REPO.upper()]}
 
-    await sweep._take_in_added(goal, set(), Tracker(), None, None, sweep.SweepResult("g-1"))
+    await sweep._take_in_added(goal, set(), Tracker(), None, None, sweep.SweepResult("g-1"), {})
 
     assert read == taken == [f"github:{REPO}#6"]
 
@@ -183,25 +182,26 @@ async def test_a_sweep_reads_each_added_issue_as_its_tracker_gives_it(monkeypatc
     monkeypatch.setattr(sweep, "_take_in", take_in)
 
     await sweep._take_in_added(
-        {"id": "g-1", "repos": [REPO, other]}, set(), Tracker(), None, None, sweep.SweepResult("g-1")
+        {"id": "g-1", "repos": [REPO, other]}, set(), Tracker(), None, None, sweep.SweepResult("g-1"), {}
     )
 
     assert taken == [("jira:PICK-1", ""), ("jira:PICK-2", "")]
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("body", "names"),
     [
-        {"repos": []},
-        {"repos": [REPO, "o/unknown"]},
-        {"label": ""},
-        {"max_usd": "0"},
-        {"max_parallel": 5},
+        ({"repos": []}, "repo"),
+        ({"repos": [REPO, "o/unknown"]}, "o/unknown"),
+        ({"label": ""}, "label"),
+        ({"max_usd": "0"}, "max_usd"),
+        ({"max_parallel": 0}, "max_parallel"),
     ],
 )
-def test_a_patch_the_planner_refuses_reaches_no_store(patched, body):
+def test_a_patch_the_planner_refuses_reaches_no_store(patched, body, names):
     client, sent, _ = patched
-    assert client.patch("/v1/goals/g-1", json=body, headers=OPERATOR).status_code == 422
+    refused = client.patch("/v1/goals/g-1", json=body, headers=OPERATOR)
+    assert refused.status_code == 422 and names in str(refused.json()["detail"])
     assert sent == []
 
 

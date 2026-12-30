@@ -215,5 +215,13 @@
       "detail": "low"
     },
     "text": "Checks: none of them ran."
+  },
+  {
+    "raw": "it changes .github/workflows/ci.yml , which Muxxy may not change",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "It changes .github/workflows/ci.yml, which Muxxy may not change."
   }
 ]

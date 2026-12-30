@@ -63,6 +63,7 @@ def test_a_change_goes_into_the_run_it_was_sent_before_and_waits_for_the_run_it_
 
     changes = client.get(f"/v1/goals/{goal['id']}", headers={"Authorization": "Bearer op-key"}).json()["changes"]
     assert [c["plan_version"] for c in changes] == [shown["plan"]["version"], None]
+    assert "Use less memory." in shown["plan"]["note"]
     runs = _plans(tasks, goal["id"])
     assert len(runs) == 3, "the change sent while the revising run drafted starts one more"
 

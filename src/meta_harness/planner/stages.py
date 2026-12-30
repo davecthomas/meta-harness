@@ -25,6 +25,7 @@ from meta_harness.planner import (
     document_fix,
     document_flow,
     document_improve,
+    document_questions,
     document_review,
     goal_types,
     plan_review,
@@ -99,6 +100,8 @@ class Review:
         return await document_flow.review_turn(goal, deps)
 
     def asks(self, goal: dict) -> dict[str, Any] | None:
+        """The review's need: a question of it that blocks and waits on the goal's owner, with its answers
+        (actions.ANSWER_DOCUMENT), else what else its review asks (actions.REVIEW_DOCUMENT)."""
         asked = document_review.asks(goal)
         if asked is None:
             return None
@@ -110,16 +113,19 @@ class Review:
         stop = goal_types.stop_of(goal)
         improves = "questions" in asked and stop == goal_types.REVIEW and document_improve.improvable(goal)
         spec = specs.of(goal["id"]) or {}
+        found, tried = document_review.rows(goal["id"]), document_fix.tried(goal["id"])
+        open_now, autonomy = document_review.open_findings(found), store.autonomy_of(goal)
         # What each button does, in the goal's autonomy and for where its document lives (said.review_buttons).
         buttons = said.review_buttons(
-            len(document_improve.settles(document_review.open_findings(document_review.rows(goal["id"])))),
+            len(document_improve.applies(goal, open_now, tried)),
             blocking,
-            store.autonomy_of(goal),
+            autonomy,
             str(spec.get("source") or ""),
             improves,
             stop == goal_types.REVIEW,
+            len(document_questions.itself(goal, open_now, tried)),
         )
-        return {
+        need = {
             "buttons": buttons,
             "action": actions.REVIEW_DOCUMENT,
             "blocking": blocking,
@@ -130,12 +136,25 @@ class Review:
             "limit": int(asked.get("limit") or 0),
             "merged": bool(asked.get("merged")),
         }
+        waits = document_questions.waiting(goal, document_review.still_blocking(found), tried)
+        if "questions" not in asked or not waits:
+            return need
+        # One question at a time, with how many more there are, as a plan's need asks about an issue.
+        question = document_questions.question(waits[0], autonomy)
+        what = said.answer_waits(question["says"], len(waits) - 1)
+        return {**need, "action": actions.ANSWER_DOCUMENT, "what": what, "question": question}
 
     def standing(self, goal: dict, tasks: Sequence[dict] | None = None) -> OfStage:
         # A review after a fix merged says it reviews the document again.
         fix = document_fix.newest(goal["id"])
         works = "again" if fix is not None and fix.state == document_fix.LANDED else "works"
-        return OfStage(actions.REVIEW_DOCUMENT, said.stage(self.name, "waits"), said.stage(self.name, works), self.name)
+        return OfStage(
+            actions.REVIEW_DOCUMENT,
+            said.stage(self.name, "waits"),
+            said.stage(self.name, works),
+            self.name,
+            others={actions.ANSWER_DOCUMENT: said.stage(self.name, "asks")},
+        )
 
     def awaited(self, goal: dict) -> str:
         return "goal_review_only_awaited" if goal_types.stop_of(goal) == goal_types.REVIEW else "goal_review_awaited"

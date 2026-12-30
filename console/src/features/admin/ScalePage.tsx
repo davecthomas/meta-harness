@@ -1,22 +1,34 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { Anchor, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
-import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { Anchor, Box, Center, Group, Loader, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
+import { api, type Scale, type ServersCost, type ServersModel, type VmDemand } from "../../api";
 import { useData } from "../../data";
-import { ActionButton } from "../../components/ActionButton";
-import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
+import { ErrorAlert, LabelTip, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
+import { StepSlider } from "../../components/StepSlider";
 import { bucketLabel } from "../../components/SeriesChart";
-import { cssPercent, dateTimeWithZone, money, moneyWhole } from "../../display";
+import { counted, cssPercent, money, moneyWhole, number, percent } from "../../display";
+import { ScaleAutoscale, taskSandboxes } from "./ScaleAutoscale";
+import { ScaleChanges } from "./ScaleChanges";
+import { ScaleDemand, nextDays } from "./ScaleDemand";
+import { ScaleMemory } from "./ScaleMemory";
+import { ScaleNow } from "./ScaleNow";
+import { ScaleServers } from "./ScaleServers";
+import { FIELD_PARAM, LIMIT_FIELD, SERVERS_PARAM } from "./scaleLink";
 
-// Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
-// runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and only
-// the Restart button changes the VM (costs/restart.py). The machine types and their prices are a Configuration kind.
+// Scale and cost: how many task sandboxes are in use now, each server and the tasks on it, with the buttons to add and
+// remove one (ScaleServers), how Muxxy adds and removes them by itself (ScaleAutoscale), the demand (ScaleDemand), then
+// what Muxxy would cost per month and per task with each number of added servers the limit allows, and how many task
+// sandboxes they run (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a number to model, which the
+// address keeps and which changes nothing. The services work out every cost. This only shows it.
 
-const VM_COLOR = "var(--series-1)";
+// The name of the slider over the numbers of added servers.
+const ADDED = "Added servers";
+const ADDED_INFO = "Servers that hold only task sandboxes. The slider shows what another number would cost, and changes nothing.";
+const NO_TASK_MERGED = "No task's pull request merged in these days.";
+const SERVERS_COLOR = "var(--series-1)";
 const OTHER_COLOR = "var(--series-2)";
-const MONTH = 30.4;
 
 // The change from now, in words: "$833 less per month than now".
 function fromNow(picked: number, now: number, said: (n: number) => string, unit: string): string {
@@ -25,17 +37,44 @@ function fromNow(picked: number, now: number, said: (n: number) => string, unit:
   return `${said(Math.abs(change))} ${change > 0 ? "more" : "less"} ${unit} than now`;
 }
 
-// How the busiest moment of the week would have gone at a size.
-function waits(size: ScaleSize, busiest: number): string {
-  if (size.waits === 0) return "All run";
-  return `${busiest - size.waits} run, ${size.waits} wait`;
+// A number of added servers and what all the servers run: "1 added server, 19 task sandboxes".
+const servesSaid = (row: ServersCost): string => `${counted(row.servers, "added server")}, ${taskSandboxes(row.slots)}`;
+
+// How the demand Muxxy sizes for would go with a number of servers.
+function waits(row: ServersCost, needed: number): string {
+  if (needed <= row.slots) return "All run";
+  return `${number(row.slots)} run, ${number(needed - row.slots)} wait`;
+}
+
+function DemandTile({ demand, row, now }: { demand: VmDemand; row: ServersCost; now: ServersCost }) {
+  const needed = demand.slots_needed;
+  const spare = demand.spare_percent ? ` Muxxy keeps room for that plus ${percent(demand.spare_percent)} spare.` : "";
+  return (
+    <StatTile
+      label="At the demand Muxxy sizes for"
+      value={needed ? waits(row, needed) : demand.days_recorded ? "None wanted" : "–"}
+      explains={!demand.days_recorded}
+      note={
+        needed
+          ? `${taskSandboxes(needed)} at once. Now: ${waits(now, needed).toLowerCase()}`
+          : demand.days_recorded
+            ? undefined
+            : "No day's demand is recorded yet."
+      }
+      info={`The most task sandboxes work wanted for ${counted(demand.minutes, "minute")} in a row on ${number(demand.repeat_days)} of the last ${counted(demand.days_read, "day")}, against how many these servers run.${nextDays(demand)}${spare}`}
+    />
+  );
 }
 
 export function ScalePage() {
   usePageTitle("Scale and cost");
-  // Read again each minute, so an ask's progress shows as the deploy brings the VM to it.
+  // Read again each minute, so a deploy's progress shows as it adds and removes servers.
   const { data: found, error, refreshing } = useData(api.costsScale());
-  const [picked, setPicked] = useState<number | null>(null);
+  const [address] = useSearchParams();
+  // Why GitHub started no deploy for the last press that asked for one, "" when it did.
+  const [unstarted, setUnstarted] = useState("");
+  // How many times the limit's field was asked for: by the link that opened the page, and by Change the limit.
+  const [opens, setOpens] = useState(address.get(FIELD_PARAM) === LIMIT_FIELD ? 1 : 0);
   if (!found)
     return (
       <>
@@ -43,194 +82,132 @@ export function ScalePage() {
         {error ? <ErrorAlert error={error} /> : <Center h={240}><Loader /></Center>}
       </>
     );
-  const sizes = found.sizes;
-  const nowAt = sizes.findIndex((s) => s.current);
-  const at = picked ?? (nowAt >= 0 ? nowAt : 0);
-  const size = sizes[at];
-  const now = nowAt >= 0 ? sizes[nowAt] : null;
-  // The slider steps through the run slot counts the sizes give, fewest first. Several machine types can give the
-  // same count: a step picks the one Muxxy runs on, else the cheapest, and the rows pick any of them.
-  const counts = [...new Set(sizes.map((s) => s.slots))];
-  const step = (i: number) => {
-    const same = sizes.map((s, at) => ({ s, at })).filter(({ s }) => s.slots === counts[i]);
-    const kept = same.find(({ s }) => s.current) ?? same.reduce((a, b) => (b.s.per_month < a.s.per_month ? b : a));
-    setPicked(kept.at);
-  };
-  const busiest = found.busiest?.tasks ?? 0;
-  const widest = Math.max(...sizes.map((s) => s.per_month), 1);
-  const other = found.other_per_day * MONTH;
-  const span = `${bucketLabel(found.from, "day")} to ${bucketLabel(found.to, "day")}`;
   return (
     <>
       <PageHeader title="Scale and cost" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
-      {!size ? (
-        <Text c="dimmed">No machine type has a price. Add one in Configuration, Machine prices.</Text>
-      ) : (
-        <Stack gap="md">
-          <Paper withBorder p="md" data-testid="scale-slider">
-            <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
-              <Text fw={600} id="run-slots">Run slots</Text>
-              <Text fw={600} data-testid="scale-pick">
-                {size.slots} on {size.machine_type}
-              </Text>
-            </Group>
-            <Slider
-              thumbProps={{ "aria-labelledby": "run-slots" }}
-              min={0}
-              max={Math.max(counts.length - 1, 1)}
-              step={1}
-              value={counts.indexOf(size?.slots ?? counts[0])}
-              onChange={step}
-              label={null}
-              restrictToMarks
-              marks={counts.map((count, i) => ({ value: i, label: `${count}${now?.slots === count ? " now" : ""}` }))}
-              mb="lg"
-            />
-          </Paper>
-
-          <StatGrid data-testid="scale-figures">
-            <StatTile
-              label="Per month at this size"
-              value={moneyWhole(size.per_month)}
-              note={now ? fromNow(size.per_month, now.per_month, moneyWhole, "per month") : undefined}
-              info="The last 7 full days' AI and Google Cloud cost per day apart from Compute Engine, plus this machine's price for a day, times 30.4."
-            />
-            <StatTile
-              label="Per task at this size"
-              value={size.per_task === null ? "–" : money(size.per_task)}
-              explains={size.per_task === null}
-              note={
-                size.per_task === null
-                  ? "No task's pull request merged in these days."
-                  : now?.per_task != null
-                    ? fromNow(size.per_task, now.per_task, money, "per task")
-                    : undefined
-              }
-              info="This size's cost for the 7 days, divided by the tasks whose pull request merged in them."
-            />
-            <StatTile
-              label="At the week's busiest hour"
-              value={found.busiest ? waits(size, busiest) : "None ran"}
-              note={
-                found.busiest
-                  ? `${busiest} ${busiest === 1 ? "task" : "tasks"} at once, ${dateTimeWithZone(found.busiest.at)}${now ? `. Now: ${waits(now, busiest).toLowerCase()}` : ""}`
-                  : undefined
-              }
-              info="The most tasks that ran at once in the 7 days, against this size's slots."
-            />
-          </StatGrid>
-
-          <Paper withBorder p="md" data-testid="scale-sizes">
-            <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
-              <Text fw={650}>Per month, by size</Text>
-              <Group gap="md">
-                <Group gap={6}><Swatch color={VM_COLOR} /><Text size="sm" c="dimmed">VM</Text></Group>
-                <Group gap={6}><Swatch color={OTHER_COLOR} /><Text size="sm" c="dimmed">AI and other cloud</Text></Group>
-              </Group>
-            </Group>
-            <Stack gap={6}>
-              {sizes.map((s, i) => (
-                <UnstyledButton
-                  key={s.machine_type}
-                  aria-pressed={i === at}
-                  onClick={() => setPicked(i)}
-                  data-size={s.machine_type}
-                  className="mh-scale-size"
-                  style={{
-                    gap: "var(--mantine-spacing-md)",
-                    alignItems: "center",
-                    padding: "8px 10px",
-                    borderRadius: 8,
-                    border: `1px solid ${i === at ? "var(--mantine-primary-color-filled)" : "transparent"}`,
-                    background: i === at ? "var(--mantine-color-default-hover)" : undefined,
-                    opacity: i === at ? 1 : 0.55,
-                  }}
-                >
-                  <span>
-                    <Text fw={600} span>{s.slots} slots</Text>
-                    {s.current && <Text span>, now</Text>}
-                    <Text size="sm" c="dimmed">{s.machine_type}</Text>
-                  </span>
-                  <span style={{ display: "flex", gap: 2, height: 22 }}>
-                    <span title={`VM ${moneyWhole(s.vm_per_day * MONTH)} per month`} style={{ width: cssPercent(((s.vm_per_day * MONTH) / widest) * 100), background: VM_COLOR }} />
-                    <span title={`AI and other cloud ${moneyWhole(other)} per month`} style={{ width: cssPercent((other / widest) * 100), background: OTHER_COLOR, borderRadius: "0 4px 4px 0" }} />
-                  </span>
-                  <span style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                    <Text>{moneyWhole(s.per_month)} per month</Text>
-                    <Text size="sm" c="dimmed">{s.per_task === null ? "No cost per task" : `${money(s.per_task)} per task`}</Text>
-                  </span>
-                </UnstyledButton>
-              ))}
-            </Stack>
-          </Paper>
-
-          <RestartBox found={found} size={size} now={now} />
-
-          <Text size="sm" c="dimmed" data-testid="scale-basis">
-            From {span}: {found.delivered === null ? "" : `${found.delivered} ${found.delivered === 1 ? "task" : "tasks"} merged, `}
-            {money(found.ai_usd)} of AI
-            {found.cloud_connected
-              ? ` and ${money(found.cloud_usd)} of Google Cloud, ${money(found.compute_engine_usd)} of it Compute Engine`
-              : ". Google Cloud is not connected, so the model counts AI alone"}
-            .{found.delivered === null && " The merged tasks could not be read."}{" "}
-            Machine prices for {found.region} come from{" "}
-            <Anchor component={Link} to="/config?kind=machine_prices" size="sm">Configuration, Machine prices</Anchor>.
-          </Text>
-        </Stack>
-      )}
+      <Stack gap="md" mb="md">
+        <ScaleNow headroom={found.headroom} />
+        <ScaleServers autoscale={found.autoscale} onStarted={setUnstarted} onChangeLimit={() => setOpens((times) => times + 1)} />
+        {found.autoscale && <ScaleAutoscale autoscale={found.autoscale} deploysUrl={found.deploys_url} unstarted={unstarted} onStarted={setUnstarted} opens={opens} />}
+        {found.demand && (
+          <>
+            {found.demand.days_recorded > 0 && <ScaleDemand demand={found.demand} />}
+            {found.memory && <ScaleMemory memory={found.memory} days={found.demand.days_read} />}
+          </>
+        )}
+      </Stack>
+      {found.by_servers && <CostModel model={found.by_servers} basis={found} />}
+      {!!found.resizes?.length && <Box mt="md"><ScaleChanges changes={found.resizes} /></Box>}
     </>
   );
 }
 
-// The Restart button and what it says about the size picked: what a restart there does, an ask that waits for a
-// deploy, or one whose deploys did not bring the VM to it.
-function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: ScaleSize | null }) {
-  const [answer, setAnswer] = useState<SizeRestart | null>(null);
-  const waiting = found.ask?.outcome === null ? found.ask : null;
-  const gaveUp = found.ask?.outcome === "failed" ? found.ask : null;
-  const isNow = now?.machine_type === size.machine_type;
-  const isAsked = waiting?.machine_type === size.machine_type;
-  const notStarted = isAsked && answer?.ask?.machine_type === size.machine_type && !answer.started ? answer.why : "";
-  const restarts = "Running tasks finish first, then Muxxy stops while the VM changes size.";
-  let note = `Moves Muxxy to ${size.machine_type} with ${size.slots} run slots. ${restarts}`;
-  let label = "Restart with new settings";
-  let off = false;
-  if (notStarted) {
-    note = `GitHub did not start a deploy: ${notStarted}. The next deploy restarts Muxxy on ${size.machine_type}.`;
-    label = "Start the deploy again";
-  } else if (isAsked) {
-    note = `Muxxy restarts on ${size.machine_type} at the next deploy. ${restarts}`;
-    label = "Restart asked";
-    off = true;
-  } else if (isNow && waiting) {
-    note = `A restart on ${waiting.machine_type} waits for a deploy.`;
-    label = `Stay on ${size.machine_type}`;
-  } else if (isNow) {
-    note = "Muxxy runs on this size now. Pick another size to model it.";
-    off = true;
-  }
-  const deploys = found.deploys_url && (
-    <Anchor href={found.deploys_url} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>
-  );
+// What Muxxy costs with each number of added servers. basis: the days and the costs the model is made of.
+function CostModel({ model, basis }: { model: ServersModel; basis: Scale }) {
+  const [address, setAddress] = useSearchParams();
+  const { rows, now, pick: muxxys } = model;
+  const prices = <Anchor component={Link} to="/config?kind=machine_prices" size="sm">Configuration, Machine prices</Anchor>;
+  if (!rows.length || !now)
+    return <Text c="dimmed" data-testid="scale-unpriced">Machine prices has no price for {model.unpriced}. To see what the servers cost, add it in {prices}.</Text>;
+  const nowAt = rows.findIndex((row) => row.servers === now.servers);
+  const picked = rows.findIndex((row) => String(row.servers) === address.get(SERVERS_PARAM));
+  // The servers there are when the address names no number the limit allows, or the most it allows when they are more.
+  const at = picked >= 0 ? picked : nowAt >= 0 ? nowAt : rows.length - 1;
+  const row = rows[at];
+  const pick = (i: number) =>
+    setAddress((before) => {
+      before.set(SERVERS_PARAM, String(rows[i].servers));
+      return before;
+    }, { replace: true });
+  const widest = Math.max(...rows.map((r) => r.per_month), 1);
   return (
-    <Paper withBorder p="md" data-testid="scale-restart">
-      {gaveUp && (
-        <Text size="sm" c="red" mb="xs" data-testid="scale-restart-failed">
-          The restart on {gaveUp.machine_type} failed in {gaveUp.tries} deploys. {deploys}
-        </Text>
-      )}
-      <Group justify="space-between" align="center" wrap="wrap" gap="md">
-        <Stack gap={4} style={{ flex: "1 1 20rem" }}>
-          <Text data-testid="scale-restart-note">{note}</Text>
-          {(waiting || notStarted) && deploys}
+    <Stack gap="md">
+      <Paper withBorder p="md" data-testid="scale-slider">
+        <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
+          <Text fw={600} component="div"><LabelTip label={ADDED} named={`About ${ADDED}`} info={ADDED_INFO} /></Text>
+          <Text fw={600} data-testid="scale-pick">{servesSaid(row)}</Text>
+        </Group>
+        <StepSlider
+          name={ADDED}
+          steps={rows.map((r, i) => ({ key: String(r.servers), label: `${number(r.servers)}${i === nowAt ? " now" : ""}` }))}
+          value={at}
+          disabled={rows.length < 2}
+          onChange={pick}
+        />
+      </Paper>
+
+      <StatGrid data-testid="scale-figures">
+        <StatTile
+          label="Per month with these servers"
+          value={moneyWhole(row.per_month)}
+          note={fromNow(row.per_month, now.per_month, moneyWhole, "per month")}
+          info="The last 7 full days' AI and Google Cloud cost per day apart from Compute Engine, times 30.4, plus the servers. Each server costs its machine and its disk, at the prices in Machine prices."
+        />
+        <StatTile
+          label="Per task with these servers"
+          value={row.per_task === null ? "–" : money(row.per_task)}
+          explains={row.per_task === null}
+          note={row.per_task === null || now.per_task === null ? NO_TASK_MERGED : fromNow(row.per_task, now.per_task, money, "per task")}
+          info="What 7 days with these servers cost, divided by the tasks whose pull request merged in those days."
+        />
+        {basis.demand && <DemandTile demand={basis.demand} row={row} now={now} />}
+      </StatGrid>
+
+      <Paper withBorder p="md" data-testid="scale-costs">
+        <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
+          <Text fw={650}>Per month, by added servers</Text>
+          <Group gap="md">
+            <Group gap={6}><Swatch color={SERVERS_COLOR} /><Text size="sm" c="dimmed">Servers</Text></Group>
+            <Group gap={6}><Swatch color={OTHER_COLOR} /><Text size="sm" c="dimmed">AI and other cloud</Text></Group>
+          </Group>
+        </Group>
+        <Stack gap={6}>
+          {rows.map((r, i) => {
+            const marks = [i === nowAt && "now", r.servers === muxxys && "Muxxy's pick"].filter(Boolean).join(", ");
+            return (
+              <UnstyledButton
+                key={r.servers}
+                aria-pressed={i === at}
+                onClick={() => pick(i)}
+                data-servers={r.servers}
+                className="mh-scale-servers"
+                style={{
+                  alignItems: "center",
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: `1px solid ${i === at ? "var(--mantine-primary-color-filled)" : "transparent"}`,
+                  background: i === at ? "var(--mantine-color-default-hover)" : undefined,
+                }}
+              >
+                <span>
+                  <Text fw={600}>{servesSaid(r)}</Text>
+                  {marks && <Text size="sm">{marks[0].toUpperCase() + marks.slice(1)}</Text>}
+                </span>
+                <span style={{ display: "flex", gap: 2, height: 22, opacity: i === at ? 1 : 0.55 }}>
+                  <span title={`Servers ${moneyWhole(r.servers_per_month)} per month`} style={{ width: cssPercent((r.servers_per_month / widest) * 100), background: SERVERS_COLOR }} />
+                  <span title={`AI and other cloud ${moneyWhole(model.other_per_month)} per month`} style={{ width: cssPercent((model.other_per_month / widest) * 100), background: OTHER_COLOR, borderRadius: "0 4px 4px 0" }} />
+                </span>
+                <span style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+                  <Text>{moneyWhole(r.per_month)} per month</Text>
+                  <Text size="sm" c="dimmed">{r.per_task === null ? "No cost per task" : `${money(r.per_task)} per task`}</Text>
+                </span>
+              </UnstyledButton>
+            );
+          })}
         </Stack>
-        {/* The send names the page's read, so the ask shows before the button lets go. */}
-        <ActionButton disabled={off} doing="Asking…" run={async (run) => setAnswer(await run(api.costsRestart(size.machine_type)))}>
-          {label}
-        </ActionButton>
-      </Group>
-    </Paper>
+      </Paper>
+
+      <Text size="sm" c="dimmed" data-testid="scale-basis">
+        From {bucketLabel(basis.from, "day")} to {bucketLabel(basis.to, "day")}: {basis.delivered === null ? "" : `${counted(basis.delivered, "task")} merged, `}
+        {money(basis.ai_usd)} of AI
+        {basis.cloud_connected
+          ? ` and ${money(basis.cloud_usd)} of Google Cloud, ${money(basis.compute_engine_usd)} of it Compute Engine`
+          : ". Google Cloud is not connected, so the model counts AI alone"}
+        .{basis.delivered === null && " The merged tasks could not be read."}{" "}
+        Machine prices for {basis.region} come from {prices}.
+      </Text>
+    </Stack>
   );
 }
 

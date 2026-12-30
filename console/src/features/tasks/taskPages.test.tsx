@@ -29,3 +29,20 @@ test("a task list keeps its rows while a new filter reads, then shows the new ro
   await waitFor(() => expect(screen.getByText("t-new")).toBeTruthy());
   expect(screen.queryByText("t-old")).toBeNull();
 });
+
+test("a task list asks for its sort, and the next page asks for the same one", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    return new Response(JSON.stringify({ tasks: [{ id: "t-1" }], total: 100 }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  function Sorted() {
+    const { items } = useTaskPages({ sort: "repo", descending: true }, 50, "repo");
+    return <ul>{items.map((t) => <li key={t.id}>{t.id}</li>)}</ul>;
+  }
+  render(<Sorted />);
+  expect(await screen.findByText("t-1")).toBeTruthy();
+  expect(asked[0]).toContain("sort=repo");
+  expect(asked[0]).toContain("descending=true");
+  expect(asked[0]).toContain("offset=0");
+});

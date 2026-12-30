@@ -6,12 +6,16 @@ check runs them.
 import asyncio
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, passes, remote
-from meta_harness.planner import store
+from meta_harness import db, kept, passes, remote
+from meta_harness.config import catalog, model_alerts, replacements
+from meta_harness.config import store as config_store
+from meta_harness.planner import actions, store
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.remedies import raise_limit
 
@@ -348,6 +352,104 @@ def _invited_ago(hours: int, email: str, sent: bool = False) -> None:
             "CASE WHEN %s THEN now() END)",
             (email, hours, sent),
         )
+
+
+def test_only_people_who_can_change_ai_models_get_the_model_needs_in_order_until_replaced(
+    edge: TestClient, model_catalog: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    retired = "claude:claude-opus-4-1"
+    overdue = "google-gemini:gemini-2.5-pro"
+    soon = "claude:claude-opus-4-5"
+    active = "claude:claude-opus-5-5"
+    document = {
+        "allowed": [soon, active, overdue, retired],
+        "router": {},
+        "jobs": {"plan": {"models": [soon, overdue]}, "report": {"models": [retired, soon]}},
+    }
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 23, tzinfo=UTC)
+    monkeypatch.setattr(actions, "datetime", clock)
+    monkeypatch.setattr(catalog, "datetime", clock)
+    active_document = config_store.active_document
+    monkeypatch.setattr(
+        config_store, "active_document", lambda kind: (1, document) if kind == "ai_models" else active_document(kind)
+    )
+
+    headers = _as("root@example.com", "admin")
+    served = edge.get("/v1/needs", headers=headers).json()["needs"]
+    found = [n for n in served if n["action"] == "replace_model"]
+    assert [n["key"] for n in found] == [f"replace_model:{name}" for name in (retired, overdue, soon)]
+    assert {n["asks"] for n in found} == {"Replace the model"}
+    assert [n["what"] for n in found] == [
+        "claude-opus-4-1 no longer works. Report on work uses it.",
+        "gemini-2.5-pro was due to stop working on Dec 1, 2026. Plan a goal uses it.",
+        "claude-opus-4-5 stops working on Jan 22, 2027. Plan a goal and Report on work use it.",
+    ]
+    assert [n["title"] for n in found] == [
+        row["model"]["name"] for row in replacements.to_replace(document, model_catalog)
+    ]
+    assert "replace_model" not in _actions(edge, "ana@example.com", "user")
+    assert "replace_model" not in _actions(edge, "dev@example.com", "muxxy_dev")
+
+    document, _ = replacements.replaced(document, {retired: active, overdue: active, soon: active}, model_catalog)
+    kept.recorded("config_changed")
+    assert not model_alerts.in_use()
+    assert "replace_model" not in _actions(edge, "root@example.com", "admin")
+
+
+def test_what_the_servers_need_is_asked_of_every_sysadmin_until_it_is_done(edge, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from costs import added_servers
+
+    def serves() -> dict[str, dict]:
+        found = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
+        return {n["action"]: n for n in found if n["action"].startswith("servers_")}
+
+    now = datetime.now(UTC)
+    monkeypatch.setattr(added_servers, "NOW", now)
+    with added_servers.one_main_server() as conn:
+        planner = added_servers.Planner(monkeypatch, on=False)
+        added_servers.wants(conn, 17, today=now.date())
+        planner.turn()
+        assert set(serves()) == {"servers_due"}
+        need = serves()["servers_due"]
+        assert (need["key"], need["add"]) == ("servers_due:add 1", 1)
+        assert need["what"] == (
+            "Work wanted 17 task sandboxes on 2 days, and the servers can run 12. "
+            "One more server costs $279 more per month."
+        )
+        for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
+            assert not {a for a in _actions(edge, who, role) if a.startswith("servers_")}
+
+        # The limit holds no server, whoever would add it.
+        planner.limit = 200
+        assert set(serves()) == {"servers_limit"}
+        assert serves()["servers_limit"]["what"] == "Work needs 1 more server than the $200 limit allows."
+        assert serves()["servers_limit"]["limit"] == 300
+        served = serves()["servers_limit"]
+        assert (served["more"], served["usd_per_month"], served["autoscale"]) == (1, 278.82, False)
+        planner.limit = 300
+
+        # With auto-scaling on Muxxy adds it, and asks only once three deploys could not.
+        planner.on = True
+        planner.turn()
+        assert serves() == {}
+        conn.execute("UPDATE costs.size_ask SET tries = 3, settled_at = %s, outcome = 'failed'", (now,))
+        assert serves()["servers_failed"]["what"] == "Muxxy could not add a server in 3 deploys."
+        for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
+            assert not {a for a in _actions(edge, who, role) if a.startswith("servers_")}
+
+        added_servers.there(conn, "mh-server-1", since=now - timedelta(days=1))
+        added_servers.recorded(conn, "mh-server-1", at=now - timedelta(hours=1))
+        assert serves() == {}, "the servers hold the work"
+
+        # With it off, a server the work no longer needs is for a sysadmin to remove.
+        planner.on = False
+        added_servers.wants(conn, 3, today=now.date())
+        planner.turn()
+        need = serves()["servers_due"]
+        assert (need["key"], need["server"]) == ("servers_due:remove", "mh-server-1") and "add" not in need
 
 
 def test_an_invite_unsent_after_a_day_is_asked_of_every_sysadmin_and_of_no_one_else(edge):

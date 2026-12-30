@@ -12,9 +12,11 @@ import asyncio
 from typing import Any
 
 from meta_harness import db, logins, owners
-from meta_harness.planner import muxxy_devs
+from meta_harness.planner import github_api, muxxy_devs
+from meta_harness.planner import store as goal_store
 from meta_harness.planner.change_authors import Standing
 from meta_harness.run_service import provenance
+from meta_harness.tasks import rows as task_rows
 from meta_harness.work import Work
 
 WORK = Work.for_deployment("crediting a merge to Muxxy's own repo")
@@ -26,7 +28,8 @@ def _owner(conn: Any, standing: Standing) -> str:
     if standing.owner or not standing.sysadmins_own:
         return standing.owner
     row = conn.execute(
-        "SELECT g.owner, g.created_by FROM tasks.task t JOIN planner.goal g ON g.id = t.goal_id WHERE t.id = %s",
+        f"SELECT g.owner, g.created_by FROM ({task_rows.TASKS_TO_JOIN}) t JOIN ({goal_store.GOALS_TO_JOIN}) g ON g.id = t.goal_id "
+        "WHERE t.id = %s",
         (standing.task_id,),
     ).fetchone()
     return owners.owner_of({"owner": row[0], "created_by": row[1]}) if row else ""
@@ -39,12 +42,7 @@ def _credited(standing: Standing) -> tuple[str, tuple[str, ...]]:
     with db.session(WORK, autocommit=True) as conn:
         owner = _owner(conn, standing).lower()
         accounts = {
-            email: (login, user_id)
-            for email, login, user_id in conn.execute(
-                "SELECT lower(identity), login, user_id FROM planner.github_connection "
-                "WHERE login IS NOT NULL AND lower(identity) = ANY(%s)",
-                (sorted({owner, *devs}),),
-            ).fetchall()
+            email: (login, user_id) for email, login, user_id in github_api.accounts_of(conn, sorted({owner, *devs}))
         }
     lines = [f"{accounts[who][0]} <{logins.noreply(*accounts[who])}>" for who in devs if who in accounts]
     return accounts.get(owner, ("", None))[0], tuple(dict.fromkeys(lines))

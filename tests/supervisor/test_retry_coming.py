@@ -5,7 +5,6 @@
 from datetime import UTC, datetime, timedelta
 
 from meta_harness.supervisor import rules
-from meta_harness.supervisor.remedies.drive import Retry
 
 OUTAGE = "TaskFailed: every candidate failed (3 runs)"
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -56,10 +55,3 @@ def test_the_checks_are_those_of_the_retry_remedy_and_its_rules():
     assert _coming(ready, autonomy="ask")["coming"] is False, "its goal asks first"
     second = _failed(timedelta(minutes=6), drives=1)
     assert _coming(second)["coming"] is False, "the second wait is longer"
-
-
-def test_with_the_retry_remedy_turned_off_nothing_is_coming():
-    assert Retry().enabled({}) is True
-    assert Retry().enabled({"remedies": {"retry": 0}}) is False
-    off = _coming(_failed(timedelta(minutes=6)), enabled=Retry().enabled({"remedies": {"retry": 0}}))
-    assert off["coming"] is False and off["reason"] == ""

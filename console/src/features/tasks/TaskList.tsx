@@ -8,7 +8,7 @@ import type { Task, TaskStage } from "../../api";
 import { issueUrl } from "../../api";
 import { useNow } from "../../clock";
 import { useNearEnd } from "../../readPages";
-import { ColumnTable, type Column } from "../../components/ColumnTable";
+import { ColumnTable, type Column, type ColumnSort } from "../../components/ColumnTable";
 import { sortRows, useSort } from "../../components/sort";
 import { Said } from "../../components/Said";
 import { IssueLink, PrLink, StatusBadge, TitleLink } from "../../components/ui";
@@ -40,11 +40,15 @@ export type TaskRow = {
   testId?: string;
   // When the row last changed, as the page gives it. Else the task's status_changed_at.
   changedAt?: string | null;
+  // Who owns its goal, by name.
+  owner?: string | null;
+  // Since when it is in the task sandbox the row is for.
+  sandboxSince?: string | null;
 };
 
 const STAGES: TaskStage[] = ["queued", "running", "review", "done", "stopped"];
-const FIRST: Record<SortColumn, 1 | -1> = { name: 1, issueState: 1, status: 1, pr: -1, ran: -1, waitsOn: -1, updated: -1 };
-const COLUMNS = ["name", "issueState", "status", "pr", "ran", "waitsOn", "updated"] as const;
+const FIRST: Record<SortColumn, 1 | -1> = { name: 1, issueState: 1, status: 1, repo: 1, why: 1, pr: -1, ran: -1, waitsOn: -1, updated: -1 };
+const COLUMNS = ["name", "issueState", "status", "why", "repo", "pr", "ran", "waitsOn", "updated"] as const;
 type SortColumn = (typeof COLUMNS)[number];
 
 // When the row last changed: the page's time for it, else its task's status_changed_at. Null when it has neither.
@@ -72,6 +76,10 @@ function valueOf(r: TaskRow, column: SortColumn): number | string | null {
       const stage = t?.stage ? STAGES.indexOf(t.stage) : -1;
       return stage < 0 ? null : `${stage}${t?.status ?? ""}`;
     }
+    case "repo":
+      return t?.repo || null;
+    case "why":
+      return t ? waitReason(t) : null;
     case "pr": {
       const n = t?.pr_url?.match(/(\d+)\/?$/);
       return n ? Number(n[1]) : null;
@@ -88,7 +96,7 @@ function valueOf(r: TaskRow, column: SortColumn): number | string | null {
 }
 
 // The columns a page turns on. Task, Status, Pull request and Running time show in every list.
-export type TaskColumns = { repo?: boolean; issueState?: boolean; why?: boolean; waitsOn?: boolean; updated?: boolean };
+export type TaskColumns = { repo?: boolean; issueState?: boolean; why?: boolean; owner?: boolean; inSandbox?: boolean; waitsOn?: boolean; updated?: boolean };
 
 // The time a task has run: its finished runs plus the run going now. A dash when it never ran.
 export function runningTime(t: { run_seconds?: number; running_since?: string | null }, now: number): string {
@@ -114,28 +122,35 @@ export function TaskList(props: {
   actions?: (row: TaskRow) => ReactNode;
   // More under a task's status: a review verdict, a line on what it waits for.
   statusExtra?: (row: TaskRow) => ReactNode;
-  // The row the keyboard has picked.
+  // The row the keyboard has picked, or the one a page lights up.
   picked?: number;
-  // Sorting by the headings, from the newest change first. The Tasks page leaves it off and keeps its server order.
-  sort?: boolean;
+  // Told the row the pointer or the keyboard is on, and null once it leaves.
+  onPoint?: (row: TaskRow | null) => void;
+  // Sorting by the headings, from the newest change first. True sorts the rows given, in the list. A sort state
+  // (from useSort) only draws the headings and the marks: the page's server orders the rows, and the list keeps
+  // the order it is given.
+  sort?: boolean | ColumnSort;
   // With sort: how many rows show at first, and how many more each time the reader nears the end.
   pageSize?: number;
 }) {
   const navigate = useNavigate();
   const cols = props.columns ?? {};
-  const sort = useSort(COLUMNS, { column: "updated", direction: -1 });
+  const point = props.onPoint;
+  const mine = useSort(COLUMNS, { column: "updated", direction: -1 });
+  const sort = typeof props.sort === "object" ? props.sort : mine;
+  const clientSort = props.sort === true;
   // Rows that tie keep the newest change first: the sort leaves ties in the order given.
   const newestFirst = useMemo(() => [...props.rows].sort((a, b) => (timeOf(b) ?? -Infinity) - (timeOf(a) ?? -Infinity) || 0), [props.rows]);
   const sorted = useMemo(
-    () => (props.sort ? sortRows(newestFirst, (r) => valueOf(r, sort.column as SortColumn), sort.direction) : props.rows),
-    [props.rows, props.sort, newestFirst, sort.column, sort.direction],
+    () => (clientSort ? sortRows(newestFirst, (r) => valueOf(r, sort.column as SortColumn), sort.direction) : props.rows),
+    [props.rows, clientSort, newestFirst, sort.column, sort.direction],
   );
   const [limit, setLimit] = useState(props.pageSize ?? Infinity);
   const rows = sorted.slice(0, limit);
   const more = rows.length < sorted.length;
   const sentinel = useNearEnd(() => setLimit((w) => w + (props.pageSize ?? 0)), !!props.pageSize && more, rows.length);
-  // One clock for every row, ticking only while a listed task is running.
-  const now = useNow(rows.some((r) => !!r.task?.running_since));
+  // One clock for every row, ticking only while a listed task is running or a row counts its time in a task sandbox.
+  const now = useNow(rows.some((r) => !!r.task?.running_since || (!!cols.inSandbox && !!r.sandboxSince)));
 
   // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
   const to = (r: TaskRow) => (r.task ? `/tasks/${r.task.id}` : null);
@@ -187,6 +202,8 @@ export function TaskList(props: {
       issueState: <Text size="sm">{r.issueState}</Text>,
       pr: t?.pr_url ? <PrLink url={t.pr_url} /> : null,
       ran: t ? <Text size="sm">{runningTime(t, now)}</Text> : null,
+      owner: r.owner ? <Text size="sm">{r.owner}</Text> : null,
+      inSandbox: r.sandboxSince ? <Text size="sm">{stopwatch(now - Date.parse(r.sandboxSince))}</Text> : null,
       waitsOn: <Stack gap={2}>{(r.dependsOn ?? []).map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>,
       updated: changedOf(r) ? <Text size="sm" c="dimmed">{dateTimeWithZone(changedOf(r)!)}</Text> : null,
     };
@@ -203,10 +220,12 @@ export function TaskList(props: {
     col("name", "Task", (r) => cells(r).name, { name: true }),
     ...(cols.issueState ? [col("issueState", "Issue state", (r) => cells(r).issueState, { info: TIPS.issueState })] : []),
     col("status", "Status", (r) => cells(r).status, { cellProps: { maw: 320 } }),
-    ...(cols.why ? [col(undefined, "Why it is waiting", (r) => cells(r).waits, { cellProps: { maw: 360 } })] : []),
-    ...(cols.repo ? [col(undefined, "Repo", (r) => cells(r).repo)] : []),
+    ...(cols.why ? [col("why", "Why it is waiting", (r) => cells(r).waits, { cellProps: { maw: 360 } })] : []),
+    ...(cols.repo ? [col("repo", "Repo", (r) => cells(r).repo)] : []),
+    ...(cols.owner ? [col(undefined, "Goal's owner", (r) => cells(r).owner)] : []),
     col("pr", "Pull request", (r) => cells(r).pr),
     col("ran", "Running time", (r) => cells(r).ran, { info: TIPS.runningTime }),
+    ...(cols.inSandbox ? [col(undefined, "In its task sandbox", (r) => cells(r).inSandbox)] : []),
     ...(cols.waitsOn ? [col("waitsOn", "Waits on", (r) => cells(r).waitsOn, { info: TIPS.waitsOn, cellProps: { "data-testid": "waits-on" } })] : []),
     ...(cols.updated ? [col("updated", "Last updated", (r) => cells(r).updated)] : []),
   ];
@@ -237,6 +256,7 @@ export function TaskList(props: {
             bg: props.picked === i ? "var(--mantine-color-default-hover)" : undefined,
             onClick: path ? (e) => !own(e.target) && open(r, e.ctrlKey || e.metaKey) : panel ? (e) => !own(e.target) && panel.open() : undefined,
             onKeyDown: path ? (e) => e.key === "Enter" && !own(e.target) && open(r, e.ctrlKey || e.metaKey) : undefined,
+            ...(point && { onMouseEnter: () => point(r), onMouseLeave: () => point(null), onFocus: () => point(r), onBlur: () => point(null) }),
             style: {
               cursor: path || panel ? "pointer" : "default",
               boxShadow: isRunning(r.task) ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,

@@ -76,6 +76,13 @@ test("the goal's page counts it in one line, and lists each with where the work 
   expect(list).toContain("a second model confirmed the work is already in the repo");
 });
 
+test("a finding offers no button to change it: only the toggle is a button", async () => {
+  show(PLAN, TASKS);
+  fireEvent.click(await screen.findByRole("button", { name: "Work that was already done" }));
+  expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Work that was already done"]);
+  expect(screen.queryByRole("button", { name: /change it/i })).toBeNull();
+});
+
 test("a goal with nothing already done shows nothing", async () => {
   show(null, [issue("t-2", null)]);
   await new Promise((resolve) => setTimeout(resolve, 20));

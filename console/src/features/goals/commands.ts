@@ -17,7 +17,7 @@ export const commands: Command[] = [
     changes: false,
     keys: "n",
     // The form's sends, a field's microphone among them, which the New goal form's fields each have.
-    names: ["createGoal", "similarGoals", "answerSimilar", "goalTitle", "newGoalNeeds", "draftGoal", "draftFromSpec", "enrichGoal", "speechHeard"],
+    names: ["createGoal", "goalTitle", "newGoalNeeds", "draftGoal", "draftFromSpec", "enrichGoal", "speechHeard"],
     runs: opens(() => "/goals/new"),
   },
   OPEN_PLAN,

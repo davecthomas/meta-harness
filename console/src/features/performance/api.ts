@@ -22,8 +22,12 @@ export interface Costs {
   // outcomes cannot be read, and per_delivered null when none merged.
   delivered: number | null;
   per_delivered: number | null;
+  // The users with AI spend on a goal in the range, their user-days, and the total divided by those days.
+  active_users: number;
+  user_days: number;
+  per_active_user: number | null;
   // How fast each figure moves per bucket at the trend, positive when it rises; null with too little to fit a line.
-  rates?: { total: number | null; daily_average: number | null; projected_month: number | null; per_delivered: number | null };
+  rates?: { total: number | null; daily_average: number | null; projected_month: number | null; per_delivered: number | null; per_active_user: number | null };
   top_tasks: { task_id: string; title: string | null; usd: number }[];
   // Names for keys that are ids, such as a goal's title.
   labels: Record<string, string>;
@@ -32,20 +36,23 @@ export interface Costs {
   sources: Record<string, { configured: boolean; harvested_at?: string; error?: string | null; note: string }>;
   // all: an admin's view of every cost. own: the model cost of this user's own work.
   scope: "all" | "own";
-  // The changes of the VM's size in these days, which the chart draws as lines. Absent from a server before them.
+  // The changes of the servers in these days, which the chart draws as lines. Absent from a planner before them.
   marks?: SizeMark[];
   // The Day view's line at every hour, for AI costs over a month at most: what the 24 hours up to each hour's end
   // cost, per series in the order of series. Null otherwise, and absent from a server before it.
   hourly?: { hours: string[]; series: { key: string; usd: number[] }[]; totals: number[] } | null;
 }
 
-// A change of the VM's size (costs/machine.py): when it took effect, the new size, the label a chart's line shows
-// ("e2-highmem-16, 12 slots"), and the change in words for its hover.
+// A change of the servers (costs/machine.py): when it took effect, the main server's machine type and the task sandboxes
+// all of them run, the label a chart's line shows ("2 servers, 19 task sandboxes", or "e2-highmem-16, 12 task sandboxes"
+// from when there was the main server alone), a short one for a narrow chart ("2 servers"), which a planner from before
+// it leaves out, and the change in words for its hover.
 export interface SizeMark {
   at: string;
   machine_type: string;
   slots: number | null;
   label: string;
+  short?: string;
   change: string;
 }
 
@@ -135,22 +142,8 @@ export interface GoalCosts {
   goals: { goal_id: string; title: string; status: string; total: number; parts: Record<string, number> }[];
 }
 
-// One goal New goal showed as similar to one being written (SimilarShown.tsx), with its score and what was said.
-export interface ShownRow {
-  goal_id: string;
-  title: string;
-  score: number | null;
-  answer: string;
-  new_goal_id: string;
-  by: string;
-  at: string;
-}
-
 // The performance feature's calls; src/api.ts spreads them into `api`.
 export const performanceApi = {
-  // The titles are the goals', and the cut-off is the planning configuration's. A goal shown and its answer are
-  // `goal_similarity_judged`, which names no kind of change: a goal saved reads the table again.
-  similarShown: () => read<{ shown: ShownRow[]; cutoff: number; model: string }>("/v1/goals/similar/shown", { on: ["goal", "config"] }),
   performance: (span: { from: string; to: string }) => read<Performance>("/v1/performance" + query(span), { on: ["task", "spend"] }),
   performanceSeries: (span: { from: string; to: string; bucket: "day" | "week" }) =>
     read<PerformanceSeries>("/v1/performance/series" + query(span), { on: ["task", "spend"] }),

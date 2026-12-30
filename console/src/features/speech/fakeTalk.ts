@@ -1,5 +1,6 @@
 import { expect, vi } from "vitest";
 import type { Ticket } from "../../api";
+import type { Change } from "../../client";
 import { converse, type Barred, type Conversation, type Hears } from "./conversation";
 
 // A conversation on a fake socket and fake sound, for the tests of the conversation and of its button. Nothing
@@ -42,14 +43,16 @@ export interface FakeTalk {
 
 // barred: what keeps the person from talking. ticket: the answer to each ask for one, in place of a new ticket
 // on the edge's address. microphone: the answer to the ask for the microphone, in place of one given. socket: run
-// as each socket is made, as a browser that refuses to make one throws.
-export function fakeTalk(given: { barred?: Barred | (() => Barred | null); ticket?: () => Promise<Ticket>; microphone?: () => Promise<void>; socket?: () => void } = {}): FakeTalk {
+// as each socket is made, as a browser that refuses to make one throws. changed: told of each goal or task a
+// `changed` frame names.
+export function fakeTalk(given: { barred?: Barred | (() => Barred | null); ticket?: () => Promise<Ticket>; microphone?: () => Promise<void>; socket?: () => void; changed?: (what: Change) => void } = {}): FakeTalk {
   const sockets: FakeSocket[] = [];
   const sounds: FakeSound[] = [];
   let asked = 0;
   let last: string | null = null;
   let opened = 0;
   const conversation = converse({
+    changed: (what) => given.changed?.(what),
     barred: () => (typeof given.barred === "function" ? given.barred() : given.barred ?? null),
     ticket: async () => {
       asked++;

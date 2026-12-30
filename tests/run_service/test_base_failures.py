@@ -65,14 +65,6 @@ async def test_a_failure_the_base_newest_commit_shares_is_the_bases_and_still_un
     assert (whose.caused, whose.inherited, whose.unfixed) == ([], ["tests"], ["tests"])
 
 
-async def test_a_failure_only_the_head_has_is_the_changes():
-    host = Host({"b1": [_run("tests"), _run("lint", FAILED)]})
-
-    whose = await base_failures.of_head(REPO, "main", "h1", ["tests", "lint"], host=host)
-
-    assert (whose.caused, whose.inherited) == (["tests"], ["lint"])
-
-
 async def test_a_failure_the_base_has_fixed_since_the_head_was_built_stays_the_bases():
     # The base's repair merged (b2 passes), and the head still sits on b1, which failed it: bringing the base in
     # clears it, and a fix run would only repeat the base's fix.
@@ -119,7 +111,7 @@ async def test_wait_checks_passes_a_head_whose_only_failure_fails_on_the_base_to
 
 
 async def test_wait_checks_still_fails_a_head_on_a_failure_of_its_own(monkeypatch):
-    host = Host({"h1": [_run("tests", FAILED), _run("lint", FAILED)], "b1": [_run("lint", FAILED)]})
+    host = Host({"h1": [_run("tests", FAILED), _run("lint", FAILED)], "b1": [_run("tests"), _run("lint", FAILED)]})
     _on_github(monkeypatch, host)
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
 

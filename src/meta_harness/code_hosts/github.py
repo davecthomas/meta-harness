@@ -55,7 +55,7 @@ from urllib.parse import quote
 
 from meta_harness import acting, display, errors, github_app, local_repos, logins, outbound, passes, remote
 from meta_harness import work as _work
-from meta_harness.github_app import GRAPHQL, GitHubAppError, GitHubApps, git_auth_env
+from meta_harness.github_app import GRAPHQL, AppNotSet, GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness.code_hosts.base import (
@@ -525,6 +525,25 @@ def pr_number(pr_url: str) -> tuple[str, int]:
     if not match:
         raise CodeHostError(f"{pr_url!r} is not a GitHub pull request URL", retryable=False)
     return match.group(1), int(match.group(2))
+
+
+# The files GitHub draws as a page rather than as lines, by extension: Markdown and the other markup it renders
+# (github.com/github/markup). The console's codeHost.ts holds the same list.
+RENDERED = frozenset(
+    (
+        *("md", "markdown", "mdown", "mdwn", "mkd", "mkdn", "mkdown", "mdx", "rmd", "litcoffee"),
+        *("adoc", "asc", "asciidoc", "creole", "mediawiki", "org", "pod", "rdoc", "rst", "textile", "wiki"),
+    )
+)
+
+
+def file_url(repo: str, commit: str, path: str, line: int | None = None, last: int | None = None) -> str:
+    """Where GitHub shows a file at a commit, at its lines from `line` to `last`: the one place a service builds such
+    a link (tests/test_file_links.py). A line's anchor does nothing on a page GitHub renders, so a file it
+    renders (RENDERED) opens as its lines, with ?plain=1."""
+    plain = "?plain=1" if posixpath.splitext(path)[1].removeprefix(".").lower() in RENDERED else ""
+    lines = f"#L{line}" + (f"-L{last}" if last and last > line else "") if line else ""
+    return f"https://github.com/{repo}/blob/{commit}/{quote(path)}{plain}{lines}"
 
 
 # The app whose check suites say work is coming: a workflow run that is queued has a suite before it has a check
@@ -1217,6 +1236,22 @@ class GitHub:
         return (
             "the GitHub App is not allowed to. Give it Workflows: read and write on GitHub, and accept it for the repo"
         )
+
+    async def app_grants(self, repo: str) -> dict[str, str] | None:
+        """What the GitHub App may do in the repo now: each permission's level, by its name. None when its installation
+        does not include the repo. It is asked afresh, since a sysadmin changes it on GitHub, which sends no event.
+
+        Raises:
+            CodeHostError: GitHub could not be asked.
+        """
+        try:
+            return await apps().grants(repo)
+        except AppNotSet:
+            return None
+        except GitHubAppError as err:
+            if err.status == 404:
+                return None
+            raise CodeHostError(str(err), retryable=err.retryable, status=err.status) from err
 
     def check_repo(self, repo: str) -> None:
         """Raises CodeHostError unless repo is owner/name with a GitHub App, or a local bare git repo the
@@ -2389,7 +2424,7 @@ class GitHub:
         except CodeHostError as err:
             if not comments or err.status != 422:
                 raise
-            placed = "\n".join(f"- `{c['path']}` line {c['line']}: {c['body']}" for c in comments)
+            placed = "\n".join(outbound.listed(f"`{c['path']}` line {c['line']}", c["body"]) for c in comments)
             payload = {
                 "commit_id": head_sha,
                 "event": "COMMENT",

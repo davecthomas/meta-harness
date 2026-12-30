@@ -42,10 +42,46 @@ export interface ConfigVersion {
   created_at: string;
 }
 
-// An engine the router's classifier can name, with the models it offers: none when its server decides them.
-export interface ClassifierEngine {
+export type ModelKind = "completions" | "embedding" | "speech" | "classification";
+
+export interface CatalogModel {
+  name: string;
+  provider: string;
   engine: string;
-  models: string[];
+  model: string;
+  default_model?: string | null;
+  description?: string | null;
+  description_url?: string | null;
+  kinds: ModelKind[];
+  standing: "active" | "deprecated" | "overdue" | "retired";
+  sunset_date: string | null;
+  replacement: string | null;
+  input_per_1m: string | null;
+  output_per_1m: string | null;
+  coding_output_limit: number | null;
+  hidden: boolean;
+  selectable: boolean;
+}
+
+export interface ProviderSetup {
+  configured: boolean;
+  // The deployment's setting name, never its value. Null when Muxxy has no setup for this provider.
+  setting: string | null;
+}
+
+export interface ModelCatalog {
+  read_at: string | null;
+  service_version: string | null;
+  library_version: string | null;
+  provider_setup?: Record<string, ProviderSetup>;
+  models: CatalogModel[];
+  engines: { engine: string; provider: string; lists_models: boolean }[];
+}
+
+export interface ModelReplacement {
+  model: CatalogModel;
+  used_by: string[];
+  choices: CatalogModel[];
 }
 
 // A job that calls a model, as the AI models page lists it. tool: the tool its harness profile must have, ""
@@ -58,18 +94,14 @@ export interface AiModelJob {
   tool: string;
   fallback: boolean;
   optional: boolean;
-  // The models that fit the job, when the service lists them; the page falls back to the models for its kind of job.
-  known?: string[];
+  catalog: ModelKind;
   // Whether the job's service tries a second model after the first: a job that does not takes one model.
   many: boolean;
 }
 
-// What the AI models page needs beside its document: the jobs, and every model the allowed lists are picked from.
 export interface AiModelsPage {
   jobs: AiModelJob[];
-  known: string[];
-  // The embedding model in use when the document names none.
-  embedding: string;
+  to_replace: ModelReplacement[];
 }
 
 // The task policy's spend ceilings, by key, as GET /v1/config serves them: each one's amount when the policy leaves
@@ -119,11 +151,13 @@ export interface DisplaySettings {
 
 // The config feature's calls; src/api.ts spreads them into `api`.
 export const configApi = {
-  // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
+  // max_sandboxes: the most sandboxes the deployment's servers hold, the ceiling on max_parallel; null when unset.
+  // servers: how many servers run them.
   // spend_ceilings: the task policy's spend ceilings, each one's default and highest amount.
-  // advanced: each Advanced setting's default and range, by key.
+  // advanced: each Advanced setting's default and range, by key. autoscale: whether Muxxy adds and removes servers by
+  // itself, so max_sandboxes is the limit and max_parallel is not used.
   configKinds: () =>
-    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment }>("/v1/config", { on: ["config"] }),
+    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; servers?: number; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment; autoscale?: boolean }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a
@@ -136,10 +170,18 @@ export const configApi = {
     read<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`, { on: ["config"] }),
   // The tools a harness profile may name: the ones a save of the profiles takes. Only a deploy changes them.
   configTools: () => read<{ tools: string[] }>("/v1/config/tools", { on: [] }),
-  configEmbeddingModels: () =>
-    read<{ name: string }[]>("/v1/config/embedding-models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
-  aiModels: () => read<AiModelsPage>("/v1/config/ai-models", { on: ["config"] }),
-  configClassifiers: () => read<ClassifierEngine[]>("/v1/config/classifiers", { on: ["config"] }, (r: { engines?: ClassifierEngine[] } | null) => r?.engines ?? []),
+  configCatalog: () => read<ModelCatalog>("/v1/config/catalog", {
+    on: ["config"], every: { ms: 60 * 60_000, why: "the hourly catalog read updates its date without an event when the list stays the same" },
+  }),
+  aiModels: () => read<AiModelsPage>("/v1/config/ai-models", {
+    on: ["config"], every: { ms: 60 * 60_000, why: "a sunset date can pass without a change to the catalog" },
+  }),
+  replaceModels: (replacements: Record<string, string | null>) =>
+    send<ConfigVersion>("/v1/config/ai-models/replace", { method: "POST", body: JSON.stringify({ replacements }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config("ai_models"), (active: ConfigVersion) => active) }),
+  // Check against the draft, including other edits. Neither request saves a version.
+  previewModelChange: (document: Record<string, unknown>, model: string, replacement?: string) =>
+    send<{ choices: string[] } | { document: Record<string, unknown> }>("/v1/config/ai-models/preview",
+      { method: "POST", body: JSON.stringify({ document, model, replacement }) }, {}),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.
   readSkill: (from: { url?: string; ref?: string; path?: string; files?: Record<string, string> }) =>
     send<{ name: string; skill: SkillEntry }>("/v1/config/skills/read", { method: "POST", body: JSON.stringify(from) }, {}),
@@ -151,9 +193,10 @@ export const configApi = {
   display: () => read<DisplaySettings>("/v1/display", { on: ["config"] }),
   configVersions: (kind: ConfigKind) =>
     read<ConfigVersion[]>(`/v1/config/${kind}/versions`, { on: ["config"] }, (r: unknown) => listed(r, "versions")),
-  // Each answers the version it made active, which the page shows at once.
+  // Each answers the version it made active, which the page shows at once. A setting may be what a need asks for, such
+  // as the limit on added servers.
   saveConfig: (kind: ConfigKind, document: unknown, note: string) =>
-    send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
+    send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
   rollbackConfig: (kind: ConfigKind, version: number) =>
-    send<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }, { changes: [{ kinds: ["config"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
+    send<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
 };

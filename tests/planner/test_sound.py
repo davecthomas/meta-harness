@@ -72,7 +72,7 @@ def test_an_intakes_issue_with_a_problem_is_taken_out_of_the_plan_with_what_wait
     assert _names(found) == (["a"], ["b", "github:o/r#1", "github:o/r#3"])
     assert [i["ref"] for i in found.items] == [i["ref"] for i in found.issues] == ["github:o/r#2"]
     why = {each["name"]: each["why"] for each in found.left_out}
-    assert why["b"] == "it waits on github:o/r#1, which is on hold"
+    assert why["b"] == "it waits on #1, which is on hold"
     assert why["github:o/r#3"] == "it waits on Title b, which was left out"
 
 

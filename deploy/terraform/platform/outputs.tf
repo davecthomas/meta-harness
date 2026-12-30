@@ -5,9 +5,11 @@ output "region" { value = var.region }
 output "zone" { value = var.zone }
 output "network" { value = google_compute_network.vpc.id }
 output "subnet" { value = google_compute_subnetwork.subnet.id }
+output "server_subnet" { value = google_compute_subnetwork.servers.id }
 output "vm_ip" { value = google_compute_address.vm.address }
 output "data_disk" { value = google_compute_disk.data.id }
 output "vm_service_account" { value = local.vm_sa }
+output "server_service_account" { value = local.server_sa }
 output "edge_service_account" { value = local.edge_sa }
 output "deploy_service_account" { value = local.deploy_sa }
 output "image_repository" { value = "${var.region}-docker.pkg.dev/${var.project}/${google_artifact_registry_repository.images.repository_id}" }
@@ -37,3 +39,4 @@ output "console_origins" {
 }
 output "google_client_id" { value = var.google_client_id }
 output "session_key_secret" { value = google_secret_manager_secret.session_key.secret_id }
+output "servers_key_secret" { value = google_secret_manager_secret.servers_key.secret_id }

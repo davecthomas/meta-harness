@@ -20,6 +20,8 @@ Every repo is also offered Muxxy's standard design and scope rules once (config/
 origin `standard`). They wait as rules from the first time a coding run there tells the planner its AGENTS.md, and
 then go the way a learned rule goes: proposed with the task that holds the repo's claim, kept while the file says
 them, and never offered again once a person takes one out.
+
+planner/repo_rules.py holds every change of a rule.
 """
 
 from __future__ import annotations
@@ -38,7 +40,7 @@ from meta_harness import acting, ai, db, errors, work
 from meta_harness import outbound
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.config import skills
-from meta_harness.planner import sizing, store
+from meta_harness.planner import repo_rules, sizing, store
 from meta_harness.tasks import reviews
 
 log = logging.getLogger("meta_harness.planner")
@@ -52,31 +54,42 @@ MIN_TASKS = 2
 # The most new candidates one pass takes for a repo, and the most evidence items it sends.
 MAX_NEW = 3
 MAX_ITEMS = 60
+# The most item numbers the model is asked to cite under one candidate, and the most kept candidates it is asked to
+# cite new evidence under. They keep its answer inside max_response_tokens.
+MAX_CITED = 6
+MAX_SUPPORTS = 10
 # How many events one read returns; the reads go on until one returns fewer.
 READ_PAGE = 1000
 # What the day's work said: a finding judged or dismissed, a pull request's checks, and a person's message.
 EVIDENCE_TYPES = "finding_resolved,finding_dismissed,pull_request_checks,operator_message"
-# A rule is removed when this many merged pull requests in a row lack it.
-MAX_MISSES = 2
 # A task in one of these has ended without its pull request merging: the rules it proposed go back.
 UNMERGED = ("failed", "canceled")
 
+# The answer's bounds are in the descriptions: the model provider refuses a schema with maxItems
+# (planner/next_steps.py). _apply keeps no more than MAX_NEW new candidates.
+_CITED: dict[str, Any] = {
+    "type": "array",
+    "description": f"The evidence item numbers that support it, at most {MAX_CITED}.",
+    "items": {"type": "integer"},
+}
 LEARN_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "supports": {
             "type": "array",
+            "description": f"Kept candidates the new evidence supports, at most {MAX_SUPPORTS}.",
             "items": {
                 "type": "object",
-                "properties": {"id": {"type": "integer"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "properties": {"id": {"type": "integer"}, "items": _CITED},
                 "required": ["id", "items"],
             },
         },
         "new": {
             "type": "array",
+            "description": f"New candidate rules, at most {MAX_NEW}.",
             "items": {
                 "type": "object",
-                "properties": {"text": {"type": "string"}, "items": {"type": "array", "items": {"type": "integer"}}},
+                "properties": {"text": {"type": "string"}, "items": _CITED},
                 "required": ["text", "items"],
             },
         },
@@ -159,58 +172,23 @@ def seen(repo: str, blob: str, text: str, task_id: str = "") -> list[dict[str, A
     """Keeps the repo's AGENTS.md as a coding run read it, and returns the rules waiting to go into it, with the
     ones already proposed with the run's task, since a later run of that task may start again from the base.
 
-    A repo is offered each standard rule once, by its key: one it was offered before keeps the status it has, and
-    one still waiting takes the rule's current words. A standard rule rules.md no longer holds is not offered."""
+    A repo is offered each standard rule once (repo_rules.offer). A standard rule rules.md no longer holds is not
+    offered."""
     standard = skills.standard_rules()
-    keys, texts = [key for key, _ in standard], [words for _, words in standard]
     with _session() as conn:
         conn.execute(
             "INSERT INTO planner.repo_guidance (repo, blob, text) VALUES (%s, %s, %s) ON CONFLICT (repo) DO UPDATE "
             "SET blob = EXCLUDED.blob, text = EXCLUDED.text, seen_at = now()",
             (repo, blob, text),
         )
-        conn.execute(
-            "INSERT INTO planner.repo_rule (repo, text, status, origin, rule_key) "
-            "SELECT %s, rule.words, 'rule', 'standard', rule.key "
-            "FROM unnest(%s::text[], %s::text[]) AS rule(key, words) ON CONFLICT DO NOTHING",
-            (repo, keys, texts),
-        )
-        conn.execute(
-            "UPDATE planner.repo_rule AS r SET text = rule.words, updated_at = now() "
-            "FROM unnest(%s::text[], %s::text[]) AS rule(key, words) "
-            "WHERE r.repo = %s AND r.rule_key = rule.key AND r.status = 'rule' AND r.text <> rule.words "
-            "AND NOT EXISTS (SELECT 1 FROM planner.repo_rule o WHERE o.repo = r.repo AND o.text = rule.words)",
-            (keys, texts, repo),
-        )
-        rows = conn.execute(
-            "SELECT id, text FROM planner.repo_rule WHERE repo = %s "
-            "AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
-            "AND (rule_key IS NULL OR rule_key = ANY(%s)) ORDER BY id",
-            (repo, task_id, keys),
-        ).fetchall()
-    return [{"id": row[0], "text": row[1]} for row in rows]
+        repo_rules.offer(conn, repo, standard)
+        return repo_rules.waiting(conn, repo, task_id, [key for key, _ in standard])
 
 
 def take(repo: str, task_id: str, ids: list[int]) -> list[dict[str, Any]]:
-    """Proposes these waiting rules with the task whose run adds them to AGENTS.md. Returns the ones it took, with
-    the ones already proposed with this task: a rule another task took first is not taken twice."""
+    """Proposes these waiting rules with the task whose run adds them to AGENTS.md (repo_rules.take)."""
     with _session() as conn:
-        rows = conn.execute(
-            "UPDATE planner.repo_rule SET status = 'proposed', proposed_task = %s, updated_at = now() "
-            "WHERE repo = %s AND id = ANY(%s) AND (status = 'rule' OR (status = 'proposed' AND proposed_task = %s)) "
-            "RETURNING id, text, tasks, origin",
-            (task_id, repo, ids, task_id),
-        ).fetchall()
-    return [{"id": row[0], "text": row[1], "tasks": list(row[2]), "origin": row[3]} for row in sorted(rows)]
-
-
-def _rules(conn: Any, repo: str) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        "SELECT id, text, status, events, tasks, proposed_task FROM planner.repo_rule WHERE repo = %s ORDER BY id",
-        (repo,),
-    ).fetchall()
-    keys = ("id", "text", "status", "events", "tasks", "proposed_task")
-    return [dict(zip(keys, row, strict=True)) for row in rows]
+        return repo_rules.take(conn, repo, task_id, ids)
 
 
 def _read(events: Any, **filters: str) -> list[dict[str, Any]]:
@@ -225,10 +203,11 @@ def _read(events: Any, **filters: str) -> list[dict[str, Any]]:
 
 
 def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
-    """What the work since then said about its repos, each item {task_id, kind, text}: a review finding the next
+    """What the work since then said about its repos, each item {task_id, kind, text, at}: a review finding the next
     round judged fixed, a finding a person dismissed (which the repo does not want), checks that failed and then
     passed after a fix, and a person's message to a running task. A finding unjudged, or judged not fixed, says
-    nothing yet."""
+    nothing yet. The items are in the order of the events that made them (`at`, the event's position), oldest
+    first, so a cut that keeps the end keeps the newest evidence whatever task it came from."""
     window = _read(events, event_type=EVIDENCE_TYPES, since=since.isoformat())
     by_task: dict[str, list[dict[str, Any]]] = {}
     for event in window:
@@ -240,16 +219,23 @@ def _evidence(events: Any, since: datetime) -> list[dict[str, Any]]:
         for event in mine:
             text = str((event.get("payload") or {}).get("text") or "").strip()
             if event.get("event_type") == "operator_message" and text:
-                found.append({"task_id": task_id, "kind": "a person's message to the running task", "text": text})
+                kind = "a person's message to the running task"
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": _position(event)})
         found += _judged_findings(events, task_id, mine)
         found += _repaired_checks(task_id, mine)
+    found.sort(key=lambda item: item["at"])
     return found
+
+
+def _position(event: dict[str, Any]) -> int:
+    """Where the event sits in the event log, which orders events by when they happened."""
+    return int(event.get("position") or 0)
 
 
 def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The task's findings that were judged fixed or dismissed in the window, with their text."""
     judged = {
-        (p.get("round"), p.get("finding"))
+        (p.get("round"), p.get("finding")): _position(e)
         for e in mine
         if (p := e.get("payload") or {}) and (e.get("event_type") == "finding_dismissed" or p.get("outcome") == "fixed")
     }
@@ -262,12 +248,15 @@ def _judged_findings(events: Any, task_id: str, mine: list[dict[str, Any]]) -> l
             if (shown["round"], finding["n"]) not in judged or not str(finding["body"]).strip():
                 continue
             text = f"{finding['path']}: {finding['body']}" if finding.get("path") else str(finding["body"])
+            at = judged[(shown["round"], finding["n"])]
             if finding["outcome"] == "dismissed":
                 why = str((finding.get("dismissed") or {}).get("reason") or "").strip()
                 kind = "a review finding a person dismissed: the repository does not want this"
-                found.append({"task_id": task_id, "kind": kind, "text": f"{text} (why: {why})" if why else text})
+                text = f"{text} (why: {why})" if why else text
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": at})
             elif finding["outcome"] == "fixed":
-                found.append({"task_id": task_id, "kind": "a review finding the next round judged fixed", "text": text})
+                kind = "a review finding the next round judged fixed"
+                found.append({"task_id": task_id, "kind": kind, "text": text, "at": at})
     return found
 
 
@@ -285,7 +274,8 @@ def _repaired_checks(task_id: str, mine: list[dict[str, Any]]) -> list[dict[str,
         elif payload.get("state") == "passed" and failed:
             kind = "a check that failed, then passed after a fix run"
             found += [
-                {"task_id": task_id, "kind": kind, "text": name, "check": (name, sha)} for name, sha in failed.items()
+                {"task_id": task_id, "kind": kind, "text": name, "check": (name, sha), "at": _position(event)}
+                for name, sha in failed.items()
             ]
             failed = {}
     return found
@@ -315,6 +305,15 @@ async def _with_logs(
         if log_text.strip():
             # The log's end is where it says why it failed.
             item["text"] = f"{name}, whose log ended:\n{log_text.strip()[-chars:]}"
+
+
+def payer(items: list[dict[str, Any]]) -> str:
+    """The goal that pays for a call about these items: the one whose tasks gave most of them (each item's goal_id),
+    and of two that gave as many, the one whose evidence is newest, so the same goal pays whenever it is asked. ""
+    when the items name no goal, or most of them name none."""
+    goals = [str(item.get("goal_id") or "") for item in items]
+    # The items are oldest first (_evidence), and max keeps the first of equals: the newest goes first.
+    return max(dict.fromkeys(reversed(goals)), key=goals.count, default="")
 
 
 def _learn_prompt(
@@ -355,33 +354,21 @@ def _apply(conn: Any, repo: str, goal_id: str, answer: dict[str, Any], items: li
     for support in answer.get("supports") or []:
         found = cited(support.get("items"))
         if support.get("id") in known and found:
-            conn.execute(
-                "UPDATE planner.repo_rule SET events = events + %s, tasks = ARRAY(SELECT DISTINCT unnest(tasks || "
-                "%s::text[])), updated_at = now() WHERE id = %s",
-                (len(found), [i["task_id"] for i in found], support["id"]),
-            )
+            repo_rules.support(conn, support["id"], [i["task_id"] for i in found])
     for new in (answer.get("new") or [])[:MAX_NEW]:
         text = " ".join(str(new.get("text") or "").split())[:500]
         found = cited(new.get("items"))
         if not text or not found or text.lower() in removed:
             continue
-        conn.execute(
-            "INSERT INTO planner.repo_rule (repo, text, events, tasks, goal_id) VALUES (%s, %s, %s, %s, %s) "
-            "ON CONFLICT (repo, text) DO NOTHING",
-            (repo, text, len(found), sorted({i["task_id"] for i in found}), goal_id),
-        )
-    conn.execute(
-        "UPDATE planner.repo_rule SET status = 'rule', updated_at = now() WHERE repo = %s AND status = 'candidate' "
-        "AND events >= %s AND cardinality(tasks) >= %s",
-        (repo, MIN_EVENTS, MIN_TASKS),
-    )
+        repo_rules.add_candidate(conn, repo, text, {i["task_id"] for i in found}, len(found), goal_id)
+    repo_rules.promote(conn, repo, MIN_EVENTS, MIN_TASKS)
 
 
 async def learn(
     events: Any, tasks: Any, host: code_hosts.CodeHost, ask: Ask = _ask, now: datetime | None = None
 ) -> None:
-    """Learns from the day's work in each repo a coding run has read, once a day per repo. The goal whose tasks
-    gave most of a repo's evidence pays for its call."""
+    """Learns from the day's work in each repo a coding run has read, once a day per repo. Each call is paid by the
+    goal whose tasks gave most of the evidence it sends (`payer`)."""
     now = now or datetime.now(UTC)
     with _session() as conn:
         due = conn.execute(
@@ -404,11 +391,10 @@ async def learn(
     for repo, guidance, learned_at in due:
         mine = [i for i in items if str(owners[i["task_id"]].get("repo") or "").lower() == repo.lower()][-MAX_ITEMS:]
         if len({i["task_id"] for i in mine}) >= MIN_TASKS:
-            goals = [str(owners[i["task_id"]].get("goal_id") or "") for i in mine]
-            goal_id = max(set(goals), key=goals.count)
+            mine = [{**i, "goal_id": str(owners[i["task_id"]].get("goal_id") or "")} for i in mine]
             try:
-                await _with_logs(host, repo, goal_id, mine, int(config["item_chars"]))
-                await _learn_repo(repo, guidance, goal_id, mine, ask, int(config["item_chars"]))
+                await _with_logs(host, repo, payer(mine), mine, int(config["item_chars"]))
+                await _learn_repo(repo, guidance, mine, ask, int(config["item_chars"]))
             except Exception as err:  # noqa: BLE001 - the repo is tried again next pass; the others go on
                 log.warning("lessons: could not learn from %s's work: %s", repo, err, extra={"problem": "work"})
                 continue
@@ -416,30 +402,55 @@ async def learn(
             conn.execute("UPDATE planner.repo_guidance SET learned_at = %s WHERE repo = %s", (now, repo))
 
 
-async def _learn_repo(repo: str, guidance: str, goal_id: str, items: list[dict], ask: Ask, chars: int) -> None:
+async def _learn_repo(repo: str, guidance: str, items: list[dict], ask: Ask, chars: int) -> None:
+    """Asks the model what these items teach about the repo, and keeps what it answers. An answer that ran past its
+    length limit is asked for once more, of the newest half of the items, which asks for a shorter one: they are
+    oldest first (_evidence), so the newest half is the end.
+
+    Each of the two calls is paid by the goal whose tasks gave most of the items it sends (`payer`), and a rule is the
+    goal's that paid for the call that found it. The second call's items can be mostly another goal's, with another
+    owner: paying for it as the first call's goal billed that owner's work to someone else."""
     with _session() as conn:
-        rules = _rules(conn, repo)
-        goal = store.get(conn, goal_id) if goal_id else None
-    if goal is None:
-        log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
+        rules = repo_rules.every(conn, repo)
+    for sent in (items, items[len(items) // 2 :]):
+        goal_id = payer(sent)
+        with _session() as conn:
+            goal = store.get(conn, goal_id) if goal_id else None
+        if goal is None:
+            log.warning("lessons: %s's evidence names no goal to pay for it", repo, extra={"problem": "work"})
+            return
+        with work.Work.for_goal(goal).run():
+            try:
+                answer = await ask(
+                    work.current(),
+                    prompts.render("learn-rules"),
+                    _learn_prompt(guidance, rules, sent, chars),
+                    LEARN_SCHEMA,
+                )
+            except ai.AiError as err:
+                if err.finish != "length":
+                    raise
+                continue
+            # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
+            # A rule a person removed is matched by the words the model gave, so that check comes first.
+            removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
+            new = [
+                {**n, "text": " ".join(str(n.get("text") or "").split())[:500]}
+                for n in (answer.get("new") or [])[:MAX_NEW]
+                if isinstance(n, dict)
+            ]
+            new = [n for n in new if n["text"] and n["text"].lower() not in removed]
+            plain = await outbound.plain([n["text"] for n in new], reader=outbound.ENGINEER)
+            answer["new"] = [{**n, "text": str(p).strip() or n["text"]} for n, p in zip(new, plain, strict=True)]
+        with _session() as conn:
+            _apply(conn, repo, goal_id, answer, sent, rules)
         return
-    with work.Work.for_goal(goal).run():
-        answer = await ask(
-            work.current(), prompts.render("learn-rules"), _learn_prompt(guidance, rules, items, chars), LEARN_SCHEMA
-        )
-        # A new rule's words go into the repo's AGENTS.md, where people and agents read them.
-        # A rule a person removed is matched by the words the model gave, so that check comes first.
-        removed = {r["text"].strip().lower() for r in rules if r["status"] == "removed"}
-        new = [
-            {**n, "text": " ".join(str(n.get("text") or "").split())[:500]}
-            for n in (answer.get("new") or [])[:MAX_NEW]
-            if isinstance(n, dict)
-        ]
-        new = [n for n in new if n["text"] and n["text"].lower() not in removed]
-        plain = await outbound.plain([n["text"] for n in new], reader=outbound.ENGINEER)
-        answer["new"] = [{**n, "text": str(p).strip() or n["text"]} for n, p in zip(new, plain, strict=True)]
-    with _session() as conn:
-        _apply(conn, repo, goal_id, answer, items, rules)
+    # The same evidence would be cut the same way next hour, so the repo waits a day (learn).
+    log.warning(
+        "lessons: the answer about %s's work was cut at its length limit twice; trying again in a day",
+        repo,
+        extra={"problem": "work"},
+    )
 
 
 async def check_kept(tasks: Any, ask: Ask = _ask) -> None:
@@ -463,56 +474,50 @@ async def _check_repo(
     """Judges the repo's kept rules, and the rules of each merged task once a coding run has read the file since
     that merge: a copy read before it cannot hold the task's lines yet."""
     with _session() as conn:
-        rules = [r for r in _rules(conn, repo) if r["status"] in ("proposed", "kept")]
+        rules = [r for r in repo_rules.every(conn, repo) if r["status"] in ("proposed", "kept")]
     merged: list[dict[str, Any]] = []
     for rule in [r for r in rules if r["status"] == "proposed"]:
         task = await asyncio.to_thread(tasks.get, rule["proposed_task"]) or {}
         status = str(task.get("status") or "")
         if status in UNMERGED:
             with _session() as conn:
-                conn.execute(
-                    "UPDATE planner.repo_rule SET status = 'rule', proposed_task = NULL, updated_at = now() "
-                    "WHERE id = %s AND status = 'proposed'",
-                    (rule["id"],),
-                )
+                repo_rules.give_back(conn, rule["id"])
         elif status == "closed" and _after(seen_at, task.get("updated_at")):
             merged.append(rule)
             if task.get("goal_id"):
                 # A standard rule names no goal until a task adds it: that task's goal pays for checking it.
                 with _session() as conn:
-                    conn.execute(
-                        "UPDATE planner.repo_rule SET goal_id = %s, updated_at = now() "
-                        "WHERE id = %s AND goal_id IS NULL",
-                        (str(task["goal_id"]), rule["id"]),
-                    )
+                    repo_rules.paid_by(conn, rule["id"], str(task["goal_id"]))
     judged = [r for r in rules if r["status"] == "kept"] + merged
     if not judged or (blob == checked and not merged):
         return
+    # A rule the file says word for word needs no model to find it, and no model's miss takes it back.
+    said = {r["id"] for r in judged if repo_rules.says(text, r["text"])}
+    if unclear := [r for r in judged if r["id"] not in said]:
+        said |= await _said_otherwise(repo, text, unclear, ask)
+    waiting = {r["id"] for r in merged}
+    with _session() as conn:
+        repo_rules.keep(conn, [r["id"] for r in judged if r["id"] in said])
+        for rule in judged:
+            if rule["id"] in said:
+                continue
+            if rule["id"] in waiting:
+                repo_rules.miss(conn, rule["id"])
+            else:
+                repo_rules.remove(conn, [rule["id"]])
+        conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
+
+
+async def _said_otherwise(repo: str, text: str, rules: list[dict[str, Any]], ask: Ask) -> set[int]:
+    """The rules the file says in other words, by the model's reading. The goal whose work taught or added the newest
+    rule pays."""
     goal_id = next((r for r in _goal_rows(repo) if r), "")
     with _session() as conn:
         goal = store.get(conn, goal_id) if goal_id else None
     asking = work.Work.for_goal(goal) if goal else work.Work.for_deployment("checking the rules in a repo's AGENTS.md")
     with asking.run():
-        answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, judged), KEEP_SCHEMA)
-    said = {n for n in answer.get("said") or [] if isinstance(n, int)}
-    waiting = {r["id"] for r in merged}
-    with _session() as conn:
-        for rule in judged:
-            if rule["id"] in said:
-                sql = "UPDATE planner.repo_rule SET status = 'kept', misses = 0, updated_at = now() WHERE id = %s"
-            elif rule["id"] in waiting:
-                # A merged pull request that lacks the rule may only have skipped it: the rule waits for the next
-                # run, and is removed when a second merged pull request lacks it too.
-                sql = (
-                    "UPDATE planner.repo_rule SET misses = misses + 1, updated_at = now(), "
-                    f"status = CASE WHEN misses + 1 >= {MAX_MISSES} THEN 'removed' ELSE 'rule' END, "
-                    f"proposed_task = CASE WHEN misses + 1 >= {MAX_MISSES} THEN proposed_task ELSE NULL END "
-                    "WHERE id = %s"
-                )
-            else:
-                sql = "UPDATE planner.repo_rule SET status = 'removed', updated_at = now() WHERE id = %s"
-            conn.execute(sql, (rule["id"],))
-        conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
+        answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, rules), KEEP_SCHEMA)
+    return {n for n in answer.get("said") or [] if isinstance(n, int)}
 
 
 def _after(seen_at: datetime, ended: Any) -> bool:

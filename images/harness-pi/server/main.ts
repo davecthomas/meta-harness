@@ -271,7 +271,11 @@ function streamEvents(request: IncomingMessage, response: ServerResponse, url: U
 	const header = request.headers["last-event-id"];
 	const after = Number((Array.isArray(header) ? header[0] : header) ?? url.searchParams.get("after") ?? 0) || 0;
 	response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-	const write = (event: RunEvent) => response.write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+	const write = (event: RunEvent) => {
+		// The worker's HTTP reader splits on these line breaks, which JSON.stringify leaves literal.
+		const data = JSON.stringify(event).replace(/[\u0085\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+		response.write(`id: ${event.id}\nevent: ${event.type}\ndata: ${data}\n\n`);
+	};
 	for (const event of harness.events.after(after)) write(event);
 	const unsubscribe = harness.events.subscribe(write);
 	const keepalive = setInterval(() => response.write(": keepalive\n\n"), 15_000);

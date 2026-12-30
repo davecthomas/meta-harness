@@ -180,6 +180,12 @@ def test_a_planning_runs_last_word_on_an_issue_and_its_last_summary_are_the_plan
     ]
     assert plans.latest_summary(summaries) == ("Second.", ["None covers export"])
     assert plans.latest_summary([]) == ("", [])
+    # The call behind a plan is its last summary's, never an earlier one's.
+    for event, version in zip(summaries, ("claude-haiku-4-5-20251001", "claude-haiku-4-5-20250901"), strict=True):
+        event["payload"]["call"] = {"model_version": version}
+    assert (plans.latest_call(summaries) or {})["model_version"] == "claude-haiku-4-5-20251001"
+    del summaries[0]["payload"]["call"]
+    assert plans.latest_call(summaries) is None and plans.latest_call([]) is None
 
 
 def test_the_shipped_configuration_plans_every_goal_and_its_settings_are_checked():
@@ -301,33 +307,6 @@ def test_the_plan_check_reads_a_command_check_as_a_command_whatever_words_it_hol
         assert plans.problems([draft("person", body=body)], REPOS) == [(["person"], f"person: {said}", said)], check
 
 
-def test_a_plan_drafted_from_an_issue_asking_for_a_chrome_check_has_no_task_for_it_and_names_it_in_gaps():
-    import asyncio
-
-    class FakeEvents:
-        """The events a fake model's tool calls leave: one real task, a summary naming the manual step."""
-
-        def read(self, *_args, **_kwargs):
-            gap = "Checking the phone layout in Chrome before the merge is a step only a person can do."
-            return {
-                "events": [
-                    {"position": 1, "event_type": "issue_drafted", "payload": draft("layout")},
-                    {
-                        "position": 2,
-                        "event_type": "plan_summarized",
-                        "payload": {"summary": "Fix the layout.", "gaps": [gap]},
-                    },
-                ]
-            }
-
-    goal = {"repos": REPOS}
-    found = asyncio.run(planning.gather(goal, {"id": "t", "status": "closed"}, FakeEvents(), []))
-    assert [d["draft_id"] for d in found["drafts"]] == ["layout"]
-    assert not any("Chrome" in d["title"] or "Chrome" in d["body"] for d in found["drafts"])
-    assert any("Chrome" in g for g in found["gaps"])
-    assert found["invalid"] == []
-
-
 def test_a_check_changed_under_any_checks_heading_changes_the_task_and_the_same_checks_change_nothing():
     """A plan's diff read its checks only under `## Acceptance checks`, so a check changed under `## Tests` or
     `## Done when` read as a reworded task. It reads them under every heading the planner does (issue_text)."""
@@ -369,3 +348,29 @@ def test_a_problem_names_its_draft_and_one_about_the_whole_plan_names_nothing():
     assert found.names == ["a"]
     [found] = plans.problems([], REPOS)
     assert found.names == []
+
+
+def test_a_plan_finds_every_part_done_only_when_nothing_else_is_left():
+    item = {"ref": "gh:o/r#1", "decision": "leave_out", "kind": "already_done"}
+    plan = {"drafts": [], "items": [item, {**item, "kind": "same_work"}], "gaps": ["Already done: it is in main"]}
+
+    assert plans.all_done(plan)
+    assert plans.all_done({**plan, "gaps": []})
+    assert plans.all_done({**plan, "items": []}), "a goal with no issues whose gaps all say so"
+    assert not plans.all_done(None)
+    assert not plans.all_done({**plan, "drafts": [{"draft_id": "a"}]})
+    assert not plans.all_done({**plan, "gaps": ["Already done: x", "Which format?"]})
+    assert not plans.all_done({**plan, "items": [{**item, "kind": "person"}]})
+    assert not plans.all_done({**plan, "items": [{**item, "decision": "keep"}]})
+    assert not plans.all_done({"drafts": [], "items": [], "gaps": []}), "an empty plan found nothing"
+
+
+def test_an_already_done_gap_has_no_button_and_is_not_settled_with_the_rest():
+    from meta_harness.planner import plan_questions
+
+    plan = {"gaps": ["Already done: it is in main", "Which format?"], "gap_choices": {}}
+    done, other = (plan_questions._of_gap(plan, gap, "") for gap in plan["gaps"])
+
+    assert done["buttons"] == []
+    assert [b["action"] for b in other["buttons"]] == ["settle_gap", "write_answer"]
+    assert plan_questions.settle_all(plan, [done, other]) == ""

@@ -5,10 +5,11 @@
     GET /v1/goals/{id}/change   what a save of this change does to the goal's tasks, issues and plan
 
 The Change goal page shows the answer first. `what_happens` is the one function that decides: the save
-(docs/specs/change-goal-save.md) calls it too, so the page never says one thing while the save does another. It
+(planner/goal_save.py) calls it too, so the page never says one thing while the save does another. It
 reads only: it changes no row, records no event and calls no model.
 """
 
+from meta_harness import spoken
 import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -31,6 +32,8 @@ from meta_harness.planner import (
     repo_pick,
     store,
 )
+from meta_harness.tasks import rows as task_rows
+from meta_harness.tasks import store as task_store
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
 STARTED = (*shown.LIVE, "ready", "review_unresolved")
@@ -62,11 +65,7 @@ def _spelled(names: list[str], wanted: set[str]) -> list[str]:
 
 
 def _running(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> list[dict]:
-    rows = conn.execute(
-        "SELECT id, title, repo, status, pr_url FROM tasks.task "
-        "WHERE goal_id = %s AND lower(repo) = ANY(%s) AND status = ANY(%s) ORDER BY created_at, id",
-        (goal_id, list(removed), list(STARTED)),
-    ).fetchall()
+    rows = task_store.in_repos(conn, goal_id, list(removed), list(STARTED))
     return [{"task_id": i, "title": t, "repo": r, "status": s, "pr_url": p} for i, t, r, s, p in rows]
 
 
@@ -80,8 +79,8 @@ def _not_started(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> l
         created.update(link.get("split_into") or [])
     states = dict(
         conn.execute(
-            "SELECT l.ref, t.status FROM planner.issue_link l JOIN tasks.task t ON t.id = l.task_id "
-            "WHERE l.goal_id = %s",
+            "SELECT l.ref, t.status FROM planner.issue_link l "
+            f"JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.goal_id = %s",
             (goal_id,),
         ).fetchall()
     )
@@ -108,12 +107,7 @@ def _dropping(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> list[d
     wanted = set(refs)
     links = [link for link in store.links(conn, goal_id) if link["ref"] in wanted]
     ids = [link["task_id"] for link in links if link.get("task_id")]
-    tasks = {
-        task_id: {"status": status, "pr_url": pr_url}
-        for task_id, status, pr_url in conn.execute(
-            "SELECT id, status, pr_url FROM tasks.task WHERE id = ANY(%s)", (ids,)
-        ).fetchall()
-    }
+    tasks = task_store.rows_of(conn, ids)
     found = []
     for link in links:
         effect = board.remove_effect(link, tasks.get(link.get("task_id") or ""))
@@ -213,7 +207,14 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
         with db.session(autocommit=True) as conn:
             return store.held(conn, goal_id, wanted)
 
-    @app.get("/v1/goals/{goal_id}/change")
+    @app.get(
+        "/v1/goals/{goal_id}/change",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It previews a change from the Edit goal form's fields, and that page asks it as the form fills in."
+            )
+        ),
+    )
     async def preview(
         goal_id: str,
         repos: str = Query(""),
@@ -238,7 +239,10 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
                 unreachable = str(err)
         return owners.spend_shown(goal, await asyncio.to_thread(read, goal_id, change, unreachable))
 
-    @app.post("/v1/goals/{goal_id}/repos/pick")
+    @app.post(
+        "/v1/goals/{goal_id}/repos/pick",
+        openapi_extra=spoken.route(spoken.Unspoken("It picks repos for a description typed in the Edit goal form.")),
+    )
     async def pick_again(goal_id: str, body: PickIn, who: str = Depends(operator)) -> dict:
         """Pick the goal's repos again for the description sent, and save nothing. Answers {repos: {name:
         reason, said}; `said` is the no_repo_found sentence, set only when Muxxy found none. 409 for a met or canceled goal.

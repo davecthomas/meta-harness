@@ -1,6 +1,6 @@
 """What the cost service asks of the planner about each task: its issue's labels and its pull request's outcome.
 
-Costs are recorded by task (costs/model_source.py), but a label or an outcome is not a cost's: an issue is
+Costs are recorded by task (costs/store.py), but a label or an outcome is not a cost's: an issue is
 relabeled and a pull request merges long after its runs cost what they cost. So they are looked up when costs
 are asked for, never stored on a cost row: the labels from the planner's own issue links, which each sweep
 refreshes (sweep.py), and the outcome from the own events of the pull request the task holds now,
@@ -32,17 +32,31 @@ class EventReader(Protocol):
 
 class TaskPages(Protocol):
     def page(
-        self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int = 25, offset: int = 0
+        self,
+        statuses: list[str] | None = None,
+        goal_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+        brief: bool = False,
+        pr: bool | None = None,
     ) -> dict: ...
 
 
-def every_task(tasks: TaskPages, goal_id: str | None = None, statuses: list[str] | None = None) -> list[dict]:
+def every_task(
+    tasks: TaskPages,
+    goal_id: str | None = None,
+    statuses: list[str] | None = None,
+    brief: bool = False,
+    pr: bool | None = None,
+) -> list[dict]:
     """Every task the Task API holds, of the goal and in the statuses when given, page after page: one page is
-    only the first thousand, by priority then age, and leaves out the newest once there are more."""
+    only the first thousand, by priority then age, and leaves out the newest once there are more. brief: each task's
+    own facts alone (tasks/store.py BRIEF), which a count of every task reads: in full, every task is megabytes. pr:
+    only the tasks with a pull request, or only those without."""
     found: dict[str, dict] = {}
     offset = 0
     while True:
-        page = tasks.page(statuses, goal_id, TASKS_PER_PAGE, offset)
+        page = tasks.page(statuses, goal_id, TASKS_PER_PAGE, offset, brief=brief, pr=pr)
         batch = page.get("tasks") or []
         for task in batch:
             found.setdefault(task["id"], task)

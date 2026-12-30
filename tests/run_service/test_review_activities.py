@@ -9,13 +9,16 @@ import dataclasses
 import json
 import logging
 import subprocess
+import uuid
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import errors, outbound, prompts
-from meta_harness.run_service import activities, checks_again, routing
+from meta_harness import errors, outbound, prompts, skill_chain
+from meta_harness.run_service import activities, checks_again, routing, task_activities, writing
 from meta_harness import code_hosts
 from meta_harness.code_hosts import (
     CANCELED,
@@ -28,7 +31,16 @@ from meta_harness.code_hosts import (
     CheckRun,
     CodeHostError,
 )
-from meta_harness.run_service.shared import ChecksRequest, FailedCheck, LoopPromptRequest, PostReviewRequest
+from meta_harness.run_service.shared import (
+    Attempt,
+    AttemptRecord,
+    ChecksRequest,
+    FailedCheck,
+    LoopPromptRequest,
+    PostReviewRequest,
+)
+
+from .test_guidance_writer import store  # noqa: F401 - store is a fixture
 
 
 def _git(*args: str, cwd: Path) -> str:
@@ -84,6 +96,37 @@ async def test_a_model_that_committed_a_fix_reviews_nothing_of_the_task(tmp_path
     assert [r.label for r in policy.reviewers] == ["harness:pi-review/claude:claude-sonnet-5"]
 
 
+@pytest.mark.db
+async def test_a_model_whose_run_handed_the_work_on_reviews_nothing_of_the_task(store, tmp_path, monkeypatch):  # noqa: F811
+    """A run that steps up at its turn checkpoint leaves its commits for the stronger model's run, so both wrote it.
+    The model of an earlier try, whose work the task started over from, wrote none of it."""
+    task_id = f"t-{uuid.uuid4().hex[:12]}"
+    runs = [
+        ("standard", "harness:pi-lean/claude:claude-opus-5-5", "finished"),
+        ("standard", "harness:pi-lean/claude:claude-sonnet-5", "step_up"),
+        ("strong", "harness:pi-careful/openai-responses:gpt-6-sol", "finished"),
+    ]
+    for number, (tier, label, decision) in enumerate(runs, 1):
+        run = Attempt(number, tier, label, f"{task_id}:run-{number}", decision, "", "0")
+        task_activities._insert_run(AttemptRecord(task_id, run, routing.pinned(label)))
+    _policy(
+        tmp_path,
+        monkeypatch,
+        [
+            "harness:pi-review/claude:claude-sonnet-5",
+            "harness:pi-review/openai-responses:gpt-6-sol",
+            "harness:pi-review/claude:claude-opus-5-5",
+        ],
+    )
+    env = ActivityEnvironment()
+    env.info = dataclasses.replace(env.info, workflow_id=task_id)
+
+    policy = await env.run(activities.review_policy, "openai-responses:gpt-6-sol")
+
+    assert activities._committers(task_id) == {"claude-sonnet-5", "gpt-6-sol"}
+    assert [r.label for r in policy.reviewers] == ["harness:pi-review/claude:claude-opus-5-5"]
+
+
 async def test_a_reviewer_pair_with_no_active_profile_is_skipped_and_named(tmp_path, monkeypatch):
     _policy(
         tmp_path,
@@ -106,7 +149,7 @@ def test_a_malformed_task_policy_stops_the_worker_and_a_missing_profile_only_war
         routing.review_policy_lines()
     _policy(tmp_path, monkeypatch, ["harness:pi-gone/claude:x"], max_rounds=2)
     lines = routing.review_policy_lines()
-    assert lines[:2] == ["tasks: up to 2 at once", "review: up to 2 fix rounds"]
+    assert lines[:2] == ["task sandboxes: up to 2 at once", "review: up to 2 fix rounds"]
     assert "cannot run, so the review loop skips it" in lines[2]
 
 
@@ -211,14 +254,6 @@ async def test_a_fix_prompt_lists_each_finding_with_its_place():
     assert "$" not in prompt
 
 
-async def test_a_fix_prompt_for_failed_checks_carries_their_output():
-    request = _prompt_request(kind="fix", round_no=1, failed_checks=[FailedCheck("tests", "1 failed: test_app")])
-
-    prompt = await ActivityEnvironment().run(activities.loop_prompt, request)
-
-    assert "These checks failed" in prompt and "Check tests:\n1 failed: test_app" in prompt
-
-
 # --- Checks -------------------------------------------------------------------------------------------
 
 
@@ -246,16 +281,6 @@ async def test_checks_are_waited_on_until_every_one_completes(monkeypatch):
     result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
 
     assert result.state == "passed" and len(calls) == 3
-
-
-async def test_a_failed_check_is_reported_with_its_summary(monkeypatch):
-    runs = [CheckRun("tests", "completed", FAILED, "1 failed"), CheckRun("lint", "completed", PASSED, "")]
-    _checks_seq(monkeypatch, [runs])
-
-    result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
-
-    assert result.state == "failed"
-    assert [(f.name, f.summary) for f in result.failed] == [("tests", "1 failed")]
 
 
 async def test_a_repo_with_no_checks_counts_as_none_after_the_wait(monkeypatch):
@@ -312,10 +337,57 @@ async def test_a_review_posts_line_findings_inline_and_the_rest_in_its_body(monk
     assert "`changes`" in body["body"] and "Two things." in body["body"] and "- Docs." in body["body"]
 
 
+LINES = {
+    "purpose": "The change counts every item once.",
+    "problem": "The last item would be left out.",
+    "fix": "Count the last item too.",
+}
+OPENS = (
+    "**What the change is for:** The change counts every item once.\n"
+    "**The problem:** The last item would be left out.\n"
+    "**Suggested fix:** Count the last item too.\n\n"
+)
+
+
+async def test_a_finding_posts_its_reviewers_plain_lines_with_its_evidence_folded_whole(monkeypatch):
+    posted, emitted = [], []
+
+    async def github(repo, permissions, method, path, **kwargs):
+        posted.append(kwargs["json"])
+        if kwargs["json"]["comments"]:
+            raise CodeHostError("GitHub answered 422: line must be part of the diff", retryable=False, status=422)
+        return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
+
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    monkeypatch.setattr(skill_chain, "ask", AsyncMock(side_effect=AssertionError("lines that pass ask for none")))
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: emitted.append(kind))
+    body = "`total` skips `items[-1]`, see @octocat:\n\n```python\nrange(n - 1)\n```\nThis fixes #12."
+    findings = [
+        {"path": "app.py", "line": 3, "body": body, **LINES},
+        {"path": None, "line": None, "body": "Docs.", **LINES},
+        {"path": "b.py", "line": 9, "body": "Docs.", "problem": "It breaks."},
+    ]
+    review = {"verdict": "changes", "summary": "Three.", "findings": findings}
+    request = dataclasses.replace(_review_request(review), task_id="t-1", follow_ups=[1])
+    monkeypatch.setattr(writing, "enabled", lambda: False)
+
+    await ActivityEnvironment().run(activities.post_review, request)
+
+    first, second = (comment["body"] for comment in posted[0]["comments"])
+    folded = body.replace("@octocat", "`@octocat`").replace("fixes #12", "fixes `#12`")
+    assert first.startswith(f"{OPENS}<details><summary>More detail</summary>\n\n{folded}\n\n</details>\n\nProvenance: ")
+    assert second.startswith("**The problem:** It breaks.\n\n<details open>"), "lines that fail hide no evidence"
+    listed = f"- Follow-up, not blocking:\n\n{OPENS}<details><summary>More detail</summary>\n\nDocs.\n\n</details>"
+    inside = "\n".join(f"  {line}" if line and n else line for n, line in enumerate(listed.split("\n")))
+    assert inside in posted[0]["body"], "a finding on no line is one item of the body's list"
+    moved = posted[1]["body"]
+    assert "- `app.py` line 3: **What the change is for:**" in moved and "\n  range(n - 1)\n  ```\n" in moved
+    assert "finding_worded" not in emitted, "the reviewer's own lines are in its review"
+
+
 async def test_a_later_reviews_judgments_of_earlier_findings_are_recorded_by_id(monkeypatch):
     """Nothing measured whether a reviewer's findings were right. The next round's reviewer now judges each by
     its id, and each judgment is a finding_resolved event. Ids are a model's words: a bad one is left out."""
-    from dataclasses import replace
 
     async def github(repo, permissions, method, path, **kwargs):
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-3"}
@@ -338,7 +410,9 @@ async def test_a_later_reviews_judgments_of_earlier_findings_are_recorded_by_id(
         ],
     }
 
-    await ActivityEnvironment().run(activities.post_review, replace(_review_request(review), task_id="t-1", round_no=3))
+    await ActivityEnvironment().run(
+        activities.post_review, dataclasses.replace(_review_request(review), task_id="t-1", round_no=3)
+    )
 
     judged = [(payload, fields["event_id"]) for kind, payload, fields in emitted if kind == "finding_resolved"]
     reviewer = "harness:pi-review/openai:gpt-6-sol"
@@ -442,7 +516,7 @@ async def test_a_review_is_told_which_checks_passed_and_not_to_run_them_again():
     assert "Run each acceptance check with the bash tool." in alone and "$" not in alone
 
 
-async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
+async def test_wait_checks_names_the_checks_that_passed_and_each_failed_one_with_its_summary(monkeypatch):
     from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import ChecksRequest
 
@@ -458,7 +532,7 @@ async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
     result = await ActivityEnvironment().run(
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc", task_id="t-1")
     )
-    assert result.state == "failed" and [f.name for f in result.failed] == ["deploy"]
+    assert result.state == "failed" and [(f.name, f.summary) for f in result.failed] == [("deploy", "x")]
     assert "tests" in result.passed and "deploy" not in result.passed
 
 
@@ -632,6 +706,8 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         pull_state="open",
         workflow_runs=[code_hosts.WorkflowRun(7, 1, "pull_request", 1)],
     )
+    # Whether the pull request's own change is the same at two of its commits, and the comparisons asked for.
+    seen.update(same_diff=False, compared=[])
 
     async def workflow_commits(repo, branch):
         if isinstance(seen["workflows"], Exception):
@@ -691,6 +767,12 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     async def read_pull_request(repo, number):
         return code_hosts.PullRequest(repo, number, "", seen["pull_state"], seen["head"], "")
 
+    async def moved_files(repo, base, before, after):
+        if isinstance(seen["same_diff"], Exception):
+            raise seen["same_diff"]
+        seen["compared"].append((base, before, after))
+        return [] if seen["same_diff"] else ["src/app.py"]
+
     async def failed_job_log(repo, run_id, check):
         return ""
 
@@ -707,6 +789,7 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         "usual_seconds": usual_seconds,
         "stopped_step": stopped_step,
         "read_pull_request": read_pull_request,
+        "moved_files": moved_files,
         "failed_job_log": failed_job_log,
         "failure_marks": failure_marks,
         "workflow_commits": workflow_commits,
@@ -837,9 +920,54 @@ def _remedies(seen: dict) -> list[dict]:
     return [a[1] for a, _ in seen["emitted"] if a[0] == "remedy_applied"]
 
 
-async def _wait(head: str = "abc1234", pr_url: str = "") -> object:
-    request = ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", pr_url=pr_url)
+async def _wait(head: str = "abc1234", pr_url: str = "", base: str = "") -> object:
+    request = ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", pr_url=pr_url, base=base)
     return await ActivityEnvironment().run(activities.wait_checks, request)
+
+
+@pytest.mark.parametrize(
+    ("answers", "look", "host"),
+    [
+        pytest.param([[RUNNING], [PASS]], 1, {}, id="a check still runs"),
+        pytest.param([[FAIL], [PASS]], 1, {}, id="a failed check was just run again"),
+        pytest.param([[FAIL], [FAIL], [PASS]], 2, {}, id="its new run does not show yet"),
+        pytest.param([[PASS]], 1, {"pending_suites": 1}, id="a workflow has yet to start its jobs"),
+        pytest.param([[PASS]], 1, {"required_checks": ["build"]}, id="a check the base requires has no run"),
+    ],
+)
+async def test_a_wait_for_checks_with_more_to_wait_for_ends_there_once_its_worker_stops(
+    monkeypatch, answers: list[list[CheckRun]], look: int, host: dict[str, object]
+):
+    """A deploy stops the worker as the wait reads the checks, at the read LOOK counts. The wait does not hold the
+    worker for as long as the checks take: it sends how long it has waited and ends, for its next attempt."""
+    seen = _checks(monkeypatch, answers, {7: 1})
+    env = ActivityEnvironment()
+    waited: list[int] = []
+    env.on_heartbeat = waited.append
+    read = code_hosts.of().check_runs
+
+    async def read_as_the_worker_stops(repo: str, sha: str) -> list[CheckRun]:
+        found = await read(repo, sha)
+        if seen["reads"] == look:
+            env.worker_shutdown()
+        return found
+
+    def answers_with(answer: object) -> staticmethod:
+        async def answered(repo: str, of: str) -> object:
+            return answer
+
+        return staticmethod(answered)
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(read_as_the_worker_stops))
+    for name, answer in {"pending_suites": 0, "required_checks": [], **host}.items():
+        monkeypatch.setattr(code_hosts.GitHub, name, answers_with(answer))
+
+    with pytest.raises(ApplicationError) as stopped:
+        await env.run(activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc1234", task_id="t-1", base="main"))
+
+    assert stopped.value.type == "WorkerShutdown" and not stopped.value.non_retryable
+    assert seen["reads"] == look, "it reads the checks no more on the worker that stops"
+    assert waited[-1] == (look - 1) * activities.CHECKS_POLL_SECONDS
 
 
 async def test_a_stopped_check_is_started_again_and_a_pass_after_counts(monkeypatch):
@@ -968,6 +1096,25 @@ async def test_a_check_a_newer_commits_run_replaced_starts_nothing_and_names_the
 
     assert result.state == "replaced" and result.head == "c9c9c9c"
     assert seen["rerun"] == [] and _remedies(seen) == [], "nothing starts"
+
+
+@pytest.mark.parametrize(
+    ("compared", "same"),
+    [
+        pytest.param(True, True, id="only the base came in"),
+        pytest.param(False, False, id="new work"),
+        pytest.param(CodeHostError("GitHub answered 502", retryable=True, status=502), False, id="nobody could say"),
+    ],
+)
+async def test_a_newer_commit_says_whether_it_changed_the_work(monkeypatch, compared: bool | Exception, same: bool):
+    """A person may have merged the base in while the wait ran, and no workflow saw it. The work is then the same."""
+    seen = _checks(monkeypatch, [[_stopped(stop=REPLACED, limit=None)]], {7: 1})
+    seen.update(head="c9c9c9c", same_diff=compared)
+
+    result = await _wait("abc1234", pr_url="https://github.com/o/r/pull/9", base="main")
+
+    assert (result.state, result.head, result.same_diff) == ("replaced", "c9c9c9c", same)
+    assert seen["compared"] == ([] if isinstance(compared, Exception) else [("main", "abc1234", "c9c9c9c")])
 
 
 async def test_a_replaced_check_on_a_head_that_did_not_move_is_read_as_canceled_after_the_wait(monkeypatch):

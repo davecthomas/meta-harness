@@ -107,6 +107,25 @@ async def test_a_reattach_skips_the_guidance_and_a_fresh_start_reads_it(setup):
     assert "guidance" in calls
 
 
+async def test_a_run_keeps_what_it_started_from_before_it_starts_and_only_then(setup, monkeypatch):
+    """A canceled run is recorded with what is kept here: once it goes on, nothing reads it again."""
+    calls, box = setup
+
+    async def keep(tag, request, ref, disk_gb):
+        calls.append(f"start of {request.run_id} with {disk_gb} GB")
+
+    monkeypatch.setattr(activities, "_keep_start", keep)
+    monkeypatch.setattr(activities.disk_watch, "limit_gb", lambda: 10)
+
+    await _run([])
+    assert calls == ["lease", "guidance", "grant", "start of t-1:run-1 with 10 GB"]
+
+    calls.clear()
+    box.created = False
+    await _run([], {"started": True, "last_event_id": 3, "disk_limit_gb": 10, "sandbox_services": False})
+    assert calls == ["lease", "grant"]
+
+
 async def test_a_box_leased_but_never_started_still_gets_the_guidance(setup, monkeypatch):
     calls, box = setup
     box.created = False

@@ -1,23 +1,28 @@
+import { through } from "../connect/through";
 import { draftingSince, planningElapsed } from "./planClock";
 import { TicketText } from "../../components/TicketText";
 import { useNow } from "../../clock";
 import { speaking } from "../speech/SpeakButton";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { readNow, shown as held, useData } from "../../data";
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, SegmentedControl, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { groupingOf, groupsOf, inManyRepos, stageNumbers, type Grouping } from "./planGroups";
 import { api, type Goal, type GoalPlan as Plan, type PlanDecision, type PlanDraft, type PlanItem } from "../../api";
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
-import { IssueDecisions, LeftOut, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
+import { Became, IssueDecisions, LeftOut, Names, OrderOfWork, planSentence, standings, tasksOf, type Stand } from "./PlanReview";
+import { PlannedEarlier } from "./PlannedEarlier";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { offeredByNeed } from "./needOwners";
+import { ALL_DONE } from "./noTasks";
 import { useGoalNeeds } from "../overview/needsYou";
 import { may } from "./moves";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
+import { ModelCall } from "../../components/ModelCall";
 import { Said } from "../../components/Said";
 import { ErrorAlert, ScrollFold, SectionTitle, SubTitle } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
@@ -75,35 +80,58 @@ export function stagesOf(drafts: PlanDraft[]): PlanDraft[][] {
 // The most tasks a plan shows unfolded: past this they are counted by stage, and a stage opens to its tasks.
 export const TASKS_SHOWN_UNFOLDED = 5;
 
-// The plan's tasks as stages, each folded to its count: a plan of sixty tasks reads as a handful of lines, and a
-// stage opens to its tasks. A plan of a few tasks shows them all.
-function Stages({ drafts, card, first }: { drafts: PlanDraft[]; card: (draft: PlanDraft, index: number) => React.ReactNode; first?: string }) {
-  const stages = useMemo(() => stagesOf(drafts), [drafts]);
+// The plan's tasks as groups (by stage or by repo), each folded to its count: a plan of sixty tasks reads as a handful
+// of lines, and a group opens to its tasks. A plan of a few tasks shows them all. Each group says the most it may spend.
+function Stages({ drafts, saved, by, card, first }: { drafts: PlanDraft[]; saved: PlanDraft[]; by: Grouping; card: (draft: PlanDraft, index: number) => React.ReactNode; first?: string }) {
+  const groups = useMemo(() => groupsOf(drafts, by, saved), [drafts, by, saved]);
+  const stageOf = useMemo(() => stageNumbers(drafts), [drafts]);
   const few = drafts.length <= TASKS_SHOWN_UNFOLDED;
-  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const index = new Map(drafts.map((d, i) => [d.draft_id, i]));
   return (
     <Stack gap="sm" data-testid="plan-stages">
-      {stages.map((stage, n) => {
-        const shown = few || open.has(n);
-        const toggle = () => setOpen((now) => { const next = new Set(now); if (next.has(n)) next.delete(n); else next.add(n); return next; });
+      {groups.map((group, n) => {
+        const shown = few || open.has(group.key);
+        const toggle = () => setOpen((now) => { const next = new Set(now); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; });
         return (
-          <Paper key={n} withBorder radius="md" p="sm" data-testid={`plan-stage-${n + 1}`}>
+          <Paper key={group.key} withBorder radius="md" p="sm" data-testid={by === "stage" ? `plan-stage-${n + 1}` : `plan-repo-${group.name}`}>
             <UnstyledButton onClick={toggle} aria-expanded={shown} disabled={few} style={{ width: "100%" }}>
               <Group gap="xs" wrap="nowrap">
                 {!few && (shown ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />)}
-                <Text fw={600} size="sm">Stage {n + 1}</Text>
-                <Badge variant="light" tt="none" radius="sm">{stage.length} task{stage.length === 1 ? "" : "s"}</Badge>
-                <Text size="sm" c="dimmed">{n === 0 ? first ?? "can start as soon as you approve" : `after stage ${n}`}</Text>
+                <Text fw={600} size="sm">{group.name}</Text>
+                <Badge variant="light" tt="none" radius="sm">{group.drafts.length} task{group.drafts.length === 1 ? "" : "s"}</Badge>
+                {by === "stage" && <Text size="sm" c="dimmed">{n === 0 ? first ?? "can start as soon as you approve" : `after stage ${n}`}</Text>}
+                {group.limit && <Text size="sm" c="dimmed" data-testid="group-limit">up to {group.limit}</Text>}
               </Group>
             </UnstyledButton>
             <Collapse expanded={shown}>
-              <Stack gap="sm" mt="sm">{shown && stage.map((draft) => card(draft, index.get(draft.draft_id) ?? 0))}</Stack>
+              <Stack gap="sm" mt="sm">
+                {shown && group.drafts.map((draft) => (
+                  <div key={draft.draft_id}>
+                    {by === "repo" && <Text size="xs" c="dimmed" mb={4}>Stage {stageOf.get(draft.draft_id)}</Text>}
+                    {card(draft, index.get(draft.draft_id) ?? 0)}
+                  </div>
+                ))}
+              </Stack>
             </Collapse>
           </Paper>
         );
       })}
     </Stack>
+  );
+}
+
+// The choice between the two groupings, kept in the address as ?group=repo.
+function GroupSwitch({ by, onChange }: { by: Grouping; onChange: (by: Grouping) => void }) {
+  return (
+    <SegmentedControl
+      size="xs"
+      value={by}
+      onChange={(v) => onChange(v as Grouping)}
+      data={[{ value: "stage", label: "By stage" }, { value: "repo", label: "By repo" }]}
+      aria-label="Group the new tasks"
+      data-testid="group-switch"
+    />
   );
 }
 
@@ -114,7 +142,8 @@ export function splitBody(body: string): { text: string; checks: string | null }
   return { text: body.slice(0, found.index).trim(), checks: body.slice(found.index + found[0].length).trim() };
 }
 
-function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void; picked?: boolean; onPick?: (on: boolean) => void }) {
+// stand: where the task stands, for an approved plan (standings). One that has started shows that in place of "new".
+function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stand }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void; picked?: boolean; onPick?: (on: boolean) => void; stand?: Stand }) {
   const { text, checks } = splitBody(draft.body);
   // The body is written for the agent that does the task. It stays folded so the plan reads as a short list;
   // one click shows it.
@@ -127,7 +156,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: 
             {onPick && <Checkbox checked={!!picked} onChange={(e) => onPick(e.currentTarget.checked)} aria-label={`Select ${draft.draft_id}`} />}
             <Badge variant="light" radius="sm">{index + 1}</Badge>
             <Text fw={650}>{draft.title || "(no title)"}</Text>
-            <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>
+            {!stand?.status && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
           </Group>
           <Group gap="xs" wrap="wrap" justify="flex-end">
             <Code>{draft.draft_id}</Code>
@@ -136,6 +165,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: 
             {onRemove && <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={onRemove} aria-label={`Remove ${draft.draft_id}`}>Remove</Button>}
           </Group>
         </Group>
+        <Became issues={stand?.issues ?? []} />
         <Group>
           <Anchor component="button" type="button" size="sm" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the details of ${draft.draft_id}`} onClick={() => setOpen((v) => !v)}>
             {open ? "Hide details" : "Show details"}
@@ -153,8 +183,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: 
         )}
         {(draft.depends_on.length > 0 || draft.labels.length > 0) && (
           <Group gap="xs">
-            {draft.depends_on.length > 0 && <Text size="xs" c="dimmed">Waits on</Text>}
-            {draft.depends_on.map((dep) => <Badge key={dep} size="sm" variant="dot" tt="none">{dep}</Badge>)}
+            <Names label={stand?.done ? "Waited on" : "Waits on"} names={draft.depends_on} />
             {draft.labels.map((label) => <Badge key={label} size="sm" variant="outline" color="gray" tt="none">{label}</Badge>)}
           </Group>
         )}
@@ -315,6 +344,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // The new tasks checked for removal.
   const [picked, setPicked] = useState<string[]>([]);
   const [track, setTrack] = useTrackNewTasks();
+  const [search, setSearch] = useSearchParams();
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
   const [note, setNote] = useState("");
@@ -478,6 +508,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const issues = plan?.issues ?? [];
   const items = editedItems ?? plan?.items ?? [];
   const tasks = tasksOf(base, items, issues);
+  // Only an approved version's tasks have started: progress is where they stand now.
+  const progress = plan && approvedHere(shown, plan.version) ? nowRead : undefined;
+  const stands = standings(plan?.created, tasks, progress);
   // A goal with no tracker keeps every task in the meta-harness: there is nowhere else to put them.
   const untracked = (goal.tracker ?? "github") === OWN;
   const tracker = trackerTitle(goal.tracker ?? "github");
@@ -548,24 +581,27 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       )}
       {plan && (
         <Stack gap="md">
+          <Stack gap={4}>
           {embedded ? (
             // On the plan itself the decision bar and the figures say where it stands: one quiet line names
             // the version and leads to the run that planned it.
             <Group gap="xs" data-testid="plan-version-line">
               <Text size="xs" c="dimmed">
-                Version {plan.version} · {approvedHere(shown, plan.version) ? approvalSaid(shown!) : dateTimeWithZone(plan.created_at)}
+                {[`Version ${plan.version}`, versionWhen(shown!, plan)].filter(Boolean).join(" · ")}
               </Text>
               {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="xs">The planning run</Anchor>}
             </Group>
           ) : (
           <Group gap="sm">
             <Text size="sm">
-              {plannedIn(plan, shown.planning_asked_at, drafting, now)}Version {plan.version}, {plan.source === "planned" ? "made by the planner" : plan.source === "suggested" ? (plan.created_by === "planner" ? "with the planner's own fix" : `the planner's fix, accepted by ${plan.created_by}`) : `edited by ${plan.created_by}`}, {dateTimeWithZone(plan.created_at)}.
+              {plannedIn(plan, shown.planning_asked_at, drafting, now)}Version {plan.version}, {plan.source === "planned" ? "made by the planner" : plan.source === "suggested" ? (plan.created_by === "planner" ? "with the planner's own fix" : `the planner's fix, accepted by ${plan.created_by}`) : `edited by ${through(plan.created_by, plan.created_by_app)}`}, {dateTimeWithZone(plan.created_at)}.
               {base.length > 0 && <> Its new tasks will carry the label <Badge variant="outline" tt="none" radius="sm">{shown.label}</Badge></>}
             </Text>
             {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">The planning task's run</Anchor>}
           </Group>
           )}
+          <ModelCall call={plan.provenance} />
+          </Stack>
           {shown.applied_fix && !dirty && !embedded && !locked && (
             <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
@@ -594,7 +630,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             </Alert>
           )}
           {/* While the planner writes a new version, the last one's problems are being fixed: nothing to read here. */}
-          {!dirty && !drafting && reasons.length > 0 && (
+          {!dirty && !drafting && !plan.already_done && reasons.length > 0 && (
             <Alert color={muxxyReplans ? "blue" : "red"} title={muxxyReplans ? "This version had problems. Muxxy is planning again." : "This plan can't be approved yet"} role="alert" data-testid="plan-invalid">
               <List size="sm" spacing={2}>{reasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
             </Alert>
@@ -602,16 +638,16 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {tasks.length > 1 && !embedded && (
             <div>
               <SubTitle>The order of work</SubTitle>
-              <OrderOfWork tasks={tasks} />
+              <OrderOfWork tasks={tasks} stands={stands} />
             </div>
           )}
           {issues.length > 0 && (
             <div>
               <SubTitle>The goal's issues</SubTitle>
-              <IssueDecisions issues={issues} items={items} drafts={base} progress={approvedHere(shown, plan.version) ? nowRead : undefined} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
+              <IssueDecisions issues={issues} items={items} drafts={base} progress={progress} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
             </div>
           )}
-          {(drafts.length > 0 || issues.length > 0) && (
+          {(drafts.length > 0 || issues.length > 0) && !plan.already_done && (
             <div>
               <SubTitle>New tasks</SubTitle>
               {drafts.length === 0 && <Text size="sm" c="dimmed">None. The goal's existing issues cover the work.</Text>}
@@ -632,14 +668,23 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           )}
           {embedded ? (
             <ScrollFold count={drafts.length} what={`the ${drafts.length} tasks`}>
+            {inManyRepos(drafts) && (
+              <GroupSwitch
+                by={groupingOf(search.get("group"), drafts)}
+                onChange={(by) => setSearch((now) => { if (by === "repo") now.set("group", "repo"); else now.delete("group"); return now; }, { replace: true })}
+              />
+            )}
             <Stages
               drafts={drafts}
+              saved={plan?.drafts ?? []}
+              by={groupingOf(search.get("group"), drafts)}
               first={shown.decision?.starts}
               card={(draft, index) => (
                 <DraftCard
                   key={draft.draft_id}
                   draft={draft}
                   index={index}
+                  stand={stands.get(draft.draft_id)}
                   onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
                   onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
@@ -654,6 +699,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 key={draft.draft_id}
                 draft={draft}
                 index={index}
+                stand={stands.get(draft.draft_id)}
                 onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
                 onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
@@ -661,7 +707,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               />
             ))
           )}
-          {drafts.length === 0 && issues.length === 0 && <Text size="sm" c="dimmed">The plan has no tasks. Add one, or ask for a new plan.</Text>}
+          {/* A plan that finds every part done has nothing to add or plan again: the goal's need is to finish it. */}
+          {plan.already_done && <Text size="sm" data-testid="plan-already-done">{ALL_DONE}</Text>}
+          {!plan.already_done && drafts.length === 0 && issues.length === 0 && <Text size="sm" c="dimmed">The plan has no tasks. Add one, or ask for a new plan.</Text>}
         </Stack>
       )}
       {editing && (
@@ -757,7 +805,13 @@ function approvedHere(shown: Plan | undefined, version: number): boolean {
 
 // Who approved the version and when, such as "Approved by Muxxy, Dec 18, 2026, 3:05 PM CST".
 function approvalSaid(shown: Plan): string {
-  return `Approved${shown.approved_by ? ` by ${shown.approved_by}` : ""}, ${dateTimeWithZone(shown.approved_at!)}`;
+  return `Approved${shown.approved_by ? ` by ${through(shown.approved_by, shown.approved_by_app)}` : ""}, ${dateTimeWithZone(shown.approved_at!)}`;
+}
+
+// When the version was approved, or else saved. Nothing for one a planning run wrote whose call's time shows below it.
+function versionWhen(shown: Plan, plan: NonNullable<Plan["plan"]>): string {
+  if (approvedHere(shown, plan.version)) return approvalSaid(shown);
+  return plan.source === "planned" && plan.provenance?.at ? "" : dateTimeWithZone(plan.created_at);
 }
 
 // An approved plan, kept readable on the goal's page: what the planner said of it, and, when asked for, what it
@@ -791,12 +845,14 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
   }, [replan]);
   const plan = shown?.plan;
   const approved = shown?.approved_at ?? null;
-  const by = shown?.approved_by ? ` by ${shown.approved_by},` : "";
+  const by = shown?.approved_by ? ` by ${through(shown.approved_by, shown.approved_by_app)},` : "";
   if (!plan || (!approved && shown?.decision?.state !== "not_approved")) return null;
   const drafts = inOrder(plan.drafts);
   const items = plan.items ?? [];
   const issues = plan.issues ?? [];
   const kept = plan.tracked === false || (goal.tracker ?? "github") === OWN;
+  const tasks = tasksOf(drafts, items, issues);
+  const stands = standings(plan.created, tasks, approved ? progress : undefined);
   return (
     <Stack gap="sm" mb="md" data-testid="approved-plan">
       <Group gap="sm">
@@ -811,6 +867,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         {/* The task that wrote this version: approval ends the goal's link to its planning task, and the plan keeps it. */}
         {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">Open the planner task</Anchor>}
       </Group>
+      <ModelCall call={plan.provenance} />
       {approved && <LeftOut issues={issues} items={items} />}
       <Modal opened={asking} onClose={() => setAsking(false)} title={PLAN.replan.asks.title}>
         <Stack gap="md">
@@ -826,11 +883,12 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       </Modal>
       {open && (
         <Stack gap="md">
-          {tasksOf(drafts, items, issues).length > 1 && <OrderOfWork tasks={tasksOf(drafts, items, issues)} />}
+          {tasks.length > 1 && <OrderOfWork tasks={tasks} stands={stands} />}
           <IssueDecisions issues={issues} items={items} drafts={drafts} progress={approved ? progress : undefined} />
-          {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} />)}
+          {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} stand={stands.get(draft.draft_id)} />)}
         </Stack>
       )}
+      <PlannedEarlier goalId={goal.id} />
     </Stack>
   );
 }

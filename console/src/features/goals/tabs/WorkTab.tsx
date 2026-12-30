@@ -3,9 +3,10 @@
 import { useNeededTasks } from "../../tasks/shownStatus";
 import { TaskList, type TaskRow } from "../../tasks/TaskList";
 import { withTasks } from "../issueTasks";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
+import { useChosenOnce } from "../chosenOnce";
 import { Link } from "react-router-dom";
-import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, Loader, SegmentedControl, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, hasCard, servedNeed } from "../GoalBoard";
@@ -14,6 +15,7 @@ import { HolderLink } from "../HolderLink";
 import { GoalFailures } from "../GoalFailures";
 import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
+import { MovedIssues } from "../MovedIssues";
 import { RemovedIssues } from "../RemovedIssues";
 import { HeldActions } from "../sizing";
 import { RemoveIssue } from "../RemoveIssue";
@@ -21,8 +23,9 @@ import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
 import { IssueOpensProvider, opensPanel } from "../IssueOpens";
 import { originals } from "../splits";
-import { refLabel, trackerTitle } from "../../../api";
+import { api, refLabel, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle } from "../../../components/ui";
+import { useData } from "../../../data";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
 import { changeLink } from "../changeLink";
@@ -50,14 +53,16 @@ export function WorkTab(props: GoalTabProps) {
   const { goal, tasks, ownTasks, open, changes, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const needed = useNeededTasks();
   const byLabel = useTakesByLabel(goal);
+  // The issues another goal has now, from the progress read the page shares.
+  const moved = useData(api.goalIssuesChecked(goal.id)).data?.moved ?? [];
   // Every row with its task, so the board, the graph and the table open the task, not the tracker.
   const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
   const { items: needItems, error: needsError, reload: readNeedsAgain } = useNeedsYou();
   const goalNeeds = useMemo(() => needsOfGoal(needItems, goal.id), [needItems, goal.id]);
-  const [view, setView] = useState<"board" | "graph" | "table" | null>(null);
-  // An active goal opens on its board; any other on the table, until the operator picks a view.
-  const shownView = view ?? (goal.status === "active" ? "board" : "table");
+  // An active goal opens on its board; any other on the table. Chosen once per goal, until the operator picks a view.
+  const [chosenView, setView] = useChosenOnce<"board" | "graph" | "table">(goal.id, goal.status === "active" ? "board" : "table");
+  const shownView = chosenView ?? "table";
   // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
   const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
   // The Board and the Graph also show what the goal set aside, in Stopped; the progress counts do not.
@@ -71,6 +76,9 @@ export function WorkTab(props: GoalTabProps) {
   // A goal's issues are all in one response; the table shows them 50 at a time.
   const issues = useMemo(() => withTasks(goal.issues ?? [], tasks) ?? [], [goal, tasks]);
   const drawn = issues.length + own.length;
+  // The Board and the Graph are drawn from the issues' progress, which comes after the goal. Until it does, the page
+  // says so: the Table drawn in their place looked like another tab. If that read fails, the Table shows what is known.
+  const awaited = shownView !== "table" && !progress && !refreshError;
   // The table keeps only the row order; each row is read live from issues or own by key, so it never shows stale text.
   const issueByKey = useMemo(() => new Map(issues.map((i) => [i.ref, i])), [issues]);
   const ownByKey = useMemo(() => new Map(own.map((t) => [t.ref, t])), [own]);
@@ -136,9 +144,11 @@ export function WorkTab(props: GoalTabProps) {
       {changes && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
-      {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
+      {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} moved={moved.length} onSpend={() => showSpend()} />}
       <ListBox count={drawn} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
-      {drawn > 0 && progress && shownView === "board" ? (
+      {drawn > 0 && awaited ? (
+        <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the issues.</Text></Group>
+      ) : drawn > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={onBoard}
           all={progress}
@@ -233,11 +243,12 @@ export function WorkTab(props: GoalTabProps) {
         )}
         </IssueOpensProvider>
       ) : (
-        <Empty>{noTasksSaid(goal, status, byLabel)}</Empty>
+        <Empty>{noTasksSaid(goal, status, byLabel, moved.length)}</Empty>
       )}
       </ListBox>
       {/* What the goal goes on without, below the issues: they matter more. */}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
+      <MovedIssues moved={moved} />
       <RemovedIssues goalId={goal.id} readOnly={!changes} onChanged={() => reload()} />
     </>
   );

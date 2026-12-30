@@ -62,6 +62,20 @@ def _starts(client, goal: dict) -> list[dict]:
     return [n for n in found if n["action"] == "resume" and n["goal_id"] == goal["id"]]
 
 
+def test_a_waiting_goal_listed_as_due_is_not_started_once_its_wait_is_no_longer_over(planned):  # noqa: F811
+    """The release reads each goal again when its turn comes. The goal it waits for may have been reopened since the
+    turn listed it as due: it waits on, by the rule that listed it."""
+    client, _, github, tasks, _ = planned
+    first, _ = _labeled(client, github, ["Crash on save"])
+    second, _ = _labeled(client, github, ["Slow export"], start_after=[first["id"]])
+
+    # As a turn listed it while the first goal had ended. That goal is open now.
+    client.portal.call(client.app.state.release_waiting, lambda: [{"id": second["id"]}])
+
+    assert _read(client, second)["status"] == "paused" and not _plans(tasks, second)
+    assert _read(client, second)["start_after"] == [first["id"]]
+
+
 def test_a_goal_saved_with_start_after_waits_then_starts_and_plans_when_the_goal_it_waits_for_is_met(planned):  # noqa: F811
     client, _, github, tasks, _ = planned
     first, _ = _labeled(client, github, ["Crash on save"])

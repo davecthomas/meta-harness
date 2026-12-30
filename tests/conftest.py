@@ -7,9 +7,12 @@ another test database; each worker of a `-n` run adds its name to it.
 """
 
 import hashlib
+import importlib
+import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Annotated, Any, get_args, get_origin
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
@@ -22,6 +25,44 @@ import settling
 
 # Every test client's request ends once the work behind it has ended (tests/settling.py).
 settling.install()
+
+
+def _reuse_field_checkers() -> None:
+    """Gives a field the checker the first app made for it, since building them is most of an app's setup.
+
+    A checker is reused only for a field of the same type with the same limits and settings, as each prints. How a
+    default is made does not print in full, so two fields may share a checker and differ in that: FastAPI fills a
+    default in itself, from the field and never from the checker (tests/test_field_checkers.py)."""
+    try:
+        fields = importlib.import_module("fastapi._compat.v2")
+        build = fields.TypeAdapter
+    except (ImportError, AttributeError):
+        return  # FastAPI moved its private part: the tests run as before, only slower.
+    made: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+
+    def reuse(annotated: Any, **settings: Any) -> Any:
+        # A name the type mentions is looked up where FastAPI asked, never among this file's own names.
+        settings["_parent_depth"] = 3
+        if get_origin(annotated) is not Annotated:
+            return build(annotated, **settings)
+        kind, *rest = get_args(annotated)
+        # The type is also there as it prints: `int | str` equals `str | int`, and their messages differ in order.
+        # And a class that checks a value prints like any other class of its name.
+        checks = tuple(id(getattr(one, "func", None)) for one in rest)
+        key = (kind, repr(kind), repr(rest), checks, repr(settings))
+        try:
+            found = made.get(key)
+        except TypeError:  # A type that cannot be a key.
+            return build(annotated, **settings)
+        if found is None:
+            # The type is kept too, so no later one can take its address and its repr.
+            found = made[key] = (build(annotated, **settings), annotated)
+        return found[0]
+
+    setattr(fields, "TypeAdapter", reuse)
+
+
+_reuse_field_checkers()
 
 
 # The checkout these tests are in.
@@ -85,6 +126,30 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         pytest.exit(NO_DATABASE, returncode=3)
 
 
+@pytest.fixture
+def model_catalog(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A subset of Gateway 3.3.0's offline export, with the deployment's providers set up."""
+    from meta_harness.config import catalog
+
+    for setting in catalog.PROVIDER_KEYS.values():
+        monkeypatch.setenv(setting.name, "test-provider-key")
+    kept = catalog.parse(json.loads((Path(__file__).parent / "config/gateway_catalog.json").read_text()))
+    monkeypatch.setattr(catalog, "current", lambda conn=None: kept)
+    return kept
+
+
+@pytest.fixture
+def extra_model_providers(monkeypatch: pytest.MonkeyPatch, model_catalog: Any) -> None:
+    """Simulate a deployment with extra providers to test their classifier and embedding rules."""
+    from meta_harness import environment
+    from meta_harness.config import catalog
+
+    for provider in ("bedrock", "openai-compatible", "voyage"):
+        monkeypatch.setitem(
+            catalog.PROVIDER_KEYS, provider, environment.Setting("TEST_PROVIDER_KEY", "test", secret=True)
+        )
+
+
 @pytest.fixture(autouse=True)
 def plans_read_once_collected(monkeypatch):
     """A read of a plan waits for its collecting as long as the work takes. The console's two seconds
@@ -127,6 +192,19 @@ def no_goal_is_on_muxxys_own_repo(monkeypatch):
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: "")
     # A deployment that cannot name its repo holds every repo's merge once there is a Muxxy dev (muxxy_devs.is_own).
     monkeypatch.setattr(muxxy_devs, "any_dev", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def issues_let_tasks_start(monkeypatch):
+    """The planner lets every task start with the text it has, unless the test says what a task's issue says now: a
+    start in the Task API asks the planner, and no test calls another service (tasks/refreshing.py)."""
+    from meta_harness.tasks import refreshing
+
+    monkeypatch.setattr(refreshing, "ask", lambda task_id, anew, person: dict(GOES))
+
+
+# What the planner answers of a task whose issue holds nothing (planner/refresh.py Found).
+GOES = {"state": "go", "why": "", "waits": [], "written": False}
 
 
 @pytest.fixture(autouse=True)

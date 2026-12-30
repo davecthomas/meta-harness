@@ -42,4 +42,5 @@ export type GoalTabProps = {
 // One tab of the goal page. A feature adds a tab with a file of its own and one line in the registry (index.ts).
 // needs: the actions of the needs (GET /v1/needs) that belong to the tab, so its mark counts them and a button
 // for one opens it. needAt: the id of the element in the tab that holds them, which the page scrolls to.
-export type GoalTab = { id: string; label: string; component: ComponentType<GoalTabProps>; needs?: NeedAction[]; needAt?: string };
+// says and phrases: what the tab shows and what a person says to open it (speech/pages.ts).
+export type GoalTab = { id: string; label: string; says: string; phrases: string[]; component: ComponentType<GoalTabProps>; needs?: NeedAction[]; needAt?: string };

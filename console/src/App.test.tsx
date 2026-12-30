@@ -1,8 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { App, HEADER_HEIGHT, LOGO_HEIGHT } from "./App";
+import { api } from "./api";
+import { read } from "./client";
+import { readNow, shown } from "./data";
 import { forgetRepoHealth } from "./features/repos/health";
 import { theme } from "./theme";
 
@@ -35,7 +38,8 @@ test("the shell signs in, shows the navigation, and opens the page for the path"
   for (const name of ["Overview", "Goals", "Tasks", "New goal"]) {
     expect(screen.getAllByRole("link", { name }).length).toBeGreaterThan(0);
   }
-  expect(within(screen.getByRole("main")).getByText(/No open goal yet\./)).toBeTruthy();
+  // With no goal open, the page settles on the goals that were met.
+  expect(await within(screen.getByRole("main")).findByText(/No goal is met yet\./)).toBeTruthy();
   // New goal sits just above Goals, and Help at the foot of the pane, after every page's entry.
   const pane = Array.from(document.querySelectorAll("nav a")).map((a) => a.textContent);
   expect(pane.indexOf("New goal")).toBe(pane.indexOf("Goals") - 1);
@@ -138,14 +142,15 @@ test.each([
 });
 
 // The levels GET /v1/me serves a user and a Muxxy dev (access_levels.TABLE): each reads most configuration kinds,
-// invites, the public pages and the audit of changes; a Muxxy dev also reads Muxxy Health and the system goals.
-const READS = { ai_models: "read", tiers: "read", profiles: "read", skills: "read", repos: "read", trackers: "read", planning: "read", task_policy: "read", advanced: "read", reviewers: "read", kill_switch: "read", version: "read", invites: "read", public_pages: "read", audit_changes: "read" };
+// invites, the public pages, the audit of changes, the totals and Muxxy Health in brief; a Muxxy dev also reads
+// Muxxy Health's problems and the system goals.
+const READS = { ai_models: "read", tiers: "read", profiles: "read", skills: "read", repos: "read", trackers: "read", planning: "read", task_policy: "read", advanced: "read", reviewers: "read", kill_switch: "read", version: "read", invites: "read", public_pages: "read", audit_changes: "read", machine_prices: "read", deploys: "read", user_statistics: "read", scale: "read", health_brief: "read" };
 const USER_AREAS = { own_goal: "change", ...READS };
 const DEV_AREAS = { ...USER_AREAS, system_goal: "read", team_goal: "read", system_health: "read", health: "read" };
 
 test.each([
-  ["user", USER_AREAS, ["Configuration", "Users", "Privacy and terms", "Audit", "Reviewer findings"]],
-  ["muxxy_dev", DEV_AREAS, ["Configuration", "Users", "Privacy and terms", "Muxxy Health", "Audit", "Reviewer findings"]],
+  ["user", USER_AREAS, ["Configuration", "User statistics", "Users", "Privacy and terms", "Deploys", "Muxxy Health", "Audit", "Reviewer findings", "Scale and cost"]],
+  ["muxxy_dev", DEV_AREAS, ["Configuration", "User statistics", "Users", "Privacy and terms", "Deploys", "Muxxy Health", "Audit", "Reviewer findings", "Scale and cost"]],
 ])("a %s's System settings menu lists the areas they read, and no other", async (role, areas, listed) => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["operator"], role, areas });
@@ -504,7 +509,7 @@ test("class names only: every header control is in the header, Stop everything h
   const header = document.querySelector("header") as HTMLElement;
   expect(header.contains(stop)).toBe(true);
   expect(stop.className).toContain("header-stop");
-  for (const name of [/^Needs you/, "Toggle theme", "Your account"]) {
+  for (const name of ["Menu", /^Needs you/, "Toggle theme", "Your account"]) {
     const control = within(header).getByRole("button", { name });
     expect(control.className).toContain("header-touch");
   }
@@ -516,6 +521,62 @@ function held(): { promise: Promise<Response>; give: (body: unknown, status?: nu
   const promise = new Promise<Response>((resolve) => (done = resolve));
   return { promise, give: (body, status = 200) => done(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) };
 }
+
+test("an account change drops what the last person saw and typed, and the answers that come late", async () => {
+  let identity = "one@example.com";
+  const search = held(), send = held(), next = held();
+  const asked: string[] = [];
+  const report = (headline: string) => ({ written: true, report: { headline, moving: [], not_moving: [], needs_you: [], spend: "", finished: "", goals: 1, written_at: "2026-01-01T00:00:00Z" } });
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url === "/v1/me") return respond({ identity });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    if (url.startsWith("/v1/overview/report")) return identity === "one@example.com" ? respond(report("Old headline")) : next.promise;
+    if (url === "/v1/overview/ask") return send.promise;
+    if (url === "/v1/search") return search.promise;
+    return respond({}, 404);
+  });
+  renderAt("/");
+  await screen.findByText("Old headline");
+  fireEvent.change(screen.getByLabelText("Ask a question about the goals and tasks"), { target: { value: "Secret draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  // Both operations are still in flight when the identity changes.
+  const privateRead = read<string>("/v1/search", { on: ["goal"] }, undefined, { words: "Secret phrase" });
+  const outstanding = readNow(privateRead);
+  identity = "two@example.com";
+  await act(() => readNow(api.me()));
+  const question = await screen.findByLabelText("Ask a question about the goals and tasks");
+  expect((question as HTMLInputElement).value).toBe("");
+  expect(document.body.textContent).not.toContain("Old headline");
+  const count = asked.length;
+  await act(async () => {
+    search.give("Late result");
+    send.give({ answer: "Late answer", in_record: true });
+    await outstanding;
+  });
+  expect(asked.slice(count).filter((url) => /overview\/ask|search/.test(url))).toEqual([]);
+  expect(shown(privateRead)).toBeNull();
+  expect(document.body.textContent).not.toContain("Late answer");
+  expect(asked.join(" ")).not.toMatch(/secret/i);
+  await act(async () => next.give(report("New headline")));
+  expect(await screen.findByText("New headline")).toBeTruthy();
+});
+
+test("session loss unmounts the signed-in view and forgets the account before asking for sign-in", async () => {
+  let expired = false;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return expired ? respond({}, 401) : respond({ identity: "operator@example.com" });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({}, 404);
+  });
+  renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+  expired = true;
+  await act(() => readNow(api.me()));
+  expect(await screen.findByTestId("session-ended")).toBeTruthy();
+  expect(shown(api.me())).toBeNull();
+  expect(screen.queryByRole("main")).toBeNull();
+});
 
 test("the theme toggle is busy in the same frame as the press while it saves, and a failed save says so beside it", async () => {
   const answer = held();
@@ -565,6 +626,8 @@ test("signing out from the account menu is busy in the same frame as the pick, a
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out", hidden: true }));
   await act(async () => answer.give({ signed_out: true }));
   await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+  expect(shown(api.me())).toBeNull();
+  expect(screen.queryByRole("main")).toBeNull();
 });
 
 test("an account that is refused signs out by a button that is busy in the same frame as the press, and says why it failed beside it", async () => {
@@ -643,4 +706,61 @@ test("/sysadmin/invites opens the Users page with the Invites tab selected", asy
   expect(await screen.findByRole("heading", { name: "Users" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Invites" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByLabelText("Only allow invites to these email domains")).toBeTruthy();
+});
+
+function helpMenu(path: string) {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["admin"] });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt(path);
+}
+
+const listed = () => screen.queryByTestId("help-nav");
+
+test("Help's list is open on a Help page and closed elsewhere", async () => {
+  helpMenu("/help/issues");
+  expect((await screen.findAllByRole("button", { name: "Close Help" })).length).toBeGreaterThan(0);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  cleanup();
+  helpMenu("/goals");
+  expect((await screen.findAllByRole("button", { name: "Open Help" })).length).toBeGreaterThan(0);
+  expect(listed()).toBeNull();
+});
+
+test("the arrow opens and closes Help's list without leaving the page, and the press lasts until Help is entered or left", async () => {
+  helpMenu("/goals");
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open Help" }))[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  expect(screen.getByRole("heading", { name: "Goals" })).toBeTruthy();
+  // Still pressed open after a move that stays outside Help.
+  fireEvent.click(screen.getAllByRole("link", { name: "Tasks" })[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  // Entering Help sets it by the page again: pressing Help opens /help.
+  fireEvent.click(screen.getAllByRole("link", { name: "Help" })[0]);
+  expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Close Help" })[0]);
+  expect(listed()).toBeNull();
+});
+
+test("an arrow press made outside Help does not come back after Help is entered and left", async () => {
+  helpMenu("/goals");
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open Help" }))[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  fireEvent.click(screen.getAllByRole("link", { name: "Help" })[0]);
+  expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("link", { name: "Goals" })[0]);
+  expect((await screen.findAllByRole("button", { name: "Open Help" })).length).toBeGreaterThan(0);
+  expect(listed()).toBeNull();
+});
+
+test("Help stays above Admin, with its list scrolling inside half the menu's height", async () => {
+  helpMenu("/help");
+  const list = await screen.findByTestId("help-nav");
+  expect(list.style.maxHeight).toBe("50vh");
+  expect(list.style.overflowY).toBe("auto");
+  const help = screen.getAllByRole("link", { name: "Help" })[0];
+  const admin = await screen.findByText(/^(Sysadmin|Admin)$/);
+  expect(help.compareDocumentPosition(admin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

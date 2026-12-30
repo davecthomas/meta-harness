@@ -28,7 +28,7 @@ from typing import Any, Callable
 from ai_api_unified.pricing.pricing_registry import get_model_pricing
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import db, errors, fallback, owners
+from meta_harness import db, errors, fallback, owners, spoken
 from meta_harness.config.models import ENGINE_FOR_PROVIDER
 from meta_harness.costs import machine, model_source, run_usage, store
 from meta_harness.work import Work
@@ -258,12 +258,18 @@ def compare(
     }
 
 
+HARNESSES_SPOKEN = spoken.Spoken(
+    "Compares what the work cost on Muxxy with what it would have cost on each other coding harness.",
+    ("compare Muxxy with other harnesses", "what would this cost on another harness", "how do our costs compare"),
+)
+
+
 def register(app: FastAPI, operator: Callable[..., str], cloud_connected: Callable[[], bool]) -> None:
     """Adds GET /v1/costs/harnesses, which only whoever reads the comparison reaches (access_levels.HARNESS_COMPARISON,
     held by every service's app: auth.held_to_table). cloud_connected answers whether the Google Cloud bill is
     read."""
 
-    @app.get("/v1/costs/harnesses")
+    @app.get("/v1/costs/harnesses", openapi_extra=spoken.route(HARNESSES_SPOKEN))
     def costs_against_harnesses(
         start: date | None = Query(default=None, alias="from"),
         end: date | None = Query(default=None, alias="to"),

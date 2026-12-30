@@ -202,7 +202,7 @@ test("the need a goal's standing names is drawn at the top of its page, and ever
 
 test("each need has one part of the goal's page that draws it", () => {
   expect(["improve_document", "plan_document", "build_plan"].map(drawnBy)).toEqual(["standing", "standing", "standing"]);
-  expect(["review_document", "improve_again"].map(drawnBy)).toEqual(["document", "document"]);
+  expect(["review_document", "answer_document", "improve_again"].map(drawnBy)).toEqual(["document", "document", "document"]);
   expect(["merge", "approve_plan", "raise_budget", "retry", ""].map(drawnBy)).toEqual(["planner", "planner", "planner", "planner", "planner"]);
 });
 

@@ -1,7 +1,10 @@
 // Created by the meta-harness in run t-2b069d4cd0f3:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { describe, expect, it } from "vitest";
-import { OUTPUT_LINES, callBody, callTitle, modelCallText, outputText } from "./toolCalls";
+import { textOf } from "./code/parts";
+import { OUTPUT_LINES, bodyParts, callTitle, modelCallText, outputText } from "./toolCalls";
+
+const callBody = (tool: string, args: unknown) => textOf(bodyParts(tool, args));
 
 const heredoc = "python3 - <<'E'\nimport re\nprint(1)\nE";
 

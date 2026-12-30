@@ -7,7 +7,6 @@ The RunTask workflow runs against the review loop's scripted activities, with st
 router and resume_state. No model, gateway or GitHub is called.
 """
 
-import os
 from dataclasses import replace
 
 import pytest
@@ -18,7 +17,6 @@ from meta_harness import said
 from meta_harness.run_service import workflows
 from meta_harness.run_service.shared import Candidate, RouteRequest, RouteResult
 
-from .test_replay import HISTORIES
 from .test_resume import _open, _resume, _routes
 from .test_review_loop import AUTHOR, CHANGES, CLEAN, REVIEWER_A, REVIEWER_B, Script, _pair, env  # noqa: F401 - env
 
@@ -162,16 +160,3 @@ def test_each_way_the_fixes_are_made_has_its_words():
     assert said.kind_text("back_to_review", {"number": 7}) == (
         "Pull request #7 is open again. Its checks and a review come next."
     ), "a task sent back with its floor where it was reads as it did"
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_resumed_fixes_at_floor_history(env):  # noqa: F811
-    # After the resumed-fixes-at-floor patch: a task sent back with its floor above its author's tier routes its fix
-    # runs there, and a stronger pair fixes the review's findings.
-    if (HISTORIES / "patched-resumed-fixes-at-floor.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    _, route = _router()
-    script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["c6"])
-    await _resume(
-        env, script, "review", _state(), extra=[route], floor="complex", record="patched-resumed-fixes-at-floor"
-    )

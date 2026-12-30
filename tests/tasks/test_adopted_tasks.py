@@ -5,6 +5,7 @@ or start new work from the base. These tests need Postgres."""
 import uuid
 
 import pytest
+import starts
 
 from meta_harness import db
 from meta_harness.tasks import kinds, store
@@ -56,7 +57,7 @@ def test_a_retry_keeps_its_pull_request_and_goes_back_to_its_review(api):  # noq
     _park(api, task["id"], "failed")
 
     with db.connect() as conn:
-        retried, _ = store.requeue(conn, task["id"], "retry", None, "ops")
+        retried, _ = starts.requeue(conn, task["id"], "retry", None, "ops")
 
     assert (retried["resume"], retried["pr_url"]) == ("review", PR)
 
@@ -66,7 +67,7 @@ def test_it_is_never_started_over_by_a_person_or_the_task_manager(api):  # noqa:
     _park(api, task["id"])
 
     with db.connect() as conn, pytest.raises(store.TaskError, match="never closes it to start over"):
-        store.requeue(conn, task["id"], "restart", None, "ops")
+        starts.requeue(conn, task["id"], "restart", None, "ops")
     body = {"action": "restart", "why": "its fixes did not settle the review", "spent_usd": "1.00"}
     by_supervisor = api.post(f"/v1/tasks/{task['id']}/drive", json=body, headers=_as(SERVICE_KEY))
 
@@ -83,3 +84,23 @@ def test_a_closed_one_is_never_reopened_as_new_work(api):  # noqa: F811
     reopened = api.post(f"/v1/tasks/{task['id']}/reopen", json=body, headers=_as(SERVICE_KEY))
 
     assert reopened.status_code == 409 and "ends when that pull request merges" in reopened.text, reopened.text
+
+
+def test_one_that_only_reviews_names_its_pull_request_too_and_is_never_merged(api):  # noqa: F811
+    made = api.post("/v1/tasks", json=_adopted(kind=kinds.PULL_REQUEST_REVIEW), headers=_as(SERVICE_KEY))
+
+    assert made.status_code == 201, made.text
+    assert (made.json()["kind"], made.json()["pr_url"]) == (kinds.PULL_REQUEST_REVIEW, PR)
+    assert kinds.adopted(made.json())
+    refused = api.post(
+        "/v1/tasks", json=_adopted(kind=kinds.PULL_REQUEST_REVIEW, pr_url=None), headers=_as(SERVICE_KEY)
+    )
+    assert refused.status_code == 422 and "names its pull request" in refused.text
+    _park(api, made.json()["id"])
+    with db.connect() as conn, pytest.raises(store.TaskError, match="only reviews the pull request"):
+        starts.requeue(conn, made.json()["id"], "merge", None, "ops")
+    body = {"action": "merge", "why": "its review passed", "spent_usd": "1.00"}
+    by_supervisor = api.post(f"/v1/tasks/{made.json()['id']}/drive", json=body, headers=_as(SERVICE_KEY))
+    assert by_supervisor.status_code == 409 and "only reviews the pull request" in by_supervisor.text
+    with db.connect() as conn, pytest.raises(store.TaskError, match="never closes it to start over"):
+        starts.requeue(conn, made.json()["id"], "restart", None, "ops")

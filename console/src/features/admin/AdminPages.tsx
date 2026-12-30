@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert, Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Decisions } from "./Decisions";
+import { ModelProviders } from "./ModelProviders";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
@@ -21,7 +22,7 @@ export function DeploysPage() {
         <Facts
           items={[
             ["Version", <Text size="sm">{deployed.version}</Text>],
-            ["Commit, on the VM and the edge", deployed.commit ? <Anchor href={`${REPO_URL}/commit/${deployed.commit}`} target="_blank" ff="monospace" size="sm">{deployed.commit.slice(0, 12)}</Anchor> : <Text size="sm" c="dimmed">Not set here</Text>],
+            ["Commit, on the main server and the edge", deployed.commit ? <Anchor href={`${REPO_URL}/commit/${deployed.commit}`} target="_blank" ff="monospace" size="sm">{deployed.commit.slice(0, 12)}</Anchor> : <Text size="sm" c="dimmed">Not set here</Text>],
             ["Edge revision", <Code>{deployed.revision ?? "local"}</Code>],
             ["Deploy runs", <Anchor href={`${REPO_URL}/actions/workflows/deploy.yml`} target="_blank" size="sm">GitHub Actions</Anchor>],
           ]}
@@ -90,13 +91,13 @@ export function describeAudit(e: MhEvent): string {
 export function CloudPage() {
   usePageTitle("Google Cloud");
   // Where the deployment runs, as the edge reports it (deploy/environment.json, through the release stack).
-  const { data: deployed } = useData(api.deploys());
-  const where = deployed?.project ? { project: deployed.project, region: deployed.region ?? null, zone: deployed.zone ?? null } : null;
+  const { data: where, error } = useData(api.cloud());
   const p = where?.project;
   const links: [string, string, string][] = [
     ...(p
       ? ([
-          ...(where?.zone ? [["The VM", `https://console.cloud.google.com/compute/instancesDetail/zones/${where.zone}/instances/mh-vm?project=${p}`, "mh-vm, every control-plane service and the per-run sandboxes"]] : []),
+          ...(where?.zone ? [["The main server", `https://console.cloud.google.com/compute/instancesDetail/zones/${where.zone}/instances/mh-vm?project=${p}`, "mh-vm: all of Muxxy's services, and task sandboxes"]] : []),
+          ...(where?.zone ? (where.servers ?? []).map((s) => [s.said, `https://console.cloud.google.com/compute/instancesDetail/zones/${where.zone}/instances/${s.name}?project=${p}`, `${s.name}: task sandboxes only`]) : []),
           ...(where?.region ? [["The edge", `https://console.cloud.google.com/run/detail/${where.region}/mh-edge?project=${p}`, "Cloud Run service mh-edge: the console and /v1 routing"]] : []),
           ["Logs", `https://console.cloud.google.com/logs/query?project=${p}`, "Logs Explorer for the project"],
           ["Secrets", `https://console.cloud.google.com/security/secret-manager?project=${p}`, "Secret Manager: provider keys, the service key, GitHub App keys"],
@@ -107,7 +108,8 @@ export function CloudPage() {
   return (
     <>
       <PageHeader title="Google Cloud" />
-      {!p && <Alert color="yellow" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Alert>}
+      <ErrorAlert error={error} />
+      {where && !p && <Alert color="yellow" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Alert>}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {links.map(([title, href, what]) => (
           <Paper key={title} p="md" withBorder>
@@ -118,6 +120,7 @@ export function CloudPage() {
           </Paper>
         ))}
       </SimpleGrid>
+      <ModelProviders project={p} />
     </>
   );
 }

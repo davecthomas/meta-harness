@@ -4,13 +4,14 @@
 
 A route that is slow to build keeps its answer here instead of in a cache of its own. The answer is dropped by
 the kinds of change it names (`CHANGES` in `events/types.py`), and a service hears those kinds from the event
-stream with `follow`, one turn of a pass `passes.every` repeats. An event the service records itself drops them
-at once (`recorded`, which the event client calls), so the person who made the change reads it on their next
-read. An answer with a time limit of its own
+stream through its follower (events/following.py), which calls `recorded` for each event. An event the service
+records itself drops them at once (the event client calls `recorded` too), so the person who made the change reads
+it on their next read. A kind covers many events, and most of them change nothing in a count of a few: such an answer
+names the event types it is made from instead (`on`), and stands through every other. An answer with a time limit of its own
 (`seconds`) is served until that limit, whether or not the stream was read: the limit says how old it may be.
-An answer with no limit that names an event's kind is served only while the stream was read in the last
-STALE_SECONDS, so it is never older than the store. The first read of the stream, at start and after it could
-not be read, drops everything kept before it, since a change may have been missed.
+An answer with no limit that names an event's kind is served only while the stream was heard in the last
+STALE_SECONDS (`heard`), so it is never older than the store. The first the follower hears of the stream, at start
+and after it could not be read (`lost`), drops everything kept before it, since a change may have been missed.
 
 Who may see an answer is part of its key (`audience`): an answer kept for an admin is never served to a user,
 one kept for a user is never served to another, and one kept for a person in one role is never served to them in
@@ -18,6 +19,8 @@ another. An error is never kept, and a build that raises tells every
 caller that waited for it. A caller that asks for it (`last_good`) also keeps the last answer built as the last
 good one, which drops and clears leave in place for that many seconds. The error still reaches the caller, which
 may serve the last good answer in its place (`last`) when the failure is outside Muxxy, such as the code host's.
+An answer that is slow to build is asked for with `at_once`: once a change drops it, the last one is served while the
+next is built, so nobody waits for a build after the first.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from meta_harness import access_levels, owners
+from meta_harness import access_levels, errors, owners, passes
 from meta_harness.events.types import CHANGES
 
 log = logging.getLogger(__name__)
@@ -41,13 +44,29 @@ T = TypeVar("T")
 
 # The most answers one set keeps; past it, the one asked for longest ago goes first.
 KEPT_ANSWERS = 256
-# How often a service reads the stream for the changes that drop what it keeps.
-EVERY_SECONDS = 2.0
-# An answer with no time limit that names an event's kind is served only while the stream was read this recently.
+# An answer with no time limit that names an event's kind is served only while the stream was heard this recently.
 STALE_SECONDS = 30.0
-EVENTS_PER_READ = 500
 # The kinds an event can change. Any other name an answer gives is dropped by its owner alone.
 EVENT_KINDS = frozenset(kind for kinds in CHANGES.values() for kind in kinds)
+# What an event can drop: the answers that name one of its kinds, and those that name its type.
+FROM_EVENTS = EVENT_KINDS | CHANGES.keys()
+# How long `at_once` may serve the last answer built while it builds the next: past it, whoever asks waits.
+LAST_SECONDS = 86_400.0
+
+
+class NotHeard(errors.Fault):
+    """An answer names an event type that no service hears, so no change would ever drop it."""
+
+
+def _named(kinds: tuple[str, ...], on: tuple[str, ...]) -> tuple[str, ...]:
+    """What drops an answer: the kinds of change and the event types it names.
+
+    Raises:
+        NotHeard: A type in `on` is not registered, or changes no kind, so the stream never brings it.
+    """
+    if missing := sorted(name for name in on if not CHANGES.get(name)):
+        raise NotHeard(f"No service hears {', '.join(missing)}, so an answer kept until it comes would never change.")
+    return tuple(sorted({*kinds, *on}))
 
 
 def audience(role: str, who: str) -> str:
@@ -87,6 +106,8 @@ class Answers:
         # The last good answer for each audience and key, with the time it stops standing in for a failed build.
         self._last: OrderedDict[tuple, tuple[Any, float]] = OrderedDict()
         self._flights: dict[tuple, _Flight] = {}
+        # The build under way behind each last answer (`at_once`), so many who ask start one.
+        self._behind: dict[tuple, asyncio.Task[Any]] = {}
         self._clears = 0
         self._bumps: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -97,7 +118,7 @@ class Answers:
         can have been missed."""
         if entry.expires is not None:
             return time.monotonic() < entry.expires
-        return not (entry.kinds & EVENT_KINDS) or heard_recently()
+        return not (entry.kinds & FROM_EVENTS) or heard_recently()
 
     def _stamp(self, kinds: tuple[str, ...]) -> tuple[int, tuple[int, ...]]:
         """What a build checks at the end: the clear count and the drop count of each kind it names."""
@@ -144,11 +165,14 @@ class Answers:
         kinds: tuple[str, ...] = (),
         seconds: float | Callable[[T], float] | None = None,
         last_good: float | None = None,
+        on: tuple[str, ...] = (),
     ) -> T:
         """The answer kept for this key and audience, or the one `build` makes. `build` gives the answer and
         whether it may be kept. Callers who ask while it builds wait for it: it is built once. `kinds` are the
-        kinds of change that drop it, and `seconds` how long it stands at most. `last_good` keeps a kept answer
-        as the last good one for that many seconds (`last`). A build that raises keeps nothing."""
+        kinds of change that drop it, `on` the event types that do, and `seconds` how long it stands at most.
+        `last_good` keeps a kept answer as the last good one for that many seconds (`last`). A build that raises
+        keeps nothing."""
+        kinds = _named(kinds, on)
         full = (who, *key)
         with self._lock:
             entry = self._look(full)
@@ -187,10 +211,12 @@ class Answers:
         seconds: float | Callable[[T], float] | None = None,
         last_good: float | None = None,
         renew: bool = False,
+        on: tuple[str, ...] = (),
     ) -> T:
         """`answer` for a build that awaits. Callers share one build, as `answer`'s do. `renew` builds it again
         though an answer is kept, as a pass that reads ahead of the pages does; a build that raises, or that says
         not to keep its answer, leaves the kept one."""
+        kinds = _named(kinds, on)
         full = ("async", who, *key)
         with self._lock:
             entry = None if renew else self._look(full)
@@ -223,8 +249,51 @@ class Answers:
             if not flight.waiting.done():
                 flight.waiting.set_result((value, error))
 
+    async def at_once(
+        self,
+        name: str,
+        key: tuple,
+        who: str,
+        build: Callable[[], Awaitable[tuple[T, bool]]],
+        kinds: tuple[str, ...] = (),
+        seconds: float | Callable[[T], float] | None = None,
+        on: tuple[str, ...] = (),
+    ) -> tuple[T, bool]:
+        """The answer, and whether a newer one is being built. The kept answer comes with False. Once a change or its
+        own limit drops it, the last one built comes with True, and the next is built behind it, as the work called
+        `name`. The caller says so in what it serves (`renewing`), and the console reads it again a moment later
+        (data.ts). With no last answer, the caller waits for the build, as in `answer_async`.
+
+        A build behind it that fails takes the last answer with it. So the next who asks waits for a build and is told
+        why it fails, and no page shows an old answer as if it were the newest.
+
+        The last answer was built from what `who` could read then. Someone who can lose the right to read part of it
+        asks with `answer_async`, which never serves what a change dropped."""
+
+        def built() -> Awaitable[T]:
+            return self.answer_async(key, who, build, kinds, seconds, last_good=LAST_SECONDS, on=on)
+
+        async def behind() -> None:
+            try:
+                await built()
+            except BaseException:
+                with self._lock:
+                    self._last.pop((who, *key), None)
+                raise
+
+        with self._lock:
+            kept_now = self._look(("async", who, *key))
+        last = self.last(key, who) if kept_now is None else None
+        if kept_now is not None or last is None:
+            return await built(), False
+        under_way = self._behind.get((who, *key))
+        if under_way is None or under_way.done():
+            self._behind = {of: task for of, task in self._behind.items() if not task.done()}
+            self._behind[(who, *key)] = passes.once(name, behind(), everywhere=True)
+        return last, True
+
     def drop(self, *kinds: str) -> None:
-        """Drop every answer that names one of these kinds of change, and any being built."""
+        """Drop every answer that names one of these kinds of change or event types, and any being built."""
         named = set(kinds)
         with self._lock:
             for kind in named:
@@ -261,14 +330,13 @@ class Answers:
 
 _sets: weakref.WeakSet[Answers] = weakref.WeakSet()
 _state_lock = threading.Lock()
-# Where the stream was last read to, the time of the last read that worked, and whether the last one failed.
-_position: int | None = None
+# When the stream was last heard, None from the start or a loss until it is, and whether it was last lost.
 _heard: float | None = None
 _failing = False
 
 
 def heard_recently() -> bool:
-    """Whether the stream was read lately enough that no change can have been missed."""
+    """Whether the stream was heard lately enough that no change can have been missed."""
     return _heard is not None and time.monotonic() - _heard < STALE_SECONDS
 
 
@@ -279,11 +347,11 @@ def drop(*kinds: str) -> None:
 
 
 def recorded(event_type: str) -> None:
-    """Drop at once what every set holds for the kinds of change an event this process records names. The stream
-    brings the event back seconds later (`follow`); until then, the read a page makes just after its own send would
-    get the answer from before the change, and the page would hear of nothing more to read it again."""
+    """Drop at once what every set holds for an event's type and the kinds of change it names: one the stream brought,
+    or one this process records. The stream brings that one back a moment later; until then, the read a page makes just after its
+    own send would get the answer from before the change, and the page would hear of nothing more to read it again."""
     if kinds := CHANGES.get(event_type):
-        drop(*kinds)
+        drop(event_type, *kinds)
 
 
 def forget_everything() -> None:
@@ -293,58 +361,44 @@ def forget_everything() -> None:
 
 
 def reset() -> None:
-    """Forget where the stream was read to, and drop everything, the last good answers too. For a test, which
-    starts from nothing."""
-    global _position, _heard, _failing
+    """Forget that the stream was heard, and drop everything, the last good answers too. For a test, which starts
+    from nothing."""
+    global _heard, _failing
     with _state_lock:
-        _position, _heard, _failing = None, None, False
+        _heard, _failing = None, False
     for answers in list(_sets):
         answers.forget()
 
 
-def _kinds_of(types: list[str]) -> set[str]:
-    return {kind for name in types for kind in CHANGES.get(name, ())}
-
-
-def _follow(events: Any) -> None:
-    """One turn of reading the stream, blocking: drop what each event of a kind changes."""
-    global _position, _heard
-    types = sorted(name for name, changes in CHANGES.items() if changes)
-    if _position is None:
-        # Nothing is kept from before this read, so it starts from the newest event.
-        newest = events.read(limit=1, before_position=2**62).get("events") or []
+def heard() -> None:
+    """The stream was heard just now: an event of it, or the event service's keepalive. The first time after a start or
+    a loss drops everything kept before it, since a change may have been missed."""
+    global _heard, _failing
+    if _heard is None:
         forget_everything()
-        _position = max((e["position"] for e in newest), default=0)
-        _heard = time.monotonic()
-        return
-    while True:
-        found = (
-            events.read(from_position=_position, limit=EVENTS_PER_READ, event_type=",".join(types)).get("events") or []
+    with _state_lock:
+        _heard, _failing = time.monotonic(), False
+
+
+def unheard() -> None:
+    """What the stream said since it was last heard is not known. Until it is heard again, an answer with no time
+    limit that names an event's kind is not served (`_fresh`), and a timed one stands until its limit."""
+    global _heard
+    with _state_lock:
+        _heard = None
+
+
+def lost(err: Exception) -> None:
+    """The stream could not be read, so what is kept may be older than the store (`unheard`). Logged once, until it
+    is heard again."""
+    global _failing
+    unheard()
+    if not _failing:
+        log.warning(
+            "could not read the event stream for what changed, so kept answers are built again: %s: %s",
+            type(err).__name__,
+            err,
+            extra={"problem": "outside"},
         )
-        if found:
-            drop(*_kinds_of([e.get("event_type") or "" for e in found]))
-            _position = max(_position, *(e["position"] for e in found))
-        _heard = time.monotonic()
-        if len(found) < EVENTS_PER_READ:
-            return
-
-
-async def follow(events: Any) -> None:
-    """One turn of the pass that hears the kinds of change from the event stream. When the stream cannot be read,
-    an answer with no time limit that names an event's kind is not served (`_fresh`), a timed one stands until
-    its limit, and the next turn starts again from the newest event, which drops everything kept before it."""
-    global _position, _heard, _failing
-    try:
-        await asyncio.to_thread(_follow, events)
-    except Exception as err:  # noqa: BLE001 - a stream that cannot be read must not leave older answers served
-        _position, _heard = None, None
-        if not _failing:
-            log.warning(
-                "could not read the event stream for what changed, so kept answers are built again: %s: %s",
-                type(err).__name__,
-                err,
-                extra={"problem": "outside"},
-            )
+    with _state_lock:
         _failing = True
-        return
-    _failing = False

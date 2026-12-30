@@ -13,10 +13,11 @@ import { feature as stuckFollowUps } from "./trackers/stuckFollowUps";
 import { feature as github } from "./github";
 import { feature as help } from "./help";
 import { feature as speech } from "./speech";
+import { feature as connect } from "./connect";
 import { commandsOf, type Command } from "../commands";
 import type { Feature } from "./types";
 
-export const FEATURES: Feature[] = [overview, goals, plan, tasks, repos, performance, config, admin, setup, settings, stuckFollowUps, github, help, speech];
+export const FEATURES: Feature[] = [overview, goals, plan, tasks, repos, performance, config, admin, setup, settings, stuckFollowUps, github, help, speech, connect];
 
 // Every command the features declare, with one for each navigation entry (commands.ts).
 export const COMMANDS: Command[] = commandsOf(FEATURES);

@@ -74,6 +74,20 @@ def test_the_console_lists_the_same_settings_with_the_same_names_and_sections():
     assert found == declared
 
 
+def test_a_choice_has_a_default_for_its_empty_field_to_say():
+    choices = [setting for setting in advanced.SETTINGS.values() if setting.type == advanced.CHOICE]
+    assert choices and all(setting.default() is not None for setting in choices)
+
+
+def test_settings_that_are_gone_load_with_the_document_that_names_them_and_the_console_drops_the_same_ones():
+    """Production's document names the two sizes auto-scaling kept the main server between, with the switch on."""
+    saved = {"autoscale": True, "autoscale_ceiling": "n2-highmem-64", "autoscale_floor": 5}
+    assert advanced.check(saved) == []
+    assert not set(advanced.REMOVED) & set(advanced.SETTINGS)
+    [listed] = re.findall(r"ADVANCED_REMOVED = \[(.*)\]", CONSOLE_LIST.read_text(encoding="utf-8"))
+    assert tuple(json.loads(f"[{listed}]")) == advanced.REMOVED
+
+
 def test_a_reader_gets_the_documents_value_else_the_default(monkeypatch):
     _documents(monkeypatch, {"advanced": {}, "task_policy": {}})
     assert advanced.value("default_task_usd") == Decimal("10.00")
@@ -212,7 +226,11 @@ def _sizes(document: dict) -> dict:
 def test_the_seed_copies_each_size_holds_one_above_the_ceiling_and_leaves_out_and_logs_one_it_cannot_use(
     monkeypatch, caplog
 ):
-    settled = {"task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}}, "planning": {}}
+    settled = {
+        "task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}},
+        "planning": {},
+        "machine_prices": {},
+    }
     monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
     assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00", "medium": "9.00"}}
 
@@ -252,7 +270,7 @@ def test_the_seed_copies_every_moved_value_from_where_it_lived_and_leaves_out_on
         "updates": {"min_seconds": 120},
     }
     policy = {**POLICY, "merge_wait_minutes": 0, "closed_run_days": 4, "max_turns_by_size": {"small": 50}}
-    settled = {"task_policy": policy, "planning": planning}
+    settled = {"task_policy": policy, "planning": planning, "machine_prices": {}}
     monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
     with caplog.at_level("WARNING", logger="meta_harness.settings"):
         seeded = advanced.seed()
@@ -367,7 +385,7 @@ def test_every_type_the_list_may_hold_is_checked(monkeypatch):
             {"small": 100, "large": 400},
             {"small": 0},
         ),
-        advanced.CHOICE: (setting("k", advanced.CHOICE, choices=lambda: ["one", "two"]), "two", "three"),
+        advanced.CHOICE: (setting("k", advanced.CHOICE, choices=lambda o: ["one", "two"]), "two", "three"),
     }
     assert set(tried) | {advanced.AMOUNT} == set(advanced.TYPES)
     monkeypatch.setattr(advanced, "SETTINGS", {s.key: s for s, _, _ in tried.values()})
@@ -415,6 +433,8 @@ def test_a_plans_figures_take_the_spend_limit_of_each_size_from_the_advanced_set
         {"advanced": {"max_usd_by_size": {"small": "4.00", "large": "30.00"}}, "task_policy": {"max_parallel": 3}},
     )
     assert plan_api._limits({"id": "g-1"}) == ({"small": "2.00", "large": "30.00"}, 3)
+    # What can start at once is the goal's own limit, unless the sandboxes at once are fewer.
+    assert [plan_api._limits({"id": "g-1", "max_parallel": own})[1] for own in (2, 9)] == [2, 3]
 
 
 def test_a_service_checks_only_the_settings_it_names(monkeypatch):
@@ -458,6 +478,12 @@ TAKEN = {
     "failed_run_days": (0.5, Decimal("0.5")),
     "egress_check_run_days": (90, 90),
     "sandbox_services": (True, True),
+    "autoscale_minutes": (15, 15),
+    "autoscale_repeat_days": (1, 1),
+    "autoscale_days": (7, Decimal("7")),
+    "autoscale_spare_percent": (0, 0),
+    "autoscale": (True, True),
+    "added_servers_month_usd": (0, 0),
     "merge_wait_minutes": (0, 0),
     "file_headers": (False, False),
     "file_header_text": ("Made in $run_id by $candidate.", "Made in $run_id by $candidate."),
@@ -488,6 +514,12 @@ REFUSED = {
     "failed_run_days": (-1, 100),
     "egress_check_run_days": (0, None),
     "sandbox_services": ("on", 0),
+    "autoscale_minutes": (0, 61, 2.5, "10"),
+    "autoscale_repeat_days": (0, 8, 1.5),
+    "autoscale_days": (6, 91, 28.5, None),
+    "autoscale_spare_percent": (-1, 101, 2.5, "15"),
+    "autoscale": ("on", 1, None),
+    "added_servers_month_usd": (-1, 1501, 300.5, "300", True),
     "merge_wait_minutes": (-1, 1.5),
     "file_headers": ("true", None),
     "file_header_text": ("", "Made in $where.", "Cost $5", 5),
@@ -516,6 +548,26 @@ def test_a_setting_reads_its_default_until_a_value_is_saved_then_the_value_on_th
     assert advanced.check({key: given}) == [], given
     assert advanced.value(key) == read
     assert fallback.DEFAULTED == {}
+
+
+def test_settings_read_together_come_from_one_read_or_are_all_their_defaults(monkeypatch):
+    keys = ("autoscale", "max_usd_by_size", "autoscale_spare_percent")
+    saved = {"autoscale": True, "max_usd_by_size": {"small": "4.00"}, "autoscale_spare_percent": 0}
+    read: list[str] = []
+
+    def current(kind: str) -> dict:
+        read.append(kind)
+        if kind == "task_policy" and len(read) > 2:
+            raise RuntimeError("the database cannot be reached")
+        return saved if kind == "advanced" else {}
+
+    monkeypatch.setattr(store, "current_document", current)
+    found, document = advanced.values(*keys)
+    assert found == {key: advanced.resolved(advanced.SETTINGS[key], saved, {})[0] for key in keys}
+    assert found["autoscale"] is True and found["max_usd_by_size"] == {"small": Decimal("4.00")} and document == saved
+    assert sorted(read) == ["advanced", "task_policy"]
+    # One document that cannot be read gives every default, never the saved switch beside a missing limit.
+    assert advanced.values(*keys) == ({"autoscale": False, "max_usd_by_size": {}, "autoscale_spare_percent": 15}, None)
 
 
 @pytest.mark.parametrize("key", sorted(REFUSED))
@@ -632,3 +684,16 @@ def test_a_choice_setting_serves_every_value_a_save_takes():
     assert advanced.check({"time_zone": "Mars/Base"}) == [
         'time_zone must be a value from its list on the Advanced tab, such as "America/Chicago"'
     ]
+
+
+def test_the_spare_room_is_15_percent_until_a_sysadmin_changes_it(monkeypatch):
+    _documents(monkeypatch, {"advanced": {}})
+    assert advanced.value("autoscale_spare_percent") == 15
+    served = advanced.served({}, {})["autoscale_spare_percent"]
+    assert (served["type"], served["default"], served["least"], served["most"]) == ("percent", 15, "0", "100")
+    assert advanced.check({"autoscale_spare_percent": 101}) == ["autoscale_spare_percent is 101%, above 100%. Lower it"]
+
+
+def test_an_auto_scaling_switch_that_is_neither_on_nor_off_reads_as_off(monkeypatch):
+    _documents(monkeypatch, {"advanced": {"autoscale": "yes"}})
+    assert advanced.value("autoscale") is False and "advanced.autoscale" in fallback.DEFAULTED

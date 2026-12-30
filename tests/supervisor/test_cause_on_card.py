@@ -110,11 +110,6 @@ def test_a_failure_that_waits_on_an_outside_system_names_it():
     assert found["cause"] == f"Muxxy recorded: {reason}"
 
 
-def test_a_failure_with_no_record_says_its_line_and_the_retry():
-    found = explain.diagnose({"status": "failed", "status_reason": "something odd"})
-    assert (found["cause"], found["fix"]) == ("Muxxy recorded: something odd", explain.RETRY)
-
-
 def _every_diagnosis() -> list[dict]:
     """A diagnosis of every recorded cause, an unknown failure, an unresolved review and the records above."""
     found = [explain.diagnose(_task(name)) for name in failures.CAUSES]

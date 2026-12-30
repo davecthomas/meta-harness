@@ -23,6 +23,7 @@ $own_checks
 
 Rules:
 - Make what is requested, and nothing else. Keep the earlier work unless a request says to change it.
+- If what is requested can be done only after another change has merged or shipped by itself, and you have the needs_work tool, call it: name the issue that makes that change when you know one, then say what the change is. Do not cut the pull request down to that change: the rest of its task would be missing.
 - Keep what the earlier rounds changed. A request of this round that would undo one is the exception: make it, and say so in your summary.
 - $paths
 - Test what you changed, and fix what fails. Run what this round asks you to fix: a failed check's own command, narrowed to what failed, or a finding's own test. Run the tests of the files you changed too, and every other test that uses your change. To find them, search the test files for each name you changed: a function, class, component or route. Search for each changed file's module or import path too. Where the tests run on Vitest, run `npx vitest related --run <the files you changed>` from the folder that holds its config. It finds the tests that import them, such as a test that draws every page. $tests

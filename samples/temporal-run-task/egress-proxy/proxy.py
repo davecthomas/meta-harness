@@ -44,10 +44,32 @@ HEAD_TIMEOUT_SECONDS = 30
 CONNECT_TIMEOUT_SECONDS = 10
 HOST_PATTERN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 HOP_HEADERS = {"connection", "keep-alive", "proxy-connection", "proxy-authorization", "te", "trailer", "upgrade"}
+# An address no packet is ever sent to (TEST-NET-1). Asking for the route to it picks the proxy's way out.
+ROUTE_OUT = ("192.0.2.1", 9)
 
 
 def log(text: str) -> None:
     print(f"[egress-proxy] {text}", flush=True)
+
+
+def ordinary_address() -> str:
+    """This proxy's address on its ordinary network: the one its route out leaves by.
+
+    A run's network is internal and has no route out, so it is never that address. The hostname is no guide. Docker
+    points it at whichever network it attached first, and a proxy that Docker starts again with the machine is on
+    its ordinary network and on every run's network it had joined. The hostname was once its address on a run's
+    network: the control listener bound there, the published port led to the ordinary address, and the worker
+    reached no sandbox.
+    """
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as way_out:
+            # Connecting a datagram socket sends nothing. It picks the route, and so the address packets leave by.
+            way_out.connect(ROUTE_OUT)
+            return way_out.getsockname()[0]
+    except OSError as err:
+        address = socket.gethostbyname(socket.gethostname())
+        log(f"no route out ({err}), so the control listener takes the hostname's address, {address}")
+        return address
 
 
 def log_allow(listener: str, text: str) -> None:
@@ -182,8 +204,7 @@ async def handle(listener: str, rules: list[str], reader: asyncio.StreamReader, 
 async def main() -> None:
     egress_rules = patterns("EGRESS_ALLOW")
     control_rules = patterns("CONTROL_ALLOW")
-    # At start the container is on its ordinary network only, so its hostname resolves to that address.
-    control_host = os.environ.get("CONTROL_BIND") or socket.gethostbyname(socket.gethostname())
+    control_host = os.environ.get("CONTROL_BIND") or ordinary_address()
 
     async def serve(listener: str, rules: list[str], host: str, port: int) -> asyncio.Server:
         return await asyncio.start_server(lambda r, w: handle(listener, rules, r, w), host, port, limit=HEAD_LIMIT)

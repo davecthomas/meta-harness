@@ -5,7 +5,8 @@ import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
+import { fakeTalk } from "./features/speech/fakeTalk";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -60,6 +61,33 @@ test("two parts showing one read share one read, and change together", async () 
   expect(text("a")).toBe('"two"');
   expect(text("b")).toBe('"two"');
   expect(times("/settings")).toBe(2);
+});
+
+test("private searches share only identical bodies, retry like reads and log neither the key nor the body", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const search = (words: string, before?: number) => read<string>("/search", { on: ["goal"] }, undefined, { words, before });
+  let fails = true;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    asked.push(`${init.method} ${path}`);
+    const { words, before } = JSON.parse(String(init.body));
+    if (words === "private" && !before && fails) {
+      fails = false;
+      throw new Error(String(init.body));
+    }
+    return new Response(JSON.stringify(`${words}:${before ?? "first"}`));
+  });
+  render(<>
+    <Shows name="first" of={search("private")} /><Shows name="same" of={search("private")} />
+    <Shows name="older" of={search("private", 20)} /><Shows name="other" of={search("personal")} />
+  </>);
+  await waitFor(() => expect(text("first")).toBe('"private:first"'));
+  expect([text("same"), text("older"), text("other")]).toEqual(['"private:first"', '"private:20"', '"personal:first"']);
+  expect(asked).toEqual(Array(4).fill("POST /search"));
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify([warn.mock.calls, error.mock.calls])).not.toMatch(/private|personal/);
+  warn.mockRestore();
+  error.mockRestore();
 });
 
 const FILE = read<string>("/file", { on: [] });
@@ -184,6 +212,29 @@ test("changes heard in the same turn as a read make no second read", async () =>
   expect(times("/settings")).toBe(2);
 });
 
+test("a changed frame for a goal reads again the goal's page and the goal list", async () => {
+  const goal = read<string>("/goals/g-1", { on: ["goal"], goal: "g-1", row: "goal" });
+  const goals = read<string>("/goals", { on: ["goal"] });
+  answers.set("/goals/g-1", () => "one");
+  answers.set("/goals", () => "list");
+  render(
+    <MantineProvider theme={theme}>
+      <Shows name="page" of={goal} />
+      <Shows name="list" of={goals} />
+    </MantineProvider>,
+  );
+  await waitFor(() => expect(text("page")).toContain("one"));
+  await waitFor(() => expect(text("list")).toContain("list"));
+  expect([times("/goals/g-1"), times("/goals")]).toEqual([1, 1]);
+  const { conversation, started } = fakeTalk({ changed: (what) => void changed(what) });
+  conversation.press();
+  const socket = await started();
+  await act(async () => {
+    socket.hears.frame(JSON.stringify({ type: "changed", goal: "g-1", task: "" }));
+  });
+  await waitFor(() => expect([times("/goals/g-1"), times("/goals")]).toEqual([2, 2]));
+});
+
 function ShowsEach({ of }: { of: Read<any>[] }) {
   const each = useDataEach(of);
   return <p data-testid="each">{each.map((d) => (d.loading ? "loading" : `${JSON.stringify(d.data)}${d.error ? ` (${d.error})` : ""}`)).join(" | ")}</p>;
@@ -303,6 +354,38 @@ test("a read that failed is read again after a while, while a part shows it, and
   page.unmount();
   await act(() => vi.advanceTimersByTimeAsync(10 * READ_AGAIN_MS));
   expect(times("/settings")).toBe(4);
+});
+
+test("an answer whose newer one is being built is read again a moment later, until it is the newest", async () => {
+  vi.useFakeTimers();
+  let answer: unknown = { total: 1, renewing: true };
+  answers.set("/settings", () => answer);
+  const page = render(<Shows name="a" of={SETTINGS} />);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(text("a")).toBe('{"total":1,"renewing":true}');
+  await act(() => vi.advanceTimersByTimeAsync(RENEWED_MS));
+  expect(times("/settings")).toBe(2);
+  answer = { total: 2 };
+  await act(() => vi.advanceTimersByTimeAsync(RENEWED_MS));
+  expect(text("a")).toBe('{"total":2}');
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(3);
+
+  // A tab out of view reads it when it is looked at, and a page no longer shown never does.
+  answer = { total: 3, renewing: true };
+  await act(() => changed({ kinds: ["config"] }));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(4);
+  hidden.mockRestore();
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(times("/settings")).toBe(5);
+  page.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(5);
 });
 
 test("what is shown says it is being read again until the read lands", async () => {
@@ -657,6 +740,80 @@ test("a stream that opens reads everything shown once, and while it is down ever
   expect(asked).toHaveLength(12);
 });
 
+// A list whose every answer is a paid model call, as a search by meaning is: its rows are tasks here.
+const SEARCH = "/tasks?q=login";
+const search = read<{ items: Task[]; total: number }>(SEARCH, { ...tasks("queued").about, once: true });
+
+test("a read that runs once is read when it is shown and when a person asks, and a change reads only the rows it holds", async () => {
+  rowsAre("task", task);
+  const T3: Task = { id: "t-3", status: "queued", title: "Three" };
+  answers.set(SEARCH, () => page(T2, T1));
+  for (const row of [T1, T2, T3]) answers.set(`/tasks/${row.id}`, () => row);
+  render(<Shows name="found" of={search} />);
+  await waitFor(() => expect(text("found")).toBe(JSON.stringify(page(T2, T1))));
+
+  // A change of a row it holds shows in its place. One of a row it lacks, or of a goal, reads nothing.
+  const renamed = { ...T1, title: "One, renamed" };
+  answers.set("/tasks/t-1", () => renamed);
+  await act(() => changed([{ kinds: ["task"], task: "t-1" }, { kinds: ["task"], task: "t-3" }, { kinds: ["task"], goal: "g-1" }]));
+  expect(text("found")).toBe(JSON.stringify(page(T2, renamed)));
+  expect(asked).toEqual([SEARCH, "/tasks/t-1"]);
+  // A row that arrives and would belong starts no search either.
+  await act(() => putRow("task", T3));
+  expect(asked).toHaveLength(2);
+
+  // A change that names nothing may have touched any row, so each one held is read, and one that no longer belongs leaves.
+  answers.set("/tasks/t-2", () => ({ ...T2, status: "running" }));
+  await act(() => changed({ kinds: ["task"] }));
+  expect(asked.slice(2).sort()).toEqual(["/tasks/t-1", "/tasks/t-2"]);
+  expect(text("found")).toBe(JSON.stringify(page(renamed)));
+
+  await act(() => readNow(search));
+  expect(times(SEARCH)).toBe(2);
+});
+
+test("a read that runs once shows a row's news heard while it was being read, with no second search", async () => {
+  rowsAre("task", task);
+  const slow = held<{ items: Task[]; total: number }>();
+  const renamed = { ...T1, title: "One, renamed" };
+  answers.set(SEARCH, () => slow.promise);
+  answers.set("/tasks/t-1", () => renamed);
+  render(<Shows name="found" of={search} />);
+  await waitFor(() => expect(times(SEARCH)).toBe(1));
+  await act(() => changed({ kinds: ["task"], task: "t-1" }));
+  await act(async () => slow.give(page(T1, T2)));
+  await waitFor(() => expect(text("found")).toBe(JSON.stringify(page(renamed, T2))));
+  expect(times(SEARCH)).toBe(1);
+});
+
+test("nothing but its reader starts a read that runs once again: no failure, stream, or tab looked at again", async () => {
+  rowsAre("task", task);
+  vi.useFakeTimers();
+  answers.set(SEARCH, () => page(T1));
+  answers.set("/tasks/t-1", () => refuse("The task service did not answer."));
+  render(<Shows name="found" of={search} />);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  // The stream opens, then stays down: what is held is read, and a row that fails reads no search.
+  act(() => streamIs(true));
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  act(() => streamIs(false));
+  await act(() => vi.advanceTimersByTimeAsync(2 * DOWN_MS));
+  expect(times("/tasks/t-1")).toBeGreaterThan(1);
+  expect(times(SEARCH)).toBe(1);
+  act(() => streamIs(true));
+
+  // A search that failed waits for the person.
+  answers.set(SEARCH, () => refuse("The gateway did not answer."));
+  await act(() => readNow(search));
+  expect(text("found")).toBe(`${JSON.stringify(page(T1))} (The gateway did not answer.)`);
+  await act(() => vi.advanceTimersByTimeAsync(3 * READ_AGAIN_MS));
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(times(SEARCH)).toBe(2);
+});
+
 const sources = import.meta.glob("/src/**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 // Vitest can let real time move a fake clock. A page's timer then runs when the machine gets to it, and a read the
@@ -718,7 +875,9 @@ test("no file sends or hears a window event that says something changed", () => 
 // The store reads again what pages show when the tab comes back into view, and on each read's pace (the timer
 // test below). A page that does either itself keeps a copy the store does not.
 test("only the store reads again when the tab comes back into view", () => {
-  expect(having(/\bvisibilitychange\b/, ["data.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
+  // The drawing pauses its clock with the tab. It has no access to the service.
+  expect(files["brand/alive.ts"]).not.toMatch(/from ["']\.\.\/|\bfetch\b/);
+  expect(having(/\bvisibilitychange\b/, ["data.ts", "brand/alive.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
 });
 
 // The text of a call's arguments, from `from`, just past its opening parenthesis, to its closing one.

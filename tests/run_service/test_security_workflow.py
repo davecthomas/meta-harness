@@ -224,3 +224,21 @@ async def test_a_second_refusal_of_a_merge_is_a_persons_and_nothing_sends_it_bac
     assert "A security review did not pass pull request #7, after the one fix run" in result.outcome_reason
     last = task.statuses[-1]
     assert last.reason_kind == "security_refused" and last.reason_facts["found"] == "It leaks a secret"
+
+
+async def test_a_merges_own_fix_that_left_a_refusal_standing_says_which_review_asked(env):  # noqa: F811
+    """What stopped it is the fix that changed nothing. That it was a security review's is what keeps it unmerged."""
+    script = Script(
+        verdicts=[CLEAN, CLEAN],
+        auto_merge=True,
+        merge_checks=["failed"],
+        fix_commits=["c1", "c1"],
+        security=[PASS, FAIL],
+    )
+    task = Task(env, script)
+
+    await _run(task)
+
+    ended = task.statuses[-1]
+    assert (ended.status, ended.reason_kind) == ("review_unresolved", "merge_fix_unresolved")
+    assert (ended.reason_facts["cause"], ended.reason_facts["asked"]) == ("fix_changed_nothing", "security")

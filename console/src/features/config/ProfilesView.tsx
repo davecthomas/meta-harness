@@ -15,9 +15,9 @@ export const PROFILE_HEAD: [label: string, info: string][] = [
   ["Tools", "The tools a run on this profile may call."],
   ["Skills", "The skills a run on this profile can load."],
   ["Limits", "How many turns and minutes a run may take."],
-  ["Resources", "The processors and memory a run's sandbox gets."],
+  ["Resources", "The processors and memory a task sandbox gets."],
   ["Bash allowlist", "The programs a run may start from the shell."],
-  ["Image", "The sandbox image a run starts from."],
+  ["Image", "The image a task sandbox starts from."],
   ["Database", "Whether a run gets its own Postgres database beside it. As the deployment follows Database beside every run on Advanced."],
   ["", ""],
 ];

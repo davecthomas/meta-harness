@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { useLocation } from "react-router-dom";
+import { matchPath, useLocation, useNavigate } from "react-router-dom";
 import { ActionIcon, Popover, Tooltip } from "@mantine/core";
 import { useAccess } from "../../access";
-import { unsent } from "../../action";
 import { api } from "../../api";
-import { givenBy, keysShown, type Command, type Given } from "../../commands";
-import { fresh, useData } from "../../data";
-import { useCommandRunner } from "../../runCommand";
-import { COMMANDS, FEATURES } from "../index";
-import { approvedOnItsPage } from "../tasks/shownChange";
-import { APPROVE_CHANGE } from "../tasks/taskCommands";
+import { givenBy, keysShown } from "../../commands";
+import { anyUnsaved } from "../../components/UnsavedChanges";
+import { useData } from "../../data";
+import { FEATURES } from "../index";
 import { speechApi } from "./api";
+import { pagesOf } from "./pages";
 import { talkCommand } from "./commands";
 import type { Conversation } from "./conversation";
-import { spoken } from "./spoken";
 import { talk, whyNot } from "./talk";
 import { TalkPanel } from "./TalkPanel";
 
@@ -53,9 +50,6 @@ export function TalkPicture({ faint, height = 20 }: { faint: "person" | "robot" 
   );
 }
 
-const NOT_READ = unsent("Muxxy could not read the task, so it did not merge it.", "Ask again.");
-const ON_ITS_PAGE = unsent("A change to Muxxy is approved on its task's page, which is open now.", "Read the change there.");
-
 // conversation: the console's one, unless a test holds another.
 export function TalkButton({ conversation = talk }: { conversation?: Conversation }) {
   const now = useSyncExternalStore(conversation.watch, conversation.shown);
@@ -65,21 +59,22 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const { pathname } = useLocation();
   const access = useAccess();
 
-  // Muxxy is told the commands this person can run, and has the console run them as the palette does. A send under
-  // way shows as its line in the panel. No press makes these runs.
-  const { runCommand } = useCommandRunner({ pressed: false });
-  const commands = useMemo(() => spoken(COMMANDS, access), [access]);
-  // A person approves a change on its task's page, where they read it, so asking for its merge aloud opens the page.
-  const run = useCallback(
-    async (command: Command, given: Given) => {
-      if (!command.merges || !given.task) return runCommand(command, given);
-      const task = await fresh(api.task(given.task)).catch(() => null);
-      if (!task) return NOT_READ;
-      return approvedOnItsPage(task) ? ((await runCommand(APPROVE_CHANGE, given)) ?? ON_ITS_PAGE) : runCommand(command, given);
+  // Muxxy is told the pages this person may open, and opens one by its address as a link does, keeping `?tab=`.
+  const navigate = useNavigate();
+  const pages = useMemo(() => pagesOf(FEATURES, access), [access]);
+  const openPage = useCallback(
+    async (address: string) => {
+      const [path, query = ""] = address.split("?");
+      const route = FEATURES.flatMap((f) => f.routes).find((r) => matchPath({ path: r.path, end: true }, path));
+      if (!route || (route.area && !access.reads(route.area))) return false;
+      // Already open, with something unsaved: New goal opened again would drop what the person has filled in.
+      if (!query && path === pathname && anyUnsaved()) return true;
+      navigate(query ? `${path}?${query}` : path);
+      return true;
     },
-    [runCommand],
+    [access, navigate, pathname],
   );
-  useEffect(() => conversation.can({ commands, run }), [conversation, commands, run]);
+  useEffect(() => conversation.can({ pages, open: openPage }), [conversation, pages, openPage]);
 
   // Muxxy is told the open page, and told again when the page or its title changes: a goal's page takes its
   // title once the goal is read.
@@ -109,6 +104,8 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const barred = on ? null : whyNot(may, access.changes("ai_models"));
   const label = barred ? barred.tip : on ? "End the conversation" : talkCommand.label;
   const tip = barred || !talkCommand.keys ? label : `${label} (${keysShown(talkCommand.keys)})`;
+  // The button throbs from the press until Muxxy speaks, and again when it listens after being cut off.
+  const throbbing = !barred && (now.state === "opening" || now.state === "listening");
   // The robot dims while the person speaks, and the person while Muxxy does.
   const faint = barred ? "both" : now.state === "speaking" && !now.you ? "person" : now.state === "listening" && now.you ? "robot" : null;
 
@@ -134,7 +131,8 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
           <ActionIcon
             variant={on ? "light" : "default"}
             size="lg"
-            className="header-touch"
+            className={throbbing ? "header-touch mh-listen-throb" : "header-touch"}
+            data-throbbing={throbbing || undefined}
             aria-label={label}
             aria-disabled={barred ? true : undefined}
             aria-busy={now.state === "opening" || undefined}

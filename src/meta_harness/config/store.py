@@ -7,6 +7,7 @@ anything reads it, so a fresh deployment starts from what it shipped with.
 import json
 import logging
 import time
+from copy import deepcopy
 from decimal import Decimal
 from collections.abc import Callable
 from typing import Any
@@ -15,6 +16,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, display, errors
+from meta_harness.config import ai_models, catalog
 from meta_harness.config.kinds import KINDS, ConfigError, check_task_policy
 from meta_harness.config.kinds import sandbox_ceiling
 from meta_harness import environment
@@ -29,15 +31,12 @@ def from_database() -> bool:
     return environment.by_name(SOURCE_ENV, "file") == "db"
 
 
-def _row(row: tuple | None) -> dict[str, Any] | None:
-    if row is None:
-        return None
+def _row(conn: psycopg.Connection, row: tuple) -> dict[str, Any]:
     kind, version, document, edited_by, note, origin, rolled_back_from, created_at = row
     if kind == "ai_models":
-        # A version saved with the old top-level allowed list is read with each job's own list.
-        from meta_harness.config import ai_models
-
-        document = ai_models.upgraded(document)
+        # Read Planning directly. Its runtime view already depends on this document.
+        planning = active(conn, "planning")["document"] if ai_models.inherits_embedding(document) else None
+        document = ai_models.upgraded(document, planning)
     return {
         "kind": kind,
         "version": version,
@@ -53,16 +52,18 @@ def _row(row: tuple | None) -> dict[str, Any] | None:
 COLUMNS = "v.kind, v.version, v.document, v.edited_by, v.note, v.origin, v.rolled_back_from, v.created_at"
 
 
-def active(conn: psycopg.Connection, kind: str) -> dict[str, Any]:
-    """The active version of a kind, seeding it from the deployment's file when it has none."""
+def _active_row(conn: psycopg.Connection, kind: str) -> tuple | None:
     _known(kind)
-    row = conn.execute(
+    return conn.execute(
         f"SELECT {COLUMNS} FROM config.active a JOIN config.config_version v USING (kind, version) WHERE a.kind = %s",
         (kind,),
     ).fetchone()
-    if row is None:
-        return _seed(conn, kind)
-    return _row(row)
+
+
+def active(conn: psycopg.Connection, kind: str) -> dict[str, Any]:
+    """The active version of a kind, seeding it from the deployment's file when it has none."""
+    row = _active_row(conn, kind)
+    return _row(conn, row) if row else _seed(conn, kind)
 
 
 def active_version(conn: psycopg.Connection, kind: str) -> int | None:
@@ -76,7 +77,7 @@ def versions(conn: psycopg.Connection, kind: str, limit: int = 50) -> list[dict[
         f"SELECT {COLUMNS} FROM config.config_version v WHERE v.kind = %s ORDER BY v.version DESC LIMIT %s",
         (kind, limit),
     ).fetchall()
-    return [_row(r) for r in rows]
+    return [_row(conn, r) for r in rows]
 
 
 def others(conn: psycopg.Connection, kind: str) -> dict[str, dict[str, Any]]:
@@ -84,8 +85,26 @@ def others(conn: psycopg.Connection, kind: str) -> dict[str, dict[str, Any]]:
     return {name: active(conn, name)["document"] for name in KINDS if name != kind}
 
 
-def check(conn: psycopg.Connection, kind: str, document: dict[str, Any]) -> None:
-    reasons = KINDS[kind].check(document, others(conn, kind))
+def _snapshot(conn: psycopg.Connection, kind: str) -> ai_models.Snapshot:
+    """Read the version a change will replace after any competing change has committed."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
+    document = active(conn, kind)["document"]
+    return ai_models.Snapshot(document, catalog.current(conn) if kind == "ai_models" else None)
+
+
+def check(
+    conn: psycopg.Connection,
+    kind: str,
+    document: dict[str, Any],
+    *,
+    before: ai_models.Snapshot | None = None,
+    replace_embedding: bool = False,
+) -> None:
+    if kind == "ai_models":
+        before = before or _snapshot(conn, kind)
+        reasons = ai_models.check(document, others(conn, kind), before, replace_embedding=replace_embedding)
+    else:
+        reasons = KINDS[kind].check(document, others(conn, kind))
     if reasons:
         raise ConfigError(reasons)
 
@@ -96,6 +115,21 @@ def save(conn: psycopg.Connection, kind: str, document: dict[str, Any], who: str
     active(conn, kind)
     with conn.transaction():
         check(conn, kind, document)
+        _read_by_services(conn, kind)
+        return _insert(conn, kind, document, who, note, "edit", None)
+
+
+def change(
+    conn: psycopg.Connection,
+    kind: str,
+    who: str,
+    update: Callable[[dict[str, Any], catalog.Catalog | None], tuple[dict[str, Any], str | None]],
+) -> dict[str, Any]:
+    """Apply an edit to the latest version under its lock. Check the result against the same snapshot."""
+    with conn.transaction():
+        before = _snapshot(conn, kind)
+        document, note = update(deepcopy(before.active), before.current)
+        check(conn, kind, document, before=before, replace_embedding=True)
         _read_by_services(conn, kind)
         return _insert(conn, kind, document, who, note, "edit", None)
 
@@ -113,15 +147,16 @@ def rollback(
     _known(kind)
     with conn.transaction():
         row = conn.execute(
-            "SELECT document FROM config.config_version WHERE kind = %s AND version = %s", (kind, version)
+            f"SELECT {COLUMNS} FROM config.config_version v WHERE kind = %s AND version = %s", (kind, version)
         ).fetchone()
         if row is None:
             raise LookupError(f"{kind} has no version {version}")
-        check(conn, kind, row[0])
+        document = _row(conn, row)["document"]
+        check(conn, kind, document, replace_embedding=True)
         if extra is not None:
-            extra(row[0])
+            extra(document)
         _read_by_services(conn, kind)
-        return _insert(conn, kind, row[0], who, note or f"rolled back to version {version}", "rollback", version)
+        return _insert(conn, kind, document, who, note or f"rolled back to version {version}", "rollback", version)
 
 
 def _read_by_services(conn: psycopg.Connection, kind: str) -> None:
@@ -247,38 +282,47 @@ def raise_shipped_size_limits(conn: psycopg.Connection) -> list[dict[str, Any]]:
 
 
 def sync_locked(conn: psycopg.Connection) -> list[dict[str, Any]]:
-    """Sets each locked skill (config.skills.locked) to its shipped files, when the active version differs.
+    """Sets each locked skill (config.skills.locked) to its shipped files, when the active version differs, and takes
+    out each locked copy of a skill Muxxy no longer ships: the check refuses every save of a document that holds one.
 
     A locked skill is one the control plane runs or quotes, so a deploy decides what it holds: the stored
     copy that runs load is the shipped one, whatever an earlier version held. Every other skill is left as
-    it is. The change is one new version, origin `shipped`, checked like any save. Returns the versions saved.
+    it is, and rename_skills moves a renamed one. The change is one new version, origin `shipped`, checked like any
+    save. Returns the versions saved.
     """
     from meta_harness.config import skills
 
     names = skills.locked()
     if not names:
         return []
-    shipped = skills.seed_skills()["skills"]
+    shipped, moved = skills.seed_skills()["skills"], skills.renamed()
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("config:skills",))
         held = active(conn, "skills")["document"].get("skills") or {}
         stale = sorted(name for name in names if held.get(name) != shipped[name])
-        if not stale:
+        gone = sorted(
+            name
+            for name, skill in held.items()
+            if name not in names and name not in moved and (skill.get("source") or {}).get("locked")
+        )
+        if not stale and not gone:
             return []
-        document = {"skills": {**held, **{name: shipped[name] for name in stale}}}
+        kept = {name: skill for name, skill in held.items() if name not in gone}
+        document = {"skills": {**kept, **{name: shipped[name] for name in stale}}}
         try:
             check(conn, "skills", document)
         except ConfigError as err:
             log.error(
                 "the locked skills %s were not set to the shipped files: the skills with them would be refused (%s). "
                 "Fix what the error names on the Skills page, then restart the planner",
-                ", ".join(stale),
+                ", ".join([*stale, *gone]),
                 err,
                 extra={"problem": "setup", "fix_at": "config:skills"},
             )
             return []
-        note = f"locked skills set to the shipped files: {', '.join(stale)}"
-        return [_insert(conn, "skills", document, SHIPPED_BY, note, "shipped", None)]
+        notes = [f"locked skills set to the shipped files: {', '.join(stale)}"] if stale else []
+        notes += [f"removed the locked skills Muxxy no longer ships: {', '.join(gone)}"] if gone else []
+        return [_insert(conn, "skills", document, SHIPPED_BY, "; ".join(notes), "shipped", None)]
 
 
 # The lists in a shipped profile whose new members reach a deployment's profile of the same name: the skills
@@ -441,13 +485,9 @@ def _seed(conn: psycopg.Connection, kind: str) -> dict[str, Any]:
     with conn.transaction():
         # Another reader may have seeded it a moment ago.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
-        existing = conn.execute(
-            f"SELECT {COLUMNS} FROM config.active a JOIN config.config_version v USING (kind, version) "
-            "WHERE a.kind = %s",
-            (kind,),
-        ).fetchone()
+        existing = _active_row(conn, kind)
         if existing:
-            return _row(existing)
+            return _row(conn, existing)
         return _insert(conn, kind, document, "seed", KINDS[kind].seeded_from, "seed", None)
 
 
@@ -461,24 +501,30 @@ def _insert(
     rolled_back_from: int | None,
 ) -> dict[str, Any]:
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
-    (latest,) = conn.execute(
+    [(latest,)] = conn.execute(
         "SELECT coalesce(max(version), 0) FROM config.config_version WHERE kind = %s", (kind,)
-    ).fetchone()
+    ).fetchall()
     version = latest + 1
-    conn.execute(
-        "INSERT INTO config.config_version (kind, version, document, edited_by, note, origin, rolled_back_from) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+    [row] = conn.execute(
+        "INSERT INTO config.config_version AS v (kind, version, document, edited_by, note, origin, rolled_back_from) "
+        f"VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {COLUMNS}",
         (kind, version, Jsonb(document), who, note, origin, rolled_back_from),
-    )
+    ).fetchall()
     conn.execute(
         "INSERT INTO config.active (kind, version) VALUES (%s, %s) "
         "ON CONFLICT (kind) DO UPDATE SET version = EXCLUDED.version, changed_at = now()",
         (kind, version),
     )
-    row = conn.execute(
-        f"SELECT {COLUMNS} FROM config.config_version v WHERE v.kind = %s AND v.version = %s", (kind, version)
-    ).fetchone()
-    return _row(row)
+    return _row(conn, row)
+
+
+def announce(events: Any, saved: dict[str, Any], who: str) -> None:
+    """Sends the `config_changed` event of a version just made active."""
+    events.emit(
+        "config_changed",
+        {name: saved[name] for name in ("kind", "version", "origin", "note", "rolled_back_from")},
+        actor=who,
+    )
 
 
 def _known(kind: str) -> None:
@@ -498,7 +544,11 @@ def active_document(kind: str) -> tuple[int, dict[str, Any]]:
         cached = _cache.get(kind)
         if cached and version is not None and cached[0] == version:
             return cached
-        current = active(conn, kind)
+        row = _active_row(conn, kind)
+        current = _row(conn, row) if row else _seed(conn, kind)
+        # An inherited model can change with Planning while this version stays the same.
+        if row and kind == "ai_models" and ai_models.inherits_embedding(row[2]):
+            return current["version"], current["document"]
     _cache[kind] = (current["version"], current["document"])
     return _cache[kind]
 
@@ -513,8 +563,6 @@ def current_document(kind: str) -> dict[str, Any]:
     if from_database():
         document = active_document(kind)[1]
         if kind in MODELS_FROM:
-            from meta_harness.config import ai_models
-
             return ai_models.overlay(kind, document, active_document("ai_models")[1])
         return document
     _known(kind)
@@ -623,11 +671,14 @@ def _checked_policy() -> dict[str, Any]:
 
 
 def max_parallel(*, report: bool = False) -> int:
-    """The most tasks that run at once: the task policy's max_parallel, or the sandboxes the VM holds when that is
-    less, as after the VM shrank. So a smaller VM never stops the scheduler.
+    """The most sandboxes at once: the task policy's max_parallel, or what the servers hold now when that is less, as
+    after the main server shrank or while an added one does not answer. So less room never stops the scheduler. With
+    auto-scaling on it is what the servers hold, whatever the policy says, so the room Muxxy added is used.
 
-    report True, for the scheduler: a policy over the room is logged and listed in what needs the operator until it
-    fits (fallback.note). Other readers, such as the planner's goal limits, leave report False.
+    report True, for the scheduler: a policy over what every server holds is logged and listed in what needs the
+    operator until it fits (fallback.note). A server that does not answer counts for that until it is removed: its
+    trouble is told by its own name (scheduler/servers.py). Other readers, such as the planner's `/v1/limits`, leave
+    report False.
 
     Raises:
         ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
@@ -635,30 +686,79 @@ def max_parallel(*, report: bool = False) -> int:
     """
     asked = int(_checked_policy()["max_parallel"])
     ceiling = sandbox_ceiling()
-    room = ceiling
-    if room is None or asked <= room:
+    if ceiling is None:
         if report:
             _fits_the_vm()
         return asked
-    if report:
-        _more_than_the_vm(asked, room)
-    return room
+    from meta_harness.scheduler import servers
+
+    added = servers.added_room()
+    room, most = ceiling + added.now, ceiling + added.every
+    follows = _follows_the_vm()
+    if report and (follows or asked <= most):
+        _fits_the_vm()
+    elif report and asked != _recorded_room():
+        _more_than_the_vm(asked, most, alone=not added.servers)
+    return room if follows else min(asked, room)
+
+
+def _recorded_room() -> int | None:
+    """How many task sandboxes the servers held as last recorded. For the moments between a server's removal and its
+    record, a policy that allowed them all still says this number, and follow_the_servers is about to change it."""
+    from meta_harness.costs import machine
+
+    with db.session(autocommit=True) as conn:
+        last = machine.last(conn)
+    return last.slots if last else None
+
+
+def follow_the_servers(conn: psycopg.Connection, before: int | None, now: int | None) -> dict[str, Any] | None:
+    """After servers were added or removed: a task policy that allowed as many task sandboxes at once as they held goes
+    on allowing them all. before, now: how many they held and hold. Returns the version saved, None when the policy
+    says another number, which a person chose."""
+    if not from_database() or before is None or now is None or before == now:
+        return None
+    kind = "task_policy"
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
+        document = active(conn, kind)["document"]
+        if document.get("max_parallel") != before:
+            return None
+        note = f"the servers can now run {display.number(now)} task sandboxes at once, and the policy allowed them all"
+        return _insert(conn, kind, {**document, "max_parallel": now}, SHIPPED_BY, note, "edit", None)
+
+
+def _follows_the_vm() -> bool:
+    """Whether auto-scaling is on (the Auto-scaling switch), so the limit follows the servers' room."""
+    from meta_harness.config import advanced
+
+    return bool(advanced.value("autoscale"))
 
 
 MORE_THAN_THE_VM = "task_policy.max_parallel"
 
 
-def _more_than_the_vm(asked: int, room: int) -> None:
-    """Records that the task policy asks for more tasks at once than the VM has room for, as after the VM shrank:
-    the scheduler runs on the room, and logs the error and lists it in what needs the operator once for each pair
-    of numbers (fallback.note)."""
+def _more_than_the_vm(asked: int, room: int, alone: bool) -> None:
+    """Records that the task policy asks for more sandboxes at once than the servers have room for, as after the main
+    server shrank: the scheduler runs on the room, and logs the error and lists it in what needs the operator once for
+    each pair of numbers (fallback.note). alone: whether the main server is the only one. Its line keeps the words System
+    health knows it by."""
     from meta_harness import fallback
 
-    fix = f"Set Parallel tasks in the task policy (Configuration) to {room} or fewer"
+    fix = f"Set Task sandboxes at once in the task policy (Configuration) to {room} or fewer"
     entry = {"setting": MORE_THAN_THE_VM, "value": str(asked), "default": str(room), "fix": fix}
     if not fallback.note(MORE_THAN_THE_VM, entry):
         return
-    # A setting the VM outgrew is the sysadmin's to fix, not a defect (docs/technical-design.md).
+    # A setting the servers outgrew is the sysadmin's to fix, not a defect (docs/technical-design.md).
+    if not alone:
+        log.error(
+            "the task policy asks for %d task sandboxes at once, more than the %d the servers can run. %s",
+            asked,
+            room,
+            fix,
+            extra={"problem": "setup", "fix_at": "config:task_policy"},
+        )
+        return
     log.error(
         "the task policy asks for %d tasks at once, more than the %d this VM has room for beside System health's: "
         "running %d. %s",
@@ -671,7 +771,7 @@ def _more_than_the_vm(asked: int, room: int) -> None:
 
 
 def _fits_the_vm() -> None:
-    """Drops the record _more_than_the_vm made once the task policy fits the VM again, so what needs the operator
+    """Drops the record _more_than_the_vm made once the task policy fits the servers again, so what needs the operator
     stops listing it without a restart."""
     from meta_harness import fallback
 

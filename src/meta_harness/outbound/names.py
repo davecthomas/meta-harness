@@ -4,8 +4,6 @@ page shows for it, read when the comment is posted. "" when it cannot be read, a
 import asyncio
 import logging
 
-from psycopg.rows import dict_row
-
 from meta_harness import db, shown, work
 
 log = logging.getLogger(__name__)
@@ -16,13 +14,10 @@ READS = work.Work.for_deployment("name a task or a goal in a tracker comment")
 
 def _read(what: str, ident: str) -> str:
     from meta_harness.planner import store
+    from meta_harness.tasks import store as task_store
 
-    with db.session(READS, autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        if what == "task":
-            cur.execute("SELECT id, name, title FROM tasks.task WHERE id = %s", (ident,))
-        else:
-            cur.execute("SELECT title, statement FROM planner.goal WHERE id = %s", (ident,))
-        row = cur.fetchone()
+    with db.session(READS, autocommit=True) as conn:
+        row = task_store.name_and_title(conn, ident) if what == "task" else store.title_and_statement(conn, ident)
     if not row:
         return ""
     if what == "task":

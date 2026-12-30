@@ -8,7 +8,8 @@ import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
 import { pullOf, type PullPick } from "../PullRequestPick";
 import { moneyShort } from "../../../display";
-import { offers, type Source } from "./sources";
+import { withSetting } from "../../trackers/GoalTrackerFields";
+import { isSource, offers, type Source } from "./sources";
 
 export type LabeledIssue = LabelIssue & { repo: string };
 type Amount = string | number;
@@ -77,6 +78,8 @@ const EMPTY: Values = {
 // prompt each leave their mark, and anything else was made of issues. A watch only a sysadmin sees is the
 // Self-healing system: only its card makes a sysadmin goal that watches (planner/self_healing.py).
 function sourceOf(goal: Goal): Source {
+  // The planner's own word for the type. A planner older than it sends none, and the fields say.
+  if (isSource(goal.type)) return goal.type;
   if (goal.pull_request) return "pull_request";
   if (goal.watch) return goal.audience === "sysadmin" ? "self_healing" : "watch";
   if (goal.spec) return "spec";
@@ -173,15 +176,15 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const kind = types.data?.types?.find((type) => type.name === source);
   // Why the list of goal types could not be read, while it never was: Stop after says so above its choices.
   const typesFailed = !types.data && types.error ? { error: types.error, more: types.more } : null;
-  // The type's stages in order, or while the list is not read every stage the type could have: merge only for a pull
-  // request goal, the one type that merges by its stop (planner/goal_types.py).
-  const fallback: readonly Stage[] = source === "pull_request" ? ["build", "merge"] : STAGES.filter((stage) => stage !== "merge");
+  // The type's stages in order, or while the list is not read every stage the type could have: comment and merge only
+  // for a pull request goal, the one type that only reviews or merges by its stop (planner/goal_types.py).
+  const fallback: readonly Stage[] = source === "pull_request" ? ["comment", "build", "merge"] : STAGES.filter((stage) => stage !== "comment" && stage !== "merge");
   const stages: readonly Stage[] = kind?.stages ?? fallback;
   // Stop after offers the stages the type may stop after, and shows only when it offers more than one. While the
   // list cannot be read it offers every stage, and the planner refuses one the type lacks. A watching goal plans
   // each issue as it comes, so it is offered none then. Until the first read ends it offers none.
   const stopChoices = kind ? STAGES.filter((stage) => kind.may_stop_after.includes(stage)) : typesFailed && source && !watching ? fallback : [];
-  // Each stage's name as the type says it: a pull request goal's build is Review and fix (stageLabel).
+  // Each stage's name as the type says it: a pull request goal's build is Review, comment, and fix (stageLabel).
   const stageLabels = kind?.labels ?? null;
   // Whether the type merges by its stop, not by its autonomy: it has a merge stage (goal_types.merges_by_stop).
   const mergesByStop = stages.includes("merge");
@@ -193,6 +196,8 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   // The stop a new goal starts on: the type's own default, else its last stage (a pull request goal starts on build).
   const lastStage = kind?.default_stop ?? (source === "pull_request" ? "build" : stages[stages.length - 1]);
   const stopsAfter: Stage | null = stopChoices.length < 2 ? null : stopAfter && stopChoices.includes(stopAfter) ? stopAfter : lastStage;
+  // The stage the Stop after slider shows: the one sent, else the only stop a type offers.
+  const stopShown: Stage | null = stopsAfter ?? stopChoices[0] ?? null;
   const plansOnly = stopsAfter === "plan";
   // Whether the goal stops before it is planned: after its document's review, or once its fix lands. Only a goal
   // whose document is reviewed first has a stage before its plan, even while the list is not read and Stop after
@@ -212,7 +217,22 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
         : source === "pull_request"
           ? pull ? `#${pull.number} ${pull.title}`.trim() : ""
           : statement.trim().slice(0, 90);
-  const runsAnswer = `${stopsAfter && stopsAfter !== lastStage ? `Stop after ${stageLabel(stopsAfter, stageLabels)} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
+  const stopNamed = stopsAfter && stopsAfter !== lastStage ? `Stop after ${stageLabel(stopsAfter, stageLabels)}` : "";
+  const madeLine = stopNamed && source !== "self_healing" ? [madeAnswer, stopNamed].filter(Boolean).join(" · ") : madeAnswer;
+  const runsAnswer = `${stopNamed && source === "self_healing" ? `${stopNamed} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
+
+  // Picks where the goal stops. A goal that stops before its plan makes no work items, so it starts with no epic.
+  // Moving the stop back to the plan or the build offers the epic again.
+  function chooseStop(next: Stage): void {
+    setStopAfter(next);
+    const before = (stage: Stage | null) => stage !== null && stages.indexOf(stage) < stages.indexOf("plan");
+    if (stages.includes("plan") && before(next) !== before(stopShown)) setCreateEpic(!before(next));
+  }
+
+  // The issue the goal's tasks go under, "" for none.
+  function setParent(ref: string): void {
+    setTrackerSettings(withSetting(trackerSettings, "parent", ref));
+  }
 
   // Fills every value from a goal row.
   function fromGoal(goal: Goal): void {
@@ -266,8 +286,8 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     spec, setSpec, pull, setPull, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, overageDefault, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
-    watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stageLabels, mergesByStop, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
-    whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
+    watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stageLabels, mergesByStop, stopsAfter, stopShown, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
+    whereAnswer, madeAnswer: madeLine, runsAnswer, fromGoal, followOn, chooseStop, setParent,
   };
 }
 

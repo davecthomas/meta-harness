@@ -98,7 +98,7 @@ export function GoalSummary({ goal, changes }: { goal: Goal; changes: boolean })
               <Text size="sm">
                 {goal.stages?.includes("merge") ? (
                   <>
-                    {AUTONOMY[autonomyOf(goal)].label}. {goal.stop === "merge" ? "Muxxy merges the pull request once its checks and review pass, as Stop after says." : "You merge the pull request: the goal stops after Review and fix."}
+                    {AUTONOMY[autonomyOf(goal)].label}. {goal.stop === "merge" ? "Muxxy merges the pull request once its checks and review pass, as Stop after says." : goal.stop === "comment" ? "Muxxy only posts its review: the goal stops after Review and comment." : "You merge the pull request: the goal stops after Review, comment, and fix."}
                   </>
                 ) : (
                   <>

@@ -53,6 +53,7 @@ def test_dismissing_a_gap_takes_it_out_of_the_version_and_records_who(world):
     client, events, tasks = world
     goal, before = _planned(client, events, tasks)
     assert before["plan"]["gaps"] == [CLASH, OPEN] and before["glance"]["open_questions"] == 2
+    assert [d["draft_id"] for d in before["plan"]["drafts"]] == ["store", "api"] and before["plan"]["invalid"] == []
 
     answer = _dismiss(client, goal["id"], 1, CLASH)
 

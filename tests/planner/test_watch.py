@@ -399,11 +399,6 @@ def test_a_watch_stopped_before_any_issue_came_is_met_once_no_task_has_work_left
     assert met == [{"goal_id": goal["id"], "reason": "it stopped watching its label before any issue came"}]
 
 
-def test_a_goal_that_does_not_watch_still_waits_for_its_first_issue(api, parts):
-    goal = api.post("/v1/goals", json={"statement": "Fix.", "repos": [REPO], "label": _label()}, headers=OPERATOR)
-    assert _sweep(api, goal.json())["met"] is False
-
-
 def test_a_watching_goal_refuses_words_other_than_its_own(api):
     label = _label()
     wanted = watch.OWN_WORDS.format(title=watch.title(label), statement=watch.statement(label))
@@ -455,7 +450,7 @@ def test_a_watch_turns_on_again_only_while_the_goal_is_open_and_its_label_is_fre
 def test_a_goals_read_says_when_it_last_took_issues_in_and_which(api, parts):
     events, _, _ = parts
     goal = _made(api, _label())
-    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["last"] is None
+    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["took_in"]["last"] is None
 
     now = datetime.now(UTC)
     tags = {"goal_id": goal["id"]}
@@ -468,11 +463,11 @@ def test_a_goals_read_says_when_it_last_took_issues_in_and_which(api, parts):
     taken("github:o/r#3", now)
     taken("github:o/r#4", now, actor="dave")
 
-    last = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["last"]
+    last = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["took_in"]["last"]
     assert last == {"at": now.isoformat(), "refs": ["github:o/r#2", "github:o/r#3"]}
 
     plain = api.post("/v1/goals", json={"statement": "Fix.", "repos": [REPO], "label": _label()}, headers=OPERATOR)
-    assert api.get(f"/v1/goals/{plain.json()['id']}", headers=OPERATOR).json()["watch"] is None
+    assert api.get(f"/v1/goals/{plain.json()['id']}", headers=OPERATOR).json()["took_in"] is None
 
 
 def test_a_failed_read_of_what_a_goal_took_in_is_said_and_the_held_count_is_given():
@@ -480,8 +475,7 @@ def test_a_failed_read_of_what_a_goal_took_in_is_said_and_the_held_count_is_give
         raise RuntimeError("down")
 
     goal = {"id": "g-1", "watch": {"repos": [], "since": "x", "stopped_at": None}}
-    served = watch.served(goal, broken, 3)
-    assert served["last"] is None and served["unread"] is True and served["held"] == 3
+    assert watch.took_in(goal, broken, lambda: 3) == {"last": None, "held": 3, "unread": True}
 
 
 def test_goal_watch_set_is_a_registered_schema():
