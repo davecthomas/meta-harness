@@ -21,9 +21,8 @@ person, until they close it, is a row of `planner.user_notice` (notices.py).
 """
 
 import asyncio
-from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,14 +38,12 @@ TONES = ("info", "quiet", "warning", "error")
 
 @dataclass(frozen=True)
 class Affects:
-    """What a condition affects: everything, or how many pieces of work of each of these tasks, goals and repos.
-    count: how many pieces of the reader's work in all, each once however many goals it is part of."""
+    """What a condition affects: everything, or these of the reader's tasks, goals and repos."""
 
     everything: bool = False
-    count: int = 0
-    tasks: dict[str, int] = field(default_factory=dict)
-    goals: dict[str, int] = field(default_factory=dict)
-    repos: dict[str, int] = field(default_factory=dict)
+    tasks: tuple[str, ...] = ()
+    goals: tuple[str, ...] = ()
+    repos: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,10 +75,9 @@ class Condition:
             "label": self.label or None,
             "affects": {
                 "everything": self.affects.everything,
-                "count": self.affects.count,
-                "tasks": self.affects.tasks,
-                "goals": self.affects.goals,
-                "repos": self.affects.repos,
+                "tasks": list(self.affects.tasks),
+                "goals": list(self.affects.goals),
+                "repos": list(self.affects.repos),
             },
         }
 
@@ -104,8 +100,8 @@ async def systems(reader: Reader) -> list[Condition]:
     """Each system outside Muxxy that is down, or a part of GitHub that has trouble (outside.py). One of Muxxy's own,
     such as its database, affects everything. Any other affects the work it holds or that goes through it now."""
     health = await outside.health()
-    found = [(DOWN, each, outside.says(each.system)) for each in health.down()]
-    found += [(TROUBLE, each, outside.says_trouble(each.system)) for each in health.troubled()]
+    found = [(DOWN, each, outside.notice(each.system)) for each in health.down()]
+    found += [(TROUBLE, each, outside.notice(each.system, trouble=True)) for each in health.troubled()]
     work = await reader.work() if any(not each.system.ours for _, each, _ in found) else []
     return [
         Condition(
@@ -124,17 +120,12 @@ async def systems(reader: Reader) -> list[Condition]:
 
 def touching(work: list[outside_work.Piece], system: str) -> Affects:
     """What of this work an outage or trouble of the system affects."""
-    tasks: Counter[str] = Counter()
-    goals: Counter[str] = Counter()
-    repos: Counter[str] = Counter()
     touched = [piece for piece in work if piece.touched_by(system)]
-    for piece in touched:
-        if piece.task:
-            tasks[piece.task] += 1
-        if piece.repo:
-            repos[piece.repo] += 1
-        goals.update(piece.goals)
-    return Affects(count=len(touched), tasks=dict(tasks), goals=dict(goals), repos=dict(repos))
+    return Affects(
+        tasks=tuple(sorted({piece.task for piece in touched if piece.task})),
+        goals=tuple(sorted({goal for piece in touched for goal in piece.goals})),
+        repos=tuple(sorted({piece.repo for piece in touched if piece.repo})),
+    )
 
 
 # Every kind of condition, by what finds it.

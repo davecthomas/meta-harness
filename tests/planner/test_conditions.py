@@ -114,7 +114,8 @@ def test_actions_down_or_in_trouble_affects_the_tasks_that_wait_for_checks_and_n
 
     [found] = _served(Tasks(_waits_for_checks("t-1"), _waits_for_checks("t-2", goal_id=None), _task("t-3")))
 
-    says = outside.says(ACTIONS) if kind == conditions.DOWN else outside.says_trouble(ACTIONS)
+    says = outside.notice(ACTIONS, trouble=kind == conditions.TROUBLE)
+    assert "needed from you" not in says, "the page may show other work that does need the reader"
     assert found == {
         "key": f"{kind}:{ACTIONS}",
         "kind": kind,
@@ -123,7 +124,7 @@ def test_actions_down_or_in_trouble_affects_the_tasks_that_wait_for_checks_and_n
         "since": NOW.isoformat(),
         "url": outside.GITHUB_STATUS_URL,
         "label": "GitHub Actions status",
-        "affects": {"everything": False, "count": 2, "tasks": {"t-1": 1, "t-2": 1}, "goals": {"g-1": 1}, "repos": {}},
+        "affects": {"everything": False, "tasks": ["t-1", "t-2"], "goals": ["g-1"], "repos": []},
     }
 
 
@@ -131,21 +132,24 @@ def test_a_task_a_system_holds_is_affected_whatever_its_step(world):
     held = {"owner": "outside", "situation": "waits_on_outside", "system": ACTIONS, "outside": ACTIONS}
     world["health"] = _trouble(ACTIONS)
     [found] = _served(Tasks(_task("t-1", "failed", standing=held), _task("t-2", "failed")))
-    assert found["affects"]["tasks"] == {"t-1": 1}
+    assert found["affects"]["tasks"] == ["t-1"]
 
 
-def test_an_issue_with_no_task_and_a_repos_default_branch_are_counted_for_their_goals(world):
+def test_an_issue_with_no_task_and_a_repos_default_branch_affect_their_goals(world):
     world["health"] = _down(ACTIONS)
-    world["goals"] = [{"id": "g-1", "repos": ["O/R", "o/fine"]}, {"id": "g-2", "repos": ["o/r"]}]
+    world["goals"] = [
+        {"id": "g-1", "repos": ["o/fine"]},
+        {"id": "g-2", "repos": ["O/R"]},
+        {"id": "g-3", "repos": ["o/fine"]},
+    ]
     held = {"held_kind": "outside", "held_system": ACTIONS, "held_reason": "it waits"}
     world["links"] = {"g-1": [{"state": "open", "task_id": None, **held}, {"state": "closed", "task_id": None, **held}]}
     world["bases"] = {"o/r": {"state": base_repair.RUNNING}, "o/fine": {"state": "passed"}}
 
     [found] = _served(Tasks())
 
-    assert found["affects"]["repos"] == {"o/r": 1}
-    assert found["affects"]["goals"] == {"g-1": 2, "g-2": 1}
-    assert found["affects"]["count"] == 2, "a repo two goals share is one piece of work"
+    assert found["affects"]["repos"] == ["o/r"]
+    assert found["affects"]["goals"] == ["g-1", "g-2"], "one by its issue, one by its repo, and not the third"
 
 
 def test_a_system_of_muxxys_own_affects_everything_and_no_work_is_read_for_it(world):
@@ -153,27 +157,26 @@ def test_a_system_of_muxxys_own_affects_everything_and_no_work_is_read_for_it(wo
     world["health"] = _down(own.id)
     tasks = Tasks(_waits_for_checks())
     [found] = _served(tasks)
-    assert found["affects"]["everything"] is True and found["says"] == outside.says(own.id)
+    assert found["affects"]["everything"] is True and found["says"] == outside.notice(own.id)
     assert tasks.reads == 0
 
 
 def test_work_that_cannot_be_read_leaves_the_outage_with_what_could_be(world, monkeypatch):
     world["health"] = _down(ACTIONS)
 
-    def refuses(conn: object, statuses: list[str]) -> list[dict]:
+    def refuses(*_: object) -> list[dict]:
         raise ConnectionError("the database did not answer")
 
     monkeypatch.setattr(store, "list_goals", refuses)
     [found] = _served(Tasks(_waits_for_checks()))
-    assert found["affects"]["tasks"] == {"t-1": 1}
+    assert found["affects"]["tasks"] == ["t-1"]
 
 
 def test_a_new_kind_of_condition_is_a_new_finder_and_the_work_is_read_once_for_all(world, monkeypatch):
     world["health"] = _down(ACTIONS)
 
     async def quota(reader: conditions.Reader) -> list[conditions.Condition]:
-        mine = {piece.task: 1 for piece in await reader.work() if piece.task}
-        affects = conditions.Affects(count=len(mine), tasks=mine)
+        affects = conditions.Affects(tasks=tuple(piece.task for piece in await reader.work() if piece.task))
         return [conditions.Condition("quota_low:a", "quota_low", "warning", "One model is near its limit.", affects)]
 
     monkeypatch.setattr(conditions, "FINDERS", [*conditions.FINDERS, quota])
@@ -182,7 +185,7 @@ def test_a_new_kind_of_condition_is_a_new_finder_and_the_work_is_read_once_for_a
     found = _served(tasks)
 
     assert [each["kind"] for each in found] == [conditions.DOWN, "quota_low"]
-    assert found[1]["affects"]["tasks"] == {"t-1": 1, "t-2": 1}
+    assert found[1]["affects"]["tasks"] == ["t-1", "t-2"]
     assert (found[1]["since"], found[1]["url"], found[1]["label"]) == (None, None, None)
     assert tasks.reads == 1
 

@@ -1,24 +1,24 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Condition } from "../api";
 import { changed, READ_AGAIN_MS, streamIs } from "../data";
 import { leaks } from "../said";
 import { theme } from "../theme";
-import { affected, conditionWords, EveryPage, NoticesFor } from "./NoticesFor";
+import { conditionWords, EveryPage, NoticesFor } from "./NoticesFor";
 
 // Which notices a page shows: each condition the planner serves, only where something it affects shows.
 
-const NOTHING = { everything: false, count: 0, tasks: {}, goals: {}, repos: {} };
+const NOTHING = { everything: false, tasks: [], goals: [], repos: [] };
 const ACTIONS: Condition = {
   key: "outside_down:github_actions", kind: "outside_down", tone: "info", since: "2026-12-02T10:00:00Z",
-  says: "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers. Nothing is needed from you.",
+  says: "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers.",
   url: "https://www.githubstatus.com", label: "GitHub Actions status",
-  affects: { ...NOTHING, count: 3, tasks: { "t-1": 1, "t-2": 1 }, goals: { "g-1": 3 }, repos: { "o/r": 1 } },
+  affects: { ...NOTHING, tasks: ["t-1", "t-2"], goals: ["g-1"], repos: ["o/r"] },
 };
 const DATABASE: Condition = { ...ACTIONS, key: "outside_down:database", says: "Muxxy's database is not answering.", url: null, label: null, affects: { ...NOTHING, everything: true } };
 // A kind no page has heard of.
-const QUOTA: Condition = { key: "quota_low:model-a", kind: "quota_low", tone: "warning", since: null, says: "One model is near its limit for today.", url: null, label: null, affects: { ...NOTHING, count: 1, goals: { "g-2": 1 } } };
+const QUOTA: Condition = { key: "quota_low:model-a", kind: "quota_low", tone: "warning", since: null, says: "One model is near its limit for today.", url: null, label: null, affects: { ...NOTHING, goals: ["g-2"] } };
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -48,7 +48,7 @@ test("with nothing true now, a page shows no notice", async () => {
   expect(drawn()).toEqual([]);
 });
 
-test("a page shows a condition only when something it affects is on the page, and says how much of it", async () => {
+test("a page shows a condition once, and only when something it affects is on the page", async () => {
   serve(ACTIONS);
   show(
     <>
@@ -61,11 +61,11 @@ test("a page shows a condition only when something it affects is on the page, an
     </>,
   );
   await screen.findAllByTestId("condition");
-  const said = (where: string) => screen.getByTestId(where).textContent ?? "";
-  expect(said("both")).toMatch(/It affects 2 items here\. GitHub Actions status$/);
-  expect(said("goal")).toMatch(/It affects 3 items here\./);
-  expect(said("repo"), "a repo is the same repo however its name is written").toMatch(/It affects 1 item here\./);
-  for (const where of ["others", "none", "every"]) expect(said(where), where).toBe("");
+  const notices = (where: string) => within(screen.getByTestId(where)).queryAllByTestId("condition").length;
+  expect(notices("both")).toBe(1);
+  expect(notices("goal")).toBe(1);
+  expect(notices("repo"), "a repo is the same repo however its name is written").toBe(1);
+  for (const where of ["others", "none", "every"]) expect(notices(where), where).toBe(0);
 });
 
 test("a notice is one calm line: what it means, since when, and its own status page", async () => {
@@ -74,8 +74,7 @@ test("a notice is one calm line: what it means, since when, and its own status p
   const notice = await screen.findByTestId("condition");
   expect(notice.getAttribute("style") ?? "").toMatch(/-blue-/);
   expect(notice.getAttribute("role")).toBe("status");
-  // A page about one task gives no count.
-  expect(notice.textContent).toMatch(/Nothing is needed from you\. Since .+\. GitHub Actions status$/);
+  expect(notice.textContent).toMatch(/Muxxy picks up when it recovers\. Since .+\. GitHub Actions status$/);
   expect(screen.getByRole("link", { name: "GitHub Actions status" }).getAttribute("href")).toBe("https://www.githubstatus.com");
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -93,7 +92,6 @@ test("a page about all of the reader's work leaves out what affects none of it, 
   await screen.findByTestId("condition");
   expect(screen.getByTestId("mine").textContent).toBe("");
   expect(screen.getByTestId("any").textContent).toContain("GitHub Actions is having an outage");
-  expect(screen.getByTestId("any").textContent).not.toContain("It affects");
 });
 
 test("a new kind of condition shows where its work is, in its own tone, and no page changes for it", async () => {
@@ -101,7 +99,7 @@ test("a new kind of condition shows where its work is, in its own tone, and no p
   show(<><div data-testid="its goal"><NoticesFor goals={["g-1", "g-2"]} /></div><div data-testid="another"><NoticesFor goals={["g-1"]} /></div></>);
   const notice = await screen.findByTestId("condition");
   expect(notice.getAttribute("style") ?? "").toMatch(/-yellow-/);
-  expect(screen.getByTestId("its goal").textContent).toBe("One model is near its limit for today. It affects 1 item here.");
+  expect(screen.getByTestId("its goal").textContent).toBe("One model is near its limit for today.");
   expect(screen.getByTestId("another").textContent).toBe("");
 });
 
@@ -172,13 +170,7 @@ test("an answer in another shape shows nothing and breaks no page", async () => 
 test("every string a notice can show is plain words", () => {
   // What a service could send as a condition's sentence, at its worst: written for a log.
   const logged = { ...ACTIONS, says: "GitHub GET /repos/o/r/actions/runs answered 503: {\"message\": \"Service Unavailable\"} at 06daae279d3d (github_actions outage_detected)" };
-  const shown = [ACTIONS, DATABASE, QUOTA, logged].flatMap((each) => [conditionWords(each), conditionWords(each, 1), conditionWords(each, 12)]);
+  const shown = [ACTIONS, DATABASE, QUOTA, logged].map(conditionWords);
   for (const text of shown) expect(leaks(text), text).toEqual([]);
   expect(shown.join(" ")).not.toMatch(/github_actions|\/repos\/|503|06daae279d3d/);
-});
-
-test("each piece of work counts once however often the page shows it", () => {
-  expect(affected(ACTIONS, { tasks: ["t-1", "t-1"] })).toEqual({ here: true, count: 1 });
-  expect(affected(ACTIONS, { all: "mine", tasks: ["t-9"] })).toEqual({ here: true, count: 3 });
-  expect(affected(DATABASE, { all: "any" })).toEqual({ here: false, count: 0 });
 });

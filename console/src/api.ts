@@ -572,8 +572,8 @@ export interface Outside {
 }
 
 // One thing that is true now and ends by itself, such as an outage, with what of the reader's work it affects
-// (planner/conditions.py). components/NoticesFor.tsx draws it where that shows. affects: everything, or how many
-// pieces of work of each of these tasks, goals and repos, and count in all.
+// (planner/conditions.py). components/NoticesFor.tsx draws it where that shows. affects: everything, or these
+// tasks, goals and repos.
 export interface Condition {
   key: string;
   kind: string;
@@ -582,7 +582,7 @@ export interface Condition {
   since: string | null;
   url: string | null;
   label: string | null;
-  affects: { everything: boolean; count: number; tasks: Record<string, number>; goals: Record<string, number>; repos: Record<string, number> };
+  affects: { everything: boolean; tasks: string[]; goals: string[]; repos: string[] };
 }
 
 // Whose console a sysadmin sees (edge/app.py VIEWS): their own, or that of one of the other roles.

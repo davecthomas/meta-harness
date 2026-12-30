@@ -35,28 +35,27 @@ export type Shows = {
   all?: "mine" | "any";
 };
 
-const sum = (counts: Record<string, number>, ids: Ids = [], as = (id: string) => id) =>
-  [...new Set(ids.filter((id): id is string => !!id).map(as))].reduce((all, id) => all + (counts[id] ?? 0), 0);
+const any = (affected: string[], ids: Ids = []) => ids.some((id) => !!id && affected.includes(id));
 
-// How many pieces of the work on the page a condition affects, and whether the page shows it.
-export function affected({ affects }: Condition, shows: Shows): { here: boolean; count: number } {
-  if (affects.everything) return { here: false, count: 0 };
-  if (shows.all) return { here: shows.all === "any" || affects.count > 0, count: affects.count };
-  const count = sum(affects.tasks, shows.tasks) + sum(affects.goals, shows.goals) + sum(affects.repos, shows.repos, (repo) => repo.toLowerCase());
-  return { here: count > 0, count };
+// Whether a page shows a condition: one that affects any of the work on it.
+function here({ affects }: Condition, shows: Shows): boolean {
+  if (affects.everything) return false;
+  if (shows.all === "any") return true;
+  if (shows.all === "mine") return affects.tasks.length + affects.goals.length + affects.repos.length > 0;
+  // GitHub reads a repo's name the same however it is written, and the planner serves it in lower case.
+  return any(affects.tasks, shows.tasks) || any(affects.goals, shows.goals) || any(affects.repos, shows.repos?.map((repo) => repo?.toLowerCase()));
 }
 
-// What the notice says: the planner's sentence, since when, and how much on this page it affects.
-export function conditionWords(condition: Condition, count = 0): string {
-  const since = condition.since ? ` Since ${dateTimeWithZone(condition.since)}.` : "";
-  return `${say(condition.says)}${since}${count > 0 ? ` It affects ${count} ${count === 1 ? "item" : "items"} here.` : ""}`;
+// What the notice says: the planner's sentence, and since when. It gives no count: each affected row says so itself.
+export function conditionWords(condition: Condition): string {
+  return `${say(condition.says)}${condition.since ? ` Since ${dateTimeWithZone(condition.since)}.` : ""}`;
 }
 
-function ConditionNotice({ condition, count = 0 }: { condition: Condition; count?: number }) {
+function ConditionNotice({ condition }: { condition: Condition }) {
   return (
     <Notice tone={condition.tone} mb="md" icon={<IconCloudOff size={18} />} role="status" data-testid="condition" data-condition={condition.key}>
       <Text size="sm">
-        {conditionWords(condition, count)}
+        {conditionWords(condition)}
         {condition.url && /^https?:/.test(condition.url) && (
           <> <Anchor href={condition.url} target="_blank" rel="noreferrer" size="sm">{condition.label || "See its status"}</Anchor></>
         )}
@@ -66,12 +65,11 @@ function ConditionNotice({ condition, count = 0 }: { condition: Condition; count
 }
 
 // The notices for what a page shows: one for each condition that affects any of it. `otherwise` shows when there is
-// none. A page about one task gives no count, since it would only say 1.
+// none.
 export function NoticesFor({ otherwise = null, ...shows }: Shows & { otherwise?: ReactNode }) {
-  const found = useConditions().map((condition) => ({ condition, ...affected(condition, shows) })).filter((each) => each.here);
+  const found = useConditions().filter((condition) => here(condition, shows));
   if (!found.length) return <>{otherwise}</>;
-  const one = !shows.all && !shows.goals && !shows.repos && shows.tasks?.length === 1;
-  return <>{found.map(({ condition, count }) => <ConditionNotice key={condition.key} condition={condition} count={one ? 0 : count} />)}</>;
+  return <>{found.map((condition) => <ConditionNotice key={condition.key} condition={condition} />)}</>;
 }
 
 // The notices over every page: what affects everything. The first two have their own source, since they must show
