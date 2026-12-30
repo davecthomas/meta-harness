@@ -106,9 +106,10 @@ Deduplicate by task, attempt and failure ID. A task contributes at most once to 
   Release the link when work resumes, ends by choice, succeeds or changes cause. Cover retries and restarts outside `set_status` too.
 - The task service publishes a versioned change and provides a batched current read through `clients.tasks()`.
   The planner reconciles by revision on each health pass. A first confirmed block opens High even if the log arrives later.
-  A late report cannot restore a released block. If a confirmed Muxxy block lacks a link, show one high unlinked-impact action for that task.
+  A late report cannot restore a released block. If a confirmed Muxxy block lacks a link, show one high problem for that task.
   Include waiting tasks without a stop record. Read current blocks independently of the link table so missing links remain visible.
-  Keep it until linked or released. It cannot authorize a guessed fix. Keep the existing task-based high rule until this path covers every writer.
+  Have the task service reconcile it by operation ID. Keep it visible until linked or released. Never guess a fix.
+  Keep the existing task-based high rule until this path covers every writer.
 
 ## Decision order
 
@@ -235,19 +236,19 @@ Keep existing issue links and distinct required actions visible. Split the card 
 Use this additional entry rule for generic defects and slow reads that miss the short tests.
 On a new failure, divide the preceding seven days into seven 24-hour windows ending at the close of that failure's minute.
 Use the same scoped key and measurement version. Exclude deploy noise, retries and incomplete windows.
-Count across quiet expirations. Discard evidence through a confirmed fix or an authoritative recovery.
+Count across quiet expirations and successful runs. Only a verified fix clears the earlier history of a pattern.
 
 - A defect qualifies in a window with at least one independent final failure.
 - A route qualifies in a window with at least one slow read and at least half its eligible reads slow, by count.
   Include fast reads. An empty window never qualifies.
-- If the latest window and at least two earlier windows qualify, open **High** for a human decision.
+- If the latest window and at least two earlier windows qualify, open **High** for investigation.
   A failure every four hours and a route with four slow reads out of four every six hours both qualify on the third day.
-  Offer one investigation per scoped pattern, even when filing is automatic. This rule alone never authorizes automatic filing, reopening or dispatch.
-  Evaluate automatic permissions without this rule or its priority. Show the highest priority action once.
-- Keep this reason for six hours from the last qualifying failure. A new qualifying failure renews it.
-  Evaluate the deadline against the source's settled reporting time, using the matched probe boundary for the edge.
-  Apply a renewal at the deadline before demotion. A stalled source follows the Unknown rule.
-  End it earlier on confirmed recovery. Then recompute from the other rules. Do not notify again for the same episode and action.
+  Start one investigation per scoped pattern. First check recent changes, related work and the evidence for the affected operation.
+  This rule alone never authorizes automatic filing, reopening or dispatch. Evaluate those permissions without this rule or its priority.
+- Keep the investigation until a person decides, a fix passes verification or fewer than three qualifying days remain in the last seven.
+  Count only evidence still inside the week. A stalled source follows the Unknown rule. Reassess after the missing intervals arrive.
+  Keep the same investigation across quiet periods. A repeat neither cancels a timed dismissal nor sends another notification.
+  An unresolved decision from 2 a.m. must still be there at 9 a.m. Recompute the remaining rules when the investigation ends.
   Missing weekly history never stops the short tests from detecting a problem.
 
 ## Other signals
@@ -302,14 +303,32 @@ A change in severity, configuration or policy grants no permission to spend, mer
 
 ## What needs a person
 
-The decision returns an action code or none, its owner, allowed commands, the recommendation and the reason.
-An active, undismissed problem needs attention only for a current human action:
+**Needs you is the last step.** Keep a current fault visible in Health while Muxxy works on it.
+Priority sets how soon the system responds. It never assigns the work to a sysadmin.
+The decision returns who owns the next step, what they can do, why, and when to check again.
 
-- Repair a setting, restore an internal service, reconcile missing evidence or address a critical block.
-- Investigate a slow, steady repeat or a confirmed block that lacks a link to its cause.
-- Decide on a high defect when filing requires approval, a check cannot decide or automatic filing failed.
-  A normal defect with no confirmed impact remains in Active without an ask.
-- Resolve an outstanding repair step or a hold on a fix. Keep existing safety checks on who can send or start it.
+1. Recheck the affected operation. A successful retry clears that instance. Check for a matching issue, task, fix or deploy.
+   Follow existing work through verification. Never ask to file another copy. A frequent optional suggestion cannot hide a repair decision.
+2. Try the safe next step within existing permissions, retry limits and budgets. Record the attempt, outcome and next deadline.
+   A queue limit, cooldown, pending check, external outage or deployment wait belongs to Muxxy. Do not ask someone to press Retry.
+   On a lost reply, look up the original request before retrying. A missed retry deadline goes to the service that owns the pass.
+3. If the code check was inconclusive, compare its inputs with the current episode. Never carry an old verdict into a new episode.
+   Gather the current failure, affected work, matching version and previous attempts before checking again.
+   Recheck once per changed set of material evidence, within the existing limits. A new timestamp alone changes nothing.
+   If the result still cannot support a repair, keep watching unless a person can make a specific decision.
+4. With automatic filing on, file a confirmed eligible defect once. Follow its issue through the existing Self-healing system goal.
+   Reconcile a missing label or assignment before escalating. Do not create a goal, raise a budget, override a hold or change approval settings.
+   With filing off, respect that choice. Never ask someone to file every high defect by hand because the feature is off.
+5. Ask a person only when progress requires their authority or judgment. Examples include granting a missing permission,
+   approving a confirmed fix under manual filing, or choosing between different repairs after a failed attempt.
+   Group all issues that need the same permission into one request to grant it.
+   Before asking to send a repair again, identify what changed since the last attempt. Keep safety holds intact.
+
+For each request, state what remains broken, what Muxxy tried, why it stopped and the decision that would let it continue.
+Record the action, owner, episode, evidence, attempts and reason no safe automatic step remains. Never show a generic request to investigate a log.
+If Muxxy can proceed again, remove the request immediately and resume the work. Never wait for a person to dismiss it.
+An urgent safety alert, including confirmed event loss or a critical block, goes out immediately even during recovery.
+Keep unlinked blocks and lost coverage visible. A safety alert and a request for a decision are separate.
 
 Apply the code verdict to filing only. `unsure` cannot create a need on its own.
 `not_a_bug` prevents automatic defect filing. Neither verdict can clear a live operational failure.
@@ -352,7 +371,9 @@ An already running attempt may finish. Expiry never closes a ticket, cancels run
 ## Verify a fix
 
 Start a separate clock when the fix deploys. Use only observations of the same scope on versions that contain the fix.
-Require 24 covered hours. Persist credited time, the last settled interval and test results across passes, restarts and retention windows.
+Require at least 24 covered hours. For an intermittent fault, also exceed its longest observed gap between qualifying failures.
+Save that gap from the covered history before deployment. A failure every two days needs more than 48 covered hours.
+Persist credited time, the last settled interval and test results across passes, restarts and retention windows.
 Pause for deploys and recoverable gaps. Resume after deploys and replay recovered intervals once.
 Restart after an irrecoverable gap or a qualifying failure. Discard test evidence through that boundary.
 Never verify with outstanding impact, unresolved loss or missing coverage.
@@ -363,8 +384,8 @@ Never verify with outstanding impact, unresolved loss or missing coverage.
   A sparse or inconclusive sample waits for traffic without erasing credited time.
 - **Scheduled job, setup or outage.** Require a successful execution or matching passing check. A new failed check restarts the clock.
 - **Defect.** A matching final failure restarts the clock. Require a successful repeat or a passing registered test against the deployed version.
-  For a log-only defect with no registered direct check, verify after the covered quiet day. Preserve the existing tracker close rules.
-  Record `quiet_only` and say "No repeat in 24 monitored hours" separately from a tested fix.
+  For a log-only defect with no registered direct check, wait for the full covered period. Preserve the existing tracker close rules.
+  Record `quiet_only` and the actual duration without a repeat separately from a tested fix.
 
 A registered check that never ran or stopped answering cannot use the quiet fallback.
 Pending verification alone asks nothing of a person. Expiry alone never verifies a fix.
@@ -472,10 +493,13 @@ Use today's `applies`, priority, dismissal, setup, filing and hold records. Have
 `planner/actions.for_health` consume that result. Keep `planner/needs.py` as the source for Needs you.
 An optional File issue button or `unsure` verdict alone no longer puts a normal suggestion on either list.
 Keep the button on the detail page. Preserve current high decisions, setup and internal failures, SEND holds and failed repairs.
+Leave the automatic filing queue to the next pass. An untried item needs no help.
+Group matching decisions only after evaluating each report. Keep separate decisions on different issues.
 
 Apply the rule to existing rows on rollout. Refresh Health and Needs caches and counts without waiting for another sighting.
 Show rows with `applies=false` under Expired with their existing reason. Exclude them from All open.
-Do not reclassify a quiet route from warning age, delete notices, change filing permissions or trigger notifications.
+Do not reclassify a quiet route from warning age, delete notices, change filing permissions or notify about a list refresh.
+A repair decision previously hidden by a suggestion can notify once.
 Before release, compare both lists on the same saved cases. Every removed ask must lack a current human action.
 
 ### Collect the evidence
@@ -496,6 +520,9 @@ Start the four-week comparison when each required source has complete inputs. Ma
 Only the live policy may notify, file or start work. The attention fix stays live throughout.
 
 Record disagreements by signal, service, reason and policy version. Compare daily attention counts, time waiting, duplicate asks and detection delay.
+Audit every Health request in Needs you. Count how many resolved before a person acted, how many needed authority only a person held,
+and how many Muxxy could have handled with its existing tools. For each avoidable request, add a replay before changing the rule.
+Track overdue recovery work and missed blockers alongside these counts. Hiding requests alone is not an improvement.
 Check missed blocks against task records and early expirations against actual requests and scheduled runs.
 Measure returns within one, six and 24 hours and at the next scheduled run. Count only cases with complete follow-up.
 A recurrence alone does not establish a missed incident.
@@ -523,9 +550,13 @@ Cover exact boundaries and both sides, including:
   At exactly 500 ms a read is fast. Equal weights at 10% meet the rate test.
 - Two slow reads seconds apart across an interval boundary stay Watching. A sustained 15-minute slowdown after 9,000 fast reads opens Active.
   Ten fast reads plus 990 failures cannot establish recovery. A producer that dies before its final report leaves a gap.
-- A defect every four hours and four slow reads out of four every six hours each reach a person on the third qualifying day.
-  Check the six-hour demotion, no automatic filing or reopening and one ask. A delayed renewal at exactly six hours keeps the same ask.
-  Fast traffic, duplicate retries and a prior recovery cannot supply missing days.
+- A defect every four hours and four slow reads out of four every six hours each start one investigation on the third qualifying day.
+  Check the overnight case, successful runs between failures, a timed dismissal, the oldest day dropping out and a verified fix.
+  No repeat alone files or reopens an issue. A 48-hour gap prevents verification at 24 and 48 covered hours.
+- When a pass can file only three of four issues, the next pass handles the fourth without asking. A temporary refusal succeeds on retry.
+  A permanent permission problem affecting ten issues asks once. A prior inconclusive check cannot trigger a new request.
+  A frequent optional suggestion cannot hide Send or a reopen decision. A matching fix in progress prevents duplicate filing.
+  A failed repair with no new evidence never starts another paid attempt. A critical block alerts immediately during a retry.
 - An idle edge scales to zero between probes. Compare complete empty reads with a missing last measurement, a failed page and an overdue probe.
   Drop a stream's start measurement. The interval stays provisional until the platform record exposes the gap.
   A slowdown at only one boundary cannot start automatic work. A sustained one at both still needs all other permissions.
