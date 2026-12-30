@@ -3395,15 +3395,23 @@ The planner holds the conversation (`planner/talk.py`). A person's console opens
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
 - **Frames.** Sound is bytes both ways. The console sends `pages` first (the pages it can open for the person),
-  then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `form`
-  (the open page's form, null once it has none), `opened` and `filled` (what came of a page to open and a form to
-  fill in) and `end`. The planner sends `started` with the sample rates and the time limit, then the gateway's own
-  `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, an
-  `understood` frame for each thing Muxxy understood, a `suggest` frame after each tool call, `ask` and `answered`
-  around a question, `open` and `fill` for a page and a form, and last one `ended` frame before it closes the
-  socket. Each side ignores a frame it does not know, so an old console and a new planner run side by side.
-- **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
-  gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
+  then `text` (words typed, or a suggestion pressed), `page` (the page the person has open), `form` (that page's
+  form, null once it has none), `opened` and `filled` (what came of a page to open and a form to fill in) and
+  `end`. A `page` frame holds the page's `address` (its path, with `?tab=` for the open tab), its `title`, and
+  the ids of the `goal` and the `task` in its path. The planner sends `started` with the sample rates and the
+  time limit, then the gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and
+  `turn_end` frames as they are, an `understood` frame for each thing Muxxy understood, `suggest` frames with
+  things to say, `ask` and `answered` around a question, `open` and `fill` for a page and a form, and last one
+  `ended` frame before it closes the socket. Each side ignores a frame it does not know, so an old console and a
+  new planner run side by side.
+- **The person speaks first.** The planner sends the model no words of its own, so Muxxy says nothing until the
+  person does. The console offers things to say about the open page meanwhile (What to say next, below).
+- **The open page** (`planner/talk_page.py`). The `pages` frame lists each page's address as a pattern, such as
+  `/tasks/:task?tab=spend`. The module reads those patterns both ways: it fills in the ids of a page to open, and it
+  finds the ids in the address of the page that is open. The planner matches a `page` frame's address against the
+  pages of the conversation, a tab's own before its page's, and keeps the page's label, what it shows and the goal
+  or the task on it (`Session.page`). A page the list lacks, and one from a console that sends no address, is known
+  by the frame's title and ids. Only a `page` frame changes this record, so it holds whatever Muxxy speaks of.
 - **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
   `talk-with-muxxy`, then the planner's voice. They are passed to `ai.converse` as a rendered prompt, so each
   record of the conversation's cost names the prompt and its text, as a single call's does. The planner stops at
@@ -3419,7 +3427,15 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `goals` | The person's open goals, newest first: how many, and the first eight by title with where each stands | The goal list's rows |
   | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs | The goal's row, its tasks, the needs list |
   | `plan` | One goal's plan: its tasks by title, what it may spend, its open questions, what it asks now with its buttons' labels, and its review's open findings | The plan as its page shows it |
-  | `task` | One task: its stage, whether it has a pull request and what it needs | The Task API, the needs list |
+  | `task` | One task: its stage, why it waits in the sentence its row serves, whether it has a pull request, what it has cost and what it needs | The Task API, the needs list |
+  | `page` | The page the person has open and what it shows, the `task` or the `goal` tool's answer about the one on it, and what the person can ask, open and do there (`offers`) | The `page` frame, those tools, the catalog |
+  | `find` | The entries that fit what the person wants, by meaning, or by words when no embedding can be made | The catalog |
+
+  The catalog (`planner/talk_catalog.py`) holds the routes each service can be asked for by voice and the pages of
+  the conversation. `find` and `page` give a sysadmin's entry only to a sysadmin, and only the pages the person may open.
+  `page` gives the entries that take the page's own goal or task, up to 40: the questions first, then the pages, then
+  the changes, those that run at once before the rest. `more` counts what is left out, which `find` still finds. A task's cost is the total its spend route adds up,
+  and is left out for a person who may not see it.
 
   What a goal or a task needs comes from the needs list, never from its own fields. When the person has dealt
   with a need and it has left the list, "next" goes on from where that need stood. Every call is answered once:
@@ -3427,9 +3443,13 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   on.
 - **Which goal or task.** A tool takes a name: the title, or the words the person used. One whose title is the
   name is it; else the only one the palette's search finds for the name. When several fit, the answer holds
-  their titles (`which`) and Muxxy asks which. With no name a tool answers about the one the conversation is
-  on: the goal or task a tool last spoke of, or the one on the person's open page since (the `page` frame). So
-  "this goal", "it" and "tell me more" need no name.
+  their titles (`which`) and Muxxy asks which. With no name a tool answers about the one the conversation is on:
+  the goal or the task a tool last spoke of, or the one on a page the person opened since. A page that shows no goal
+  or task, and a change of tab, leave the conversation where it was. When there is none, it answers about the one on
+  the open page. So "it" and "tell me more" need no name. The name `open page` always means
+  the one on the open page, whatever Muxxy last spoke of: "this task" and "the one I have open" use it. A task's page
+  has the task's goal too. When the open page shows no goal or task of that kind, the answer names the page and
+  Muxxy asks which one is meant. One function decides all of this for every tool (`talk_tools.meant`).
 - **A goal by voice** (`planner/talk_actions.py`). Muxxy creates a goal through the create route, as the person. One
   that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
   types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or
@@ -3455,53 +3475,50 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   A button that saves asks first. The first call returns a question, as `do` returns one for a change, and the button is
   pressed on a second call after a clear yes, on the version the question was about. The console holds the same rule: it
   presses such a button only when the frame says the person agreed.
-- **What to say next.** After each tool call the planner sends the console `suggest`: up to four short things
-  the person can say, from what the tool returned. After a need: "Tell me more" and "Next". After the goals:
-  one to ask about by title. After a goal: "What is in its plan?". After an answer that asks which: the titles.
-  The person can say anything else. Where the console runs commands, what the answer says the person can do
-  comes first, such as "Approve the plan", since saying it does it. After a command's question: "Yes" and "No".
-- **What the person tells Muxxy to do** (`planner/talk_commands.py`). The console has one list of commands
-  (`console/src/commands.ts`), and its first frame, `commands`, holds the ones a spoken caller can run: each
-  one's id, label, sentence, what it takes (`takes`) and may also be given (`may`), whether its button asks
-  first and whether it changes anything. A command that takes more than a goal, a task, an amount or words is
-  left out. The model gets one tool, `run`, whose description lists them and whose `command` is one of their
-  ids. One tool keeps what the model carries on every turn small, however many commands the console has. The
-  model's tools are set as its side opens, so the planner waits up to two seconds for that first frame; a
-  console that sends another frame first has no commands, and that frame is taken as any other.
-
-  The planner checks each call before the console sees it:
+- **What to say next.** The planner sends the console `suggest`: up to four short things the person can say. Until
+  the person speaks, they are about the open page: "How is this task doing?" on a task's page, "How is this goal
+  doing?" and "What is in its plan?" on a goal's, and "How are my goals doing?" on any other, each with "What needs
+  me?". They go out as the conversation opens and with each `page` frame. After a tool call they come from what the
+  tool returned. After a need: "Tell me more" and "Next". After the goals: one to ask about by title. After a goal:
+  "What is in its plan?". After an answer that asks which: the titles. What the answer says the person can do comes
+  first, such as "Approve the plan", since saying it does it. After a change's question: "Yes" and "No". The person
+  can say anything else.
+- **What the person asks, changes and opens** (`planner/talk_actions.py`). An entry `find` or `page` returned is used
+  by its id: `ask` calls a question's route, `do` makes a change through its route and `open` opens a page. The model
+  carries these few tools on every turn, however many routes the services have. A route is called under the
+  conversation's own `Work`, so it meets the row rules and checks a console call meets. The planner checks each call
+  first:
 
   | Check | A call that fails it |
   |---|---|
-  | The command is one the console sent | Is answered as an error |
-  | The person has spoken since the last command was asked or run: the gateway's `user_speech_ended`, or a `text` frame | Is answered as an error, so words a tool returned set off no second command |
-  | The goal or the task it is about is found as every tool finds one, and one the open page named by its id is read as the person | Is answered with `which`, `tell` or an error, and nothing runs |
-  | An amount is a number above zero, and words are not empty | Is answered with `tell`, and Muxxy asks for it |
+  | `find` or `page` returned the id in this conversation, and its kind is the tool's | Is answered as an error |
+  | For a change, the person has spoken since the last one was asked or made: the gateway's `user_speech_ended`, or a `text` frame | Is answered as an error, so words a tool returned set off no second change |
+  | The goal or the task it is about is found as every tool finds one | Is answered with `which`, `tell` or an error, and nothing runs |
+  | Each input is one the entry takes, and its value fits the input's kind, such as an amount above zero | Is answered with `tell` or an error, and Muxxy asks for it |
 
-  A command the console marks as one that asks first, and any command given an amount or words, comes back to
-  the model as a question (`ask`), and the console shows the same question (the `ask` frame: the command, what
-  it is given by id, and the title of what it is about). It runs on a second call that is the same, once the
-  person's own words are a clear yes. The planner reads those words itself (`planner/talk_yes.py`), since the
-  model can take a "no" or a noise for a yes. Any word of a no makes the answer a no, and nothing runs. Words
-  that are neither, such as a question or "yes, but", leave the question standing, and Muxxy asks again. The
-  words of something said aloud come as a `transcript` a moment after the person stops speaking, so the planner
-  waits up to four seconds for them, and words that never come are no yes. Words the person said before the
-  question never answer it, even when they come in after it. A press of Yes or No on the console
-  is a `text` frame, so one path runs a command. A question ends with an `answered` frame: when the command
-  runs, when the person says no, when another command follows, or when the person spoke and the model's answer
-  to that ended with nothing run.
+  A change comes back to the model as a question (`ask`), and the console shows the same question (the `ask` frame:
+  what will happen, what it is given, and the title of what it is about). A change its route marks `at_once`, such as
+  Pause, runs with no question, unless it was given an amount or words, deletes something or was matched by
+  words alone. The change a question holds is made on a second call with the question's id, once the person's
+  own words are a clear yes. The planner reads those words itself (`planner/talk_yes.py`), since the model can
+  take a "no" or a noise for a yes. Any word of a no makes the answer a no, and nothing runs. Words that are
+  neither, such as a question or "yes, but", leave the question standing, and Muxxy asks again. The words of
+  something said aloud come as a `transcript` a moment after the person stops speaking, so the planner waits up
+  to four seconds for them, and words that never come are no yes. Words the person said before the question
+  never answer it, even when they come in after it. A press of Yes or No on the console is a `text` frame, so
+  one path makes a change. A question ends with an `answered` frame: when the change is made, when the person
+  says no, when another change follows, or when the person spoke and the model's answer to that ended with
+  nothing made.
 
   The gateway ends a turn (`turn_end`) for every reply of the model's, so the next turn to end after the person
   speaks may not be the answer. They may say yes while Muxxy is still asking, and a reply that calls a tool ends
   its turn before the call's result is in. `planner/talk_turns.py` follows the frames and says which turn was the
   answer.
 
-  To run a command the planner sends `run` (the call's id, the command's id and what it is given), and the
-  console runs it as its palette does, then answers `ran` with whether it ran and, when it did not, why. The
-  call runs beside the model's frames, since the console takes its time and the person may speak meanwhile. A
-  console that says nothing for 30 seconds is told to the model as that. The model is then told what ran, where
-  the goal or the task stands now (the `goal` or the `task` tool's own answer) and the first thing that still
-  needs the person, so Muxxy says the result and goes on.
+  `find`, `ask`, `do`, `open` and `form` run beside the model's frames, since a route or the console takes its time
+  and the person may speak meanwhile. A console that has not said within 30 seconds whether a page opened is told to
+  the model as that. After a change the model is told where the goal or the task stands now (the `goal` or the
+  `task` tool's own answer) and the first thing that still needs the person, so Muxxy says the result and goes on.
 - **How it ends.** The `ended` frame holds `reason`, `says` (one sentence that says what to do) and `usd`, what
   the conversation cost.
 
@@ -3518,23 +3535,22 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   and the log line keeps it whole. When the person leaves, the planner still ends the gateway's side and waits
   for its last report of the cost.
 - **A lost gateway socket** is opened again once, with the last 40 things said as the gateway's `history`, before
-  the person is told. Muxxy does not open with its first words again. What a conversation cost is the sum over
-  its openings.
+  the person is told. What a conversation cost is the sum over its openings.
 - **What Muxxy understood** (`planner/talk_lines.py`). The planner writes one line for each tool call, and one
   for each time the person spoke (`user_speech_ended`, or a `text` frame) and the model's answer called no tool.
-  What Muxxy does to open a conversation has no line, since the person has said nothing yet. A line holds:
+  A tool call the model makes before the person has spoken has no line. A line holds:
 
   - the conversation's own id, a UUID the planner makes as the conversation starts, and the time;
-  - the tool, and for `run` the command's id and label;
+  - the tool, and for `ask`, `do` and `open` the sentence of the entry it used;
   - the goal or the task it was about: its kind, its id and the title on its own row;
   - how it ended, and the reason when it did not run;
-  - whether the command had an amount, and whether it had words.
+  - whether a change was given an amount, and whether it was given words.
 
   | `ended` | When |
   |---|---|
-  | `ran` | A command ran, a page opened, or a form was filled in |
-  | `asked` | A command came back as a question |
-  | `refused` | The planner or the console refused it: a command the console did not send, one the person had not spoken for, or one the console said no to |
+  | `ran` | A change was made, a page opened, or a form was filled in |
+  | `asked` | A change came back as a question |
+  | `refused` | The planner or the console refused it: an entry Muxxy had not found, a change the person had not spoken for, or a page the console did not open |
   | `failed` | A tool failed, or the console said nothing in time |
   | `answered` | A tool answered, or Muxxy replied with no tool call |
   | `unclear` | The answer asked the person for more (`which` or `tell`) |
@@ -3588,7 +3604,7 @@ The button is in the console's header beside Needs you, for every signed-in pers
 (`console/src/features/speech`). One press turns a conversation on and it stays on: nothing is held down.
 
 - **One conversation.** `conversation.ts` holds it and draws nothing: its state (`off`, `opening`, `listening`,
-  `speaking`, `ended`), the words so far with what was done between them, the question Muxxy waits on, what the
+  `speaking`, `ended`), the words so far with what Muxxy understood between them, the question Muxxy waits on, what the
   person can say next, and why it ended. `talk.ts` makes the console's one conversation on a real socket and the
   browser's sound. A test makes one on fakes (`fakeTalk.ts`). `TalkButton.tsx` and `TalkPanel.tsx` draw what it
   shows, and `TalkButton.tsx` hands it what the console can do for this person (`can`).
@@ -3608,7 +3624,8 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **Opening.** The console asks the browser for the microphone, then asks the edge for a ticket
   (`POST /auth/talk-ticket`, through `api.ticket`, as the event stream asks for its own) and opens
   `WS /v1/me/talk` on the address the ticket came with. The first frame it sends is `ticket`, which is null
-  locally, and the second is `commands`. A socket that closes before the planner's `started` frame is opened
+  locally, then `pages` and `page`. Once the planner answers `started`, the panel says "Listening" and shows what the
+  person can say. A socket that closes before the planner's `started` frame is opened
   again with a new ticket, four tries in all with the console's backoff, before the person is told. A browser
   does not say why a socket did not open, so a refused handshake is tried again like a lost connection.
 - **Sound** (`sound.ts`). The microphone's sound goes up the whole time, silence included, in pieces of 32 ms of
@@ -3620,40 +3637,26 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **Whose turn.** The state is `speaking` while Muxxy's voice plays and `listening` the rest of the time. The
   button's picture is a person and a robot face to face. The robot dims while the person speaks, from
   `user_speech_started` to `user_speech_ended`, and the person dims while Muxxy speaks.
-- **The commands sent** (`spoken.ts`) are the ones from the console's one list that this person may run and that
-  take nothing but a goal, a task, an amount or words. One the console does itself is left out: Talk is one, and
-  would end the conversation. Every one of a goal's moves goes, and the service refuses one the goal does not
-  offer now. Each goes as its id, label, sentence, what it takes and may be given, whether Muxxy asks first
-  and whether it changes anything. The planner opens the conversation once it has them.
-  Muxxy asks before every command that changes something, even one whose button does not ask, since a press is
-  never misheard. The exceptions run at once (`AT_ONCE`): another command puts each back, as Resume does Pause,
-  or it loses nothing and starts no new work of its own, as an update does. `spoken.test.ts` fails a command
-  that runs at once and is not on that list.
-- **Running a command.** On a `run` frame the console runs the command with what the frame gives it, through the
-  hook the palette uses (`useCommandRunner`, `console/src/runCommand.ts`), and asks nothing: the planner has the
-  person's yes. Commands run one at a time, in the order they came. Each `run` is answered with one `ran` frame,
-  once the page shows the result. For one that did not happen the frame holds the sentence a page shows for that
-  failure: why, then what to do next. A command the console did not send, one lacking something it takes, one that
-  would open a page outside the console (the browser blocks a new tab that no press opened), and one still waiting
-  when the person ends the conversation are answered the same way and do not run.
-- **A question.** On an `ask` frame the panel shows what will happen: the command's label, the goal or the task it
-  is for, the amount (`display.ts`) or the words, and what the command's own question says. Its two buttons are the
-  words the command's button asks with, or the button's own label, and "No". They send "Yes" and "No" as `text`
-  frames, and wait after one press until the question goes. It goes on `answered` and when the conversation ends.
-  While it shows, the planner's Yes and No are not offered among what to say.
-- **What was done** shows as a line among the words, where the command ran: "Done", the command's label and the title
-  of what it was for, from the row every page shows. A command that opened a page says "Opened", and one that did
-  not run says "Failed" and why. A command under way when the conversation ends still gets its line.
+- **The pages sent** (`pages.ts`) are every navigation entry, every page a feature names and every tab of a goal, a
+  task, the repos and the users. Each goes with its label, what it shows, the phrases that ask for it, its address and
+  whether this person may open it. `pages.test.ts` fails an address in a shape the planner does not read.
+- **Opening a page.** On an `open` frame the console goes to the address as a link does, and answers with an `opened`
+  frame that says whether it did. It opens only a page of its own that this person may open.
+- **A question.** On an `ask` frame the panel shows the goal or the task it is about, each input it was given
+  (`spoken.ts`) and what will happen. Its two buttons send "Yes" and "No" as `text` frames, and wait after one press
+  until the question goes. It goes on `answered` and when the conversation ends. While it shows, the planner's Yes
+  and No are not offered among what to say.
 - **The panel** under the button says "Listening" or "Muxxy is speaking". It shows the words of both sides,
   newest last, in no live region, since Muxxy says its words aloud. Under "You can say" it offers up to four
   buttons from the planner's `suggest` frame, and a press on one sends its words as a `text` frame.
 - **What Muxxy understood** shows among the words as it happens, in the sentence of the planner's `understood`
-  frame. A command the console ran already has its line, so the frame for the same call adds none. The person's
+  frame. The person's
   Settings page lists the lines of their newest 50 conversations (`UnderstoodSection.tsx`, from
   `GET /v1/me/talk/log`), with a mark by each thing that did not happen. Someone who has never talked with Muxxy
   has no such section.
-- **The open page.** The console sends a `page` frame with the page's title and the goal or task it shows,
-  right after the commands and whenever either changes.
+- **The open page.** The console sends a `page` frame with the page's address, its title and the goal or task in its
+  path, right after the pages and whenever the page, its tab or its title changes. The address keeps the `tab` of the
+  page's query and nothing else of it.
 - **Ending.** A second press gives the microphone back at once, sends `end` and waits up to eight seconds for
   the planner's `ended` frame. The panel then shows that frame's sentence and what the conversation cost, written
   as every amount is (`display.ts`). Signing out and closing the page end the conversation too. A connection lost
@@ -6255,8 +6258,7 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   settings, while it is open) or `follow_up` (What's left), so the palette offers none of them to a sysadmin reading
   another user's goal, whose row lists no move. The service refuses one that does not apply now. A caller with no button of the command's own runs it through one hook
   (`useCommandRunner`, `console/src/runCommand.ts`): the palette, after the command's question when its button asks
-  first (`ConfirmDialog`), and a spoken conversation, after the planner has asked
-  ([The console's Talk button](#the-consoles-talk-button)). The hook opens a page, runs a send through `useAction`
+  first (`ConfirmDialog`). The hook opens a page, runs a send through `useAction`
   (its `outcome` gives the caller the failure) and does what the console does itself.
   Every send a goal's, a plan's, an issue's, a task's or a System health problem's button runs is a command
   (`features/goals/goalCommands.ts`, `planCommands.ts`, `issueCommands.ts`, `features/tasks/taskCommands.ts`,

@@ -12,9 +12,9 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations, remote
-from meta_harness.planner import talk_actions, talk_lines, talk_tools
+from meta_harness.planner import talk_actions, talk_lines, talk_page, talk_tools
 from meta_harness.work import Work
-from planner.test_talk import ANA, Gateway, _frame, _until_turn_end, served  # noqa: F401
+from planner.test_talk import ANA, Gateway, _asks, _frame, _opened, served  # noqa: F401
 from planner.test_talk_tools import GOALS, Tasks, _search, session  # noqa: F401
 
 ANA_EMAIL, BO_EMAIL = "ana@example.test", "bo@example.test"
@@ -25,9 +25,9 @@ WORDS, AMOUNT, NAME = "Skip the cache for the nightly job", 73.25, "the slow one
 
 
 class Saying:
-    """The gateway's side of a conversation whose model answers each thing the person says (and Muxxy's own
-    opening words) with the calls listed for it, one after another (a call's input may be a function of this gateway), then speaks and ends its turn. Sound from the
-    person is their speech: the gateway says it ended, then the model answers it."""
+    """The gateway's side of a conversation whose model answers each thing the person says with the calls listed for
+    it, one after another (a call's input may be a function of this gateway), then speaks and ends its turn. Sound
+    from the person is their speech: the gateway says it ended, then the model answers it."""
 
     def __init__(self, *turns: list[tuple[str, dict]]) -> None:
         self.wire = remote.Staged(self.react)
@@ -111,11 +111,11 @@ def _yes(saying) -> dict:
     return {"id": saying.results[-1]["result"]["ask"]["id"]}
 
 
-def _turn(ws, says: str | bytes | None = None) -> list:
+def _turn(ws, says: str | bytes) -> list:
     """Sends what the person says, then takes each frame up to the end of Muxxy's turn."""
     if isinstance(says, bytes):
         ws.send_bytes(says)
-    elif says is not None:
+    else:
         ws.send_json({"type": "text", "text": says})
     got = []
     while True:
@@ -141,10 +141,10 @@ def test_a_checked_call_writes_one_line_with_what_it_was_about_and_how_it_ended(
     routes,
 ):
     pause = {"id": PAUSE["id"], "goal": "Export button"}
-    gateway = Saying([], [("do", pause), ("do", pause)])
+    gateway = Saying([("do", pause), ("do", pause)])
     with served(gateway, tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        assert ws.receive_json()["type"] == "started"
-        frames = _turn(ws) + _turn(ws, "Pause the export button goal, then pause it again.")
+        _opened(ws)
+        frames = _turn(ws, "Pause the export button goal, then pause it again.")
         assert _end(ws)["reason"] == "you"
     ran, refused = [line for _, line in talk_lines_in_memory]
     assert (ran.tool, ran.label, ran.ended) == ("do", "Pauses the goal.", "ran")
@@ -162,8 +162,8 @@ def test_a_checked_call_writes_one_line_with_what_it_was_about_and_how_it_ended(
 def _with_words(ws) -> list:
     """The person asks for a change in their own words and says yes to it, then asks for more budget: two
     questions and one command run."""
-    assert ws.receive_json()["type"] == "started"
-    frames = _turn(ws)
+    _opened(ws)
+    frames = []
     for says in ("Change the slow one: skip the cache for the nightly job.", "Yes.", "Give it $73.25 more."):
         frames += _turn(ws, says)
     assert _end(ws)["reason"] == "you"
@@ -171,7 +171,7 @@ def _with_words(ws) -> list:
 
 
 CHANGE = {"id": CHANGE_ROUTE["id"], "goal": NAME, "words": WORDS}
-WITH_WORDS = ([], [("do", CHANGE)], [("do", _yes)], [("do", {"id": RAISE_ROUTE["id"], "goal": NAME, "amount": AMOUNT})])
+WITH_WORDS = ([("do", CHANGE)], [("do", _yes)], [("do", {"id": RAISE_ROUTE["id"], "goal": NAME, "amount": AMOUNT})])
 
 
 def test_a_change_with_words_or_an_amount_writes_a_line_that_holds_neither(served, talk_lines_in_memory, routes):  # noqa: F811
@@ -193,12 +193,10 @@ def test_a_change_with_words_or_an_amount_writes_a_line_that_holds_neither(serve
 
 
 def test_a_reply_with_no_tool_call_writes_a_line_that_names_no_command(served, talk_lines_in_memory):  # noqa: F811
-    with served(Saying([], [], [])).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        assert ws.receive_json()["type"] == "started"
-        opening = _turn(ws)
+    with served(Saying([], [])).websocket_connect("/v1/me/talk", headers=ANA) as ws:
+        _opened(ws)
         typed, spoken = _turn(ws, "Thanks, that is all."), _turn(ws, b"\x05\x06")
         assert _end(ws)["reason"] == "you"
-    assert _understood(opening) == [], "Muxxy's own opening words are not the person speaking"
     lines = [line for _, line in talk_lines_in_memory]
     assert [(line.tool, line.command, line.label, line.about_id, line.ended) for line in lines] == [
         ("", "", "", "", "answered")
@@ -226,9 +224,8 @@ def test_a_line_the_person_saw_is_kept_when_they_end_the_conversation_at_once(
         await keep(work, line)
 
     monkeypatch.setattr(talk_lines, "keep", late)
-    with served(Saying([], calls), tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        assert ws.receive_json()["type"] == "started"
-        _turn(ws)
+    with served(Saying(calls), tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
+        _opened(ws)
         ws.send_json({"type": "text", "text": "Change the slow one."})
         while (shown := ws.receive_json())["type"] != "understood":
             pass
@@ -244,13 +241,10 @@ def test_a_line_that_cannot_be_kept_leaves_the_conversation_running(served, monk
 
     monkeypatch.setattr(talk_lines, "_write", broken)
     with served(Gateway()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.receive_json()
-        frames = _until_turn_end(ws)
-        ws.send_json({"type": "text", "text": "Next."})
-        frames += _until_turn_end(ws)
+        _opened(ws)
+        frames = _asks(ws, "Next.")
         assert _end(ws)["reason"] == "you"
     # The person still saw what Muxxy understood, and each failure is logged under the line's own name.
-    # Muxxy read the needs list to open the conversation too, and that call has no line.
     assert [frame["tool"] for frame in _understood(frames)] == ["needs"]
     assert caplog.text.count(f"the {talk_lines.KEEPING} pass failed") == 1
 
@@ -273,6 +267,8 @@ async def test_each_way_a_question_ends_is_one_sentence_for_the_person(session):
     assert (line.about_kind, line.about_id) == ("task", "t-1")
     line = await asked("needs", {})
     assert (line.about_id, line.says) == ("g-1", "Understood a question about what needs you, and answered it.")
+    session.page = talk_page.Open("Tasks", "Every task.")
+    assert (await asked("page", {})).says == "Understood a question about the page you have open, and answered it."
     line = await asked("goal", {"name": "Export"})
     assert line.says == "Understood a question about a goal. Asked you for more."
     line = await asked("launch", {})

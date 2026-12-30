@@ -497,11 +497,13 @@ export const TOPICS: Topic[] = [
     slug: "talk",
     title: "Talk with Muxxy",
     blocks: [
-      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone. Muxxy says what needs you first. Press again to end the conversation. The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
+      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone, then speak. Press again to end the conversation. The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
       {
         kind: "list",
         items: [
-          "Ask about a goal, a plan or a task by its name. Say \"this goal\" for the one on the open page.",
+          "Ask \"What needs me?\" to hear how many things need you, and the first one.",
+          "Ask about the page you have open. Say \"How is this task doing?\" or \"What can I do here?\"",
+          "Ask about any other goal, plan or task by its name.",
           "Ask for any page by name, such as \"Open the logs\". Muxxy opens it if you may.",
           "Say what to do, such as \"Pause it\" or \"Merge the task\".",
           "Say \"Make a new goal\". Muxxy opens New goal, asks for what it needs and fills in the form as you answer. You can also click and type. Muxxy saves the goal only after you say yes.",
