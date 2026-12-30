@@ -978,8 +978,8 @@ def _due(now: datetime) -> list[str]:
 
 
 def _left(now: datetime) -> list[str]:
-    """Marks each high defect a pass left suggested, so Needs you asks the sysadmin to file it, but one whose check
-    found no fault or could not tell. Returns the problems marked now."""
+    """Record high defects still in the automatic queue. A pass can leave one without ever trying it.
+    Return only newly marked problems, excluding checks that ruled out a fault or could not tell."""
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
@@ -1000,8 +1000,8 @@ async def file_due(
     now: datetime | None = None,
 ) -> list[str]:
     """With `file_issues` automatic, files each suggested high defect its check calls a bug (health/assess.py).
-    Returns the refs filed. One that fails is logged and tried again after RETRY_AFTER; each left unfiled is marked
-    and recorded, for Needs you."""
+    Returns the refs filed. One that fails is logged and tried again after RETRY_AFTER. The Health page
+    tracks what remains in the queue separately from failures."""
     now = now or datetime.now(UTC)
     if mode(health) != AUTOMATIC:
         return []

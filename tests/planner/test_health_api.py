@@ -442,9 +442,7 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
     assert client.post("/v1/sysadmin/health/sig-none/file", headers=ROOT).status_code == 404
 
 
-def test_with_automatic_filing_only_a_high_problem_a_pass_left_unfiled_is_asked_with_why(
-    filing_on, monkeypatch
-) -> None:
+def test_automatic_filing_asks_about_a_refusal_but_not_the_queue(filing_on, monkeypatch) -> None:
     from dataclasses import replace
 
     from meta_harness.health import settings as health_settings
@@ -457,8 +455,17 @@ def test_with_automatic_filing_only_a_high_problem_a_pass_left_unfiled_is_asked_
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     assert not any(n["action"] in ("file_health_issue", "check_health") for n in needs)
     with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.health_problem SET auto_seen_at = now() WHERE signature = 'sig-err'")
+    _limit_passed()
+    rows = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    queued = next(p for p in rows if p["signature"] == "sig-err")
+    assert queued["priority"] == "high" and queued["filing_waits"] and not queued["attention"]
+    assert "file_issue" in queued["buttons"]
+    needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
+    assert not any(n["action"] in ("file_health_issue", "check_health") for n in needs)
+    with db.connect(autocommit=True) as conn:
         conn.execute(
-            "UPDATE planner.health_problem SET auto_seen_at = now(), filing_error = 'the tracker refused the issue: "
+            "UPDATE planner.health_problem SET filing_error = 'the tracker refused the issue: "
             "no such project' WHERE signature = 'sig-err'"
         )
     _limit_passed()

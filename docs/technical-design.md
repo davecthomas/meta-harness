@@ -5842,13 +5842,13 @@ both raises an error.
   unreadable kill switch or spend holds every start and is logged once per outage. Turning `auto_start` off starts
   nothing new and stops nothing running. A sysadmin goal's budget and
   repo come from the system, and its level changes as any goal's does: `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
-  A logged problem is a need only as a decision (`actions.for_health`): `file_health_issue`, "File the issue", for
-  each high suggested defect while filing is by the button, and with automatic filing for one a pass failed to
-  file or left unfiled, with why; `start_health_goal`, "Fix it", or "File and fix it" while the problem has no issue (`store.fix_label`), for each high defect, or problem filed again after a merged fix, whose row offers Fix it, while
-  filing is on (with `auto_start` high, only one whose automatic start a limit held, naming the limit), or, while the task policy keeps no slot for System health, one `fix_task_policy` whose button opens
-  the task policy; while filing is off, one `check_health` for the high
-  defects nobody dismissed or filed; and a `check_health` for each problem with one of Muxxy's own systems in the
-  last day.
+  Needs you (`actions.for_health`) asks whether to file a high defect when filing needs approval, a check
+  cannot decide or filing failed. An automatic pass takes up to three problems. The next pass takes queued
+  work without asking a person. A closed issue that comes back with an inconclusive check still needs a
+  decision. An open issue on hold offers Send to the self-healing goal. An optional suggestion cannot hide
+  either decision, even when another service logged it more often for the same task. With filing off,
+  one `check_health` covers high defects nobody dismissed or filed. Each of Muxxy's own systems with a
+  current problem in the last day gets one `check_health`.
   `tests/health/test_marks.py` fails a warning or an error that says nothing of what it means.
 - **Sysadmin goals** (`health/goals.py`): only this code makes one, for a kept problem and its issue picked by ref.
   Its owner and creator are `system`, a name the users' store and the edge refuse to any person. Its source is

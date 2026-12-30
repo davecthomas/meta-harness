@@ -1966,9 +1966,10 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
 def for_health(found: list[dict], filing: str) -> list[dict]:
     """Group the Health page's requests for Needs you, using the same rows and filing permissions."""
     own, high, to_file, to_send = [], 0, [], []
-    for problem in found:
-        action = policy.action(problem, filing)
-        if action is None or action == "card" or _said_by_another(problem, found):
+    # Pick the requests before grouping. A more frequent log with no request cannot answer one.
+    decisions = [(row, policy.action(row, filing)) for row in found]
+    for problem, action in decisions:
+        if action is None or action == "card" or _said_by_another(problem, action, decisions):
             continue
         if isinstance(action, outside.System):
             own.append((problem, action))
@@ -2019,12 +2020,11 @@ def for_health(found: list[dict], filing: str) -> list[dict]:
 _SAME_FAILURE = timedelta(minutes=5)
 
 
-def _said_by_another(problem: dict, found: list[dict]) -> bool:
-    """Whether another problem on the list is the same failure, logged by another service: it names every task
+def _said_by_another(problem: dict, action: policy.Action, decisions: list[tuple[dict, policy.Action | None]]) -> bool:
+    """Whether another request covers the same decision and failure: it names every task
     this one names, was last seen within minutes of it, and was logged more often (or as often, and sorts first).
     One task's failure is logged by the task service, the run service and the Task Manager, each under its own
-    signature, and asked three times (2026-12-04). The one asked about stands for the rest, whatever its state:
-    the Health page still lists each."""
+    signature, and asked three times (2026-12-04). Sending or reopening a specific issue settles only that issue."""
     tasks = set(problem.get("tasks") or [])
     if not tasks or problem.get("kind") != "defect":
         return False
@@ -2039,16 +2039,21 @@ def _said_by_another(problem: dict, found: list[dict]) -> bool:
             return None
 
     at = seen(problem)
-    for other in found:
-        if other is problem or other.get("kind") != "defect" or other.get("state") == "dismissed":
-            continue
-        # Only one at the same priority stands for it: a normal one is asked about nowhere.
-        if other.get("priority") != problem.get("priority"):
+    for other, ask in decisions:
+        if other is problem or other.get("kind") != "defect":
             continue
         then = seen(other)
         if at is None or then is None or abs(at - then) > _SAME_FAILURE:
             continue
-        if tasks <= set(other.get("tasks") or []) and weight(other) > weight(problem):
+        if not tasks <= set(other.get("tasks") or []):
+            continue
+        if action == "file" and problem.get("state") == "suggested" and policy.has_issue(other):
+            return True
+        if ask != action or other.get("priority") != problem.get("priority"):
+            continue
+        if (other.get("issue") or {}).get("ref") != (problem.get("issue") or {}).get("ref"):
+            continue
+        if weight(other) > weight(problem):
             return True
     return False
 

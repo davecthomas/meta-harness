@@ -15,6 +15,19 @@ def applying(problem: dict[str, Any]) -> bool:
     return problem.get("applies") is not False
 
 
+def has_issue(problem: dict[str, Any]) -> bool:
+    """A current open issue or a fix underway covers a duplicate filing, never a repair decision."""
+    issue = problem.get("issue") or {}
+    return (
+        applying(problem)
+        and problem.get("kind") == rules.DEFECT
+        and problem.get("state") in (rules.FILED, rules.FIXING, rules.FIX_MERGED)
+        and bool(issue.get("ref"))
+        and not issue.get("missing")
+        and not issue.get("closed_as")
+    )
+
+
 def action(problem: dict[str, Any], filing: str) -> Action | None:
     """Return the human action, if any. An optional filing button is not a request."""
     state, kind = problem.get("state"), problem.get("kind")
@@ -24,13 +37,13 @@ def action(problem: dict[str, Any], filing: str) -> Action | None:
     if kind == rules.DEPLOY:
         return "card" if failed else None
 
+    buttons = problem.get("buttons") or ()
+    if "send" in buttons and filing != "off":
+        return "send"
     system = outside.classify(str(problem.get("message") or ""))
     ours = system is not None and system.ours
     if ours and (problem.get("counts") or {}).get("day"):
         return system
-    buttons = problem.get("buttons") or ()
-    if "send" in buttons and filing != "off":
-        return "send"
     if state in (rules.FIXING, rules.FIX_MERGED, rules.VERIFIED):
         return "card" if failed else None
     verdict = (problem.get("check") or {}).get("verdict")
@@ -43,8 +56,12 @@ def action(problem: dict[str, Any], filing: str) -> Action | None:
             return "file"
         if state == rules.FILED:
             return "card"
-        if high and (filing == "ask" or problem.get("filing_error") or problem.get("filing_waits")):
+        if high and (filing == "ask" or problem.get("filing_error")):
             return "file"
+    # The automatic pass takes a bounded batch. Reaching its limit leaves work for the next
+    # pass, not a decision for a person. Shared patterns are never filed automatically.
+    if filing == "automatic" and state == rules.SUGGESTED and not problem.get("pattern"):
+        return "card" if failed or ours else None
     if not high:
         return "card" if failed or ours else None
     if filing == "off" and state in (rules.SEEN, rules.SUGGESTED):

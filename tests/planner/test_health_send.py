@@ -435,11 +435,46 @@ def test_one_failure_several_services_logged_is_asked_about_once() -> None:
     asked = actions.for_health([by_tasks, by_runs, other, later], filing="ask")
     assert [need["signature"] for need in asked] == ["s-tasks", "s-other", "s-later"]
     # The one that stands for it keeps doing so once it is filed, so the other is not asked next.
-    filed = {**by_tasks, "state": "filed", "buttons": []}
+    filed = {**by_tasks, "state": "filed", "buttons": [], "issue": {"ref": "jira:VL-7"}}
     assert [need["signature"] for need in actions.for_health([filed, by_runs], filing="ask")] == []
+    less_frequent = {**filed, "counts": {"day": 1, "week": 2}}
+    assert actions.for_health([by_runs, less_frequent], filing="ask") == []
+    fixing = {**less_frequent, "state": "fixing"}
+    assert actions.for_health([by_runs, fixing], filing="ask") == []
+    missing = {**filed, "issue": {"ref": "jira:VL-7", "missing": True}, "buttons": ["file_issue"]}
+    assert [need["signature"] for need in actions.for_health([by_runs, missing], filing="ask")] == ["s-runs"]
+    expired = {**by_tasks, "applies": False}
+    assert [need["signature"] for need in actions.for_health([expired, by_runs], filing="ask")] == ["s-runs"]
     # A normal problem stands for no high one.
     normal = {**by_tasks, "priority": "normal"}
     assert [need["signature"] for need in actions.for_health([normal, by_runs], filing="ask")] == ["s-runs"]
+
+
+@pytest.mark.parametrize("mode", ["ask", "automatic"])
+def test_a_frequent_optional_suggestion_cannot_hide_a_repair_for_the_same_task(mode: str) -> None:
+    suggestion = {
+        "signature": "s-tasks", "service": "tasks", "kind": "defect", "priority": "normal",
+        "state": "suggested", "message": "The review stopped", "counts": {"day": 8, "week": 28},
+        "tasks": ["t-1"], "last_seen": "2026-12-04T15:01:00+00:00",
+        "buttons": ["file_issue"], "check": {"verdict": "unsure"},
+    }  # fmt: skip
+    repair = {
+        **suggestion, "signature": "s-runs", "service": "run service", "state": "filed",
+        "counts": {"day": 1, "week": 2}, "last_seen": "2026-12-04T15:02:10+00:00",
+    }  # fmt: skip
+    held = {**repair, "buttons": ["send"], "held": FAILED, "issue": {"ref": "jira:VL-1"}}
+    closed = {**repair, "issue": {"ref": "jira:VL-2", "closed_as": "done"}}
+    [send] = actions.for_health([suggestion, held], mode)
+    assert (send["signature"], send["action"]) == ("s-runs", actions.SEND_TO_SELF_HEALING)
+    internal = {**held, "message": "Muxxy got no answer from its database: OperationalError: connection refused"}
+    assert actions.for_health([internal], mode)[0]["action"] == actions.SEND_TO_SELF_HEALING
+    [reopen] = actions.for_health([closed, suggestion], mode)
+    assert (reopen["signature"], reopen["action"]) == ("s-runs", "file_health_issue")
+    missing = {**suggestion, "state": "filed", "check": None, "issue": {"ref": "jira:VL-4", "missing": True}}
+    assert store.attention(missing, mode)
+    assert [n["signature"] for n in actions.for_health([missing, closed], mode)] == ["s-runs"]
+    other = {**held, "signature": "s-planner", "issue": {"ref": "jira:VL-3"}}
+    assert [n["signature"] for n in actions.for_health([held, other], mode)] == ["s-runs", "s-planner"]
 
 
 def test_three_lines_about_one_of_muxxys_own_systems_are_one_ask() -> None:
