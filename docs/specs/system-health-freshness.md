@@ -29,7 +29,7 @@ Validate the rules against the edge's own measurements before switching. Use syn
 ## One decision service
 
 `src/meta_harness/health/` owns the decision. Move the health sweep out of the planner's goal turn into its own `passes.every`.
-No new network service, database or polling loop. Every service reports observations through the event service.
+Use the existing database, service clients and pass scheduler. Observations reach the planner through the event service.
 Only the planner turns observations into problems. A producer never tells an operator to file a System Health issue.
 
 - `health/policy.py` owns the registry of signal types and the pure function
@@ -61,7 +61,7 @@ Keep `problems.signature` and its aliases for tracker links and operator choices
 - Setup: service and setting, or installation, permission and required level.
 - Outage: dependency and affected operation. A working operation cannot clear a different operation.
 - Other logs: reporting service and signature. Link matching task failures across services by operation or failure ID.
-  Count each final operation once across retries, reporters and batches. An uncorrelated batch counts at most once for recurrence.
+  Count each final operation once across retries, reporters and batches. A batch without operation IDs cannot prove independent repeats.
   Count distinct affected tasks. Count a named goal once only if none of its affected tasks already counts.
   Require confirmed impact for spread. Names in a log alone do not qualify.
 
@@ -69,7 +69,8 @@ Use UTC occurrence time, a stable source ID, a unique observation ID, scope, out
 Keep receipt time separately. Deduplicate before counting. Accept final errors and non-retry warnings under `problems.reportable`.
 Keep retry attempts, user refusals and duplicate library reports out. Log level alone sets no priority.
 
-Change `problems.Reporter` to send bounded batches at least once a minute while it holds records.
+On continuously running services, change `problems.Reporter` to send bounded batches at least once a minute while it holds records.
+The request-driven edge follows [Edge coverage](#edge-coverage) and cannot depend on a background flush.
 Include actual first and last occurrence times, counts and affected IDs per interval. A shutdown flush adds no occurrence.
 Never assign a batch's combined IDs to its newest failure. Reject invalid counts, timestamps or scope at intake.
 Keep ambiguous legacy batches for history only when they cannot establish the time of a new failure.
@@ -77,12 +78,37 @@ Keep ambiguous legacy batches for history only when they cannot establish the ti
 Use `health/deploys.py` windows for every calculation, including last failure, successes, spread, duration and reopening.
 Exclude restart-window observations on both sides of a rate. Keep them in history under Deploy.
 Direct setup checks and confirmed blocked work still count. Never suppress monitoring failures, confirmed loss or reconciliation duties during deploys.
-Split batches at window boundaries where possible.
-If a batch straddles a boundary without separate counts, mark that interval incomplete.
+Split batches at window boundaries. If a batch cannot split, exclude its entire interval as deploy noise and show the lost time.
+Deploys pause covered-time clocks, including verification. Subtract the union of excluded intervals once.
+Never restart a clock for an unrelated deploy. A missing report outside those windows remains a coverage gap.
+Use wall time for recency, rates and reporting deadlines. Use covered time for quiet expiry and verification.
 
 Use half-open lookbacks `(as_of - window, as_of]`. Evaluate the newest complete interval after the event settling delay.
 Apply thresholds before rounding. Break timestamp ties by source sequence. An unordered tie cannot prove recovery.
 Late data can correct history. It cannot override a newer recovery or revive an episode with evidence from before its end.
+
+### Who records blocked work
+
+The task service owns the link. Add a `tasks.health_impact` record for each confirmed block:
+`task_id`, task attempt, `failure_id`, scoped problem key, cause, `blocked_at`, optional `stop_id`, revision and `released_at`.
+Deduplicate by task, attempt and failure ID. A task contributes at most once to current impact.
+
+- The service that detects a final failure assigns its stable operation ID as `failure_id` and sends it with the scoped key
+  on both the problem event and the service-only task status update. Never accept a link from user text.
+- For activities, `run_service/errors_interceptor.py` uses the workflow execution run ID and activity ID across retries.
+  Record the final attempt separately. A new execution after a restart gets a new ID.
+  Pass both through structured error details, `workflows.py`, `task_activities.py` and `StatusIn`. Keep existing log signatures.
+  A final workflow failure without an activity uses the workflow execution and failure step. Other producers use their durable operation ID.
+- `tasks/store.py` writes or revises the impact in the transaction that changes status or records the stop in `stop_steps/stops.py`.
+  Check the task attempt and status revision under the row lock. Reject a stale update even when the status name matches.
+  Use `supervisor/failures.of` to distinguish a Muxxy fault that prevents progress from the work's own failure.
+  Record a waiting task even when it has no `tasks.stop`. A budget hold, review request or person-initiated cancellation is not a Muxxy block.
+  Release the link when work resumes, ends by choice, succeeds or changes cause. Cover retries and restarts outside `set_status` too.
+- The task service publishes a versioned change and provides a batched current read through `clients.tasks()`.
+  The planner reconciles by revision on each health pass. A first confirmed block opens High even if the log arrives later.
+  A late report cannot restore a released block. If a confirmed Muxxy block lacks a link, show one high unlinked-impact action for that task.
+  Include waiting tasks without a stop record. Read current blocks independently of the link table so missing links remain visible.
+  Keep it until linked or released. It cannot authorize a guessed fix. Keep the existing task-based high rule until this path covers every writer.
 
 ## Decision order
 
@@ -99,7 +125,7 @@ Each evaluation follows this order:
    Expired, Unknown and Watching have no current priority. Keep the peak priority in history.
 5. Apply operator choices, group active causes and decide the action. A button never makes its own card actionable.
 
-Open or promote a symptom only when it fails again, first meets its entry rule on a failure, or an owner confirms current impact.
+Open or promote a symptom only on a new qualifying failure or a fresh owner check that confirms current impact.
 Time alone may lower priority or expire a symptom. Dropping fast samples from a window cannot raise priority or authorize work.
 Missed reporting deadlines are evidence about monitoring only. Replay evaluates observations in time order with the same rule.
 
@@ -107,10 +133,10 @@ Missed reporting deadlines are evidence about monitoring only. Replay evaluates 
 **Active** means a rule still holds. It can be normal, high or critical.
 **Expired** ends the episode. Record the time and one reason: recovered, quiet, no further traffic or superseded.
 Only recovered claims a successful check. A new qualifying failure starts a new episode under the same key.
-Reset priority, episode counts, assessment and pending actions. Retain the rolling traffic sample and shared-work history described below.
-Neither can start an episode without a new failure. Preserve active impact, safety holds and repair history across episodes.
+Reset priority, episode counts, assessment and pending actions. Retain rolling traffic, recurrence and shared-work history across episodes.
+History alone cannot start an episode. Preserve active impact, safety holds and repair history across episodes.
 
-**Unknown** means Muxxy cannot tell. Each source reports how far its observations are complete, even during idle periods.
+**Unknown** means Muxxy cannot tell. Each source needs proof of coverage, even during idle periods.
 For continuous sources, use the earliest required source's complete time. A missing interval, failed read or lag over five minutes breaks coverage.
 For scheduled checks, use the next expected run plus its declared timeout. The first miss means Unknown.
 Two consecutive misses raise the monitoring problem to high. Persist the last run and failure streak beyond raw retention.
@@ -128,6 +154,38 @@ Publish these health indicators to Cloud Monitoring every minute. Alert on missi
 Configure the sysadmin destination through the platform stack. Test delivery without the planner or event service before switching.
 The monitor never classifies individual problems.
 
+## Edge coverage
+
+Cloud Run can scale the edge to zero and suspend its CPU between requests (`deploy/terraform/release/main.tf`).
+Keep that configuration. Do not rely on an edge timer, idle heartbeat, minimum instance or shutdown flush.
+
+While handling a request, the edge writes a structured measurement to standard output when the response starts.
+Include a request correlation ID, revision, normalized route, timestamp, status, duration and measurement version.
+Write an outcome for exceptions too. Do not wait for a network call or include user data, query strings or raw paths.
+Emit reportable edge errors during the request and deduplicate by observation ID. Keep these records separate from ordinary warnings.
+
+A named planner pass reads the edge's Cloud Logging measurements and Cloud Run request records for all serving revisions.
+Grant the planner read access to the relevant log views through a platform PR first. Use `remote.connect` and redact before storing.
+Read all pages with an overlap for late arrivals. Match by request identity and revision. Count a request once.
+Publish minute totals and the coverage boundary to the event service. Never use whole-response latency for the edge's slow share.
+
+- Have the planner probe the existing `/health` route every two minutes. Exclude probes from the traffic sample.
+  Match a successful probe in both feeds. This proves the feeds work. It does not prove that nobody used the edge.
+  Allow five minutes for delivery after each probe. Use the latest matched boundary for timely detection and demotion.
+- Cloud Run can report a stream only after it closes. Recheck each interval after the longest serving request timeout
+  (currently one hour) plus the delivery allowance. Read by request start time across all revisions, including those since retired.
+  Only then can two matched probes and complete, matching records establish coverage for that interval.
+  Zero user requests means covered idle time. It advances expiry but supplies no successful user test.
+  Until reconciliation, show fresh symptoms but never use provisional minutes to prove recovery, expiry or verification.
+  A newer failure always vetoes an earlier all-clear. For automatic work, run the policy at both boundaries with their own lookbacks.
+  Require the same episode and permission at both. A provisional result can prevent a start but cannot authorize one alone.
+- A failed feed read, missing probe past its allowance, sampling, exclusions or an unmatched completed request means incomplete coverage.
+  Show one source problem, never an alert per quiet route. Reconcile delayed records and revise affected minutes.
+  For long streams count the response start once. Match the platform record when the stream closes.
+- Check the probe and reconciliation deadlines separately. Expected delay at either stage does not mean missing data.
+  These deadlines replace the continuous-source lag rule for the edge. Show both boundaries on the card.
+  Verify log volume, read cost, probe cost and late arrival rates in the trial. Do not switch if request matching is unreliable.
+
 ## Slow reads
 
 Replace the page and many-page warnings in `edge/slow.py` as inputs to this decision.
@@ -137,17 +195,11 @@ Exclude user refusals. Feed service failures into the matching outage or defect 
 Link availability to latency. Never call a route recovered while availability fails or remains unknown.
 Group by normalized route and UTC minute. Keep the existing route bound.
 Treat overflow as missing attribution. Its pooled counts are diagnostic only. Exclude them from decisions, grouping, filing and verification.
-Each edge instance sends total eligible reads, slow reads, slowest duration, first and last slow times and measurement version.
-Send coverage separately so zero reads differs from missing data. Merge counts across instances before computing rates.
-Do not log one event per request. Old warnings and new measurements must never count the same read twice.
-
-Track each producer by instance and boot ID. Register it before accepting traffic. Number batches and acknowledge the final sequence on shutdown.
-Compare with an independent inventory of serving revisions and request totals. A missing registration, sequence gap or unclean exit makes affected intervals incomplete.
-Retire a missing producer at its last confirmed boundary. Require a fresh complete window after the gap.
-If the platform cannot establish coverage, return Unknown. Do not treat scale-to-zero as idle without independent confirmation.
+Merge eligible reads, slow reads, slowest duration and first and last slow times across instances by measurement version.
+Send one aggregate per route and minute to the event service. Old warnings and new measurements must never count the same read twice.
 
 Use all eligible reads in the last six hours, including fast traffic before the episode.
-After expiry keep the denominator but count only new slow reads toward the new episode.
+For the two short-window tests after expiry, keep the denominator but count only new slow reads toward the new episode.
 A read is slow only when it exceeds 500 ms. For each minute ending `age` minutes ago:
 
 ```text
@@ -156,18 +208,18 @@ slow share = sum(weight * slow reads) / sum(weight * total reads)
 ```
 
 An empty denominator gives no rate. Show raw counts alongside the weighted share.
-Count distinct five-minute UTC intervals containing a slow read. Require at least five minutes between first and last slow reads for either entry test.
+Count distinct five-minute UTC intervals containing a slow read. Require five minutes between first and last slow reads within each test window.
 Include only completed minutes. Incomplete minutes cannot satisfy the test.
 
 - **Watching:** the first slow read starts observation. Fast traffic alone creates no episode.
 - **Active, six-hour test:** at least five reads, slow reads in at least two intervals, a slow read within the last hour
   and a weighted slow share of at least 10%. All conditions must hold.
 - **Active, short test:** in the last 15 minutes, at least ten reads, at least 50% slow by count and two affected intervals.
-  Either entry test suffices. This catches a sustained slowdown after hours of fast traffic.
+  Either test suffices. This catches a sustained slowdown after hours of fast traffic.
 - **High:** the short test passes, or the six-hour test passes with at least ten reads, 25% weighted slow share and three affected intervals.
   A single extreme duration stays visible in the details. It cannot prove persistence.
-- **Demotion:** if the high test fails, return to normal while Active. If the active test fails, return to Watching.
-  Decay alone cannot reduce a ratio when traffic stops. The one-hour condition bounds that case.
+- **Demotion:** if no high rule holds, return to normal while Active. If no active rule holds, return to Watching.
+  Decay alone cannot reduce a ratio when traffic stops. Only the weekly rule or direct impact can extend Active beyond one quiet hour.
 - **Expired:** six hours without a slow read or availability failure and at least ten eligible reads in that window means recovered.
   After 24 hours without a slow read, expire even with fewer reads. Say quiet for sparse traffic or no further traffic for zero reads.
   Count only covered time. Keep observing the route after expiry.
@@ -177,6 +229,26 @@ show one slowdown card with the contributing routes and their individual evidenc
 Merge groups that share any member until none overlap. Grouping changes presentation only.
 Do not count the summary as another failure, open another issue or verify one route from another.
 Keep existing issue links and distinct required actions visible. Split the card when the condition ends.
+
+## Slow, steady repeats
+
+Use this additional entry rule for generic defects and slow reads that miss the short tests.
+On a new failure, divide the preceding seven days into seven 24-hour windows ending at the close of that failure's minute.
+Use the same scoped key and measurement version. Exclude deploy noise, retries and incomplete windows.
+Count across quiet expirations. Discard evidence through a confirmed fix or an authoritative recovery.
+
+- A defect qualifies in a window with at least one independent final failure.
+- A route qualifies in a window with at least one slow read and at least half its eligible reads slow, by count.
+  Include fast reads. An empty window never qualifies.
+- If the latest window and at least two earlier windows qualify, open **High** for a human decision.
+  A failure every four hours and a route with four slow reads out of four every six hours both qualify on the third day.
+  Offer one investigation per scoped pattern, even when filing is automatic. This rule alone never authorizes automatic filing, reopening or dispatch.
+  Evaluate automatic permissions without this rule or its priority. Show the highest priority action once.
+- Keep this reason for six hours from the last qualifying failure. A new qualifying failure renews it.
+  Evaluate the deadline against the source's settled reporting time, using the matched probe boundary for the edge.
+  Apply a renewal at the deadline before demotion. A stalled source follows the Unknown rule.
+  End it earlier on confirmed recovery. Then recompute from the other rules. Do not notify again for the same episode and action.
+  Missing weekly history never stops the short tests from detecting a problem.
 
 ## Other signals
 
@@ -195,8 +267,8 @@ Reading an old settings report again does not advance the check time.
   and expire after one covered hour. External outages that Muxxy can only wait out need no operator.
   Open a separate defect only if Muxxy's own handling failed.
 - **Defect or unclassified failure.** Watch the first report. Open Active after two independent failures within an hour
-  or failure in three distinct hourly intervals in the last six hours. Require a failure within the last hour.
-  When neither test holds, return to Watching. Expire after 24 covered hours without a failure.
+  or failure in three distinct hourly intervals in the last six hours. Both tests require a failure within the last hour.
+  Also apply the weekly repeat rule. When no test holds, return to Watching. Expire after 24 covered hours without a failure.
   A successful repeat of the exact failed operation clears that instance. Other failing instances still count.
 - **Work.** Leave a task's own failure on the task. Ten distinct affected units in a rolling week across episodes qualify as a shared pattern.
   Apply the defect rule to current evidence before surfacing that pattern. Keep it for human review only.
@@ -218,7 +290,7 @@ Normal is the starting priority for an active problem. Use the highest matching 
 - **Critical:** a current owner check confirms a deployment-wide block on starting or completing work,
   or confirms at least three independent units currently blocked by the same Muxxy fault.
   Confirmed unreconciled event loss is also critical. Notify a sysadmin immediately.
-- **High:** one confirmed blocked unit, a continuous coverage failure, two missed scheduled checks, a confirmed regression,
+- **High:** one confirmed blocked unit, a continuous coverage failure, two missed scheduled checks, a confirmed regression, the weekly repeat rule,
   or the slow-read high rule. For active generic defects and shared patterns, also use the existing `high.*` settings:
   20 independent failures or three affected units in 24 hours, or six hours of continuing failure.
   Measure the latest run from first to last qualifying failure with no gap over two hours. Silence cannot raise a defect's priority.
@@ -234,6 +306,7 @@ The decision returns an action code or none, its owner, allowed commands, the re
 An active, undismissed problem needs attention only for a current human action:
 
 - Repair a setting, restore an internal service, reconcile missing evidence or address a critical block.
+- Investigate a slow, steady repeat or a confirmed block that lacks a link to its cause.
 - Decide on a high defect when filing requires approval, a check cannot decide or automatic filing failed.
   A normal defect with no confirmed impact remains in Active without an ask.
 - Resolve an outstanding repair step or a hold on a fix. Keep existing safety checks on who can send or start it.
@@ -278,17 +351,26 @@ An already running attempt may finish. Expiry never closes a ticket, cancels run
 
 ## Verify a fix
 
-Begin a separate check at the actual deploy time. Exclude deploy noise. Track the same operation and scope as the fix.
-Require 24 consecutive covered hours without a qualifying failure **and** a successful test after the deploy:
+Start a separate clock when the fix deploys. Use only observations of the same scope on versions that contain the fix.
+Require 24 covered hours. Persist credited time, the last settled interval and test results across passes, restarts and retention windows.
+Pause for deploys and recoverable gaps. Resume after deploys and replay recovered intervals once.
+Restart after an irrecoverable gap or a qualifying failure. Discard test evidence through that boundary.
+Never verify with outstanding impact, unresolved loss or missing coverage.
 
-- For latency, require ten eligible reads, no slow read or availability failure during the quiet day and a passing recovery test.
-- For a scheduled job, require a successful scheduled execution. For setup or an outage, require its matching passing check.
-- For a defect, require a successful repeat of the affected operation or a targeted regression test against the deployed version.
-  If no direct test exists, leave verification pending for a person. A quiet log cannot verify a fix.
+- **Latency.** Reuse the two entry tests and the weekly rule on post-fix samples. A new qualifying slowdown or availability failure restarts the clock.
+  At verification, require at least ten eligible reads in the last six hours, a weighted slow share below 10% and no active slowdown.
+  Require known, passing availability. A single slow read among thousands of fast reads leaves the clock running.
+  A sparse or inconclusive sample waits for traffic without erasing credited time.
+- **Scheduled job, setup or outage.** Require a successful execution or matching passing check. A new failed check restarts the clock.
+- **Defect.** A matching final failure restarts the clock. Require a successful repeat or a passing registered test against the deployed version.
+  For a log-only defect with no registered direct check, verify after the covered quiet day. Preserve the existing tracker close rules.
+  Record `quiet_only` and say "No repeat in 24 monitored hours" separately from a tested fix.
 
-Start the quiet day again after any relevant failure or unrecoverable coverage gap. Require success after that boundary too.
-An isolated slow read delays verification. Confirm regression only when post-deploy evidence alone meets Active for that symptom.
+A registered check that never ran or stopped answering cannot use the quiet fallback.
+Pending verification alone asks nothing of a person. Expiry alone never verifies a fix.
+Confirm regression only when post-deploy evidence alone meets Active for that symptom.
 Count a confirmed regression once per deployment. Reopen only for a current regression with a matching `bug` verdict and tracker permission.
+For a weekly repeat alone, require a person's decision even when it qualifies as a regression.
 Keep the existing human hold before any new fix. A pre-deploy sample, a single watch signal and an old verdict cannot reopen an issue.
 
 ## Configuration and explanations
@@ -301,6 +383,9 @@ The policy registry links each rule ID to its fields. No client keeps a second d
   slow shares, recovery sample, quiet limits and grouping count. Seed the cutoff from the existing `MH_EDGE_SLOW_READ_SECONDS` value once.
   A cutoff change starts a new measurement version. Never compare counts gathered under different cutoffs.
 - Expose recurrence, spread, duration, quiet limits and check deadlines by signal family.
+  Include the weekly window count, required windows, slow fraction, six-hour review period and verification duration.
+  Reuse the latency entry share and recovery sample for verification. Show probe cadence and settlement allowance.
+  The number of required windows cannot exceed the number retained.
   Show fixed safety rules read-only with their reasons. No editable formula, raw query or model prompt.
 - Require finite positive durations, positive whole counts and percentages in `(0, 100]`.
   Require the recent interval and half-life to fit the observation window. High thresholds cannot be lower than entry thresholds.
@@ -320,7 +405,7 @@ Each card explains the winning rule, its inputs and the next condition that can 
 
 > 12 of 30 reads exceeded 500 ms in six hours. Recent reads count more. The weighted share is 42%.
 > High starts at 25% with at least ten reads and three affected intervals. Four intervals had slow reads.
-> After an hour without a slow read, this moves to Watching.
+> This route has no weekly repeat or blocked work. After an hour without a slow read, it moves to Watching.
 
 Show the policy version, last valid failure, latest check, coverage time, excluded observations and next evaluation.
 Link to the matching field for a sysadmin. Use shared display helpers. Keep raw messages, task details and settings behind current access rules.
@@ -399,25 +484,73 @@ Expired holds the history. Nobody has to dismiss old warnings one at a time.
    Roll back through the same reconciliation and switch checks with a new generation ID. Never restore an old command's authority.
    After seven days retire the fallback. Later corrections use a new policy version.
 
-## Rollout and checks
+## Build plan
 
-1. Add the evidence contract, coverage records and versioned settings. Keep existing signatures and issue links.
-2. Run both policies for four weeks without letting the new policy notify, file or start work.
-   Record disagreements by signal type, service, reason and policy version. Mark missing history unknown.
-3. Compare daily attention counts, hours in the queue, duplicate asks, confirmed blockers missed and time to detection.
-   Measure returns within one, six and 24 hours and at the next scheduled run. Count only cases with complete follow-up.
-   Compare against task-owner status, actual request outcomes and scheduled executions independently of either policy.
-   Review early expirations against actual attempts. A recurrence alone does not establish a missed incident.
-4. Require zero hidden confirmed blockers, zero actions on expired evidence and agreement across all readers before switching.
-   Upgrade all command handlers before switching. Execute the cleanup above. Remove the old rules after the rollback period.
+### Ship the attention fix first
+
+The first PR needs no new measurements or trial. Start `health/policy.py` with the shared human-action rule.
+Use today's `applies`, priority, dismissal, setup, filing and hold records. Have `health/store.attention` and
+`planner/actions.for_health` consume that result. Keep `planner/needs.py` as the source for Needs you.
+An optional File issue button or `unsure` verdict alone no longer puts a normal suggestion on either list.
+Keep the button on the detail page. Preserve current high decisions, setup and internal failures, SEND holds and failed repairs.
+
+Apply the rule to existing rows on rollout. Refresh Health and Needs caches and counts without waiting for another sighting.
+Show rows with `applies=false` under Expired with their existing reason. Exclude them from All open.
+Do not reclassify a quiet route from warning age, delete notices, change filing permissions or trigger notifications.
+Before release, compare both lists on the same saved cases. Every removed ask must lack a current human action.
+
+### Collect the evidence
+
+1. Add compatible tables, versioned events, source coverage, observation IDs and the typed policy defaults.
+   Test old and new writers together. Keep current readers live.
+2. In parallel after the contract lands, ship separate PRs for continuous reporters, scheduled checks and task impact.
+   Register task row rules. Test retries, restarts and Temporal replay before relying on new workflow facts.
+   Keep the existing task priority rule until every confirmed block, including a wait without a stop, has a link or the unlinked-impact action.
+3. Land the platform permissions and independent monitoring first for the edge work.
+   Then ship request measurements and the planner collector. Prove idle, missing and partial traffic give distinct answers.
+
+### Test the decisions alongside production
+
+Build the pure rules and replay tests against the contract while producers roll out.
+Then add the planner pass, durable decisions, notification receipts and verification clocks.
+Start the four-week comparison when each required source has complete inputs. Mark missing history Unknown.
+Only the live policy may notify, file or start work. The attention fix stays live throughout.
+
+Record disagreements by signal, service, reason and policy version. Compare daily attention counts, time waiting, duplicate asks and detection delay.
+Check missed blocks against task records and early expirations against actual requests and scheduled runs.
+Measure returns within one, six and 24 hours and at the next scheduled run. Count only cases with complete follow-up.
+A recurrence alone does not establish a missed incident.
+
+### Move readers and commands during the trial
+
+Ship the policy preview and explanations, then the Health filters, shared actions and notification readers.
+Move command handlers in separate PRs for filing, tracker retries, scheduling and run starts.
+Keep all changes behind the same generation switch. Test each handler with stale commands and duplicate deliveries.
+Rehearse the cleanup and rollback against a frozen copy. Run an adversarial review before switching.
+
+### Switch and clean up
+
+Require zero hidden confirmed blockers, zero actions on expired evidence and agreement across all readers.
+Resolve unexplained coverage gaps and upgrade every command handler. Get approval for the exact cleanup preview.
+Follow [Clear the existing notices](#clear-the-existing-notices). Compare surviving asks with the approved list and later live changes.
+Keep rollback available for seven days. Then remove old rules, duplicate readers and the temporary task priority rule.
+
+## Acceptance checks
 
 Use fixed clocks and fake event, task, tracker and check sources. Test each rule and a caller that must honor it.
 Cover exact boundaries and both sides, including:
 
 - One slow read, a burst in one interval, sustained slowness, ten clean reads, no traffic and missing coverage.
   At exactly 500 ms a read is fast. Equal weights at 10% meet the rate test.
-- Two failures seconds apart across an interval boundary stay Watching. A sustained 15-minute slowdown after 9,000 fast reads opens Active.
+- Two slow reads seconds apart across an interval boundary stay Watching. A sustained 15-minute slowdown after 9,000 fast reads opens Active.
   Ten fast reads plus 990 failures cannot establish recovery. A producer that dies before its final report leaves a gap.
+- A defect every four hours and four slow reads out of four every six hours each reach a person on the third qualifying day.
+  Check the six-hour demotion, no automatic filing or reopening and one ask. A delayed renewal at exactly six hours keeps the same ask.
+  Fast traffic, duplicate retries and a prior recovery cannot supply missing days.
+- An idle edge scales to zero between probes. Compare complete empty reads with a missing last measurement, a failed page and an overdue probe.
+  Drop a stream's start measurement. The interval stays provisional until the platform record exposes the gap.
+  A slowdown at only one boundary cannot start automatic work. A sustained one at both still needs all other permissions.
+  Cover overlapping revisions, late stream completion and duplicate log pages. No missing sample can prove recovery.
 - A held report flushed three days later, a duplicate, an out-of-order success, a mixed deploy window and two edge instances.
   Five hours of failures followed by silence never become six hours of failures.
   Age fast reads out of the window and check that no promotion follows. Overflow cannot trigger a fix.
@@ -425,8 +558,12 @@ Cover exact boundaries and both sides, including:
 - A permission still missing after eight days, a pass ten minutes after failure, an unavailable check and a weekly job between runs.
 - A task mention versus an actual block. One blocked unit becomes three, then one, then none.
   A passing setup check leaves the matching task block visible. Recheck priority, asks and notification counts after each change.
+  Deliver the block before the log, lose a change event and retry a stale status after restart. Reconcile without reviving the block.
+  A confirmed block with no link still reaches a person, with or without a stop record. A budget wait never counts.
 - Stop the sweep and the event stream separately. Confirm independent alerts, stale displays and refusal of overdue actions.
-  A Tuesday deploy cannot verify a Monday job on Wednesday. One slow read restarts verification without reopening an issue.
+- Deploy hourly with overlapping restart windows. A fix passes after 24 covered hours even without a full day between deploys.
+  One slow read among thousands does not delay verification. A sustained slowdown resets it. An idle route waits for traffic.
+  A Tuesday deploy cannot verify a Monday job on Wednesday. A log-only fix passes after a quiet day. An unavailable test cannot.
 - Change group membership before a press. Expire a split issue after creation, before a move retry and between queueing and dispatch.
   Confirm that no new work starts, no partial command applies and the old run can finish.
   Lose the Temporal answer after acceptance. Recover the original attempt without starting a second one.
@@ -443,6 +580,7 @@ Cover exact boundaries and both sides, including:
   Exercise the guard with a failing example in Python and in the console.
 
 Paths: src/meta_harness/health, src/meta_harness/problems.py, src/meta_harness/edge, src/meta_harness/events,
+src/meta_harness/stop_steps, src/meta_harness/supervisor,
 src/meta_harness/planner, src/meta_harness/tasks, src/meta_harness/scheduler, src/meta_harness/run_service, src/meta_harness/clients.py,
 src/meta_harness/config, src/meta_harness/signals.py, src/meta_harness/row_rules.py, deploy,
 src/meta_harness/environment.py, config/system_health.json, console/src, tests, docs/technical-design.md
