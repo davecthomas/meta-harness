@@ -1,13 +1,13 @@
-import { Code, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
+import { Box, Code, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { api, type UserSettings } from "../../api";
 import type { Run } from "../../action";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { InlineField } from "../../components/InlineField";
 import { Refreshing } from "../../components/Refreshing";
 import { CopyId } from "../../components/TaskName";
 import { ErrorAlert } from "../../components/ui";
 import { useData } from "../../data";
 import { dateTime } from "../../display";
+import { AppsMayMerge } from "./AppsMayMerge";
 import type { ConnectedApp } from "./api";
 
 // The AI apps the person connected, on their Settings page: each with when it connected and was last used and
@@ -40,17 +40,7 @@ export function ConnectedApps({ mayMerge, save }: {
           {apps.map((app) => <Connected key={app.id} app={app} />)}
         </Stack>
       )}
-      <Stack gap={2} mb="md" data-testid="apps-may-merge">
-        <InlineField
-          kind="switch"
-          label="Goals that merge themselves"
-          switchLabel="Let connected apps create and approve goals that merge themselves"
-          value={mayMerge}
-          showSaved
-          onCommit={(on, run) => save((s) => ({ ...s, apps_may_merge: on }), run)}
-        />
-        <Text size="xs" c="dimmed">These are Assertive and YOLO goals. Code an app asks for can then merge, and deploy where a merge deploys, with nobody asked. Each goal still needs a budget.</Text>
-      </Stack>
+      <Box mb="md"><AppsMayMerge mayMerge={mayMerge} save={save} /></Box>
       <Text size="sm" mb={6} data-testid="connected-apps-how">To connect an app, add this address to it as an MCP server. The app then opens Muxxy, where you allow it.</Text>
       {address ? (
         <Group gap={6}>
