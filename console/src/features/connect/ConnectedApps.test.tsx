@@ -105,9 +105,9 @@ test("on a local stack, whose edge names no address, it is the one this page is 
 test("the switch that lets apps make goals that merge themselves is off until the person turns it on", async () => {
   const { saved } = show([]);
 
-  const field = await screen.findByRole("switch", { name: "Let connected apps create and approve goals that merge themselves" });
+  const field = await screen.findByRole("switch", { name: "Let connected apps merge pull requests, and create and approve goals that merge themselves" });
   expect((field as HTMLInputElement).checked).toBe(false);
-  expect(screen.getByTestId("apps-may-merge").textContent).toContain("Each goal still needs a budget.");
+  expect(screen.getByTestId("apps-may-merge").textContent).toContain("Each of these goals still needs a budget.");
   fireEvent.click(field);
 
   await waitFor(() => expect(saved).toEqual([{ apps_may_merge: true }]));

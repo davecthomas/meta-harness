@@ -1,4 +1,4 @@
-"""What the tools at `/mcp` share (connect_goals.py, connect_plans.py, connect_progress.py; docs/specs/connect-apps.md): how a tool asks
+"""What the tools at `/mcp` share (connect_goals.py, connect_plans.py, connect_progress.py, connect_merge.py; docs/specs/connect-apps.md): how a tool asks
 the planner as the person, what it answers, where a console page is, and the one way a tool runs.
 
 A tool runs within the time a tool has, since Firebase Hosting ends a request at 60 seconds. The planner's own

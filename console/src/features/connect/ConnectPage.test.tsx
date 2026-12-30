@@ -69,8 +69,8 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(sent).toEqual([{ path: "/auth/connect/details", body: { request: REQUEST } }]);
 });
 
-const MERGES = "Create and approve goals that merge themselves";
-const mergeSwitch = () => screen.findByRole("switch", { name: "Let connected apps create and approve goals that merge themselves" });
+const MERGES = "Merge pull requests, and create and approve goals that merge themselves";
+const mergeSwitch = () => screen.findByRole("switch", { name: "Let connected apps merge pull requests, and create and approve goals that merge themselves" });
 
 test("a person who lets apps make goals that merge themselves is told this app can too, with the switch on", async () => {
   edge({ "/v1/me/settings": () => respond({ planner: { repos: [] }, apps_may_merge: true }) });

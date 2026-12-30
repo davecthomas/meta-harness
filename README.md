@@ -514,7 +514,7 @@ same address.
 
 Your browser opens Muxxy. Sign in with Google and press **Allow**. There is no key to copy.
 
-The server gives an app these eight tools:
+The server gives an app these nine tools:
 
 | Tool | What it does | Can it spend money? |
 |---|---|---|
@@ -526,10 +526,11 @@ The server gives an app these eight tools:
 | `plan_again` | Has Muxxy plan the goal again, with a note on what to change | Yes, for the planning run |
 | `approve_plan` | Approves a plan, which starts the work | Yes, up to the goal's budget |
 | `get_progress` | Shows where each task stands, its pull request and why it stopped | No |
+| `merge_pull_request` | Merges a task's pull request where Muxxy offers you a Merge. Off until you allow it in Settings | No |
 
 An app can't spend more than your saved budget on a goal, and it creates at most 10 goals in
-24 hours. It can't create or approve goals that merge themselves unless you allow that in
-Settings. The history names the app beside you for what it did. **Disconnect** in Settings ends
+24 hours. It can't merge, or create or approve goals that merge themselves, unless you allow
+that in Settings. The history names the app beside you for what it did. **Disconnect** in Settings ends
 its access at once.
 
 On your own machine the address is `http://127.0.0.1:8300/mcp`. It needs no sign-in, and only apps

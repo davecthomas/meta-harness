@@ -64,7 +64,7 @@ export function ConnectPage() {
               <List.Item>Create goals, which spend up to your saved budget</List.Item>
               <List.Item>Change a goal's plan, and ask Muxxy to plan it again, which costs money</List.Item>
               <List.Item>Approve a plan, which starts work that spends the goal's budget</List.Item>
-              {mayMerge && <List.Item>Create and approve goals that merge themselves</List.Item>}
+              {mayMerge && <List.Item>Merge pull requests, and create and approve goals that merge themselves</List.Item>}
             </List>
           </div>
           {settings && <AppsMayMerge mayMerge={mayMerge} save={save} />}

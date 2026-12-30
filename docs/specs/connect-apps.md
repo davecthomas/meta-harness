@@ -145,12 +145,12 @@ name the person and the app.
 
 ### Goals that merge themselves
 
-Settings, under Connected apps, has a switch: **Let connected apps create and approve goals that merge themselves**. The
+Settings, under Connected apps, has a switch: **Let connected apps merge pull requests, and create and approve goals that merge themselves**. The
 Allow page has it too, so a person who works in those levels can turn it on as they connect. Pressing Allow alone never
 turns it on. It is off until the person turns it on, and it covers every app they connect. It is `apps_may_merge` in their own settings
 (`planner/settings.py`). An app cannot set it, since its token opens only the tools, and each change to it is recorded.
 
-With it on:
+With it on, an app may merge pull requests (part 4), and:
 
 - `create_goal` takes Assertive and YOLO, uses a saved one as it is, and takes Merge as a pull request's stop. A pull
   request goal still stops after Build when no stop is named.
@@ -217,6 +217,17 @@ It passes on what the goal's Board shows: the planner's `GET /v1/goals/{goal_id}
 decides each task's column and line. So a chat and the Board say the same. What needs the person comes first. The tool
 only reads. Muxxy cannot message a chat, so the person asks again or the app checks. To retry, answer or merge, the
 person opens the task's link in Muxxy.
+
+## Part 4: merge a pull request
+
+| Tool | What it does |
+|---|---|
+| `merge_pull_request` | Presses Merge on one task's pull request |
+
+It works only when the person turned on **Let connected apps merge pull requests, and create and approve goals that
+merge themselves**, and only where Needs you offers them that Merge now. A change to Muxxy's own repo that waits for an
+approval is read and approved in Muxxy. The press is sent once. This replaces the earlier limit that a person merges
+each pull request, for people who turn the setting on.
 
 ## Decisions for the builder to keep
 
