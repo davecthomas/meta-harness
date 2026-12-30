@@ -280,6 +280,7 @@ def test_both_protocol_revisions_list_and_call_a_tool_with_no_session(client, pl
             "plan_again",
             "approve_plan",
             "get_progress",
+            "merge_pull_request",
         }
         # Each says whether it only reads, and what it costs.
         assert tools["list_repos"]["annotations"]["readOnlyHint"] is True

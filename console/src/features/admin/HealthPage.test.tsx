@@ -144,10 +144,11 @@ test("a refused dismissal says why in the dialog, and nothing on the page change
   expect((await within(dialog).findByTestId("confirm-failed")).textContent).toContain("a dismissal needs a reason");
 });
 
-// Opens a card's "..." menu and returns its kind items.
+// Opens a card's "..." menu and returns its kind items: that menu's own, since another card's may still be closing.
 async function kindItems(card: HTMLElement): Promise<HTMLElement[]> {
-  fireEvent.click(within(card).getByRole("button", { name: /^More for the / }));
-  return screen.findAllByRole("menuitem");
+  const more = within(card).getByRole("button", { name: /^More for the / });
+  fireEvent.click(more);
+  return waitFor(() => within(document.getElementById(more.getAttribute("aria-controls")!)!).getAllByRole("menuitem"));
 }
 
 // Opens a card's menu and picks the kind item with these words.
@@ -704,7 +705,7 @@ test("each filter narrows the list and counts what it would show", async () => {
 
   // The service is picked from those the problems name.
   fireEvent.click(screen.getByLabelText("Service", { selector: "input" }));
-  const options = within(screen.getByRole("listbox", { name: "Service", hidden: true })).getAllByRole("option", { hidden: true });
+  const options = within(await screen.findByRole("listbox", { name: "Service", hidden: true })).getAllByRole("option", { hidden: true });
   expect(options.map((o) => o.textContent)).toEqual(["planner 3", "run service 1"]);
   fireEvent.click(options[1]);
   await waitFor(() => expect(signatures()).toEqual(["sig-setup"]));

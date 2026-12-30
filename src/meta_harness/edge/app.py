@@ -94,7 +94,7 @@ from meta_harness import environment
 from meta_harness import inbound
 from meta_harness import user_keys
 from meta_harness.edge import talk
-from meta_harness.edge import connect_goals, connect_mcp, connect_oauth, connect_plans, connect_progress
+from meta_harness.edge import connect_goals, connect_mcp, connect_merge, connect_oauth, connect_plans, connect_progress
 from meta_harness.edge import connect_tokens, connect_tools
 
 log = logging.getLogger("meta_harness.edge")
@@ -670,6 +670,8 @@ def create_app(
     # retried as any call to it is, long enough to outlast its restart in a deploy.
     planner = remote.connect("planner", target_for(talk.PATH) or "", transport=transport)
 
+    tasks = remote.connect("tasks", target_for("/v1/tasks") or "", transport=transport)
+
     @app.websocket(talk.PATH)
     async def talk_socket(websocket: WebSocket) -> None:
         """A conversation with Muxxy, passed on to the planner as the person the console's ticket names."""
@@ -690,6 +692,7 @@ def create_app(
         connect_goals.add(tools, as_person, connections, origin)
         connect_plans.add(tools, as_person, origin)
         connect_progress.add(tools, as_person, origin)
+        connect_merge.add(tools, as_person, connect_tools.AsThePerson(tasks, key), origin)
     elif verify is None:
         # A local stack: the tools answer as the console does, as MH_CONSOLE_DEV_IDENTITY, and count no goals.
         tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), None, local_identity)
@@ -697,6 +700,7 @@ def create_app(
         connect_goals.add(tools, as_person, None, origin)
         connect_plans.add(tools, as_person, origin)
         connect_progress.add(tools, as_person, origin)
+        connect_merge.add(tools, as_person, connect_tools.AsThePerson(tasks, key), origin)
 
     @app.post("/auth/logout", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_out() -> Response:
