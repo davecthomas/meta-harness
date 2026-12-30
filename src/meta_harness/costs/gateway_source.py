@@ -8,8 +8,8 @@ The gateway writes one JSON object a line to its cost file (its HTTP_COST_LOG_PA
 user it was for (X-Caller-Id), its repo (X-Project-Id) and what it was for (X-Workflow-Id, spend.workflow). A run's
 calls are counted by its `attempt_finished`, and a call made inside spend.recorded_on by that event, which its record
 names as "recorded:<event type>" (model_source.py). This source counts the rest, by the user and the repo the gateway
-recorded: a call that names no event, such as Talk with Muxxy, transcription and the similar-goals check, and a call
-that failed. A provider can charge for a failed call, and no event holds that cost, so it counts here as its event's
+recorded: a call that names no event, such as Talk with Muxxy, transcription and a search of goals, and a call that
+failed. A provider can charge for a failed call, and no event holds that cost, so it counts here as its event's
 kind and activity.
 
 The planner reads the file on the VM, where the gateway writes it, from the byte the last harvest reached. A

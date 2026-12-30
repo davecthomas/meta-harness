@@ -247,8 +247,8 @@ export function goalTitle(goal: Pick<Goal, "title" | "statement">): string {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
-// What a goal's status is shown from: a goal row, or a goal in a short list (search, similar goals, a repo's goals, a
-// goal started from What's left), which the planner serves with when it started, how it ended and the words for that.
+// What a goal's status is shown from: a goal row, or a goal in a short list (search, a repo's goals, a goal
+// started from What's left), which the planner serves with when it started, how it ended and the words for that.
 export type GoalShown = Pick<Goal, "status"> & Partial<Pick<Goal, "started_at" | "ending" | "ending_said">>;
 
 // The status a goal shows: one that stopped after a stage shows how it ended, as the planner serves it (`ending`), and

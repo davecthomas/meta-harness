@@ -2,7 +2,7 @@ import { Fragment, useMemo, useRef, type CSSProperties, type ReactNode, type Ref
 import { Code, useComputedColorScheme, type CodeProps } from "@mantine/core";
 import { readDiff, type DiffLine } from "./diff";
 import { DIFF } from "./languages";
-import { codePart, hasHunk, linesOf, type Block, type CodePart, type Part } from "./parts";
+import { codePart, hasHunk, leadOf, linesOf, type Block, type CodePart, type Part } from "./parts";
 import { useTokens, type Theme, type Token, type Tokens } from "./tokens";
 import "./code.css";
 
@@ -24,27 +24,26 @@ function styleOf([, color, style, background]: Token): CSSProperties | undefined
   };
 }
 
-// One line of code in its colors. The words are the line's own, cut where the colors change.
-function Colored({ line, tokens }: { line: string; tokens: Token[] | undefined }) {
+// One line of code in its colors, and in `color` where it has none. The words are the line's own, cut where the colors
+// change.
+function Colored({ line, tokens, color }: { line: string; tokens: Token[] | undefined; color: string }) {
   let at = 0;
   const cut = (tokens ?? []).map((token, i) => {
     const words = line.slice(at, (at += token[0]));
     const style = styleOf(token);
     return style ? <span key={i} style={style}>{words}</span> : words;
   });
-  return <>{cut}{line.slice(at)}</>;
+  return <span style={{ color: color || undefined }}>{cut}{line.slice(at)}</span>;
 }
 
-function CodeLines({ part, language, near, theme }: { part: CodePart; language: string; near: RefObject<Element | null>; theme: Theme }) {
-  const { block, from, to, indent } = part;
-  const tokens = useTokens(near, language ? { language, text: block.text } : null, theme);
+function CodeLines({ part, near, theme }: { part: CodePart; near: RefObject<Element | null>; theme: Theme }) {
+  const { block, from, to } = part;
+  const tokens = useTokens(near, block, theme);
   const lines = useMemo(() => linesOf(block).slice(from, to), [block, from, to]);
-  if (!tokens) return <>{lines.map((line) => indent + line).join("\n")}</>;
-  return (
-    <span style={{ color: tokens.color || undefined }}>
-      {lines.map((line, i) => <Fragment key={i}>{i ? "\n" : ""}{indent}<Colored line={line} tokens={tokens.lines[from + i]} /></Fragment>)}
-    </span>
-  );
+  if (!tokens) return <>{lines.map((line, i) => leadOf(part, from + i) + line).join("\n")}</>;
+  return lines.map((line, i) => (
+    <Fragment key={i}>{i ? "\n" : ""}{leadOf(part, from + i)}{line && <Colored line={line} tokens={tokens.lines[from + i]} color={tokens.color} />}</Fragment>
+  ));
 }
 
 // The lines on one side of a hunk as one block, and which of its lines each of the hunk's is: a removed line is only in
@@ -79,7 +78,7 @@ export function Hunk<L extends Pick<DiffLine, "kind" | "text">>({ lines, languag
     const old = kind === "del" || (kind === "ctx" && side === "old");
     const tokens: Tokens | null = kind === "hunk" || kind === "words" ? null : old ? before : after;
     if (!tokens) return text;
-    return <span style={{ color: tokens.color }}><Colored line={text} tokens={tokens.lines[(old ? was : is).at.get(i)!]} /></span>;
+    return <Colored line={text} tokens={tokens.lines[(old ? was : is).at.get(i)!]} color={tokens.color} />;
   };
   const skipped = side === "old" ? "add" : side === "new" ? "del" : null;
   return <Box ref={near} style={{ display: "block" }}>{lines.map((line, i) => (line.kind === skipped ? null : children(line, code(line, i), i)))}</Box>;
@@ -106,9 +105,8 @@ function DiffLines({ lines, from = 0, to = Infinity, indent = "", theme }: { lin
     ));
 }
 
-// A text in parts, its code colored while `near`, the element around it, is in view. language: the one of a block no
-// name says, such as the output of a call whose file the caller knows.
-export function Parts({ parts, near, theme, language = "" }: { parts: Part[]; near: RefObject<Element | null>; theme: Theme; language?: string }) {
+// A text in parts, its code colored while `near`, the element around it, is in view.
+export function Parts({ parts, near, theme }: { parts: Part[]; near: RefObject<Element | null>; theme: Theme }) {
   let afterLines = false;
   return parts.map((part, i) => {
     if (typeof part === "string") {
@@ -117,13 +115,12 @@ export function Parts({ parts, near, theme, language = "" }: { parts: Part[]; ne
       afterLines = false;
       return text;
     }
-    const own = part.block.language || language;
     // A diff with no hunk, such as a few + and - lines a model wrote, names no file to take colors from. Shiki's own
-    // diff language colors its lines whole.
-    afterLines = own === DIFF && hasHunk(part.block.text);
+    // diff language colors its lines whole, as it does lines of a diff with something else before each.
+    afterLines = part.block.language === DIFF && !part.before && hasHunk(part.block.text);
     return afterLines
       ? <Diff key={i} part={part} theme={theme} />
-      : <CodeLines key={i} part={part} language={own} near={near} theme={theme} />;
+      : <CodeLines key={i} part={part} near={near} theme={theme} />;
   });
 }
 

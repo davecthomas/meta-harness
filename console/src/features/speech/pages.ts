@@ -17,6 +17,8 @@ export interface PageEntry {
   // The page's real address. `:goal` or `:task` stays where the id goes, and a tab keeps its `?tab=`.
   address: string;
   may_open: boolean;
+  // Whether the page has a form that voice can fill in (form.ts), which the conversation waits for once it opens it.
+  form?: true;
 }
 
 type Areas = Area | readonly Area[] | undefined;
@@ -57,7 +59,7 @@ export function pagesOf(features: readonly Feature[], access: Access): PageEntry
       found.push({ id: `page:${n.to}`, label: n.label, says: n.says, phrases: n.phrases, takes: {}, address: n.to, may_open: opens(access, n.area) });
     }
     for (const p of feature.pages ?? []) {
-      found.push({ id: `page:${p.address}`, label: p.label, says: p.says, phrases: p.phrases, takes: p.takes, address: p.address, may_open: opens(access, p.area) });
+      found.push({ id: `page:${p.address}`, label: p.label, says: p.says, phrases: p.phrases, takes: p.takes, address: p.address, may_open: opens(access, p.area), ...(p.form ? { form: true } : {}) });
     }
   }
   const users = features.flatMap((f) => f.routes).find((r) => r.path === "/sysadmin/users")?.area;

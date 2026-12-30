@@ -12,10 +12,11 @@ import { Reasons } from "./ConfigViews";
 import { hasDescription, ModelDescription } from "./ModelDescription";
 import { ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { ReplacementPicker, type ModelChoice } from "./ModelPicker";
+import { jobName } from "./staging";
 
 const REMOVE = "remove-from-allowed";
 const TIER_REPLACEMENT = "If a coding tier uses the model, its replacement needs a verified output limit.";
-const EMBEDDING_WARNING = "The next search rebuilds embeddings for the open goals it checks. This can take longer and cost more. Check the similarity cut-off under Planning after the switch.";
+const EMBEDDING_WARNING = "The first search after the switch rebuilds the embeddings of every goal it looks through. That search takes longer and costs more.";
 
 function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons }: {
   row: ModelReplacement; allowed: string[]; value: string; onChange: (value: string) => void;
@@ -70,7 +71,7 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
           {next && <Text size="sm" fw={600}>→ {price(next)}</Text>}
         </div>
       </div>
-      {jobs.includes("Find similar goals") && <Alert color="yellow" mx="sm" mb="sm">{EMBEDDING_WARNING}</Alert>}
+      {jobs.includes(jobName("similar_goals")) && <Alert color="yellow" mx="sm" mb="sm">{EMBEDDING_WARNING}</Alert>}
       <Reasons reasons={reasons} />
     </div>
   );

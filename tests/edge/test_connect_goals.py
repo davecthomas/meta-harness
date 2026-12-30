@@ -41,6 +41,7 @@ from .connecting import (
 ANA = "ana@example.com"
 RESOURCE_METADATA = f"{ORIGIN}/.well-known/oauth-protected-resource/mcp"
 SAVED = {"repos": ["acme/web"], "max_usd": "50", "autonomy": "standard", "auto_merge": False, "tracker_settings": {}}
+MERGES = "It merges its pull requests with nobody asked"
 DESCRIBED = {"start": "description", "statement": "Add a dark mode to the settings page."}
 
 
@@ -91,6 +92,24 @@ def client(tmp_path, planner) -> Iterator[TestClient]:
 def token(client) -> str:
     """The access token of an app Dave connected."""
     return connected(client)["access_token"]
+
+
+def test_the_server_tells_an_app_to_start_new_work_only_when_the_person_names_muxxy(client, token):
+    hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "an app", "version": "1"}}
+
+    told = asked(client, token, "initialize", hello).json()["result"]["instructions"]
+
+    assert "Start new work in Muxxy only when the person names Muxxy" in told
+    assert "or has told you before that such work goes to it" in told
+    assert "they need not name Muxxy again to ask about that goal, change its plan or approve it" in told
+
+
+def test_each_tool_names_muxxy_in_its_first_sentence_since_an_app_has_other_tools_for_repos_and_plans(client, token):
+    tools = asked(client, token, "tools/list").json()["result"]["tools"]
+
+    unnamed = [each["name"] for each in tools if "Muxxy" not in each["description"].split(". ")[0]]
+
+    assert tools and unnamed == []
 
 
 def test_an_app_connects_from_its_first_401_and_calls_a_tool(client, planner):
@@ -440,17 +459,23 @@ def test_no_goal_starts_where_budgets_only_track(tmp_path, arguments):
         ({"autonomy": "ask"}, None, "ask", None),
         ({"autonomy": "standard"}, "chill", "ask", None),
         ({"autonomy": "ask"}, "standard", "standard", None),
-        # Assertive and YOLO merge with nobody asked: a chat may not choose them.
-        ({"autonomy": "standard"}, "full", None, "Chill or Standard"),
-        ({"autonomy": "standard"}, "assertive", None, "Chill or Standard"),
-        ({"autonomy": "standard"}, "yolo", None, "Chill or Standard"),
+        # Assertive and YOLO merge with nobody asked: a chat may name one only up to the saved level.
+        ({"autonomy": "standard"}, "full", None, "Assertive is more than Standard"),
+        ({"autonomy": "ask"}, "assertive", None, "Assertive is more than Chill"),
+        ({"autonomy": "standard"}, "yolo", None, "YOLO is more than Standard"),
+        ({"autonomy": "full"}, "yolo", None, "YOLO is more than Assertive"),
         ({"autonomy": "standard"}, "careful", None, "chill, standard, assertive or yolo"),
-        # A saved one of either makes a Standard goal, and the answer says so.
-        ({"autonomy": "full"}, None, "standard", "your saved autonomy is Assertive"),
-        ({"autonomy": "yolo"}, None, "standard", "your saved autonomy is YOLO"),
-        ({"autonomy": None, "auto_merge": True}, None, "standard", "your saved autonomy is Assertive"),
-        ({"autonomy": None, "auto_merge": False}, None, "standard", None),
+        # The saved level is used as it is, and any level under it.
+        ({"autonomy": "full"}, None, "full", MERGES),
+        ({"autonomy": "yolo"}, None, "yolo", MERGES),
+        ({"autonomy": "full"}, "Assertive", "full", MERGES),
+        ({"autonomy": "yolo"}, "YOLO", "yolo", MERGES),
+        ({"autonomy": "yolo"}, "assertive", "full", MERGES),
         ({"autonomy": "yolo"}, "chill", "ask", None),
+        ({"autonomy": None, "auto_merge": True}, None, "full", MERGES),
+        ({"autonomy": None, "auto_merge": False}, None, "standard", None),
+        # A level this code does not know is read as Standard.
+        ({"autonomy": "wild"}, None, "standard", None),
     ],
 )
 def test_autonomy(tmp_path, saved, named, sent, says):
@@ -460,41 +485,22 @@ def test_autonomy(tmp_path, saved, named, sent, says):
         made = tool(client, token, "create_goal", {**DESCRIBED, **({"autonomy": named} if named else {})})
     if sent is None:
         assert made["refused"] and says in made["text"] and goals_sent(planner) == []
+        if "is more than" in says:
+            assert f"{ORIGIN}/settings#new-goal-defaults" in made["text"], "where the person can change theirs"
         return
     assert not made["refused"], made["text"]
     (goal,) = goals_sent(planner)
     assert goal["autonomy"] == sent and "auto_merge" not in goal
     assert made["facts"]["autonomy"] == sent
-    assert (says in made["text"]) if says else ("saved autonomy" not in made["text"])
-
-
-def allowing(saved: dict[str, Any], **answers: Any) -> Planner:
-    """A planner whose person turned on that their apps may create and approve goals that merge themselves."""
-    return planner_with(**{"GET_v1_me_settings": {"planner": {**SAVED, **saved}, "apps_may_merge": True}, **answers})
-
-
-@pytest.mark.parametrize(
-    ("saved", "arguments", "sent", "says"),
-    [
-        ({}, {"autonomy": "assertive"}, "full", "waits for the person to approve its plan"),
-        ({}, {"autonomy": "YOLO"}, "yolo", "Muxxy approves its plan with nobody asked"),
-        # The saved level is used as it is: nothing lowers it.
-        ({"autonomy": "yolo"}, {}, "yolo", "Muxxy approves its plan with nobody asked"),
-    ],
-)
-def test_an_app_the_person_lets_merge_may_choose_assertive_and_yolo(tmp_path, saved, arguments, sent, says):
-    planner = allowing(saved)
-    with edge_over(tmp_path, planner) as client:
-        made = tool(client, connected(client)["access_token"], "create_goal", {**DESCRIBED, **arguments})
-    assert not made["refused"], made["text"]
-    assert goals_sent(planner)[0]["autonomy"] == sent == made["facts"]["autonomy"]
-    assert says in made["text"] and "It merges its pull requests with nobody asked" in made["text"]
-    assert "It runs at Standard" not in made["text"]
+    assert (MERGES in made["text"]) is bool(says)
+    # Only YOLO approves its own plan.
+    assert ("Muxxy approves its plan with nobody asked" in made["text"]) is (sent == "yolo")
+    assert ("waits for the person to approve its plan" in made["text"]) is (sent != "yolo")
 
 
 @pytest.mark.parametrize(("stop", "sent"), [({"stop_after": "merge"}, "merge"), ({}, "build")])
 def test_a_pull_request_goal_merges_only_when_the_app_says_so(tmp_path, stop, sent):
-    planner = allowing({})
+    planner = planner_with({**SAVED, "autonomy": "full"})
     pull = {"start": "pull_request", "pull_request": "https://github.com/acme/web/pull/12"}
     with edge_over(tmp_path, planner) as client:
         made = tool(client, connected(client)["access_token"], "create_goal", {**pull, **stop})
@@ -507,13 +513,13 @@ def test_a_pull_request_goal_merges_only_when_the_app_says_so(tmp_path, stop, se
     [({"max_usd": None}, "block", "has no saved budget"), ({}, "track", "only records what is spent")],
 )
 def test_a_goal_that_merges_itself_still_needs_a_budget_that_holds(tmp_path, saved, policy, says):
-    planner = allowing(saved, GET_v1_me_defaults={"budget_policy": policy})
+    planner = planner_with({**SAVED, "autonomy": "yolo", **saved}, policy)
     with edge_over(tmp_path, planner) as client:
         made = tool(client, connected(client)["access_token"], "create_goal", {**DESCRIBED, "autonomy": "yolo"})
     assert made["refused"] and says in made["text"] and goals_sent(planner) == []
 
 
-def test_merge_is_not_a_stop_a_chat_can_choose(client, planner, token):
+def test_merge_is_not_a_stop_a_chat_can_choose_for_a_person_who_merges_their_own(client, planner, token):
     pull = {"start": "pull_request", "pull_request": "https://github.com/acme/web/pull/12"}
     for arguments in (
         {**pull, "stop_after": "merge"},
@@ -522,7 +528,7 @@ def test_merge_is_not_a_stop_a_chat_can_choose(client, planner, token):
     ):
         refused = tool(client, token, "create_goal", arguments)
         assert refused["refused"] and "merge" in refused["text"].lower(), arguments
-        assert f"{ORIGIN}/settings#connected-apps" in refused["text"], "where the person can allow it"
+        assert f"{ORIGIN}/settings#new-goal-defaults" in refused["text"], "where the person can allow it"
     assert goals_sent(planner) == []
     # A pull request goal stops after its fix unless the chat says to stop sooner. Left out, the planner's own
     # default could merge, so the stop is always sent.

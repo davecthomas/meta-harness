@@ -42,6 +42,11 @@ export function sessionEnded(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 401;
 }
 
+// Whether the edge refused access with 403 (such as a deprovisioned user): retrying the same request will not help.
+export function forbidden(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 403;
+}
+
 // A refusal (a 4xx other than a timeout): the service answered no, so nothing changed. Anything else, such as a
 // lost connection or a gateway's 502, can come after the service did the work, and "nothing changed" would invite
 // a second press. What a failed press says next is action.ts's (`failure`).
@@ -183,6 +188,10 @@ export interface About<T = unknown> {
   every?: { ms: number; why: string };
   // Read while the tab is out of view too: for what the person is notified of.
   always?: boolean;
+  // Each read of the answer is a paid model call, as a search by meaning is. The store reads it when a part starts to
+  // show it and when a person asks (`readNow`), and at no other time: no change, reopened stream, pace or failure
+  // starts one. A change reads the rows it holds alone, so what they show stays current.
+  once?: boolean;
 }
 
 // A read, described once where its path is: what it asks for and what makes the answer out of date. It is no

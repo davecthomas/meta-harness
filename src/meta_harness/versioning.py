@@ -13,7 +13,8 @@ main's first-parent line since the commit that last changed VERSION: a minor bum
 for a fix, none for a change that ships nothing. A commit says which it is with a `Version: fix|feature|none`
 line in its message, which the run service writes when it merges a task's pull request; without one, its
 subject's prefix decides (`feat/` or `feat:`, `fix/` or `fix:`, and `chore`, `docs`, `test` or `ci` for
-none), and a commit that says nothing counts as a fix.
+none), and a commit that says nothing counts as a fix. A ticket before the prefix (`[VL-12] feat/`,
+`[no ticket] fix/`) is passed over.
 
 The deploy works the version out and gives it to the running services as MH_VERSION. pyproject.toml, the
 package's own __version__, console/package.json and the lock files hold the base, and change only with VERSION.
@@ -29,6 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 KINDS = ("fix", "feature", "none")
 TRAILER = re.compile(r"^Version:\s*(fix|feature|none)\s*$", re.IGNORECASE | re.MULTILINE)
+TICKET = re.compile(r"^\s*\[[^\]]*\]\s*")
 PREFIXES = (
     (re.compile(r"^feat(ure)?[/:(]", re.IGNORECASE), "feature"),
     (re.compile(r"^fix[/:(]", re.IGNORECASE), "fix"),
@@ -49,8 +51,9 @@ def kind_of(subject: str, body: str = "") -> str:
     named = TRAILER.findall(body)
     if named:
         return named[-1].lower()
+    said = TICKET.sub("", subject).strip()
     for pattern, kind in PREFIXES:
-        if pattern.match(subject.strip()):
+        if pattern.match(said):
             return kind
     return "fix"
 

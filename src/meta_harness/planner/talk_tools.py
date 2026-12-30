@@ -32,8 +32,8 @@ from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import membership
 from meta_harness.planner import goal_moves
 from meta_harness.planner import needs as needs_list
-from meta_harness.planner import talk_catalog
-from meta_harness.planner.similar_goals import cosine
+from meta_harness.planner import talk_catalog, talk_form
+from meta_harness.planner.goal_search import cosine
 
 log = logging.getLogger("meta_harness.planner.talk")
 
@@ -686,15 +686,17 @@ def _can(result: dict[str, Any]) -> list[str]:
 
 def said_next(session: Session, name: str, result: dict[str, Any], failed: bool) -> list[str]:
     """Up to four things the person can say after a tool's answer, for the console to offer. After an answer
-    that asks which goal or task was meant: their titles. After a command's question: yes and no. After one
-    that failed: what always works. What the answer says the person can do comes first, since `do` is always offered and saying it does it. An answer of no tool here that ends with the next need, as a command's does, is followed as
+    that asks which goal or task was meant: their titles. After a command's question: yes and no. After one with a
+    form: what the form takes next. After one that failed: what always works. What the answer says the person can do comes first, since `do` is always offered and saying it does it. An answer of no tool here that ends with the next need, as a command's does, is followed as
     the needs are."""
-    if failed:
+    if failed and not result.get("form"):
         return [NEEDS]
     if result.get("which"):
         return [str(title) for title in result["which"]][:SUGGESTED]
     if result.get("ask"):
         return [YES, NO]
+    if result.get("form"):
+        return talk_form.say(result["form"])[:SUGGESTED]
     if name in BY_NAME:
         said = BY_NAME[name].say(result)
     else:

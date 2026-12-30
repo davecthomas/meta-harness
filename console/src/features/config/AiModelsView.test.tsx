@@ -33,7 +33,7 @@ const PAGE = {
     { key: "report", name: "Report on work", does: "Status updates", tool: "", fallback: true, optional: false, many: false },
     { key: "health_issue", name: "Summarize System health problems", does: "Writes each summary", tool: "", fallback: true, optional: true, many: true },
     { key: "talk", name: "Talk with Muxxy", does: "Talks", tool: "", fallback: true, optional: true, many: false, catalog: "speech" },
-    { key: "similar_goals", name: "Find similar goals", does: "Embeds", tool: "", fallback: false, optional: false, many: false },
+    { key: "similar_goals", name: "Search goals", does: "Embeds", tool: "", fallback: false, optional: false, many: false },
   ].map((job) => ({ ...job, catalog: job.catalog ?? (job.key === "similar_goals" ? "embedding" : "completions") })),
   to_replace: [],
 };
@@ -204,7 +204,7 @@ test("read-only assignments show details for fallbacks, embeddings, coding and b
   fireEvent.click(review.getByText("Review a pull request"));
   fireEvent.click(review.getByLabelText("More about openai-responses:gpt-6-sol"));
   expect(review.getByRole("link").getAttribute("href")).toBe("https://example.org/openai-responses:gpt-6-sol");
-  fireEvent.click(screen.getByText("Find similar goals"));
+  fireEvent.click(screen.getByText("Search goals"));
   expect(within(screen.getByTestId("job-similar_goals")).getByText("Details for openai:text-embedding-3-small")).toBeTruthy();
   expect(within(screen.getByTestId("tier-standard")).getByText("Details for claude:claude-sonnet-5-5")).toBeTruthy();
   expect(within(screen.getByTestId("classifier-0")).getByText("Details for openai-decisions")).toBeTruthy();
@@ -355,7 +355,7 @@ test("the embedding model is shown, not changed, and its note says it has no fal
   show();
   const similar = await screen.findByTestId("job-similar_goals");
   expect(similar.textContent).toContain("openai:text-embedding-3-small");
-  fireEvent.click(within(similar).getByRole("button", { name: "Find similar goals" }));
+  fireEvent.click(within(similar).getByRole("button", { name: "Search goals" }));
   expect(similar.textContent).toContain("OpenAI · text-embedding-3-small · $4.00 in / 1M tokens");
   expect(within(similar).getByText(/one embedding model and no fallback/)).toBeTruthy();
   expect(within(similar).queryByRole("button", { name: /Add a model|Remove model|Edit/ })).toBeNull();
@@ -598,7 +598,7 @@ test("allowing another embedding leaves search unchanged and the current one can
   fireEvent.click(await screen.findByRole("button", { name: /Embeddings 1/ }));
   fireEvent.click(screen.getByLabelText("openai:text-embedding-3-large"));
   fireEvent.click(screen.getByLabelText("openai:text-embedding-3-small"));
-  expect(screen.getByText(/Still in use by Find similar goals/)).toBeTruthy();
+  expect(screen.getByText(/Still in use by Search goals/)).toBeTruthy();
   expect(doc().allowed).toEqual([...DOC.allowed, "openai:text-embedding-3-large"]);
   expect(doc().jobs.similar_goals).toEqual(DOC.jobs.similar_goals);
   fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));

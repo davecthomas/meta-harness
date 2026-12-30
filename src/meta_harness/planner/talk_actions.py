@@ -28,7 +28,7 @@ from typing import Any
 from meta_harness import errors, goal_repos, passes, remote
 from meta_harness import said as plain_words
 from meta_harness import work as works
-from meta_harness.planner import talk_catalog, talk_tools, talk_yes
+from meta_harness.planner import goal_types, talk_catalog, talk_form, talk_tools, talk_yes
 from meta_harness.planner import watch as watching
 
 # What a spoken caller can give a route besides the goal or the task: an amount in dollars, or words.
@@ -157,7 +157,7 @@ class Asked:
 
 @dataclass
 class Console:
-    """The console's side of one conversation: its questions and the pages it opens."""
+    """The console's side of one conversation: its questions, the pages it opens and the form it shows."""
 
     # Sends the console one frame: its type, then its fields.
     send: Callable[..., Awaitable[None]]
@@ -165,10 +165,16 @@ class Console:
     spoke: bool = False
     # The question the person has yet to answer.
     asked: Asked | None = None
-    # Each page the console has yet to answer for, by the call's id.
+    # Each page to open and form to fill in that the console has yet to answer for, by the call's id.
     waits: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+    # The form on the person's open page as the console last sent it, and the version of it the model was last told,
+    # which is what a fill is made against. None for a page with no form, and for a form the model has not read.
+    form: talk_form.Form | None = None
+    read: int | None = None
     # When the person said each thing whose words are still to come, oldest first.
     unheard: list[float] = field(default_factory=list)
+    # Whether the person still has the access and role the conversation opened with. None when nothing can say.
+    allowed: Callable[[], Awaitable[bool]] | None = None
 
     def speaks(self, words: str | None = None) -> None:
         """The person said something: a command may run, and a question may have its answer. words: what they
@@ -190,6 +196,12 @@ class Console:
             self.asked.said.append(words)
         self._heard()
 
+    def shows(self, form: Any) -> None:
+        """The form on the person's open page now, as a frame holds it. Another form is one the model has not read."""
+        was, self.form = self.form, talk_form.read(form)
+        if self.form is None or was is None or was.name != self.form.name:
+            self.read = None
+
     def _heard(self) -> None:
         """Notes whether every word said since the question was asked is in."""
         if self.asked is None:
@@ -204,10 +216,8 @@ async def passed_by(console: Console) -> None:
     """Ends a question the person answered without a yes: they spoke, and the model's answer to that ended with
     the command not run (talk_turns.py says which turn is the answer). The console takes the question off the
     screen."""
-    asked = console.asked
-    if asked is not None and console.spoke:
-        console.asked = None
-        await console.send("answered", id=asked.id)
+    if console.spoke:
+        await _over(console)
 
 
 def has_spoken(console: Console) -> bool:
@@ -341,19 +351,25 @@ def _kind_of(takes: dict[str, Any], name: str) -> str:
     return str((takes.get(name) or {}).get("kind") or "")
 
 
+def _names(choice: dict[str, Any]) -> list[str]:
+    """What a choice can be called: its value and each of its words."""
+    return [str(choice.get("value")), *(str(word) for word in choice.get("words") or [])]
+
+
 def _choice(wanted: Any, value: Any) -> Any:
-    """The value of the choice a person's words name, or None for words that name none. An input with no list of
-    choices takes what it is given."""
+    """The value of the choice a person's words name, or None for words that name none. A name said without its
+    punctuation, such as "muxxy bootstrap" for muxxy:bootstrap, is that name when it fits one choice alone. An input
+    with no list of choices takes what it is given."""
     choices = wanted.get("choices") or []
     if not choices:
         return value
     said = str(value).strip().casefold()
     for one in choices:
-        if said == str(one.get("value")).casefold() or said in (
-            str(word).casefold() for word in one.get("words") or []
-        ):
+        if said in (name.casefold() for name in _names(one)):
             return one.get("value")
-    return None
+    plain = _plain(said)
+    fits = [one for one in choices if plain and plain in (_plain(name) for name in _names(one))]
+    return fits[0].get("value") if len(fits) == 1 else None
 
 
 def _asks_first(entry: dict[str, Any], takes: dict[str, Any], given: dict[str, Any]) -> bool:
@@ -663,7 +679,8 @@ async def _filled(
         return amount(value), None
     if kind == WORDS:
         drafted = lookups.session.__dict__.get("drafted") or ()
-        return words(value, DRAFT_MOST if str(value).strip() in drafted else WORDS_MOST), None
+        most = wanted.get("longest") or (DRAFT_MOST if str(value).strip() in drafted else WORDS_MOST)
+        return words(value, int(most)), None
     if kind == "choice":
         return _choice(wanted, value), None
     if kind == "number":
@@ -782,24 +799,35 @@ async def _ask(
     return made, False
 
 
+async def _answer(
+    session: talk_tools.Session,
+    tool: str,
+    given: Any,
+    took: talk_tools.Took | None,
+    run: Callable[[dict[str, Any], talk_tools.Took], Awaitable[Instead]],
+) -> Instead:
+    """A tool call's result and whether it is an error, as the gateway's `tool_result` takes them. Nothing is raised:
+    the gateway ends a conversation whose call goes unanswered. took: where to note what the planner made of the
+    call."""
+    taken = given if isinstance(given, dict) else {}
+    session.called.append(tool)
+    noted = talk_tools.Took() if took is None else took
+    with talk_tools.taking(noted):
+        try:
+            return await passes.run(f"talk: the {tool} tool", lambda: run(taken, noted))
+        except errors.MuxxyError as err:
+            noted.failed = plain_words.scrub_detail(str(err))
+            return {"error": noted.failed}, True
+        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
+            noted.failed = talk_tools.WHY_NOT_READ
+            return {"error": talk_tools.NOT_NOW}, True
+
+
 async def ask(
     session: talk_tools.Session, work: works.Work, given: Any, took: talk_tools.Took | None = None
 ) -> tuple[dict[str, Any], bool]:
-    """An `ask` call's result and whether it is an error, as the gateway's `tool_result` takes them. Nothing is
-    raised: the gateway ends a conversation whose call goes unanswered. work: the conversation's, which the route
-    is called as. took: where to note what the planner made of the call."""
-    taken = given if isinstance(given, dict) else {}
-    session.called.append(TOOL)
-    took = talk_tools.Took() if took is None else took
-    with talk_tools.taking(took):
-        try:
-            return await passes.run("talk: the ask tool", lambda: _ask(session, work, taken, took))
-        except errors.MuxxyError as err:
-            took.failed = plain_words.scrub_detail(str(err))
-            return {"error": took.failed}, True
-        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
-            took.failed = talk_tools.WHY_NOT_READ
-            return {"error": talk_tools.NOT_NOW}, True
+    """An `ask` call's answer (_answer). work: the conversation's, which the route is called as."""
+    return await _answer(session, TOOL, given, took, lambda taken, noted: _ask(session, work, taken, noted))
 
 
 # The tool that makes a change, as the model calls it.
@@ -824,6 +852,7 @@ WHY_NOT_A_CHANGE = "Muxxy tried to change something that is a question. Ask agai
 WHY_NO = "You said no."
 WHY_CHANGED = "Muxxy sent other inputs than the ones you were asked about. Say it again."
 WHY_NO_ANSWER = "The change got no answer. Check the page to see whether it was made."
+WHY_NOT_ALLOWED = "Your access to Muxxy changed, so this change was not made. Reload the page."
 # The id of the stand-in command a question of `do` is kept under (`Asked` takes a command).
 QUESTION = "talk: do"
 SAYS_MOST = 300
@@ -893,6 +922,10 @@ async def _make(
     client = session.client(stored.service)
     if client is None:
         return _refuse(took, WHY_NOT_FOUND, NOT_FOUND)
+    # The service takes the role this conversation opened with at its word, and finding the inputs and hearing the
+    # answer take seconds, so the role is read again here.
+    if console.allowed is not None and not await console.allowed():
+        return _refuse(took, WHY_NOT_ALLOWED, WHY_NOT_ALLOWED)
     about = {kind: one["id"] for kind, one in stored.about.items()}
     try:
         answer = await asyncio.to_thread(client.call, work, stored.method, stored.path, None, stored.body)
@@ -903,11 +936,39 @@ async def _make(
     except remote.Refused as err:
         refused = _refuse(took, _reason(err), _reason(err))
         if (stored.method, stored.path) == ("POST", GOAL_PATH) and _theirs_to_fix(err):
-            return await _with_new_goal(session, console, refused)
+            return await _with_new_goal(session, console, work, stored.body, refused)
         return refused
     await console.send("changed", goal=about.get("goal", ""), task=about.get("task", ""))
     done = {"ran": stored.says, **({"about": stored.title} if stored.title else {}), "answer": fit(answer)}
     return {**done, **await after(session, True, about)}, False
+
+
+async def _yes(
+    console: Console, asked: Asked, took: talk_tools.Took, question: Callable[[str], dict[str, Any]]
+) -> Instead | None:
+    """The person's answer to a question: None for a clear yes, which it spends, or what to tell the model in place of
+    the change. question: the question's words again, with what to tell the model of them."""
+    if not has_spoken(console):
+        return unspoken(console, took)
+    answer = await asked.answer()
+    if not has_spoken(console) or console.asked is not asked:
+        return unspoken(console, took)
+    console.spoke = False
+    if answer is talk_yes.Answer.UNCLEAR:
+        asked.again()
+        return question(NOT_CLEAR), False
+    await _over(console)
+    if answer is talk_yes.Answer.NO:
+        took.refused = WHY_NO
+        return {"tell": SAID_NO}, False
+    return None
+
+
+async def _over(console: Console) -> None:
+    """Ends the question the person has yet to answer, when there is one: the console takes it off the screen."""
+    asked, console.asked = console.asked, None
+    if asked is not None:
+        await console.send("answered", id=asked.id)
 
 
 async def _reply(
@@ -925,21 +986,8 @@ async def _reply(
         talk_tools.note(talk_tools.Found(kind, one["id"], one["title"]))
     if any(name != "id" and stored.sent.get(name) != value for name, value in given.items()):
         return _refuse(took, WHY_CHANGED, CHANGED)
-    if not has_spoken(console):
-        return unspoken(console, took)
-    answer = await asked.answer()
-    if not has_spoken(console) or console.asked is not asked:
-        return unspoken(console, took)
-    console.spoke = False
-    if answer is talk_yes.Answer.UNCLEAR:
-        asked.again()
-        return _question(asked.id, stored, NOT_CLEAR), False
-    console.asked = None
-    await console.send("answered", id=asked.id)
-    if answer is talk_yes.Answer.NO:
-        took.refused = WHY_NO
-        return {"tell": SAID_NO}, False
-    return await _make(session, console, work, stored, took)
+    instead = await _yes(console, asked, took, lambda tell: _question(asked.id, stored, tell))
+    return instead if instead is not None else await _make(session, console, work, stored, took)
 
 
 def _entry_of(session: talk_tools.Session, wanted: str) -> dict[str, Any] | None:
@@ -995,9 +1043,7 @@ async def _do(
         {name: value for name, value in given.items() if name != "id"},
         read,
     )
-    if console.asked is not None:
-        await console.send("answered", id=console.asked.id)
-        console.asked = None
+    await _over(console)
     first = (
         not entry.get("at_once")
         or bool(took.carried)
@@ -1020,21 +1066,8 @@ async def do(
     given: Any,
     took: talk_tools.Took | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """A `do` call's result and whether it is an error, as the gateway's `tool_result` takes them. Nothing is
-    raised: the gateway ends a conversation whose call goes unanswered. work: the conversation's, which the
-    route is called as. took: where to note what the planner made of the call."""
-    taken = given if isinstance(given, dict) else {}
-    session.called.append(DO)
-    took = talk_tools.Took() if took is None else took
-    with talk_tools.taking(took):
-        try:
-            return await passes.run("talk: the do tool", lambda: _do(session, console, work, taken, took))
-        except errors.MuxxyError as err:
-            took.failed = plain_words.scrub_detail(str(err))
-            return {"error": took.failed}, True
-        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
-            took.failed = talk_tools.WHY_NOT_READ
-            return {"error": talk_tools.NOT_NOW}, True
+    """A `do` call's answer (_answer). work: the conversation's, which the route is called as."""
+    return await _answer(session, DO, given, took, lambda taken, noted: _do(session, console, work, taken, noted))
 
 
 # The tool that opens a found page in the console, as the model calls it.
@@ -1050,10 +1083,14 @@ NOT_OPENED = "The console could not open that page. Tell the person to open it f
 WHY_NOT_A_PAGE = "Muxxy tried to open something that is not a page. Ask again."
 WHY_NOT_OPENED = "The console did not open the page. Open it from the menu."
 WHY_NO_OPENED_WORD = "The console did not say whether the page opened. Check the screen."
-# Said to the model beside why a goal was not created.
+# Said to the model beside why a goal was not created. NEW_GOAL_FILLED: the form holds what the person asked for.
 NEW_GOAL_OPEN = (
     "New goal is open in the console now. Tell the person why the goal was not created, and that New goal is open for "
     "them to create it there."
+)
+NEW_GOAL_FILLED = (
+    "New goal is open in the console now, and holds what the person already said. Tell the person why the goal was not "
+    "created. Then go on with the form from its open step."
 )
 NEW_GOAL_NOT_OPEN = (
     "New goal did not open in the console. Tell the person why the goal was not created, and that they can press New "
@@ -1063,7 +1100,7 @@ OPEN_SCHEMA: dict[str, Any] = {
     "name": OPEN,
     "description": (
         "Opens a page `find` returned, whose kind is `page`, in the person's console. Give its `id`, and the goal's "
-        "or the task's title when the page is about one."
+        "or the task's title when the page is about one. A page with a form returns the form, as `form` does."
     ),
     "input_schema": {
         "type": "object",
@@ -1078,34 +1115,82 @@ OPEN_SCHEMA: dict[str, Any] = {
 _PLACE = re.compile(r":(goal|task)\b")
 
 
-def opened(console: Console, frame: dict[str, Any]) -> None:
-    """Takes the console's word on a page it was asked to open (its `opened` frame)."""
+def answered(console: Console, frame: dict[str, Any]) -> None:
+    """Takes the console's word on what it was asked: a page to open (its `opened` frame) or a form to fill in (its
+    `filled` frame, which holds the form as it stands now)."""
+    if "form" in frame:
+        console.shows(frame["form"])
     waits = console.waits.get(str(frame.get("id") or ""))
     if waits is not None and not waits.done():
         waits.set_result(frame)
 
 
-async def _show(console: Console, address: str) -> bool | None:
-    """Asks the console to open the page at an address: whether it did, or None when it did not say in time."""
-    call = f"o-{uuid.uuid4().hex[:12]}"
+async def _asked_of(console: Console, kind: str, within: float, **fields: Any) -> dict[str, Any] | None:
+    """Sends the console a frame it answers and gives its answer, or None when it did not answer in time."""
+    call = f"{kind[0]}-{uuid.uuid4().hex[:12]}"
     waits = console.waits[call] = asyncio.get_running_loop().create_future()
     try:
-        await console.send("open", id=call, address=address)
-        return bool((await asyncio.wait_for(waits, OPENED_WITHIN)).get("ok"))
+        await console.send(kind, id=call, **fields)
+        return await asyncio.wait_for(waits, within)
     except TimeoutError:
         return None
     finally:
         console.waits.pop(call, None)
 
 
-async def _with_new_goal(session: talk_tools.Session, console: Console, refused: Instead) -> Instead:
-    """The answer to a create the person can fix, with New goal opened for them and the model told so. A console that
-    did not list New goal among its pages, as one from before it did, is not asked to open it."""
+async def _show(console: Console, address: str) -> bool | None:
+    """Asks the console to open the page at an address: whether it did, or None when it did not say in time."""
+    answer = await _asked_of(console, "open", OPENED_WITHIN, address=address)
+    return None if answer is None else bool(answer.get("ok"))
+
+
+def _form_told(console: Console) -> dict[str, Any]:
+    """The form on the person's open page, as the model is told it, or nothing when the page has none. The next fill is
+    made against the version told here."""
+    if console.form is None:
+        return {}
+    console.read = console.form.version
+    return {"form": talk_form.told(console.form)}
+
+
+def _form_on(console: Console, address: str) -> dict[str, Any]:
+    """The form of the page at an address (_form_told), or nothing when the open page's form is another's."""
+    form = console.form
+    return _form_told(console) if form is not None and form.page == address.partition("?")[0] else {}
+
+
+def _asked_for(body: dict[str, Any]) -> dict[str, Any]:
+    """What a goal's create request held, by the names New goal's fields carry: the route's own, a spec's as
+    `spec.path`, and what the goal starts from, which the request's fields decide. A spec's repo is the goal's."""
+    given = body.get("spec")
+    spec: dict[str, Any] = given if isinstance(given, dict) else {}
+    flat = {name: value for name, value in body.items() if not isinstance(value, dict)}
+    flat |= {f"spec.{name}": value for name, value in spec.items() if name != "repo"}
+    if spec.get("repo") and not body.get("repos"):
+        flat["repos"] = [spec["repo"]]
+    names_work = bool(body.get("label") or body.get("refs") or spec)
+    modality = goal_types.asked_modality(body.get("modality"), names_work)
+    return {"source": goal_types.worked_out({**body, "modality": modality}, bool(spec)).name, **flat}
+
+
+async def _with_new_goal(
+    session: talk_tools.Session, console: Console, work: works.Work, body: dict[str, Any], refused: Instead
+) -> Instead:
+    """The answer to a create the person can fix, with New goal opened for them, what they asked for filled in, and the
+    model told so. A console that did not list New goal among its pages, as one from before it did, is not asked to open
+    it. A form the person has started keeps what it holds."""
     pages = session.catalog.entries(session.conversation) if session.catalog is not None else []
     if not any(one.get("address") == NEW_GOAL_PAGE and one.get("may_open", True) for one in pages):
         return refused
     result, failed = refused
-    return {**result, "tell": NEW_GOAL_OPEN if await _show(console, NEW_GOAL_PAGE) else NEW_GOAL_NOT_OPEN}, failed
+    if not await _show(console, NEW_GOAL_PAGE):
+        return {**result, "tell": NEW_GOAL_NOT_OPEN}, failed
+    empty = _form_on(console, NEW_GOAL_PAGE)
+    if empty and console.form is not None and not console.form.value("source"):
+        put = await _fill(session, console, work, _asked_for(body), "")
+        if put.filled:
+            return {**result, "tell": NEW_GOAL_FILLED, **_form_on(console, NEW_GOAL_PAGE)}, failed
+    return {**result, "tell": NEW_GOAL_OPEN, **_form_on(console, NEW_GOAL_PAGE)}, failed
 
 
 async def _open(
@@ -1133,24 +1218,290 @@ async def _open(
     if not ok:
         took.refused = WHY_NOT_OPENED
         return {"error": NOT_OPENED}, True
-    return {"opened": took.label, **({"about": title} if title else {})}, False
+    return {"opened": took.label, **({"about": title} if title else {}), **_form_on(console, where)}, False
 
 
 async def open_page(
     session: talk_tools.Session, console: Console, given: Any, took: talk_tools.Took | None = None
 ) -> tuple[dict[str, Any], bool]:
-    """An `open` call's result and whether it is an error, as the gateway's `tool_result` takes them. The page is
-    one `find` returned in this conversation. Its address has the goal or the task filled in, and the console is
-    asked to open it. Nothing is raised: the gateway ends a conversation whose call goes unanswered."""
-    taken = given if isinstance(given, dict) else {}
-    session.called.append(OPEN)
-    took = talk_tools.Took() if took is None else took
-    with talk_tools.taking(took):
-        try:
-            return await passes.run("talk: the open tool", lambda: _open(session, console, taken, took))
-        except errors.MuxxyError as err:
-            took.failed = plain_words.scrub_detail(str(err))
-            return {"error": took.failed}, True
-        except Exception:  # noqa: BLE001 - recorded and logged by passes.run; the conversation goes on
-            took.failed = talk_tools.WHY_NOT_READ
-            return {"error": talk_tools.NOT_NOW}, True
+    """An `open` call's answer (_answer). The page is one `find` returned in this conversation. Its address has the
+    goal or the task filled in, and the console is asked to open it."""
+    return await _answer(session, OPEN, given, took, lambda taken, noted: _open(session, console, taken, noted))
+
+
+# The tool that reads the form on the person's open page and fills it in, as the model calls it.
+FORM = talk_form.NAME
+# How long the console has to fill in a form and press its button: a save, or Improve with AI, waits on a model.
+FILLED_WITHIN = 90.0
+
+
+@dataclass
+class _Put:
+    """What came of filling in a form."""
+
+    # The label of each field filled in, and each field that was not, with what to tell the model of it.
+    filled: list[str] = field(default_factory=list)
+    not_filled: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Whether the button was pressed, and why it was not or what kept it from doing its work.
+    pressed: bool = False
+    why: str = ""
+    # The button to press only once the person says yes.
+    asks: dict[str, Any] | None = None
+    # Whether the person changed the form first, and whether the console said nothing in time.
+    changed: bool = False
+    silent: bool = False
+
+
+def _why(sent: Any) -> str:
+    """Why the console did not do something, fit to say, or "" when it gave no reason."""
+    said = str(sent or "").strip()
+    return plain_words.scrub_detail(said) if said else ""
+
+
+def _button(form: talk_form.Form | None, said: str) -> dict[str, Any] | None:
+    """The form's button a label names, as people say it."""
+    buttons = form.buttons if form is not None else {}
+    return buttons.get(said) or next((one for label, one in buttons.items() if _plain(label) == _plain(said)), None)
+
+
+async def _fitted(lookups: _Lookups, one: dict[str, Any], value: Any) -> tuple[Any, dict[str, Any] | None]:
+    """What a person said for a form's field, matched as every spoken input of its kind is (_filled), or what to tell
+    the model in its place. The choices a field gives are the ones it takes. None empties the field."""
+    if value is None:
+        return None, None
+    kind, choices = str(one["kind"]), one.get("choices") or []
+    if one.get("reading"):
+        label = talk_form.label_of(one)
+        return None, {
+            "tell": f"The console is still reading the choices for {label}. Read the form again, then fill it in."
+        }
+    if kind in FIRST and choices:
+        lookups.reads["/v1/repos"] = {"repos": [{"name": each.get("value")} for each in choices]}
+    if kind == "spec" and one.get("repo"):
+        lookups.repos = [str(one["repo"])]
+    found, instead = await _filled(lookups, str(one["name"]), kind, one, value, False)
+    if instead is not None:
+        return None, instead[0]
+    if found is not None:
+        # The form takes a list of issues, also where the route takes one.
+        return [found] if kind == "issues" and isinstance(found, str) else found, None
+    label = talk_form.label_of(one)
+    if kind != "choice":
+        return None, {"tell": f"{label} does not take that. Ask the person to say it another way."}
+    near = [talk_form.words_of(each) for each in choices if any(_plain(str(value)) in _plain(n) for n in _names(each))]
+    return None, lookups.which(f"choice for {label}", near if _plain(str(value)) else [])[0]
+
+
+async def _fit(
+    session: talk_tools.Session, work: works.Work, form: talk_form.Form, given: dict[str, Any], put: _Put
+) -> dict[str, Any]:
+    """The values to send for the fields the form has now, each taken out of `given`. One that did not fit is noted
+    with what to tell the model."""
+    held = {name: one.get("value") for name, one in form.fields.items()}
+    # The call's own `Took` says how the call ended, so why one value did not fit is not noted there.
+    lookups = _Lookups(session, work, talk_tools.Took(), {}, held)
+    repos = next((one.get("value") for one in form.fields.values() if one["kind"] in FIRST), None)
+    lookups.repos = [str(each) for each in (repos if isinstance(repos, list) else [repos]) if each]
+    values: dict[str, Any] = {}
+    # In the form's own order, since a later field is checked against an earlier one, as an issue is against its repo.
+    for name, one in form.fields.items():
+        said = next((key for key in given if key == name or _plain(key) == _plain(talk_form.label_of(one))), None)
+        if said is None:
+            continue
+        value, instead = await _fitted(lookups, one, given.pop(said))
+        if instead is not None:
+            put.not_filled[talk_form.label_of(one)] = instead
+        else:
+            values[name] = held[name] = value
+    return values
+
+
+async def _fill(
+    session: talk_tools.Session, console: Console, work: works.Work, given: dict[str, Any], press: str
+) -> _Put:
+    """Fills in the form on the person's open page and presses a button, as the person's own hand would. The fields a
+    form has can depend on another's value, such as what a goal starts from, so what the form does not have yet waits
+    for the console's answer to what it does. A button that asks first is not pressed: `asks` names it."""
+    left, put = dict(given), _Put()
+    while console.form is not None:
+        form = console.form
+        values = await _fit(session, work, form, left, put)
+        button = _button(form, press) if press else None
+        # Pressed with the last of the values, and only when every one of them fits.
+        ready = button is not None and not button.get("asks") and not left and not put.not_filled
+        pressing = str(button["label"]) if button is not None and ready else ""
+        if not values and not pressing:
+            break
+        answer = await _asked_of(console, "fill", FILLED_WITHIN, version=console.read, set=values, press=pressing)
+        if answer is None:
+            put.silent = True
+            return put
+        if answer.get("changed"):
+            put.changed = True
+            return put
+        if console.form is not None:
+            console.read = console.form.version
+        why_not = {str(one.get("name")): _why(one.get("why")) for one in answer.get("not_set") or []}
+        for name in values:
+            label = talk_form.label_of(form.fields[name])
+            if name in why_not:
+                put.not_filled[label] = {"tell": why_not[name]}
+            else:
+                put.filled.append(label)
+        put.pressed = bool(answer.get("pressed"))
+        put.why = _why(answer.get("why"))
+        if pressing:
+            return put
+    for name in left:
+        put.not_filled[name] = {"tell": talk_form.NOT_ON_FORM}
+    if press and put.not_filled:
+        put.why = talk_form.NOT_PRESSED
+    elif press:
+        put.asks = _button(console.form, press)
+        put.why = str((put.asks or {}).get("why") or "") if put.asks else talk_form.NO_BUTTON
+    return put
+
+
+@dataclass(frozen=True)
+class Pressing:
+    """A form's button the person was asked about: the form's name, the button's label, and the version of the form the
+    person was asked about, which is the only one it is pressed on."""
+
+    form: str
+    label: str
+    version: int | None
+
+
+def _pressing_of(console: Console, press: str) -> tuple[Asked, Pressing] | None:
+    """The question the person has yet to answer, when it is about pressing this button of the open form."""
+    asked = console.asked
+    pressing = asked.given.get("pressing") if asked is not None else None
+    button = _button(console.form, press)
+    if asked is None or not isinstance(pressing, Pressing) or console.form is None or button is None:
+        return None
+    return (asked, pressing) if (pressing.form, pressing.label) == (console.form.name, button["label"]) else None
+
+
+def _press_question(console: Console, label: str, tell: str) -> dict[str, Any]:
+    """What the model is told to ask before a form's button is pressed: the button, and what the form holds."""
+    about = console.form.about if console.form is not None else ""
+    return {"ask": {"press": label, **({"about": about} if about else {})}, "tell": tell, **_form_told(console)}
+
+
+async def _ask_to_press(console: Console, label: str, took: talk_tools.Took) -> Instead:
+    """Asks the person before a form's button is pressed, as `do` asks before a change: on the screen, and in the
+    model's words."""
+    if not has_spoken(console):
+        return unspoken(console, took)
+    console.spoke = False
+    await _over(console)
+    form = console.form
+    question = _press_question(console, label, talk_form.PRESS_FIRST)
+    call, says = f"q-{uuid.uuid4().hex[:12]}", f"{label}?"
+    pressing = Pressing(form.name if form is not None else "", label, console.read)
+    console.asked = Asked(call, Command(FORM, label[:LABEL_MOST], says), {"pressing": pressing})
+    await console.send("ask", id=call, command=FORM, says=says, about=form.about if form is not None else "", given={})
+    return question, False
+
+
+async def _pressed(session: talk_tools.Session, console: Console, pressing: Pressing, took: talk_tools.Took) -> Instead:
+    """Presses a button the person said yes to, on the form they were asked about."""
+    answer = await _asked_of(
+        console, "fill", FILLED_WITHIN, version=pressing.version, set={}, press=pressing.label, yes=True
+    )
+    if answer is None:
+        took.failed = WHY_NO_ANSWER
+        return {"error": CHECK_FIRST}, True
+    put = _Put(
+        pressed=bool(answer.get("pressed")),
+        why=_why(answer.get("why")),
+        changed=bool(answer.get("changed")),
+    )
+    return await _put_told(session, console, put, pressing.label, took)
+
+
+async def _put_told(
+    session: talk_tools.Session, console: Console, put: _Put, press: str, took: talk_tools.Took
+) -> Instead:
+    """What the model is told came of filling in a form: the form as it stands now, or what needs the person next once
+    a button saved it and its page is gone."""
+    if put.silent:
+        took.failed = talk_form.WHY_NO_WORD
+        return {"error": talk_form.NO_WORD}, True
+    if put.changed:
+        took.refused = talk_form.WHY_CHANGED
+        return {"tell": talk_form.CHANGED if console.form else talk_form.NO_FORM, **_form_told(console)}, False
+    told: dict[str, Any] = {"filled": put.filled} if put.filled else {}
+    if put.not_filled:
+        told["not_filled"] = {label: one.get("tell") or one.get("error") or "" for label, one in put.not_filled.items()}
+        which = [one["which"] for one in put.not_filled.values() if one.get("which")]
+        told |= {"which": which[0]} if which else {}
+    if put.why:
+        told["not_done"] = put.why
+        took.refused = "" if put.filled else put.why
+    elif put.pressed:
+        told["pressed"] = press
+        if console.form is None:
+            return {**told, **await after(session, False, {})}, False
+    if console.form is not None and console.form.asks:
+        told["tell"] = talk_form.ASKS
+    return {**told, **_form_told(console)}, False
+
+
+async def _form(
+    session: talk_tools.Session,
+    console: Console,
+    work: works.Work,
+    given: dict[str, Any],
+    took: talk_tools.Took,
+) -> Instead:
+    press = str(given.get("press") or "").strip()
+    wanted = given.get("set")
+    values: dict[str, Any] = wanted if isinstance(wanted, dict) else {}
+    form = console.form
+    if form is None:
+        return {"tell": talk_form.NO_FORM}, False
+    if not press and not values:
+        took.label = form.name
+        return _form_told(console), False
+    took.label = _form_line(form, values, press)
+    if console.read is None:
+        took.refused = talk_form.WHY_UNREAD
+        return {"tell": talk_form.UNREAD, **_form_told(console)}, False
+    waiting = _pressing_of(console, press) if press and not values else None
+    if waiting is not None:
+        asked, pressing = waiting
+        instead = await _yes(console, asked, took, lambda tell: _press_question(console, pressing.label, tell))
+        return instead if instead is not None else await _pressed(session, console, pressing, took)
+    button = _button(form, press)
+    if button is not None and button.get("answers"):
+        # The button says what the person answered, so they have to have said something.
+        if not has_spoken(console):
+            return unspoken(console, took)
+        console.spoke = False
+    put = await _fill(session, console, work, values, press)
+    if put.asks is not None and not put.why and not (put.silent or put.changed):
+        result, failed = await _ask_to_press(console, str(put.asks["label"]), took)
+        return ({"filled": put.filled, **result} if put.filled else result), failed
+    return await _put_told(session, console, put, press, took)
+
+
+def _form_line(form: talk_form.Form, values: dict[str, Any], press: str) -> str:
+    """What a call does to a form, for the line of what Muxxy understood: the labels on the page, never a value."""
+    named = [talk_form.label_of(form.fields[name]) for name in values if name in form.fields]
+    parts = [f"fill in {plain_words._and(named)}" if named else "fill in the form" if values else ""]
+    button = _button(form, press) if press else None
+    parts.append(f"press {button['label']}" if button is not None else "press a button" if press else "")
+    return f"{' and '.join(part for part in parts if part)} on {form.name}"
+
+
+async def fill_form(
+    session: talk_tools.Session,
+    console: Console,
+    work: works.Work,
+    given: Any,
+    took: talk_tools.Took | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """A `form` call's answer (_answer): the form on the person's open page as it stands, once what the call gives is
+    filled in and its button pressed. work: the conversation's, which a name is looked up as."""
+    return await _answer(session, FORM, given, took, lambda taken, noted: _form(session, console, work, taken, noted))

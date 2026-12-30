@@ -47,6 +47,7 @@ def test_a_gateway_call_records_the_job_it_was_made_for():
     }
     assert cost_of(record, {}).activity == "talk"
     assert cost_of({**record, "workflow_id": "embed"}, {}).activity == "similar_goals"
+    assert activity.NAMES["similar_goals"] == "Search goals"
     assert cost_of({**record, "workflow_id": "unheard-of"}, {}).activity == ""
 
 

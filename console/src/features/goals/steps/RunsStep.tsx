@@ -16,7 +16,7 @@ import { startsWhen } from "../goalsToWaitFor";
 import { StopSlider } from "./StopSlider";
 import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
-import { offers } from "./sources";
+import { offers, questionOf } from "./sources";
 import type { GoalForm } from "./useGoalForm";
 
 // The fields step 4 shows for a start, which a person can lock.
@@ -77,7 +77,7 @@ export function RunsStep(props: {
   const budgetNote = <CeilingNote ceiling={ceiling} reached={atCeiling} raises={raises} />;
   const budgetText = budget === "" ? "No budget" : moneyShort(budget);
   return (
-    <StepPanel n={props.n ?? 4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
+    <StepPanel n={props.n ?? 4} question={questionOf(4, source)} answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
       {props.sets}
       {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
       {source !== "describe" && source !== "pull_request" && !watching && props.describing}

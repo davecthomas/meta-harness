@@ -33,3 +33,15 @@ def emails_that_sign_in(conn: psycopg.Connection) -> list[dict[str, str]]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT email FROM planner.console_user WHERE status <> 'deprovisioned' ORDER BY email", ())
         return cur.fetchall()
+
+
+def role_and_status(conn: psycopg.Connection, email: str) -> dict[str, str] | None:
+    """The role a console user has now ("muxxy_dev" for a Muxxy dev who is no admin) and their status, for a live
+    connection's access check (access.Guard). None when no user has the email."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT CASE WHEN role = 'user' AND muxxy_dev THEN 'muxxy_dev' ELSE role END AS role, status "
+            "FROM planner.console_user WHERE lower(email) = lower(%s)",
+            (email,),
+        )
+        return cur.fetchone()

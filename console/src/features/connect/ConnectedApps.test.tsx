@@ -4,7 +4,6 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { dateTime } from "../../display";
 import { theme } from "../../theme";
-import type { UserSettings } from "../../api";
 import { ConnectedApps } from "./ConnectedApps";
 
 afterEach(() => {
@@ -23,7 +22,6 @@ const CODE = { id: "c-2", app: "Claude Code", created_at: "2026-12-27T11:00:00+0
 function show(first: unknown[], answer?: (method: string, url: string) => Response, mcpAddress: string | null = ADDRESS) {
   const reads: string[] = [];
   const sent: string[] = [];
-  const saved: UserSettings[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (url === "/auth/config") return Promise.resolve(respond({ google_client_id: "client-1", mcp_address: mcpAddress }));
@@ -31,8 +29,8 @@ function show(first: unknown[], answer?: (method: string, url: string) => Respon
     else sent.push(`${method} ${url}`);
     return Promise.resolve(answer?.(method, url) ?? respond({ connections: first }));
   });
-  render(<MantineProvider theme={theme}><MemoryRouter><ConnectedApps mayMerge={false} save={(change) => { saved.push(change({} as UserSettings)); return Promise.resolve(); }} /></MemoryRouter></MantineProvider>);
-  return { reads, sent, saved };
+  render(<MantineProvider theme={theme}><MemoryRouter><ConnectedApps /></MemoryRouter></MantineProvider>);
+  return { reads, sent };
 }
 
 test("each connected app is listed with when it connected and when it was last used, and the address to give an app", async () => {
@@ -102,13 +100,9 @@ test("on a local stack, whose edge names no address, it is the one this page is 
   expect((await screen.findByTestId("mcp-address")).textContent).toBe(`${window.location.origin}/mcp`);
 });
 
-test("the switch that lets apps make goals that merge themselves is off until the person turns it on", async () => {
-  const { saved } = show([]);
+test("the section says an app creates goals in the saved mode, and has no switch of its own", async () => {
+  show([]);
 
-  const field = await screen.findByRole("switch", { name: "Let connected apps create and approve goals that merge themselves" });
-  expect((field as HTMLInputElement).checked).toBe(false);
-  expect(screen.getByTestId("apps-may-merge").textContent).toContain("Each goal still needs a budget.");
-  fireEvent.click(field);
-
-  await waitFor(() => expect(saved).toEqual([{ apps_may_merge: true }]));
+  expect((await screen.findByTestId("connected-apps")).textContent).toContain("It can create goals for you in your saved mode");
+  expect(screen.queryByRole("switch")).toBeNull();
 });

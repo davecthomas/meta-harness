@@ -109,7 +109,7 @@ Muxxy understood.
 
 | The person says | A sysadmin gets | Anyone else hears |
 |---|---|---|
-| "How are the System health goals doing?" | `ask`, `GET /v1/goals?system_health=true` | "Only a sysadmin can see System health goals." |
+| "How are the System health goals doing?" | `ask`, `GET /v1/goals?system_health=true` | "Only a sysadmin or a Muxxy dev can see System health goals." |
 | "Take me to Logs" | `open`, `/sysadmin/logs` | "Only a sysadmin can open Logs." |
 | "File an issue for the stuck task problem" | `do`, `POST /v1/sysadmin/health/{signature}/file`, the problem found by its title. Asks first | "Only a sysadmin can do that." |
 | "Turn on the kill switch" | `do`, `POST /v1/kill-switch`. Always asks first | "Only a sysadmin can do that." |

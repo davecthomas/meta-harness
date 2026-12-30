@@ -2,6 +2,7 @@ import { NotSent, unsent, type Failure } from "../../action";
 import type { Ticket } from "../../api";
 import { KINDS, refused, retries, waitBefore, type Change } from "../../client";
 import { errorMore, errorText } from "../../errorText";
+import { holds, stateOf, type Filled, type SpokenForm } from "./form";
 import type { PageEntry } from "./pages";
 
 // A spoken conversation with Muxxy, as the console holds it: one socket to the planner (WS /v1/me/talk), the
@@ -11,10 +12,12 @@ import type { PageEntry } from "./pages";
 //
 // What goes over the socket is the planner's contract (src/meta_harness/planner/talk.py). The console sends the
 // ticket first and the pages it can open second, then sound as bytes the whole time, `text` for a suggestion or
-// an answer pressed, `page` when the open page changes, `opened` for each page it was told to open and `end`. It
-// sends no `commands` frame: Muxxy reaches routes and pages without one. The planner sends `started`, the words of
-// both sides, whose turn it is, what to say next, Muxxy's voice as bytes, `understood` for what it took each thing
-// said to mean, `ask` and `answered` around a question, `open` for a page to open, and last `ended`.
+// an answer pressed, `page` when the open page changes, `form` when the form on it changes and null once it has none,
+// `opened` for each page it was told to open, `filled` for each form it was told to fill in and `end`. It sends no
+// `commands` frame: Muxxy reaches routes and pages without one. The planner sends `started`, the words of both sides,
+// whose turn it is, what to say next, Muxxy's voice as bytes, `understood` for what it took each thing said to mean,
+// `ask` and `answered` around a question, `open` for a page to open, `fill` for what to fill in on the form and the
+// button to press, and last `ended`. Each side ignores a frame it does not know.
 
 // off: no conversation, and nothing to show. opening: the press was made and Muxxy has not answered yet.
 // listening, speaking: the conversation is on, and Muxxy's voice is silent or playing. ended: it is over, or the
@@ -150,6 +153,8 @@ export interface Conversation {
   page: (now: Page) => void;
   // What the console can do for the person now. The next conversation is told of it as it opens.
   can: (now: Can) => void;
+  // The form on the open page as it is drawn now, and null once the page has none (useSpokenForm.ts).
+  form: (now: SpokenForm | null) => void;
   // Ends the conversation, and keeps why it ended and what it cost on show.
   end: () => void;
   // Ends the conversation and shows nothing more: the panel was closed, the person signed out or the page closed.
@@ -164,6 +169,11 @@ export function talkAddress(base: string, own: string = window.location.origin):
 // How long the console waits for the planner's last frame once the person ends a conversation. The planner
 // waits five seconds for the gateway's last report of the cost before it sends it.
 export const LAST_FRAME_MS = 8000;
+// How long a form is left alone after a change before Muxxy is told of it: typing is told once it stops.
+export const FORM_QUIET_MS = 250;
+// How long a page that has a form is waited on to draw it, after the page opened. The planner waits 30 seconds for the
+// page (talk_actions.OPENED_WITHIN).
+export const FORM_DRAWN_MS = 5000;
 
 const OFF: Shown = { state: "off", you: false, words: [], asked: null, say: [], ended: null, failed: null, barred: null };
 const AGAIN = "Press Talk to try again.";
@@ -173,6 +183,8 @@ const LOST = unsent("The connection to Muxxy was lost, so the conversation ended
 const UNREAD = unsent("The console could not read Muxxy's answer.", "Reload the page, then press Talk again.");
 // Shown when the person ended the conversation and the planner's last frame, with the cost, never came.
 const YOU_ENDED: Ended = { reason: "you", says: "You ended the conversation.", usd: "" };
+// What the planner is told of each thing it asked of a form that broke while it was filled in.
+const NOT_FILLED = "The page could not do this. Ask the person to do it on the screen.";
 
 // Why a part failed, in the words it gave: the sound's own (NotSent), or the answer to the ask for a ticket.
 function broke(err: unknown): Failure {
@@ -202,6 +214,18 @@ export function converse(parts: Parts): Conversation {
   // What the console can do now.
   let can: Can = { pages: [], open: () => Promise.resolve(false) };
   let wait: ReturnType<typeof setTimeout> | undefined;
+  // The open page's form, and its version: one more each time what the person gave it changes. A `fill` names the
+  // version Muxxy last heard, so a change of the person's is never written over.
+  let form: SpokenForm | null = null;
+  let version = 0;
+  let held = "";
+  // What the planner was last told of the form on this socket, how many fills run now, the wait before a change is
+  // told, and who waits for a page's form.
+  let toldForm = "null";
+  let filling = 0;
+  let fills: Promise<void> = Promise.resolve();
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  const drawing = new Set<() => void>();
 
   const on = () => shown.state === "listening" || shown.state === "speaking";
 
@@ -216,6 +240,8 @@ export function converse(parts: Parts): Conversation {
     rates = null;
     ready = false;
     told = "";
+    toldForm = "null";
+    clearTimeout(quiet);
   }
 
   // The conversation is over: why, in one of ended, failed and barred.
@@ -229,18 +255,96 @@ export function converse(parts: Parts): Conversation {
     socket?.send(JSON.stringify({ type: "pages", pages: can.pages }));
   }
 
-  // Opens the page at an address Muxxy named and tells it whether it opened. Every `open` frame is answered, since
-  // the planner waits on it.
+  // The form as a frame holds it, with its version, or null when the open page has none.
+  const formNow = () => form && { ...stateOf(form.form), version };
+
+  // Tells Muxxy the form, when it differs from what it was last told. While a fill runs, its `filled` frame tells it.
+  function tellForm(): void {
+    clearTimeout(quiet);
+    if (!socket || !ready || filling || !(shown.state === "opening" || on())) return;
+    const now = JSON.stringify(formNow());
+    if (now === toldForm) return;
+    toldForm = now;
+    socket.send(JSON.stringify({ type: "form", form: formNow() }));
+  }
+
+  // The page's form as it is drawn now. A form that comes or goes is told at once, and a change once it is over.
+  function takeForm(now: SpokenForm | null): void {
+    const same = form !== null && now !== null;
+    form = now;
+    const holding = now ? holds(now.form) : "";
+    if (now && (!same || holding !== held)) version++;
+    held = holding;
+    for (const look of drawing) look();
+    clearTimeout(quiet);
+    if (same) quiet = setTimeout(tellForm, FORM_QUIET_MS);
+    else tellForm();
+  }
+
+  // Resolves once the page at an address has drawn its form and settled, or after a while without it. Null for a page
+  // that has no form, which is not waited on.
+  function drawn(address: string): Promise<void> | null {
+    const path = address.split("?")[0];
+    if (!can.pages.some((page) => page.form && page.address === path)) return null;
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(late);
+        drawing.delete(look);
+        resolve();
+      };
+      const look = () => {
+        if (form?.form.page !== path) return;
+        drawing.delete(look);
+        // A fill of nothing ends once the page shows every change made so far.
+        void form.fill({}, "", false).finally(done);
+      };
+      const late = setTimeout(done, FORM_DRAWN_MS);
+      drawing.add(look);
+      look();
+    });
+  }
+
+  // Opens the page at an address Muxxy named and tells it whether it opened, after the form the page has. Every `open`
+  // frame is answered, since the planner waits on it.
   async function openPage(mine: number, frame: Record<string, unknown>): Promise<void> {
     let ok = false;
     if (mine === which && on() && typeof frame.address === "string") {
       try {
         ok = await can.open(frame.address);
+        const form = ok ? drawn(frame.address) : null;
+        if (form) await form;
       } catch (err) {
         console.error("Talk with Muxxy: a page could not be opened", err);
       }
     }
-    if (mine === which) socket?.send(JSON.stringify({ type: "opened", id: frame.id, ok }));
+    if (mine !== which) return;
+    tellForm();
+    socket?.send(JSON.stringify({ type: "opened", id: frame.id, ok }));
+  }
+
+  // Fills in the open page's form and tells Muxxy what came of it, with the form as it is after. One made against an
+  // older version than the form's does nothing: the person's own change stands, and Muxxy goes on from it. Every
+  // `fill` frame is answered, since the planner waits on it.
+  async function fillForm(mine: number, frame: Record<string, unknown>): Promise<void> {
+    if (mine !== which) return;
+    const values = frame.set && typeof frame.set === "object" && !Array.isArray(frame.set) ? (frame.set as Record<string, unknown>) : {};
+    const changed = !on() || !form || frame.version !== version;
+    let came: Filled = { notSet: [], pressed: false, why: "" };
+    if (!changed && form) {
+      filling++;
+      try {
+        came = await form.fill(values, typeof frame.press === "string" ? frame.press : "", frame.yes === true);
+      } catch (err) {
+        console.error("Talk with Muxxy: a form could not be filled in", err);
+        came = { notSet: Object.keys(values).map((name) => ({ name, why: NOT_FILLED })), pressed: false, why: NOT_FILLED };
+      } finally {
+        filling--;
+      }
+    }
+    if (mine !== which) return;
+    clearTimeout(quiet);
+    toldForm = JSON.stringify(formNow());
+    socket?.send(JSON.stringify({ type: "filled", id: frame.id, changed, not_set: came.notSet, pressed: came.pressed, why: came.why, form: formNow() }));
   }
 
   // Tells Muxxy the open page: at the start, and whenever the page changes.
@@ -320,6 +424,8 @@ export function converse(parts: Parts): Conversation {
     if (frame.type === "started") return shown.state === "opening" ? started(mine, frame) : undefined;
     if (frame.type === "changed") return changedBy(frame);
     if (frame.type === "open") return void openPage(mine, frame);
+    // One at a time: each is made against what the one before it left.
+    if (frame.type === "fill") return void (fills = fills.then(() => fillForm(mine, frame)));
     if (!on()) return;
     if (frame.type === "transcript" && (frame.role === "user" || frame.role === "assistant") && typeof frame.text === "string") said(frame.role, frame.text, frame.final === true);
     else if (frame.type === "user_speech_started") show({ you: true });
@@ -353,6 +459,7 @@ export function converse(parts: Parts): Conversation {
           ready = true;
           tellPages();
           tellPage();
+          tellForm();
         },
         frame: (data) => mine === which && socket === opened && hear(mine, data),
         closed: () => {
@@ -360,6 +467,7 @@ export function converse(parts: Parts): Conversation {
           socket = null;
           ready = false;
           told = "";
+          toldForm = "null";
           // The person ended it, and the socket closed before the planner's last frame.
           if (shown.state === "ended") return over({ ended: YOU_ENDED });
           if (rates) return over({ failed: LOST });
@@ -440,6 +548,7 @@ export function converse(parts: Parts): Conversation {
       tellPage();
     },
     can: (now) => void (can = now),
+    form: takeForm,
     end,
     dismiss,
   };

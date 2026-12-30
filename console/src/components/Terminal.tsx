@@ -1,24 +1,24 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type UIEvent } from "react";
 import { Parts } from "../code/Code";
-import { languageOfPath } from "../code/languages";
-import { filesShown, type Line } from "../terminal";
+import { filesShown, partsOf, type Line } from "../terminal";
+import type { Shown } from "../toolCalls";
 import { collapsedPrompts, setPromptCollapsed } from "./promptFold";
 
 const DETAIL = { margin: "2px 0 6px 16px", whiteSpace: "pre-wrap", font: "inherit" } as const;
 
 // One line, drawn again only when it changes itself: a long run holds thousands, and each new one would otherwise draw
-// every colored line before it again. file: the one its output shows.
-const TerminalLine = memo(function TerminalLine({ line, file, open, onToggle }: { line: Line; file: string; open: boolean; onToggle: (event: MouseEvent<HTMLElement>, line: Line, open: boolean) => void }) {
+// every colored line before it again. shown: what the call an output answers says it printed.
+const TerminalLine = memo(function TerminalLine({ line, shown, open, onToggle }: { line: Line; shown: Shown | undefined; open: boolean; onToggle: (event: MouseEvent<HTMLElement>, line: Line, open: boolean) => void }) {
   const near = useRef<HTMLDivElement & HTMLElement>(null);
   const nearDetail = useRef<HTMLPreElement>(null);
-  const language = languageOfPath(file);
-  const text = line.parts ? <Parts parts={line.parts} near={near} theme="dark" language={language} /> : line.text;
+  const { parts, detailParts } = useMemo(() => partsOf(line, shown), [line, shown]);
+  const text = parts ? <Parts parts={parts} near={near} theme="dark" /> : line.text;
   if (line.detail === undefined) return <div ref={near} className={`t-${line.kind}`}>{text}</div>;
   // A line with more to it, such as a run's prompt, shows its full text until it is collapsed.
   return (
     <details className={`t-${line.kind}`} open={open}>
       <summary ref={near} style={{ cursor: "pointer" }} onClick={(event) => onToggle(event, line, open)}>{text}</summary>
-      <pre ref={nearDetail} style={DETAIL}>{line.detailParts ? <Parts parts={line.detailParts} near={nearDetail} theme="dark" language={language} /> : line.detail}</pre>
+      <pre ref={nearDetail} style={DETAIL}>{detailParts ? <Parts parts={detailParts} near={nearDetail} theme="dark" /> : line.detail}</pre>
     </details>
   );
 });
@@ -65,7 +65,7 @@ export function Terminal(props: { lines: Line[]; className?: string; onScrollTop
   return (
     <div ref={ref} className={`terminal ${props.className ?? ""}`} onScroll={onScroll} role="log" aria-live="off">
       {props.lines.map((line) => (
-        <TerminalLine key={line.position + line.kind} line={line} file={files.get(line.position) ?? ""} open={line.detail !== undefined && isOpen(line)} onToggle={toggle} />
+        <TerminalLine key={line.position + line.kind} line={line} shown={files.get(line.position)} open={line.detail !== undefined && isOpen(line)} onToggle={toggle} />
       ))}
     </div>
   );

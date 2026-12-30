@@ -238,8 +238,8 @@ def emails_by_id(emails: Iterable[str]) -> dict[str, str]:
 def _attribute(request: httpx.Request) -> None:
     """Names, on a model call under Muxxy's key (stamp decides which), the user and the repo the work in effect is
     for, so the gateway's cost record can be split by each. Only a call for one person's work, a call their keys
-    would pay for (PROFILE_PATHS): an embeddings call reads many goals at once, such as the similar-goals check,
-    and the deployment pays for it. A run's own calls never pass here: its grant names both. A header the caller
+    would pay for (PROFILE_PATHS): an embeddings call reads many goals at once, such as a search of goals, and
+    the deployment pays for it. A run's own calls never pass here: its grant names both. A header the caller
     set stays."""
     caller, repo = caller_id(payer()), _repo.get()
     if caller and CALLER_HEADER not in request.headers:

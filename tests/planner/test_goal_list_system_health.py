@@ -1,6 +1,7 @@
 # Created by Muxxy in run t-dadaae804b2e:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""GET /v1/goals takes a System health filter: only a sysadmin may ask for those goals, and `false` leaves them out."""
+"""GET /v1/goals takes a System health filter: only whoever reads those goals may ask for them, and `false` leaves them
+out."""
 
 import uuid
 
@@ -16,7 +17,7 @@ from .test_planner import REPO, Events, FakeTasks, FakeTracker, _label, _no_titl
 
 pytestmark = pytest.mark.db
 
-REFUSAL = "Only a sysadmin can see System health goals."
+NOT_SHOWN = "Only a sysadmin or a Muxxy dev can see System health goals. List your own goals instead."
 
 
 def _as(role: str) -> dict:
@@ -80,11 +81,16 @@ def test_false_leaves_them_out_and_no_filter_answers_both(edge, goals, sort) -> 
     assert {goals["health"], goals["person"]} <= both
 
 
-@pytest.mark.parametrize("role", ["user", "muxxy_dev"])
-def test_anyone_but_a_sysadmin_is_refused_true(edge, goals, role) -> None:
-    answer = edge.get("/v1/goals?system_health=true", headers=_as(role))
+def test_a_muxxy_dev_who_reads_them_gets_only_system_health_goals_for_true(edge, goals) -> None:
+    ids, total = _ids(edge, "&system_health=true", "muxxy_dev")
+    assert goals["health"] in ids and goals["person"] not in ids
+    assert total == len(ids)
+
+
+def test_a_user_who_reads_none_of_them_may_not_ask_for_true(edge, goals) -> None:
+    answer = edge.get("/v1/goals?system_health=true", headers=_as("user"))
     assert answer.status_code == 403
-    assert REFUSAL in answer.text
+    assert answer.json()["detail"] == NOT_SHOWN
 
 
 def test_a_person_may_still_ask_for_false(edge, goals) -> None:

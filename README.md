@@ -232,8 +232,10 @@ the plan or raising the budget.
 - **Speak instead of typing:** a microphone on a goal's description, a note for the planner
   and a message to a running agent writes what you say. Your own model key pays for it.
 - **Talk with Muxxy:** press the button in the header, or ⌘. (Ctrl+. on Windows and Linux), and Muxxy says what
-  needs you. Ask about a goal, a plan or a task, or say what to do, such as "Pause it". Before it
-  does most things that change something, such as merging, Muxxy asks and waits for a clear yes.
+  needs you. Ask about a goal, a plan or a task, or say what to do, such as "Pause it". Say
+  "Make a new goal", and Muxxy asks for what it needs and fills in the New goal form as you answer.
+  Before it does most things that change something, such as merging, Muxxy asks and waits for a
+  clear yes.
   Your own OpenAI key pays for it. Settings lists what Muxxy understood, with none of your words.
 - **Questions about a task:** between runs, the task's page takes a question, and Muxxy
   answers from the task's issue, pull request and recent runs.
@@ -526,9 +528,9 @@ The server gives an app these eight tools:
 | `get_progress` | Shows where each task stands, its pull request and why it stopped | No |
 
 An app can't spend more than your saved budget on a goal, and it creates at most 10 goals in
-24 hours. It can't create or approve goals that merge themselves unless you allow that in
-Settings. The history names the app beside you for what it did. **Disconnect** in Settings ends
-its access at once.
+24 hours. It works in the mode you saved for new goals in Settings: Chill, Standard, Assertive or
+YOLO. In Assertive and YOLO, Muxxy merges pull requests without asking you. The history names
+the app beside you for what it did. **Disconnect** in Settings ends its access at once.
 
 On your own machine the address is `http://127.0.0.1:8300/mcp`. It needs no sign-in, and only apps
 on that machine can reach it.
@@ -649,8 +651,8 @@ Report a vulnerability privately through
 Pull requests never set a version. The deploy computes each commit's version from `main`'s history:
 a base in [`VERSION`](VERSION), with a minor bump for each feature and a patch bump for each fix since
 ([`versioning.py`](src/meta_harness/versioning.py)). A pull request's title names its kind
-(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`). Each successful deploy publishes a
-[release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
+(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`), after its ticket (`[VL-12]` or `[no ticket]`).
+Each successful deploy publishes a [release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
 
 ## Contributing
 

@@ -307,7 +307,7 @@ models (`planner/key_check.py`). It runs none.
 
 The HTTP Gateway, `ai-api-unified-http`, is a service that gives any program ai-api-unified over HTTP. pi and its
 client are written in TypeScript, so they cannot load the Python library. The planner, the Task Manager and the
-worker's writing pass also use the gateway for single model calls. Similar-goal search uses it for embeddings.
+worker's writing pass also use the gateway for single model calls. The Goals page's search uses it for embeddings.
 
 **Why Muxxy uses it.** An agent needs a model, but code in its sandbox must never hold a provider key. The gateway
 holds the keys and gives each run limited access in their place.
@@ -732,9 +732,9 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   approves a goal's plan (`edge/connect_plans.py`). It also shows where each of a goal's tasks stands, as the goal's
   Board has it (`edge/connect_progress.py`). Each of these tools reaches only a goal the user owns. Each change
   names the plan version the user read, and the planner refuses it when a newer one exists (`planner/plans.py`
-  `NotNewest`). An app approves only where the goal's budget stops its work and a person merges each pull request. A person can
-  let their apps create and approve goals that merge themselves (`apps_may_merge` in `planner/settings.py`, a switch
-  in Settings that is off at first). The budget must still stop the goal. The
+  `NotNewest`). An app works in the autonomy the user saved for new goals, and that is the most it may use
+  (`edge/connect_tools.py` `reaches`). So it creates or approves a goal that merges itself only for a user who saved
+  Assertive or YOLO. The goal's budget must still stop its work. The
   app signs in with OAuth (`edge/connect_oauth.py`). The user presses Allow on the console's `/connect` page, which
   needs their session. The app gets an access token that works for an hour and opens only `/mcp`, and a refresh token
   that changes on each use. The edge signs each value with a key made for its kind from `MH_SESSION_KEY`
@@ -1443,18 +1443,6 @@ chosen, and a described goal gets its title from its description on Continue. Te
 written over. Choosing another source clears panel 3. A sentence above the buttons says what each Save button does
 next.
 
-While the description is written, New goal shows the open goals most like it, so the same work is not planned twice
-(`planner/similar_goals.py`, `goals/SimilarGoals.tsx`). Two seconds after typing stops, when the description has 40
-characters or more, `POST /v1/goals/similar` embeds it through `ai.embed` and compares it by cosine similarity with
-each open goal (`store.OPEN_GOAL_STATUSES`). A goal's vector is kept in
-`planner.goal_embedding`, and is made again when the goal's text or the model changes. Up to `most` goals (3) at or
-above `cutoff` (0.70) show under the description, each with its score, Open it and Not a duplicate. Saving while a
-row shows asks once whether the closest goal is the same work. Nothing blocks the save, and a check that fails says
-so in one line. Each goal shown and each answer is a `goal_similarity_judged` event, without the description's text.
-The Performance page lists them (`GET /v1/goals/similar/shown`, `SimilarShown.tsx`), so an admin can set the cut-off
-from the answers. The settings are the planning configuration's `similar_goals`: `enabled`, `model`, `cutoff` and
-`most`. A bad value, or no model, stops the planner at startup. The model is the AI models job "Find similar goals".
-
 ### Goal types
 
 `planner/goal_types.py` holds one definition for each kind of goal, in the order New goal's step 1 offers them:
@@ -1580,8 +1568,8 @@ review", "Improved: ready to build" and "Planned").
 `service.rows` gives each row, and so do the other answers with a goal row: create, pause, Build this plan, Plan this
 document, cancel, complete, reopen and raise budget (`goal_types.as_served`). A short list of goals reads the columns
 the questions need (`goal_types.ASKED_COLUMNS`) and serves each goal's `started_at`, `stage`, `ending` and
-`ending_said` beside its status (`goal_types.stage_and_ending`): the search, similar goals, a repo's running goals, a
-goal started from What's left and next steps' started goals. The console's `goalStatus` draws each of them from the
+`ending_said` beside its status (`goal_types.stage_and_ending`): the search, a repo's running goals, a goal started
+from What's left and next steps' started goals. The console's `goalStatus` draws each of them from the
 `ending` the planner serves, and works out none itself, so a goal that stopped after its plan reads Planned
 everywhere. The planner serves no ending for a goal that ended its work: its status, `met` or `canceled`, says how
 it ended.
@@ -3399,12 +3387,14 @@ bytes, and everything else as the gateway's frames.
 The planner holds the conversation (`planner/talk.py`). A person's console opens `WS /v1/me/talk`, and the route
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
-- **Frames.** Sound is bytes both ways. The console sends `commands` first (what it can run for the person),
-  then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `ran`
-  (what a command did) and `end`. The planner sends `started` with the sample rates and the time limit, then the
-  gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as
-  they are, an `understood` frame for each thing Muxxy understood, a `suggest` frame after each tool call,
-  `ask`, `answered` and `run` for a command, and last one `ended` frame before it closes the socket.
+- **Frames.** Sound is bytes both ways. The console sends `pages` first (the pages it can open for the person),
+  then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open page shows), `form`
+  (the open page's form, null once it has none), `opened` and `filled` (what came of a page to open and a form to
+  fill in) and `end`. The planner sends `started` with the sample rates and the time limit, then the gateway's own
+  `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, an
+  `understood` frame for each thing Muxxy understood, a `suggest` frame after each tool call, `ask` and `answered`
+  around a question, `open` and `fill` for a page and a form, and last one `ended` frame before it closes the
+  socket. Each side ignores a frame it does not know, so an old console and a new planner run side by side.
 - **Muxxy speaks first.** Once the conversation is open the planner sends the words "What needs me?" as the
   gateway's `text` frame, so the person hears what needs them without thinking of an opening line.
 - **Instructions.** The model's instructions are the prompt `talk` (`config/prompts/talk.txt`): the locked skill
@@ -3437,8 +3427,27 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
   types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or
   an input it cannot take), the planner sends the console an `open` frame for New goal, as Muxxy sends one for any
-  page it opens. Muxxy then says why the goal was not created and that New goal is open. The form opens with nothing
-  filled in, and one the person has already started keeps its answers. When another system failed, nothing opens.
+  page it opens, and fills the form in with what the person asked for. Muxxy then says why the goal was not created and
+  goes on from the form's open step. A form the person has already started keeps its answers. When another system
+  failed, nothing opens.
+- **A form by voice** (`planner/talk_form.py`, `planner/talk_actions.py`). A console page can give the conversation its
+  form: the steps with what each asks and lacks, the fields with their values and choices, and the buttons. The console
+  sends it in a `form` frame, and again when it changes. The model gets one tool, `form`, which returns the form, sets
+  fields and presses a button. New goal is the one page that gives its form, so Muxxy fills it in with the person when
+  they ask for a new goal (the skill's "A new goal").
+
+  The planner matches each value by its field's kind, as it does every spoken input: a repo or a choice with the field's
+  own list, a spec with the repo's files. It sends nothing for a value that fits none, and tells the model why. What
+  fits goes to the console in one `fill` frame, with the button to press. Some fields show only once another is set, as
+  most of New goal's do once it says what the goal starts from. Those go in the next frame.
+
+  Each form has a version, which goes up when the person or a fill changes it. A `fill` names the version the model
+  was last told. The console does nothing with one made against an older version and answers with the form as it is, so
+  the person's own click or key press stands.
+
+  A button that saves asks first. The first call returns a question, as `do` returns one for a change, and the button is
+  pressed on a second call after a clear yes, on the version the question was about. The console holds the same rule: it
+  presses such a button only when the frame says the person agreed.
 - **What to say next.** After each tool call the planner sends the console `suggest`: up to four short things
   the person can say, from what the tool returned. After a need: "Tell me more" and "Next". After the goals:
   one to ask about by title. After a goal: "What is in its plan?". After an answer that asks which: the titles.
@@ -3516,7 +3525,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 
   | `ended` | When |
   |---|---|
-  | `ran` | A command ran, or a page opened |
+  | `ran` | A command ran, a page opened, or a form was filled in |
   | `asked` | A command came back as a question |
   | `refused` | The planner or the console refused it: a command the console did not send, one the person had not spoken for, or one the console said no to |
   | `failed` | A tool failed, or the console said nothing in time |
@@ -3576,6 +3585,13 @@ The button is in the console's header beside Needs you, for every signed-in pers
   person can say next, and why it ended. `talk.ts` makes the console's one conversation on a real socket and the
   browser's sound. A test makes one on fakes (`fakeTalk.ts`). `TalkButton.tsx` and `TalkPanel.tsx` draw what it
   shows, and `TalkButton.tsx` hands it what the console can do for this person (`can`).
+- **A page's form.** While a conversation is on, a page can give it its form with `useSpokenForm`
+  (`useSpokenForm.ts`, in the shape of `form.ts`). The page gives its own values, its own setters and its buttons' own
+  handlers, so the conversation keeps no copy and a save goes through the page's one save. A fill sets one value at a
+  time and waits until the page shows it. It then opens the next step while the open one lacks nothing. The answer waits
+  up to 45 seconds for a description Muxxy is writing and for the choices of a field the open step needs. A page that
+  has a form says so in its feature's `pages` entry (`form: true`), and the console says it opened that page only once
+  it has told the form. New goal gives its form in `goals/steps/SpokenGoal.tsx`.
 - **A press** starts a conversation, and a second press ends it. The button, ⌘. or Ctrl+., and "Talk with Muxxy"
   in the command palette are one command (`speech.talk`) and press the same conversation. `GET /v1/me/talk` says
   whether the person can talk. When they cannot, the button is dimmed and its tooltip names what turns it on: the
@@ -3942,7 +3958,7 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
 ### Publishing
 
 The worker first asks whether the goal's owner may still hold the repo, when it is Muxxy's own
-([Whose access a goal uses](#accounts-github-access-and-keys)). It then commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`).
+([Whose access a goal uses](#accounts-github-access-and-keys)). It then commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`). Its title starts with the task's ticket: `[<KEY>]` for a Jira issue, `[#<number>]` for a GitHub issue, else `[no ticket]` (`run_provenance.titled`).
 Retries reuse the branch and pull request. Fixes push to the same branch.
 
 If a run changes nothing and the task uses reviews, another model checks the base for the work. If it's there, the
@@ -6163,6 +6179,27 @@ column and no Only mine. System Health Goals lists the goals Muxxy runs on itsel
 a Muxxy dev, who reads them, the ones they read. A canceled goal offers its delete checkbox only when its row lists
 `delete`.
 
+**Search by meaning.** The box beside the status tabs finds goals by what they are about, whatever words they use.
+`GET /v1/goals?q=` (200 characters at most) reads every goal the other filters match, held to what the asker may
+read. It answers the 10 closest, the closest first, as the list's own rows with a `similarity` from 0 to 1. `sort`,
+`descending`, `limit` and `offset` do not apply, and there is no cut-off. `planner/goal_search.py` compares the text
+with each goal's title and description by cosine. One `ai.embed` call, under the asker's own `Work`, embeds the text
+and each goal with no vector of its text as it is now by the current model. The module keeps new vectors in
+`planner.goal_embedding` as the deployment's work, since a person may read a goal they may not change. The model is
+the AI models job "Search goals" (key `similar_goals`). A job with none uses `similar_goals.model` in the planning
+configuration, then in `config/planner.json`. The planner does not start with no model, or with one that is no
+`<engine>:<model>` (`goal_search.check_settings`). With `q`, the route reads the database on worker threads and holds
+none of them while it waits for the gateway.
+
+The search is in the address (`?q=`). It runs once typing pauses, or on Enter, which also repeats the search shown.
+With no status picked, it looks through every goal and the tabs show All. A picked status and Only mine narrow it.
+The Goals page asks for `system_health=false` and System Health Goals for `true`, so the 10 come from the goals the
+page shows. The route takes `true` from whoever reads those goals: a sysadmin or a Muxxy dev. The same table shows
+the goals found, with a Similarity column after Goal and no sorting. The read is `once` (see
+[Console rules](#console-rules)): a goal that changes shows in place, and no change starts a search. A search that
+fails keeps the goals shown and says why. Clearing the box brings the list back as it was. Talk with Muxxy runs the
+same search ("find goals about exports"), since the route's spoken entry takes `q`.
+
 ### Console rules
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
@@ -6260,8 +6297,11 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   5 seconds down the frame says live updates are down (`components/Late.tsx`). A stream that fails is closed and
   opened again at once with a new ticket, since its ticket lasts minutes and the edge ends a stream after an
   hour; one that keeps failing waits longer each time. A stream that opens reads everything shown once. A list
-  on its first read, and the lists holding a row whose own read failed, are read again whole. Only the store runs a
-  described read, and only the store reads again when the tab comes back into view. `data.test.tsx` fails any
+  on its first read, and the lists holding a row whose own read failed, are read again whole. A read whose every
+  answer is a paid model call says `once`, as the goal search does. The store reads it when a part starts to show it
+  or a person asks, and never for a change, a stream that opened or a failure. A change or a new stream reads the
+  rows it holds, each alone. Only the store runs a described read, and only the store reads again when the tab comes
+  back into view. `data.test.tsx` fails any
   other file that does either, and any file that tells other pages of a change with an event on `window`. A send
   is described the same way, with `send(path, init, about)`: whether its answer is a
   task's or a goal's row, which row it deleted, and what else it changes. Only `useAction` (`action.ts`) runs
@@ -6324,8 +6364,20 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   The answer holds the length and color of each piece and no text, so colors can't change what a diff says.
   The language comes from a file's path, a command, the name on a fenced block or a diff's file header
   (`code/languages.ts`), and code that names none stays plain. In a diff, each line keeps its marker and its added or
-  removed background, and its code has its file's colors. A command's output shows the colors its escape codes name. A
-  terminal is always dark, and code on a page follows the page's theme.
+  removed background, and its code has its file's colors.
+  - A script inside a shell command has its own language's colors: one fed to a program (`python3 - <<'E'`), one
+    written to a file (`cat > a.tsx <<EOF`) and one in quotes (`node -e '…'`). The table in `code/fed.ts` names the
+    programs, their options and the file endings of each language. It becomes one small grammar for each language, which
+    Shiki adds to its shell grammar the first time a command holds such a script (`code/tokenizer.ts`).
+  - The model's words, an answer to a question and a run's prompt are Markdown in a terminal (`markdownParts` in
+    `code/parts.ts`). A fenced block in them is a block of its own, by its fence's name.
+  - A command's output shows the colors its escape codes name, or those of a diff. Otherwise its file gives the
+    language. The command names that file when it only prints one, or numbers one file's lines with `grep -n`
+    (`fileShown` in `toolCalls.ts`). When every line starts with a file and a line number, as `grep -rn` and `rg -n`
+    write them, the output names the files itself (`numberedLines` in `code/parts.ts`). A failed command's output is
+    its error, and no file gives it a language.
+
+  A terminal is always dark, and code on a page follows the page's theme.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Numbers, money and dates:** the services write each number, amount, date and time for people with
   `display.py`, and the console with `console/src/display.ts`. Each has one function for each kind of value: an

@@ -10,6 +10,7 @@ import { FailingBases } from "../../repos/RepoMarker";
 import { RepoPick } from "../RepoPick";
 import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
+import { questionOf } from "./sources";
 import type { GoalForm } from "./useGoalForm";
 
 // Step 2, "Which repositories and issue tracker?": the repo pick (or Muxxy's pick), the tracker and its settings.
@@ -47,7 +48,7 @@ export function WhereStep(props: {
   const pulled = source === "pull_request";
   const done = reposLocked && (trackerLocked || pulled);
   return (
-    <StepPanel n={2} question={pulled ? "Which repository?" : "Which repositories and issue tracker?"} answer={form.whereAnswer} open={props.open && !done} done={props.done} locked={done} changed={props.changed} onEdit={props.onEdit}>
+    <StepPanel n={2} question={questionOf(2, source)} answer={form.whereAnswer} open={props.open && !done} done={props.done} locked={done} changed={props.changed} onEdit={props.onEdit}>
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
         {reposLocked ? (
           <LockedValue lead="Repositories.">{chosen.length ? chosen.join(", ") : "Picked by Muxxy"}</LockedValue>

@@ -52,7 +52,7 @@ test("the page names the app, where the browser goes back to and who is signed i
   const sent = edge();
   show();
 
-  expect(await screen.findByRole("heading", { level: 1, name: "Connect Claude to Muxxy?" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { level: 1, name: "Connect Claude to Muxxy via MCP?" })).toBeTruthy();
   const page = screen.getByTestId("connect-app").textContent ?? "";
   expect(page).toContain("You are signed in as dave@example.com.");
   expect(page).toContain("Your browser goes back to claude.ai");
@@ -61,7 +61,9 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(page).toContain("Create goals, which spend up to your saved budget");
   expect(page).toContain("Change a goal's plan, and ask Muxxy to plan it again, which costs money");
   expect(page).toContain("Approve a plan, which starts work that spends the goal's budget");
-  expect(page).not.toContain("merge themselves");
+  // The settings are not stubbed here: with them unread, the page names no mode and can still allow the app.
+  expect(page).toContain("Create and approve goals in your saved mode");
+  expect(page).not.toContain("saved mode,");
   expect(screen.queryByTestId("connect-this-computer")).toBeNull();
   expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -69,11 +71,18 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(sent).toEqual([{ path: "/auth/connect/details", body: { request: REQUEST } }]);
 });
 
-test("a person who lets apps make goals that merge themselves is told this app can too", async () => {
-  edge({ "/v1/me/settings": () => respond({ planner: { repos: [] }, apps_may_merge: true }) });
+test.each([
+  ["yolo", "Create and approve goals in your saved mode, YOLO, where Muxxy merges pull requests without asking you"],
+  ["full", "Create and approve goals in your saved mode, Assertive, where Muxxy merges pull requests without asking you"],
+  ["standard", "Create and approve goals in your saved mode, Standard"],
+  ["ask", "Create and approve goals in your saved mode, Chill"],
+])("the page names the mode the person saved, and says where Muxxy merges by itself: %s", async (autonomy, says) => {
+  edge({ "/v1/me/settings": () => respond({ planner: { repos: [], auto_merge: false, autonomy } }) });
   show();
 
-  expect(await screen.findByText("Create and approve goals that merge themselves, since you turned that on in Settings")).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(says));
+  // The saved mode is the one setting: the page has no switch of its own.
+  expect(screen.queryByRole("switch")).toBeNull();
 });
 
 test("Allow sends the browser to the address in the edge's answer", async () => {
@@ -104,7 +113,7 @@ test("an app on this computer comes with a warning, and no other app does", asyn
 
   const warning = await screen.findByTestId("connect-this-computer");
   expect(warning.textContent).toContain("Go on only if you started connecting it just now.");
-  expect(screen.getByRole("heading", { level: 1, name: "Connect Claude Code to Muxxy?" })).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 1, name: "Connect Claude Code to Muxxy via MCP?" })).toBeTruthy();
 });
 
 test.each([
@@ -166,7 +175,7 @@ test("a person who signs in first comes to the same page, with the same request"
   expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
   callback!({ credential: "google-id-token" });
 
-  expect(await screen.findByRole("heading", { level: 1, name: "Connect Claude to Muxxy?" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { level: 1, name: "Connect Claude to Muxxy via MCP?" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
   expect(details.at(-1)).toEqual({ request: REQUEST });
 });

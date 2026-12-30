@@ -370,6 +370,20 @@ def test_an_at_once_change_runs_at_once_and_a_second_is_refused_before_the_perso
     assert len(service.calls) == 1
 
 
+def test_a_person_whose_access_changed_since_the_talk_opened_changes_nothing(goal_is_export):
+    service, screen = Writes({"ok": True}), Screen()
+
+    async def allowed() -> bool:
+        return False
+
+    screen.console.allowed = allowed
+    screen.console.speaks("Pause the export goal")
+    result, failed, took = _do(_session(service, STOP), screen, id=STOP["id"], goal="Export")
+    assert failed and result == {"error": talk_actions.WHY_NOT_ALLOWED}
+    assert took.refused == talk_actions.WHY_NOT_ALLOWED
+    assert service.calls == [] and screen.kinds() == []
+
+
 @pytest.mark.parametrize(
     ("entry", "method", "loose"),
     [(STOP, "DELETE", False), (STOP, "POST", True)],
@@ -523,7 +537,7 @@ class Opens(Screen):
     async def send(self, kind: str, **fields: object) -> None:
         await super().send(kind, **fields)
         if kind == "open" and self.answer is not None:
-            talk_actions.opened(self.console, {"type": "opened", "id": fields["id"], **self.answer})
+            talk_actions.answered(self.console, {"type": "opened", "id": fields["id"], **self.answer})
 
 
 def _open(session: talk_tools.Session, screen: Screen, **given: object) -> tuple[dict, bool, talk_tools.Took]:

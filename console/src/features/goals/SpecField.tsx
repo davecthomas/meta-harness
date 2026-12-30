@@ -27,6 +27,9 @@ function read(file: File): Promise<string> {
 // the issue.
 export type GoalSpec = { name: string; text: string; source?: "file" | "upload"; repo?: string } | { ref: string; source?: "issue" };
 
+// A file of a repo's as a goal's specification.
+export const specOf = (repo: string, file: { path: string; text: string }): GoalSpec => ({ name: file.path, text: file.text, source: "file", repo });
+
 type From = "repo" | "issue" | "upload";
 
 // What a goal of a type does, up to the stage it stops after, and what it does it to in general words: its box's title
@@ -100,7 +103,7 @@ function RepoFile({ repos, onLoaded }: { repos: string[]; onLoaded: (spec: GoalS
   useEffect(() => {
     if (!file.data) return;
     setPicked(null);
-    onLoaded({ name: file.data.path, text: file.data.text, source: "file", repo });
+    onLoaded(specOf(repo, file.data));
     // The answer alone decides: the form's own changes load nothing again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file.data]);

@@ -114,11 +114,12 @@ JOBS: tuple[Job, ...] = (
         optional=True,
         many=True,
     ),
-    # `upgraded` supplies the model an older empty job inherits from Planning.
+    # `upgraded` supplies the model an older empty job inherits from Planning. Saved documents and recorded costs hold
+    # its key.
     Job(
         "similar_goals",
-        "Find similar goals",
-        "Turns a goal's text into numbers to compare",
+        "Search goals",
+        "Turns a search and each goal's title and description into numbers, to find the goals closest in meaning",
         fallback=False,
         catalog="embedding",
     ),
@@ -229,7 +230,7 @@ def _with_added_jobs(jobs: dict[str, Any]) -> dict[str, Any]:
 
 
 def inherits_embedding(document: dict[str, Any]) -> bool:
-    """Whether Find similar goals uses Planning's model because the saved version named none."""
+    """Whether Search goals uses Planning's model because the saved version named none."""
     job = (document.get("jobs") or {}).get("similar_goals")
     return isinstance(job, dict) and not job.get("models")
 
@@ -355,7 +356,7 @@ REQUIRED = {
     "speech": "voice model",
     "classification": "classifier",
 }
-EMBEDDING_CHANGE = "Find similar goals uses a single embedding model. Change it under Models to replace."
+EMBEDDING_CHANGE = "Search goals uses a single embedding model. Change it under Models to replace."
 
 
 @dataclass(frozen=True)

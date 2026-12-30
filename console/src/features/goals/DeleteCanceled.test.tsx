@@ -51,7 +51,8 @@ function serve(goals: ReturnType<typeof goal>[], failing: Failing = {}) {
     }
     const statuses = (at.searchParams.get("status") ?? "").split(",").filter(Boolean);
     const found = goals.filter((g) => !hidden.includes(g.id) && (!statuses.length || statuses.includes(g.status)));
-    return respond({ goals: found, total: found.length });
+    // A search gives the same goals, each with how close it is.
+    return respond({ goals: at.searchParams.get("q") ? found.map((g) => ({ ...g, similarity: 0.5 })) : found, total: found.length });
   });
   return sent;
 }
@@ -154,4 +155,20 @@ test("an Undo with no answer says Muxxy may have brought the goals back, never t
   expect(within(failed).getByTestId("said-details").textContent).toContain("Failed to fetch");
   // The restore went through before its answer was lost: the list, read again, shows the goals back.
   expect((await screen.findAllByText("Dropped one")).length).toBeGreaterThan(0);
+});
+
+test("a canceled goal a search found is deleted from what it shows, and Undo brings it back, each with one more search", async () => {
+  const sent = serve([goal("g-1", "Old login", "canceled"), goal("g-2", "Older login", "canceled")]);
+  const searches = () => sent.filter((call) => call.includes("q=login")).length;
+  show("/goals?q=login&show=canceled");
+  const row = () => within(screen.getByTestId("rows-table"));
+  fireEvent.click(await waitFor(() => row().getByLabelText("Select Older login")));
+  expect(searches()).toBe(1);
+  fireEvent.click(screen.getByRole("button", { name: "Delete 1 goal" }));
+  await waitFor(() => expect(row().queryByText("Older login")).toBeNull());
+  expect(row().getByText("Old login")).toBeTruthy();
+  expect(searches()).toBe(2);
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(row().getByText("Older login")).toBeTruthy());
+  expect(searches()).toBe(3);
 });

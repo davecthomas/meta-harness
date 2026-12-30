@@ -6,6 +6,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -1209,7 +1210,7 @@ def test_only_a_sysadmin_can_apply_a_choice_from_the_panel(expiring, as_planner)
     assert as_planner.get("/v1/config/catalog", headers=_as("user")).json()["service_version"] == "3.3.0"
     rows = as_planner.get(PAGE, headers=_as("user")).json()["to_replace"]
     assert [row["model"]["name"] for row in rows] == [VOICE, SEARCH]
-    assert rows[1]["used_by"] == ["Find similar goals", "Match what a person asks for"]
+    assert rows[1]["used_by"] == ["Search goals", "Match what a person asks for"]
     assert rows[1]["choices"][0]["name"] == NEXT_SEARCH
     body = {"replacements": {SEARCH: NEXT_SEARCH}}
     assert as_planner.post(REPLACE, json=body, headers=_as("user")).status_code == 403
@@ -1465,7 +1466,7 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
                 d["allowed"].append("openai:text-embedding-3-large"),
                 d["jobs"]["similar_goals"]["models"].append("openai:text-embedding-3-large"),
             ),
-            "Find similar goals takes one model",
+            "Search goals takes one model",
         ),
         (
             lambda d: d["allowed"].remove("claude:claude-opus-5-5"),
@@ -1483,7 +1484,7 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
             lambda d: d["jobs"]["plan"].update(models=["openai:text-embedding-3-small"]),
             "Plan a goal uses openai:text-embedding-3-small",
         ),
-        (lambda d: d["jobs"]["similar_goals"].update(models=[]), "Find similar goals has no model"),
+        (lambda d: d["jobs"]["similar_goals"].update(models=[]), "Search goals has no model"),
         (lambda d: d["allowed"].append("claude:claude-opus-4-1"), "its provider no longer runs"),
         (lambda d: d["jobs"].update(dance={"models": ["claude:claude-opus-5-5"]}), "jobs.dance is not a job"),
     ],
@@ -1624,7 +1625,9 @@ def test_only_replacement_and_make_active_can_switch_embeddings(
     edited["allowed"].append("openai:text-embedding-3-large")
     edited["jobs"]["similar_goals"]["models"] = ["openai:text-embedding-3-large"]
     refused = client.put(path, json={"document": edited})
-    assert refused.status_code == 422 and "Models to replace" in refused.text
+    assert refused.status_code == 422
+    # The console puts a reason that starts with a job's name on that job.
+    assert "Search goals uses a single embedding model. Change it under Models to replace." in refused.text
     read = Mock(return_value=model_catalog)
     monkeypatch.setattr(catalog, "current", read)
     update = Mock(return_value=(edited, "Replace the embedding model."))
@@ -1656,6 +1659,25 @@ def test_a_profile_a_job_runs_on_cannot_be_removed(client):
     assert any("plan still runs on the profile pi-plan" in r for r in refused.json()["detail"]["reasons"])
 
 
+@pytest.mark.parametrize("beside", [{}, {"enabled": True, "cutoff": 0.7, "most": 3}], ids=["alone", "with the rest"])
+def test_a_planning_configuration_saves_and_loads_with_the_embedding_model_alone_or_with_what_was_beside_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, beside: dict[str, Any]
+) -> None:
+    from meta_harness.planner import goal_search, planning
+
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    path = "/v1/config/planning"
+    document = client.get(path).json()["document"]
+    assert document["similar_goals"] == {"model": SEARCH}
+    document["similar_goals"] |= beside
+    saved = client.put(path, json={"document": document})
+    assert saved.status_code == 200, saved.text
+    assert client.get(path).json()["document"] == document
+    for module in (planning, goal_search):
+        module.check_settings()
+    assert goal_search.embedding_model() == SEARCH
+
+
 @pytest.mark.parametrize("inherited", [None, "openai:text-embedding-3-large"])
 @pytest.mark.usefixtures("extra_model_providers")
 def test_the_planner_and_page_use_the_same_inherited_embedding_model(
@@ -1664,7 +1686,7 @@ def test_the_planner_and_page_use_the_same_inherited_embedding_model(
     """Production's case: a planning configuration saved before the embedding setting uses the file's model.
     The models document made from it has none for that job, and must not blank the file's: the planner
     refused to start."""
-    from meta_harness.planner import completing, drafting, planning, similar_goals, sizing
+    from meta_harness.planner import completing, drafting, goal_search, planning, sizing
 
     monkeypatch.setenv(store.SOURCE_ENV, "db")
     saved = client.get("/v1/config/planning").json()["document"]
@@ -1688,9 +1710,9 @@ def test_the_planner_and_page_use_the_same_inherited_embedding_model(
         conn.execute("UPDATE config.config_version SET document = %s WHERE kind = 'ai_models'", (json.dumps(made),))
     store._cache.clear()
 
-    for module in (drafting, sizing, completing, planning, similar_goals):
+    for module in (drafting, sizing, completing, planning, goal_search):
         module.check_settings()
-    assert similar_goals.settings()["model"] == expected
+    assert goal_search.embedding_model() == expected
     path = "/v1/config/ai_models"
     document = client.get(path).json()["document"]
     assert document["jobs"]["similar_goals"]["models"] == [expected]
@@ -1698,10 +1720,10 @@ def test_the_planner_and_page_use_the_same_inherited_embedding_model(
     assert client.get(f"{path}/versions").json()["versions"][0]["document"] == document
     document["allowed"].append("voyage:voyage-4")
     assert client.put(path, json={"document": document}).status_code == 200
-    assert similar_goals.settings()["model"] == expected
+    assert goal_search.embedding_model() == expected
     document["allowed"].remove(expected)
     refused = client.put(path, json={"document": document})
-    assert refused.status_code == 422 and "Find similar goals uses" in refused.text
+    assert refused.status_code == 422 and "Search goals uses" in refused.text
     restored = client.post(f"{path}/rollback", json={"version": 1})
     assert restored.json()["document"]["jobs"]["similar_goals"]["models"] == [expected]
 
