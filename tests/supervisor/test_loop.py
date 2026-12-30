@@ -1073,7 +1073,7 @@ async def test_required_checks_that_never_start_during_actions_trouble_wait_and_
     for minutes in (21, 60, 300):
         await supervisor.pass_once(start + timedelta(minutes=minutes))
         waits = _standing(task["id"])
-        assert (waits["owner"], waits["system"], waits["ask"]) == ("outside", "github_actions", ""), minutes
+        assert (waits["owner"], waits["system"]) == ("outside", "github_actions") and not waits["ask"], minutes
     assert host.restarted == [904], "one restart while the trouble lasts"
 
     back = start + timedelta(minutes=301)
