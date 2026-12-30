@@ -2,6 +2,7 @@
 Failures). One test for each row of its table, in its order."""
 
 import dataclasses
+import itertools
 
 import pytest
 
@@ -52,6 +53,28 @@ def test_a_check_stopped_while_github_actions_is_down_waits_for_it():
     for starts in (0, 1):
         found = of_check(ends.STOPPED, ends.TIME_LIMIT, actions_down=True, starts=starts)
         assert found == CheckFailure(failures.OUTSIDE, failures.WAIT_FOR_ACTIONS, failures.CHECKS_STOPPED_OUTSIDE)
+
+
+def test_while_github_actions_has_trouble_a_check_that_would_ask_a_person_waits_and_the_rest_is_judged_as_usual():
+    """Checks run during trouble, so only a check that stopped again waits, and no person is asked about it."""
+    waits = CheckFailure(failures.OUTSIDE, failures.WAIT_FOR_ACTIONS, failures.CHECKS_STOPPED_OUTSIDE)
+    usual = {"limit_seconds": 10 * MINUTE, "usual_seconds": 8 * MINUTE}
+    for given in (
+        {"stop": ends.CANCELED, "starts": 1},
+        {"stop": ends.LOST_RUNNER, "startable": False},
+        {"stop": ends.TIME_LIMIT, "starts": 1, "limit_seconds": 10 * MINUTE},
+    ):
+        assert of_check(ends.STOPPED, **given).step == failures.ASK_PERSON, given
+        assert of_check(ends.STOPPED, actions_trouble=True, **given) == waits, given
+    for ended, given in (
+        (ends.FAILED, {"rerun_left": True}),
+        (ends.FAILED, {}),
+        (ends.FAILED, {"on_base": True}),
+        (ends.STOPPED, {"stop": ends.CANCELED}),
+        (ends.STOPPED, {"stop": ends.TIME_LIMIT, "starts": 1, **usual}),
+        (ends.STOPPED, {"stop": ends.REPLACED, "newer_commit": True}),
+    ):
+        assert of_check(ended, actions_trouble=True, **given) == of_check(ended, **given), (ended, given)
 
 
 def test_a_check_not_yet_started_again_at_this_commit_is_started_again():
@@ -244,6 +267,18 @@ def test_a_check_stopped_while_github_actions_is_down_waits_for_it_and_goes_back
         assert (decision.owner, decision.system, decision.moves) == ("outside", "github_actions", ()), level
     back = decide(dataclasses.replace(down, outside="", after_outside=True))
     assert (back.owner, back.action, back.kind) == ("supervisor", "review", "retry_after_outside_review")
+
+
+def test_a_check_stuck_while_github_actions_has_trouble_waits_and_goes_back_once_the_trouble_ends():
+    """It used its start at this commit, so another try now would only use up the task's own."""
+    stuck = _parked(failures.CHECKS_STOPPED_OUTSIDE, failure=failures.TRANSIENT, lift=failures.WAIT)
+    for level, due, left in itertools.product(LEVELS, (True, False), (True, False)):
+        facts = dataclasses.replace(stuck, autonomy=level, retry_due=due, drives_left=left)
+        found = decide(dataclasses.replace(facts, trouble="github_actions"))
+        assert (found.owner, found.system, found.ask, found.moves) == ("outside", "github_actions", "", ()), level
+        # It came back since the stop, and has trouble again: the one more try is the task's.
+        back = decide(dataclasses.replace(facts, autonomy="full", trouble="github_actions", after_outside=True))
+        assert (back.action, back.kind) == ("review", "retry_after_outside_review")
 
 
 def test_the_model_that_reads_an_unknown_failure_is_never_asked_about_a_check_that_stopped():

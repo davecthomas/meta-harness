@@ -56,13 +56,14 @@ def test_low_detail_is_shorter_than_high() -> None:
 
 
 def test_every_outside_sentence_is_said_as_written_by_both_writers() -> None:
-    """outside.says writes for a person already; said.ts keeps the same shape (tests/said_cases.json)."""
+    """outside.py writes for a person already; said.ts keeps the same shape (tests/said_cases.json)."""
     from meta_harness import outside
 
     for system in outside.SYSTEMS:
-        sentence = outside.says(system)
-        assert said.say(sentence, {"tone": "casual", "detail": "low"}).text == sentence
-        assert said.leaks(sentence) == []
+        trouble = [outside.says_trouble(system)] if system.slows else []
+        for sentence in (outside.says(system), outside.waits(system), *trouble):
+            assert said.say(sentence, {"tone": "casual", "detail": "low"}).text == sentence
+            assert said.leaks(sentence) == []
 
 
 def test_breaks_refuses_each_prediction_and_each_time_promise_that_names_no_time():

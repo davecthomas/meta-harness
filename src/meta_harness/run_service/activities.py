@@ -43,6 +43,7 @@ import asyncio
 import contextlib
 import hashlib
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -2266,7 +2267,10 @@ async def _settle(
     whose = await base_failures.of_head(request.repo, request.base, request.head_sha, [r.name for r in failed])
     on_base = set(whose.inherited)
     # Only what of_check reads for a check the base does not fail is read.
-    down = any(r.name not in on_base for r in others) and (await outside.health()).is_down("github_actions")
+    systems = await outside.health() if any(r.name not in on_base for r in others) else outside.Health()
+    down, trouble = systems.is_down("github_actions"), systems.has_trouble("github_actions")
+    # What was started before Actions came back does not count: it was started into the outage or the trouble.
+    back = systems.recovered_after("github_actions", None)
     head = await _head_now(request) if stopped else ""
     moved = bool(head) and head != request.head_sha
     if not moved and failures.replaced_without_newer(runs):
@@ -2287,7 +2291,8 @@ async def _settle(
     # A check gets one re-run for a task, until a person retries it: one that failed again after its re-run fails for
     # a reason, and goes straight to the fix run on later commits too. On 2026-12-05 one task re-ran the same failing
     # checks on each of its 13 runs. A stopped check gets one start at each commit, apart from that re-run.
-    read = await asyncio.to_thread(_earlier, request.task_id, request.head_sha) if may_rerun or may_start else None
+    reads = may_rerun or may_start
+    read = await asyncio.to_thread(_earlier, request.task_id, request.head_sha, back) if reads else None
     earlier = read or checks_again.Earlier()
     # The failed checks a fix run that changed nothing asked to run once more at this commit (ChecksRequest.again),
     # which this wait and no earlier one at this commit has: each runs once more although its re-run for the task is
@@ -2326,6 +2331,7 @@ async def _settle(
             starts=count,
             startable=startable,
             usual_seconds=usual,
+            actions_trouble=trouble,
         )
 
     answers = [(run, await ask(run)) for run in others]
@@ -2345,7 +2351,7 @@ async def _settle(
         # (supervisor/rules.py check_limit_raised). A re-run would run the old ones, so nothing else starts it.
         low = [run for run, found in answers if found.cause == cause]
         if not earlier.read:
-            earlier = await asyncio.to_thread(_earlier, request.task_id, request.head_sha)
+            earlier = await asyncio.to_thread(_earlier, request.task_id, request.head_sha, back)
         restarted = await _restart(request, low, earlier, wait, head, for_limit=True)
         if wait.left_closed:
             return _left_closed(passed, answers)
@@ -2749,11 +2755,11 @@ async def _marks(repo: str, runs: list[code_hosts.CheckRun], wait: _Wait) -> dic
     return found
 
 
-def _earlier(task_id: str, sha: str) -> checks_again.Earlier:
+def _earlier(task_id: str, sha: str, since: datetime | None = None) -> checks_again.Earlier:
     """What the task ran again before (checks_again.earlier). When the ledger cannot be read, nothing: a failed check
     is then re-run, as it was before the count, and the code host's count of a workflow run's attempts bounds a
     stopped check's start."""
-    found = checks_again.earlier(task_id, sha)
+    found = checks_again.earlier(task_id, sha, since)
     if found.error is not None:
         activity.logger.warning(
             "the checks re-run for %s could not be read: %s", task_id, found.error, extra={"problem": "work"}
@@ -3132,7 +3138,8 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
     failed = [r.name for r in others if r.ended == code_hosts.FAILED]
     stopped = [r for r in others if r.ended != code_hosts.FAILED]
     on_base = set(await _not_this_merges(request, failed)) if failed and repairs else set()
-    down = bool(stopped) and (await outside.health()).is_down("github_actions")
+    systems = await outside.health() if stopped else outside.Health()
+    down, trouble = systems.is_down("github_actions"), systems.has_trouble("github_actions")
     attempts, unread = await checks_again.attempts(request.repo, stopped)
     for run_id, _, err in unread:
         activity.logger.warning(
@@ -3149,7 +3156,12 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
             return checks_again.of_run(run, on_base=run.name in on_base)
         usual = await _usual(request.repo, wait, run) if run.limit_seconds else None
         return checks_again.of_run(
-            run, actions_down=down, starts=starts[run.name], startable=False, usual_seconds=usual
+            run,
+            actions_down=down,
+            starts=starts[run.name],
+            startable=False,
+            usual_seconds=usual,
+            actions_trouble=trouble,
         )
 
     answers = [(run, await ask(run)) for run in others]

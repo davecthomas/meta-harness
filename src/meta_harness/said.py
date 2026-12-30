@@ -846,10 +846,10 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} stopped on an error.",
         "The Task Manager sends it back to review if the cause was outside the task.",
     ),
-    # The review loop ended on a pull request's check that stopped while GitHub Actions was down, or failed then with
+    # The review loop ended on a pull request's check that stopped while GitHub Actions had trouble, or failed then with
     # its run again still due (supervisor/failures.py of_check): no review ran, and no fix run started.
     "checks_stopped_outside": Kind(
-        "{check} stopped while GitHub Actions was down.",
+        "{check} stopped while GitHub Actions was having trouble.",
         "The Task Manager sends it back to review once Actions is back.",
     ),
     "unreviewed": Kind("No model could review {pr}.", "Press Merge if the change is what you want."),
@@ -1144,7 +1144,9 @@ def _sentence(text: str) -> str:
     return text if text[-1] in ".?!…" else text + "."
 
 
-_OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
+_OUTSIDE = frozenset(
+    sentence for system in outside.SYSTEMS for sentence in (outside.says(system), outside.waits(system))
+) | frozenset(outside.says_trouble(system) for system in outside.SYSTEMS if system.slows)
 
 
 # What stopped a failed task, by its diagnosis (supervisor/explain.py): one entry per diagnosis, read by every page,
@@ -1555,7 +1557,7 @@ class _Facts(dict):
         if key == "Pr":
             return f"Pull request #{number}" if number else "Its pull request"
         if key == "outside":
-            return outside.says(str(self.get("system") or "temporal"))
+            return outside.waits(str(self.get("system") or "temporal"))
         if key in ("stopped", "goes_on"):
             words = self._stop()
             return words[0] if key == "stopped" else words[1]

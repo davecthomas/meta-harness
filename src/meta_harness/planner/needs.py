@@ -371,7 +371,7 @@ def held_by(task: dict) -> str | None:
 def _waits(system: str, action: str, title: str, goal: dict | None, **about: str) -> dict:
     """One piece of held work in a need's shape, with the system that holds it. It asks nothing."""
     item = {
-        "what": outside.says(system),
+        "what": outside.waits(system),
         "ref": about.get("ref", ""),
         "action": action,
         "task_id": about.get("task_id", ""),

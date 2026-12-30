@@ -34,6 +34,7 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from meta_harness import code_hosts, db
@@ -86,9 +87,13 @@ class Earlier:
     error: Exception | None = None
 
 
-def earlier(task_id: str, sha: str) -> Earlier:
+def earlier(task_id: str, sha: str, since: datetime | None = None) -> Earlier:
     """What the task ran again before, read in one database session. Nothing for a run outside the Task API, which
-    has no ledger rows, and nothing with the error when the ledger cannot be read."""
+    has no ledger rows, and nothing with the error when the ledger cannot be read.
+
+    since: when GitHub Actions last came back from an outage or from trouble (outside.Health.recovered_after). A
+    stopped check started before that was started into the trouble, so that start is not its one at this commit, and
+    neither is a restart of the pull request's checks."""
     if not task_id:
         return Earlier()
     try:
@@ -99,9 +104,11 @@ def earlier(task_id: str, sha: str) -> Earlier:
     except Exception as err:  # noqa: BLE001 - the caller logs it, and goes on as with nothing run again
         return Earlier(error=err)
     found = Earlier(retries=retries, read=True)
-    for remedy, finding, outcome in rows:
-        if restarted_at({"remedy": remedy, "finding": finding, "outcome": outcome}, sha):
-            found.restarted = True
+    for remedy, finding, outcome, made_at in rows:
+        row = {"remedy": remedy, "finding": finding, "outcome": outcome, "created_at": made_at}
+        counts = not _before(row, since)
+        if restarted_at(row, sha):
+            found.restarted = found.restarted or counts
             found.restarted_for.add(restarted_for(finding))
         said = _finding(finding)
         now = said.get("retries") == retries
@@ -114,14 +121,14 @@ def earlier(task_id: str, sha: str) -> Earlier:
         elif remedy == START and said.get("commit") == sha:
             for name in _names(said, "checks"):
                 found.started_ever[name] = found.started_ever.get(name, 0) + 1
-            if now:
+            if now and counts:
                 found.started.update(_names(said, "checks"))
         elif remedy == RESTART and outcome != "failed" and now:
             # The restart was the re-run of the failed checks its reopen started again for the task, and the start of
             # the stopped ones at its commit (`reopened`). It started new workflow runs and added no attempt to any, so
             # started_ever, which bounds a run's attempts (activities._run_again), leaves it out.
             found.rerun.update(_names(said, "rerun"))
-            if said.get("commit") == sha:
+            if said.get("commit") == sha and counts:
                 found.started.update(_names(said, "started"))
     return found
 
@@ -163,13 +170,22 @@ def restarted_for(finding: str | None) -> str:
     return str(_finding(finding).get("workflows") or "")
 
 
-def restarted_at(row: Mapping[str, Any], head: str) -> bool:
+def _before(row: Mapping[str, Any], since: datetime | None) -> bool:
+    """Whether a ledger row was made before that time. False with no time, or for a row that holds none."""
+    made_at = row.get("created_at")
+    if since is None or not made_at:
+        return False
+    return (made_at if isinstance(made_at, datetime) else datetime.fromisoformat(str(made_at))) < since
+
+
+def restarted_at(row: Mapping[str, Any], head: str, since: datetime | None = None) -> bool:
     """Whether a ledger row is a restart of a pull request's checks at this head commit that was made: the wait's
     for its checks, the Task Manager's or a person's. The one rule for it: the Task Manager restarts checks that
     never started once per head by it (supervisor/loop.py), and the wait never restarts twice at one head
-    (earlier)."""
+    (earlier). since: leaves out a restart made before then (`earlier`)."""
     return (
         bool(head)
+        and not _before(row, since)
         and row.get("remedy") == RESTART
         and row.get("outcome") != "failed"
         and restart_head(row.get("finding")) == head
@@ -221,6 +237,7 @@ def of_run(
     startable: bool = True,
     usual_seconds: int | None = None,
     again: bool = False,
+    actions_trouble: bool = False,
 ) -> failures.CheckFailure:
     """failures.of_check's answer for a check that did not pass, as failures.unpassed or the code host gave it, with
     what the caller counted of it (the keywords are of_check's)."""
@@ -236,6 +253,7 @@ def of_run(
         limit_seconds=run.limit_seconds,
         usual_seconds=usual_seconds,
         again=again,
+        actions_trouble=actions_trouble,
     )
 
 

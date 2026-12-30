@@ -64,7 +64,7 @@ def _failed(reason: str, **facts) -> Facts:
 
 def _waits(decision: rules.Decision, system: str) -> None:
     assert (decision.owner, decision.situation, decision.action) == ("outside", "waits_on_outside", "wait")
-    assert decision.system == system and decision.reason == outside.says(system)
+    assert decision.system == system and decision.reason == outside.waits(system)
     assert not decision.ask and not decision.moves, "nobody is asked, and no move is offered"
 
 
@@ -364,6 +364,8 @@ def test_case_16_a_problem_that_is_an_outside_systems_outage_is_known_as_one():
     )
     left = [p["signature"] for p in found if not actions.waits_out(p, health)]
     assert left == ["a3", "a4"], "GitHub's and Jira's outages are nobody's; Muxxy's own database is the sysadmin's"
+    slow = outside.Health(github_api=outside.State("github_api", trouble=True, since=now.timestamp() - 600))
+    assert actions.waits_out(github, slow) and not actions.waits_out(sweep, slow), "GitHub's trouble is nobody's too"
     # With every system up and never down, none is an outage.
     assert not any(actions.waits_out(p, outside.Health()) or actions.waits_out(p, None) for p in found)
     later = {**github, "last_at": (now + timedelta(hours=1)).isoformat()}
@@ -589,7 +591,7 @@ def test_a_goal_whose_work_all_waits_on_an_outage_asks_nothing_and_names_the_sys
     held = [task("a", "outside", system="github_actions"), task("b", "outside", system="github_actions")]
     found = goal_standing.of("active", held, list)
     assert (found["state"], found["outside"], found["ask"]) == ("outside", "github_actions", "")
-    assert found["reason"] == outside.says("github_actions")
+    assert found["reason"] == outside.waits("github_actions")
     assert "outside" in goal_standing.STATES
     # A person's own task is still asked for by the goal's needs, and the goal says both.
     mixed = goal_standing.of("active", [*held, task("c", "operator")], lambda: [{"what": "Do it.", "task_id": "c"}])

@@ -1946,13 +1946,13 @@ def said_of(need: dict) -> dict:
 
 def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     """Whether a reported problem is an outside system's outage, which no sysadmin can fix by reading a log:
-    its message names a system that is not Muxxy's own, and that system is down now, has gone quiet since, or
+    its message names a system that is not Muxxy's own, and that system is down now or has trouble, has gone quiet, or
     came back after the problem last happened. A problem with one of Muxxy's own systems stays the sysadmin's."""
     system = outside.classify(str(problem.get("message") or ""))
     if system is None or system.ours or health is None:
         return False
     state = health.of(system)
-    if state.down or state.unsettled:
+    if state.down or state.trouble or state.unsettled:
         return True
     if state.recovered_at is None:
         return False

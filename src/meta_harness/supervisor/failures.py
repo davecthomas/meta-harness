@@ -344,7 +344,7 @@ CAUSES: dict[str, Cause] = {
     "clean_conflict_no_round": Cause("none", "clean_conflict", clean_blocked=True, lift="resolve_and_merge"),
     # --- a pull request's check that stopped, where no failure was the work's (of_check, CHECK_CAUSES) ---
     # supervisor/explain.py words each from its cause and facts, so none names a diagnosis its words choose.
-    # It stopped while GitHub Actions was down, or failed then with its run again still due (of_check): the task waits
+    # It stopped while GitHub Actions was down or had trouble, or failed then with its run again still due (of_check): the task waits
     # for Actions, and goes back to its review once it is back, whose wait runs the check again.
     "checks_stopped_outside": Cause("wait", system="github_actions", lift=WAIT),
     # It stopped again at a time limit under twice its usual time: the limit is the repo's. The task waits for it,
@@ -1103,6 +1103,7 @@ def of_check(
     limit_seconds: int | None = None,
     usual_seconds: int | None = None,
     again: bool = False,
+    actions_trouble: bool = False,
 ) -> CheckFailure:
     """Whose a pull request's check that did not pass is, and what comes next, from what the wait knows of it.
 
@@ -1122,6 +1123,10 @@ def of_check(
     then decides. One whose re-run is used failed for a reason on that re-run, and goes to a fix run during an outage
     too.
 
+    actions_trouble: GitHub Actions has trouble short of an outage (outside.py). Checks run then, so each is judged as
+    when Actions is up, except that nobody is asked about a stop: it waits for Actions, which starts it once more when
+    the trouble ends (checks_again.earlier).
+
     A model is sent only a failure that is the work's: a stop goes to its owner, and only one at a time limit of
     twice its usual time or more is the work's."""
     if ended == FAILED:
@@ -1139,13 +1144,14 @@ def of_check(
         return CheckFailure(OUTSIDE, WAIT_FOR_ACTIONS, CHECKS_STOPPED_OUTSIDE)
     if not starts and startable:
         return CheckFailure(NOT_KNOWN, START_AGAIN)
+    waits = CheckFailure(OUTSIDE, WAIT_FOR_ACTIONS, CHECKS_STOPPED_OUTSIDE) if actions_trouble else None
     if stop == TIME_LIMIT:
         if not limit_seconds or not usual_seconds:
-            return CheckFailure(NOT_KNOWN, ASK_PERSON, CHECK_LIMIT_UNKNOWN)
+            return waits or CheckFailure(NOT_KNOWN, ASK_PERSON, CHECK_LIMIT_UNKNOWN)
         if limit_seconds < ROOM * usual_seconds:
             return CheckFailure(SETTING, LIMIT_TOO_LOW, CHECK_LIMIT_LOW)
         return CheckFailure(WORK, FIX_RUN)
-    return CheckFailure(OUTSIDE, ASK_PERSON, CHECK_STOPPED)
+    return waits or CheckFailure(OUTSIDE, ASK_PERSON, CHECK_STOPPED)
 
 
 def newer_holds(ended: str | None, stop: str = "") -> bool:

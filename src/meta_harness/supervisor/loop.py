@@ -663,7 +663,10 @@ class Supervisor:
         elif how == "checks_stopped":
             # A check that stopped is started again through the task's review loop, which waits for GitHub Actions
             # while it is down (rules._stopped_check).
-            missing = {"actions_down": self._health.is_down("github_actions")}
+            missing = {
+                "actions_down": self._health.is_down("github_actions"),
+                "actions_trouble": self._health.has_trouble("github_actions"),
+            }
         else:
             missing = {}
         seen = Reviews()
@@ -682,6 +685,11 @@ class Supervisor:
         if failure == NO_KEY:
             failure, permission = failures.PERMANENT, permission or "model_key"
         waits_on, after_outside = self._outside(task, now) if stopped and not permission else ("", False)
+        named = failures.of(task).outside if stopped and not permission else ""
+        trouble = named if named and self._health.has_trouble(named) else ""
+        if how == "checks_stopped" and not stopped and _waited_on(earlier, "github_actions"):
+            # Its check stopped, and it waited for GitHub Actions at the last pass: it goes back once Actions is well.
+            after_outside = not (missing["actions_down"] or missing["actions_trouble"])
         if failure == UNREAD and self._health.is_down("model_gateway"):
             waits_on = waits_on or "model_gateway"
         # A merge that waits on checks waits on GitHub Actions while it is down, and one the code host will not
@@ -695,6 +703,9 @@ class Supervisor:
         if "unknown" in (pull_state, how if pull_state == "open" and (may_merge or stopped) else ""):
             hosts = self._health.first_down(GITHUB)
             waits_on = waits_on or (hosts.id if hosts else "")
+        if status == "ready" and pull_state == "open" and how in ("checks_pending", "unknown"):
+            on = ("github_actions",) if how == "checks_pending" else GITHUB
+            trouble = next((system for system in on if self._health.has_trouble(system)), "")
         needs = tuple(system for system in outside.RUN_NEEDS if self._health.is_down(system))
         # A task that has used more turns than its size allows is not converging: the Task Manager's own
         # send-backs stop, and the task's next step is a person's or it is set aside.
@@ -741,6 +752,7 @@ class Supervisor:
                 **change,
                 needs_down=needs,
                 after_outside=after_outside,
+                trouble=trouble,
                 permission=permission or "",
                 blocked_what=str((task.get("reason_facts") or {}).get("what") or "") if permission == "sandbox" else "",
                 blocked_needs=str((task.get("reason_facts") or {}).get("needs") or "")
@@ -797,10 +809,12 @@ class Supervisor:
             or (earlier.situation in MISSING_WAITS and now - earlier.since >= timedelta(seconds=CHECKS_MISSING_SECONDS))
         )
         head = pull.head_sha if pull is not None else ""
-        restarted = await asyncio.to_thread(_restarted_at, task, head)
+        back = self._health.recovered_after("github_actions", None)
+        restarted = await asyncio.to_thread(_restarted_at, task, head, back)
         return {
             "missing_checks": tuple(names),
             "actions_down": down,
+            "actions_trouble": self._health.has_trouble("github_actions"),
             "missing_long": waited,
             "checks_restarted": restarted,
         }
@@ -1656,15 +1670,21 @@ def _ran_with(task_id: str, head: str, commits: str) -> bool:
     return False
 
 
-def _restarted_at(task: dict, head: str) -> bool:
+def _waited_on(earlier: standing.Standing | None, system: str) -> bool:
+    """Whether the Task Manager's last look left the task to wait on this outside system."""
+    return earlier is not None and earlier.owner == "outside" and earlier.system == system
+
+
+def _restarted_at(task: dict, head: str, since: datetime | None = None) -> bool:
     """Whether the checks of the task's pull request were already restarted at this head commit, by the supervisor,
     the run's wait for its checks or a person (checks_again.restarted_at), or the supervisor may not restart them at
-    all (the task policy's `remedies.restart_checks` is 0)."""
+    all (the task policy's `remedies.restart_checks` is 0). since: when GitHub Actions last came back, so a restart
+    made into its outage or trouble does not count."""
     if remedy_tries(routing.task_policy(), "restart_checks") <= 0:
         return True
     if not head:
         return False
-    return any(checks_again.restarted_at(row, head) for row in ledger.read(task_id=task["id"], limit=50))
+    return any(checks_again.restarted_at(row, head, since) for row in ledger.read(task_id=task["id"], limit=50))
 
 
 def _retry_at(task: dict, wait: timedelta) -> str:

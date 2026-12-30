@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { Alert, Anchor, Stack, Text } from "@mantine/core";
 import { IconCloudOff } from "@tabler/icons-react";
 import { api, goalStatus, type Goal, type OutsideSystem } from "../api";
@@ -27,7 +28,14 @@ export const forgetOutside = forgetData;
 
 // The systems that are down now, for a component.
 export function useOutside(): OutsideSystem[] {
-  return useData(api.outside()).data ?? NONE;
+  return useData(api.outside()).data?.down ?? NONE;
+}
+
+// Every system something may wait on now, to name it: those that are down, then those that have trouble, which hold
+// only what is itself stuck.
+export function useHolding(): OutsideSystem[] {
+  const found = useData(api.outside()).data;
+  return useMemo(() => (found ? [...found.down, ...found.trouble] : NONE), [found]);
 }
 
 // A held thing whose system the services did not name.
@@ -61,8 +69,8 @@ export function goalBadge(goal: Pick<Goal, "status" | "started_at" | "standing" 
 }
 
 // A system's name as a person knows it. One the reading does not hold is not named by its id.
-export function systemName(system: string, down: OutsideSystem[]): string {
-  return down.find((d) => d.id === system)?.name || "an outside service";
+export function systemName(system: string, holding: OutsideSystem[]): string {
+  return holding.find((d) => d.id === system)?.name || "an outside service";
 }
 
 // What a held thing says, wherever it shows.
@@ -72,10 +80,10 @@ export function waitsWords(name: string): string {
 
 // The calm state of anything an outside system holds: in place of a failure, an ask or a button.
 export function WaitsOnOutside({ system, size = "sm" }: { system: string; size?: "xs" | "sm" | "lg" }) {
-  const down = useOutside();
+  const holding = useHolding();
   return (
     <Text size={size} c={size === "lg" ? undefined : "dimmed"} fw={size === "lg" ? 650 : undefined} data-testid="waits-on-outside">
-      {waitsWords(systemName(system, down))}
+      {waitsWords(systemName(system, holding))}
     </Text>
   );
 }

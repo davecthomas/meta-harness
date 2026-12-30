@@ -25,7 +25,7 @@ checks end, so the planner does not start a second fix beside it.
 import asyncio
 import logging
 from collections.abc import Collection
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from psycopg.rows import dict_row
@@ -183,6 +183,7 @@ def _answers(
     most: int | None,
     usual: dict[str, int],
     refused: Collection[str] = (),
+    trouble: bool = False,
 ) -> list[tuple[code_hosts.CheckRun, failures.CheckFailure]]:
     """What failures.of_check says of each check that did not pass on the base's newest commit. Its commit is the
     newest, so no newer commit holds it. A stop the host says a newer run replaced was left out, or reads as
@@ -192,7 +193,8 @@ def _answers(
     operator asked or an outage's hold ended: those run again however often they ran, and a stopped check is started
     again as if it had not been. Otherwise a stopped check was started again as often as its workflow run's attempt
     is past the first. A check whose workflow run's attempt is not known, that is no GitHub Actions job, or that the
-    code host refused (refused) cannot run again. usual: how long each check usually takes."""
+    code host refused (refused) cannot run again. usual: how long each check usually takes. trouble: GitHub Actions
+    has trouble short of an outage, so nobody is asked about a stop: it waits."""
     found = []
     for run in runs:
         # A workflow run whose attempt could not be read is not run again: nothing would bound how often.
@@ -202,7 +204,13 @@ def _answers(
             found.append((run, checks_again.of_run(run, rerun_left=left)))
             continue
         starts = 0 if most is None else checks_again.starts(run, attempts)
-        found.append((run, checks_again.of_run(run, starts=starts, startable=can, usual_seconds=usual.get(run.name))))
+        usually = usual.get(run.name)
+        found.append(
+            (
+                run,
+                checks_again.of_run(run, starts=starts, startable=can, usual_seconds=usually, actions_trouble=trouble),
+            )
+        )
     return found
 
 
@@ -247,7 +255,9 @@ async def _usual(repo: str, runs: list[code_hosts.CheckRun]) -> dict[str, int]:
     return found
 
 
-async def _judge(repo: str, base: str, sha: str, runs: list[code_hosts.CheckRun], most: int | None) -> _Judged:
+async def _judge(
+    repo: str, base: str, sha: str, runs: list[code_hosts.CheckRun], most: int | None, trouble: bool = False
+) -> _Judged:
     """Asks failures.of_check of each check that did not pass, and runs again each it says to (a failed check's
     re-run, a stopped check's start) through the one loop that does (checks_again.run_again). The base's newest
     commit is read again right before each workflow run is run again: a job may be a deploy, and one run again on an
@@ -260,7 +270,7 @@ async def _judge(repo: str, base: str, sha: str, runs: list[code_hosts.CheckRun]
     attempts, unread = await checks_again.attempts(repo, runs)
     why = _refused(repo, unread)
     usual = await _usual(repo, runs)
-    answers = _answers(runs, attempts, most, usual)
+    answers = _answers(runs, attempts, most, usual, trouble=trouble)
     again = [run for run, found in answers if found.step in (failures.RERUN, failures.START_AGAIN)]
 
     async def newest() -> None:
@@ -273,7 +283,7 @@ async def _judge(repo: str, base: str, sha: str, runs: list[code_hosts.CheckRun]
     why = _refused(repo, done.refused) or why
     if done.refused:
         refused = {run.name for _, mine, _ in done.refused for run in mine}
-        answers = _answers(runs, attempts, most, usual, refused)
+        answers = _answers(runs, attempts, most, usual, refused, trouble)
     return _Judged(answers, attempts, usual, done, why)
 
 
@@ -368,7 +378,8 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         await asyncio.to_thread(_seen, repo, base, sha, HEALTHY, goal_id)
         return Base(HEALTHY, sha)
     names = sorted({r.name for r in found})
-    if (await outside.health()).is_down(HELD_BY):
+    systems = await outside.health()
+    if systems.is_down(HELD_BY):
         # A check that stopped while GitHub Actions is down is the outage's (failures.of_check waits for Actions), and
         # one that failed then says nothing about the branch either: a rerun now starts nothing or fails the same way.
         # They are held: not rerun, not counted as failing, and no fix task is started for them until they have run
@@ -376,9 +387,10 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         await asyncio.to_thread(_seen, repo, base, sha, RUNNING, goal_id)
         await asyncio.to_thread(_hold, repo, sha, HELD_BY)
         return Base(RUNNING, sha, names)
-    if await asyncio.to_thread(_release, repo, sha):
-        # Held through an outage that is over: what did not pass runs once more, however often it ran before, and
-        # what it says then is the first that counts.
+    trouble = systems.has_trouble(HELD_BY)
+    if not trouble and await asyncio.to_thread(_release, repo, sha):
+        # Held through an outage or trouble that is over: what did not pass runs once more, however often it ran
+        # before, and what it says then is the first that counts.
         try:
             judged = await _judge(repo, base, sha, found, None)
         except _Moved:
@@ -390,12 +402,21 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         kept = await asyncio.to_thread(_touch, repo, sha)
         return Base(kept, sha, names)
     try:
-        judged = await _judge(repo, base, sha, found, await asyncio.to_thread(most_reruns))
+        judged = await _judge(repo, base, sha, found, await asyncio.to_thread(most_reruns), trouble)
     except _Moved:
         # The newer commit's own checks decide, at the next look.
         return Base(RUNNING, sha, names)
     if judged.again.ran:
         return _ran_again(RERUNNING, sha, names, judged)
+    # A check that stopped while GitHub Actions has trouble waits for it and asks nobody. Alone, it holds the commit,
+    # and runs once more when the trouble ends (_release). Beside a failure that is the code's it is left out of the
+    # row: the fix's own commit runs every check again.
+    stuck = [run for run, answer in judged.answers if answer.step == failures.WAIT_FOR_ACTIONS]
+    if stuck and len(stuck) == len(judged.answers):
+        await asyncio.to_thread(_seen, repo, base, sha, RUNNING, goal_id)
+        await asyncio.to_thread(_hold, repo, sha, HELD_BY)
+        return Base(RUNNING, sha, names)
+    judged = replace(judged, answers=[each for each in judged.answers if each[0] not in stuck])
     # Each check is the code's to fix (a fix task), or is a stop a person is asked about: the row says which.
     evidence = await _evidence(repo, judged)
     await asyncio.to_thread(_seen, repo, base, sha, FAILED, goal_id, evidence)

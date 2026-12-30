@@ -60,7 +60,7 @@ def test_a_goals_held_work_is_listed_in_a_needs_shape_with_what_holds_it(monkeyp
     ]
     for item in found:
         assert {"what", "ref", "action", "task_id", "pr_url", "asks", "title", "goal_id", "goal", "key"} <= set(item)
-        assert item["what"] == outside.says(item["held_by"]) and item["asks"] == "", "it asks nothing of anyone"
+        assert item["what"] == outside.waits(item["held_by"]) and item["asks"] == "", "it asks nothing of anyone"
         assert (item["goal_id"], item["goal"]) == ("g-1", "Tidy the API")
     assert len({item["key"] for item in found}) == 3
 

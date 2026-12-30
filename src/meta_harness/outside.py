@@ -15,7 +15,11 @@ the scheduler starts no run that needs one (scheduler/admission.py), the planner
 
 How a system is known to be down:
 
-- GitHub's parts come from GitHub's status page (github_status.py), read once a minute.
+- GitHub's parts come from GitHub's status page (github_status.py), read once a minute. Only a major outage there
+  puts a part down. Anything less, such as degraded performance or a partial outage, is trouble (`State.trouble`):
+  some of what uses the part is slow or fails, and the rest works. So work goes on, and only what is itself stuck
+  waits, such as a task whose check never started (supervisor/rules.py). On Dec 30, 2026 slow starts on GitHub's
+  larger runners read as an outage, and every page said all checks and merges were waiting while they ran.
 - Every other system is observed. Each HTTP call that gives up after its retries (retrying.py), and each
   failure of Temporal or the sandbox the code reports here (`gave_up`), counts against its system. A system is
   down once GIVE_UPS of them fall within WINDOW_SECONDS with no success since, and it is up again at the first
@@ -48,7 +52,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -60,6 +64,8 @@ log = logging.getLogger("meta_harness.outside")
 
 EVENT = "outside_observed"
 STATUS_PAGE = "status_page"
+# The source of an observation that a part's status page reports trouble short of a full outage, or no longer does.
+TROUBLE = "status_trouble"
 OBSERVED = "observed"
 # The source of an event that tells every page the planner's reading changed (`watch`). It observes nothing.
 READING = "reading"
@@ -98,6 +104,8 @@ class System:
     ours: bool = False
     # Its name on GitHub's status page, for a part of GitHub.
     component: str = ""
+    # What may be slow while its status page reports trouble, as a clause. Only a part with a status page has one.
+    slows: str = ""
 
 
 SYSTEMS: tuple[System, ...] = (
@@ -108,6 +116,7 @@ SYSTEMS: tuple[System, ...] = (
         "checks and merges are waiting",
         GITHUB_STATUS_URL,
         component="Actions",
+        slows="some checks may start late",
     ),
     System(
         "github_api",
@@ -116,6 +125,7 @@ SYSTEMS: tuple[System, ...] = (
         "work that reads or changes a repository is waiting",
         GITHUB_STATUS_URL,
         component="API Requests",
+        slows="work that reads or changes a repository may be slow",
     ),
     System(
         "github_pulls",
@@ -124,6 +134,7 @@ SYSTEMS: tuple[System, ...] = (
         "pull requests and merges are waiting",
         GITHUB_STATUS_URL,
         component="Pull Requests",
+        slows="pull requests and merges may be slow",
     ),
     System(
         "github_git",
@@ -132,6 +143,7 @@ SYSTEMS: tuple[System, ...] = (
         "task runs and pushes are waiting",
         GITHUB_STATUS_URL,
         component="Git Operations",
+        slows="task runs and pushes may be slow",
     ),
     System(
         "tracker_github_issues",
@@ -140,6 +152,7 @@ SYSTEMS: tuple[System, ...] = (
         "issue updates are waiting",
         GITHUB_STATUS_URL,
         component="Issues",
+        slows="issue updates may be slow",
     ),
     System("tracker_jira", "Jira", "Jira", "issue updates are waiting", "https://status.atlassian.com"),
     System("model_provider", "Model provider", "The model provider", "task runs and reviews are waiting"),
@@ -194,6 +207,26 @@ def says(system: "str | System") -> str:
     )
 
 
+def says_trouble(system: "str | System") -> str:
+    """The one sentence a person reads while the system has trouble short of an outage: what may be slow, and that
+    Muxxy goes on."""
+    found = get(system)
+    if found is None or not found.slows:
+        raise ValueError(f"{system!r} has no status page that reports trouble")
+    return f"{found.called} is having trouble, so {found.slows}. Muxxy keeps working. Nothing is needed from you."
+
+
+def waits(system: "str | System") -> str:
+    """The one sentence about a thing that waits on the system, such as a task. A part of GitHub holds a thing in an
+    outage and, when the thing itself is stuck, in trouble too, so its sentence is true of both."""
+    found = get(system)
+    if found is None or not found.slows:
+        return says(system)
+    return (
+        f"{found.called} is having trouble, so this waits. Muxxy picks up when it recovers. Nothing is needed from you."
+    )
+
+
 # --- which system a failure names ---
 
 # A recorded reason carries its system as "(outside_system <id>)" when the code that recorded it knew the
@@ -218,7 +251,7 @@ _WORDS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     for system, pattern in (
         (
             "github_actions",
-            r"GitHub Actions is having an outage|checks did not finish in \d+ minutes"
+            r"GitHub Actions is having (?:an outage|trouble)|checks did not finish in \d+ minutes"
             r"|with no output a fix run could act on",
         ),
         ("temporal", r"keep ending without finishing|RPCError|Temporal (?:is|was|did)|temporal\S* " + _DOWN_WORDS),
@@ -417,11 +450,14 @@ class Seen:
 
 @dataclass(frozen=True)
 class State:
-    """Where one system stands. down: its work waits. unsettled: it was down, nothing has tried it for a whole
-    window and nothing has worked since, so one piece of work may try it. recovered_at: when it last came back."""
+    """Where one system stands. down: its work waits. trouble: its status page reports less than a full outage, so
+    work goes on and only what is stuck waits. since: when it went down, or when its trouble began. unsettled: it was
+    down, nothing has tried it for a whole window and nothing has worked since, so one piece of work may try it.
+    recovered_at: when it last came back, from an outage or from trouble."""
 
     system: str
     down: bool = False
+    trouble: bool = False
     since: float | None = None
     source: str = OBSERVED
     unsettled: bool = False
@@ -430,7 +466,8 @@ class State:
 
 @dataclass(frozen=True)
 class Down:
-    """A system that is down now, since when, and how that is known: its status page, or observed give-ups."""
+    """A system that is down now, or has trouble, since when, and how that is known: its status page, or observed
+    give-ups."""
 
     system: System
     since: datetime
@@ -448,12 +485,24 @@ class Health(dict[str, State]):
     def is_down(self, system: "str | System | None") -> bool:
         return self.of(system).down
 
+    def has_trouble(self, system: "str | System | None") -> bool:
+        """Whether its status page reports trouble short of an outage. False while it is down, which says more."""
+        state = self.of(system)
+        return state.trouble and not state.down
+
     def down(self) -> list[Down]:
         """The systems that are down, longest first."""
+        return self._listed(self.is_down)
+
+    def troubled(self) -> list[Down]:
+        """The systems that have trouble and are not down, longest first."""
+        return self._listed(self.has_trouble)
+
+    def _listed(self, holds: Callable[[str], bool]) -> list[Down]:
         found = [
             Down(BY_ID[state.system], datetime.fromtimestamp(state.since or time.time(), UTC), state.source)
             for state in self.values()
-            if state.down and state.system in BY_ID
+            if state.system in BY_ID and holds(state.system)
         ]
         return sorted(found, key=lambda d: d.since)
 
@@ -482,9 +531,17 @@ def fold(seen: list[Seen], now: float, give_ups: int | None = None, window: floa
     fails: dict[str, list[float]] = {}
     last_fail: dict[str, float] = {}
     recovered: dict[str, float] = {}
+    trouble: dict[str, float] = {}
     known: set[str] = set()
     for item in sorted({(s.id or f"{s.system}:{s.at}:{s.ok}"): s for s in seen}.values(), key=lambda s: s.at):
         if item.system not in BY_ID or item.source == READING:
+            continue
+        if item.source == TROUBLE:
+            # Trouble that turned into an outage has not ended well: only the outage's own end is a recovery.
+            if not item.ok:
+                trouble.setdefault(item.system, item.at)
+            elif trouble.pop(item.system, None) is not None and item.system not in since:
+                recovered[item.system] = item.at
             continue
         if item.ok:
             if item.system in since:
@@ -502,18 +559,25 @@ def fold(seen: list[Seen], now: float, give_ups: int | None = None, window: floa
         if item.system not in since and len(recent) >= give_ups:
             since[item.system] = recent[0]
             source[item.system] = OBSERVED
-    known = set(since) | set(recovered)
+    known = set(since) | set(recovered) | set(trouble)
     health = Health()
     for system in known:
         began = since.get(system)
         if began is None:
-            health[system] = State(system, recovered_at=recovered.get(system))
+            health[system] = State(
+                system,
+                trouble=system in trouble,
+                since=trouble.get(system),
+                source=STATUS_PAGE if system in trouble else OBSERVED,
+                recovered_at=recovered.get(system),
+            )
             continue
         # A status page's word is read live (health): what is kept of it here is only since when.
         quiet = source.get(system) == OBSERVED and now - last_fail.get(system, began) > window
         health[system] = State(
             system,
             down=not quiet,
+            trouble=system in trouble,
             since=began,
             source=source.get(system, OBSERVED),
             unsettled=quiet,
@@ -527,15 +591,18 @@ _lock = threading.Lock()
 _local: deque[Seen] = deque(maxlen=READ)
 # The systems a success is worth recording for: one of them gave up lately, here or in another service.
 _suspect: set[str] = set()
-_shared_at: dict[str, float] = {}
+_shared_at: dict[tuple[str, str], float] = {}
 # The event client's emit and read, once a service installs them.
 _emit: Callable[..., Any] | None = None
 _read_events: Callable[..., dict[str, Any]] | None = None
 _remote: tuple[float, list[Seen]] | None = None
 _shared_unread = False
+# The parts of GitHub its status page last said are down, and those it said have trouble.
 _page_down: set[str] = set()
-# The systems down at the watch's last reading; None before its first.
-_watched: frozenset[str] | None = None
+_page_trouble: set[str] = set()
+# The systems down, and those with trouble, at the watch's last reading, each with whether it was down; None before
+# its first.
+_watched: frozenset[tuple[str, bool]] | None = None
 
 
 def install(emit: Callable[..., Any], read: Callable[..., dict[str, Any]] | None = None) -> None:
@@ -553,6 +620,7 @@ def forget() -> None:
         _suspect.clear()
         _shared_at.clear()
         _page_down.clear()
+        _page_trouble.clear()
     _emit = _read_events = _remote = _watched = None
     _shared_unread = False
 
@@ -614,11 +682,13 @@ def _observe(system: "str | System | None", ok: bool, why: str, source: str) -> 
             _local.append(item)
             if ok:
                 _suspect.discard(found.id)
-            else:
+            elif source != TROUBLE:
+                # Calls work through trouble, so a success there ends nothing and is not worth recording.
                 _suspect.add(found.id)
-            share = _emit is not None and (ok or now - _shared_at.get(found.id, 0.0) >= SHARE_EVERY_SECONDS)
+            key = (found.id, source)
+            share = _emit is not None and (ok or now - _shared_at.get(key, 0.0) >= SHARE_EVERY_SECONDS)
             if share:
-                _shared_at[found.id] = now
+                _shared_at[key] = now
         if share and _emit is not None:
             _emit(
                 EVENT,
@@ -688,7 +758,7 @@ def observed(now: float | None = None) -> Health:
         mine = list(_local)
     health = fold(mine + _shared(now), now)
     with _lock:
-        _suspect.update(s for s, state in health.items() if state.since is not None)
+        _suspect.update(s for s, state in health.items() if state.since is not None and (state.down or state.unsettled))
     return health
 
 
@@ -700,8 +770,11 @@ async def _status_page() -> dict[str, str]:
 
 
 async def health(now: float | None = None) -> Health:
-    """Every system's state now: GitHub's parts by its status page, the rest by what was observed. A part of
-    GitHub the page says is down is down whatever was observed, and one it stops listing has recovered."""
+    """Every system's state now: GitHub's parts by its status page, the rest by what was observed. A part of GitHub
+    the page says has a major outage is down whatever was observed. One it lists with less has trouble, and is down
+    only when Muxxy's own calls to it gave up. One it stops listing has recovered."""
+    from meta_harness import github_status
+
     now = time.time() if now is None else now
     try:
         page = await _status_page()
@@ -712,32 +785,57 @@ async def health(now: float | None = None) -> Health:
             extra={"problem": "outside"},
         )
         page = {}
-    listed = {system.id for system in SYSTEMS if system.component and system.component in page}
+    listed = {system.id: page[system.component] for system in SYSTEMS if system.component in page}
+    full = {system for system, status in listed.items() if status == github_status.MAJOR_OUTAGE}
+    some = set(listed) - full
     with _lock:
-        began = listed - _page_down
-        ended = _page_down - listed
-        _page_down.clear()
-        _page_down.update(listed)
-    for system in began:
-        gave_up(system, "its status page lists it as not operational", STATUS_PAGE)
-    for system in ended:
-        _suspect.add(system)
-        worked(system, STATUS_PAGE)
+        changes = (
+            (STATUS_PAGE, "its status page reports a major outage", full - _page_down, _page_down - full),
+            (TROUBLE, "its status page reports trouble", some - _page_trouble, _page_trouble - some),
+        )
+        for kept, reads in ((_page_down, full), (_page_trouble, some)):
+            kept.clear()
+            kept.update(reads)
+    # What began is recorded before what ended, so trouble that became an outage does not read as a recovery.
+    for source, why, began, _ in changes:
+        for system in began:
+            gave_up(system, why, source)
+    for source, _, _, ended in changes:
+        for system in ended:
+            _ended(system, source)
     # Off the event loop: reading the shared record is an HTTP call, and a slow one must not hold a pass.
     found = await asyncio.to_thread(observed, now)
-    for system in listed:
-        before = found.get(system)
-        since = before.since if before is not None and before.since is not None else now
-        recovered = before.recovered_at if before else None
-        found[system] = State(system, down=True, since=since, source=STATUS_PAGE, recovered_at=recovered)
+    for system in full:
+        before = found.of(system)
+        since = before.since if before.down and before.since is not None else now
+        found[system] = State(system, down=True, since=since, source=STATUS_PAGE, recovered_at=before.recovered_at)
+    for system in some:
+        before = found.of(system)
+        if before.source == OBSERVED and (before.down or before.unsettled):
+            found[system] = replace(before, trouble=True)
+            continue
+        since = before.since if before.trouble and before.since is not None else now
+        found[system] = State(system, trouble=True, since=since, source=STATUS_PAGE, recovered_at=before.recovered_at)
     for system, state in list(found.items()):
-        # The page's word is live: a part it no longer lists is up, whatever an old event says.
-        if state.source == STATUS_PAGE and state.since is not None and system not in listed:
-            # Recorded once, so the time it came back stays where it is at the next reading.
-            _suspect.add(system)
-            worked(system, STATUS_PAGE)
+        # The page's word is live: a part it no longer lists is up, whatever an old event says. Recorded once, so the
+        # time it came back stays where it is at the next reading.
+        if system in listed:
+            continue
+        if state.trouble:
+            _ended(system, TROUBLE)
+            state = found[system] = replace(state, trouble=False)
+        if state.source == STATUS_PAGE and state.since is not None:
+            if state.down:
+                _ended(system, STATUS_PAGE)
             found[system] = State(system, recovered_at=now)
     return found
+
+
+def _ended(system: str, source: str) -> None:
+    """Records that an outage or trouble the status page reported is over, whether or not this process saw it begin."""
+    with _lock:
+        _suspect.add(system)
+    worked(system, source)
 
 
 async def down() -> list[Down]:
@@ -752,10 +850,14 @@ async def watch(now: float | None = None) -> Health:
     them on a pace of its own."""
     global _watched
     found = await health(now)
-    down_now = frozenset(state.system for state in found.values() if state.down and state.system in BY_ID)
+    now_reads = frozenset(
+        (state.system, state.down)
+        for state in found.values()
+        if (state.down or state.trouble) and state.system in BY_ID
+    )
     with _lock:
-        before, _watched = _watched or frozenset(), down_now
-    for system in sorted(down_now ^ before):
+        before, _watched = _watched or frozenset(), now_reads
+    for system in sorted({system for system, _ in now_reads ^ before}):
         _tell(found.of(system))
     return found
 
@@ -766,6 +868,8 @@ def _tell(state: State) -> None:
         return
     if state.down:
         why = "it reads as down"
+    elif state.trouble:
+        why = "its status page reports trouble, short of an outage"
     elif state.unsettled:
         why = "nothing tried it for a whole window, so it reads as up until one piece of work tries it"
     else:
@@ -773,7 +877,13 @@ def _tell(state: State) -> None:
     try:
         _emit(
             EVENT,
-            {"system": state.system, "ok": not state.down, "source": READING, "why": why, "id": uuid.uuid4().hex},
+            {
+                "system": state.system,
+                "ok": not (state.down or state.trouble),
+                "source": READING,
+                "why": why,
+                "id": uuid.uuid4().hex,
+            },
             actor="outside",
         )
     except Exception as err:  # noqa: BLE001 - a page reads it at the next change; the work goes on
@@ -797,12 +907,13 @@ def health_now() -> Health:
     # Inside a loop the status page cannot be awaited from here: what was observed and last read is the answer.
     found = observed()
     with _lock:
-        listed = set(_page_down)
-    for system in listed:
-        before = found.get(system)
-        found[system] = State(
-            system, down=True, since=(before.since if before else None) or time.time(), source=STATUS_PAGE
-        )
+        full, some = set(_page_down), set(_page_trouble)
+    for system in full:
+        before = found.of(system)
+        found[system] = State(system, down=True, since=before.since or time.time(), source=STATUS_PAGE)
+    for system in some - {state.system for state in found.values() if state.down}:
+        before = found.of(system)
+        found[system] = replace(before, trouble=True, since=before.since or time.time(), source=STATUS_PAGE)
     return found
 
 

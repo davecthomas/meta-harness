@@ -9,6 +9,7 @@ from meta_harness.check_endings import FAILED, PASSED, STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import CheckRun
 from meta_harness.run_service import base_failures
 from meta_harness.supervisor import pulls, rules
+from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS
 from meta_harness.supervisor.rules import Facts, decide
 
 # The data the Task Manager reads of the checks that stopped (loop._named_facts of said.stopped_facts).
@@ -93,6 +94,21 @@ def test_a_stopped_check_waits_for_github_actions_while_it_is_down(auto_merge, a
 
     assert (down.owner, down.situation, down.system) == ("outside", "waits_on_outside", "github_actions")
     assert (down.action, down.ask, down.moves) == ("wait", "", ()), "nothing starts into the outage"
+
+
+@pytest.mark.parametrize("auto_merge", [True, False])
+def test_a_check_that_keeps_stopping_during_actions_trouble_waits_then_goes_back_once_more_then_asks(auto_merge):
+    def found(**facts: object) -> rules.Decision:
+        return decide(_ready("checks_stopped", auto_merge, cause_facts=STOPPED_FACTS, **facts))
+
+    sent = found(actions_trouble=True)
+    assert (sent.action, sent.kind) == ("review", "merge_check_stopped"), "checks run, so it is tried"
+    waits = found(actions_trouble=True, drives_left=False)
+    assert (waits.owner, waits.system, waits.ask, waits.moves) == ("outside", "github_actions", "", ())
+    again = found(drives_left=False, after_outside=True)
+    assert (again.owner, again.action, again.kind) == ("supervisor", "review", "retry_after_outside_review")
+    assert again.situation in UNCOUNTED_SITUATIONS, "none of the task's own tries"
+    assert found(drives_left=False).owner == "operator", "with Actions well, a person is asked"
 
 
 def test_a_failed_check_keeps_its_three_decisions():

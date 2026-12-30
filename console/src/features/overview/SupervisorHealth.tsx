@@ -50,7 +50,7 @@ export function SupervisorHealth() {
       </List>
       {down.length > 0 && (
         <Text size="sm" mt={4} data-testid="supervisor-outside">
-          {down.map((d) => d.name).join(" and ")} {down.length === 1 ? "is" : "are"} down now, so a check that needs {down.length === 1 ? "it" : "them"} cannot finish. The notice at the top of the page says more.
+          {down.map((d) => d.name).join(" and ")} {down.length === 1 ? "is" : "are"} down now, so a check that needs {down.length === 1 ? "it" : "them"} cannot finish.
         </Text>
       )}
       <Text size="sm" c="dimmed" mt={4}>An admin can find the cause in the planner's log on the Logs page. Until the planner's check works again, a goal it could not check takes in no new issues and ends no tasks.</Text>

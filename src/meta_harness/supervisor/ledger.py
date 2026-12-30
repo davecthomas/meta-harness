@@ -204,9 +204,10 @@ def reading(task: dict[str, Any]) -> str:
 
 
 def findings(conn: psycopg.Connection, task_id: str, remedies: tuple[str, str, str]) -> list[TupleRow]:
-    """Each try on the task of these three remedies that found something: the remedy, what it found and how it ended."""
+    """Each try on the task of these three remedies that found something: the remedy, what it found, how it ended and
+    when it was made."""
     return conn.execute(
-        "SELECT remedy, finding, outcome FROM supervisor.remedy WHERE task_id = %s "
+        "SELECT remedy, finding, outcome, created_at FROM supervisor.remedy WHERE task_id = %s "
         "AND remedy IN (%s, %s, %s) AND finding IS NOT NULL",
         (task_id, *remedies),
     ).fetchall()

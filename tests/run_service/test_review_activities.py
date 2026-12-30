@@ -10,6 +10,7 @@ import json
 import logging
 import subprocess
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -671,7 +672,7 @@ class _Ledger:
     def fetchall(self) -> list[tuple]:
         _, params = self._query
         return [
-            (row["remedy"], row["finding"], row.get("outcome", "started"))
+            (row["remedy"], row["finding"], row.get("outcome", "started"), row.get("created_at"))
             for row in self.rows
             if row["remedy"] in params[1:] and row["finding"]
         ]
@@ -1158,13 +1159,51 @@ async def test_a_check_stopped_while_github_actions_is_down_starts_nothing_and_w
 
 
 def _actions(monkeypatch, down: dict) -> None:
-    """GitHub's status page lists Actions as down while down["now"] is true."""
+    """GitHub's status page lists Actions while down["now"] is true: as down, or with the status down["as"]."""
     from meta_harness import outside
 
     async def page() -> dict[str, str]:
-        return {"Actions": "major_outage"} if down["now"] else {}
+        return {"Actions": down.get("as", "major_outage")} if down["now"] else {}
 
     monkeypatch.setattr(outside, "_status_page", page)
+
+
+async def test_a_check_that_stops_again_during_actions_trouble_waits_and_starts_once_more_when_it_ends(monkeypatch):
+    """During trouble Muxxy starts a stopped check as usual. Stopped again, it waits and asks nobody. Once Actions is
+    back it starts once more at the same commit, and only a stop after that asks a person."""
+    trouble = {"now": True, "as": "degraded_performance"}
+    _actions(monkeypatch, trouble)
+    lost = _stopped(stop=LOST_RUNNER, limit=None, reason="The runner stopped answering.")
+    seen = _checks(monkeypatch, [[lost], [RUNNING], [lost]], {7: 1})
+
+    held = await _wait()
+
+    assert seen["rerun"] == [7], "checks run during trouble, so it is started again"
+    assert (held.state, held.cause, held.system) == ("stopped", "checks_stopped_outside", "github_actions")
+    assert held.failed == [], "no fix run"
+
+    before = datetime.now(UTC) - timedelta(minutes=5)
+    for row in seen["ledger"].rows:
+        row["created_at"] = before
+    seen.update(reads=0, rerun=[])
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(_reads(seen, [[lost]])))
+    assert (await _wait()).cause == "checks_stopped_outside" and seen["rerun"] == [], "one start while it lasts"
+
+    trouble["now"] = False
+    seen.update(reads=0, rerun=[])
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(_reads(seen, [[lost], [RUNNING], [lost]])))
+    after = await _wait()
+    assert seen["rerun"] == [7], "Actions is back, so it starts once more"
+    assert after.cause == "check_stopped", "stopped again with Actions well, a person is asked"
+
+
+async def test_a_failed_check_during_actions_trouble_is_re_run_and_fixed_as_usual(monkeypatch):
+    _actions(monkeypatch, {"now": True, "as": "partial_outage"})
+    seen = _checks(monkeypatch, [[FAIL], [RUNNING], [FAIL]], {7: 1})
+
+    result = await _wait()
+
+    assert seen["rerun"] == [7] and result.state == "failed" and [f.name for f in result.failed] == [WEB]
 
 
 OUTAGE_WARNING = "wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again"

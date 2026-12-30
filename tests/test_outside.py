@@ -10,6 +10,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import psycopg
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from meta_harness import fallback, github_status, outside, retrying, said
 from meta_harness.planner import outside_api
@@ -57,6 +59,15 @@ def test_what_a_person_reads_about_each_system_is_plain_and_asks_nothing_of_them
     assert "_" not in sentence, "a person never reads a system's id"
     assert said.say(sentence, {"tone": "formal"}).text == sentence, "the one writer leaves it as it is"
     assert said.leaks(said.say(sentence).text) == []
+    waits = outside.waits(system)
+    assert waits.endswith("Muxxy picks up when it recovers. Nothing is needed from you.") or waits == sentence
+    assert outside.classify(f"{waits} (outside_system {system.id})") == system
+    assert bool(system.slows) == bool(system.component), "only a part with a status page can report trouble"
+    if system.slows:
+        assert "outage" not in outside.says_trouble(system) and "outage" not in waits
+    else:
+        with pytest.raises(ValueError, match="no status page"):
+            outside.says_trouble(system)
 
 
 def test_github_actions_says_what_the_owner_was_promised():
@@ -327,13 +338,19 @@ async def test_github_is_read_from_its_status_page_every_part_once_a_minute(monk
         github_status.forget()
 
 
-async def test_a_part_of_github_its_status_page_lists_is_down_and_recovers_when_the_page_stops_listing_it(monkeypatch):
-    page = {"now": {"Actions": "major_outage", "Issues": "partial_outage"}}
+def _page(monkeypatch, now: dict[str, str]) -> dict[str, dict[str, str]]:
+    """GitHub's status page lists these parts, as the test changes page["now"]."""
+    page = {"now": now}
 
     async def status_page() -> dict[str, str]:
         return page["now"]
 
     monkeypatch.setattr(outside, "_status_page", status_page)
+    return page
+
+
+async def test_a_part_of_github_with_a_major_outage_is_down_and_recovers_when_the_page_stops_listing_it(monkeypatch):
+    page = _page(monkeypatch, {"Actions": "major_outage", "Issues": "major_outage"})
     down = await outside.down()
     assert sorted(d.system.id for d in down) == ["github_actions", "tracker_github_issues"]
     assert {d.source for d in down} == {"status_page"}
@@ -345,6 +362,48 @@ async def test_a_part_of_github_its_status_page_lists_is_down_and_recovers_when_
     assert health.down() == [] and health.of("github_actions").recovered_at is not None
     back = health.of("github_actions").recovered_at
     assert (await outside.health()).of("github_actions").recovered_at == back, "and so does when it came back"
+
+
+@pytest.mark.parametrize("status", ["degraded_performance", "partial_outage", "under_maintenance"])
+@pytest.mark.parametrize("system", [s for s in outside.SYSTEMS if s.component], ids=lambda s: s.id)
+async def test_a_part_of_github_with_less_than_a_major_outage_has_trouble_and_is_not_down(monkeypatch, system, status):
+    """2026-12-30: GitHub reported slow starts on some runners, and Muxxy said that every check and merge waited."""
+    page = _page(monkeypatch, {system.component: status})
+    health = await outside.health()
+    assert health.down() == [] and not health.is_down(system) and health.has_trouble(system)
+    assert health.first_down(outside.RUN_NEEDS) is None, "every task run still starts"
+    [found] = health.troubled()
+    assert (found.system, found.source) == (system, "status_page")
+    assert (await outside.health()).of(system).since == health.of(system).since, "since when stays put"
+
+    page["now"] = {}
+    well = await outside.health()
+    assert not well.has_trouble(system) and well.of(system).recovered_at is not None, "what was stuck is tried again"
+    assert (await outside.health()).of(system).recovered_at == well.of(system).recovered_at
+
+
+async def test_trouble_that_becomes_an_outage_is_down_and_recovers_when_the_outage_ends(monkeypatch):
+    page = _page(monkeypatch, {"Actions": "partial_outage"})
+    await outside.health()
+    page["now"] = {"Actions": "major_outage"}
+    worse = await outside.health()
+    assert worse.is_down("github_actions") and not worse.has_trouble("github_actions")
+    assert worse.of("github_actions").recovered_at is None, "getting worse is no recovery"
+
+    page["now"] = {"Actions": "degraded_performance"}
+    better = await outside.health()
+    assert better.has_trouble("github_actions") and not better.is_down("github_actions")
+    assert better.recovered_after("github_actions", None) is not None, "checks run again, so what waited goes on"
+
+
+async def test_muxxys_own_calls_giving_up_put_a_part_of_github_down_while_its_page_says_trouble(monkeypatch):
+    _page(monkeypatch, {"API Requests": "partial_outage"})
+    _put_down("github_api")
+    health = await outside.health()
+    assert health.is_down("github_api") and health.of("github_api").source == "observed"
+    outside.worked("github_api")
+    after = await outside.health()
+    assert not after.is_down("github_api") and after.has_trouble("github_api")
 
 
 async def test_services_share_what_they_observe_so_they_agree_and_a_recovery_outlives_a_restart():
@@ -553,6 +612,24 @@ async def test_the_watch_records_each_part_of_github_its_status_page_starts_or_s
     assert record.told("reading") == [("github_actions", True)]
 
 
+async def test_the_watch_tells_every_page_when_trouble_starts_worsens_and_ends(monkeypatch):
+    page = _page(monkeypatch, {})
+    record = _Record()
+    outside.install(record.emit, record.read)
+    await outside.watch()
+    for now, told in (
+        ({"Actions": "degraded_performance"}, [("github_actions", False)]),
+        ({"Actions": "partial_outage"}, []),
+        ({"Actions": "major_outage"}, [("github_actions", False)]),
+        ({}, [("github_actions", True)]),
+    ):
+        record.sent.clear()
+        page["now"] = now
+        await outside.watch()
+        await outside.watch()
+        assert record.told("reading") == told, now
+
+
 def test_the_thresholds_are_settings_checked_at_startup_and_a_bad_one_falls_back(monkeypatch, caplog):
     monkeypatch.setattr(fallback, "DEFAULTED", {})
     monkeypatch.delenv("MH_OUTSIDE_GIVE_UPS", raising=False)
@@ -590,7 +667,24 @@ async def test_the_endpoint_lists_what_is_down_with_its_sentence_and_what_of_the
     assert (found["id"], found["name"], found["held"]) == ("model_provider", "Model provider", 2)
     assert found["says"] == outside.says("model_provider") and found["url"] is None and found["ours"] is False
     assert datetime.fromisoformat(found["since"]).tzinfo is not None
-    assert outside_api.view([], {})["down"] == []
+    assert outside_api.view([], {})["down"] == [] and answer["trouble"] == []
+
+
+async def test_the_endpoint_lists_trouble_apart_from_what_is_down(monkeypatch):
+    _page(monkeypatch, {"Actions": "degraded_performance"})
+    monkeypatch.setattr(outside_api, "held", lambda tasks: {"github_actions": 1})
+    app = FastAPI()
+    outside_api.register(app, lambda: "dave", object())
+
+    answer = TestClient(app).get("/v1/outside").json()
+
+    assert answer["down"] == []
+    [found] = answer["trouble"]
+    assert (found["id"], found["held"], found["url"]) == ("github_actions", 1, outside.GITHUB_STATUS_URL)
+    assert found["says"] == (
+        "GitHub Actions is having trouble, so some checks may start late. Muxxy keeps working. "
+        "Nothing is needed from you."
+    )
 
 
 def test_the_status_page_parts_and_the_systems_that_read_them_are_the_same_list():

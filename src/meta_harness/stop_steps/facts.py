@@ -790,7 +790,8 @@ def _systems(task: Known, together: Together) -> dict[str, Any]:
     named = table.system_of(task.reads_as) if task.stop else ""
     return {
         "down": down,
-        "system_down": health.is_down(named) if named else bool(down),
+        # Trouble short of an outage holds what it stopped too: the Task Manager asks nobody about it (rules.decide).
+        "system_down": (health.is_down(named) or health.has_trouble(named)) if named else bool(down),
         "actions_down": health.is_down("github_actions"),
         "unread": {"systems"} if outside.unread() else set(),
     }

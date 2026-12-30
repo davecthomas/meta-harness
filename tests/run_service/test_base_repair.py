@@ -527,7 +527,7 @@ def _actions(monkeypatch, down: dict) -> None:
     from meta_harness import outside
 
     async def page() -> dict[str, str]:
-        return {"Actions": "major_outage"} if down["now"] else {}
+        return {"Actions": down.get("as", "major_outage")} if down["now"] else {}
 
     monkeypatch.setattr(outside, "_status_page", page)
 
@@ -608,6 +608,31 @@ async def test_a_check_that_stops_during_an_actions_outage_is_held_and_started_a
     down["now"] = False
     again = await base_repair.look(repo, "main", "g-1")
     assert again.state == "rerunning" and host.reran == [7] and [r.name for r in again.started] == ["check-1"]
+
+
+async def test_a_bases_check_that_stops_again_during_actions_trouble_is_held_and_asks_nobody(host, repo, monkeypatch):
+    """Trouble short of an outage: the check is started again as usual, and only when it stops again is it held."""
+    trouble = {"now": True, "as": "partial_outage"}
+    _actions(monkeypatch, trouble)
+    host.checks("passed", "canceled")
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning" and host.reran == [7]
+    _rerun_shown(repo)
+
+    assert (await base_repair.look(repo, "main", "g-1")).state == "running", "GitHub's trouble, and no person's"
+    assert base_repair.held_by(repo) == "github_actions" and host.reran == [7]
+
+    trouble["now"] = False
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning" and host.reran == [7, 7]
+    assert base_repair.held_by(repo) == ""
+
+
+async def test_a_bases_failed_check_during_actions_trouble_counts_as_failing(host, repo, monkeypatch):
+    _actions(monkeypatch, {"now": True, "as": "degraded_performance"})
+    host.checks("failed")
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning"
+    _rerun_shown(repo)
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed", "the code's, so a fix task starts"
+    assert base_repair.held_by(repo) == ""
 
 
 async def test_a_tasks_look_at_the_base_records_a_start_in_words_true_for_a_stop(host, repo, monkeypatch):
