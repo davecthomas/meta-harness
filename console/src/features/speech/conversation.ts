@@ -12,14 +12,14 @@ import type { PageEntry } from "./pages";
 //
 // What goes over the socket is the planner's contract (src/meta_harness/planner/talk.py). The console sends the
 // ticket first and the pages it can open second, then sound as bytes the whole time, `text` for a suggestion or
-// an answer pressed, `page` when the open page changes, `form` when the form on it changes and null once it has none,
+// an answer pressed, `page` when the open page or its tab changes, `form` when the form on it changes and null once it has none,
 // `opened` for each page it was told to open, `filled` for each form it was told to fill in and `end`. It sends no
 // `commands` frame: Muxxy reaches routes and pages without one. The planner sends `started`, the words of both sides,
 // whose turn it is, what to say next, Muxxy's voice as bytes, `understood` for what it took each thing said to mean,
 // `ask` and `answered` around a question, `open` for a page to open, `fill` for what to fill in on the form and the
 // button to press, and last `ended`. Each side ignores a frame it does not know.
 
-// off: no conversation, and nothing to show. opening: the press was made and Muxxy has not answered yet.
+// off: no conversation, and nothing to show. opening: the press was made and the conversation has not started yet.
 // listening, speaking: the conversation is on, and Muxxy's voice is silent or playing. ended: it is over, or the
 // press started none, and the panel says why.
 export type State = "off" | "opening" | "listening" | "speaking" | "ended";
@@ -75,8 +75,11 @@ export interface Barred {
   fix: { label: string; to: string } | null;
 }
 
-// What the open page is, for Muxxy to know what "this goal" means.
+// What the open page is, for Muxxy to know what "this page" and "this task" mean. address: its path, with `?tab=` for
+// the open tab (pages.ts addressOf), which the planner reads the page from. title, goal, task: what a page the planner
+// has no entry for is known by.
 export interface Page {
+  address: string;
   title: string;
   goal?: string;
   task?: string;
@@ -347,10 +350,10 @@ export function converse(parts: Parts): Conversation {
     socket?.send(JSON.stringify({ type: "filled", id: frame.id, changed, not_set: came.notSet, pressed: came.pressed, why: came.why, form: formNow() }));
   }
 
-  // Tells Muxxy the open page: at the start, and whenever the page changes.
+  // Tells Muxxy the open page: at the start, and whenever the page, its tab or its title changes.
   function tellPage(): void {
     if (!socket || !ready || !page || !(shown.state === "opening" || on())) return;
-    const frame = JSON.stringify({ type: "page", title: page.title, goal: page.goal ?? "", task: page.task ?? "" });
+    const frame = JSON.stringify({ type: "page", address: page.address, title: page.title, goal: page.goal ?? "", task: page.task ?? "" });
     if (frame === told) return;
     told = frame;
     socket.send(frame);

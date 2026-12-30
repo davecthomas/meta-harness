@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { accessOf } from "../../access";
 import { FEATURES } from "..";
 import type { Feature } from "../types";
-import { pagesOf } from "./pages";
+import { addressOf, pagesOf } from "./pages";
 
 const sysadmin = accessOf({ roles: ["admin"] });
 const user = accessOf({ areas: { own_goal: "change" } });
@@ -30,6 +30,28 @@ test("addresses keep the id's place and the tab's query", () => {
   expect(labelled("New goal")).toMatchObject({ address: "/goals/new", takes: {}, may_open: true });
   expect(labelled("A goal")?.takes).toEqual({ goal: { kind: "goal" } });
   expect(labelled("A task")?.takes).toEqual({ task: { kind: "task" } });
+});
+
+// The planner reads these addresses both ways (src/meta_harness/planner/talk_page.py): it fills in the ids to open a page,
+// and finds them in the address of the page that is open. It knows a path whose holes are `:goal` and `:task`, each a whole
+// step of the path that `takes` names, with at most `?tab=` after it.
+const readable = ({ address, takes }: Page): boolean => {
+  const shape = /^((?:\/(?:[\w.-]+|:goal|:task))+|\/)(\?tab=[\w.-]+)?$/.exec(address);
+  const holes = [...address.matchAll(/:(\w+)/g)].map((hole) => hole[1]);
+  return shape !== null && holes.sort().join() === Object.keys(takes).sort().join();
+};
+
+test("every page's address is in the shape the planner reads", () => {
+  expect(entries().filter((p) => !readable(p)).map((p) => p.address)).toEqual([]);
+  const at = (address: string, takes: Page["takes"] = {}) => readable({ id: "p", label: "P", says: "Shows it.", phrases: [], takes, address, may_open: true });
+  expect(at("/tasks/:task?tab=spend", { task: { kind: "task" } })).toBe(true);
+  for (const bad of ["tasks", "/tasks/:taskId", "/tasks/:task", "/tasks?status=open", "/tasks?tab=a&b=c", "/tasks#top"]) expect(at(bad), bad).toBe(false);
+});
+
+test("the open page's address keeps its tab and nothing else of the query", () => {
+  expect(addressOf("/tasks/t-1", "")).toBe("/tasks/t-1");
+  expect(addressOf("/tasks/t-1", "?run=2&tab=checks")).toBe("/tasks/t-1?tab=checks");
+  expect(addressOf("/goals/new", "?spec=docs%2Fa.md")).toBe("/goals/new");
 });
 
 test("a sysadmin page is listed for a regular user with may_open false", () => {

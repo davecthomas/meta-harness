@@ -106,20 +106,23 @@ test("up to four things to say are kept, and saying one sends its words as a `te
 
 test("Muxxy is told the open page at the start and at each change, once each", async () => {
   const { conversation, started } = fakeTalk();
-  conversation.page({ title: "Overview" });
+  conversation.page({ address: "/", title: "Overview" });
   conversation.press();
   const socket = await started();
   const pages = () => texts(socket.sent).filter((frame) => frame.type === "page");
-  expect(pages()).toEqual([{ type: "page", title: "Overview", goal: "", task: "" }]);
+  expect(pages()).toEqual([{ type: "page", address: "/", title: "Overview", goal: "", task: "" }]);
   // It goes before Muxxy has answered, right after the ticket and the pages.
   expect(texts(socket.sent).map((frame) => frame.type)).toEqual(["ticket", "pages", "page"]);
-  conversation.page({ title: "Overview" });
+  conversation.page({ address: "/", title: "Overview" });
   expect(pages()).toHaveLength(1);
-  conversation.page({ title: "Speed up the build · Goal", goal: "g-1" });
-  conversation.page({ title: "Fix the cache · Task", task: "t-1" });
+  conversation.page({ address: "/goals/g-1", title: "Speed up the build · Goal", goal: "g-1" });
+  conversation.page({ address: "/tasks/t-1", title: "Fix the cache · Task", task: "t-1" });
+  // The same page with another tab open is told too.
+  conversation.page({ address: "/tasks/t-1?tab=checks", title: "Fix the cache · Task", task: "t-1" });
   expect(pages().slice(1)).toEqual([
-    { type: "page", title: "Speed up the build · Goal", goal: "g-1", task: "" },
-    { type: "page", title: "Fix the cache · Task", goal: "", task: "t-1" },
+    { type: "page", address: "/goals/g-1", title: "Speed up the build · Goal", goal: "g-1", task: "" },
+    { type: "page", address: "/tasks/t-1", title: "Fix the cache · Task", goal: "", task: "t-1" },
+    { type: "page", address: "/tasks/t-1?tab=checks", title: "Fix the cache · Task", goal: "", task: "t-1" },
   ]);
 });
 
@@ -275,7 +278,7 @@ async function started() {
 test("Muxxy is told the pages the console can open right after the ticket, and no commands, on every socket opened", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const { conversation, sockets, open } = fakeTalk();
-  conversation.page({ title: "Overview" });
+  conversation.page({ address: "/", title: "Overview" });
   const pages = [{ title: "Tasks", address: "/tasks" }] as unknown as Parameters<typeof conversation.can>[0]["pages"];
   conversation.can({ pages, open: () => Promise.resolve(true) });
   conversation.press();
