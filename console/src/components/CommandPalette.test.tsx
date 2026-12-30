@@ -305,7 +305,7 @@ test("the shortcuts ? lists are the commands' own, and n opens a new goal", asyn
   renderPalette();
   fireEvent.keyDown(window, { key: "k", ctrlKey: true });
   fireEvent.keyDown(window, { key: "?" });
-  expect(await screen.findByText("Opens the Overview page")).toBeTruthy();
+  expect(await screen.findByText("What needs you now, what Muxxy is doing, and the kill switch")).toBeTruthy();
   expect(screen.getByText("Opens the form for a new goal")).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("dialog", { name: "Keyboard shortcuts" }), { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

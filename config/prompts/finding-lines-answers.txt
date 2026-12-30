@@ -1,0 +1,6 @@
+The evidence ends in a question for the author. In `options`, write two to four answers the author can choose with one press.
+
+- `answer`: the answer, in eight words at most, said as what happens.
+- `changes`: what choosing it changes, in one sentence.
+
+Take the answers from the evidence. When it names none, write the plain ways to settle the question. Recommend none of them. The rules above for the three lines hold for each answer too. When no short list would settle the question, write null.

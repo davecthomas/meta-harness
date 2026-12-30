@@ -121,10 +121,10 @@ class Tracker:
         issue = self.issues[ref]
         self.issues[ref] = replace(issue, labels=[name for name in issue.labels if name != label])
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         self.reopened.append(ref)
         self.issues[ref] = replace(self.issues[ref], state="open", closed_as="")
-        return True
+        return status
 
     async def make_ready(self, ref: str) -> Ready:
         self.ready.append(ref)

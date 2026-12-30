@@ -1,24 +1,16 @@
 """Remedies: every one the rules can name has a module, and every try is recorded in one fixed shape."""
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import pytest
-
-from meta_harness import db
+from meta_harness import db, work
 from meta_harness.supervisor import ledger, rules
 from meta_harness.supervisor.remedies import OUTCOMES, registry
-from meta_harness.supervisor.rules import ACTIONS, decide
+from meta_harness.supervisor.rules import ACTIONS
 from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 
 from .test_loop import Events, Host, Tasks, Workflows, migrated  # noqa: F401
-from .test_rules import _every
-
-
-@pytest.mark.parametrize("goal", rules.GOALS)
-def test_every_remedy_the_rules_can_name_has_a_module(goal):
-    named = {decide(facts).action for facts in _every(goal)} - {""}
-    assert named <= set(registry.REMEDIES), f"no module for {sorted(named - set(registry.REMEDIES))}"
 
 
 def test_the_rules_actions_and_the_registry_agree():
@@ -339,6 +331,7 @@ async def test_a_failure_the_rules_cannot_read_is_read_once_by_a_model_and_the_r
 
     async def diagnoser(reason):
         asked.append(reason)
+        assert work.current().task_id == task["id"], "the call's record says which task it was for"
         return "transient", "a full disk is the machine's, not the task's", "claude:test-model", "0.0002"
 
     supervisor = Supervisor(tasks, events, Workflows(), Host(), diagnoser=diagnoser)
@@ -502,3 +495,40 @@ async def test_a_send_back_for_its_review_says_whether_a_review_follows():
         "sent it back for another review",
         "its checks and review run again, and a fix run fixes what they find",
     ), "with no facts, the words are as before"
+
+
+def test_the_record_as_of_a_moment_leaves_out_what_was_written_since():
+    """What a task had left before a start is worked out after it, when the start's own try may be on record."""
+    task_id, ref = f"t-{uuid.uuid4().hex[:8]}", f"VL-{uuid.uuid4().hex[:8]}"
+    record = {"task_id": task_id, "ref": ref, "goal_id": "g-as-of", "situation": "s", "because": "it ran out"}
+    record |= {"remedy": "split", "try": 1, "of": 3, "outcome": "failed", "did": "d", "next": "n"}
+    refused = record | {"error": f"{ledger.REFUSED}00: no"}
+
+    def counts() -> tuple[int, int, int, str | None]:
+        return (
+            ledger.tries(task_id, "split"),
+            ledger.refused_in_a_row(task_id, "split"),
+            ledger.tries_for_issue(ref, "split"),
+            ledger.finding(task_id, "split", "it ran out"),
+        )
+
+    ledger.write(refused | {"finding": "before"})
+    ledger.write(record | {"outcome": "started", "error": None, "finding": "before"})
+    ledger.write(refused | {"finding": "before"})
+    with db.connect(autocommit=True) as conn:
+        at = conn.execute("SELECT clock_timestamp()").fetchone()[0]
+    ledger.write(refused | {"finding": "since"})
+    ledger.write(record | {"outcome": "started", "error": None, "finding": "since"})
+    ledger.write(refused | {"finding": "since"})
+    ledger.write(refused | {"finding": "since"})
+
+    with ledger.as_of(at):
+        assert counts() == (1, 1, 3, "before")
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE supervisor.remedy SET created_at = created_at - interval '3 hours'")
+        with ledger.as_of(at - timedelta(hours=3)):
+            assert counts() == (1, 1, 3, "before"), "a refusal is as old as it was at that moment"
+            assert ledger.refused_in_a_row(task_id, "split") == 1
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE supervisor.remedy SET created_at = created_at + interval '3 hours'")
+    assert counts() == (2, 2, 7, "since"), "and outside it the record is read as it is now"

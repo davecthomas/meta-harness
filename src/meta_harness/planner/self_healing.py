@@ -1,5 +1,4 @@
-"""The Self-healing system: the goal that watches System health's label and fixes each issue System health files
-(docs/specs/system-health-label-watch.md).
+"""The Self-healing system: the goal that watches System health's label and fixes each issue System health files.
 
     GET /v1/sysadmin/self-healing   what New goal's "Self-healing system" card sets, and the open goal that
                                     watches the label, for the card and the System health tab's Fixing row
@@ -18,6 +17,7 @@ it watches, a save of System health's settings keeps their tracker and project (
 where System health files. A change to it sets only its budget per month and its level.
 """
 
+from meta_harness import spoken
 import asyncio
 import logging
 from collections.abc import Callable
@@ -208,7 +208,10 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any) -> None:
     """Adds the read the card and the Fixing row share. Whoever reads the system goals reads it: a sysadmin and a
     Muxxy dev (the access table holds the route to access_levels.SYSTEM_GOAL)."""
 
-    @app.get("/v1/sysadmin/self-healing")
+    @app.get(
+        "/v1/sysadmin/self-healing",
+        openapi_extra=spoken.route(spoken.Unspoken("It fills the self-healing card on the System Health page.")),
+    )
     async def self_healing(who: str = Depends(operator)) -> dict:
         """What the card sets: the label, the title, System health's tracker and project, and Muxxy's own repo
         ("" while the registry lacks it). goal: the open goal that watches the label, or null."""

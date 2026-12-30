@@ -60,9 +60,35 @@ def test_only_model_written_text_goes_through_the_writing_pass_its_titles_includ
     _prepare("A model wrote this.", source=outbound.GENERATED)
     _prepare("We wrote this.", source=outbound.FIXED)
     _prepare("An operator wrote this.", source=outbound.PERSON)
+    _prepare("A finding's evidence.", source=outbound.AS_WRITTEN)
     _prepare("A model's title", source=outbound.GENERATED, kind=outbound.TITLE)
     _prepare("An operator's title", source=outbound.PERSON, kind=outbound.TITLE)
     assert no_pass == ["A model wrote this.", "A model's title"]
+
+
+def test_private_text_is_redacted_and_never_sent_to_the_writing_pass(no_pass: list[str]) -> None:
+    text = f"Moreover, the log shows {GH_TOKEN}."
+    made = _prepare(text, source=outbound.GENERATED, private=True)
+    assert made == "Moreover, the log shows [redacted]." and no_pass == []
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_a_stage_that_stops_private_text_keeps_its_words_out_of_the_error_and_the_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, blocked: bool
+) -> None:
+    class Stops(stages.Stage):
+        name = "review"
+
+        async def run(self, text: str, context: outbound.Context) -> outbound.Result:
+            if blocked:
+                return outbound.Result(text, blocked="it names a host. Take the host out, then post again")
+            raise RuntimeError(text)
+
+    monkeypatch.setattr(stages, "STAGES", (Stops(),))
+    with pytest.raises(outbound.Blocked) as stopped:
+        _prepare("private words", private=True)
+    assert stopped.value.stage == "review" and not stopped.value.text
+    assert "private words" not in str(stopped.value) + caplog.text
 
 
 def _rewrites_to(monkeypatch, written: str) -> None:
@@ -353,12 +379,13 @@ def test_every_adapter_that_writes_to_the_outside_refuses_text_that_skipped_the_
 
 def test_nothing_under_src_marks_a_text_checked_except_the_pipeline_itself():
     """`Checked(...)` and `trusted(...)` are the only ways to make a text the adapters take: the first belongs
-    to the pipeline, the second to tests."""
+    to the pipeline, the second to tests. The check of a task's start has a type of the same name, which holds no text
+    (stop_steps/checked.py)."""
     made = re.compile(r"\b(?:outbound\.)?(?:Checked|trusted)\(")
     found = [
         f"{path.relative_to(SRC)}:{n}"
         for path in SRC.rglob("*.py")
-        if path.parent.name != "outbound"
+        if path.parent.name != "outbound" and path != SRC / "stop_steps" / "checked.py"
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if made.search(line)
     ]
@@ -379,6 +406,7 @@ def test_a_mention_and_an_issue_a_models_text_closes_go_in_code_spans_on_the_way
         "```\n@pytest.fixture\nfixes #3\n```\n"
     )
     made = _prepare(text, source=outbound.GENERATED)
+    assert _prepare(text, source=outbound.AS_WRITTEN) == made, "words shown as written may act on nothing either"
     assert "`@octocat`" in made and "`@acme/platform`" in made
     assert "fixes `#12`" in made and "closes `acme/app#7`" in made
     assert "Resolves: `https://github.com/acme/app/issues/9`" in made
@@ -552,3 +580,12 @@ def test_a_cut_text_keeps_each_line_muxxy_reads_back_from_the_part_cut(no_pass):
 
     assert len(made) < 31200 and made.endswith("characters did not fit here.]\n\n" + lines.replace("\n\n", "\n"))
     assert _prepare("Short.\n\n" + lines, destination=outbound.JIRA, kind=outbound.BODY) == "Short.\n\n" + lines
+
+
+def test_a_cut_inside_a_folded_section_or_a_code_block_closes_it_before_the_note(no_pass):
+    folded = "The problem.\n\n<details><summary>More detail</summary>\n\n```python\n" + "x = 1\n" * 12000
+    made = _prepare(f"{folded}```\n\n</details>")
+
+    assert len(made) < 64200 and made.rpartition("[Cut: the last ")[0].endswith("x = 1\n```\n\n</details>\n\n")
+    whole = "See:\n\n~~~\n<details>\n~~~\n\n<details><summary>More</summary>\n\n`<details>` opens one.\n\n</details>"
+    assert writing.closed(whole) == whole, "a text that closes what it opens is left alone"

@@ -1,6 +1,7 @@
 import { describe as suite, expect, it } from "vitest";
 import type { MhEvent } from "./api";
 import { timeWithSeconds } from "./display";
+import { textOf } from "./code/parts";
 import { describe, fold, taskOf } from "./terminal";
 
 // Each line's stamp: the event's time in the viewer's own time zone, as display.ts writes it.
@@ -31,6 +32,11 @@ suite("terminal lines", () => {
     expect(words("approval_ended", { why: "The change got a new commit." })).toBe("the approval ended: The change got a new commit.");
   });
 
+  it("says that a run starts again on another server", () => {
+    const text = "This run's server stopped or was removed. Muxxy starts the run again by itself on another server, from the files it had at the start.";
+    expect(describe(event("run_moved", { from_server: "mh-server-1", to_server: "control", said: { kind: "run_moved", text, wordings: { "casual.low": text, "balanced.medium": text } } }))).toMatchObject({ kind: "warn", text: `${AT} ${text}` });
+  });
+
   it("shows a tool call as a person reads it: a command as typed, a file tool with its file", () => {
     expect(describe(event("tool_call", { tool: "write", args: { path: "hello.txt" } }))?.text).toBe(`${AT} write hello.txt`);
     expect(describe(event("tool_call", { tool: "bash", args: { command: "cd console && npm test" } }))?.text).toBe(`${AT} $ cd console && npm test`);
@@ -42,7 +48,8 @@ suite("terminal lines", () => {
 
   it("shows output with its own line breaks, its first lines open and the rest folded", () => {
     const short = describe(event("tool_result", { output: "ok\n2 passed" }));
-    expect(short).toEqual({ position: 1, kind: "result", text: `${AT}\n  ok\n  2 passed` });
+    expect(short).toMatchObject({ position: 1, kind: "result", text: `${AT}\n  ok\n  2 passed` });
+    expect([short?.detail, short?.folded]).toEqual([undefined, undefined]);
     const text = Array.from({ length: 10 }, (_, n) => `line ${n + 1}`).join("\n");
     const long = describe(event("tool_result", { output: { truncated: true, chars: text.length + 500, preview: text } }));
     expect(long?.text).toBe(`${AT}\n  line 1\n  line 2\n  line 3\n  line 4\n  line 5\n  line 6\n  … 4 more lines`);
@@ -94,7 +101,8 @@ suite("terminal lines", () => {
 
   it("shows a run's prompt as one line, named by its template, that holds the full text", () => {
     const line = describe(event("run_prompt", { run_id: "t-1:run-1", kind: "task", template: "repo-task-v1", prompt: "Fix the bug.\n\nChecks: pytest" }));
-    expect(line).toEqual({ position: 1, kind: "info", text: `${AT} prompt (repo-task-v1)`, detail: "Fix the bug.\n\nChecks: pytest" });
+    expect(line).toMatchObject({ position: 1, kind: "info", text: `${AT} prompt (repo-task-v1)`, detail: "Fix the bug.\n\nChecks: pytest" });
+    expect(textOf(line!.detailParts!)).toBe(line!.detail);
     expect(describe(event("tool_call", { tool: "read", args: {} }))?.detail).toBeUndefined();
   });
 
@@ -121,6 +129,10 @@ suite("terminal lines", () => {
     expect(facts.usd).toBeCloseTo(0.005);
     expect(facts.model).toBe("claude:haiku");
     expect(facts.status).toBe("ready");
+    // The exact version that answered, once an event names it: on the tile and on the call's line.
+    const exact = event("model_call", { engine: "claude", model: "haiku", model_version: "haiku-20251001" });
+    expect(fold(facts, exact).model).toBe("haiku-20251001");
+    expect(describe(exact)?.text).toContain(" model haiku-20251001  ");
   });
 });
 

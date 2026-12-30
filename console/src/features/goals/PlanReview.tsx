@@ -54,15 +54,81 @@ export function tasksOf(drafts: PlanDraft[], items: PlanItem[], issues: PlanIssu
 // A task's name as people read it: an issue by its key, a new task by its id.
 export const taskName = (task: { key: string; kind: "issue" | "new" }) => (task.kind === "issue" ? refLabel(task.key) : task.key);
 
-// The order of work: each task with what it waits on, and how many can start at once.
-export function OrderOfWork({ tasks }: { tasks: PlanTask[] }) {
+// The issues a plan's new task became once the plan was approved, in order: its one issue, or its parts, when it was too
+// large for one run (planner/plans.py made_of, whose keys these are). None before then.
+function madeOf(created: Record<string, string>, draftId: string): string[] {
+  const parts: string[] = [];
+  for (let ref = created[`${draftId}:part 1`]; ref; ref = created[`${draftId}:part ${parts.length + 1}`]) parts.push(ref);
+  return parts.length ? parts : created[draftId] ? [created[draftId]] : [];
+}
+
+// An issue whose work has started or ended, so what the plan said would come of it no longer holds. Null for any other.
+const begunOf = (now: IssueProgress | undefined): IssueProgress | null => (now && (now.task_id || now.shown === "closed") ? now : null);
+
+// Where one of a plan's tasks stands now. status: the one status it shows, null while nothing has started: done once each
+// issue it became is, else that of the first still going. issues: the ones a new task became; none for a kept issue.
+export interface Stand {
+  status: string | null;
+  done: boolean;
+  issues: IssueProgress[];
+}
+
+// Where each task of an approved plan stands, by its key. created: the issue each new task became, as the plan names
+// it. progress: where each of the goal's issues stands now, given only for an approved plan.
+export function standings(created: Record<string, string> | undefined, tasks: PlanTask[], progress: IssueProgress[] | undefined): Map<string, Stand> {
+  const nowOf = new Map((progress ?? []).map((now) => [now.ref, now]));
+  return new Map(tasks.map((task) => {
+    const refs = task.kind === "issue" ? [task.key] : madeOf(created ?? {}, task.key);
+    const issues = refs.map((ref) => nowOf.get(ref));
+    const done = issues.length > 0 && issues.every((now) => now?.shown === "closed");
+    const going = issues.map(begunOf).find((now) => now && now.shown !== "closed");
+    const status = done ? "closed" : going?.shown ?? going?.task_status ?? null;
+    return [task.key, { status, done, issues: task.kind === "new" ? issues.filter((now) => now !== undefined) : [] }];
+  }));
+}
+
+// The issues a new task became, each with where its work stands once it has started or ended.
+export function Became({ issues }: { issues: IssueProgress[] }) {
+  return issues.map((now) => (
+    <Group key={now.ref} gap="xs" data-testid={`plan-now-${now.ref}`}>
+      <IssueLink issueRef={now.ref} mono size="sm" />
+      {begunOf(now) && <Standing now={now} />}
+    </Group>
+  ));
+}
+
+// Where an issue's work stands: its status, its task and its pull request.
+function Standing({ now }: { now: IssueProgress }) {
+  const status = now.shown ?? now.task_status;
+  return (
+    <Group gap="xs">
+      {status && <StatusBadge status={status} />}
+      {now.task_id && <Anchor component={Link} to={`/tasks/${now.task_id}`} size="xs">Open the task</Anchor>}
+      {now.pr_url && (
+        <Group gap={4}>
+          <Text size="xs" c="dimmed">Pull request</Text>
+          <PrLink url={now.pr_url} size="xs" />
+          {now.pr_state && <Text size="xs" c="dimmed">{now.pr_state}</Text>}
+        </Group>
+      )}
+    </Group>
+  );
+}
+
+// The order of work: each task with what it waits on, and how many can start at once. stands: where each task of an
+// approved plan stands (standings). Once one has started, the line counts what is done, since what could start first is past.
+export function OrderOfWork({ tasks, stands }: { tasks: PlanTask[]; stands: Map<string, Stand> }) {
   const keys = new Set(tasks.map((t) => t.key));
   const kinds = new Map(tasks.map((t) => [t.key, t.kind]));
   const first = tasks.filter((t) => !t.depends_on.some((dep) => keys.has(dep))).length;
+  const done = tasks.filter((t) => stands.get(t.key)?.done).length;
+  const said = tasks.some((t) => stands.get(t.key)?.status)
+    ? `${done === tasks.length ? "All are done." : done ? `${done} done.` : "None is done yet."}${first === tasks.length ? "" : ` An arrow points to the task that ${done === tasks.length ? "waited" : "waits"}.`}`
+    : first === tasks.length ? "None waits on another." : `${first} can start at once. Each of the rest waits on the tasks shown before its arrow.`;
   return (
     <Stack gap={4} data-testid="plan-order">
       <Text size="sm" c="dimmed">
-        {tasks.length} {tasks.length === 1 ? "task" : "tasks"}. {first === tasks.length ? "None waits on another." : `${first} can start at once. Each of the rest waits on the tasks shown before its arrow.`}
+        {tasks.length} {tasks.length === 1 ? "task" : "tasks"}. {said}
       </Text>
       {tasks.map((task, i) => {
         const after = task.depends_on.filter((dep) => keys.has(dep));
@@ -77,7 +143,7 @@ export function OrderOfWork({ tasks }: { tasks: PlanTask[] }) {
             ))}
             <Code fw={700}>{taskName(task)}</Code>
             <Text size="xs" lineClamp={1}>{task.title}</Text>
-            {task.kind === "new" && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
+            {stands.get(task.key)?.status ? <StatusBadge status={stands.get(task.key)!.status!} /> : task.kind === "new" && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
           </Group>
         );
       })}
@@ -104,6 +170,18 @@ export function LeftOut({ issues, items }: { issues: PlanIssue[]; items: PlanIte
   );
 }
 
+// Names a plan gives and nobody changes here, each as a tag: what a task waits on, or what replaced an issue. A pick
+// box that takes no pick would still say what to pick.
+export function Names({ label, names }: { label: string; names: string[] }) {
+  if (!names.length) return null;
+  return (
+    <Group gap="xs">
+      <Text size="xs" c="dimmed">{label}</Text>
+      {names.map((name) => <Badge key={name} size="sm" variant="dot" tt="none">{name}</Badge>)}
+    </Group>
+  );
+}
+
 // The plan's decision on each issue the goal already had: run it as it is, split it into new tasks, or leave it
 // out, with the planner's reason. onChange: an operator changes one; absent, the decisions are only read.
 export function IssueDecisions(props: {
@@ -113,8 +191,9 @@ export function IssueDecisions(props: {
   onChange?: (items: PlanItem[]) => void;
   // Removes new tasks from the plan, with the decisions' links to them. Absent, no removal is offered.
   onRemoveDrafts?: (ids: string[], decided?: { ref: string; decision: PlanDecision }) => void;
-  // Where each issue stands now, for an approved plan (api.goalIssuesChecked). An issue with a task shows its
-  // state, its task and its pull request, and the planner's reason, true when it was written, moves under Details.
+  // Where each issue stands now, for an approved plan (api.goalIssuesChecked). An issue that has started or ended shows
+  // that state, its task and its pull request in place of the decision to run it, which is no longer to come, and the
+  // planner's reason, true when it was written, moves under Details.
   progress?: IssueProgress[];
 }) {
   const { issues, items, drafts, onChange, onRemoveDrafts, progress } = props;
@@ -125,6 +204,8 @@ export function IssueDecisions(props: {
   const byRef = new Map(items.map((i) => [i.ref, i]));
   const set = (ref: string, change: Partial<PlanItem>) => onChange?.(items.map((i) => (i.ref === ref ? { ...i, ...change } : i)));
   const newTasks = drafts.map((d) => ({ value: d.draft_id, label: `${d.draft_id}: ${d.title}` }));
+  // Each of these as it reads: a new task by its id and title, an issue by its key.
+  const named = (keys: string[]) => keys.map((key) => newTasks.find((t) => t.value === key)?.label ?? refLabel(key));
   return (
     <Stack gap="xs" data-testid="plan-issues">
       {issues.map((issue) => {
@@ -135,7 +216,7 @@ export function IssueDecisions(props: {
           ...newTasks,
         ];
         const now = !onChange && item.decision === "keep" ? nowOf.get(issue.ref) : undefined;
-        const tasked = now?.task_id ? now : null;
+        const begun = begunOf(now);
         return (
           <Card key={issue.ref} withBorder padding="sm" data-testid={`plan-issue-${issue.ref}`} opacity={item.decision === "leave_out" ? 0.7 : 1}>
             <Stack gap="xs">
@@ -165,7 +246,7 @@ export function IssueDecisions(props: {
                       }
                     }}
                   />
-                ) : (
+                ) : begun ? null : (
                   <Badge variant="light" tt="none" color={item.decision === "keep" ? "teal" : item.decision === "split" ? "indigo" : "gray"}>
                     {DECISIONS.find((d) => d.value === item.decision)?.label ?? item.decision}
                   </Badge>
@@ -181,21 +262,11 @@ export function IssueDecisions(props: {
               {onChange ? (
                 <TextInput size="xs" label={opening(item) || undefined} aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />
               ) : (
-                reasonShown(item) && !tasked && <Text size="sm" c="dimmed"><Said raw={reasonShown(item)} /></Text>
+                reasonShown(item) && !begun && <Text size="sm" c="dimmed"><Said raw={reasonShown(item)} /></Text>
               )}
-              {tasked && (
+              {begun && (
                 <Stack gap={4} data-testid={`plan-now-${issue.ref}`}>
-                  <Group gap="xs">
-                    {(tasked.shown || tasked.task_status) && <StatusBadge status={(tasked.shown ?? tasked.task_status)!} />}
-                    <Anchor component={Link} to={`/tasks/${tasked.task_id}`} size="xs">Open the task</Anchor>
-                    {tasked.pr_url && (
-                      <Group gap={4}>
-                        <Text size="xs" c="dimmed">Pull request</Text>
-                        <PrLink url={tasked.pr_url} size="xs" />
-                        {tasked.pr_state && <Text size="xs" c="dimmed">{tasked.pr_state}</Text>}
-                      </Group>
-                    )}
-                  </Group>
+                  <Standing now={begun} />
                   {reasonShown(item) && (
                     <details data-testid={`plan-details-${issue.ref}`}>
                       <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)" }}>Details</summary>
@@ -204,7 +275,8 @@ export function IssueDecisions(props: {
                   )}
                 </Stack>
               )}
-              {item.decision === "split" && (
+              {item.decision === "split" && !onChange && <Names label="Replaced by" names={named(item.replaced_by)} />}
+              {item.decision === "split" && onChange && (
                 <MultiSelect
                   size="xs"
                   label="Replaced by these new tasks"
@@ -212,7 +284,6 @@ export function IssueDecisions(props: {
                   placeholder={newTasks.length ? "Pick the new tasks" : "Add the new tasks below first"}
                   data={newTasks}
                   value={item.replaced_by}
-                  readOnly={!onChange}
                   onChange={(replaced_by) => set(issue.ref, { replaced_by })}
                 />
               )}
@@ -225,7 +296,8 @@ export function IssueDecisions(props: {
                   {(item.paths?.length ?? 0) > 0 && <Text size="xs" c="dimmed">Paths: {item.paths?.join(", ")}</Text>}
                 </Stack>
               )}
-              {item.decision === "keep" && (onChange || item.depends_on.length > 0) && (
+              {item.decision === "keep" && !onChange && <Names label={now?.state === "closed" ? "Waited on" : "Waits on"} names={named(item.depends_on)} />}
+              {item.decision === "keep" && onChange && (
                 <MultiSelect
                   size="xs"
                   label="Waits on"
@@ -233,7 +305,6 @@ export function IssueDecisions(props: {
                   placeholder="Nothing: it can start at once"
                   data={others}
                   value={item.depends_on}
-                  readOnly={!onChange}
                   onChange={(depends_on) => set(issue.ref, { depends_on })}
                 />
               )}

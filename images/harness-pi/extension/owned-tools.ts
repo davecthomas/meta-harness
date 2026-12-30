@@ -180,9 +180,36 @@ export function needsWorkTool(onNeedsWork: (needsWork: NeedsWork) => void): Tool
 	});
 }
 
-export interface ReviewFinding {
+/** An answer the author can choose to a finding that asks a question. */
+export interface ReviewOption {
+	/** The answer, short enough for a button. */
+	answer: string;
+	/** What choosing it changes. */
+	changes: string;
+	/** Whether it keeps everything the work already promises. */
+	keeps: boolean;
+}
+
+/** What a finding may carry beside its evidence, each left out when the reviewer gave none. */
+export interface PlainLines {
+	/** What this part of the document, plan or change is for. */
+	purpose?: string;
+	/** What a person would see go wrong. */
+	problem?: string;
+	/** The fix, or for a question the choice the author must make. */
+	fix?: string;
+	/** Two to four answers to a question. */
+	options?: ReviewOption[];
+	/** The option that keeps what the work promises best, counting from 1. Only ever one that options holds. */
+	recommended?: number;
+	/** Why that option is recommended: what choosing it keeps or costs. Only ever beside recommended. */
+	recommended_why?: string;
+}
+
+export interface ReviewFinding extends PlainLines {
 	path: string | null;
 	line: number | null;
+	/** The evidence, whole. */
 	body: string;
 	/** False for a follow-up: worth changing, in a later pull request, and no reason to hold this one. */
 	blocking: boolean;
@@ -202,10 +229,51 @@ export interface Review {
 	previous: Judged[];
 }
 
+const ReviewOptionSchema = Type.Object({
+	answer: Type.String({ minLength: 1, description: "The answer, said as what happens, in eight words at most: it is a button." }),
+	changes: Type.String({ minLength: 1, description: "What choosing it changes, in one plain sentence." }),
+	keeps: Type.Boolean({ description: "true when it keeps everything the work already promises." }),
+});
+
+// The schema sets no count of options and no range for recommended: what cannot be used is left out (plainLines), so
+// neither costs the review another turn.
 const FindingSchema = Type.Object({
 	path: Type.Optional(Type.String({ description: "The file the finding is about, relative to the repository root." })),
 	line: Type.Optional(Type.Integer({ minimum: 1, description: "The line in that file, when one line is at fault." })),
-	body: Type.String({ minLength: 1, description: "What is wrong and what to change." }),
+	purpose: Type.Optional(
+		Type.String({ description: "What this part of the document, plan or change is for, in one plain sentence. No code names." }),
+	),
+	problem: Type.Optional(
+		Type.String({ description: "What a person would see go wrong, in one or two plain sentences. No code names." }),
+	),
+	fix: Type.Optional(
+		Type.String({
+			description: "The fix as an instruction, or for a question the choice the author must make, in one plain sentence. No code names.",
+		}),
+	),
+	options: Type.Optional(
+		Type.Array(ReviewOptionSchema, {
+			description: "Two to four answers to a finding that asks the author a question. Left out for any other finding.",
+		}),
+	),
+	recommended: Type.Optional(
+		Type.Integer({
+			description: "The option that keeps what the work promises best, counting from 1. Left out when none does.",
+		}),
+	),
+	recommended_why: Type.Optional(
+		Type.String({
+			description:
+				"Why you recommend that option, in one plain sentence: what choosing it keeps, or what it costs. Not the answer again. " +
+				"No code names. Left out when recommended is.",
+		}),
+	),
+	body: Type.String({
+		minLength: 1,
+		description:
+			"The evidence, whole: what is wrong, the lines, names and text that show it, and what to change. " +
+			"Never shortened because purpose, problem and fix say it plainly.",
+	}),
 	blocking: Type.Optional(
 		Type.Boolean({
 			description:
@@ -237,6 +305,34 @@ const ReviewSchema = Type.Object({
 	),
 });
 
+/** The longest reason for a recommended option the review records: more than one plain sentence needs. */
+const MAX_WHY_CHARS = 300;
+
+/** A text kept to the limit, cut after a whole word, with a mark where it was cut. */
+function capped(text: string, limit: number): string {
+	return text.length <= limit ? text : `${text.slice(0, limit).replace(/\s+\S*$/, "")} …`;
+}
+
+/** A finding's plain lines and options as the review records them, trimmed. One that is blank is left out, and so are
+ * options too few to choose between, a recommended that names none of them, and a reason with no recommended. */
+function plainLines(given: PlainLines): PlainLines {
+	const lines: PlainLines = {};
+	for (const name of ["purpose", "problem", "fix"] as const) {
+		const said = given[name]?.trim();
+		if (said) lines[name] = said;
+	}
+	const options = (given.options ?? [])
+		.slice(0, MAX_OPTIONS)
+		.map((o) => ({ answer: o.answer.trim(), changes: o.changes.trim(), keeps: o.keeps }));
+	if (options.length < 2) return lines;
+	lines.options = options;
+	if (given.recommended === undefined || !options[given.recommended - 1]) return lines;
+	lines.recommended = given.recommended;
+	const why = given.recommended_why?.trim();
+	if (why) lines.recommended_why = capped(why, MAX_WHY_CHARS);
+	return lines;
+}
+
 /** The submit_review tool. `onReview` receives the review once, when pi calls the tool. */
 export function submitReviewTool(onReview: (review: Review) => void): ToolDefinition {
 	let submitted = false;
@@ -246,7 +342,8 @@ export function submitReviewTool(onReview: (review: Review) => void): ToolDefini
 		description:
 			"Submit your review of the pull request and end the review. Call it once, after you have read the " +
 			"change and run the checks. Use verdict clean when no finding blocks the merge, and changes " +
-			"when at least one finding blocks the merge. Mark each finding blocking or not.",
+			"when at least one finding blocks the merge. Mark each finding blocking or not. Open each finding in plain " +
+			"words, in purpose, problem and fix, and give all of its evidence in body.",
 		promptSnippet: "submit_review: submit the review's verdict and findings, and end the review",
 		parameters: ReviewSchema,
 		async execute(_toolCallId, params) {
@@ -261,6 +358,7 @@ export function submitReviewTool(onReview: (review: Review) => void): ToolDefini
 			const findings = params.findings.map((f) => ({
 				path: f.path ?? null,
 				line: f.line ?? null,
+				...plainLines(f),
 				body: f.body,
 				blocking: f.blocking ?? true,
 			}));
@@ -461,7 +559,7 @@ export interface PlanSummary {
 	notes: string[];
 }
 
-/** How many answers a gap may offer, and how long one may be: they are buttons. */
+/** How many answers a gap or a review's question may offer, and how long a gap's may be: they are buttons. */
 const MAX_OPTIONS = 4;
 const MAX_OPTION_CHARS = 60;
 

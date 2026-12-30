@@ -15,7 +15,7 @@ the goal's project. A key's ref is checked by the rule goal create uses (planner
 create would refuse, in the same words.
 """
 
-from meta_harness import goal_repos, passes
+from meta_harness import goal_repos, passes, spoken
 from meta_harness import errors
 import asyncio
 import logging
@@ -193,7 +193,19 @@ def register(
             if issue.ref not in made
         ]
 
-    @app.get("/v1/trackers/issues/list")
+    @app.get(
+        "/v1/trackers/issues/list",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the open issues in the goal's tracker that a goal could pick.",
+                (
+                    "list the open issues",
+                    "show the issues I can pick",
+                    "what issues are open in the tracker",
+                ),
+            )
+        ),
+    )
     async def listed(
         repos: str = "", tracker: str | None = None, settings: str | None = None, who: str = Depends(operator)
     ) -> dict:
@@ -206,7 +218,20 @@ def register(
             found = Listing(tuple(_of(issue) for issue in (await every(source, names)).values()))
         return {"issues": await rows(list(found.issues)), "age_seconds": int(found.age), "error": found.error}
 
-    @app.get("/v1/trackers/issues/search")
+    @app.get(
+        "/v1/trackers/issues/search",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Searches the tracker's open issues for words.",
+                (
+                    "search the issues for {q}",
+                    "find issues about {q}",
+                    "look for an issue with {q}",
+                ),
+                takes={"q": spoken.Input.words()},
+            )
+        ),
+    )
     async def search(
         q: str = Query(min_length=1, max_length=200),
         repos: str = "",
@@ -253,7 +278,20 @@ def register(
         shown = await rows(found[:SEARCH_MOST])
         return {"issues": shown, "more": len(found) > SEARCH_MOST, "superseded": False, "error": ""}
 
-    @app.get("/v1/trackers/issues/find")
+    @app.get(
+        "/v1/trackers/issues/find",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Looks up issues by their keys and says why one cannot be picked.",
+                (
+                    "look up the issues {keys}",
+                    "can I pick the issues {keys}",
+                    "check the issues {keys}",
+                ),
+                takes={"keys": spoken.Input.issues()},
+            )
+        ),
+    )
     async def find(
         keys: str = Query(min_length=1, max_length=4000),
         repos: str = "",

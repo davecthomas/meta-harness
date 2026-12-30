@@ -9,7 +9,7 @@ import type { Need } from "./needActions";
 //             buttons of a goal that stopped after a stage, and the button of the one need its standing names (the
 //             merge of the pull request that fixes its document, a plan that waits for its owner)
 //   document  the Document review section (DocumentReview.tsx): a review or a fix that waits on a decision about the
-//             document
+//             document, and a question the review asks
 //   planner   the planner's Needs you (PlannerUpdates.tsx): every other need
 export type NeedOwner = "standing" | "document" | "planner";
 
@@ -18,6 +18,7 @@ const OWNERS: Record<string, NeedOwner> = {
   plan_document: "standing",
   build_plan: "standing",
   review_document: "document",
+  answer_document: "document",
   improve_again: "document",
 };
 

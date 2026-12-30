@@ -34,8 +34,8 @@ def _served(app: Any) -> Any:
     return inbound.answered_at_stop(app)
 
 
-def _serve_logs(tag: str) -> None:
-    """A service's logging: every logger's INFO and above on stdout, tagged, with its level where the journal
+def _journal_logs(tag: str) -> None:
+    """A service's log lines: every logger's INFO and above on stdout, tagged, with its level where the journal
     reads it, and uvicorn's own warnings and errors through the same handler."""
     import logging
 
@@ -43,6 +43,11 @@ def _serve_logs(tag: str) -> None:
 
     logs.configure(f"[{tag}] %(message)s")
     logging.getLogger("uvicorn").setLevel(logging.WARNING)
+
+
+def _serve_logs(tag: str) -> None:
+    """A service's logging: its lines in the journal (_journal_logs), and what goes wrong told to the sysadmin."""
+    _journal_logs(tag)
     # Its errors, and its warnings that are not retries, reach the sysadmin as something that needs them
     # (problems.py). Not the event service's own: it would report through itself.
     if tag != "events":
@@ -162,7 +167,7 @@ def tasks_serve(host: str, port: int, own: int | None) -> None:
     from meta_harness.tasks.service import create_app
 
     _serve_logs("tasks")
-    _run(create_app(clients.events("task")), host, port, own)
+    _run(create_app(clients.events("task"), follow=True), host, port, own)
 
 
 @main.group()
@@ -180,27 +185,76 @@ def deploy() -> None:
 )
 def deploy_window(state: str, deploy_id: str, commit: str, outcome: str, since: str) -> None:
     """Tell System health an update started or ended, so a problem its restarts cause is the deploy's
-    (health/deploys.py). The VM's update sends both (deploy/vm/services.sh)."""
+    (health/deploys.py). The server's update sends both (deploy/vm/services.sh)."""
     from meta_harness.health import deploys
 
     deploys.send(clients.events("deploy"), state, deploy_id, commit, outcome, since)
 
 
-@deploy.command("size")
-def deploy_size() -> None:
-    """Print the machine type an admin asked the VM to run at, and count the deploy's try (costs/restart.py).
-    Prints nothing when no ask is open. The deploy runs it over IAP SSH before it plans the VM (deploy/vm/size.sh)."""
-    from datetime import UTC, datetime
+def _servers_there(_: click.Context, __: click.Parameter, value: str | None) -> dict[str, tuple[str, str]] | None:
+    """The added servers a deploy found on Google Cloud, by name: each one's address and machine type."""
+    if value is None:
+        return None
+    try:
+        return {str(name): (one["address"], one["machine_type"]) for name, one in json.loads(value).items()}
+    except (ValueError, AttributeError, TypeError, KeyError) as err:
+        raise click.BadParameter(
+            'give JSON such as {"mh-server-1": {"address": "10.10.1.2", "machine_type": "e2-highmem-8"}}'
+        ) from err
 
-    from meta_harness import db
+
+@deploy.command("servers")
+@click.option("--keys", default=None, help="Print these servers' keys instead: their names, with commas between them.")
+@click.option(
+    "--there",
+    default=None,
+    callback=_servers_there,
+    help="Record these servers as the ones there are instead: JSON, each name with its address and machine_type.",
+)
+@click.option(
+    "--over",
+    type=click.IntRange(min=0),
+    default=None,
+    help="Record instead that the deploy that began this many seconds ago is over.",
+)
+def deploy_servers(keys: str | None, there: dict[str, tuple[str, str]] | None, over: int | None) -> None:
+    """Print the servers that hold only task sandboxes an admin asked for, as JSON, each name with its machine type, and
+    count the deploy's try (costs/restart.py). Prints nothing when no ask is open, and while a server the ask removes
+    still holds a task sandbox: the deploy then keeps the servers there are.
+
+    The deploy runs it over IAP SSH once the main server runs the commit (deploy/vm/servers.sh). It also reads each
+    server's key here, since only the main server holds the secret they are made from (clients.server_key), and says
+    here which servers there are (scheduler/servers.py). A list that leaves out a server that still answers, and that no
+    ask removes, records nothing: this prints why and exits 1. Its last word here is that it is over, so Scale and cost
+    says no longer that a deploy adds or removes a server."""
+    from datetime import UTC, datetime, timedelta
+
     from meta_harness.costs import restart
+    from meta_harness.scheduler import servers
     from meta_harness.work import Work
 
-    with (
-        Work.for_deployment("a deploy's read of the size an admin asked for").run(),
-        db.session(autocommit=True) as conn,
-    ):
-        click.echo(restart.for_deploy(conn, datetime.now(UTC)))
+    if keys is not None:
+        click.echo(json.dumps({name: clients.server_key(name) for name in keys.split(",") if name}))
+        return
+    with Work.for_deployment("the servers a deploy brings there").run():
+        if there is not None:
+            try:
+                servers.there_are(there)
+            except servers.StillAnswers as err:
+                # On stdout, for the deploy to quote in its issue: SSH writes lines of its own to stderr.
+                click.echo(str(err))
+                raise SystemExit(1) from err
+            click.echo(f"recorded: {', '.join(sorted(there)) or 'no added server'}")
+            return
+        with db.session(autocommit=True) as conn, restart.deciding(conn):
+            now = datetime.now(UTC)
+            if over is not None:
+                restart.over(conn, now - timedelta(seconds=over), now)
+                click.echo("recorded: the deploy is over")
+                return
+            wanted = restart.servers_for_deploy(conn, now)
+    if wanted is not None:
+        click.echo(json.dumps(wanted, sort_keys=True))
 
 
 @deploy.command("smoke")
@@ -549,6 +603,27 @@ def edge_serve(host: str, port: int) -> None:
     _run(create_app(), host, port, None)
 
 
+@main.group("sandbox-agent")
+def sandbox_agent() -> None:
+    """The sandbox agent, on a server that holds only task sandboxes: starts and removes them for the main server."""
+
+
+@sandbox_agent.command("serve")
+@click.option("--host", default="127.0.0.1", show_default=True)
+@click.option("--port", default=8306, show_default=True)
+def sandbox_agent_serve(host: str, port: int) -> None:
+    """Run the sandbox agent. Its one key comes from MH_SERVICE_KEYS. It calls no other Muxxy service, so its errors
+    stay in this server's journal."""
+    from meta_harness.run_service.sandbox_agent import AgentSettings, create_app
+
+    _journal_logs("sandbox-agent")
+    try:
+        app = create_app()
+    except (AgentSettings, ValueError) as err:
+        raise click.ClickException(str(err)) from err
+    _run(app, host, port, None)
+
+
 @main.group()
 def scheduler() -> None:
     """Muxxy's scheduler: admits queued tasks and starts their RunTask workflows."""
@@ -557,15 +632,18 @@ def scheduler() -> None:
 def _admission():
 
     from meta_harness.scheduler.admission import Admission
-    from meta_harness.scheduler.service import cancel_run_task, signal_run_task, start_run_task
+    from meta_harness.scheduler.service import cancel_run_task, signal_run_task, signal_slot_given, start_run_task
 
+    from meta_harness import errors
     from meta_harness.config import store
     from meta_harness.config.kinds import ConfigError
 
-    # A task policy the scheduler would refuse stops it here, with the setting's name.
+    # A task policy the scheduler would refuse, or a key it cannot ask the added servers with, stops it here, with the
+    # setting's name.
     try:
+        clients.check_servers_key()
         store.max_parallel(report=True)
-    except ConfigError as err:
+    except (ConfigError, errors.SettingError) as err:
         raise click.ClickException(str(err)) from err
     return Admission(
         clients.tasks(),
@@ -575,6 +653,7 @@ def _admission():
         max_running=lambda: store.max_parallel(report=True),
         cancel=cancel_run_task,
         signal=signal_run_task,
+        tell_given=signal_slot_given,
     )
 
 
@@ -594,27 +673,57 @@ def scheduler_serve(host: str, port: int, own: int | None) -> None:
     _run(app, host, port, own)
 
 
+def _send_what_changed(events: Any) -> None:
+    """Sends what a deploy's command recorded before the command ends, since the client sends from a thread that ends
+    with it. The change itself is made already, and holds whether or not the event service takes the record."""
+    if not events.flush():
+        click.echo("the event service did not record the change", err=True)
+    events.close(0)
+
+
 @scheduler.command("drain")
 @click.argument("state", type=click.Choice(["on", "off"]))
 @click.option("--reason", default=None, help="Why, for the kill switch's record.")
-def scheduler_drain(state: str, reason: str | None) -> None:
-    """Start or end a drain: no new task starts, and running tasks finish. A deploy that replaces the VM drains
-    first (deploy/vm/drain.sh), and the new VM's boot ends it."""
-    from meta_harness.scheduler.admission import set_draining
-    from meta_harness.scheduler.service import mode_of
+@click.option(
+    "--minutes",
+    type=click.IntRange(min=1),
+    default=None,
+    help="With on: when the drain ends by itself, in minutes from now. Without it, only off ends the drain.",
+)
+def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None:
+    """Start or end a deploy's drain: no new task starts, and the task sandboxes alive finish. A deploy that replaces
+    the main server drains first (deploy/vm/drain.sh), and the new one's boot ends it. A drain a person set is left as it
+    is."""
+    from meta_harness.scheduler import drain
+    from meta_harness.scheduler.admission import kill_switch
 
-    draining = state == "on"
-    why = reason or ("a deploy replaces the VM" if draining else "the VM booted")
-    switch = set_draining(draining, "deploy", why)
-    try:
-        clients.events("scheduler").emit(
-            "kill_switch_changed",
-            {"engaged": switch["engaged"], "reason": why, "mode": mode_of(switch)},
-            actor="deploy",
-        )
-    except Exception as err:  # noqa: BLE001 - the drain holds whether or not the event service records it
-        click.echo(f"the event service did not record the change: {err}", err=True)
-    click.echo(f"draining: {switch['draining']}")
+    events = clients.events("scheduler")
+    if state == "on":
+        drain.start(events, reason or "a deploy replaces the main server", minutes)
+    else:
+        drain.end(events, reason or "the main server started")
+    click.echo(f"draining: {kill_switch()['draining']}")
+    if drain.a_persons():
+        # Never who: a deploy prints this in the public log of its run.
+        click.echo("a person set this drain, so it stays on until a person ends it in the console")
+    _send_what_changed(events)
+
+
+@scheduler.command("sandboxes")
+def scheduler_sandboxes() -> None:
+    """Print the task sandboxes alive, one line each with its run, its task and its server. Prints nothing when none is
+    alive. A deploy waits for them before it stops the main server (deploy/vm/drain.sh)."""
+    from meta_harness.run_service.sandbox import CONTROL
+    from meta_harness.scheduler import slots
+    from meta_harness.work import Work
+
+    with (
+        Work.for_deployment("the sandboxes a deploy waits for").run(),
+        db.session(autocommit=True) as conn,
+    ):
+        for run_id, task_id, server in slots.alive(conn):
+            on = "main server" if server == CONTROL else f"server {server}"
+            click.echo(f"run {run_id}  {f'task {task_id}' if task_id else 'no task'}  {on}")
 
 
 @scheduler.command("admit")
@@ -695,6 +804,85 @@ def events_read(run_id, task_id, event_type, source, from_position, limit) -> No
     page = clients.events().read(from_position, limit, **_filters(run_id, task_id, event_type, source))
     for event in page["events"]:
         click.echo(_line(event))
+
+
+@main.command("stop-steps")
+def stop_steps_compared() -> None:
+    """Print, for each stopped task, the steps that today's rules offer and those that the new table offers. Then
+    print, for each cause, how the past starts ended and whether the table offers such a start. It reads every task,
+    and writes nothing."""
+    from meta_harness import outside
+    from meta_harness.stop_steps import compare
+    from meta_harness.work import Work
+
+    events = clients.events("mh-cli")
+    # It reads what the services saw of the systems outside Muxxy, and tells them of nothing.
+    outside.install(lambda *_, **__: None, events.read)
+    with (
+        Work.for_deployment("comparing the steps of the stopped tasks").run(),
+        # Some reads would write what they do not find, such as the first version of a setting. Here they fail.
+        db.reads_only(statement_seconds=60),
+        db.session(autocommit=True) as conn,
+    ):
+        for line in compare.lines(compare.read(conn, events)):
+            click.echo(line)
+
+
+def _talk_sources() -> dict[str, Any]:
+    """Each service's way to read its spoken entries, as the planner's catalog reads them."""
+    return {
+        "planner": clients.planner().spoken,
+        "tasks": clients.tasks().spoken,
+        "scheduler": clients.scheduler().spoken,
+        "events": clients.events("mh-cli").spoken,
+    }
+
+
+@main.group()
+def talk() -> None:
+    """Talk with Muxxy: checks to run by hand."""
+
+
+@talk.command("phrases")
+def talk_phrases() -> None:
+    """Embed every route phrase and print the phrases another entry matches better, what each key case finds,
+    and the cutoff in effect. It calls the talk_find embedding model, so run it by hand."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from meta_harness import ai, spend
+    from meta_harness.planner import talk_catalog, talk_phrases as checks
+    from meta_harness.work import Work
+
+    chosen = talk_catalog.model()
+    if not chosen:
+        raise click.ClickException(
+            f"The {talk_catalog.JOB} job has no embedding model. A sysadmin picks one under Configuration, AI models."
+        )
+    catalog = talk_catalog.Catalog(_talk_sources())
+    catalog.refresh()
+    entries = catalog.entries()
+    work = Work.for_deployment("mh talk phrases: embed the route phrases")
+
+    async def embed(texts: list[str]) -> list[list[float]]:
+        return await ai.embed(work, talk_catalog.JOB, chosen, texts)
+
+    started = datetime.now(UTC)
+    try:
+        report = asyncio.run(checks.check(entries, embed))
+    except Exception as err:  # noqa: BLE001 - a failed call is shown to the person at the command line
+        raise click.ClickException(f"The embedding calls failed, so nothing was checked: {err}") from err
+    click.echo(f"{len(entries)} entries, model {chosen}")
+    click.echo("Phrases that match another entry best:")
+    for each in report.crowded:
+        click.echo(f"  {display.number(each.score, 3)}  {each.phrase!r}  {each.entry}  ->  {each.other}")
+    if not report.crowded:
+        click.echo("  none")
+    click.echo("Key cases:")
+    for each in report.found:
+        click.echo(f"  {display.number(each.score, 3)}  {each.sentence!r}  ->  {each.entry or 'no entry'}")
+    click.echo(f"Cutoff in effect: {talk_catalog.settings().cutoff}")
+    click.echo(f"Cost of the embedding calls: {display.money_small(spend.spent((talk_catalog.JOB,), started))}")
 
 
 if __name__ == "__main__":

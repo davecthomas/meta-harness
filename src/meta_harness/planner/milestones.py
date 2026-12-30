@@ -25,7 +25,7 @@ from meta_harness.tasks.client import TaskApiError
 log = logging.getLogger("meta_harness.planner")
 
 # Each milestone, by the event that reaches it.
-MILESTONES = {"pull_request_merged": notices.FIRST_MERGE, "goal_met": notices.FIRST_GOAL_MET}
+MILESTONES = {notices.KINDS[kind].event: kind for kind in (notices.FIRST_MERGE, notices.FIRST_GOAL_MET)}
 # How often the pass reads the log: a celebration shows this long after its milestone at most.
 EVERY_SECONDS = 15.0
 EVENTS_PER_READ = 500

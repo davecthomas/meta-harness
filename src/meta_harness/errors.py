@@ -66,6 +66,11 @@ class MuxxyError(Exception):
         error itself knows which it is: a tracker's refusal against a tracker that did not answer."""
         return self.answers_with
 
+    @property
+    def facts(self) -> dict[str, Any]:
+        """What code reads of this error beside its name, as plain data. A task that the error stops keeps it."""
+        return {}
+
     @classmethod
     def code(cls) -> str:
         """The error's name for code to read: a caller's branch, an activity failure's type. Never text for a
@@ -125,7 +130,8 @@ def body(err: MuxxyError, detail: str) -> dict[str, Any]:
     """What an API answers for an error. `detail` stays the text a caller reads, as before this family, so old
     and new code read the same body while a deploy runs both. An error that names where it is fixed adds `fix_at`
     (a setting error's place) and `fix_field` (an Advanced setting's key), which the console's ErrorAlert links
-    for a sysadmin."""
+    for a sysadmin. A start refused because the task changed adds `next`, the steps it has now
+    (stop_steps/checked.py NotOffered)."""
     if err.lists_reasons:
         # A refusal that lists its reasons (inbound.Refused) answers with the list, as such a refusal always has.
         reasons = [str(reason) for reason in getattr(err, "reasons", [])]
@@ -137,6 +143,8 @@ def body(err: MuxxyError, detail: str) -> dict[str, Any]:
         found["fix_at"] = place
     if field:
         found["fix_field"] = field
+    if (steps := getattr(err, "next", None)) is not None:
+        found["next"] = steps
     return found
 
 

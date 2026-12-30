@@ -6,7 +6,7 @@ import type { Costs } from "../../api";
 import { theme } from "../../theme";
 import { axisTicks, bucketLabel, hourMark, seriesColor } from "../../components/SeriesChart";
 import { composition } from "./GoalCosts";
-import { CostExplorer, PerformancePage, Rate, costLabel, rangeDays } from "./PerformancePage";
+import { CostExplorer, PerformancePage, costLabel, rangeDays } from "./PerformancePage";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -66,8 +66,6 @@ function show(costs: Costs, path = "/performance", numbers: unknown = NUMBERS, a
     all.push(url);
     if (url.startsWith("/v1/performance")) return Promise.resolve(new Response(JSON.stringify(numbers), { status: 200, headers: { "Content-Type": "application/json" } }));
     if (url.startsWith("/v1/costs/goals")) return Promise.resolve(new Response(JSON.stringify(GOAL_COSTS), { status: 200, headers: { "Content-Type": "application/json" } }));
-    // The similar goals table reads its own list (SimilarShown.test.tsx); these tests are about costs.
-    if (url.startsWith("/v1/goals/similar")) return Promise.resolve(new Response(JSON.stringify({ shown: [], cutoff: 0.7, model: "m" }), { status: 200, headers: { "Content-Type": "application/json" } }));
     asked.push(url);
     return Promise.resolve(new Response(JSON.stringify(costs), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -132,10 +130,10 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(3);
   fireEvent.click(screen.getByRole("radio", { name: "Table" }));
   expect(screen.queryByTestId("cost-chart")).toBeNull();
-  expect(screen.getByTestId("chart-table").textContent).toContain("Total");
+  expect(within(screen.getByTestId("chart-table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "Model", "Cost", "Total that day"]);
   expect(window.localStorage.getItem("mh:cost-chart-view")).toBe("table");
   fireEvent.click(screen.getByRole("radio", { name: "Area" }));
-  expect(screen.getByTestId("cost-legend").textContent).toBe("AICloudTrend");
+  expect(screen.getByTestId("cost-legend").textContent).toBe("AICloudShow allHide allTrend");
   const breakdown = screen.getByTestId("cost-breakdown").textContent ?? "";
   expect(breakdown).toContain("AI$4.51 52%");
   expect(breakdown).toContain("Cloud$4.20 48%");
@@ -249,7 +247,6 @@ test("a new range keeps the totals, the key numbers and the goal costs on screen
     if (url.includes(`from=${month}`)) await out;
     if (url.startsWith("/v1/performance")) return json(url.includes(`from=${month}`) ? { ...NUMBERS, tasks: 40 } : NUMBERS);
     if (url.startsWith("/v1/costs/goals")) return json(GOAL_COSTS);
-    if (url.startsWith("/v1/goals/similar")) return json({ shown: [], cutoff: 0.7, model: "m" });
     return json(url.includes(`from=${month}`) ? { ...COSTS, total: 30.5 } : COSTS);
   });
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={["/performance"]}><PerformancePage /></MemoryRouter></MantineProvider>);
@@ -433,14 +430,6 @@ test.each([
   expect((await screen.findByTestId("said-details")).textContent).toBe(error);
 });
 
-test("a rate under half a cent either way reads flat, and no rate draws nothing", () => {
-  const drawn = (value: number | null) =>
-    render(<MantineProvider theme={theme}><Rate value={value} per="week" /></MantineProvider>).container.querySelector("[data-rate]")?.textContent ?? "";
-  expect(drawn(0.004)).toBe("Flat");
-  expect(drawn(-2.5)).toBe("Falling $2.50 per week");
-  expect(drawn(null)).toBe("");
-});
-
 // Three days of AI costs with the server's hourly line: at each hour, what the 24 hours up to its end cost.
 function withHourlyLine(): Costs {
   const hours = Array.from({ length: 72 }, (_, k) => new Date(Date.UTC(2026, 10, 9, k)).toISOString().replace(".000Z", "+00:00"));
@@ -519,7 +508,7 @@ test("one control shows every hidden series again, and the chips come from the l
   expect(within(legend).getByRole("button", { name: "Write code" }).getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(within(legend).getByRole("button", { name: "Show all" }));
   await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(2));
-  expect(within(screen.getByTestId("cost-legend")).queryByRole("button", { name: "Show all" })).toBeNull();
+  expect((within(screen.getByTestId("cost-legend")).getByRole("button", { name: "Show all" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("the chip for a series with no key hides it and shows it again", async () => {

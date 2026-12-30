@@ -4,7 +4,7 @@ The RunTask workflow runs against the review loop's scripted activities, with st
 and for resume_state, which reads the pull request and the earlier runs. No model, gateway or GitHub is called.
 """
 
-import os
+import logging
 from dataclasses import replace
 
 import pytest
@@ -14,11 +14,14 @@ from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
 from meta_harness import code_hosts, said
+from meta_harness.code_hosts import CodeHostError
 from meta_harness.events.client import stable_event_id
+from meta_harness.run_service import base_activities
 from meta_harness.run_service.resume_activities import ResumeState, author_of
 from meta_harness.run_service.shared import (
     WAITS_FOR_BASE,
     Attempt,
+    ChecksResult,
     PublishResult,
     RouteRecord,
     RunTaskInput,
@@ -26,6 +29,7 @@ from meta_harness.run_service.shared import (
     TaskStatusRequest,
 )
 from meta_harness.run_service.workflows import RunTask
+from meta_harness.stop_steps.stops import Commits
 
 from .test_replay import HISTORIES, _public, _task_activities
 from .test_review_loop import AUTHOR, CHANGES, CLEAN, LIMIT_LOW, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
@@ -175,34 +179,6 @@ async def test_a_sent_back_task_numbers_its_routes_after_the_earlier_ones(env, r
     await _resume(env, Script(verdicts=[CLEAN]), resume, state, extra=[record_route])
 
     assert [r.route_no for r in routes] == [3]
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_retried_routes_number_on_history(env):  # noqa: F811
-    # After the retried-routes-number-on patch: a task retried with no pull request numbers its routes on.
-    if (HISTORIES / "patched-retried-routes-number-on.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    await _resume(
-        env,
-        Script(verdicts=[CLEAN]),
-        "",
-        ResumeState(attempts=list(EARLIER), route_no=2),
-        record="patched-retried-routes-number-on",
-    )
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_retried_runs_number_on_history(env):  # noqa: F811
-    # After the retried-runs-number-on patch: a task retried with no pull request reads its earlier runs first.
-    if (HISTORIES / "patched-retried-runs-number-on.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    await _resume(
-        env,
-        Script(verdicts=[CLEAN]),
-        "",
-        ResumeState(attempts=list(EARLIER)),
-        record="patched-retried-runs-number-on",
-    )
 
 
 async def test_a_task_started_over_closes_its_pull_request_and_runs_fresh_from_the_base(env):  # noqa: F811
@@ -393,6 +369,93 @@ async def test_a_merge_asked_for_whose_base_came_in_without_changing_the_diff_me
     assert script.waited_on == ["c9"], "the new head's checks run"
 
 
+async def test_a_status_says_where_its_pull_request_stands_and_its_last_commit_that_changed_the_work(env):  # noqa: F811
+    """A stop keeps both: a head that only brought the base in is not the work a person pushed."""
+    script = Script(verdicts=[CHANGES, CLEAN], bases=[("head_changed", "c5b", "same")])
+
+    _, statuses = await _resume(env, script, "review", replace(_open(), work_sha="c4"))
+    stood = list(dict.fromkeys((s.pull_head, s.work_sha) for s in statuses))
+
+    assert stood == [
+        ("", ""),  # the workflow has not read the pull request yet
+        ("c5", "c4"),  # the head it stopped at had only brought the base in
+        ("c5b", "c4"),  # and so does the next one
+        ("c0", "c0"),  # a fix is new work
+    ]
+
+
+@pytest.mark.parametrize(("same", "work"), [(True, "c5"), (False, "c9")])
+async def test_a_newer_commit_that_a_wait_for_checks_found_is_new_work_unless_it_only_brought_the_base_in(
+    env,  # noqa: F811
+    same: bool,
+    work: str,
+):
+    replaced = ChecksResult(state="replaced", head="c9", same_diff=same)
+    script = Script(checks={"c5": replaced}, verdicts=[CLEAN])
+
+    result, statuses = await _resume(env, script, "review", _open())
+
+    assert result.outcome == "clean"
+    assert (statuses[-1].pull_head, statuses[-1].work_sha) == ("c9", work)
+
+
+async def test_a_base_brought_in_again_and_again_before_the_merge_is_no_new_work(env):  # noqa: F811
+    again = [("head_changed", "c8", "same"), ("head_changed", "c9", "same"), "merged"]
+    script = Script(verdicts=[CLEAN], auto_merge=True, merges=again)
+
+    result, statuses = await _resume(env, script, "review", _open(), goal_id="g-1")
+
+    assert result.outcome == "merged"
+    assert (statuses[-1].pull_head, statuses[-1].work_sha) == ("c9", "c5")
+
+
+@pytest.mark.parametrize(
+    ("stood", "moved", "work", "compared"),
+    [
+        pytest.param(Commits("c5", "c4"), None, "c4", False, id="the head did not move"),
+        pytest.param(Commits("c3", "c2"), [], "c2", True, id="a person merged the base in"),
+        pytest.param(Commits("c3", "c2"), ["a.py"], "c5", True, id="a person pushed work"),
+        pytest.param(Commits("c3", "c2"), None, "c5", True, id="only a part could be compared"),
+        pytest.param(Commits("c3", "c2"), CodeHostError("GitHub answered 502"), "c5", True, id="nobody can compare"),
+        pytest.param(None, None, "c5", False, id="the task's row does not say"),
+        pytest.param(RuntimeError("the store is down"), None, "c5", False, id="the store cannot say"),
+    ],
+)
+async def test_a_resume_keeps_the_last_commit_of_work_unless_a_newer_one_changed_it(
+    monkeypatch,
+    caplog,
+    stood: Commits | Exception | None,
+    moved: list[str] | Exception | None,
+    work: str,
+    compared: bool,
+):
+    """No workflow watched while the task was stopped, so a person may have pushed, or merged the base in."""
+    asked: list[tuple[str, ...]] = []
+
+    def answered(answer: object) -> object:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async def moved_files(repo: str, base: str, before: str, after: str) -> object:
+        asked.append((repo, base, before, after))
+        return answered(moved)
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: answered(stood))
+    monkeypatch.setattr(code_hosts.GitHub, "moved_files", staticmethod(moved_files))
+
+    with caplog.at_level(logging.WARNING):
+        got = await base_activities.stands_at("t-1", REPO, "main", PR, "c5")
+        known = await base_activities.known_at("t-1", REPO, "main", PR, "c5")
+
+    assert got == Commits("c5", work)
+    unsaid = isinstance(stood, Exception) or (compared and not isinstance(moved, list))
+    assert known == (None if unsaid else got), "what nobody could compare is no known answer"
+    assert asked == ([(REPO, "main", "c3", "c5")] * 2 if compared else [])
+    unread = [said for said in (stood, moved) if isinstance(said, Exception)]
+    assert all(any(str(said) in r.getMessage() for r in caplog.records) for said in unread), "the log says why"
+
+
 async def test_a_merge_an_operator_asked_for_still_merges_after_the_base_came_in_with_auto_merge_off(env):  # noqa: F811
     # Seen on production, 2026-11-19: an operator pressed Merge on a goal with auto_merge off while main had
     # moved. The base came in, the checks passed, and the task went back to waiting for the operator.
@@ -484,61 +547,6 @@ async def test_a_task_sent_back_for_a_workflow_change_with_its_review_standing_m
     result, _ = await _resume(env, again, "review", _passed("c5"), goal_id="g-1")
     assert result.outcome == "review_unresolved" and not again.runs and not again.merge_requests
     assert again.bases_asked == [] and again.waited_on == ["c5"], "no new commit: it ends at the same head"
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_clean_review_stands_history(env):  # noqa: F811
-    # After the clean-review-stands patch: a retried task at the commit its last review passed merges unreviewed.
-    if (HISTORIES / "patched-clean-review-stands.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    await _resume(
-        env, Script(auto_merge=True), "review", _passed("c5"), goal_id="g-1", record="patched-clean-review-stands"
-    )
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_merge_asked_stands_history(env):  # noqa: F811
-    # After the merge-asked-stands patch: a merge asked for on a goal with auto_merge off merges once the base is in.
-    if (HISTORIES / "patched-merge-asked-stands.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    script = Script(auto_merge=False, merges=[("head_changed", "c9", "same"), "merged"])
-    await _resume(env, script, "merge", _open(), goal_id="g-1", record="patched-merge-asked-stands")
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_conflict_first_history(env):  # noqa: F811
-    # After the conflict-first patch: a merge asked for that conflicts starts with the fix run that resolves it.
-    if (HISTORIES / "patched-conflict-first.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    script = Script(verdicts=[CLEAN], auto_merge=True, merges=["conflict", "merged"])
-    await _resume(env, script, "merge", _open(), goal_id="g-1", record="patched-conflict-first")
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_resumed_rounds_history(env):  # noqa: F811
-    # After the resumed-rounds patch: a resumed task's review rounds follow the ones it had.
-    if (HISTORIES / "patched-resumed-rounds.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["c6"])
-    await _resume(env, script, "review", _open(), record="patched-resumed-rounds")
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_pr_review_rounds_history(env):  # noqa: F811
-    # After the pr-review-rounds patch: a run that checks for done work or reviews security takes no round number.
-    if (HISTORIES / "patched-pr-review-rounds.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    script = Script(verdicts=[CLEAN])
-    await _resume(env, script, "review", _earlier_with(NOTHING), record="patched-pr-review-rounds")
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_resume_standing_history(env):  # noqa: F811
-    # After the resume-standing patch: a merge asked for whose base came in with the same diff merges unreviewed.
-    if (HISTORIES / "patched-resume-standing.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    script = Script(auto_merge=True, merges=[("head_changed", "c9", "same"), "merged"])
-    await _resume(env, script, "merge", _open(), goal_id="g-1", record="patched-resume-standing")
 
 
 def test_the_author_is_the_pair_of_the_last_finished_run_that_was_not_a_review_or_fix(monkeypatch):

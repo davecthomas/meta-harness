@@ -36,9 +36,10 @@ class Tasks(FakeTasks):
         super().__init__()
         self.cancels: list[tuple[str, str, str | None]] = []
 
-    def cancel(self, task_id, reason="", actor=None):
+    def cancel(self, task_id, reason="", actor=None, goal_ended=""):
         self.cancels.append((task_id, reason, actor))
         task = self.tasks[task_id]
+        task["goal_ended"] = goal_ended
         if task["status"] == "running":
             task["cancel_requested"] = True
         else:
@@ -124,6 +125,8 @@ def test_canceling_a_goal_cancels_its_unstarted_tasks_and_leaves_one_with_a_pull
     assert canceled["tasks"]["left"] == [by_ref[ready]["id"]]
     assert canceled["tasks"]["errors"] == []
     assert {(reason, actor) for _, reason, actor in tasks.cancels} == {("its goal was canceled", "dave")}
+    # Each keeps that its goal took it along, a running one too: nobody decided about that task (aside.canceled).
+    assert all(by_ref[ref]["goal_ended"] == "canceled" for ref in (queued, blocked, running, published))
 
 
 def test_a_running_task_with_a_pull_request_is_stopped_and_its_issue_stays_open(api, parts):
@@ -212,6 +215,32 @@ def test_pausing_a_goal_cancels_nothing(api, parts):
     assert api.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).json()["status"] == "paused"
 
     assert _tasks_by_ref(tasks)[ref]["status"] == "queued" and tasks.cancels == []
+
+
+def test_a_goal_reopened_after_its_end_canceled_a_task_does_not_end_again_without_it(api, parts):
+    """A person completes a goal with a task still queued, and the Task Manager cancels that task for it. Nobody gave
+    that task up, so the goal, reopened, still has its issue to do (planner/aside.py)."""
+    _, tracker, tasks = parts
+    refs = [tracker.add(REPO, _number(), body=f"Fix {n}.\n\n## Acceptance checks\n\n- make test") for n in range(2)]
+    made = api.post("/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "refs": refs}, headers=OPERATOR)
+    goal = made.json()
+    _sweep(api, goal)
+    done, queued = (_tasks_by_ref(tasks)[ref] for ref in refs)
+    done["status"] = tracker.issues[refs[0]].state = "closed"
+    _sweep(api, goal)
+    assert api.post(f"/v1/goals/{goal['id']}/complete", headers=OPERATOR).json()["status"] == "met"
+    over = {"owner": "planner", "situation": "canceled", "reason": "the task was canceled"}
+
+    def reopened(goal_ended: str) -> str:
+        queued.update(status="canceled", goal_ended=goal_ended, standing=over)
+        api.post(f"/v1/goals/{goal['id']}/reopen", headers=OPERATOR)
+        return api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"]
+
+    assert reopened("met") == "active"
+    # One a person canceled is given up, so the goal ends without it.
+    queued.update(status="canceled", goal_ended="")
+    _sweep(api, goal)
+    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "met"
 
 
 def test_reopening_a_canceled_goal_sends_its_open_issues_canceled_tasks_back_to_work(api, parts):
@@ -311,23 +340,28 @@ def test_a_refused_issue_becomes_a_task_once_it_is_given_its_acceptance_checks(a
     assert shown[0]["refused_reason"] is None and shown[0]["task_id"]
 
 
-async def test_one_goals_failing_sweep_does_not_stop_the_next_goals_and_is_kept_for_its_page(api):
+def test_one_goals_failing_sweep_does_not_stop_the_next_goals_and_is_kept_for_its_page(api):
     swept: list[str] = []
+    bad, partly, good = (_goal(api, _label()) for _ in range(3))
+    stopped = _goal(api, _label())
+    assert api.post(f"/v1/goals/{stopped['id']}/pause", headers=OPERATOR).status_code == 200
 
     async def one(goal):
-        if goal["id"] == "g-bad":
+        if goal["id"] == bad["id"]:
             raise RuntimeError("the task service is not answering")
         swept.append(goal["id"])
-        return sweep.SweepResult(goal["id"], errors=["o/r: GitHub answered 502"] if goal["id"] == "g-partly" else [])
+        return sweep.SweepResult(goal["id"], errors=["o/r: GitHub answered 502"] if goal["id"] == partly["id"] else [])
 
-    await api.app.state.each([{"id": "g-bad"}, {"id": "g-partly"}, {"id": "g-good"}], one, "sweep")
+    # The goals as the turn listed them: the last was paused since, and is no longer one to sweep.
+    listed = [bad, partly, good, {**stopped, "status": "active"}]
+    asyncio.run(api.app.state.each(listed, one, "sweep", sweep.is_swept))
 
-    assert swept == ["g-partly", "g-good"], "the goals after the one that raised are still swept"
+    assert swept == [partly["id"], good["id"]], "the goals after the one that raised are still swept"
     sweeps = api.app.state.sweeps
-    assert sweeps["g-bad"]["errors"] == ["the sweep failed: the task service is not answering"]
-    assert sweeps["g-partly"]["errors"] == ["o/r: GitHub answered 502"] and sweeps["g-good"]["errors"] == []
+    assert sweeps[bad["id"]]["errors"] == ["the sweep failed: the task service is not answering"]
+    assert sweeps[partly["id"]]["errors"] == ["o/r: GitHub answered 502"] and sweeps[good["id"]]["errors"] == []
     failing = api.get("/v1/supervisor", headers=OPERATOR).json()["sweeps_failing"]
-    assert set(failing) == {"g-bad", "g-partly"}
+    assert {bad["id"], partly["id"]} <= set(failing) and not {good["id"], stopped["id"]} & set(failing)
 
 
 class _Side:
@@ -360,14 +394,14 @@ def _close(monkeypatch, github, router=None):
         return body
 
     async def run(fn, *args):
-        saved.append(args) if fn is cancel_issues._closed else None
+        saved.append(args[:1]) if fn is cancel_issues._closed else None
         return [] if fn is cancel_issues._links else None
 
     monkeypatch.setattr(cancel_issues, "open_created", found)
     monkeypatch.setattr(cancel_issues.outbound, "for_tracker", for_tracker)
     monkeypatch.setattr(cancel_issues.asyncio, "to_thread", run)
     router = router or WithOwn(github, _Side("own", True))
-    done = asyncio.run(cancel_issues.close_created({"id": "g-1"}, router, "dave", []))
+    done = asyncio.run(cancel_issues.close_created({"id": "g-1"}, router, "dave", [], Events()))
     return ref, saved, done
 
 

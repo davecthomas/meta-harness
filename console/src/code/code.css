@@ -1,0 +1,13 @@
+/* A diff's lines, the same tints wherever one shows. A terminal is dark in both themes, so it has its own. */
+:root {
+  --code-added: var(--mantine-color-teal-light);
+  --code-removed: var(--mantine-color-red-light);
+  --code-hunk: var(--mantine-color-blue-light);
+}
+.terminal {
+  --code-added: rgba(46, 160, 67, 0.18);
+  --code-removed: rgba(248, 81, 73, 0.18);
+  --code-hunk: rgba(56, 139, 253, 0.15);
+}
+/* Each line of a diff is a box of its own, so its tint runs the width of what shows it. */
+.code-line { display: block; }

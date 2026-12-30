@@ -141,8 +141,7 @@ def test_the_launcher_imports_nothing_the_gateways_image_lacks():
 
 
 def test_every_service_on_the_vm_serves_through_the_launcher_and_the_ones_with_work_of_their_own_bid_to_lead():
-    """The planner's own work and the scheduler's admission run in one copy only (passes.lead); the event and
-    task services have none."""
+    """Planning and admission run in one copy only (passes.lead)."""
     cli = (ROOT / "src" / "meta_harness" / "cli.py").read_text()
     for name in ("events", "tasks", "planner", "scheduler"):
         body = cli.split(f"def {name}_serve(")[1].split("\n\n\n")[0]

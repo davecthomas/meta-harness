@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalsPage } from "./GoalsPage";
-import { budgetLine, sortGoals, totals, usedPercent, type CostRow } from "./goalCost";
+import { budgetLine, totals, usedPercent, type CostRow } from "./goalCost";
 import { theme } from "../../theme";
 import { AccessProvider, accessOf } from "../../access";
 
@@ -13,6 +13,13 @@ const USER = accessOf({ roles: ["operator"], areas: { own_goal: "change" } });
 // Issue #296: each goal's cost beside its budget on the Goals page, with how much of the budget is used.
 
 afterEach(() => vi.unstubAllGlobals());
+
+// A goal's cell under a heading, in the table (the phone's cards hold the same text).
+function cell(id: string, heading: string): HTMLElement {
+  const table = screen.getByTestId("rows-table");
+  const at = within(table).getAllByRole("columnheader").findIndex((h) => h.textContent === heading);
+  return within(table).getByTestId(`goal-${id}`).querySelectorAll("td")[at] as HTMLElement;
+}
 
 const row = (id: string, cost: string | null, max: string | null, more: Partial<CostRow> = {}) => ({
   id,
@@ -41,13 +48,6 @@ test("the words under a budget say how much is used, how far over, or that it st
   expect(budgetLine(row("d", "2.00", null))).toBe("no budget");
   expect(budgetLine(row("e", null, "10.00"))).toBe("used: unknown");
   expect(usedPercent(row("f", "15.00", "10.00"))).toBe(150);
-});
-
-test("goals sort by cost or by budget used, with unknown costs and no budgets last", () => {
-  const goals = [row("a", "1.00", "100.00"), row("b", null, "5.00"), row("c", "8.00", null), row("d", "4.00", "5.00")];
-  expect(sortGoals(goals, "cost").map((g) => g.id)).toEqual(["c", "d", "a", "b"]);
-  expect(sortGoals(goals, "used").map((g) => g.id)).toEqual(["d", "a", "b", "c"]);
-  expect(sortGoals(goals, "newest").map((g) => g.id)).toEqual(["a", "b", "c", "d"]);
 });
 
 test("the totals add the known costs, count the unknown, and add budgets only when every goal has one", () => {
@@ -80,19 +80,15 @@ test("the Goals page shows each goal's cost and budget used, an unknown cost wit
     </MantineProvider>,
   );
 
-  expect(within(await screen.findByTestId("cost-g-1")).getByText("$34.10")).toBeTruthy();
-  expect(within(screen.getByTestId("budget-g-1")).getByText("over by $4.10")).toBeTruthy();
-  expect(within(screen.getByTestId("budget-g-2")).getByText("no budget")).toBeTruthy();
-  expect(within(screen.getByTestId("cost-g-3")).getByText("unknown")).toBeTruthy();
+  expect(within((await screen.findByTestId("rows-table"), cell("g-1", "Cost"))).getByText("$34.10")).toBeTruthy();
+  expect(within(cell("g-1", "Budget")).getByText("over by $4.10")).toBeTruthy();
+  expect(within(cell("g-2", "Budget")).getByText("no budget")).toBeTruthy();
+  expect(within(cell("g-3", "Cost")).getByText("unknown")).toBeTruthy();
   expect(screen.getByTestId("goal-totals").textContent).toBe(
     "3 goals listed: $34.52 spent. The cost of 1 could not be read. Reload to try again.",
   );
   // The full label shows: a badge grows with its text instead of cutting it off.
   expect(within(screen.getByTestId("rows-table")).getAllByText("meta-harness:console-ux-and-a-long-label").length).toBe(3);
-  fireEvent.click(screen.getByRole("combobox", { name: "Sort goals" }));
-  fireEvent.click(await screen.findByRole("option", { name: "Most expensive first", hidden: true }));
-  const costs = screen.getAllByTestId(/^cost-/).map((cell) => cell.getAttribute("data-testid"));
-  expect(costs).toEqual(["cost-g-1", "cost-g-2", "cost-g-3"]);
 });
 
 test("the Goals page shows a card for each goal, hidden from sm up, beside the unchanged table", async () => {

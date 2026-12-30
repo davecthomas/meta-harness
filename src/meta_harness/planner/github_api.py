@@ -21,12 +21,13 @@ from collections.abc import Callable
 from typing import Any
 
 import httpx
+import psycopg
 from fastapi import Depends, FastAPI
 from psycopg.types.json import Jsonb
-from psycopg.rows import dict_row
+from psycopg.rows import TupleRow, dict_row
 from pydantic import BaseModel, Field
 
-from meta_harness import db, github_user
+from meta_harness import db, github_user, spoken
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -176,11 +177,31 @@ def register(
             raise errors.NotNow(OFF)
         return config
 
-    @app.get("/v1/github/connection")
+    @app.get(
+        "/v1/github/connection",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says whether your GitHub is connected, as which account, and which owners it is limited to.",
+                (
+                    "is my github connected",
+                    "which github account am I using",
+                    "check my github connection",
+                    "what github account is connected",
+                ),
+            )
+        ),
+    )
     def connection(who: str = Depends(operator)) -> dict:
         return shown(who)
 
-    @app.post("/v1/github/connect")
+    @app.post(
+        "/v1/github/connect",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It starts a sign-in that needs a browser, so a person uses Connect GitHub on the GitHub page under their settings."
+            )
+        ),
+    )
     def connect(who: str = Depends(operator)) -> dict:
         """Start a sign-in for the caller. Returns where to send their browser. A sign-in started again replaces
         the one before it, and leaves a working connection in place until the new one finishes."""
@@ -194,7 +215,14 @@ def register(
             )
         return {"url": github_user.authorize_url(config, nonce)}
 
-    @app.post("/v1/github/connection")
+    @app.post(
+        "/v1/github/connection",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It finishes the connection with a code from GitHub, which a person must not read aloud, so the GitHub page under their settings does it."
+            )
+        ),
+    )
     async def finish(body: FinishIn, who: str = Depends(operator)) -> dict:
         """Finish the caller's sign-in with what GitHub sent back."""
         config = config_or_409()
@@ -217,7 +245,14 @@ def register(
         log.info("%s connected GitHub as %s", who, login)
         return shown(who)
 
-    @app.put("/v1/github/connection/owners")
+    @app.put(
+        "/v1/github/connection/owners",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A person picks the accounts and organizations from a list on the GitHub page under their settings."
+            )
+        ),
+    )
     async def choose_owners(body: OwnersIn, who: str = Depends(operator)) -> dict:
         """Limit the caller's connection to these accounts and organizations; none for all they can reach.
         422 for a name their connection cannot reach."""
@@ -240,7 +275,20 @@ def register(
             )
         return shown(who)
 
-    @app.delete("/v1/github/connection")
+    @app.delete(
+        "/v1/github/connection",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Disconnects your GitHub, so your goals stop where they next need it.",
+                (
+                    "disconnect my github",
+                    "remove my github connection",
+                    "forget my github account",
+                    "sign out of github",
+                ),
+            )
+        ),
+    )
     def disconnect(who: str = Depends(operator)) -> dict:
         """Forget the caller's connection. Their goals then stop where they next need GitHub as them."""
         with db.session(autocommit=True) as conn:
@@ -248,3 +296,48 @@ def register(
         if gone.rowcount:
             events.emit("github_disconnected", {}, actor=who)
         return shown(who)
+
+
+def working_identity(conn: psycopg.Connection, who: str) -> tuple[str] | None:
+    """The email a person's working connection is kept under, whatever the case of the email given."""
+    return conn.execute(
+        "SELECT identity FROM planner.github_connection WHERE lower(identity) = lower(%s) AND state = 'connected'",
+        (who,),
+    ).fetchone()
+
+
+def logins_by_email(conn: psycopg.Connection) -> list[tuple[str, str | None]]:
+    """Each console user's email with the GitHub login they connected, None for one who connected none. A user whose
+    account has ended is there too."""
+    return conn.execute(
+        "SELECT lower(u.email), max(c.login) FROM planner.console_user u "
+        "LEFT JOIN planner.github_connection c ON lower(c.identity) = lower(u.email) GROUP BY 1"
+    ).fetchall()
+
+
+def emails_of_account(conn: psycopg.Connection, number: int | None, login: str) -> list[tuple[str]]:
+    """The console users whose connection holds the GitHub account with this number, and those whose connection has no
+    number and holds this login."""
+    return conn.execute(
+        "SELECT DISTINCT lower(u.email) FROM planner.console_user u "
+        "JOIN planner.github_connection c ON lower(c.identity) = lower(u.email) "
+        "WHERE c.user_id = %s OR (c.user_id IS NULL AND lower(c.login) = lower(%s)) ORDER BY 1",
+        (number, login),
+    ).fetchall()
+
+
+def connections_with_login(conn: psycopg.Connection, login: str) -> list[tuple[int]]:
+    """One row when a connection holds this GitHub login, and none when no connection does."""
+    return conn.execute(
+        "SELECT 1 FROM planner.github_connection WHERE lower(login) = lower(%s) LIMIT 1", (login,)
+    ).fetchall()
+
+
+def accounts_of(conn: psycopg.Connection, identities: list[str]) -> list[TupleRow]:
+    """The GitHub account each of these people connected: who they are, in lower case, its login and its number. One who
+    connected none is left out. identities: in lower case."""
+    return conn.execute(
+        "SELECT lower(identity), login, user_id FROM planner.github_connection "
+        "WHERE login IS NOT NULL AND lower(identity) = ANY(%s)",
+        (identities,),
+    ).fetchall()

@@ -11,6 +11,8 @@ import pytest
 
 from meta_harness.planner import store
 
+from .test_planner import migrated  # noqa: F401 - fixture
+
 
 def _new(**more: object) -> store.NewGoal:
     return store.NewGoal(statement="Work.", repos=["o/r"], label=f"mh:{uuid.uuid4().hex}", **more)

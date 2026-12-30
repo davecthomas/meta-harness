@@ -3,7 +3,7 @@
 import { Anchor, Badge, Group, Loader, SimpleGrid, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { StepPanel } from "./StepPanel";
-import { cardsFor, cardsOf, type Source } from "./sources";
+import { blocked as blockedCard, cardsFor, cardsOf, questionOf, type Source } from "./sources";
 import type { GoalForm } from "./useGoalForm";
 import { api } from "../../../api";
 import { useData } from "../../../data";
@@ -37,7 +37,7 @@ export function SourceStep(props: {
   // The answer names the start the goal has, which Change goal shows whoever opens it.
   const answer = all.find((s) => s.value === form.source)?.label ?? "";
   return (
-    <StepPanel n={1} question="What does the goal start from?" answer={answer} open={props.open && !locked} done={!!form.source} locked={locked} onEdit={props.onEdit}>
+    <StepPanel n={1} question={questionOf(1, form.source)} answer={answer} open={props.open && !locked} done={!!form.source} locked={locked} onEdit={props.onEdit}>
       {types.error && <ReadFailed what="the kinds of goal" error={types.error} more={types.more} />}
       {reading ? (
         <Group gap="sm" aria-busy="true" data-testid="sources-reading">
@@ -47,7 +47,7 @@ export function SourceStep(props: {
       ) : (
         <SimpleGrid cols={{ base: 1, sm: 2, md: cards.length }} spacing="md">
           {cards.map((s) => {
-            const blocked = s.value === "issues" && props.trackersRead && !props.hasTracker;
+            const blocked = blockedCard(s.value, props.trackersRead, props.hasTracker);
             const running = s.value === "self_healing" ? props.running : null;
             const face = (
               <Paper withBorder p="md" radius="md" h="100%" className="mh-choice" data-chosen={(form.source === s.value && !running) || undefined} style={{ opacity: blocked ? 0.5 : 1 }}>

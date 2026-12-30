@@ -1,6 +1,7 @@
 """Rules Muxxy learns about a repo and writes into its AGENTS.md (planner/lessons.py, docs/technical-design.md, "Repository guidance")."""
 
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -10,9 +11,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import code_hosts, db, migrations, work
+from meta_harness import ai, code_hosts, db, migrations, work
 from meta_harness.config import skills
-from meta_harness.planner import lessons, lessons_api
+from meta_harness.planner import lessons, lessons_api, repo_rules
 from meta_harness.planner import store as planner_store
 from meta_harness.run_service import guidance
 
@@ -29,8 +30,13 @@ def database():
 
 
 @pytest.fixture
-def repo(database) -> str:
-    return f"o/r-{uuid.uuid4().hex[:8]}"
+def repo(database) -> Iterator[str]:
+    """A repo of the test's own. Its rules go at the end, since the check of kept rules reads every repo there is."""
+    name = f"o/r-{uuid.uuid4().hex[:8]}"
+    yield name
+    with db.connect(autocommit=True) as conn:
+        for table in ("repo_rule", "repo_guidance"):
+            conn.execute(f"DELETE FROM planner.{table} WHERE repo = %s", (name,))
 
 
 @pytest.fixture
@@ -195,6 +201,133 @@ async def test_a_removed_rule_is_never_learned_again(repo, goal_id):
     assert "Use tabs." in model.prompts[0].split("Removed by a person")[1], "the model is told it was removed"
 
 
+class LongModel(Model):
+    """A model whose answer runs past its length limit when the prompt lists more than `most` evidence items."""
+
+    def __init__(self, most: int, *answers: dict) -> None:
+        super().__init__(*answers)
+        self.most = most
+        self.listed: list[int] = []
+
+    async def __call__(self, asking: work.Work, system: str, prompt: str, schema: dict) -> dict:
+        self.listed.append(prompt.text.count('"item":'))
+        if self.listed[-1] > self.most:
+            raise ai.AiError("The model did not finish (length).", finish="length")
+        return await super().__call__(asking, system, prompt, schema)
+
+
+def _learned_at(repo: str) -> datetime | None:
+    with db.connect() as conn:
+        return conn.execute("SELECT learned_at FROM planner.repo_guidance WHERE repo = %s", (repo,)).fetchone()[0]
+
+
+@pytest.mark.db
+async def test_an_answer_cut_at_its_length_limit_is_asked_again_with_the_newest_half_of_the_evidence(repo, goal_id):
+    lessons.seen(repo, "", "")
+    # The two tasks' events overlap in time, so the newest half holds the end of each task's findings.
+    events = Events(_rounds("t-1", 0, *[f"a{n}" for n in range(30)]) + _rounds("t-2", 5, *[f"b{n}" for n in range(30)]))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    model = LongModel(30, {"supports": [], "new": [{"text": "Keep functions short.", "items": [1, 2]}]})
+
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    assert model.listed == [60, 30]
+    sent = model.prompts[0]
+    assert all(f'a{n}"' in sent and f'b{n}"' in sent for n in range(15, 30)), "the newest half is sent"
+    assert not any(f'a{n}"' in sent or f'b{n}"' in sent for n in range(15)), "the oldest half is left out"
+    assert [r[:2] for r in _rules(repo)] == [("Keep functions short.", "candidate")]
+    assert _learned_at(repo) == NOW
+
+
+@pytest.mark.db
+async def test_each_call_is_paid_by_the_goal_whose_tasks_gave_most_of_what_it_sends(repo, goal_id):
+    """Four findings of one goal's task, then two of another owner's goal. The whole batch is mostly the first goal's,
+    and its newest half, which the second call sends, is mostly the second's."""
+    with db.connect(autocommit=True) as conn:
+        made = planner_store.create(conn, "erin", planner_store.NewGoal(statement="y", repos=[repo], label=None))
+    other = made["id"]
+    lessons.seen(repo, "", "")
+    events = Events(_rounds("t-1", 0, "a0", "a1", "a2", "a3") + _rounds("t-2", 100, "b0", "b1"))
+    tasks = Tasks({"t-1": {"repo": repo, "goal_id": goal_id}, "t-2": {"repo": repo, "goal_id": other}})
+    asked: list[tuple[work.Work, int]] = []
+
+    async def model(asking: work.Work, system: Any, prompt: Any, schema: dict) -> dict:
+        asked.append((asking, prompt.text.count('"item":')))
+        if len(asked) == 1:
+            raise ai.AiError("The model did not finish (length).", finish="length")
+        return {"supports": [], "new": [{"text": "Keep functions short.", "items": [1, 2]}]}
+
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    with db.connect() as conn:
+        first, second = planner_store.get(conn, goal_id), planner_store.get(conn, other)
+        credited = conn.execute(
+            "SELECT goal_id FROM planner.repo_rule WHERE repo = %s AND origin = 'learned'", (repo,)
+        ).fetchall()
+    assert first["created_by"] != second["created_by"], "the two goals have different owners"
+    assert asked == [(work.Work.for_goal(first), 6), (work.Work.for_goal(second), 3)]
+    assert credited == [(other,)], "the rule is the goal's that paid for the call that found it"
+
+
+def test_evidence_shared_evenly_is_paid_by_the_goal_with_the_newest_of_it():
+    """Two goals that gave as much evidence each: the same one pays every time, the one whose evidence is newest."""
+    items = [{"goal_id": g} for g in ("g-a", "g-b", "g-b", "g-a")]
+
+    assert lessons.payer(items) == "g-a"
+    assert lessons.payer(list(reversed(items[:-1]))) == "g-b"
+    assert lessons.payer([{"goal_id": "g-a"}, {"goal_id": "g-b"}, {"goal_id": "g-b"}]) == "g-b"
+    assert lessons.payer([]) == ""
+
+
+@pytest.mark.db
+async def test_an_answer_cut_twice_waits_a_day_before_the_next_try(repo, goal_id):
+    lessons.seen(repo, "", "")
+    events = Events(_rounds("t-1", 0, "a", "b") + _rounds("t-2", 100, "c", "d"))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    model = LongModel(0)
+
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW)
+
+    assert model.listed == [4, 2]
+    assert _learned_at(repo) == NOW, "the next hourly pass does not send the same evidence again"
+    await lessons.learn(events, tasks, NoHost(), model, now=NOW + timedelta(hours=1))
+    assert model.listed == [4, 2]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("cuts", [0, 1], ids=["on the first call", "on the call after a cut answer"])
+async def test_a_failed_call_that_was_not_cut_at_its_length_limit_is_tried_again_next_pass(repo, goal_id, cuts):
+    lessons.seen(repo, "", "")
+    events = Events(_rounds("t-1", 0, "a") + _rounds("t-2", 100, "b"))
+    tasks = Tasks({t: {"repo": repo, "goal_id": goal_id} for t in ("t-1", "t-2")})
+    calls: list[str] = []
+
+    async def refused(asking: work.Work, system: str, prompt: Any, schema: dict) -> dict:
+        calls.append(prompt.text)
+        if len(calls) <= cuts:
+            raise ai.AiError("The model did not finish (length).", finish="length")
+        raise ai.AiError("The HTTP Gateway did not answer, so the model was not asked.")
+
+    await lessons.learn(events, tasks, NoHost(), refused, now=NOW)
+
+    assert len(calls) == cuts + 1
+    assert _learned_at(repo) is None
+
+
+def test_the_learn_schema_bounds_the_answer_in_words_its_provider_takes():
+    """The provider refuses maxItems (planner/next_steps.py), so the bounds are in the descriptions."""
+
+    def keys(node: Any) -> set[str]:
+        if isinstance(node, dict):
+            return set(node) | {k for v in node.values() for k in keys(v)}
+        return {k for v in node for k in keys(v)} if isinstance(node, list) else set()
+
+    assert not keys(lessons.LEARN_SCHEMA) & {"maxItems", "minItems", "minLength", "maxLength", "pattern"}
+    new = lessons.LEARN_SCHEMA["properties"]["new"]
+    assert f"at most {lessons.MAX_NEW}" in new["description"]
+    assert f"at most {lessons.MAX_CITED}" in new["items"]["properties"]["items"]["description"]
+
+
 def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
     history = (
         _rounds("t-1", 0, "use the logger")
@@ -228,6 +361,18 @@ def test_the_evidence_is_what_was_judged_fixed_dismissed_repaired_or_said():
         ("t-3", "a review finding a person dismissed", "src/a.py: rename it (why: we like the name)"),
         ("t-4", "a check that failed, then passed after a fix run", "lint"),
         ("t-5", "a person's message to the running task", "keep the old API"),
+    ]
+
+
+def test_the_evidence_is_in_the_order_of_its_events_across_tasks():
+    """A task whose first event is oldest can hold the newest evidence, so the items follow the events' order
+    and a cut that keeps the end keeps the newest."""
+    history = sorted(_rounds("t-1", 0, "old", "newest") + _rounds("t-2", 3, "middle"), key=lambda e: e["position"])
+    found = lessons._evidence(Events(history), NOW)
+    assert [(i["task_id"], i["text"]) for i in found] == [
+        ("t-1", "src/a.py: old"),
+        ("t-2", "src/a.py: middle"),
+        ("t-1", "src/a.py: newest"),
     ]
 
 
@@ -423,11 +568,43 @@ def test_the_run_service_routes_see_and_take(repo):
     assert taken.json()["rules"] == [{**waiting[0], "tasks": [], "origin": "learned"}]
 
 
+RULE = "Keep every receipt for a year."
+
+
+@pytest.mark.parametrize(
+    ("file", "words", "says"),
+    [
+        ("# Rules\n\n- Keep every receipt for a year.\n", RULE, True),
+        ("1. Keep every receipt\n   for a year.", RULE, True),
+        ("Print once. Keep every receipt for a year. Then stop.", RULE, True),
+        ("- Keep every receipt for a year.", "- Keep every receipt for a year.", True),
+        ("- Never keep every receipt for a year.", RULE, False),
+        ("- Do not: Keep every receipt for a year.", RULE, False),
+        ("- Keep every receipt for a yearly audit.", "Keep every receipt for a year", False),
+        ("- Keep every receipt for a year and a day.", "Keep every receipt for a year", False),
+        ("- Keep every receipt for a year\n  and a day.", "Keep every receipt for a year", False),
+        ("Never, for any reason,\nKeep every receipt for a year.", RULE, False),
+        ("- Keep every receipt for a year\n- Print once.", "Keep every receipt for a year", True),
+        ("- Keep every receipt for a year.", "Keep every receipt for a year", True),
+        ("## Data\nKeep every receipt for a year.", RULE, True),
+        ("- **Keep every receipt for a year.** Audits ask.", RULE, True),
+        ("| Rule | Why |\n| Keep receipts | Audits |\n| Print once | Cost |", "| Keep receipts | Audits |", True),
+        ("Print once.\n\n## Data\n\nPrint twice.", "## Data", True),
+        ("- keep every receipt for a year.", RULE, False),
+        ("", RULE, False),
+        ("# Rules", "  ", False),
+    ],
+)
+def test_the_file_says_a_rule_only_word_for_word_as_a_line_or_a_sentence_of_its_own(file, words, says):
+    assert repo_rules.says(file, words) is says
+
+
 def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
-    asked = guidance.write_ask(False, ["Run make check."])
+    rule = guidance.Rule("Run make check.")
+    asked = guidance.write_ask(False, [rule])
     assert asked.startswith("--- rules to add to the repository's AGENTS.md ---")
     assert "- Run make check." in asked and "each with the tasks it came from" in asked
-    both = guidance.write_ask(True, ["Run make check."])
+    both = guidance.write_ask(True, [rule])
     assert "Add a short AGENTS.md" in both and "- Run make check." in both
     assert both.count("--- end of the repository's guidance ---") == 1
     assert guidance.write_ask(True, []) == guidance.add()
@@ -435,12 +612,13 @@ def test_a_coding_run_is_asked_to_add_the_rules_and_list_them():
 
 
 def test_a_coding_run_is_asked_to_add_the_standard_rules_the_file_lacks():
-    asked = guidance.write_ask(False, ["Run make check. (from t-1)"], ["Do the whole task and nothing more."])
+    standard = guidance.Rule("Do the whole task and nothing more.", "standard")
+    asked = guidance.write_ask(False, [guidance.Rule("Run make check.", tasks=("t-1",)), standard])
 
     assert "Muxxy's rules for design and scope" in asked and "- Do the whole task and nothing more." in asked
     assert "Leave out a rule the file's own rules contradict" in asked
     assert asked.index("Muxxy's rules") < asked.index("each with the tasks it came from") < asked.index("make check")
-    new_file = guidance.write_ask(True, [], ["Do the whole task and nothing more."])
+    new_file = guidance.write_ask(True, [standard])
     assert "Add a short AGENTS.md" in new_file and "- Do the whole task and nothing more." in new_file
     assert new_file.count("--- end of the repository's guidance ---") == 1
 

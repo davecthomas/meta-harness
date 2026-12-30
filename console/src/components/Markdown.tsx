@@ -2,6 +2,8 @@
 
 import type { ReactNode } from "react";
 import { Anchor, Code, List, Text, Title } from "@mantine/core";
+import { CodeBlock } from "../code/Code";
+import { FENCE, named } from "../code/languages";
 import { TicketText } from "./TicketText";
 
 // Markdown as React elements. Text goes in as text nodes, never as raw HTML, so model-written input cannot inject markup.
@@ -51,7 +53,6 @@ function inline(text: string, links: boolean): ReactNode[] {
 const BULLET = /^\s*[-*+]\s+(.*)$/;
 const NUMBER = /^\s*\d+[.)]\s+(.*)$/;
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
-const FENCE = /^\s*(```+|~~~+)/;
 
 function blocks(source: string, size: "xs" | "sm", links: boolean): ReactNode[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -66,7 +67,7 @@ function blocks(source: string, size: "xs" | "sm", links: boolean): ReactNode[] 
       i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
       i++;
-      out.push(<Code block key={key} style={{ overflowX: "auto", whiteSpace: "pre", maxWidth: "100%" }}><code>{body.join("\n")}</code></Code>);
+      out.push(<CodeBlock key={key} marked style={{ overflowX: "auto", whiteSpace: "pre", maxWidth: "100%" }} language={named(fence[2])} text={body.join("\n")} />);
     } else if (!line.trim()) {
       i++;
     } else if (HEADING.test(line)) {

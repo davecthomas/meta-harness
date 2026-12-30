@@ -19,6 +19,15 @@ export function cachedShare(input: number | null, cached: number | null): string
   return share(cached / input);
 }
 
+// How a run ended, in the table's words. One with no result was canceled or failed: nothing here says that it never
+// started.
+function ended(run: TaskSpend["runs"][number]): string {
+  if (run.decision === "paused") return "paused";
+  if (run.status === "FINISHED") return "finished";
+  if (handedOver(run)) return "handed over";
+  return run.status ?? (run.decision === "canceled" ? "canceled" : "failed");
+}
+
 // Where a task's money went: each run with its kind, turns, tokens and cost, the most expensive marked, and the
 // totals against the task's spend limit. The store reads it again when the task changes or spend is recorded, one
 // copy with the page's header, and a failed read keeps the report shown with the reason.
@@ -79,7 +88,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
                 </Group>
                 <Progress aria-label="Cost against the costliest run" value={costliest ? (100 * usd) / costliest : 0} size="xs" mt={4} />
               </Table.Td>
-              <Table.Td><Text size="xs" c={run.status === "FINISHED" || handedOver(run) ? "dimmed" : "red"}>{run.status === "FINISHED" ? "finished" : handedOver(run) ? "handed over" : <>{run.status ?? "did not start"}{run.end_reason ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</>}</Text></Table.Td>
+              <Table.Td><Text size="xs" c={run.status === "FINISHED" || handedOver(run) ? "dimmed" : "red"}>{ended(run)}{run.end_reason && run.status !== "FINISHED" && !handedOver(run) ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</Text></Table.Td>
             </Table.Tr>
           );
         })}

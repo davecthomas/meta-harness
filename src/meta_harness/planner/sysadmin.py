@@ -2,13 +2,13 @@
 
     GET /v1/sysadmin/users            each user with their sign-in, goals, tasks, spend, keys and GitHub
                                       connection, the sysadmin goals' own line (System), and how full the
-                                      deployment's sandboxes are
+                                      deployment's sandboxes are. Anyone but a sysadmin gets their own row
     GET /v1/sysadmin/users/activity   each user's and System's use over time: each figure per bucket, from the
                                       first record to today (user_activity.py)
 
-The sysadmin console is for the person who runs the deployment (docs/technical-design.md, "Users"). The edge lets only
-a sysadmin reach these paths, and this service holds the same rule. A user's goals and tasks are counted here
-and never listed: their statements, plans and events stay the user's own.
+The sysadmin console is for the person who runs the deployment (docs/technical-design.md, "Users"). The access table
+says who reaches each path, at the edge and here (access_levels.py). A user's goals and tasks are counted here and
+never listed: their statements, plans and events stay the user's own.
 
 Whose a goal's work is, is decided once (WHOSE), and every count here reads it: a user's line, System's line and
 the counts over time, so a goal, its tasks and its costs count for the same one everywhere.
@@ -22,10 +22,13 @@ from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness.work import Work
-from meta_harness import access_levels, inbound, kept, owners, shown
-from meta_harness.config import kinds
+from meta_harness import access_levels, inbound, kept, owners, shown, spoken
+from meta_harness.config import store as config_store
+from meta_harness.costs import store as cost_store
 from meta_harness.planner import activity, goal_types, store, trust_over_time, user_activity
 from meta_harness.planner.progress import EventReader
+from meta_harness.scheduler import slots
+from meta_harness.tasks import rows as task_rows
 
 # A task in the Running stage, as the Board and the Tasks page count it (shown.py).
 RUNNING = shown.stage_sql([shown.RUNNING], "task")
@@ -35,7 +38,10 @@ RUNNING = shown.stage_sql([shown.RUNNING], "task")
 # owner, or its creator where it names none (owners.owner_of), in lower case as console users are kept.
 WHOSE = "CASE WHEN goal.audience = 'sysadmin' THEN 'system' ELSE lower(COALESCE(goal.owner, goal.created_by)) END"
 # What each one's work cost each day: the costs' operator, which names the user whose work it was or `system`.
-SPEND = "SELECT lower(operator) AS who, day, sum(usd) AS usd FROM costs.daily_cost WHERE operator <> '' GROUP BY 1, 2"
+SPEND = (
+    f"SELECT lower(operator) AS who, day, sum(usd) AS usd FROM ({cost_store.DAILY_COSTS_TO_JOIN}) cost "
+    "WHERE operator <> '' GROUP BY 1, 2"
+)
 
 # Each one's goals and open goals, tasks and running tasks, and spend, by whose they are: what a user's line and
 # System's both count, joined on `email`.
@@ -43,9 +49,9 @@ GOALS_BY = """
 SELECT WHOSE AS email, count(*) AS goals, count(*) FILTER (WHERE goal.status = ANY(%(open)s)) AS open_goals
 FROM planner.goal goal GROUP BY 1
 """.replace("WHOSE", WHOSE)
-TASKS_BY = """
+TASKS_BY = f"""
 SELECT WHOSE AS email, count(*) AS tasks, count(*) FILTER (WHERE RUNNING_STAGE) AS running
-FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
+FROM ({task_rows.TASKS_TO_JOIN}) task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
 """.replace("WHOSE", WHOSE).replace("RUNNING_STAGE", RUNNING)
 SPENT_BY = f"SELECT who AS email, sum(usd) AS usd FROM ({SPEND}) spend GROUP BY 1"
 
@@ -140,20 +146,21 @@ def system(conn: Any) -> dict[str, Any]:
 
 
 def capacity(conn: Any) -> dict[str, Any]:
-    """How full the deployment is: the sandboxes in use, the most it runs at once, and the tasks waiting only
-    for a free one. A sysadmin reads from these whether the limit is too low (docs/technical-design.md, "Users").
+    """How full the deployment is: the sandboxes in use, the most at once, as the Scale and cost page says it
+    (costs/vm_use.py), and what waits only for a free one, the runs of started tasks and the queued tasks. A sysadmin
+    reads from these whether the limit is too low (docs/technical-design.md, "Users").
 
-    sandboxes is None when the deployment sets no ceiling, as on a laptop, or sets one that cannot be read: the
-    scheduler reports that setting itself.
+    sandboxes is None when the most cannot be read: the scheduler reports that setting itself.
     """
-    in_use = conn.execute("SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock").fetchone()[0]
-    # Tasks waiting for max_parallel (system_parallel, the hold's older name): they wait only for a free sandbox.
-    waiting = conn.execute("SELECT count(*) FROM scheduler.task_hold WHERE kind = 'system_parallel'").fetchone()[0]
     try:
-        ceiling = kinds.sandbox_ceiling()
+        most = config_store.max_parallel()
     except Exception:  # noqa: BLE001 - the scheduler stops on a bad value and names it
-        ceiling = None
-    return {"sandboxes_in_use": int(in_use), "sandboxes": ceiling, "waiting_for_sandbox": int(waiting)}
+        most = None
+    return {
+        "sandboxes_in_use": slots.held(conn),
+        "sandboxes": most,
+        "waiting_for_sandbox": slots.waits(conn)[0],
+    }
 
 
 # Every goal with whose it is, when it first started and the columns its type is read from (goal_types.columns).
@@ -161,7 +168,7 @@ GOAL_ROWS = f"SELECT goal.id, {WHOSE} AS who, goal.started_at, {goal_types.colum
 # Every task of a goal with whose it is, when it was made and whether it opened a pull request.
 TASK_ROWS = (
     f"SELECT task.id, {WHOSE} AS who, task.created_at, task.pr_url IS NOT NULL AS has_pr "
-    "FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id"
+    f"FROM ({task_rows.TASKS_TO_JOIN}) task JOIN planner.goal goal ON goal.id = task.goal_id"
 )
 
 
@@ -183,14 +190,29 @@ ACTIVITY_KINDS = ("goal", "task", "users", "spend")
 ACTIVITY_SECONDS = 60.0
 
 
-def register(app: FastAPI, operator: Callable[..., str], events: EventReader) -> None:
-    """Adds the sysadmin routes, which only a sysadmin reaches (access_levels.USER_STATISTICS, USER_ACTIVITY)."""
+STATISTICS_SPOKEN = spoken.Spoken(
+    "Says how many users there are, how many goals and tasks and how much they spent, and how full the task sandboxes are.",
+    ("how many users are there", "show the user statistics", "how full are the sandboxes", "how much have users spent"),
+)
 
-    @app.get("/v1/sysadmin/users")
+ACTIVITY_SPOKEN = spoken.Spoken(
+    "Shows how each user and System used Muxxy over time.",
+    ("show the user activity", "how active are the users", "how has use of muxxy changed"),
+    takes={"tz": spoken.Input.words()},
+)
+
+
+def register(app: FastAPI, operator: Callable[..., str], events: EventReader) -> None:
+    """Adds the sysadmin routes, which the access table holds (access_levels.USER_STATISTICS, USER_ACTIVITY)."""
+
+    @app.get("/v1/sysadmin/users", openapi_extra=spoken.route(STATISTICS_SPOKEN))
     def user_statistics(who: str = Depends(operator)) -> dict:
         """Each user with their last sign-in, how many goals and tasks they have, what their work has spent,
         which providers they have a key for and their GitHub login. Counts only: nothing of a user's work. Read as
-        the deployment, past each user's row rules: a sysadmin counts every user's work, and reads none of it."""
+        the deployment, past each user's row rules: a sysadmin counts every user's work, and reads none of it.
+        A row shows a person, so whoever does not read the users (access_levels.USERS) gets their own row alone
+        (scope `own`), with the same totals."""
+        everyones = owners.reads_area(access_levels.USERS)
         with (
             Work.for_deployment("the sysadmin's counts of each user's work").run(),
             app.state.pool.connection() as conn,
@@ -200,9 +222,10 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
             full = capacity(conn)
         active = [u for u in found if u["status"] != "deprovisioned"]
         return {
-            "users": found,
+            "scope": "all" if everyones else "own",
+            "users": found if everyones else [u for u in found if u["email"] == who.lower()],
             # Muxxy's own work on its problems, on a line of its own: it is no user's.
-            "system": own,
+            **({"system": own} if everyones else {}),
             "totals": {
                 "users": len(active),
                 "signed_in": sum(1 for u in active if u["last_sign_in_at"]),
@@ -215,7 +238,7 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
 
     answers = kept.Answers()
 
-    @app.get("/v1/sysadmin/users/activity")
+    @app.get("/v1/sysadmin/users/activity", openapi_extra=spoken.route(ACTIVITY_SPOKEN))
     def users_over_time(tz: str | None = None, who: str = Depends(operator)) -> dict:
         """Each user's use of Muxxy over time, and System's, for the User activity tab: each figure per bucket from
         the first record to today, dated in the time zone tz names (user_activity.answer). Counts and sums only:

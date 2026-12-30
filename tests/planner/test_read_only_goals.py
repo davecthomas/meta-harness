@@ -25,8 +25,13 @@ pytestmark = pytest.mark.db
 
 # The writes with a check of their own, besides the change load: Stop, and the cancel of a goal's tasks on Muxxy's own
 # repo, which a sysadmin makes to a goal they may not change (access_levels.STOPPERS, owners.may_stop). A Muxxy dev
-# gets 403 from each in its own words. tests/planner/test_sysadmin_stop.py and test_cancel_tasks.py hold the rest.
-OWN_CHECK = {("POST", "/v1/goals/{goal_id}/stop"), ("POST", "/v1/goals/{goal_id}/cancel-tasks")}
+# gets 403 from each in its own words. tests/planner/test_sysadmin_stop.py and test_cancel_tasks.py hold the rest. A look
+# at a task's issue before it starts is one that only Muxxy's own services ask for (planner/refresh.py).
+OWN_CHECK = {
+    ("POST", "/v1/goals/{goal_id}/stop"),
+    ("POST", "/v1/goals/{goal_id}/cancel-tasks"),
+    ("POST", "/v1/refresh/{task_id}"),
+}
 
 
 def _as(user: str, role: str = "user") -> dict:

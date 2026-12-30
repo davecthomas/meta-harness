@@ -4,9 +4,9 @@
   tier candidates are harness pairs, `harness:<profile>/<engine>:<model>`.
 - `profiles`: the harness profiles, as in config/harness_profiles.json.
 - `repos`: the repo registry, as in config/repos.example.json.
-- `task_policy`: the task policy, as in config/task_policy.json: how many tasks
-  run at once (`max_parallel`), the review loop's reviewers and rounds, and the
-  most one task or one goal may spend.
+- `task_policy`: the task policy, as in config/task_policy.json: the most
+  sandboxes at once (`max_parallel`), the review loop's reviewers and rounds,
+  and the most one task or one goal may spend.
 - `advanced`: the Advanced settings (advanced.py), such as the spend limit a task
   gets for its issue's size (`max_usd_by_size`), seeded from the task policy.
 - `skills`: the skills a harness profile may name, each with its files
@@ -29,11 +29,13 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
-from ai_api_unified.routing.router_config import load_router_config
+from ai_api_unified.ai_provider_exceptions import AiProviderConfigurationError
+from ai_api_unified.ai_provider_registry import get_ai_provider_spec
+from ai_api_unified.routing.router_config import AIRouterClassifierConfig, load_router_config
 
 from meta_harness.config.skills import check_skills, seed_skills
 from meta_harness.trackers import registry as tracker_registry
-from meta_harness.run_service.routing import replaced_engine_reason
+from meta_harness.run_service.routing import output_limits, replaced_engine_reason
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import display, errors
@@ -172,9 +174,9 @@ def check_planning(document: dict[str, Any], others: dict[str, dict[str, Any]] |
         value = document.get(key, 1)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             reasons.append(f"{key} must be a whole number above 0: how many {what}")
-    from meta_harness.planner import later_work, narratives, overview, similar_goals, split_rule, voice
+    from meta_harness.planner import goal_search, later_work, narratives, overview, split_rule, voice
 
-    reasons += similar_goals.check(document)
+    reasons += goal_search.check(document)
     reasons += split_rule.check(document)
     reasons += later_work.check(document)
     reasons += voice.check(document)
@@ -229,6 +231,30 @@ def sandbox_ceiling() -> int | None:
     if not raw.isdigit() or int(raw) < 1:
         raise ConfigError([f"{SANDBOXES_ENV} must be a positive whole number, not {raw!r}"])
     return int(raw)
+
+
+def most_sandboxes() -> int | None:
+    """The most task sandboxes the servers can run together, which is the most a task policy may ask for: what the main
+    server holds and what each added one does. One that does not answer now counts until it is removed, so its trouble
+    makes no saved policy too large. None when the deployment sets no ceiling (`sandbox_ceiling`).
+
+    Raises:
+        ConfigError: As `sandbox_ceiling`.
+    """
+    ceiling = sandbox_ceiling()
+    if ceiling is None:
+        return None
+    from meta_harness.scheduler import servers
+
+    return ceiling + servers.added_room().every
+
+
+def servers_there_are() -> int:
+    """How many servers run task sandboxes: the main server, and each added one until it is removed. What a person reads
+    of their room says "the server" while there is one."""
+    from meta_harness.scheduler import servers
+
+    return 1 + servers.added_room().servers
 
 
 # How much a goal does without asking, least to most (the planner's store.AUTONOMY), and the levels a user
@@ -317,6 +343,8 @@ REMEDY_TRIES = {
     "fix_again": 1,
     "raise_limit": 1,
     "auto_split": 1,
+    # Finding or filing the change a stopped task needs merged first (planner/first_changes.py).
+    "first_change": 1,
     "rerun_checks": 1,
     "start_over": 1,
     # Closing and reopening a pull request to start its checks again, once per head commit: the Task Manager's when
@@ -444,24 +472,27 @@ def check_task_policy(
     the policy no longer has, such as `system_parallel` (the slots once kept for System health's goals, whose
     tasks now run in the same slots as every other), is ignored, so a stored document that names one loads.
 
-    fits_vm False leaves out whether max_parallel fits the VM: a save refuses a policy the VM cannot hold, but one
-    saved before the VM shrank runs at the room the VM has (store.max_parallel).
+    fits_vm False leaves out whether max_parallel fits the servers: a save refuses a policy they cannot hold, but one
+    saved before they had less room runs at the room they have (store.max_parallel). With auto-scaling on, as others
+    says, a save leaves it out too: the limit is then the servers' room, and max_parallel is not used.
 
     stored True, for a service that reads the saved policy: an on-or-off remedy (ON_OR_OFF) set above 1, which an
     earlier save took, is no problem. It reads as on (remedy_tries), so it stops no service. A new save refuses it."""
     reasons = []
     parallel = document.get("max_parallel")
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
-        reasons.append("max_parallel must be a positive whole number: the most tasks that run at once")
+        reasons.append("max_parallel must be a positive whole number: the most task sandboxes at once")
     else:
         try:
-            ceiling = sandbox_ceiling() if fits_vm else None
+            scales = (others or {}).get("advanced", {}).get("autoscale") is True
+            ceiling = most_sandboxes() if fits_vm and not scales else None
         except ConfigError as err:
             ceiling = None
             reasons += err.reasons
         if ceiling is not None and parallel > ceiling:
+            servers = "server" if servers_there_are() == 1 else "servers"
             reasons.append(
-                f"max_parallel {parallel} is more than the {ceiling} sandboxes this deployment's VM holds. Set it to "
+                f"max_parallel {parallel} is more than the {ceiling} task sandboxes the {servers} can run. Set it to "
                 f"{ceiling} or fewer"
             )
     review = document.get("review")
@@ -562,15 +593,29 @@ def check_task_policy(
     return reasons
 
 
+def check_classifiers(config: AIRouterClassifierConfig) -> list[str]:
+    """A newer gateway may list engines the worker's installed library cannot build."""
+    reasons = []
+    for classifier in (config, *config.fallbacks):
+        if not classifier.engine or classifier.engine == "none":
+            continue
+        try:
+            get_ai_provider_spec("classification", classifier.engine)
+        except AiProviderConfigurationError as err:
+            reasons.append(f"the classifiers: {err}. Pick an engine the worker supports.")
+    return reasons
+
+
 def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
     try:
         config = load_router_config(json.dumps(document))
     except ValueError as err:
         return [f"the router configuration could not be read: {err}. Fix that and save again"]
-    reasons = []
+    reasons = check_classifiers(config.classifier) if config.classifier else []
     if config.default_tier is None:
         reasons.append("default_tier is required: the router needs a tier for a task the classifier cannot place")
     profiles = (others.get("profiles") or {}).get("profiles", {})
+    _, coding_limits = output_limits()
     for tier in config.tiers:
         thinking = getattr(tier.thinking, "value", tier.thinking)
         if thinking is not None and thinking not in THINKING_LEVELS:
@@ -591,6 +636,8 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
                 )
             elif why := replaced_engine_reason(label, engine):
                 reasons.append(f"tier {tier.name}: {why}")
+            elif model not in coding_limits:
+                reasons.append(f"tier {tier.name} uses {inner}, which has no coding output limit. Pick another model.")
     return reasons
 
 
@@ -817,7 +864,7 @@ KINDS: dict[str, Kind] = {
     "machine_prices": Kind(
         "machine_prices",
         "Machine prices",
-        "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page.",
+        "The servers Muxxy can run on and what each costs per hour, for the Scale and cost page.",
         _seed_machine_prices,
         _check_machine_prices,
     ),

@@ -39,6 +39,7 @@ import psycopg
 from meta_harness import db, fallback
 from meta_harness.config import kinds
 from meta_harness.run_service import sandbox
+from meta_harness.tasks import store as task_store
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +49,6 @@ EGRESS_PREFIX = "egress-check-"
 GONE_PREFIX = ".gone-"
 # The task statuses whose folders may go, under the Advanced setting of their time. Every other status keeps its folder.
 ENDED = {"closed": "closed_run_days", "canceled": "closed_run_days", "failed": "failed_run_days"}
-# The task as `claim` reads it, under the lock each send-back takes (tasks/store.py). NOWAIT: a row another change
-# holds now counts as in use, since that change may be a retry.
-LOCKED_TASK = "SELECT status, status_changed_at FROM tasks.task WHERE id = %s FOR SHARE NOWAIT"
 # Less than this share of the data disk free is a problem.
 LOW_FREE = 0.15
 # Where the VM's disks are listed and enlarged, for the Health card's button (problems.FIX_AT).
@@ -146,7 +144,7 @@ def claim(task_id: str, folder: Path, limits: dict[str, float], now: float) -> P
     base."""
     try:
         with db.session(autocommit=True) as conn, conn.transaction():
-            row = conn.execute(LOCKED_TASK, (task_id,)).fetchone()
+            row = task_store.status_held(conn, task_id)
             task = {"status": row[0], "status_changed_at": row[1]} if row else None
             if in_use(task, limits, now):
                 return None
@@ -211,6 +209,20 @@ def delete_old(
     return gone
 
 
+def disk() -> tuple[int, int]:
+    """The free and the total bytes of the disk the run folders are on, before the first run made their folder too."""
+    folder = sandbox.RUNS_DIR
+    while not folder.is_dir():
+        folder = folder.parent
+    total, _, free = shutil.disk_usage(folder)
+    return free, total
+
+
+def too_full(free: int, total: int) -> str:
+    """Why a server with this much of its disk free takes no new run, or "" when it does."""
+    return "its disk is almost full" if total and free / total < LOW_FREE else ""
+
+
 def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> bool:
     """Logs an error when the disk root is on has less than 15% free. Returns whether it did."""
     try:
@@ -218,7 +230,7 @@ def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> b
     except OSError as err:
         log.warning("the data disk could not be read: %s", err, extra={"problem": "defect"})
         return False
-    if not total or free / total >= LOW_FREE:
+    if not too_full(free, total):
         return False
     sizes = sorted(((size_of(f), f.name) for f in root.iterdir() if f.is_dir()), reverse=True)[:LARGEST]
     log.error(
@@ -237,9 +249,7 @@ def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> b
 def ended_tasks() -> dict[str, dict[str, Any]]:
     """Each ended task's status and status_changed_at by id, from the task store, whose rows `claim` locks."""
     with db.session(autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT id, status, status_changed_at FROM tasks.task WHERE status = ANY(%s)", (list(ENDED),)
-        ).fetchall()
+        rows = task_store.in_statuses(conn, list(ENDED))
     return {row[0]: {"status": row[1], "status_changed_at": row[2]} for row in rows}
 
 

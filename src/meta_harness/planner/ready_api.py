@@ -14,7 +14,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import passes
+from meta_harness import passes, spoken
 from meta_harness import access_levels, db
 from meta_harness.planner import plan_pass, ready, store
 from meta_harness.planner.sweep import goal_tracker
@@ -45,7 +45,14 @@ def register(
     """Adds the route. plan(goal, who) starts a planning goal's planning task. swept(goal) sweeps an active
     goal at once, so an issue included now starts now. tracker: the trackers, which move an included issue."""
 
-    @app.post("/v1/goals/{goal_id}/issues/statuses")
+    @app.post(
+        "/v1/goals/{goal_id}/issues/statuses",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It takes lists of issues to include and to leave out. Choose them with the Include and Leave out buttons on the Work tab of the Goal page."
+            )
+        ),
+    )
     async def choose(goal_id: str, body: StatusesIn, who: str = Depends(operator)) -> dict:
         """Move each included issue to its pick-up status, so the goal takes it in as any issue that is ready, and
         record which ones the goal goes on without. A goal that waits for this to be planned is planned now.

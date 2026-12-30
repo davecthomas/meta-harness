@@ -1,14 +1,20 @@
 """The configuration part of the REST API.
 
     GET  /v1/config                       every kind: its title, description and active version; max_sandboxes;
+                                          servers, how many servers run them;
                                           spend_ceilings, each task policy ceiling's default and highest amount;
                                           advanced, each Advanced setting's default and range, by key;
                                           as_deployment, what a harness profile or a repo that leaves its own
                                           setting out gets: Database beside every run, and each repo's File
-                                          headers and theme labels
+                                          headers and theme labels; autoscale, whether Muxxy adds and removes
+                                          servers by itself, so max_sandboxes is the most at once
     GET  /v1/display                      how numbers, money, dates and times read: the locale and the time zone
                                           the services write in, defaults included, for every signed-in person
-    GET  /v1/config/models                the models a tier candidate can name, for the tier form
+    GET  /v1/config/catalog               the latest complete list of models Muxxy can use
+    GET  /v1/config/ai-models             each job and the allowed models due for replacement
+    POST /v1/config/ai-models/preview     list replacements or switch a model throughout a draft without saving it
+    POST /v1/config/ai-models/replace     replace selected models throughout the active configuration
+    GET  /v1/config/models                the installed library's prices for Other harnesses
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
                                           says why when they cannot be listed
@@ -37,8 +43,8 @@ from fastapi import APIRouter, Depends, Query
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
-from meta_harness import owners
-from meta_harness.config import advanced, ai_models, images, programs, skills, store
+from meta_harness import owners, spoken
+from meta_harness.config import advanced, ai_models, catalog, images, programs, replacements, skills, store
 from meta_harness.config.classifiers import classifier_engines
 from meta_harness.config.kinds import (
     GOAL_SPEND_CEILING_USD,
@@ -48,9 +54,10 @@ from meta_harness.config.kinds import (
     MAX_TASK_USD,
     ConfigError,
     default_task_ceiling,
-    sandbox_ceiling,
+    most_sandboxes,
+    servers_there_are,
 )
-from meta_harness.config.models import catalog, embedding_catalog
+from meta_harness.config.models import catalog as comparison_models, embedding_catalog
 from meta_harness.planner import repos
 from meta_harness import inbound
 
@@ -58,6 +65,16 @@ from meta_harness import inbound
 class SaveIn(BaseModel):
     document: dict[str, Any]
     note: str | None = Field(default=None, max_length=500)
+
+
+class ReplaceIn(BaseModel):
+    replacements: dict[str, str | None] = Field(min_length=1)
+
+
+class PreviewIn(BaseModel):
+    document: replacements.Draft
+    model: str = Field(min_length=1)
+    replacement: str | None = Field(default=None, min_length=1)
 
 
 class SkillIn(BaseModel):
@@ -110,24 +127,27 @@ def router(
         return kind
 
     def changed(kind: str, saved: dict[str, Any], who: str) -> None:
-        events.emit(
-            "config_changed",
-            {
-                "kind": kind,
-                "version": saved["version"],
-                "origin": saved["origin"],
-                "note": saved["note"],
-                "rolled_back_from": saved["rolled_back_from"],
-            },
-            actor=who,
-        )
+        store.announce(events, saved, who)
         if on_change:
             on_change(kind, saved["document"])
 
     # Who reads and changes each kind is the access table's (access_levels.py): every service's app holds each route
     # to it by its path (auth.held_to_table). Every user reads most kinds and only a sysadmin changes one. This list
     # holds the kinds the asker reads.
-    @api.get("/v1/config")
+    @api.get(
+        "/v1/config",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the configuration kinds with their versions, who edited them and the limits now in force.",
+                (
+                    "what can I configure",
+                    "list the configuration",
+                    "show the settings",
+                    "which configuration kinds are there",
+                ),
+            )
+        ),
+    )
     def kinds(who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             items = []
@@ -149,6 +169,7 @@ def router(
             # in force, and the range their check holds a value to.
             tuned = store.active(conn, advanced.KIND)["document"]
             settings = advanced.served(tuned, {kind: store.active(conn, kind)["document"] for kind in advanced.READS})
+            scales = bool(advanced.resolved(advanced.SETTINGS["autoscale"], tuned, {})[0])
             # What a profile or a repo whose entry leaves its own setting out gets: "as the deployment".
             listed = (store.active(conn, "repos")["document"].get("repos") or {}).keys()
             deployment = {
@@ -156,36 +177,79 @@ def router(
                 "repos": repos.as_deployment(tuned, listed),
             }
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = most_sandboxes()
         except ConfigError:
             ceiling = None
         return {
             "kinds": items,
             "source": "db" if store.from_database() else "file",
             "max_sandboxes": ceiling,
+            "servers": servers_there_are(),
             "spend_ceilings": spend_ceilings(),
             "advanced": settings,
             "as_deployment": deployment,
+            "autoscale": scales,
         }
 
-    @api.get("/v1/display")
+    @api.get(
+        "/v1/display",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says the locale and time zone Muxxy uses to write numbers, money and dates.",
+                ("what locale is set", "which time zone does Muxxy use", "show the display settings"),
+            )
+        ),
+    )
     def display_settings(who: str = Depends(operator)) -> dict:
         """The Advanced settings locale and time_zone as the services read them now, defaults included
         (display.py), for every signed-in person: the console writes numbers and money in the same locale, and
         dates and times in the viewer's own time zone."""
         return {"locale": advanced.value("locale"), "time_zone": advanced.value("time_zone")}
 
-    @api.get("/v1/config/models")
-    def models(who: str = Depends(operator)) -> dict:
-        """Every priced completions model a tier candidate can name, as <engine>:<model>."""
-        return {"models": catalog()}
+    @api.get(
+        "/v1/config/catalog",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("The model pickers need the whole price list, too long to read aloud.")
+        ),
+    )
+    def model_catalog(who: str = Depends(operator)) -> dict:
+        return catalog.served()
 
-    @api.get("/v1/config/embedding-models")
+    @api.get(
+        "/v1/config/models",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the priced models Muxxy can compare for other harnesses.",
+                ("which models can be compared", "list the comparison models", "what models can I compare"),
+            )
+        ),
+    )
+    def models(who: str = Depends(operator)) -> dict:
+        """Prices the installed library can compare for Other harnesses."""
+        return {"models": comparison_models()}
+
+    @api.get(
+        "/v1/config/embedding-models",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the priced embedding models that compare a new goal with open ones.",
+                ("which embedding models are there", "list the embedding models", "what embedding models can I use"),
+            )
+        ),
+    )
     def embedding_models(who: str = Depends(operator)) -> dict:
         """Every priced embedding model, as <engine>:<model>: what compares a new goal with the open ones."""
         return {"models": embedding_catalog()}
 
-    @api.get("/v1/config/images")
+    @api.get(
+        "/v1/config/images",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the harness images the deployment builds and which one is the default.",
+                ("which harness images are there", "list the harness images", "what is the default image"),
+            )
+        ),
+    )
     def harness_images(who: str = Depends(operator)) -> dict:
         """The harness images the deployment builds (meta_harness.config.images), and the default's name."""
         try:
@@ -193,7 +257,16 @@ def router(
         except images.ImagesUnreadable as err:
             raise errors.YoursToFix(str(err)) from err
 
-    @api.get("/v1/config/images/programs")
+    @api.get(
+        "/v1/config/images/programs",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the programs a harness image has, for a profile's bash allowlist.",
+                ("which programs does the image have", "list the image programs", "what can the harness image run"),
+                takes={"image": spoken.Input.words()},
+            )
+        ),
+    )
     def image_programs(image: str | None = Query(default=None, max_length=300), who: str = Depends(operator)) -> dict:
         """The programs a harness image has (meta_harness.config.programs), for a profile's bash allowlist."""
         try:
@@ -201,22 +274,88 @@ def router(
         except programs.ProgramsUnreadable as err:
             raise errors.YoursToFix(str(err)) from err
 
-    @api.get("/v1/config/tools")
+    @api.get(
+        "/v1/config/tools",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the tools a harness profile may name.",
+                ("which tools can a profile use", "list the profile tools", "what tools are allowed"),
+            )
+        ),
+    )
     def profile_tools(who: str = Depends(operator)) -> dict:
         """The tools a harness profile may name: the ones the save takes (kinds.KNOWN_TOOLS)."""
         return {"tools": sorted(KNOWN_TOOLS)}
 
-    @api.get("/v1/config/ai-models")
+    @api.get(
+        "/v1/config/ai-models",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists every model Muxxy uses by job and the ones due for replacement.",
+                ("which models does Muxxy use", "list the models by job", "which models need replacing"),
+            )
+        ),
+    )
     def every_model(who: str = Depends(operator)) -> dict:
         """Every model Muxxy uses, by job, as the services read them now (ai_models.py)."""
-        return ai_models.page()
+        _, document = store.active_document("ai_models")
+        current = catalog.current()
+        return {**ai_models.page(current), "to_replace": replacements.to_replace(document, current)}
 
-    @api.get("/v1/config/classifiers")
+    @api.post(
+        "/v1/config/ai-models/preview",
+        openapi_extra=spoken.route(spoken.Unspoken("The model picker needs the unsaved draft on the page.")),
+    )
+    def preview_model(body: PreviewIn, who: str = Depends(operator)) -> dict:
+        return replacements.preview(body.document, body.model, body.replacement, catalog.current())
+
+    @api.post(
+        "/v1/config/ai-models/replace",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin must review prices and affected jobs before replacing models.")
+        ),
+    )
+    def replace_models(body: ReplaceIn, who: str = Depends(operator)) -> dict:
+        """Apply only explicit choices, checking them again under the active version's lock."""
+
+        def update(document: dict[str, Any], kept: catalog.Catalog | None) -> tuple[dict[str, Any], str]:
+            proposed, note = replacements.replaced(document, body.replacements, kept)
+            refuse_extra("ai_models", proposed)
+            return proposed, note
+
+        try:
+            with pool().connection() as conn:
+                saved = store.change(conn, "ai_models", who, update)
+        except ConfigError as err:
+            # A tier or review rule can reject an otherwise valid pick. Show it beside the chosen row.
+            if len(body.replacements) == 1:
+                old = next(iter(body.replacements))
+                raise inbound.Refused([f"{old}: {reason}" for reason in err.reasons]) from err
+            raise inbound.Refused(err.reasons) from err
+        changed("ai_models", saved, who)
+        return saved
+
+    @api.get(
+        "/v1/config/classifiers",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the engines the router's classifier can use, with their models.",
+                ("which classifier engines are there", "list the classifiers", "what can the router classify with"),
+            )
+        ),
+    )
     def classifiers(who: str = Depends(operator)) -> dict:
         """Every engine the router's classifier can name, with the models each offers."""
         return {"engines": classifier_engines()}
 
-    @api.post("/v1/config/skills/read")
+    @api.post(
+        "/v1/config/skills/read",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It reads uploaded files or a git source Muxxy cannot take by voice: use the Skills tab of the Configuration page."
+            )
+        ),
+    )
     def read_skill(body: SkillIn, who: str = Depends(operator)) -> dict:
         """A skill as an import would take it, for an admin to read before saving: its name, description,
         source and every file. Saving is a new version of the skills kind (PUT /v1/config/skills)."""
@@ -234,7 +373,20 @@ def router(
             )
         return {"name": name, "skill": skill}
 
-    @api.get("/v1/config/skills/source")
+    @api.get(
+        "/v1/config/skills/source",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists a git repository's branches, tags and skill folders, for the skill import.",
+                (
+                    "what skills are in this repository",
+                    "list the branches for a skill import",
+                    "look inside a skill repository",
+                ),
+                takes={"url": spoken.Input.words(), "ref": spoken.Input.words()},
+            )
+        ),
+    )
     def skill_source(
         url: str = Query(max_length=500),
         ref: str | None = Query(default=None, max_length=200),
@@ -244,18 +396,35 @@ def router(
         (the default branch when empty), for the import form to offer. Reads the repository as it is now."""
         return skills.git_source(url.strip(), (ref or "").strip() or None)
 
-    @api.get("/v1/config/{kind}")
+    @api.get(
+        "/v1/config/{kind}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A voice cannot name a configuration kind: use the Configuration page to read one.")
+        ),
+    )
     def read(kind: str, who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             return store.active(conn, kind_or_404(kind))
 
-    @api.get("/v1/config/{kind}/versions")
+    @api.get(
+        "/v1/config/{kind}/versions",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A voice cannot name a configuration kind: use the Configuration page to see its versions.")
+        ),
+    )
     def history(kind: str, who: str = Depends(operator)) -> dict:
         with pool().connection() as conn:
             store.active(conn, kind_or_404(kind))
             return {"versions": store.versions(conn, kind)}
 
-    @api.put("/v1/config/{kind}")
+    @api.put(
+        "/v1/config/{kind}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It saves a whole document, which may hold a key, a token or a password: use the Configuration page."
+            )
+        ),
+    )
     def save(kind: str, body: SaveIn, who: str = Depends(operator)) -> dict:
         refuse_extra(kind_or_404(kind), body.document)
         try:
@@ -266,7 +435,14 @@ def router(
         changed(kind, saved, who)
         return saved
 
-    @api.post("/v1/config/{kind}/rollback")
+    @api.post(
+        "/v1/config/{kind}/rollback",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A voice cannot name a configuration kind or version: use the Configuration page to roll back."
+            )
+        ),
+    )
     def rollback(kind: str, body: RollbackIn, who: str = Depends(operator)) -> dict:
         try:
             with pool().connection() as conn:

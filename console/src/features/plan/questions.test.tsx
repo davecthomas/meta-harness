@@ -28,3 +28,16 @@ test("a finding the service sent without buttons draws none, and another gap kee
   expect(screen.getAllByRole("button", { name: "Change it" })).toHaveLength(1);
   expect(screen.getAllByRole("button", { name: "Fine as planned" })).toHaveLength(1);
 });
+
+test("a button that says what it changes shows it over the buttons, for a plan's question as for a document's", () => {
+  const changes = "The export writes one file per table.";
+  const asked: PlanQuestion = { ...gap("Which format?"), buttons: [{ action: "settle_gap", label: "CSV, as planned", changes }, { action: "write_answer", label: "Something else" }] };
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Questions questions={[asked, gap("Which name?")]} answers={answers} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(screen.getAllByTestId("button-lines").map((lines) => lines.textContent)).toEqual([`CSV, as planned: ${changes}`]);
+});

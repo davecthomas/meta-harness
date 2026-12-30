@@ -76,7 +76,9 @@ def test_a_sysadmin_cancels_every_task_of_any_goal_on_muxxys_repo_that_has_not_e
 
     answer = _press(client, goal)
     assert answer.status_code == 200, answer.text
-    assert {tasks.get(t)["status"] for s, t in made.items() if s != "closed"} == {"canceled"}
+    ended = [tasks.get(t) for s, t in made.items() if s != "closed"]
+    # Each keeps that its goal was stopped: its owner, who may resume the goal, decided about none of them.
+    assert {(t["status"], t["goal_ended"]) for t in ended} == {("canceled", "paused")}
     assert tasks.get(made["closed"])["status"] == "closed" and tasks.get(other["running"])["status"] == "running"
     runs = status in (*goal_moves.PAUSABLE, "paused")
     assert _read(goal)["status"] == ("paused" if runs else status)
@@ -92,7 +94,12 @@ def test_why_a_task_ended_names_neither_the_sysadmin_nor_their_reason_since_its_
     _tasks(tasks, goal, "running")
     said = []
     kept = tasks.cancel
-    monkeypatch.setattr(tasks, "cancel", lambda task_id, why="", actor=None: (said.append(why), kept(task_id))[1])
+
+    def cancel(task_id: str, reason: str = "", actor: str | None = None, goal_ended: str = "") -> dict:
+        said.append(reason)
+        return kept(task_id, reason, actor, goal_ended)
+
+    monkeypatch.setattr(tasks, "cancel", cancel)
     assert _press(client, goal).status_code == 200
     assert said == [cancel_tasks_api.CANCELED]
     assert REASON not in said[0] and ROOT not in said[0]
@@ -123,10 +130,10 @@ def test_a_cancel_the_task_service_did_not_take_is_said_and_a_second_press_ends_
     made = _tasks(tasks, goal, "running", "queued")
     kept = tasks.cancel
 
-    def refuses(task_id: str, reason: str = "", actor: str | None = None) -> dict:
+    def refuses(task_id: str, reason: str = "", actor: str | None = None, goal_ended: str = "") -> dict:
         if task_id == made["running"]:
             raise TaskApiError(503, "the task service did not answer")
-        return kept(task_id, reason, actor)
+        return kept(task_id, reason, actor, goal_ended)
 
     monkeypatch.setattr(tasks, "cancel", refuses)
     answer = _press(client, goal)

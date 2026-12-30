@@ -9,6 +9,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness.config import store as config_store
 from meta_harness.planner import budget
 from meta_harness.planner.service import create_app
 
@@ -145,6 +146,14 @@ def test_a_goal_blocks_by_default_with_ten_percent_overage(world):
     )
     for bad in ({"budget_mode": "stop"}, {"budget_mode": "warn"}, {"budget_overage_percent": -1}):
         assert client.patch(f"/v1/goals/{goal['id']}", json=bad, headers=OPERATOR).status_code == 422
+
+
+@pytest.mark.parametrize("policy", ["block", "track"])
+def test_defaults_say_whether_budgets_stop_work(world, monkeypatch, policy):
+    """A connected app starts no goal where budgets only track spend, so it reads which holds (edge/connect_goals.py)."""
+    client, _, _, _ = world
+    monkeypatch.setattr(config_store, "budget_policy", lambda fresh=False: policy)
+    assert client.get("/v1/me/defaults", headers=OPERATOR).json()["budget_policy"] == policy
 
 
 def test_a_goal_created_without_an_overage_takes_the_advanced_default_and_defaults_serve_it(world, monkeypatch):
@@ -366,8 +375,13 @@ def test_under_the_track_budget_policy_no_goal_stops_and_spend_is_still_recorded
 def test_a_task_whose_issue_was_closed_elsewhere_is_canceled_unless_it_has_a_pull_request(world):
     client, _, tracker, tasks = world
     goal = _goal(client, tracker, issues=3)
-    canceled: list[tuple[str, str]] = []
-    tasks.cancel = lambda task_id, reason="", actor=None: canceled.append((task_id, reason)) or tasks.tasks[task_id]
+    canceled: list[tuple[str, str, str]] = []
+
+    def cancel(task_id: str, reason: str, actor: str, *, ended_by: str) -> dict:
+        canceled.append((task_id, reason, ended_by))
+        return tasks.tasks[task_id]
+
+    tasks.cancel = cancel
     queued, running, published = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
     running["status"] = "running"
     published |= {"status": "running", "pr_url": "https://github.com/o/r/pull/9"}
@@ -379,5 +393,5 @@ def test_a_task_whose_issue_was_closed_elsewhere_is_canceled_unless_it_has_a_pul
     swept = client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()
 
     assert sorted(swept["stale"]) == sorted([queued["id"], running["id"]])
-    assert {task_id for task_id, _ in canceled} == {queued["id"], running["id"]}, "the one with a pull request is left"
-    assert all("was closed" in reason for _, reason in canceled)
+    assert {task_id for task_id, *_ in canceled} == {queued["id"], running["id"]}, "the one with a pull request is left"
+    assert all("was closed" in reason and by == "issue_closed" for _, reason, by in canceled)

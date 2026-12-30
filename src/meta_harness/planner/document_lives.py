@@ -129,8 +129,8 @@ class Place(Protocol):
         ...
 
     async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
-        """Tells the place a review's findings, as `text`, a model's words through outbound.prepare, when the place
-        takes them. Returns whether it was told."""
+        """Tells the place a review's findings, as `text`, which goes out as it was written (outbound.AS_WRITTEN), when
+        the place takes them. Returns whether it was told."""
         ...
 
     def lands_in(self, goal: dict[str, Any], spec: dict[str, Any]) -> Lands:
@@ -216,7 +216,7 @@ class Issue:
     async def tell(self, goal: dict[str, Any], spec: dict[str, Any], text: str, who: str) -> bool:
         ref = str(spec.get("ref") or "")
         signed = Provenance(COMMENT, goal=goal["id"], by=who)
-        body = await outbound.for_tracker(text, ref, outbound.COMMENT, outbound.GENERATED, provenance=signed)
+        body = await outbound.for_tracker(text, ref, outbound.COMMENT, outbound.AS_WRITTEN, provenance=signed)
         # Not progress: a decision on the document, so it reaches every tracker, a router's included.
         return await post_decision(self.tracker, ref, body)
 

@@ -28,7 +28,8 @@ function PlanningSaid({ goal }: { goal: Goal }) {
 
 // What to tell the operator about a goal that has no tasks, so its Work tab and its row in the left pane say the
 // same thing. status: the goal's status as the operator sees it (goalStatus), which tells not started from the rest.
-export function noTasksSaid(goal: Goal, status: string, byLabel = true): ReactNode {
+// moved: how many of its issues another goal has now.
+export function noTasksSaid(goal: Goal, status: string, byLabel = true, moved = 0): ReactNode {
   if (status === "not_started") return "No tasks yet. They appear when the goal starts.";
   // A pull request goal's one task is made at its first sweep: it takes no issue.
   if (goal.pull_request) return goal.ended ? "The goal ended before its task was made." : "Muxxy is making the task that reviews the pull request.";
@@ -38,6 +39,7 @@ export function noTasksSaid(goal: Goal, status: string, byLabel = true): ReactNo
   }
   // What comes once the plan is approved, as the planner says it (said.awaited).
   if (planningOf(goal)) return <PlanningSaid goal={goal} />;
+  if (goal.ended && moved > 0) return "Another goal has this goal's issues now.";
   if (goal.ended) return "The goal ended before it had any tasks.";
   if (goal.tracker === "mh") return goal.awaited ? <Said served={goal.awaited.tasks} /> : "No tasks yet.";
   if (!byLabel) return "No tasks yet.";

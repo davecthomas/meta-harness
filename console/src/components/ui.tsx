@@ -109,6 +109,11 @@ export function ScrollFold({ what, count, children }: { what: string; count: num
   );
 }
 
+// The small title over one part of a box, such as a fact and its value.
+export function PartTitle({ children }: { children: ReactNode }) {
+  return <Text size="xs" fw={600} c="dimmed" tt="uppercase">{children}</Text>;
+}
+
 // The heading of a part of a section, a step under SectionTitle: what the few lines under it are about.
 export function SubTitle(props: { children: ReactNode; mt?: string | number; mb?: string | number }) {
   return <Title order={3} size="h5" mt={props.mt} mb={props.mb ?? 4}>{props.children}</Title>;
@@ -227,11 +232,12 @@ function HeadCell({ head, press, mark }: { head: Head; press?: () => void; mark?
 
 // A table in a bordered, scrolling container, with the header row given as labels or [name, info] pairs.
 // sorted: each heading's aria-sort, for a table whose headings sort its rows. presses: what pressing each heading
-// does, for a heading that sorts.
-export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?: number; sorted?: (("ascending" | "descending" | "none") | undefined)[]; presses?: ((() => void) | undefined)[] }) {
+// does, for a heading that sorts. maxHeight: the table scrolls within it, and its headings stay in view.
+export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?: number; maxHeight?: number; caption?: string; sorted?: (("ascending" | "descending" | "none") | undefined)[]; presses?: ((() => void) | undefined)[] }) {
   return (
-    <Table.ScrollContainer minWidth={props.minWidth ?? 720} type="native">
-      <Table withTableBorder>
+    <Table.ScrollContainer minWidth={props.minWidth ?? 720} maxHeight={props.maxHeight} type="native">
+      <Table withTableBorder stickyHeader={props.maxHeight !== undefined} captionSide="top">
+        {props.caption && <Table.Caption>{props.caption}</Table.Caption>}
         <Table.Thead>
           <Table.Tr>{props.head.map((h, i) => <Table.Th key={i} aria-sort={props.sorted?.[i]}><HeadCell head={h} press={props.presses?.[i]} mark={props.sorted?.[i]} /></Table.Th>)}</Table.Tr>
         </Table.Thead>
@@ -244,8 +250,8 @@ export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?:
 // The cell that names a row: a goal's or a task's title, a person's email. It keeps room for its words, so the
 // other columns never squeeze it to a few letters a line, and it breaks a word only when the word is longer than
 // the cell. Every table's name column is this one.
-export function NameCell({ children, ...rest }: { children: ReactNode; "data-testid"?: string }) {
-  return <Table.Td miw={240} maw={420} style={{ overflowWrap: "break-word", wordBreak: "normal" }} {...rest}>{children}</Table.Td>;
+export function NameCell({ children, maw = 420, ...rest }: { children: ReactNode; maw?: number; "data-testid"?: string }) {
+  return <Table.Td miw={240} maw={maw} style={{ overflowWrap: "break-word", wordBreak: "normal" }} {...rest}>{children}</Table.Td>;
 }
 
 // A setting's name with an "i" beside it that shows what the setting decides on hover or focus. Facts draws it
@@ -268,14 +274,14 @@ export function LabelTip({ label, info, named }: { label: ReactNode; info: strin
 // Label and value pairs, two columns wide on a large screen.
 // A row's label, its value, and an optional note on what the setting is for: an "i" beside the label shows it on
 // hover or focus.
-export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactNode, string])[] }) {
+export function Facts({ items, help }: { items: ([string, ReactNode] | [string, ReactNode, string])[]; help?: (label: string, info: string) => ReactNode }) {
   return (
     <Table variant="vertical" withTableBorder layout="fixed" className="mh-facts">
       <Table.Tbody>
         {items.map(([label, value, info]) => (
           <Table.Tr key={label}>
             <Table.Th className="mh-facts-label">
-              {info ? <LabelTip label={label} info={info} /> : label}
+              {info ? help?.(label, info) ?? <LabelTip label={label} info={info} /> : label}
             </Table.Th>
             <Table.Td style={{ overflowWrap: "anywhere" }}>{value}</Table.Td>
           </Table.Tr>

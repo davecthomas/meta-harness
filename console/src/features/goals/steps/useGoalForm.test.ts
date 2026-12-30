@@ -131,7 +131,7 @@ test("fromGoal reads a spec goal and a watch", () => {
   expect(result.current.source).toBe("spec");
   expect(result.current.spec).toEqual({ name: "plan.md", text: "" });
   expect(result.current.madeAnswer).toBe("plan.md");
-  act(() => result.current.fromGoal({ ...GOAL, watch: { repos: [], stopped_at: null, since: "", last: null } }));
+  act(() => result.current.fromGoal({ ...GOAL, watch: { repos: [], stopped_at: null, since: "" } }));
   expect(result.current.source).toBe("watch");
 });
 

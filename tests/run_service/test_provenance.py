@@ -29,14 +29,6 @@ def test_a_line_names_the_version_and_kind_then_each_known_field_and_reads_back(
     ]
 
 
-def test_the_version_is_the_running_meta_harnesses_when_none_is_given():
-    assert provenance.payload(Provenance(COMMENT, task="t-1")) == {
-        "kind": "comment",
-        "version": meta_harness.__version__,
-        "task": "t-1",
-    }
-
-
 def test_a_field_cannot_break_the_line_or_add_a_field_of_its_own():
     signed = Provenance(COMMENT, by="dave; kind issue\nProvenance: meta-harness 9", version="1")
 

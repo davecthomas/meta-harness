@@ -18,7 +18,7 @@ import logging
 from typing import Any
 
 from meta_harness import db
-from meta_harness.planner import assignees, issue_builder, splits, store
+from meta_harness.planner import assignees, issue_builder, link_changes, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
@@ -110,7 +110,7 @@ async def split_issue(
         # Each part created is recorded as the split already, so a retry never creates it twice; none: the claim is
         # let go, and it may be split again.
         if not created:
-            await asyncio.to_thread(record, goal, ref, repo, [])
+            await asyncio.to_thread(record, goal, ref, repo, [], events, who)
         told(events, goal_id, ref, created, who)
         if isinstance(err, issue_builder.Incomplete):
             done = f" It created {', '.join(created)} first." if created else ""
@@ -122,7 +122,7 @@ async def split_issue(
         # Any other stop, a planner's restart too: what was created is the split, and with none its claim is let go.
         # Left claimed, the issue could never be split again.
         if not created:
-            await asyncio.shield(asyncio.to_thread(record, goal, ref, repo, []))
+            await asyncio.shield(asyncio.to_thread(record, goal, ref, repo, [], events, who))
         told(events, goal_id, ref, created, who)
         raise
     told(events, goal_id, ref, created, who)
@@ -130,14 +130,15 @@ async def split_issue(
     return created
 
 
-def record(goal: dict, ref: str, repo: str, created: list[str]) -> list[str]:
+def record(goal: dict, ref: str, repo: str, created: list[str], events: Any, who: str) -> None:
     """Records the parts of REF created so far as its split, and a goal with no label takes the newest in by ref, as
-    an operator's pick, in one step. Returns the refs it took in. None created lets the claim go, so the issue may be
-    split again."""
+    an operator's pick, in one step. None created lets the claim go, so the issue may be split again."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn, conn.transaction():
-        added = [] if goal["label"] or not created else store.add_refs(conn, goal["id"], [(created[-1], repo)])
-        store.record_split(conn, ref, created, splits.reason(created) if created else None)
-        return added
+        if created and not goal["label"]:
+            store.add_refs(conn, goal["id"], [(created[-1], repo)], changed=changed)
+        store.record_split(conn, ref, created, splits.reason(created) if created else None, changed)
+    link_changes.record(events, changed, who)
 
 
 def recorder(
@@ -153,8 +154,7 @@ def recorder(
         if part.ref in created:
             return
         created.append(part.ref)
-        for taken in await asyncio.to_thread(record, goal, ref, repo, list(created)):
-            events.emit("issue_added", {"ref": taken, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+        await asyncio.to_thread(record, goal, ref, repo, list(created), events, who)
         if parent and part.parent != parent:
             issue_builder.parent_refused(
                 events,

@@ -36,7 +36,7 @@ from typing import Any
 
 from meta_harness import db, outside
 from meta_harness.config import kinds
-from meta_harness.planner import plan_pass
+from meta_harness.planner import plan_pass, wakes
 from meta_harness.config import store as config_store
 from meta_harness.supervisor import moves
 
@@ -350,6 +350,7 @@ async def step(
             # handed to its owner. The next pass takes it again, and waits while that system is down.
             unclaim(goal["id"], action, int(plan["version"]))
             outside.gave_up(system, str(getattr(err, "detail", err)))
+            wakes.tries_again(goal["id"])
             log.info(
                 "goal %s: YOLO could not take %s yet (%s: %s), and it is tried again next pass",
                 goal["id"], action, type(err).__name__, getattr(err, "detail", err),

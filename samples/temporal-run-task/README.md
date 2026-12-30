@@ -970,6 +970,12 @@ name, an issue's size, an update) the fake answers `/v1/structured` with the
 least the request's schema allows. The step needs the planner the check
 starts, with its own repo registry: stop services you started yourself first.
 
+The `stack-restart` step stops Temporal, the gateway, the egress proxy, the worker and every control-plane service,
+as a resize of the VM does, while a task waits between its runs for a person's review verdict. It starts them again
+and gives the verdict, and the task must end ready with one run besides its review. Temporal keeps its history in a
+file for this step. Postgres keeps running. The step stops only what it started, so stop a Temporal server or gateway
+you started yourself first.
+
 `e2e.sh` runs each step with its output in `e2e-logs/<step>.log`. The fake
 gateway's runs use the `zero-cost` entry of `config/models.json`, which turns
 the router's classifier off, so routing makes no model call either. Output

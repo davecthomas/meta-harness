@@ -15,7 +15,7 @@ import { CeilingRefused } from "./budget";
 import { Failed } from "../../components/Failed";
 import { moneyShort } from "../../display";
 import { sayEach } from "./sayEach";
-import { ImproveGoal } from "./ImproveGoal";
+import { ImproveGoal, useImprove } from "./ImproveGoal";
 import { IssuesPicker } from "./IssuesPicker";
 import { MadeOfStep } from "./steps/MadeOfStep";
 import { RunsStep, inMore } from "./steps/RunsStep";
@@ -96,7 +96,6 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const trackers = useMemo<Tracker[]>(() => (listed.data?.trackers ?? NO_TRACKERS).filter((t) => t.configured), [listed.data]);
   const registered = useData(api.goalRepos());
   const repos = useMemo(() => (registered.data ?? []).map((x) => x.name), [registered.data]);
-  const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   const form = useGoalForm(goal, { trackers });
   const { source, chosen, tracker, trackerSettings, label, refs, drop, statement, title, asked, viaLabel, text } = form;
   // The Self-healing system's card set everything but its budget per month and its level: its page shows what the
@@ -116,7 +115,20 @@ function ChangeForm({ goal }: { goal: Goal }) {
     input.focus();
   });
   const [picking, setPicking] = useState(false);
-  const improver = useAction();
+  const improve = useImprove({
+    statement,
+    context: {
+      ...(title.trim() ? { title: title.trim() } : {}),
+      repos: chosen,
+      ...(tracker ? { tracker } : {}),
+      ...(label.trim() ? { label: label.trim() } : {}),
+      issues: refs.map((ref) => ({ ref })).slice(0, 200),
+    },
+    onAccept: (next) => {
+      form.setStatement(next);
+      form.setStatementOwn(true);
+    },
+  });
   const picker = useAction();
   // Muxxy's reason for each repo it picked, kept for the save to send as repo_reasons.
   const [reasons, setReasons] = useState<Record<string, string>>({});
@@ -230,28 +242,14 @@ function ChangeForm({ goal }: { goal: Goal }) {
           form.setStatement(e.currentTarget.value);
           form.setStatementOwn(Boolean(e.currentTarget.value.trim()));
         }}
-        {...aiWriting(improver.busy, statement, "AI is improving it")}
+        {...aiWriting(improve.improving.busy, statement, "AI is improving it")}
         {...speaking(statement, (next) => {
           form.setStatement(next);
           form.setStatementOwn(true);
         })}
         data-testid="description"
       />
-      <ImproveGoal
-        statement={statement}
-        action={improver}
-        context={{
-          ...(title.trim() ? { title: title.trim() } : {}),
-          repos: chosen,
-          ...(tracker ? { tracker } : {}),
-          ...(label.trim() ? { label: label.trim() } : {}),
-          issues: refs.map((ref) => ({ ref })).slice(0, 200),
-        }}
-        onAccept={(next) => {
-          form.setStatement(next);
-          form.setStatementOwn(true);
-        }}
-      />
+      <ImproveGoal statement={statement} improve={improve} />
     </>
   );
 
@@ -349,7 +347,6 @@ function ChangeForm({ goal }: { goal: Goal }) {
           onMore={() => setMore((now) => !now)}
           moreLine={moreLine}
           onReviewTouched={noop}
-          systemParallel={systemParallel}
           readable={readable}
           issueSource={issueSource}
         />

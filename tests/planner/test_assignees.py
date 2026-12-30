@@ -209,7 +209,7 @@ async def test_an_original_still_unassigned_is_assigned_then_closed(monkeypatch)
 
         async def set_status(self, ref, status):
             self.order.append("close")
-            return True
+            return status
 
     async def person(goal, ref):
         return assignees.Who(who[0])

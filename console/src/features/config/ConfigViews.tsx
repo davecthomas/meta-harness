@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
-import { Alert, Stack, Text } from "@mantine/core";
+import { Alert, Anchor, Stack, Text } from "@mantine/core";
+import { Link } from "react-router-dom";
 import { AUTONOMY, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { MOST_TRIES, REMEDIES, remedySays, remedyTries } from "./remedies";
 import { isChanged, setIn, type Path } from "./staging";
 import { decimal, money, moneyWhole, percent } from "../../display";
+import { TASK_SANDBOX_INFO } from "./advanced";
 import type { SpendCeilings } from "./api";
 
 // A kind's view edits in place against a staged copy of its document. Every commit stages; nothing saves
@@ -36,9 +38,12 @@ export function changed(s: Staging, path: Path): boolean {
 // them out. The service ignores them in a stored document.
 export function droppingRemoved(s: Staging, removed: readonly string[]): Staging {
   if (!removed.some((key) => key in s.document)) return s;
-  const without = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc).filter(([key]) => !removed.includes(key)));
-  return { ...s, stage: (path, value) => s.stage([], without(setIn(s.document, path, value))) };
+  return { ...s, stage: (path, value) => s.stage([], withoutRemoved(setIn(s.document, path, value), removed)) };
 }
+
+// A document without the settings its kind no longer has.
+export const withoutRemoved = (document: Record<string, any>, removed: readonly string[]): Record<string, any> =>
+  Object.fromEntries(Object.entries(document).filter(([key]) => !removed.includes(key)));
 
 // Staged as one value: an empty list or text removes the key, so the document says nothing rather than "".
 export function stageOptional(s: Staging, path: Path, value: unknown) {
@@ -67,11 +72,12 @@ export function Reasons({ reasons }: { reasons: string[] }) {
   );
 }
 
-// The line under the parallel limit: the VM's ceiling, which a save above it is refused by.
-function ceilingLine(maxSandboxes: number | null): string {
+// The line under Task sandboxes at once: what the server, or each server together, can run, which a save above it is
+// refused by.
+function ceilingLine(maxSandboxes: number | null, servers: string): string {
   return maxSandboxes
-    ? `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run. A goal can set a lower number for itself.`
-    : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
+    ? `At most ${maxSandboxes}, the number of task sandboxes ${servers} can run.`
+    : "This deployment sets no maximum (MH_MAX_SANDBOXES).";
 }
 
 // Settings the task policy no longer has (config/kinds.py check_task_policy ignores them). system_parallel kept
@@ -152,31 +158,37 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
 
 // The reviewers are under AI models. overage: Default overage for a new goal, on Advanced, in percent; null when it is
 // not known, and the budget policy's line then names the setting.
-export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
+// autoscale: whether Muxxy adds and removes servers by itself. What they hold together is then the limit, and Task
+// sandboxes at once shows it. servers: how many servers run task sandboxes.
+export function TaskPolicyView({ policy, maxSandboxes, servers = 1, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; servers?: number; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;
+  const atOnce = autoscale ? (maxSandboxes ?? doc.max_parallel) : doc.max_parallel;
+  const theServers = servers === 1 ? "the server" : "the servers";
   return (
     <Facts
       items={[
         [
-          "Parallel tasks",
+          "Task sandboxes at once",
           <Stack gap={2}>
             <InlineField
               kind="number"
-              label="Parallel tasks"
-              value={doc.max_parallel ?? null}
+              label="Task sandboxes at once"
+              value={atOnce ?? null}
               min={1}
               max={maxSandboxes || undefined}
               decimalScale={0}
-              display={<Text size="sm" fw={600}>{doc.max_parallel} at a time, across all goals</Text>}
+              display={<Text size="sm" fw={600}>{atOnce}, across all goals</Text>}
               changed={changed(s, ["max_parallel"])}
               reasons={s.reasons("max_parallel")}
-              readOnly={s.readOnly}
+              readOnly={s.readOnly || autoscale}
               onCommit={(v) => s.stage(["max_parallel"], v)}
             />
-            <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes)}</Text>
+            <Text size="sm" c="dimmed">
+              {autoscale ? <>Auto-scaling sets this to what {theServers} can run. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes, theServers)}
+            </Text>
           </Stack>,
-          "How many tasks run at the same time across all goals.",
+          `${TASK_SANDBOX_INFO} This is the most in use at the same time. Each run uses one. A task between its runs uses none.`,
         ],
         [
           "Modes users may pick",

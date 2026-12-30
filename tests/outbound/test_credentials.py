@@ -118,6 +118,19 @@ def test_each_key_of_a_variable_that_holds_several_is_redacted(monkeypatch):
     assert found == {credentials.OWN: 3}
 
 
+def test_a_text_shown_as_written_since_the_pass_left_none_of_it_is_redacted_all_the_same(monkeypatch):
+    async def emptied(texts, transport=None, **how):
+        return [writing.Outcome(text="", before=t, kept=True, emptied=True) for t in texts]
+
+    monkeypatch.setattr(writing, "check_all", emptied)
+    _policy(monkeypatch, {"credential_redaction": True})
+    assert asyncio.run(outbound.plain([f"The log shows {GH_TOKEN}."])) == ["The log shows [redacted]."]
+    assert outbound.as_written(f"The log shows {GH_TOKEN}.") == "The log shows [redacted]."
+
+    _policy(monkeypatch, {"credential_redaction": False})
+    assert outbound.as_written(f"The log shows {GH_TOKEN}.") == f"The log shows {GH_TOKEN}."
+
+
 def test_a_redaction_that_fails_stops_the_post(monkeypatch):
     _policy(monkeypatch, {"credential_redaction": True})
 

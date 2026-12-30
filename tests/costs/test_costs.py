@@ -141,6 +141,8 @@ def clean():
         conn.execute("DELETE FROM costs.hourly_cost")
         conn.execute("DELETE FROM costs.harvest")
         conn.execute("DELETE FROM costs.counted_event")
+        conn.execute("DELETE FROM costs.calls_counted_from")
+        conn.execute("DELETE FROM planner.model_spend")
 
 
 class Events:
@@ -177,7 +179,7 @@ class Tasks:
     def list(self, statuses=None, goal_id=None, limit=100):
         return []
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         return {"tasks": [], "total": 0, "offset": offset, "limit": limit}
 
 
@@ -892,6 +894,8 @@ def test_an_admins_harvest_now_saves_every_users_costs_and_those_of_no_goal(clea
     assert harvested.json()["harvested"] == {
         "model": 4,
         "model_hours": 4,
+        "calls": 0,
+        "call_hours": 0,
         "gateway": 0,
         "gateway_hours": 0,
         "runs": 0,
@@ -1022,7 +1026,9 @@ def test_an_answer_and_the_tasks_facts_are_kept_until_the_next_harvest(counted):
     client, gathered = counted
     first = client.get("/v1/costs", params=SPAN).json()
     with db.connect(autocommit=True) as conn:
-        store.record(conn, [store.Cost(day=date(2026, 11, 10), source="model", item="task", usd=Decimal("1.00"))])
+        store.add(
+            conn, "model", [store.Cost(day=date(2026, 11, 10), source="model", item="task", usd=Decimal("1.00"))], 0
+        )
     again = client.get("/v1/costs", params=SPAN).json()
     assert again == first and len(gathered) == 1, "the same question between harvests is answered from what was kept"
     other = client.get("/v1/costs", params={**SPAN, "group_by": "model"}).json()
@@ -1223,8 +1229,9 @@ def test_cost_per_active_user_divides_the_total_by_the_days_each_user_spent_on_a
         )
 
     with db.connect(autocommit=True) as conn:
-        store.record(
+        store.add(
             conn,
+            "model",
             [
                 spend(1, "a@example.com", "5"),
                 spend(2, "a@example.com", "5"),
@@ -1233,6 +1240,7 @@ def test_cost_per_active_user_divides_the_total_by_the_days_each_user_spent_on_a
                 spend(2, "muxxy", "5"),
                 spend(3, "", "5", goal=""),
             ],
+            0,
         )
     app = FastAPI()
     plain_words.install_scrubber(app)

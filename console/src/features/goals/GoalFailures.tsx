@@ -10,7 +10,7 @@ const FAILED = ["failed", "review_unresolved"];
 // that the planner refused. Said as history, with no button. Not one the goal set aside, nor one with no card
 // (hasCard): a split issue whose parts ran in its place.
 export function leftUnfinished(issues: IssueProgress[]): IssueProgress[] {
-  return issues.filter((i) => !i.set_aside && hasCard(i)).filter((i) => i.refused_reason || i.task_waiting_on || (i.task_status !== null && FAILED.includes(i.task_status)));
+  return issues.filter((i) => !i.set_aside && hasCard(i)).filter((i) => i.refused_reason || (i.task_waiting_on && i.task_waiting_on !== "sandbox") || (i.task_status !== null && FAILED.includes(i.task_status)));
 }
 
 // The asked-about issues by what went wrong: those that failed the same way are one group. One with nothing

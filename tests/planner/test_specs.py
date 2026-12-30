@@ -169,7 +169,7 @@ def test_no_goal_works_on_an_epic_muxxy_made_and_it_is_done_once_its_goal_is_met
         if refusing and ref == tracker.epics[0].ref:
             raise TrackerError("its workflow has no move to Done. Move it in Jira", retryable=False)
         moved.append((ref, status))
-        return True
+        return status
 
     tracker.set_status = set_status
     goal = _goal(client, modality="feature", create_epic=True)
@@ -238,8 +238,8 @@ def test_a_specification_that_cannot_be_used_is_refused_saying_what_to_send(worl
         assert made.status_code == 422, made.text
         return str(made.json()["detail"])
 
-    assert "send one of the two" in refused({"name": "a.md", "text": "x", "ref": empty})
-    assert "send one of the two" in refused({"name": "a.md"})
+    assert "send one of the three" in refused({"name": "a.md", "text": "x", "ref": empty})
+    assert "send one of the three" in refused({"name": "a.md"})
     assert "needs a name" in refused({"text": "Build it."})
     assert "has no description to plan from" in refused({"ref": empty})
     missing = refused({"ref": f"github:{REPO}#1"})
@@ -414,6 +414,7 @@ def test_an_issue_the_goal_signed_counts_as_its_own_though_no_plan_recorded_it(w
 
 
 def test_an_issue_left_open_says_why_and_closing_fits_work_that_will_not_be_done():
+    from meta_harness import said
     from meta_harness.planner import cancel_issues
 
     link = {"ref": "jira:VL-1", "state": "open", "content_hash": "same"}
@@ -424,6 +425,9 @@ def test_an_issue_left_open_says_why_and_closing_fits_work_that_will_not_be_done
     why, suggested = cancel_issues.left_why(aside, [aside])
     assert suggested == "close" and why["raw"] == aside["set_aside"]
     assert why["text"] == "Muxxy set it aside before any task took it, and the goal went on without it."
+    canceled = {"ref": "jira:VL-3", "state": "open", "task_id": "t-1", "set_aside": said.TASK_CANCELED}
+    why, suggested = cancel_issues.left_why(canceled, [canceled])
+    assert (why["text"], suggested) == ("Its task was canceled, and the goal went on without it.", None)
     # Work another goal could still take suggests nothing.
     for other in ({"task_id": "t-1"}, {"held_reason": "sized large"}, {}, {"task_id": "t-1", "set_aside": "review"}):
         assert cancel_issues.left_why({"ref": "jira:VL-4", "state": "open", **other}, [])[1] is None

@@ -15,6 +15,7 @@ import { readNow } from "../../data";
 import { dateTimeWithZone, number } from "../../display";
 import { approvers, whyHeld } from "./approvalWords";
 import { useShownChange } from "./shownChange";
+import { PullFinding, repoOf } from "./PullFinding";
 import { offers } from "./TaskManagerPanel";
 import { TASK } from "./taskCommands";
 
@@ -132,9 +133,7 @@ function facts(task: Task, data: Shown, may: boolean, sentBack: boolean): [strin
   return rows.map(([label, value]) => [label, typeof value === "string" ? <Text size="sm">{value}</Text> : value]);
 }
 
-interface Finding { path?: string | null; line?: number | null; body?: string }
-
-function Verdict({ icon: Icon, color, says, link, summary, findings = [] }: { icon: Icon; color: string; says: string; link?: ReactNode; summary?: string; findings?: Finding[] }) {
+function Verdict({ icon: Icon, color, says, link, summary, children }: { icon: Icon; color: string; says: string; link?: ReactNode; summary?: string; children?: ReactNode }) {
   return (
     <Stack gap={4}>
       <Group gap={6} wrap="nowrap" align="flex-start">
@@ -145,11 +144,7 @@ function Verdict({ icon: Icon, color, says, link, summary, findings = [] }: { ic
         </Group>
       </Group>
       {summary && <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><AsWritten>{summary}</AsWritten></Text>}
-      {findings.map((finding, i) => (
-        <Text key={i} size="sm" style={{ overflowWrap: "anywhere" }}>
-          {finding.path && <Code>{finding.path}{finding.line ? `:${finding.line}` : ""}</Code>} <AsWritten>{finding.body ?? ""}</AsWritten>
-        </Text>
-      ))}
+      {children}
     </Stack>
   );
 }
@@ -170,8 +165,8 @@ function Review({ taskId, data }: { taskId: string; data: Shown }) {
     <>
       {!review && <Verdict icon={IconCircleDashed} color={NONE} says="Muxxy has not reviewed it yet" />}
       {review && passed && <Verdict icon={IconCircleCheck} color={GOOD} says={older ? `Muxxy's review passed${older}` : "Muxxy's review passed"} link={link} summary={review.summary} />}
-      {review && !passed && <Verdict icon={IconAlertTriangle} color={BAD} says={`Muxxy's review left ${plural(open.length, "finding")}${older ? ` on${older}` : ""}`} link={link} summary={review.summary} findings={open} />}
-      {security && <Verdict icon={security.passed ? IconCircleCheck : IconAlertTriangle} color={security.passed ? GOOD : BAD} says={security.passed ? `${secured} passed${which}` : `${secured} refused${which || " it"}`} summary={security.summary} findings={security.passed ? [] : security.findings} />}
+      {review && !passed && <Verdict icon={IconAlertTriangle} color={BAD} says={`Muxxy's review left ${plural(open.length, "finding")}${older ? ` on${older}` : ""}`} link={link} summary={review.summary}>{open.map((f, i) => <PullFinding key={i} finding={f} repo={repoOf(data.pr_url)} commit={review.head_sha} />)}</Verdict>}
+      {security && <Verdict icon={security.passed ? IconCircleCheck : IconAlertTriangle} color={security.passed ? GOOD : BAD} says={security.passed ? `${secured} passed${which}` : `${secured} refused${which || " it"}`} summary={security.summary}>{!security.passed && security.findings.map((f, i) => <PullFinding key={i} finding={f} />)}</Verdict>}
     </>
   );
 }

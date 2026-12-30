@@ -108,9 +108,23 @@ The `submit_review` fields, for a document:
     Leave it out for a problem with the whole document.
   - `line`: the first numbered line it is about. Leave it out for a problem with the whole document.
   - `blocking`: true or false, by the test above.
+  - `purpose`: what this part of the document promises the people who will use the result.
+  - `problem`: what a person would see go wrong if someone built the work as the document says.
+  - `fix`: for a `Fix:`, what to change in the document. For a `Question:`, what the author must choose
+    between.
   - `body`: the kind in square brackets, one of `[quality]`, `[coherence]`, `[completeness]`, `[risk]`.
     Then what is wrong, in one or two sentences, naming the line, section or code that shows it. Then a
     new line that starts `Fix:` with the new text, or `Question:` with the choice.
+  - `options`: for a finding that ends in `Question:`, the two to four answers you see. Leave it out for
+    any other finding. The question in `body` still names them. For each:
+    - `answer`: the answer, eight words at most, said as what happens.
+    - `changes`: what choosing it changes, in one plain sentence.
+    - `keeps`: true when it adds or removes no feature, user, setting, stage or requirement of the
+      document. Otherwise false.
+  - `recommended`: the number of the option that keeps what the document promises best, counting from 1.
+    It is advice, and the author still chooses. Leave it out when no option keeps it all.
+  - `recommended_why`: with `recommended`, why you chose that option, in one plain sentence. Say what the author keeps
+    by it, or what it costs them, such as "Support can still help a locked-out user, at the cost of one more role."
 - `previous`: on a second review, each earlier finding's id with whether the document now settles it.
 
 ## On a second review

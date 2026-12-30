@@ -102,9 +102,14 @@ def released(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:
     return True
 
 
+def waits(goal: dict[str, Any]) -> bool:
+    """Whether the goal, as it is now, is paused and waits for others."""
+    return goal["status"] == "paused" and bool(goal.get("start_after"))
+
+
 def waiting(conn: psycopg.Connection) -> list[dict[str, Any]]:
     """The paused goals that wait for others, whether or not those have ended."""
-    return [goal for goal in store.list_goals(conn, ["paused"]) if goal.get("start_after")]
+    return [goal for goal in store.list_goals(conn, ["paused"]) if waits(goal)]
 
 
 def plannable(conn: psycopg.Connection, goal: dict[str, Any]) -> bool:

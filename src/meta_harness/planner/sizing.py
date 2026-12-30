@@ -49,7 +49,7 @@ from meta_harness import spend
 from meta_harness import charter, db, issue_text, outbound, retrying
 from meta_harness.events.client import Events, stable_event_id
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import copies, split_rule, store
+from meta_harness.planner import copies, link_changes, split_rule, store
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
@@ -148,19 +148,22 @@ class Sized:
     doubts: list[dict[str, str]] = field(default_factory=list)
     model: str = ""
     usd_cost: str = "0"
+    # The model call that cost it (ai.Answer.call), for its event alone.
+    request_id: str = ""
 
     def record(self, issue: Issue) -> dict[str, Any]:
         """What the issue link keeps: the sizing, and the issue's paths and checks, for the split drafts."""
-        return {**asdict(self), "paths": list(issue.paths), "checks": list(issue.checks)}
+        kept = {key: value for key, value in asdict(self).items() if key != "request_id"}
+        return {**kept, "paths": list(issue.paths), "checks": list(issue.checks)}
 
 
 Sizer = Callable[[Issue], Awaitable[Sized | None]]
 
 
 def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: str | None = None) -> None:
-    """Records a sizing the model answered as `issue_sized`, the event the cost harvest counts its cost from
-    (costs/model_source.py). The sweep, a plan's drafts and Fix with AI each call it once the sizer answers,
-    whether or not the issue is still the goal's: the call was paid for either way.
+    """Records a sizing the model answered as `issue_sized`, with what it cost. The sweep, a plan's drafts and Fix with
+    AI each call it once the sizer answers, whether or not the issue is still the goal's: the call was paid for either
+    way.
 
     Each paid sizing is an event of its own. Its id holds when it was recorded (stable_event_id's since), so a
     sizing done again, after a planner restart or once the issue was taken in again, is not dropped as a copy
@@ -177,6 +180,7 @@ def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: st
             "split": sized.split,
             "model": sized.model,
             "usd_cost": sized.usd_cost,
+            "request_id": sized.request_id,
         },
         actor="planner",
         task_id=task_id,
@@ -194,24 +198,27 @@ async def save(events: Events, goal_id: str, ref: str, repo: str, issue: Issue, 
     The event is recorded whether or not the save happened or failed, since the goal paid for the sizing, and after
     the save, so a page the event sends to read again finds the new size."""
     try:
-        return await saved(goal_id, ref, repo, issue, sized.record(issue))
+        return await saved(events, goal_id, ref, repo, issue, sized.record(issue))
     finally:
         emit_sized(events, ref, goal_id, sized)
 
 
-async def saved(goal_id: str, ref: str, repo: str, issue: Issue, record: dict[str, Any]) -> dict[str, Any] | None:
+async def saved(
+    events: Events, goal_id: str, ref: str, repo: str, issue: Issue, record: dict[str, Any]
+) -> dict[str, Any] | None:
     """Saves a sizing RECORD (Sized.record) on the goal's link to the issue, as `save` does, and records no
     `issue_sized`: for a sizing recorded when it was paid for, such as the one the issue builder kept as it filed
     the issue (filings.sizing_of). Returns the record saved; None when nothing was saved."""
     record = {**record, "updated_at": issue.updated_at, "text_hash": copies.text_hash(issue.title, issue.body)}
     title, labels = issue.title[:300], list(dict.fromkeys(issue.labels))
     done = await asyncio.to_thread(
-        _save_sizing, ref, goal_id, repo, issue.depends_on, str(record["size"]), record, title, labels
+        _save_sizing, events, ref, goal_id, repo, issue.depends_on, str(record["size"]), record, title, labels
     )
     return record if done else None
 
 
 def _save_sizing(
+    events: Events,
     ref: str,
     goal_id: str,
     repo: str,
@@ -223,8 +230,11 @@ def _save_sizing(
 ) -> bool:
     """Saves the issue's sizing on the goal's link. False when nothing was saved: another goal holds the issue,
     or an operator removed it."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
+        done = store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels, changed)
+    link_changes.record(events, changed, "planner")
+    return done
 
 
 @cache
@@ -368,8 +378,8 @@ async def size_issue(
         break
     if answer is None:
         raise SizingError("the model did not finish (length)")
-    data, result = answer.data, answer.raw
-    sized = parse(data, issue, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0"))
+    sized = parse(answer.data, issue, f"{config['engine']}:{config['model']}", answer.usd)
+    sized.request_id = answer.call.request_id
     return await _written(sized)
 
 

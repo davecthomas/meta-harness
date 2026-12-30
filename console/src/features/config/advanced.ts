@@ -33,6 +33,8 @@ export interface AdvancedSetting {
   zero?: string;
   // For a choice: what one value is, which a name off the list is said to be no such of ("time zone").
   what?: string;
+  // For a choice: whose list it is, such as "Machine prices". Muxxy's own when left out.
+  where?: string;
 }
 
 export interface AdvancedSection {
@@ -40,6 +42,9 @@ export interface AdvancedSection {
   title: string;
   settings: AdvancedSetting[];
 }
+
+// What a task sandbox is: the info beside each number of them, on Scale and cost, User statistics, Task policy and here.
+export const TASK_SANDBOX_INFO = "A task sandbox is where Muxxy works on one task. More task sandboxes mean more tasks worked on at the same time.";
 
 export const ADVANCED_SECTIONS: AdvancedSection[] = [
   {
@@ -76,6 +81,12 @@ export const ADVANCED_SECTIONS: AdvancedSection[] = [
       { key: "failed_run_days", label: "Days Muxxy keeps a failed run's folder", type: "days", tip: "How long Muxxy keeps the run folder of a failed task after its last change. A retry in that time goes on from the work it kept." },
       { key: "egress_check_run_days", label: "Days Muxxy keeps a failed egress check's folder", type: "days", tip: "How long Muxxy keeps an egress check's folder after its last change." },
       { key: "sandbox_services", label: "Database beside every run", type: "switch", tip: "Whether each run gets a database of its own beside it." },
+      { key: "autoscale_minutes", label: "Minutes work must want a task sandbox to count", type: "whole_number", per: "minutes", tip: "How many minutes in a row work must want a number of task sandboxes before Muxxy counts it. Scale and cost shows how many servers that calls for." },
+      { key: "autoscale_repeat_days", label: "Days a level must be reached", type: "whole_number", per: "days", tip: "On how many days work must want that many task sandboxes. Two days next to each other count once. At 1, one busy day is enough." },
+      { key: "autoscale_days", label: "Days of demand Muxxy reads", type: "days", tip: "How many days back Muxxy reads, today included. It removes a server only when it has a record of each of them." },
+      { key: "autoscale_spare_percent", label: "Spare room on the servers", type: "percent", tip: "How much room Muxxy keeps beside what the work wanted, rounded up to a whole task sandbox. At 15%, work that wanted 11 task sandboxes gets servers that can run at least 13." },
+      { key: "autoscale", label: "Auto-scaling", type: "switch", tip: "Whether Muxxy adds a server for task sandboxes when its work needs one, and removes one it no longer needs. Running tasks keep going. While this is on, Muxxy may use every task sandbox the servers can run." },
+      { key: "added_servers_month_usd", label: "Most to spend on added servers per month", type: "whole_dollars", per: "per month", tip: "The most the servers Muxxy adds for task sandboxes may cost together, at the prices in Machine prices. Muxxy adds no server past it. When it is less than they cost now, Muxxy removes servers until the rest fit." },
     ],
   },
   {
@@ -110,4 +121,15 @@ export const ISSUE_SIZES = ["small", "medium", "large"];
 // Where `/config?kind=advanced&field=<key>` lands: the setting's row.
 export function advancedRowId(key: string): string {
   return `advanced-${key}`;
+}
+
+// Settings that are gone, which a saved document may still name (advanced.py REMOVED): the sizes auto-scaling once kept
+// the main server between. The next save drops them.
+export const ADVANCED_REMOVED = ["autoscale_ceiling", "autoscale_floor"];
+
+// One setting, by its key, for a page that shows its field away from the Advanced tab.
+export function advancedSetting(key: string): AdvancedSetting {
+  const found = ADVANCED_SECTIONS.flatMap((section) => section.settings).find((setting) => setting.key === key);
+  if (!found) throw new Error(`The Advanced tab has no setting ${key}.`);
+  return found;
 }

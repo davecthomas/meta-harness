@@ -1,6 +1,6 @@
 # Created by the meta-harness in run t-c74b0c748e22:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""The sweep records the issues a blocked task still waits for (planner/sweep.py `_release_unblocked`)."""
+"""The sweep records the issues a blocked task still waits for (planner/sweep.py `_refresh_one`)."""
 
 import pytest
 

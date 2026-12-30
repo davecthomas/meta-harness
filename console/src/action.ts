@@ -106,8 +106,8 @@ function failure(err: unknown): Failure {
 // Runs a send and shows its answer. With no answer, the store reads again all the send would change, so a part
 // that shows a store's read shows which happened. When the store forgets before the answer comes (a test that
 // ended), the answer changes nothing in the store that follows.
-async function carry<T>(described: Send<T>): Promise<T> {
-  const ends = untilForgotten();
+async function carry<T>(described: Send<T>, ends: AbortSignal): Promise<T> {
+  ends.throwIfAborted();
   let answer: T;
   try {
     answer = await transmit(described, ends);
@@ -119,10 +119,9 @@ async function carry<T>(described: Send<T>): Promise<T> {
     throw err;
   }
   if (!ends.aborted) await sent(described.about, answer);
+  ends.throwIfAborted();
   return answer;
 }
-
-const run: Run = carry;
 
 // What a press made while another is carried out did: nothing.
 const STILL_BUSY = unsent("Muxxy is still doing the last thing you asked.", "Wait for it to finish, then try again.");
@@ -144,7 +143,9 @@ export function useAction(): Action {
     setBusy(true);
     setFailed(null);
     try {
-      await handler(run);
+      // A second send from this press must never run as the next person.
+      const ends = untilForgotten();
+      await handler((described) => carry(described, ends));
       return null;
     } catch (err) {
       const why = failure(err);

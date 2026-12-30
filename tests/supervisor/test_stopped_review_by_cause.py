@@ -34,7 +34,6 @@ OUTSIDE_ENDS = (
     "GatewayUnavailable",
     "PlannerUnavailable",
     "BudgetUnavailable",
-    "needs_work",
 )
 # Each cause a review loop stops on, one row each: the kind that records it, whether the review left findings
 # standing, and what the Task Manager does at Standard with tries left and with none (its step, or the situation a
@@ -64,6 +63,8 @@ TABLE: dict[str, tuple[str, bool, str, str]] = {
     "NoModelKey": ("fix_unfinished", False, "needs_model_key", "needs_model_key"),
     "GrantMissing": ("fix_unfinished", False, "needs_github_app_permission", "needs_github_app_permission"),
     "RepoNotInstalled": ("fix_unfinished", False, "needs_github_app", "needs_github_app"),
+    # Its work needs another change merged first: it waits for that change, and with no tries left a person is asked.
+    "needs_work": ("needs_work", False, "wait", "waits_for_work_stale"),
     # A problem outside the task: back to review while tries are left, then a person, with Retry first.
     **{end: ("fix_unfinished", False, "review", ENDED) for end in OUTSIDE_ENDS},
     # A review run that gave no verdict for a reason of its own: Muxxy reviews again, then asks.
@@ -153,6 +154,7 @@ def _facts(task: dict, **more: object) -> Facts:
         failure=read.kind,
         permission=read.permission or "",
         lift=failures.lift_of(task),
+        unmerged=read.unmerged,
         cause=cause,
         cause_facts=named if cause in failures.CHECK_CAUSES else (),
         drives_left=True,

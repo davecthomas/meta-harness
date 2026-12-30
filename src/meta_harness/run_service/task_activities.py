@@ -16,12 +16,14 @@ import asyncio
 import dataclasses
 import re
 from decimal import Decimal
+from typing import NamedTuple
 
 from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness import code_hosts, db, outside, said
+from meta_harness import code_hosts, db, outside, remote, said
+from meta_harness.events import client as events_client
 from meta_harness.run_service import events, goal_grants
 from meta_harness.run_service.shared import (
     AttemptRecord,
@@ -102,22 +104,38 @@ def _task_api_error(err: TaskApiError) -> ApplicationError:
     return ApplicationError(str(err), type="TaskApiError", non_retryable=err.status in (401, 403, 404, 409, 422))
 
 
-def _spend_limit(task: dict) -> str:
-    """The task's spend limit as its workflow starts: its own, else Task spend limit with no size on the Advanced
-    settings, and never more than the task policy's ceiling for one task. Under the budget policy `track` a task's
-    own limit does not stop it, so it gets the ceiling: no task runs without a spend limit."""
+class Limits(NamedTuple):
+    """What the configuration says of a task's spend limit: the most one task may spend, the limit of a task with none of
+    its own, and whether the budget policy only tracks what is spent."""
+
+    ceiling: Decimal
+    no_size: Decimal
+    tracks: bool
+
+
+def limits() -> Limits:
     from meta_harness.config import advanced
     from meta_harness.config import store as config_store
 
-    ceiling = config_store.task_spend_ceiling()
     # Read for every task, so a fallback the worker listed clears at the next task it loads after a fix.
-    no_size = advanced.no_size_limit()
-    if config_store.budget_policy(fresh=True) == "track":
-        return f"{ceiling:.2f}"
+    ceiling, no_size = config_store.task_spend_ceiling(), advanced.no_size_limit()
+    return Limits(ceiling, no_size, config_store.budget_policy(fresh=True) == "track")
+
+
+def limit_of(task: dict, said: Limits) -> str:
+    """The task's spend limit as its workflow starts: its own, else Task spend limit with no size on the Advanced
+    settings, and never more than the task policy's ceiling for one task. Under the budget policy `track` a task's
+    own limit does not stop it, so it gets the ceiling: no task runs without a spend limit."""
+    if said.tracks:
+        return f"{said.ceiling:.2f}"
     if not task["max_usd"]:
-        return f"{no_size:.2f}"
+        return f"{said.no_size:.2f}"
     own = Decimal(str(task["max_usd"]))
-    return f"{min(own, ceiling):.2f}" if own > ceiling else str(task["max_usd"])
+    return f"{min(own, said.ceiling):.2f}" if own > said.ceiling else str(task["max_usd"])
+
+
+def _spend_limit(task: dict) -> str:
+    return limit_of(task, limits())
 
 
 def _less_carried(limit: str, task: dict) -> str:
@@ -236,6 +254,10 @@ async def set_task_status(request: TaskStatusRequest) -> str:
     fields: dict = {"pr_url": request.pr_url} if request.pr_url else {}
     if request.reason_kind:
         fields.update(reason_kind=request.reason_kind, reason_facts=request.reason_facts or {})
+    if request.waiting_on is not None:
+        fields["waiting_on"] = request.waiting_on
+    if request.pull_head and request.work_sha:
+        fields.update(pull_head=request.pull_head, work_sha=request.work_sha)
     try:
         task = await asyncio.to_thread(
             lambda: _tasks().set_status(request.task_id, request.status, request.reason or None, **fields)
@@ -296,10 +318,22 @@ async def record_route(record: RouteRecord) -> None:
 def _insert_run(record: AttemptRecord) -> None:
     a, h = record.attempt, record.harness
     with db.session(autocommit=True) as conn, conn.transaction():
+        # When the run worked, what it started from, what it was allowed and the turns it finished, kept beside its cost
+        # as it started and as it stopped (activities._keep_start and _keep_end).
+        kept = conn.execute(
+            "SELECT started_at, stopped_at, base_sha, limits, turns, earlier_turns "
+            "FROM run_service.run_cost WHERE run_id = %s",
+            (a.run_id,),
+        ).fetchone()
+        started, stopped, base, limits, turns, earlier = kept or (None,) * 6
+        # A run taken up again on a new harness server counts from none there, and its result says only those turns.
+        goes = [count for count in (h.turns if h else turns, earlier) if count is not None]
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
-            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review, "
+            "started_at, stopped_at, base_sha, limits, ended_on) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (id) DO NOTHING",
             (
                 a.run_id,
                 record.task_id,
@@ -312,12 +346,17 @@ def _insert_run(record: AttemptRecord) -> None:
                 a.detail,
                 h.status if h else None,
                 h.end_reason if h else None,
-                h.turns if h else None,
+                sum(goes) if goes else None,
                 h.tokens_in if h else None,
                 h.tokens_out if h else None,
                 Decimal(a.spent_usd),
                 Jsonb(h.files_changed if h else []),
                 a.pr_review,
+                started,
+                stopped,
+                base,
+                Jsonb(limits) if limits is not None else None,
+                record.ended_on or None,
             ),
         )
 
@@ -349,30 +388,37 @@ async def record_attempt(record: AttemptRecord) -> None:
     await asyncio.to_thread(_insert_run, record)
     # Appended now, not queued: a goal's spend is summed from these events, so one lost with a worker would be
     # money no limit counts. A failure fails the activity, which Temporal retries; the stable id keeps one event.
-    await asyncio.to_thread(
-        events.append,
-        "attempt_finished",
-        attempt_finished(record),
-        schema_version=attempt_version(a.decision),
-        task_id=record.task_id,
-        run_id=a.run_id,
-        event_id=events.stable_id(a.run_id, "attempt_finished"),
-    )
+    try:
+        await asyncio.to_thread(
+            events.append,
+            "attempt_finished",
+            attempt_finished(record),
+            schema_version=attempt_version(a.decision),
+            task_id=record.task_id,
+            run_id=a.run_id,
+            event_id=events.stable_id(a.run_id, "attempt_finished"),
+        )
+    except remote.Refused as err:
+        if not events_client.may_pass(err):
+            raise
+        # An outage longer than the call's own tries. Left as it is, Temporal would not try it again (errors_interceptor).
+        raise ApplicationError(str(err), type="EventsUnavailable") from err
     # Only once the event is stored is the spend counted as spent, so the goal holds its grant back till then.
     await asyncio.to_thread(goal_grants.release, record.task_id)
     # Last, so a retry of this activity after a failure above counts the run once.
-    observe_models(record)
+    await observe_models(record)
 
 
 # The systems a run's model calls go through. They happen inside the run's sandbox, out of the control plane's sight.
 MODEL_SYSTEMS = ("model_gateway", "model_provider")
 
 
-def observe_models(record: AttemptRecord) -> None:
+async def observe_models(record: AttemptRecord) -> None:
     """What a run's record shows of the model gateway and the model provider (outside.py), the only place the
     control plane sees them. A run that ended on their failure counts as a give-up of the system its error names,
     so enough of them put it down: the scheduler starts no run into it, and a task it failed waits for it and runs
-    once more when it is back. A run whose model answered counts as both systems answering. A call the gateway
+    once more when it is back. A run whose model answered counts as both systems answering, whether or not this
+    worker saw them give up (outside.answered): one that restarted during the outage did not. A call the gateway
     refused for good names no system (outside.classify), so one task's own bad request puts nothing down."""
     harness = record.harness
     if harness is None:
@@ -383,8 +429,7 @@ def observe_models(record: AttemptRecord) -> None:
             outside.gave_up(system, harness.error or harness.end_reason)
         return
     if harness.tokens_out > 0:
-        for system in MODEL_SYSTEMS:
-            outside.worked(system)
+        await outside.answered(*MODEL_SYSTEMS)
 
 
 @activity.defn

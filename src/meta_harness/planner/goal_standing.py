@@ -4,14 +4,18 @@ A goal's status says what a person set it to, or what the planner found. It does
 getting anywhere. This reads that from two things, each decided in one place: whether any of its current tasks
 moves (`actions.moving`, the rule the goal's needs use too) and what it needs from a person (the needs list,
 planner/needs.py). So the goal's banner and its list of needs never disagree: the banner says the goal waits on
-you exactly when nothing moves and the list asks for something (docs/specs/needs-one-place.md, "One decider").
+you exactly when nothing moves and the list asks for something.
+
+`of_goal` reads both for one goal. The goal's page and the planner's updates (updates.py) take the standing from it, so
+an update says no more than the banner beside it does.
 """
 
-from dataclasses import dataclass
+import functools
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from meta_harness import outside, said
-from meta_harness.planner import actions, needs as needs_list
+from meta_harness import access_levels, outside, owners, said
+from meta_harness.planner import actions, muxxy_devs, needs as needs_list
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
 # What a goal's standing can be.
@@ -55,13 +59,15 @@ class OfStage:
     of the stage's need, the reason and step while that need waits on its owner, the reason and step while Muxxy works
     (said.stage), and the stage's name, which the standing serves so the goal's page draws it at its top. merge: the
     reason and step while the pull request that fixes the document waits for its owner's merge, or None when the
-    stage has no such pull request."""
+    stage has no such pull request. others: the reason and step while another need of the stage waits on its owner, by
+    its action."""
 
     action: str
     waits: tuple[str, str]
     works: tuple[str, str]
     name: str = ""
     merge: tuple[str, str] | None = None
+    others: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -122,8 +128,9 @@ def of(
     if status == "reviewing":
         asked = needs()
         named = stage.name if stage is not None else ""
-        if stage is not None and any(need["action"] == stage.action for need in asked):
-            return _standing("needs_you", *stage.waits, moving, system, named)
+        waits = {stage.action: stage.waits, **stage.others} if stage is not None else {}
+        if own := next((waits[need["action"]] for need in asked if need["action"] in waits), None):
+            return _standing("needs_you", *own, moving, system, named)
         # A need of one of its tasks: most often the merge of the pull request that fixes its document, which waits
         # on its owner at Chill and Standard, and at every level when it changes another file. The line names it and
         # draws its button: the merge in the stage's words, any other in its need's.
@@ -173,6 +180,24 @@ def of(
     if theirs := left_to_sysadmin():
         return _standing("waits_sysadmin", *WAITS_SYSADMIN[theirs])
     return _standing("idle", "it has no task in progress and nothing waits on you", "", 0)
+
+
+def of_goal(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """The goal's standing (of) for the person reading it, from its row and its open tasks (membership.current, in
+    rules.OPEN_STATUSES): what the stage it works, its needs and its stop say is read here."""
+    # The stages import this module for what they say of a standing (OfStage, Stopped).
+    from meta_harness.planner import stages
+
+    return of(
+        goal["status"],
+        tasks,
+        functools.partial(needs_list.of_goal, goal, tasks),
+        stages.standing(goal, tasks),
+        stages.stopped(goal),
+        goal.get("sysadmin_stop_reason"),
+        owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
+        functools.partial(needs_list.left_to_sysadmin, goal, tasks),
+    )
 
 
 def waits_on(tasks: list[dict[str, Any]]) -> str | None:

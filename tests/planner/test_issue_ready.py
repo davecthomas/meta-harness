@@ -170,18 +170,19 @@ def test_a_draft_that_cannot_be_completed_is_not_filed_and_its_next_paid_try_wai
     assert filings.kept(draft.key)["not_completed"] is None
 
 
-def test_the_wait_doubles_up_to_a_day(calls):
+@pytest.mark.parametrize("tries", [9, 60])
+def test_the_wait_doubles_up_to_a_day(calls, tries: int):
     tracker, events, draft = WritingTracker(), Events(), _draft()
     calls.fail = completing.FixError("The model did not finish (length).")
     text = copies.text_hash(draft.title, draft.body)
     past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     filings._start(draft.key, REPO, "")
-    filings.keep(draft.key, not_completed={"reason": "", "do": "", "tries": 9, "text": text, "next_at": past})
+    filings.keep(draft.key, not_completed={"reason": "", "do": "", "tries": tries, "text": text, "next_at": past})
 
     with pytest.raises(issue_builder.Incomplete) as raised:
         _write(draft, tracker, events)
 
-    assert raised.value.later == "in 24 hours" and filings.kept(draft.key)["not_completed"]["tries"] == 10
+    assert raised.value.later == "in 24 hours" and filings.kept(draft.key)["not_completed"]["tries"] == tries + 1
 
 
 def test_a_failure_with_its_own_next_step_says_it_in_place_of_the_wait(calls):

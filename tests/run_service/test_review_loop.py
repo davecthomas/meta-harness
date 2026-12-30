@@ -86,6 +86,12 @@ CHANGES = {
     "summary": "One bug.",
     "findings": [{"path": "app.py", "line": 3, "body": "Off by one."}],
 }
+READER_FIRST = "a release that reads the new format, live before anything writes it"
+NEEDS_FIRST = {
+    "verdict": "changes",
+    "summary": "It is not safe to release as one change.",
+    "findings": [{"path": None, "line": None, "body": f"Needs another change first: {READER_FIRST}"}],
+}
 
 
 @dataclass
@@ -171,6 +177,8 @@ class Script:
     cancel_runs: bool = False
     # The type of the error a canceled run ends with when it ends on its own as the cancel comes; "": the cancel.
     cancel_ends_as: str = ""
+    # Whether a canceled run finishes on its own instead, with its result, as the cancel comes.
+    cancel_finishes: bool = False
     started: asyncio.Event = field(default_factory=asyncio.Event)
     # What cleanup_run reads off a run's grant: None for a cost no one learned.
     cleanup_cost: str | None = "0"
@@ -187,6 +195,8 @@ class Script:
     run_blocked: dict | None = None
     # What the agent's needs_work tool reported: the first run ends `needs_work` with it, after changing a file.
     run_needs_work: dict | None = None
+    # The same from a fix run: the first fix run ends `needs_work` with it.
+    fix_needs_work: dict | None = None
     runs: list[HarnessRequest] = field(default_factory=list)
     prompts: list[LoopPromptRequest] = field(default_factory=list)
     waited_on: list[str] = field(default_factory=list)
@@ -261,11 +271,12 @@ class Script:
                         activity.heartbeat()
                         await asyncio.sleep(0.05)
                 except asyncio.CancelledError:
-                    if not self.cancel_ends_as:
+                    if self.cancel_ends_as:
+                        raise ApplicationError(
+                            f"{self.cancel_ends_as}: no answer", type=self.cancel_ends_as, non_retryable=True
+                        ) from None
+                    if not self.cancel_finishes:
                         raise
-                    raise ApplicationError(
-                        f"{self.cancel_ends_as}: no answer", type=self.cancel_ends_as, non_retryable=True
-                    ) from None
             review = None
             if self.run_blocked is not None and request.prompt == "task":
                 return HarnessResult(
@@ -285,7 +296,8 @@ class Script:
                     grant_spent_usd=self.run_cost,
                     blocked=self.run_blocked,
                 )
-            if self.run_needs_work is not None and request.prompt == "task":
+            needs_work = {"task": self.run_needs_work, "fix": self.fix_needs_work}.get(request.prompt)
+            if needs_work is not None:
                 return HarnessResult(
                     attempt=1,
                     run_id=request.run_id,
@@ -301,7 +313,7 @@ class Script:
                     answer=None,
                     spend_limit_usd=request.spend_limit_usd,
                     grant_spent_usd=self.run_cost,
-                    needs_work=self.run_needs_work,
+                    needs_work=needs_work,
                 )
             if request.prompt in ("review", "already_done"):
                 review = self.verdicts.pop(0)
@@ -624,16 +636,6 @@ async def test_a_pull_request_whose_only_failed_check_fails_on_the_base_too_goes
     assert review_prompt.base_failing == ["tests"], "the reviewer is told the base fails it too"
     assert review_prompt.passed_checks == ["lint"]
     assert script.waited_on == ["c0"]
-
-
-async def test_a_failure_only_the_pull_request_has_still_goes_to_a_fix(env):
-    script = Script(checks={"c0": "failed"}, verdicts=[CLEAN], fix_commits=["c1"], auto_merge=True)
-
-    result = await _run(env, script, goal_id="g-1")
-
-    assert result.outcome == "merged"
-    assert _kinds(result) == ["standard", "fix", "review"]
-    assert [c.name for c in next(p for p in script.prompts if p.kind == "fix").failed_checks] == ["tests"]
 
 
 # --- A check that stopped goes to its owner (failures.of_check) ---

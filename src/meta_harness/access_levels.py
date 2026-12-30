@@ -58,11 +58,13 @@ CONFIG_KINDS = (
 
 # The other areas.
 HEALTH = "health"
+HEALTH_BRIEF = "health_brief"
 LOGS = "logs"
 REVIEWERS = "reviewers"
 KILL_SWITCH = "kill_switch"
 VERSION = "version"
 DEPLOYS = "deploys"
+CLOUD = "cloud"
 GETTING_STARTED = "getting_started"
 USERS = "users"
 USER_STATISTICS = "user_statistics"
@@ -117,15 +119,18 @@ TABLE: dict[str, dict[str, str]] = {
     "system_health": _row(CHANGE, READ),
     # Follows: it feeds only the comparison with other harnesses.
     "other_harnesses": _row(CHANGE),
-    # Follows: it feeds only Scale and cost.
-    "machine_prices": _row(CHANGE),
+    # The price list Scale and cost counts with: Google Cloud's public prices.
+    "machine_prices": _row(CHANGE, READ, READ),
     # Spend caps, planning limits, run limits and timing that shape a person's tasks, such as the disk limit a task
     # stopped at (config/advanced.py). None holds a credential.
     "advanced": _row(CHANGE, READ, READ),
-    # Muxxy Health's problems (/v1/sysadmin/health, its assignee and preview). People: a problem is a logged warning
-    # or error and may name other users' goals, repos and accounts; a Muxxy dev reads one before steering the goal
-    # that fixes it. Filing, sending, dismissing and setting a problem's kind are changes.
+    # Muxxy Health's problems (/v1/sysadmin/health, its Events part, assignee and preview). People: a problem is a
+    # logged warning or error and may name other users' goals, repos and accounts; a Muxxy dev reads one before
+    # steering the goal that fixes it. Filing, sending, dismissing and setting a problem's kind are changes.
     HEALTH: _row(CHANGE, READ),
+    # What is wrong with Muxxy and how far its fix is (/v1/sysadmin/health-brief, health/brief.py): counts and states,
+    # with no line that was logged and no goal, task, repo or person, so it shows nobody.
+    HEALTH_BRIEF: _row(READ, READ, READ),
     # People and Probe: every user's requests and model calls, and any credential that slipped past redaction. A Muxxy
     # dev reads a problem's lines on Muxxy Health.
     LOGS: _row(READ),
@@ -134,20 +139,25 @@ TABLE: dict[str, dict[str, str]] = {
     REVIEWERS: _row(READ, READ, READ),
     # The kill switch (/v1/kill-switch): the banner says it is on and who can lift it.
     KILL_SWITCH: _row(CHANGE, READ, READ),
-    # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains.
+    # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains, and the
+    # HTTP Gateway's version (GET /v1/version/gateway), whose repo is public too.
     VERSION: _row(READ, READ, READ),
-    # Deploys: the Google Cloud project, region and zone (/v1/admin/deploys), and the Google Cloud page. Probe: links
-    # into the VM, Logs Explorer and Secret Manager, which only the project's own access opens.
-    DEPLOYS: _row(READ),
+    # Deploys: the version, the commit and the edge's revision (/v1/admin/deploys). The repo and its deploy runs are
+    # public, and every page's footer shows the version and commit.
+    DEPLOYS: _row(READ, READ, READ),
+    # The Google Cloud page: the deployment's project, region and zone (/v1/admin/cloud). Probe: links into the VM, Logs
+    # Explorer and Secret Manager, which only the project's own access opens.
+    CLOUD: _row(READ),
     # Getting started: the deployment's steps. Each is something only a sysadmin can do, and a reader is never asked to
     # do what they cannot. The Overview builds it from reads of their own, so it has no path: the console reads its
     # level in GET /v1/me.
     GETTING_STARTED: _row(READ),
     # Users (/v1/admin/users): who may sign in, each role, who invited them. People.
     USERS: _row(CHANGE),
-    # User statistics (/v1/sysadmin/users). People: each user's sign-in, goal and task counts, spend, key providers and
-    # GitHub login.
-    USER_STATISTICS: _row(READ),
+    # User statistics (/v1/sysadmin/users): the totals and how full the sandboxes are, and a row for each user with
+    # their sign-in, goal and task counts, spend, key providers and GitHub login. Only a reader of the users (USERS)
+    # gets everyone's row. Anyone else gets their own.
+    USER_STATISTICS: _row(READ, READ, READ),
     # User activity (/v1/sysadmin/users/activity). People: each user's use of Muxxy over time.
     USER_ACTIVITY: _row(READ),
     # What informs a sysadmin in their Inbox (/v1/sysadmin/informs, planner/informs.py). People: a user's first
@@ -166,8 +176,11 @@ TABLE: dict[str, dict[str, str]] = {
     # Costs (the Costs page): every user's AI cost and the cloud bill (/v1/costs and /v1/costs/goals beyond a person's
     # own, which Performance shows; /v1/costs/harvest and /v1/costs/sizes). People, and the bill is the deployment's.
     COSTS: _row(CHANGE),
-    # Scale and cost (/v1/costs/scale and its restart). People: it counts every user's work and the cloud bill.
-    SCALE: _row(CHANGE),
+    # Scale and cost (/v1/costs/scale): what Muxxy costs in all with each number of servers, and how many tasks it runs
+    # at once, in totals, and each server with how many of its task sandboxes are in use, and the route that adds and
+    # removes one (/v1/costs/scale/servers). Who asked for a server, and which tasks are in the task sandboxes or wait
+    # for one, show to a reader of the users (USERS).
+    SCALE: _row(CHANGE, READ, READ),
     # The comparison with other harnesses (/v1/costs/harnesses). People: it counts every user's work and the cloud
     # bill.
     HARNESS_COMPARISON: _row(READ),
@@ -183,8 +196,10 @@ TABLE: dict[str, dict[str, str]] = {
 }
 # The areas whose level holds only while the work reads widely: a read about one goal or task, or of the list of
 # every goal (work.Work.reading, inbound.reads_every_goal). A sysadmin reads another user's goal on its own page and
-# in the Goals list. Outside such a read their level is none, so a change, and every other list (the Tasks page,
-# Activity, Search, costs, needs, the Overview), finds no such goal.
+# in the Goals list, and its tasks on Scale and cost while they are in a task sandbox or wait for one. Activity will
+# read every user's goals for a sysadmin the same way, and narrow them with Only mine (owners.owned_tasks). Outside such
+# a read their level is none, so a change, and every other list (the Tasks page, Search, costs, needs, the Overview),
+# finds no such goal.
 WHILE_READING = frozenset({OTHERS_GOAL})
 # The areas whose request answers 404 to a role with no level for them, as if they were not there. Every other area a
 # role has no level for answers 403 with who can see it.
@@ -208,13 +223,16 @@ STOPPERS = frozenset({ADMIN})
 PATHS: dict[str, str] = {
     "/v1/config/ai-models": "ai_models",
     "/v1/sysadmin/health": HEALTH,
+    "/v1/sysadmin/health/events": HEALTH,
     "/v1/sysadmin/health-assignee": HEALTH,
     "/v1/sysadmin/health-preview": HEALTH,
+    "/v1/sysadmin/health-brief": HEALTH_BRIEF,
     "/v1/admin/logs": LOGS,
     "/v1/reviewers": REVIEWERS,
     "/v1/kill-switch": KILL_SWITCH,
     "/v1/version": VERSION,
     "/v1/admin/deploys": DEPLOYS,
+    "/v1/admin/cloud": CLOUD,
     # The Self-healing system goal's card and its Fixing row.
     "/v1/sysadmin/self-healing": SYSTEM_GOAL,
     "/v1/admin/users": USERS,
@@ -235,7 +253,7 @@ _NEAREST_FIRST = tuple(sorted(PATHS, key=len, reverse=True))
 # Configuration's paths. The list of kinds itself (CONFIG) shows each person the kinds they read, and the lists a
 # configuration form picks from, by the first part under it (OPEN_CONFIG), are open to every user (config/api.py).
 CONFIG = "/v1/config"
-OPEN_CONFIG = frozenset({"models", "embedding-models", "classifiers", "images", "tools"})
+OPEN_CONFIG = frozenset({"catalog", "models", "embedding-models", "classifiers", "images", "tools"})
 # The paths whose every request is the sysadmin's unless a row above says otherwise.
 SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
 
@@ -245,6 +263,9 @@ SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
 # change's push, and the presses on a change that waits for an approval (tasks/service.py loads each with
 # store.get_to_approve, and tasks/approvals.py holds each to who may approve that change).
 CHANGES_ON_READ = frozenset({"/v1/config/skills/source"})
+# A read that takes its words in the body of a POST, which keeps them out of URLs and access logs, is listed here. No
+# route does so today.
+READS_ON_POST: frozenset[str] = frozenset()
 APPROVES = frozenset(
     {
         ("POST", "/v1/tasks/{task_id}/merge"),
@@ -310,9 +331,11 @@ def _fits(pattern: str, path: str) -> bool:
 
 def wanted(method: str, path: str) -> str:
     """The level a request needs: read for a method that changes nothing, change for any other, and the level
-    CHANGES_ON_READ or APPROVES says for the requests they list."""
+    CHANGES_ON_READ, READS_ON_POST or APPROVES says for the requests they list."""
     if path in CHANGES_ON_READ:
         return CHANGE
+    if method == "POST" and path in READS_ON_POST:
+        return READ
     if any(method == listed and _fits(pattern, path) for listed, pattern in APPROVES):
         return APPROVE
     return READ if method in READS else CHANGE

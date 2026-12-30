@@ -6,10 +6,13 @@ test_needs_served.py.
 """
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from meta_harness.config.model_alerts import Alert
 from meta_harness.events.types import CHANGES
 from meta_harness.planner import actions, filings, needs
 from meta_harness.supervisor import moves, rules
@@ -244,8 +247,11 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     planner = ROOT / "src" / "meta_harness" / "planner"
     service, overview = (planner / "service.py").read_text(), (planner / "overview.py").read_text()
     # The goal's badge, the goal's panel, the report's facts and buttons, and the answers' buttons.
-    # The goal's standing reads its needs from the one list (goal_standing.of).
-    assert "goal_standing.of(" in service and "needs.of_goal, goal" in service and "needs.by_id" in service
+    # The goal's standing reads its needs from the one list, for its page and for the planner's updates
+    # (goal_standing.of_goal).
+    assert "needs_list.of_goal, goal" in (planner / "goal_standing.py").read_text() and "needs.by_id" in service
+    for reader in (service, (planner / "updates.py").read_text()):
+        assert "goal_standing.of_goal(" in reader
     assert overview.count("all_needs.") >= 2 and "all_needs.of_goal(goal, tasks, MAX_NEEDS)" in overview
     # needs.py decides through actions.py alone.
     assert "actions.for_goal(" in (planner / "needs.py").read_text()
@@ -278,7 +284,6 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
         assert (
             'checks?.state === "failed"' not in re.sub(r"//.*", "", (goals / name).read_text()).split("standing(")[0]
         ), name
-    assert "decided in one place" in (ROOT / "AGENTS.md").read_text()
     # A need's buttons come from the action it carries: no component switches on a task's status.
     actions_page = re.sub(r"//.*", "", (goals / "needActions.tsx").read_text())
     assert not re.search(r"switch\s*\(\s*\w+\.status\b|\.status\s*===", actions_page), (
@@ -354,6 +359,15 @@ INPUTS = {
         "plan_approval_started",
         "plan_approval_stopped",
     ),
+    "a goal's document: its review, its questions' answers, its fix and its stage": (
+        "document_review_started",
+        "document_review_finished",
+        "document_review_accepted",
+        "document_question_answered",
+        "document_fix_filed",
+        "document_fix_ended",
+        "goal_stage_moved",
+    ),
     "a task's status, standing and holds": (
         "task_status_changed",
         "task_standing",
@@ -376,6 +390,7 @@ INPUTS = {
         "pull_request_merged",
     ),
     "a task's short name, which its need names": ("task_names_written",),
+    "the size of VM the work's demand calls for, and the size it runs": ("vm_size_planned", "machine_size_changed"),
     "a failing base a goal's operator is asked about": ("base_fix_started", "needs_changed"),
     # A task that waits on it changes with its status and standing, above.
     "a repo's time limit that is too low, and the task that raises it": ("check_limit_raise_started", "needs_changed"),
@@ -388,6 +403,7 @@ INPUTS = {
     ),
     "which outside systems are down, which holds work apart as waiting": ("outside_observed",),
     "the settings each service fell back from": ("settings_checked",),
+    "which models need replacing, and their notices": ("model_catalog_changed", "model_standing_changed"),
     # Which of them an open goal holds is the goal's issues above.
     "the issues Muxxy filed that no open goal holds and could not move to their pick-up status": (
         "filed_issue_pickup",
@@ -431,9 +447,9 @@ def test_system_healths_needs_are_kept_until_a_health_or_a_configuration_change(
 
 
 def test_the_planner_watches_the_list_and_the_outside_systems():
-    service = (ROOT / "src" / "meta_harness" / "planner" / "service.py").read_text()
-    assert 'passes.every("needs watch", needs.WATCH_SECONDS' in service
-    assert 'passes.every("outside watch", outside.WATCH_SECONDS, outside.watch)' in service
+    service = " ".join((ROOT / "src" / "meta_harness" / "planner" / "service.py").read_text().split())
+    assert 'passes.every( "needs watch", needs.WATCH_SECONDS' in service
+    assert 'passes.every( "outside watch", outside.WATCH_SECONDS, outside.watch' in service
     assert needs.CHANGED == "needs_changed" and CHANGES[needs.CHANGED] == ("needs",)
 
 
@@ -641,6 +657,20 @@ def test_a_set_aside_issue_held_for_a_plan_problem_is_listed_at_every_level(auto
     assert actions.held_view(held)["held_buttons"] == ["plan_again_issue", "open_issue"]
 
 
+def test_a_deprecated_model_needs_a_replacement_only_in_its_last_30_utc_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Mock()
+    monkeypatch.setattr(actions, "datetime", clock)
+    clock.now.return_value = datetime(2026, 12, 22, 23, 59, tzinfo=UTC)
+    dated = Alert("engine:old", "deprecated", "2027-01-22", None, ["Plan a goal"])
+    no_date = Alert("engine:other", "deprecated", None, None, ["the classifier"])
+    assert not actions.for_models([dated, no_date])
+    clock.now.return_value = datetime(2026, 12, 23, tzinfo=UTC)
+    [need] = actions.for_models([dated, no_date])
+    assert need["what"] == "old stops working on Jan 22, 2027. Plan a goal uses it."
+    assert actions.said(need, {}, None, None, None) == need["what"]
+    clock.now.assert_called_with(UTC)
+
+
 def test_an_unsent_invite_is_one_need_for_the_person():
     [need] = actions.for_unsent_invites(
         [{"email": "pat@example.com", "invited_by": "dave", "invited_at": "2025-01-01T00:00:00+00:00"}]
@@ -656,6 +686,121 @@ def test_an_unsent_invite_is_one_need_for_the_person():
     assert need["since"] == "2025-01-01T00:00:00+00:00"
     assert (need["ref"], need["task_id"], need["pr_url"], need["goal_id"]) == ("", "", "", "")
     assert needs.key_of(need) == "send_invite:pat@example.com"
+
+
+def _room(**fields) -> dict:
+    """What adding or removing a server is about, as costs/autoscale.py's needs gives it: work for 17 task sandboxes on
+    servers that run 12. With no spare unless given."""
+    return {
+        "add": 1,
+        "remove": "",
+        "can_run": 12,
+        "usd_per_month": 278.82,
+        "slots_needed": 17,
+        "spare_percent": 0,
+        "slots_with_spare": fields.get("slots_needed", 17),
+        "days_above": 3,
+        "counted_above": 3,
+        "minutes": 10,
+        "repeat_days": 3,
+        **fields,
+    }
+
+
+def test_a_server_to_add_is_one_need_that_says_why_and_what_it_costs():
+    [need] = actions.for_servers(_room())
+
+    assert need["action"] == actions.SERVERS_DUE == "servers_due"
+    assert (need["asks"], need["add"], "server" in need) == ("Decide on the number of servers", 1, False)
+    assert need["what"] == (
+        "Work wanted 17 task sandboxes on 3 days, and the servers can run 12. One more server costs $279 more per month."
+    )
+    assert (need["ref"], need["task_id"], need["pr_url"], need["goal_id"]) == ("", "", "", "")
+    assert needs.key_of(need) == "servers_due:add 1"
+    [two] = actions.for_servers(_room(add=2, slots_needed=24, usd_per_month=557.64))
+    assert two["add"] == 2 and two["what"].endswith("2 more servers cost $558 more per month.")
+    assert actions.for_servers(None) == []
+
+
+def test_a_server_to_remove_is_the_same_need_whichever_server_it_is():
+    fewer = _room(add=0, remove="mh-server-2", can_run=19, slots_needed=9, days_above=0, counted_above=0)
+    [need] = actions.for_servers(fewer)
+
+    assert (need["action"], need["server"], "add" in need) == ("servers_due", "mh-server-2", False)
+    assert need["what"] == (
+        "Work wanted at most 9 task sandboxes, and the servers can run 19. One server fewer costs $279 less per month."
+    )
+    # Which server has the fewest runs changes with the work, so it makes no new need.
+    [other] = actions.for_servers({**fewer, "remove": "mh-server-1"})
+    assert needs.key_of(need) == needs.key_of(other) == "servers_due:remove"
+
+
+def test_a_limit_the_work_needs_more_than_is_one_need_that_carries_the_limit_to_save():
+    limit = {"more": 2, "limit": 300.0, "raise_to": 900, "usd_per_month": 557.64, "autoscale": True}
+    [need] = actions.for_servers_limit(limit)
+
+    assert need["action"] == actions.SERVERS_LIMIT == "servers_limit"
+    assert (need["asks"], need["limit"]) == ("Raise the limit on added servers", 900)
+    assert (need["more"], need["usd_per_month"], need["autoscale"]) == (2, 557.64, True)
+    assert need["what"] == "Work needs 2 more servers than the $300 limit allows."
+    assert needs.key_of(need) == "servers_limit:900"
+    [one] = actions.for_servers_limit({**limit, "more": 1, "raise_to": 600})
+    assert one["what"] == "Work needs 1 more server than the $300 limit allows."
+    assert actions.for_servers_limit(None) == []
+
+
+def test_a_change_of_the_servers_no_deploy_could_make_is_one_need_with_the_deploys_to_read():
+    link = "https://github.com/octo/muxxy/actions/workflows/deploy.yml"
+    failed = {"adds": 1, "goes": [], "tries": 3, "link": link}
+    [need] = actions.for_failed_servers(failed)
+
+    assert need["action"] == actions.SERVERS_FAILED == "servers_failed"
+    assert need["asks"] == "Try the change of servers again" and need["link"] == link
+    assert need["what"] == "Muxxy could not add a server in 3 deploys."
+    assert needs.key_of(need) == "servers_failed:add"
+    two = {**failed, "adds": 2, "tries": 1}
+    assert actions.failed_servers_said(two) == "Muxxy could not add 2 servers in 1 deploy."
+    removal = {**failed, "adds": 0, "goes": ["Server 2"]}
+    assert actions.failed_servers_said(removal) == "Muxxy could not remove Server 2 in 3 deploys."
+    replaced = {**failed, "goes": ["Server 1"]}
+    assert actions.failed_servers_said(replaced) == "Muxxy could not replace Server 1 in 3 deploys."
+    assert actions.for_failed_servers(None) == []
+
+
+def test_the_need_for_a_server_says_only_what_the_days_show():
+    fewer = _room(add=0, remove="mh-server-1", can_run=19, slots_needed=9, days_above=0, counted_above=0)
+    # A day above the level the rule counts makes "at most" untrue.
+    assert actions.servers_said({**fewer, "days_above": 1, "counted_above": 1}).startswith(
+        "Work wanted more than 9 task sandboxes on only 1 day, and the servers can run 19. One server fewer"
+    )
+    # Two days next to each other count once, and three in a row count as two.
+    assert actions.servers_said({**fewer, "days_above": 2, "counted_above": 1}).startswith(
+        "Work wanted more than 9 task sandboxes on only 2 days, and the servers can run 19. "
+        "Those days count as 1 day, since they are next to each other. One server fewer"
+    )
+    assert "Those days count as 2 days, since some are next to each other." in actions.servers_said(
+        {**fewer, "days_above": 3, "counted_above": 2}
+    )
+    none = {**fewer, "slots_needed": 0, "slots_with_spare": 0}
+    assert actions.servers_said(none).startswith(
+        "Work wanted no task sandbox for 10 minutes in a row, and the servers can run 19. One server fewer"
+    )
+    assert actions.servers_said({**none, "days_above": 2, "counted_above": 1}).startswith(
+        "Work wanted a task sandbox for 10 minutes in a row on only 2 days, and the servers can run 19. "
+        "Those days count as 1 day, since they are next to each other."
+    )
+    # Machine prices has no price for the server.
+    assert actions.servers_said({**fewer, "usd_per_month": None}) == (
+        "Work wanted at most 9 task sandboxes, and the servers can run 19."
+    )
+
+
+def test_the_need_for_a_server_says_the_spare_when_it_adds_a_task_sandbox():
+    more = _room(slots_needed=11, spare_percent=15, slots_with_spare=13)
+    assert actions.servers_said(more) == (
+        "Work wanted 11 task sandboxes on 3 days. With 15% spare, the servers need room for 13, and they can run 12. "
+        "One more server costs $279 more per month."
+    )
 
 
 def _all_done_plan(**fields) -> dict:

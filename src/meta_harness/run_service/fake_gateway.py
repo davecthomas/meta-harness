@@ -6,11 +6,16 @@ It answers the calls the sample makes to ai-api-unified-http 1.19.0, with
 the same paths, status codes and JSON fields:
 
   GET    /healthz                    service_version "fake"
+  GET    /v1/catalog                 a sample of the gateway's offline export
   POST   /v1/run-grants              issue a run grant, or a new key for a live one
   GET    /v1/run-grants/{run_id}     the grant, without its key
   DELETE /v1/run-grants/{run_id}     revoke it and report what it spent
   POST   /v1/conversations/turn      a scripted model turn, on a grant key
   POST   /v1/structured              an answer made from the request's response_schema
+
+As version 3.7.0 does, every answer carries an id of its own in X-Request-Id,
+which a turn, a structured answer and an error also hold as request_id. A model's
+answer names its provider, its exact version and the provider's id for it.
 
 The scripted run: the first turn asks pi to write hello.txt with
 EXPECTED_TEXT, and any turn after a tool result answers that it is done.
@@ -58,9 +63,11 @@ import secrets
 import signal
 import threading
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from meta_harness import environment
 
@@ -77,6 +84,8 @@ CHECKS_FILE = "image-checks.txt"
 CHECKS_OK = "MH_CHECKS_OK"
 FIXED_TEXT = EXPECTED_TEXT + "\nFixed after review.\n"
 API_KEY = environment.GATEWAY_API_KEY() or "local-dev-key"
+# The routes a model answers.
+MODEL_ROUTES = ("/v1/conversations/turn", "/v1/structured")
 GRANT_PATH = re.compile(r"^/v1/run-grants/([^/]+)$")
 
 
@@ -310,6 +319,18 @@ def review_call(grant: dict[str, Any]) -> dict[str, Any]:
     return {"id": f"call_{grant['turns']}", "name": "submit_review", "input": arguments}
 
 
+def answered_by(engine: Any, model: Any) -> dict[str, Any]:
+    """What an answer says of the call that made it."""
+    return {
+        "engine": engine,
+        "model": model,
+        "provider": f"fake-{engine}",
+        "provider_reported_model": f"{model}-20260101",
+        "provider_response_id": f"msg_{secrets.token_hex(8)}",
+        "served_by_fallback": False,
+    }
+
+
 def scripted_turn(grant: dict[str, Any], messages: list[Any], tools: list[str] | None = None) -> dict[str, Any]:
     grant["turns"] += 1
     usage = {
@@ -325,9 +346,7 @@ def scripted_turn(grant: dict[str, Any], messages: list[Any], tools: list[str] |
         "usd_cost": str(TURN_USD),
         "cache_hit": False,
         "conversation_token": f"fake-{grant['run_id']}-{grant['turns']}",
-        "engine": grant["engine"],
-        "model": grant["model"],
-        "served_by_fallback": False,
+        **answered_by(grant["engine"], grant["model"]),
     }
     command = checks_command(messages)
     if command and "submit_review" not in (tools or []):
@@ -353,8 +372,12 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, status: int, body: dict[str, Any]) -> None:
+        request_id = uuid.uuid4().hex
+        if status >= 400 or self.path in MODEL_ROUTES:
+            body = {**body, "request_id": request_id}
         data = json.dumps(body).encode()
         self.send_response(status)
+        self.send_header("X-Request-Id", request_id)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(data)))
         self.end_headers()
@@ -373,6 +396,11 @@ class Handler(BaseHTTPRequestHandler):
         return parsed if isinstance(parsed, dict) else {}
 
     def do_GET(self) -> None:
+        if self.path == "/v1/catalog":
+            if self._bearer() != API_KEY:
+                return self._send(401, {"detail": "unknown API key"})
+            sample = Path(__file__).resolve().parents[3] / "tests/config/gateway_catalog.json"
+            return self._send(200, json.loads(sample.read_text(encoding="utf-8")))
         if self.path == "/healthz":
             return self._send(
                 200, {"status": "ok", "service_version": "fake", "api_version": "v1", "library_version": "none"}
@@ -413,8 +441,7 @@ class Handler(BaseHTTPRequestHandler):
                 "data": structured(body.get("response_schema")),
                 "finish_reason": "complete",
                 "usd_cost": "0.0001",
-                "engine": body.get("engine"),
-                "model": body.get("model"),
+                **answered_by(body.get("engine"), body.get("model")),
             }
             log(f"structured call answered from its schema: {sorted(answer['data'] or {})}")
             return self._send(200, answer)

@@ -45,6 +45,20 @@ def test_an_entry_with_no_text_of_its_own_is_described_by_what_it_records():
         assert entry_message(entry).strip(), "no entry has an empty message"
 
 
+def test_a_line_from_an_added_server_names_it_and_one_from_the_main_server_reads_as_before():
+    from meta_harness.edge.logs import UNITS
+
+    def row(host: str | None) -> dict:
+        payload = {"_SYSTEMD_UNIT": "mh-sandbox-agent.service", "MESSAGE": "ready for 5 task sandboxes"}
+        return entry_row({"jsonPayload": payload | ({"_HOSTNAME": host} if host else {})})
+
+    for host in ("mh-server-12", "mh-server-12.us-central1-a.c.example-project.internal"):
+        assert row(host)["message"] == "Server 12: ready for 5 task sandboxes"
+        assert row(host)["service"] == "mh-sandbox-agent" and "mh-sandbox-agent" in UNITS
+    for host in (None, "mh-vm", "mh-vm.us-central1-a.c.example-project.internal", "mh-server-x"):
+        assert row(host)["message"] == "ready for 5 task sandboxes"
+
+
 def test_an_empty_line_a_service_printed_is_left_out():
     assert blank_line({"jsonPayload": {"_SYSTEMD_UNIT": "mh-worker.service", "MESSAGE": ""}})
     assert blank_line({"jsonPayload": {"_SYSTEMD_UNIT": "mh-worker.service", "MESSAGE": "  "}})

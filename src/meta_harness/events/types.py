@@ -281,6 +281,59 @@ REGISTRY: list[EventType] = [
             ["run_id", "base", "files", "left_out", "cut"],
         ),
     ),
+    # What Muxxy asked a coding run to write into the repo's root rules file: the rules it learned there, each with the
+    # tasks it came from, and its standard rules. missing: the repo had no such file, so the run is asked to add one.
+    # Nothing records one, v1 or v2: both stay for those already recorded.
+    EventType(
+        "guidance_write_asked",
+        1,
+        _object(
+            {
+                "run_id": {"type": "string"},
+                "file": {"type": "string"},
+                "missing": {"type": "boolean"},
+                "learned": {
+                    "type": "array",
+                    "items": _object(
+                        {"text": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}},
+                        ["text", "tasks"],
+                    ),
+                },
+                "standard": {"type": "array", "items": {"type": "string"}},
+            },
+            ["run_id", "file", "missing", "learned", "standard"],
+        ),
+    ),
+    # v2 also holds the rules people decided, each with its decision.
+    EventType(
+        "guidance_write_asked",
+        2,
+        _object(
+            {
+                "run_id": {"type": "string"},
+                "file": {"type": "string"},
+                "missing": {"type": "boolean"},
+                "learned": {
+                    "type": "array",
+                    "items": _object(
+                        {"text": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}},
+                        ["text", "tasks"],
+                    ),
+                },
+                "standard": {"type": "array", "items": {"type": "string"}},
+                "decisions": {
+                    "type": "array",
+                    "items": _object(
+                        {"id": {"type": "string"}, "title": {"type": "string"}, "text": {"type": "string"}},
+                        ["id", "title", "text"],
+                    ),
+                },
+            },
+            ["run_id", "file", "missing", "learned", "standard", "decisions"],
+        ),
+    ),
+    # A person decided something about a repo. Nothing records one: the type stays for those already recorded.
+    EventType("repo_decision_changed", 1, _object({"repo": {"type": "string"}}, ["repo"])),
     # A run was stopped because a service it was given had stopped: its database, or the egress proxy.
     EventType("run_service_lost", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Where a run came from, as the control plane knows it (run_service/run_provenance.py), before the run starts.
@@ -525,6 +578,23 @@ REGISTRY: list[EventType] = [
             ["round", "finding", "reason"],
         ),
     ),
+    # The plain lines of a finding the writer wrote in place of the reviewer's, which were missing or broke a rule
+    # (outbound/findings.py): what the change is for, the problem and the fix, as the pull request shows them. round
+    # and finding name it, as finding_resolved's do. Its evidence stays in review_submitted.
+    EventType(
+        "finding_worded",
+        1,
+        _object(
+            {
+                "round": {"type": "integer"},
+                "finding": {"type": "integer"},
+                "purpose": {"type": "string"},
+                "problem": {"type": "string"},
+                "fix": {"type": "string"},
+            },
+            ["round", "finding", "purpose", "problem", "fix"],
+        ),
+    ),
     # A finding's outcome as the next round's reviewer judged it: fixed or not. round and finding name it (its
     # round, and its number in that round's list from 1); judged_in is the round that judged it.
     EventType(
@@ -563,6 +633,95 @@ REGISTRY: list[EventType] = [
                 "from_slots": {"type": ["integer", "null"]},
             },
             ["changed_at", "machine_type"],
+        ),
+    ),
+    # v2: who asked for the machine type, and what the VM alone costs per month at the new and the old one. asked_by: the
+    # person's name as the ask holds it (costs/restart.py), auto-scaling for an ask of auto-scaling's, "" when no ask's
+    # deploy brought the change. The prices are the machine price list's when the change is recorded, null for a machine type
+    # the list lacks. Every sysadmin's Inbox tells of a resize auto-scaling asked for (planner/informs.py).
+    EventType(
+        "machine_size_changed",
+        2,
+        _object(
+            {
+                "changed_at": {"type": "string"},
+                "machine_type": {"type": "string"},
+                "slots": {"type": ["integer", "null"]},
+                "from_machine_type": {"type": ["string", "null"]},
+                "from_slots": {"type": ["integer", "null"]},
+                "asked_by": {"type": "string"},
+                "usd_per_month": {"type": ["number", "null"]},
+                "from_usd_per_month": {"type": ["number", "null"]},
+            },
+            ["changed_at", "machine_type", "asked_by"],
+        ),
+    ),
+    # v3: servers and from_servers, the servers that hold only task sandboxes after and before the change, each by name
+    # with its machine type and its slots: {"mh-server-1": {"machine_type": "e2-highmem-8", "slots": 7}}. slots counts
+    # them beside the main server's, machine_type stays the main server's, and the costs are of every server with its
+    # disks, at list price. The pass that adds and removes servers records each change of them (costs/autoscale.py).
+    EventType(
+        "machine_size_changed",
+        3,
+        _object(
+            {
+                "changed_at": {"type": "string"},
+                "machine_type": {"type": "string"},
+                "slots": {"type": ["integer", "null"]},
+                "servers": {"type": "object"},
+                "from_machine_type": {"type": ["string", "null"]},
+                "from_slots": {"type": ["integer", "null"]},
+                "from_servers": {"type": "object"},
+                "asked_by": {"type": "string"},
+                "usd_per_month": {"type": ["number", "null"]},
+                "from_usd_per_month": {"type": ["number", "null"]},
+            },
+            ["changed_at", "machine_type", "servers", "from_servers", "asked_by"],
+        ),
+    ),
+    # A server for task sandboxes stands otherwise than before (scheduler/servers.py shown): ready, starting, updating,
+    # finishing, not_answering or not_ready, or removed once it is gone. Any word, so a new state needs no new version.
+    # from_state: null for a server that is new.
+    EventType(
+        "server_state_changed",
+        1,
+        _object(
+            {
+                "server": {"type": "string"},
+                "state": {"type": "string"},
+                "from_state": {"type": ["string", "null"]},
+            },
+            ["server", "state", "from_state"],
+        ),
+    ),
+    # What the work's demand calls for changed, or where adding and removing servers stands (costs/autoscale.py): the
+    # slots needed, and the days they came from, each with its demand. The rule it was worked out by: the days read, how
+    # many had a record, and the minutes and days a level must hold. slots: what the servers run once what is asked for
+    # is done, and from_slots: what they run now. machine_type and from_machine_type: the main server's, which stays the
+    # same. Before servers could be added, they named the size picked for the main server and the one it ran. waits: a
+    # short word for where it stands, "" when the servers hold the work. It is any word, not a list, so a new reason
+    # needs no new version.
+    EventType(
+        "vm_size_planned",
+        1,
+        _object(
+            {
+                "slots_needed": {"type": "integer"},
+                "days": {
+                    "type": "array",
+                    "items": _object({"day": {"type": "string"}, "demand": {"type": "integer"}}, ["day", "demand"]),
+                },
+                "days_read": {"type": "integer"},
+                "days_recorded": {"type": "integer"},
+                "minutes": {"type": "integer"},
+                "repeat_days": {"type": "integer"},
+                "machine_type": {"type": "string"},
+                "slots": {"type": ["integer", "null"]},
+                "from_machine_type": {"type": ["string", "null"]},
+                "from_slots": {"type": ["integer", "null"]},
+                "waits": {"type": "string"},
+            },
+            ["slots_needed", "days", "machine_type", "from_machine_type", "waits"],
         ),
     ),
     # A sysadmin saved the privacy policy or the terms of service, or went back to Muxxy's own (shipped true)
@@ -934,6 +1093,25 @@ REGISTRY: list[EventType] = [
             ["owner", "situation", "reason", "autonomy"],
         ),
     ),
+    # A task stopped stuck: set aside, or handed to a person with every step used (supervisor/stops.py). Every
+    # sysadmin's Inbox tells of one in another user's goal (planner/informs.py). It names no goal, task or owner where
+    # the event service looks for one, so only sysadmins receive it (owners.event_clause). goal_owner: whose goal it
+    # is, empty for a task of no goal; cause: the situation it stopped in; reason: what happened, in one sentence.
+    EventType(
+        "task_stopped",
+        1,
+        _object(
+            {
+                "task": {"type": "string"},
+                "title": {"type": "string"},
+                "goal": {"type": "string"},
+                "goal_owner": {"type": "string"},
+                "cause": {"type": "string"},
+                "reason": {"type": "string"},
+            },
+            ["task", "title", "goal", "goal_owner", "cause", "reason"],
+        ),
+    ),
     EventType(
         "task_recovered",
         1,
@@ -961,6 +1139,15 @@ REGISTRY: list[EventType] = [
             },
             ["action", "why", "drives"],
         ),
+    ),
+    # Something was noted on a task's stop (stop_steps/stops.py): stop is its id in tasks.stop. what: pressed (a step a
+    # person pressed that starts the task later), splitting, split_ended, fixed (a sysadmin said its error is),
+    # new_words (its issue was edited) or waits (the issues it waits for changed). A string, so that a new one needs no
+    # new version of the event. The stop itself, and what answers it, are told by task_status_changed.
+    EventType(
+        "task_stop_changed",
+        1,
+        _object({"stop": {"type": "string"}, "what": {"type": "string"}}, ["stop", "what"]),
     ),
     # A post to a tracker or a code host that the writing pass left with no sentence: withheld, with its text as written
     EventType(
@@ -1015,6 +1202,18 @@ REGISTRY: list[EventType] = [
     ),
     # A running task held for budget, and the operator's answer
     EventType("budget_hold", 1, _object({"reason": {"type": "string"}}, ["reason"])),
+    # A task in flight whose next run waits for a free sandbox, or waits no longer (RunTask._say_slot_wait).
+    EventType("sandbox_wait", 1, _object({"waiting": {"type": "boolean"}}, ["waiting"])),
+    # A run starts again on another server, since the one its task sandbox was on stopped answering
+    # (scheduler/servers.py tell_moved). said: the sentence for it (said.served).
+    EventType(
+        "run_moved",
+        1,
+        _object(
+            {"from_server": {"type": "string"}, "to_server": {"type": "string"}, "said": {"type": "object"}},
+            ["from_server", "to_server"],
+        ),
+    ),
     EventType(
         "budget_decision",
         1,
@@ -1126,6 +1325,22 @@ REGISTRY: list[EventType] = [
         _object(
             {"pr_url": {"type": "string"}, "head_sha": {"type": "string"}, "merge_sha": {"type": "string"}},
             ["pr_url", "head_sha"],
+        ),
+    ),
+    # Version 2 names the repo it merged in, so what waits for a change to that repo hears of it. merged_at: when it
+    # merged, for a merge that the planner only found.
+    EventType(
+        "pull_request_merged",
+        2,
+        _object(
+            {
+                "pr_url": {"type": "string"},
+                "repo": {"type": "string"},
+                "head_sha": {"type": "string"},
+                "merge_sha": {"type": "string"},
+                "merged_at": {"type": "string"},
+            },
+            ["pr_url", "repo", "head_sha"],
         ),
     ),
     # The base was brought into a reviewed pull request before it merged: which of its files' changes moved,
@@ -1372,6 +1587,20 @@ REGISTRY: list[EventType] = [
             ["owner", "kind", "key"],
         ),
     ),
+    # A person's own conversations changed. Nothing records one: the type stays for those already recorded.
+    EventType(
+        "chatroom_changed",
+        1,
+        {
+            "type": "object",
+            "properties": {
+                "owner": {"type": "string", "minLength": 1},
+                "revision": {"type": "integer", "minimum": 1},
+            },
+            "required": ["owner", "revision"],
+            "additionalProperties": False,
+        },
+    ),
     # A user set or removed their own model provider key. The key itself is never in an event
     EventType("user_key_set", 1, _object({"provider": {"type": "string"}}, ["provider"])),
     EventType("user_key_removed", 1, _object({"provider": {"type": "string"}}, ["provider"])),
@@ -1423,6 +1652,33 @@ REGISTRY: list[EventType] = [
         ),
     ),
     EventType(
+        "model_catalog_changed",
+        1,
+        _object(
+            {
+                "service_version": {"type": "string"},
+                "library_version": {"type": "string"},
+                "from_service_version": {"type": ["string", "null"]},
+            },
+            ["service_version", "library_version", "from_service_version"],
+        ),
+    ),
+    EventType(
+        "model_standing_changed",
+        1,
+        _object(
+            {
+                "model": {"type": "string"},
+                "standing": {"enum": ["deprecated", "overdue", "retired"]},
+                "was": {"type": ["string", "null"]},
+                "sunset_date": {"type": ["string", "null"]},
+                "replacement": {"type": ["string", "null"]},
+                "used_by": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            },
+            ["model", "standing", "was", "sunset_date", "replacement", "used_by"],
+        ),
+    ),
+    EventType(
         "issue_joined",
         1,
         _object(
@@ -1471,6 +1727,46 @@ REGISTRY: list[EventType] = [
         _object(
             {"ref": {"type": "string"}, "goal_id": {"type": "string"}, "held_reason": {"type": ["string", "null"]}},
             ["ref", "goal_id"],
+        ),
+    ),
+    # An issue of a goal is held, or another thing holds it now: the kind of hold (supervisor/failures.py HOLDS), and
+    # its cause when the hold records one (planner/plan_holds.py). `issue_released` says the hold is over.
+    EventType(
+        "issue_held",
+        1,
+        _object(
+            {
+                "ref": {"type": "string"},
+                "goal_id": {"type": "string"},
+                "held_kind": {"type": "string"},
+                "held_cause": {"type": "string"},
+            },
+            ["ref", "goal_id", "held_kind"],
+        ),
+    ),
+    # A goal's closed issue was opened again, so the goal works on it again (planner/store.py reopen_link).
+    EventType(
+        "issue_reopened",
+        1,
+        _object({"ref": {"type": "string"}, "goal_id": {"type": "string"}}, ["ref", "goal_id"]),
+    ),
+    # A field that other parts of Muxxy act on changed, and none of the events that announce it was recorded
+    # (events/announced.py watch): the table and field, the row (an issue's ref, a goal's id or a task's id), the goal
+    # or the task it is about, and the event types that should have said it.
+    EventType(
+        "change_found",
+        1,
+        _object(
+            {
+                "table": {"type": "string"},
+                "field": {"type": "string"},
+                "row": {"type": "string"},
+                "goal_id": {"type": "string"},
+                "task_id": {"type": "string"},
+                "ref": {"type": "string"},
+                "missing": {"type": "array", "items": {"type": "string"}},
+            },
+            ["table", "field", "row", "missing"],
         ),
     ),
     # What the goal's owner chose for issues in another status than their project asks for (planner/ready.py).
@@ -1993,9 +2289,16 @@ REGISTRY: list[EventType] = [
         _object({"login": {"type": "string"}, "scopes": {"type": "string"}}, ["login"]),
     ),
     EventType("github_disconnected", 1, _object({})),
-    # New goal showed an operator an open goal like the one they were writing, or the operator said what it is
-    # (planner/similar_goals.py). answer: shown, opened, not_duplicate, same_work, different. The cut-off is
-    # set from these. The new goal's description is never recorded.
+    # A person connected an AI app, such as Claude Code, to Muxxy, or disconnected it (planner/connections_api.py).
+    # The actor is the person. app: the name the app gave itself. Never a token.
+    *(
+        EventType(
+            name, 1, _object({"app": {"type": "string"}, "connection": {"type": "string"}}, ["app", "connection"])
+        )
+        for name in ("app_connected", "app_disconnected")
+    ),
+    # New goal showed a person an open goal like the one they were writing, or the person said what it is. answer:
+    # shown, opened, not_duplicate, same_work, different. No service writes it now, and the recorded ones stay readable.
     EventType(
         "goal_similarity_judged",
         1,
@@ -2088,6 +2391,22 @@ REGISTRY: list[EventType] = [
         "document_review_accepted",
         1,
         _object({"goal_id": {"type": "string"}, "open": {"type": "integer"}}, ["goal_id", "open"]),
+    ),
+    # A question of a goal's document review was answered (planner/document_questions.py): by a person, or by Muxxy on a
+    # YOLO goal. option: which of the answers it offered, from 1, or null for the person's own words, which the review's
+    # row keeps.
+    EventType(
+        "document_question_answered",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "finding_id": {"type": "string"},
+                "option": {"type": ["integer", "null"]},
+                "answered_by": {"type": "string", "enum": ["person", "muxxy"]},
+            },
+            ["goal_id", "finding_id", "option", "answered_by"],
+        ),
     ),
     # The fix issue Muxxy filed for a review of a goal's document that left a fix, and its task
     # (planner/document_improve.py), and how that fix ended: landed (its pull request merged) or ended (its pull
@@ -2302,20 +2621,28 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "base_fix_started": ("repo", "needs"),
     "budget_decision": ("task", "needs"),
     "budget_hold": ("task", "needs"),
+    # Whichever of the three the row found is: a goal, one of its issues, or a task.
+    "change_found": ("goal", "task", "issue", "needs"),
+    "chatroom_changed": (),
     "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
+    "model_catalog_changed": ("config", "needs"),
+    "model_standing_changed": ("needs",),
     "debug_ping": (),
     "failure_diagnosed": (),
     "file_changed": (),
     "finding_dismissed": ("task",),
     "finding_resolved": ("task",),
+    "finding_worded": ("task",),
     # Each names the goal whose findings the follow-up holds, and a goal's follow-ups are part of what its page
     # shows (docs/technical-design.md, "What's left"). A sweep marks a goal met before it files its last pull
     # request's follow-ups, so one can arrive after the page last read the goal.
     "filed_issue_pickup": ("issue", "needs"),
     "follow_ups_added": ("goal",),
     "follow_ups_filed": ("goal",),
+    "app_connected": ("account",),
+    "app_disconnected": ("account",),
     "github_connected": ("account", "needs"),
     "github_disconnected": ("account", "needs"),
     # Whose GitHub connection a goal acts as decides whether it asks for a missing permission (actions.for_scopes).
@@ -2346,6 +2673,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_drafted": (),
     "issue_dropped": ("issue", "needs"),
     "issue_fix_drafted": (),
+    "issue_held": ("issue", "needs"),
     "issue_joined": ("issue", "needs"),
     "issue_not_assigned": ("issue",),
     "issue_not_ready": ("issue", "needs"),
@@ -2353,6 +2681,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_planned": (),
     "issue_refused": ("issue", "needs"),
     "issue_released": ("issue", "needs"),
+    "issue_reopened": ("issue", "needs"),
     "issue_set_aside": ("issue", "needs"),
     "issue_sized": ("issue", "needs"),
     "issue_split": ("issue", "needs"),
@@ -2386,6 +2715,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "document_review_started": ("goal", "needs"),
     "document_review_finished": ("goal", "needs"),
     "document_review_accepted": ("goal", "needs"),
+    "document_question_answered": ("goal", "needs"),
     "goal_stage_moved": ("goal", "needs"),
     # The fix of a goal's document: its issue's card shows on the goal's board, and a fix that ended is a need.
     "document_fix_filed": ("goal", "task", "needs"),
@@ -2410,19 +2740,27 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "pull_request_reviewed": ("task",),
     "pull_request_summary": ("task", "issue"),
     "remedy_applied": ("task", "needs"),
+    "repo_decision_changed": (),
     "review_hold": ("task", "needs"),
     "review_proceeded": ("task", "needs"),
     "review_submitted": ("task",),
     "run_finished": ("spend",),
     "run_guidance": (),
+    "guidance_write_asked": (),
     # A run's start: the task's row carries its run times (tasks/run_times.py).
     "run_prompt": ("task",),
+    "run_moved": ("task",),
     "run_provenance": (),
     "run_service_lost": ("task", "needs"),
+    "sandbox_wait": ("task",),
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),
-    "machine_size_changed": ("config",),
+    # A need for a server goes once it is there (actions.for_servers), and every sysadmin's Inbox tells of a server
+    # Muxxy added or removed by itself (planner/informs.py).
+    "machine_size_changed": ("config", "needs"),
+    "vm_size_planned": ("config", "needs"),
+    "server_state_changed": ("config",),
     "service_problem": ("health", "needs"),
     # The planner sends its report again when the tracker's lists turn System health off or on, which the Health
     # page and System health's needs read (health/settings.py current).
@@ -2444,6 +2782,9 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "task_routed": (),
     "task_standing": ("task", "needs"),
     "task_status_changed": ("task", "issue", "needs"),
+    "task_stop_changed": ("task", "needs"),
+    # Every sysadmin's Inbox tells of one in another user's goal. Its owner's pages read the standing.
+    "task_stopped": ("needs",),
     "task_unblocked": ("task",),
     "tests_run": (),
     "post_withheld": (),

@@ -6,6 +6,7 @@ import type { ActivityDay, MergedPullRequests, PullRequests, RepoActivity } from
 import { theme } from "../../theme";
 import { changed, forget } from "../../data";
 import { Activity } from "./Activity";
+import { AccessProvider, accessOf } from "../../access";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -46,14 +47,21 @@ const MERGED: MergedPullRequests = {
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
+// The merged reads of the last show().
+const merged: string[] = [];
+
 // asked: the year's reads only, as the tests below count them; the merged pull requests answer beside them.
-function show(answer: (url: string) => Promise<Response>, at = "/repos?tab=activity") {
+function show(answer: (url: string) => Promise<Response>, at = "/repos?tab=activity", roles?: string[]) {
   vi.useFakeTimers({ toFake: ["Date"], now: TODAY });
   const asked: string[] = [];
+  merged.length = 0;
   vi.stubGlobal("fetch", (url: string) => {
     // No outside system is down (components/Outside.tsx reads it beside the pull requests).
     if (url === "/v1/outside") return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
-    if (url.startsWith("/v1/activity/merged")) return json(MERGED);
+    if (url.startsWith("/v1/activity/merged")) {
+      merged.push(url);
+      return json(MERGED);
+    }
     asked.push(url);
     return answer(url);
   });
@@ -61,7 +69,7 @@ function show(answer: (url: string) => Promise<Response>, at = "/repos?tab=activ
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={[at]}>
         <Routes>
-          <Route path="/repos" element={<><Activity /><Where /></>} />
+          <Route path="/repos" element={<>{roles ? <AccessProvider value={accessOf({ roles })}><Activity /></AccessProvider> : <Activity />}<Where /></>} />
         </Routes>
       </MemoryRouter>
     </MantineProvider>,
@@ -234,4 +242,49 @@ test("an answer with no year, from a planner from before the year, is a failed r
   show(() => json({ ...old, days: 91 }));
   expect((await screen.findByTestId("read-failed")).textContent).toContain("Muxxy is being updated");
   expect(screen.queryByTestId("repo-activity-o/web")).toBeNull();
+});
+
+const zone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
+
+test("Only mine shows for a sysadmin alone", async () => {
+  show(() => json(FOUND), "/repos?tab=activity", ["user"]);
+  await screen.findByTestId("repo-activity-o/web");
+  expect(screen.queryByLabelText("Only mine")).toBeNull();
+  forget();
+  document.body.innerHTML = "";
+  show(() => json(FOUND), "/repos?tab=activity", ["admin"]);
+  await screen.findByTestId("repo-activity-o/web");
+  expect(screen.getByLabelText("Only mine")).toBeTruthy();
+});
+
+test("Only mine sets mine=1 in the address, both reads send mine=true, and the year arrows keep it", async () => {
+  const asked = show(() => json(FOUND), "/repos?tab=activity", ["admin"]);
+  await screen.findByTestId("repo-activity-o/web");
+  // Every user's work: no mine in either read.
+  expect(asked.at(-1)).toBe(`/v1/activity?year=2026&tz=${zone}`);
+  expect(merged.at(-1)).toBe(`/v1/activity/merged?tz=${zone}`);
+  expect(screen.getByTestId("merged-total").textContent).toContain("All users, since Nov 29, 2026");
+
+  fireEvent.click(screen.getByLabelText("Only mine"));
+  await vi.waitFor(() => expect(screen.getByTestId("where").textContent).toContain("mine=1"));
+  await vi.waitFor(() => expect(asked.at(-1)).toBe(`/v1/activity?year=2026&tz=${zone}&mine=true`));
+  await vi.waitFor(() => expect(merged.at(-1)).toBe(`/v1/activity/merged?tz=${zone}&mine=true`));
+  await vi.waitFor(() => expect(screen.getByTestId("merged-total").textContent).toContain("Your goals, since Nov 29, 2026"));
+
+  fireEvent.click(screen.getByLabelText("The year before"));
+  await vi.waitFor(() => expect(screen.getByTestId("where").textContent).toContain("year=2025"));
+  expect(screen.getByTestId("where").textContent).toContain("mine=1");
+  await vi.waitFor(() => expect(asked.at(-1)).toBe(`/v1/activity?year=2025&tz=${zone}&mine=true`));
+});
+
+test("a person who reads only their own work sends no mine, even from an address that has it", async () => {
+  const asked = show(() => json(FOUND), "/repos?tab=activity&mine=1", ["user"]);
+  await screen.findByTestId("repo-activity-o/web");
+  expect(asked).toEqual([`/v1/activity?year=2026&tz=${zone}`]);
+  expect(merged).toEqual([`/v1/activity/merged?tz=${zone}`]);
+});
+
+test("with Only mine on, an empty year says none of the goals has activity", async () => {
+  show(() => json(NONE), "/repos?tab=activity&mine=1", ["admin"]);
+  expect((await screen.findByTestId("no-repo-activity")).textContent).toContain("for one of your goals");
 });

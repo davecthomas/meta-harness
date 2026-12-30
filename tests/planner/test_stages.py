@@ -119,7 +119,7 @@ def test_a_goal_in_review_is_its_review_stage_until_its_review_waits_on_its_owne
     document_reviews.ends(client, events, tasks, goal, document_reviews.ASKS)
 
     [need] = stages.asks(_row(goal))
-    assert (need["action"], need["questions"], need["improve"]) == ("review_document", True, False)
+    assert (need["action"], need["questions"], need["improve"]) == ("answer_document", True, False)
 
 
 @pytest.mark.db
@@ -183,20 +183,6 @@ def test_a_review_that_leaves_a_fix_muxxy_starts_by_itself_asks_its_owner_nothin
     fix = document_fix.newest(goal["id"])
     assert fix is not None and fix.state in (document_fix.FILING, document_fix.RUNNING)
     assert not [n for n in document_reviews.needs(client, goal) if n["action"] in ("review_document", "improve_again")]
-
-
-@pytest.mark.db
-def test_a_goal_being_planned_says_muxxy_writes_its_plan_at_its_top(world):  # noqa: F811
-    client, events, _, tasks = world
-    goal = document_reviews.goal(client)
-    document_reviews.passed(client, events, tasks, goal)
-
-    standing = stages.standing(_row(goal))
-
-    assert standing is not None and standing.name == goal_types.PLAN
-    assert standing.works == said.stage("plan", "works")
-    served = document_reviews.read(client, goal)["standing"]
-    assert (served["state"], served["stage"], served["reason"]) == ("held", "plan", "Muxxy is writing the plan")
 
 
 @pytest.mark.db

@@ -23,7 +23,7 @@ import logging
 from typing import Any
 
 from meta_harness import db, display, outbound
-from meta_harness.planner import assignees, copies, filings, issue_builder, sizing, splits, store
+from meta_harness.planner import assignees, copies, filings, issue_builder, link_changes, sizing, splits, store
 from meta_harness.planner.split_issue import record, recorder, told
 from meta_harness.planner.tracker import Issue
 from meta_harness.said import capped
@@ -118,7 +118,7 @@ async def _saved(
     if taken.sized is None:
         return None, None
     try:
-        kept = await sizing.saved(goal["id"], issue.ref, issue.repo, issue, taken.sized)
+        kept = await sizing.saved(events, goal["id"], issue.ref, issue.repo, issue, taken.sized)
     finally:
         if taken.paid is not None:
             sizing.emit_sized(events, issue.ref, goal["id"], taken.paid)
@@ -149,11 +149,11 @@ async def made_ready(
         filed := await asyncio.to_thread(filings.sizing_of, issue.ref, issue.title, issue.body)
     ):
         # The builder filed it and sized it then: it was ready, and is not paid for again.
-        if await sizing.saved(goal["id"], issue.ref, issue.repo, issue, filed) is None:
+        if await sizing.saved(events, goal["id"], issue.ref, issue.repo, issue, filed) is None:
             return None
         return issue
     if not link:
-        await asyncio.to_thread(_link_to, goal, issue)
+        await asyncio.to_thread(_link_to, goal, issue, events)
     may_split = not splits.is_part(issue.body) and await asyncio.to_thread(too_large.tries_left, issue.ref)
     created = list(link.get("split_into") or [])
     claimed: list[bool] = []
@@ -170,7 +170,7 @@ async def made_ready(
             _draft(goal, issue, known), tracker, events, filed_by, sizer or _no_size, claim if may_split else None
         )
     except issue_builder.Incomplete as err:
-        await _not_ready(goal, issue, link, err, result)
+        await _not_ready(goal, issue, link, err, events, result)
         return None
     except (TrackerError, outbound.Blocked) as err:
         await _let_go(goal, issue, claimed, created, events)
@@ -246,7 +246,9 @@ async def _split_due(link: dict, issue: Issue) -> bool:
     return await asyncio.to_thread(too_large.tries_left, issue.ref)
 
 
-async def _not_ready(goal: dict, issue: Issue, link: dict, err: issue_builder.Incomplete, result: Any) -> None:
+async def _not_ready(
+    goal: dict, issue: Issue, link: dict, err: issue_builder.Incomplete, events: Any, result: Any
+) -> None:
     """Holds an issue the builder could not complete or size, saying why and when it tries again. The reason is
     written again only for a paid try, so the issue's tracker is told once for each, not at every sweep."""
     result.held.append(issue.ref)
@@ -267,7 +269,7 @@ async def _not_ready(goal: dict, issue: Issue, link: dict, err: issue_builder.In
         why, then = "fill in what it lacks", f"It tries again at {_at(err.due)}, or you can add it yourself"
     # A failure that names its own next step (a setting, a spend limit) says that instead.
     reason = f"Muxxy could not {why}: {err.reason}. {err.do.rstrip('.') if err.do else then}"
-    await asyncio.to_thread(_hold, issue.ref, reason, "gaps")
+    await asyncio.to_thread(_hold, issue.ref, reason, "gaps", events)
 
 
 async def _too_large(
@@ -302,7 +304,7 @@ async def _too_large(
             },
         )
     # A hold that says it already stays as it is, unless a try failed now: its tracker is told once for each.
-    await asyncio.to_thread(_hold_size, issue.ref, reason, unsplit is None or not unsplit.paid)
+    await asyncio.to_thread(_hold_size, issue.ref, reason, unsplit is None or not unsplit.paid, events)
 
 
 async def _split_done(goal: dict, issue: Issue, created: list[str], tracker: Any, events: Any, result: Any) -> None:
@@ -331,7 +333,7 @@ async def _let_go(goal: dict, issue: Issue, claimed: list[bool], created: list[s
     if created:
         told(events, goal["id"], issue.ref, created, BY)
     elif claimed and claimed[-1]:
-        await asyncio.to_thread(record, goal, issue.ref, issue.repo, [])
+        await asyncio.to_thread(record, goal, issue.ref, issue.repo, [], events, BY)
 
 
 def _remedy(goal: dict, issue: Issue, tried: int) -> dict[str, Any]:
@@ -362,8 +364,9 @@ def _at(due: str) -> str:
     return display.time(due, zone_name=True) if due else "its next look"
 
 
-def _link_to(goal: dict, issue: Issue) -> None:
+def _link_to(goal: dict, issue: Issue, events: Any) -> None:
     """Links the issue to the goal, so its hold, sizing and split have a row to be kept on."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
         store.save_link(
             conn,
@@ -376,7 +379,9 @@ def _link_to(goal: dict, issue: Issue) -> None:
             None,
             issue.title[:300],
             list(dict.fromkeys(issue.labels)),
+            changed,
         )
+    link_changes.record(events, changed, BY)
 
 
 def _claim(goal_id: str, ref: str) -> bool:
@@ -384,18 +389,22 @@ def _claim(goal_id: str, ref: str) -> bool:
         return store.claim_split(conn, goal_id, ref, taken_in=True)
 
 
-def _hold(ref: str, reason: str, kind: str) -> None:
+def _hold(ref: str, reason: str, kind: str, events: Any) -> None:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        store.set_link_held(conn, ref, reason, kind, None)
+        store.set_link_held(conn, ref, reason, kind, None, changed=changed)
+    link_changes.record(events, changed, BY)
 
 
-def _hold_size(ref: str, reason: str, keep: bool) -> None:
+def _hold_size(ref: str, reason: str, keep: bool, events: Any) -> None:
     """Holds the issue for its size with REASON, unless it is held so already. KEEP: a hold for its size with another
     reason stays too."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
         found = store.link(conn, ref) or {}
         if found.get("held_kind") == "size" and (
             found.get("held_reason") == reason or keep and found.get("held_reason")
         ):
             return
-        store.set_link_held(conn, ref, reason, "size", None)
+        store.set_link_held(conn, ref, reason, "size", None, changed=changed)
+    link_changes.record(events, changed, BY)

@@ -39,7 +39,7 @@ class Fake:
         if self.refuse == "status":
             raise TrackerError("refused")
         self.calls.append(("status", ref, status))
-        return True
+        return status
 
 
 @pytest.fixture

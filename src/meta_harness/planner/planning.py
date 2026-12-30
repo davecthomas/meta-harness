@@ -40,6 +40,8 @@ from meta_harness.planner import (
     issue_builder,
     issue_repo,
     later_work,
+    link_changes,
+    membership,
     plan_holds,
     planning_spend,
     plans,
@@ -528,6 +530,7 @@ async def start(
             repo=goal_repos.run_repos(goal["repos"])[0],
             reads=goal_repos.run_repos(goal["repos"])[1],
             task_type="plan",
+            renews="plan",
             priority=goal["priority"],
             title=f"Plan: {goal.get('title') or goal['statement']}"[:300],
             description=prompt(
@@ -822,6 +825,8 @@ async def _collect(
     # Its notes for after the release have the pass its later work has.
     notes = await later_work.plain(found["notes"], list((before or {}).get("notes") or []))
 
+    changed: list[link_changes.Change] = []
+
     def save() -> dict | None:
         # One commit: the plan, the changes it took in and the goal's cleared planning task show together.
         with db.session(autocommit=True) as conn, conn.transaction():
@@ -853,10 +858,11 @@ async def _collect(
             plans.set_plan_task(conn, goal["id"], None)
             # An issue whose code is in a repo the goal lacks is held for its repo at once: its need asks for the
             # repo before anyone is asked to approve a plan without it.
-            issue_repo.hold(conn, goal, items, issues, issue_repo.read_by(task))
+            issue_repo.hold(conn, goal, items, issues, issue_repo.read_by(task), changed)
             return plan
 
     plan = await asyncio.to_thread(save)
+    link_changes.record(events, changed, "planner")
     # Saved: the Plan tab shows the plan, and a run started next (to resize or carry on) is the one to describe.
     # A read goes by the plan it read (as_read), so the step ending here, a moment later, changes nothing it shows.
     _steps.pop(goal["id"], None)
@@ -1147,13 +1153,15 @@ def edit(
     events: Events,
     items: list[dict[str, Any]] | None = None,
     issues: list[dict[str, Any]] | None = None,
+    version: int | None = None,
 ) -> dict:
     """Saves an operator's edited plan as the goal's next version, valid or not: its new tasks, and its
     decisions on the goal's issues when given (items; None keeps those of the version before). The summary,
     the gaps and the issues the plan was made over are the planner's, and carry over. An issue the edit no
     longer splits takes its new tasks with it (plans.unsplit), and the plan follows the goal (plans.left).
     issues: the issues the version is made over, for one that takes issues out of the plan (plan_holds.py); None
-    keeps those of the version before."""
+    keeps those of the version before. version: the version the edit was made from, when its sender named one:
+    the save is refused when that is no longer the newest (plans.save)."""
     cleaned = [plans.clean(d) for d in drafts]
     with db.session(autocommit=True) as conn:
         before = plans.latest(conn, goal["id"]) or {}
@@ -1178,6 +1186,7 @@ def edit(
             gaps=list(before.get("gaps") or []),
             gap_choices=dict(before.get("gap_choices") or {}),
             issues=issues,
+            held_to=version,
         )
     emit_saved(events, plan, who)
     return plan
@@ -1304,6 +1313,7 @@ async def approve(
     tracked: bool = True,
     originals: Any = None,
     spec: dict[str, Any] | None = None,
+    version: int | None = None,
 ) -> dict:
     """Applies the goal's plan. Its new tasks become issues, in dependency order, with the goal's label, in
     the tracker `writer` writes to: the goal's own, or the meta-harness's (tracked says which, for the
@@ -1318,7 +1328,12 @@ async def approve(
     Each issue is noted as soon as it exists, so an approval the tracker interrupted is asked again and
     carries on from the next task, making none twice. Settling a decision twice changes nothing.
 
+    version: the version whoever approved named, when they named one. The newest plan is read here, after the
+    approval was claimed, so a version saved since the claim would be the one applied. Held to a version, the
+    approval stops before it writes anything.
+
     Raises:
+        plans.NotNewest: version is given, and the plan has a newer one. Nothing was written.
         PlanError: The goal has no plan, the plan is invalid, or the tracker refused: its reason is given.
         NoPickupStatus: The plan has new tasks and the project has no pick-up status to file them in.
     """
@@ -1330,6 +1345,8 @@ async def approve(
     plan = await asyncio.to_thread(load)
     if plan is None:
         raise PlanError("the goal has no plan yet: its planning task has not ended")
+    if version is not None and plan["version"] != version:
+        raise plans.NotNewest(version, plan["version"])
     if plan["invalid"]:
         raise PlanError(f"the plan cannot be approved: {'; '.join(plan['invalid'])}")
     # Looked at again here: a draft may have been edited since its planning run ended. New issues go nowhere while
@@ -1389,14 +1406,16 @@ async def approve(
             waits = [created.get(dep, dep) for dep in depends_on] + list(part.after if part else ())
 
             def keep() -> None:
+                changed: list[link_changes.Change] = []
                 with db.session(autocommit=True) as conn:
                     for key in keys:
                         plans.record_created(conn, goal["id"], plan["version"], key, ref)
-                    store.add_refs(conn, goal["id"], [(ref, draft["repo"])])
-                    store.plan_keep(conn, goal["id"], ref, draft["repo"], [w for w in waits if ":" in w], without)
+                    store.add_refs(conn, goal["id"], [(ref, draft["repo"])], changed=changed)
+                    named = [w for w in waits if ":" in w]
+                    store.plan_keep(conn, goal["id"], ref, draft["repo"], named, without, changed)
+                link_changes.record(events, changed, who)
 
             await asyncio.to_thread(keep)
-            events.emit("issue_added", {"ref": ref, "goal_id": goal["id"]}, actor=who, tags={"goal_id": goal["id"]})
 
         return note
 
@@ -1445,6 +1464,7 @@ async def approve(
 
     # Issues this approval newly left out. One left out by an earlier approval of this plan was told then.
     removed: set[str] = set()
+    changed: list[link_changes.Change] = []
 
     def settle() -> None:
         with db.session(autocommit=True) as conn:
@@ -1456,7 +1476,7 @@ async def approve(
                     step, fix_at = person_steps.step(item["reason"])
                     held = f"{person_steps.PREFIX} {step}"
                     # Its readers are told the step as any held issue's are told why (tracker_replies.py).
-                    if store.plan_for_person(conn, goal["id"], ref, repo, held, fix_at):
+                    if store.plan_for_person(conn, goal["id"], ref, repo, held, fix_at, changed):
                         # The goal's own System health problem is setup from now on: no fix starts on it.
                         health_store.left_for_person(conn, ref, goal["id"], fix_at)
                 elif plans.left_for_repo(item):
@@ -1473,12 +1493,11 @@ async def approve(
                             health_store.plan_left_out(conn, ref, goal["id"], item["reason"] or "", datetime.now(UTC))
                 elif item["decision"] == plans.SPLIT:
                     into = [ref for d in item["replaced_by"] for ref in plans.made_of(created, d)]
-                    store.plan_split(
-                        conn, goal["id"], ref, repo, into, splits.plan_reason(len(into), item["reason"] or "")
-                    )
+                    why = splits.plan_reason(len(into), item["reason"] or "")
+                    store.plan_split(conn, goal["id"], ref, repo, into, why, changed)
                 else:
                     waits = [str(created.get(d, d)) for d in item["depends_on"]]
-                    store.plan_keep(conn, goal["id"], ref, repo, waits, without)
+                    store.plan_keep(conn, goal["id"], ref, repo, waits, without, changed)
 
     try:
         await asyncio.to_thread(settle)
@@ -1486,6 +1505,10 @@ async def approve(
         raise PlanError(
             f"the plan cannot be applied: {err}. Remove that issue from the plan, then approve again"
         ) from err
+    finally:
+        # Each issue is saved by itself, so one that stops the rest leaves those before it changed.
+        link_changes.record(events, changed, who)
+        membership.left(events, goal["id"], sorted(removed), who)
     # Each split issue's readers learn where its work went.
     for item in plan.get("items") or []:
         if item["decision"] == plans.SPLIT and (

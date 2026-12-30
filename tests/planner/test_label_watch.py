@@ -12,7 +12,7 @@ from meta_harness import db, fallback, passes, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import label_watch, reach, repo_pick, store, watch
 from meta_harness.planner.service import create_app
-from meta_harness.planner.sweep import SweepResult
+from meta_harness.planner.sweep import SweepResult, is_swept
 from meta_harness.planner.tracker import Issue
 from meta_harness.trackers import jira
 from meta_harness.trackers.base import TrackerError
@@ -262,6 +262,20 @@ def test_a_new_watching_goal_takes_in_the_issues_that_already_have_its_label(api
 
     assert _link(ref)["goal_id"] == goal["id"], "with no turn of the pass"
     assert len(_added(events, ref)) == 1 and swept == [goal["id"]]
+
+
+def test_a_watch_may_leave_its_statement_out(api, app, parts, swept):
+    """A connected app sends only the label: the planner writes the words New goal sends for it."""
+    label = _label()
+    body = {"label": label, "max_usd": "20", "watch": {"repos": []}}
+    before = looks()
+    made = api.post("/v1/goals", json=body, headers=OPERATOR)
+    assert made.status_code == 201, made.text
+    look_ended(before)
+    assert (made.json()["statement"], made.json()["title"]) == (watch.statement(label), watch.title(label))
+    # Words of the person's own are still refused, never dropped.
+    other = api.post("/v1/goals", json={**body, "label": _label(), "statement": "Fix them all."}, headers=OPERATOR)
+    assert other.status_code == 422 and "takes its words from the label" in other.text
 
 
 def test_check_for_new_issues_now_reads_the_label_of_a_watching_goal(api, app, parts):
@@ -635,7 +649,7 @@ def _minute_sweep(app, goal, errors=()):
     async def one(goal):
         return SweepResult(goal["id"], errors=list(errors))
 
-    asyncio.run(app.state.each([goal], one, "sweep"))
+    asyncio.run(app.state.each([goal], one, "sweep", is_swept))
 
 
 def test_a_read_error_goes_once_a_read_succeeds_with_nothing_to_take_in(api, app, parts, swept):
@@ -658,7 +672,7 @@ def test_a_look_records_when_it_read_the_label_and_a_failed_read_records_nothing
     tracker.unreadable = True
     goal = _made(api, _label(), repos=[REPO])
     assert "read_at" not in _goal(goal["id"])["watch"]
-    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["read_at"] is None
+    assert "read_at" not in api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]
 
     events, _, _ = parts
     tracker.unreadable = False
@@ -775,7 +789,9 @@ def test_an_environment_value_between_0_and_a_minute_is_held_to_a_minute_and_log
 
 def test_the_planner_always_starts_the_pass_and_asks_its_pace_before_each_wait(parts, monkeypatch):
     started = []
-    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, everywhere=False: started.append((name, seconds)))
+    monkeypatch.setattr(
+        passes, "every", lambda name, seconds, turn, everywhere=False, **_: started.append((name, seconds))
+    )
     events, tracker, tasks = parts
     app = create_app(
         events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=1, titler=_no_title

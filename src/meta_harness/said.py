@@ -233,8 +233,8 @@ KINDS: dict[str, Kind] = {
     ),
     "needs_sandbox_change": Kind(
         "The task's run stopped: {what}",
-        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the sandbox, then retry "
-        "the task.",
+        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the task sandbox, then "
+        "retry.",
     ),
     "canceled_pull_open": Kind(
         "The task and its goal were canceled.", "{Pr} stays open on GitHub, and Muxxy does nothing more for it."
@@ -284,10 +284,24 @@ KINDS: dict[str, Kind] = {
         "Muxxy retries it at {at}.",
         "Nothing is needed from you.",
     ),
+    "waits_for_issue": Kind(
+        "The task needs another change merged first, and {key} makes it.",
+        "Muxxy goes on with the task once {key} closes.",
+        "The change it needs: {change}",
+    ),
     "waits_for_work": Kind(
         "The task needs another change merged first: {change}",
-        "Muxxy runs it again once the default branch changes.",
+        "Muxxy goes on with it once the default branch changes.",
         "You do not need to do anything.",
+    ),
+    "waits_for_work_named": Kind(
+        "The task needs another change merged first: {change}",
+        "Muxxy finds the issue that makes that change, or files one.",
+        "You do not need to do anything.",
+    ),
+    "waits_for_work_review": Kind(
+        "The change the task needs may be on the default branch now.",
+        "Muxxy brings the default branch into {pr} and reviews it again.",
     ),
     "waits_for_work_rerun": Kind(
         "The default branch changed since the task's run started, so the change it needs may be there now.",
@@ -357,7 +371,9 @@ KINDS: dict[str, Kind] = {
         "Approve and push the change if it is right, or cancel the task.",
     ),
     "working": Kind("The task is running.", "Muxxy says when it needs anything."),
-    "starting": Kind("The task was started.", "Its run begins once Muxxy gives it a sandbox."),
+    # A task in flight whose next run waits for its sandbox's slot (RunTask._take_slot, supervisor/rules.py).
+    "waiting_for_sandbox": Kind("The task waits for a free task sandbox.", "Its next run starts when one is free."),
+    "starting": Kind("The task was started.", "Its run begins once Muxxy gives it a task sandbox."),
     "goal_planning": Kind("The task's goal is still planning.", "Approve the goal's plan to let it start."),
     "goal_reviewing": Kind(
         "The task's goal is still reviewing its document.",
@@ -370,14 +386,22 @@ KINDS: dict[str, Kind] = {
     "queued": Kind("The task is queued.", "Muxxy starts it as soon as there is room."),
     "blocked_on_stuck": Kind(
         "The task waits on {key}, whose task has stopped.",
-        "Retry or fix that task from the goal's page, and this one is queued once {key} closes.",
+        "Retry or fix the task of {key} from the goal's page, and this one goes on once {key} closes.",
+    ),
+    "blocked_on_aside": Kind(
+        "The task waits on {key}, which its goal set aside before it started.",
+        "Run {key} from the goal's page, or close it, and this task goes on once {key} closes.",
+    ),
+    "blocked_on_circle": Kind(
+        "The task waits on {key}, which waits on this task.",
+        "Edit one of the two issues to do without the other, or cancel one of their tasks.",
     ),
     "blocked_on_outside": Kind(
         "The task waits on {key}, whose task waits on {system_name}.",
         "Both go on when it recovers, with nothing needed from you.",
     ),
     "blocked_on_unheld": Kind(
-        "The task waits on {key}, which is in no goal, so nothing is working on it.",
+        "The task waits on {key}, which is in no open goal, so nothing is working on it.",
         "Add {key} to a goal, or close it if it is done.",
     ),
     "blocked": Kind("The task waits on other issues.", "Muxxy queues it once they close."),
@@ -606,6 +630,11 @@ KINDS: dict[str, Kind] = {
     ),
     # --- What a task's run says as it moves (run_service/workflows.py) ---
     "run_started": Kind("The task's run started.", "Muxxy says when it needs anything.", "This is try {retries}."),
+    # The added server its task sandbox was on stopped answering, or was removed (scheduler/servers.py tell_moved).
+    "run_moved": Kind(
+        "This run's server stopped or was removed.",
+        "Muxxy starts the run again by itself on another server, from the files it had at the start.",
+    ),
     "paused_with_goal": Kind("Its goal is paused.", "This task keeps its work and goes on when the goal resumes."),
     "resumed_with_goal": Kind("Its goal resumed.", "This task goes on from where it stopped."),
     "attempts_to_pick": Kind("{count} attempts finished.", "Compare them and pick one to go on with."),
@@ -761,8 +790,8 @@ KINDS: dict[str, Kind] = {
     ),
     # The agent's blocked tool said a tool or its sandbox stopped working: each run gets a new sandbox.
     "sandbox_broke": Kind(
-        "The task's run stopped because its sandbox stopped working: {what}",
-        "Each run gets a new sandbox, so a retry can pass.",
+        "The task's run stopped because its task sandbox stopped working: {what}",
+        "Each run gets a new task sandbox, so a retry can pass.",
     ),
     "needs_work": Kind("The task needs another change merged first: {change}", "Muxxy waits for that change to merge."),
     "no_attempt_finished": Kind(
@@ -955,12 +984,16 @@ HEALTH_KINDS: dict[str, Kind] = {
 _KNOWN: dict[str, Kind] = {**KINDS, **HEALTH_KINDS}
 
 
+# The space that text taken out leaves before a mark. A path that starts with a dot, such as .github, keeps its own.
+_GAP = re.compile(r"\s+([,;:]|\.(?!\w))")
+
+
 def _scrub(text: str) -> str:
     """The reason with every piece a person never needs taken out (`INTERNALS`)."""
     for internal in INTERNALS:
         text = internal.takes.sub(internal.put, text)
     text = re.sub(r"\(\s*\)", "", text)
-    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = _GAP.sub(r"\1", text)
     text = re.sub(r"\b(?:at|on|by|with|from)\s*(?=[;.,]|$)", "", text)
     text = re.sub(r"[,:]\s*(?=[;.]|$)", "", text)
     return re.sub(r"\s{2,}", " ", text).strip(" ;,:")
@@ -996,7 +1029,7 @@ def _internals_out(text: str) -> str:
     for internal in INTERNALS:
         if internal.in_errors:
             text = internal.takes.sub(internal.put, text)
-    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = _GAP.sub(r"\1", text)
     # The colon that led to a request line taken out: "refused: PUT /x answered 405." reads "refused."
     text = re.sub(r"[,:]\s*(?=[;.]|$)", "", text)
     text = re.sub(r"\s{2,}", " ", text).strip(" ;,:")
@@ -1173,7 +1206,7 @@ STOPS: dict[str, Kind] = {
     "infrastructure": Kind(
         "A system the task's run needs stopped answering.",
         "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
-        "The run stopped on a fault on Muxxy's side: its sandbox, its harness server, the HTTP Gateway, a worker "
+        "The run stopped on a fault on Muxxy's side: its task sandbox, its harness server, the HTTP Gateway, a worker "
         "restart or a lost heartbeat.",
     ),
     "fix_rounds": Kind(
@@ -1226,14 +1259,11 @@ CAUSES: dict[str, tuple[str, str]] = {
         "The pull request's checks did not appear, even after Muxxy restarted them.",
         "Retry the task, or check the repository's workflows.",
     ),
-    "blocked_on_stuck": (
-        "The task waits on another task that is stuck.",
-        "Fix the other task, or retry this one.",
-    ),
-    "blocked_on_unheld": (
-        "The task waits on another task that is not running.",
-        "Retry the other task, or retry this one.",
-    ),
+    # An issue the task waits on is in the way: the same words as when a person is asked about it.
+    **{
+        kind: (KINDS[kind].what, KINDS[kind].next)
+        for kind in ("blocked_on_stuck", "blocked_on_aside", "blocked_on_circle", "blocked_on_unheld")
+    },
 }
 
 
@@ -1578,8 +1608,8 @@ class _Facts(dict):
             "ended": "ended",
             "state": "closed",
             "does": "take the next step",
-            "what": "the sandbox stopped the agent",
-            "needs": "something the sandbox does not allow",
+            "what": "the task sandbox stopped the agent",
+            "needs": "something the task sandbox does not allow",
             "change": "the run did not say which",
             "how": "have not passed",
             "on": "its checks",
@@ -1841,6 +1871,7 @@ SAYS_WHAT = frozenset(
         "issue_left_pull_open",
         "failed_goal_ended",
         "working",
+        "waiting_for_sandbox",
         "blocked_on_outside",
         "run_started",
         "run_canceled",
@@ -1984,7 +2015,7 @@ HELD: dict[str, Kind] = {
     ),
     "outside": Kind("This issue waits on a system outside Muxxy.", "It starts once that system answers."),
     "reread": Kind(
-        "Its author, who has no write access, changed this issue after it was read.",
+        "Someone without write access changed this issue after it was read.",
         "Read it again, then press Run as written.",
     ),
     "outsider": Kind("Someone without write access opened this issue.", "Read it, then press Run as written."),
@@ -2015,28 +2046,22 @@ def _person_step(reason: str | None) -> str:
 
 
 # The two plan problems a held issue's card says by name (planner/plan_holds.py records them in its reason): a wait
-# on a name no plan or issue has, and a wait on an issue that is on hold. Both are written and read back here.
+# on a name no plan or issue has, and a wait on an issue that is on hold. What comes next is said from the hold's
+# recorded cause (`_plan_problem_next`), never read back from these words.
 PLAN_WAIT_UNKNOWN = 'it waits on "{name}", which isn\'t a task in this plan or an issue Muxxy can find'
 PLAN_WAIT_HELD = "it waits on {key}, which is on hold"
 PLAN_WAIT_UNKNOWN_NEXT = "Press Plan again."
 PLAN_WAIT_HELD_NEXT = "It moves once {key} does."
-_PLAN_WAIT_UNKNOWN_READ = re.compile("^" + re.escape(PLAN_WAIT_UNKNOWN).replace(r"\{name\}", "(?P<name>.+)") + "$")
-_PLAN_WAIT_HELD_READ = re.compile("^" + re.escape(PLAN_WAIT_HELD).replace(r"\{key\}", r"(?P<key>\S+)") + "$")
 
 
-def plan_wait(problem: str) -> tuple[str, str]:
-    """What a plan problem's clause (plan_holds.problem) says the issue waits on: ("unknown", the name), ("held", the
-    held issue's key), or ("", "") for any other problem."""
-    if found := _PLAN_WAIT_UNKNOWN_READ.match(problem):
-        return "unknown", found["name"]
-    if found := _PLAN_WAIT_HELD_READ.match(problem):
-        return "held", found["key"]
-    return "", ""
+def _plan_problem_next(cause: str | None) -> str:
+    """What ends a plan_problem hold, from its recorded cause (`held_cause`): the held issue it waits on by its key, or
+    Plan again for a wait on an unknown name. Empty for any other problem."""
+    from meta_harness.planner import plan_holds, plans, splits
 
-
-def plan_wait_of(reason: str | None) -> str:
-    """The kind of wait a plan_problem hold's reason names (`plan_wait`): "unknown", "held" or ""."""
-    return plan_wait(_plan_problem(reason))[0]
+    if ref := plan_holds.awaited(cause):
+        return PLAN_WAIT_HELD_NEXT.format(key=splits.short(ref))
+    return PLAN_WAIT_UNKNOWN_NEXT if cause == plans.UNKNOWN_WAIT else ""
 
 
 def _plan_problem(reason: str | None) -> str:
@@ -2066,10 +2091,12 @@ def held_text(
     reason: str | None = None,
     watching: bool = False,
     repo: str | None = None,
+    cause: str | None = None,
 ) -> str:
     """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
     the step its `reason` holds, when it names one. watching: the issue's goal takes in its new issues by an
-    intake (HELD_WATCHING). repo: the repo a hold for one recorded, which the goal cannot add (HELD_APART)."""
+    intake (HELD_WATCHING). repo: the repo a hold for one recorded, which the goal cannot add (HELD_APART). cause: the
+    cause a plan_problem hold recorded, which says what ends it (`_plan_problem_next`)."""
     known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
@@ -2084,8 +2111,7 @@ def held_text(
         what = f"{what.rstrip('.')}: {problem}."
     after = known.next
     if hold == "plan_problem":
-        wait, who = plan_wait(_plan_problem(reason))
-        after = {"unknown": PLAN_WAIT_UNKNOWN_NEXT, "held": PLAN_WAIT_HELD_NEXT.format(key=who)}.get(wait, after)
+        after = _plan_problem_next(cause) or after
     text = " ".join(_sentence(part) for part in (what, after) if part)
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
@@ -2107,23 +2133,28 @@ def stated(text: str, raw: str | None = None, raw_by: str | None = None) -> dict
 
 
 def held_served(
-    raw: str | None, hold: str, raw_by: str | None = None, watching: bool = False, repo: str | None = None
+    raw: str | None,
+    hold: str,
+    raw_by: str | None = None,
+    watching: bool = False,
+    repo: str | None = None,
+    cause: str | None = None,
 ) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
-    cleaned. None when nothing holds it. watching, repo: as `held_text` says."""
+    cleaned. None when nothing holds it. watching, repo, cause: as `held_text` says."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo)
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo, cause)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold, None, raw, watching, repo),
+        "text": held_text(hold, None, raw, watching, repo, cause),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",
@@ -2143,7 +2174,7 @@ WAITS: dict[str, Kind] = {
     "goal_parallel": Kind(
         "Its goal already has as many tasks running as it allows.", "This one starts when one finishes."
     ),
-    "system_parallel": Kind("Muxxy is running as many tasks as it allows.", "This one starts when one finishes."),
+    "system_parallel": Kind("{sandboxes} in use.", "This task starts when one is free."),
     "goal_unread": Kind("Muxxy could not read its goal, so it waits.", "Muxxy reads the goal again by itself."),
     "goal_budget": Kind("Its goal is out of budget.", "Raise the budget to carry on."),
     "goal_status": Kind("Its goal is {status}.", "Resume the goal to start it."),
@@ -2157,7 +2188,7 @@ WAITS_SHORT: dict[str, str] = {
     "repo_area": "waiting for a task that changes the same files",
     "repo_area_pulls": "waiting for a pull request on the same files",
     "goal_parallel": "waiting for a running task to finish",
-    "system_parallel": "waiting for a running task to finish",
+    "system_parallel": "waiting for a free task sandbox",
     "goal_unread": "waiting to read its goal",
     "goal_budget": "goal is out of budget",
     "goal_status": "goal is {status}",
@@ -2179,6 +2210,15 @@ def waits_kind(kind: str, restarting: bool = False) -> str:
 def _and(names: list[str]) -> str:
     """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
     return " and ".join(part for part in (", ".join(names[:-1]), *names[-1:]) if part)
+
+
+def _all_sandboxes(most: Any) -> str:
+    """Every sandbox Muxxy runs at once, by how many that is, before "in use": "All 12 task sandboxes are"."""
+    if not most:
+        return "All task sandboxes are"
+    return {1: "The only task sandbox is", 2: "Both task sandboxes are"}.get(
+        most, f"All {display.number(most)} task sandboxes are"
+    )
 
 
 def _pulls_waited(kind: str, detail: dict[str, Any]) -> dict[str, str]:
@@ -2212,6 +2252,7 @@ def waits_served(
         "status": status,
         "opened": f"Pull request{'' if one else 's'} {_and(list(pulls))} {'is' if one else 'are'} open",
         "ends": "it merges or closes" if one else "they merge or close",
+        "sandboxes": _all_sandboxes((detail or {}).get("sandboxes")),
     }
 
     def text(tone: str) -> str:
@@ -2349,6 +2390,9 @@ PANEL_OPENS = {
 PANEL_OVER = "Nothing for you to do: this task is over."
 # A set-aside task asks nobody: the goal goes on without it, and its button brings it back (first principle 5).
 PANEL_SET_ASIDE = "I set this one aside so the rest of the goal can go on."
+# Why a goal goes on without an issue whose task was canceled (planner/aside.py): part of a sentence, as each reason
+# an issue is set aside for is.
+TASK_CANCELED = "its task was canceled"
 # The fewest words the standing's own sentence keeps before the count of tries gives way to it.
 _PANEL_LEAST = 12
 
@@ -2518,13 +2562,15 @@ def ending(kind: str | None, open_findings: int = 0) -> str:
 # Where a goal working a stage of its document, or its plan, stands (planner/stages.py), by stage and state: the
 # reason the line at the top of its page gives and the step it says comes next (goal_standing.py). The line is drawn
 # only on the goal's page, and the owner's choices about the document sit under Document review. waits: the stage's
-# need waits on its owner. works: Muxxy works the stage. again: Muxxy reviews the document again after its fix merged.
+# need waits on its owner. asks: the review's need is a question its owner answers. works: Muxxy works the stage.
+# again: Muxxy reviews the document again after its fix merged.
 # pull: Muxxy fixes the document in pull request {number}. merge: that pull request waits for its owner's merge, whose
 # button the line draws. merged: the fix's pull request merged, and Muxxy reviews the document again next. The plan's:
 # works, while Muxxy writes it; yolo, the same where Muxxy approves it itself; reviewing, while a second model reviews
 # it; approving, while Muxxy creates its tasks. A plan that waits for its owner says what its need says.
 STAGE_STANDING = {
     ("review", "waits"): ("the document's review waits for you", "Your choices are under Document review."),
+    ("review", "asks"): ("the document's review asks you a question", "Answer it under Document review."),
     ("review", "works"): ("Muxxy is reviewing the document", "The findings show under Document review when it ends."),
     ("review", "again"): (
         "Muxxy is reviewing the document again, now that its fix has merged",
@@ -2554,6 +2600,16 @@ STAGE_STANDING = {
         "The plan shows on the Plan tab when the check ends.",
     ),
     ("plan", "approving"): ("Muxxy is creating the plan's tasks", "The goal starts once they exist."),
+}
+
+
+# What comes after the review of a goal's document, by the stage the goal stops after: what a goal still reviewing or
+# fixing its document has ahead of it (updates.facts).
+AFTER_REVIEW = {
+    "review": "Once nothing in the review blocks, the goal stops.",
+    "improve": "Once nothing in the review blocks, the goal stops.",
+    "plan": "Once nothing in the review blocks, Muxxy writes the goal's plan, and the goal stops after it.",
+    "build": "Once nothing in the review blocks, Muxxy writes the goal's plan, then builds it.",
 }
 
 
@@ -2713,24 +2769,15 @@ REVIEW_FIRST = (
 )
 
 
-def review_waits(
-    blocking: int, why: str = "", questions: bool = False, improve: bool = False, merged: bool = False
-) -> str:
+def review_waits(blocking: int, why: str = "", improve: bool = False, merged: bool = False) -> str:
     """What a goal whose document review waits on its owner says beside its buttons (actions.REVIEW_DOCUMENT): why the
-    review did not finish, when it says, else how many findings block. questions: every finding that blocks is a
-    question for the document's author. improve: Improve the document is offered too. merged: the review finished and
-    Muxxy's fix of it merged, but the document could not be read after (why), so the next review did not start."""
+    review did not finish, when it says, else how many findings block. improve: Improve the document is offered too.
+    merged: the review finished and Muxxy's fix of it merged, but the document could not be read after (why), so the
+    next review did not start."""
     if merged:
         return fix_unread(why, blocking)
     if why.strip():
         return f"The review of this goal's document did not finish: {_as_clause(why)}. Review again, or accept it as it is."
-    if blocking and questions:
-        asked = "1 question that blocks" if blocking == 1 else f"{blocking} questions that block"
-        them = "it" if blocking == 1 else "them"
-        return (
-            f"The review of this goal's document asked {asked}, and only the document's author can answer {them}. "
-            "Change the document where it lives and press Review again, or accept it as it is."
-        )
     if blocking:
         problems = "1 problem that blocks" if blocking == 1 else f"{blocking} problems that block"
         return (
@@ -2740,19 +2787,26 @@ def review_waits(
     return "The review of this goal's document did not finish. Review again, or accept it as it is."
 
 
-def review_buttons(findings: int, blocking: int, autonomy: str, source: str, improves: bool, stops_here: bool) -> dict:
-    """The line under each button of a document review that waits on its owner (actions.REVIEW_DOCUMENT), by button:
-    `improve` (only when it is offered), `review` and `accept`. findings: the open findings with a fix or a question,
-    which Improve the document applies, suggestions too. blocking: those that block. autonomy: the goal's, which
-    decides who merges and whether Muxxy answers the document's questions. source: where the document lives, "issue"
-    for an epic or an issue. stops_here: the goal stops after its review, so Accept ends it."""
+def _merges_itself(autonomy: str) -> bool:
+    """Whether Muxxy merges the pull request that fixes a goal's document without asking its owner."""
+    return autonomy in ("full", "yolo")
+
+
+def review_buttons(
+    findings: int, blocking: int, autonomy: str, source: str, improves: bool, stops_here: bool, answers: int = 0
+) -> dict:
+    """The line under each button of a document review that waits on its owner (actions.REVIEW_DOCUMENT,
+    ANSWER_DOCUMENT), by button: `improve` (only when it is offered), `review` and `accept`. findings: the open ones
+    Improve the document applies (document_improve.applies), suggestions too. blocking: those that block. autonomy: the
+    goal's, which decides who merges. source: where the document lives, "issue" for an epic or an issue. stops_here: the
+    goal stops after its review, so Accept ends it. answers: how many of the document's questions Muxxy answers itself
+    first (document_questions.itself)."""
     what = "the description, as a new file," if source == "issue" else "the document"
     count = "the finding" if findings == 1 else f"all {findings} findings"
     then = "reviews the document again"
-    if autonomy == "yolo":
-        after = f"It answers the document's open questions itself, merges the pull request without asking, then {then}."
-    elif autonomy == "full":
-        after = f"It merges the pull request without asking, then {then}."
+    if _merges_itself(autonomy):
+        own = f"answers {answers} open question{'' if answers == 1 else 's'} itself, " if answers else ""
+        after = f"It {own}merges the pull request without asking, then {then}."
     else:
         after = f"It waits for you to merge the pull request, then {then}."
     lines = {
@@ -2812,14 +2866,63 @@ FIX_RUNNING = (
     "request merges or closes."
 )
 NOTHING_TO_IMPROVE = (
-    "The document's review left nothing for Muxxy to fix: only the document's author can answer what blocks. Change "
-    "the document where it lives and press Review again, or accept it as it is."
+    "The document's review left nothing Muxxy can fix by itself. Answer its questions on the goal's page, or accept the "
+    "document as it is."
 )
 # Improve the document on a review whose fix merged already (document_improve.not_improvable).
 FIX_MERGED = (
     "Muxxy's fix for this review already merged, so it leaves nothing more to fix. Press Review again for a new "
     "review, or accept the document as it is."
 )
+
+
+# A question of a document's review (planner/document_questions.py): the button that opens the field for the owner's own
+# words where the review offers no answers, and the button that sends what they typed.
+ANSWER_IT = "Answer it"
+SEND_ANSWER = "Send the answer"
+# The need for it, when its question is not known (actions.ANSWER_DOCUMENT).
+ANSWER_WAITS = "The review of this goal's document asks a question that blocks. Answer it on the goal's page."
+# Why an answer was not taken.
+ANSWER_ONE = "Send one answer: the number of an option, or your own words."
+QUESTION_SETTLED = (
+    "This question has an answer already, or it is no longer open. Reload the page to see where the document stands."
+)
+ANSWER_AFTER_FIX = (
+    "Muxxy's last fix of the document did not land. Press Review again on the goal's page, then answer the question."
+)
+
+
+NO_SUCH_QUESTION = "This document's review has no such question. Reload the page to see what it asks."
+
+
+def no_such_option(option: int, offered: int) -> str:
+    """Why an answer by number was not taken: the question offers `offered` answers, and this is none of them."""
+    if not offered:
+        return "This question offers no answers to pick from. Send your own words."
+    return f"This question has no option {option}. Pick one from 1 to {offered}, or send your own words."
+
+
+def answer_waits(question: str, more: int) -> str:
+    """What a goal whose document's review asks its owner a question says beside its answers (actions.ANSWER_DOCUMENT):
+    the question, then how many more it asks."""
+    if not more:
+        return question
+    return f"{question} The review asks {more} more question{'' if more == 1 else 's'}."
+
+
+def answer_note(autonomy: str) -> str:
+    """What happens once a document's question is answered, under its buttons. autonomy: the goal's, which decides who
+    merges, as for its review's buttons (review_buttons)."""
+    if _merges_itself(autonomy):
+        return (
+            "Muxxy writes your answer into the document in a pull request, merges it, and reviews the document again."
+        )
+    return "Muxxy writes your answer into the document in a pull request, and reviews the document again once you merge it."
+
+
+def answered(by_muxxy: bool, answer: str) -> str:
+    """The answer a document's question was given, on its finding and in the plan's prompt."""
+    return f"Muxxy answered: {answer}" if by_muxxy else f"Answered: {answer}"
 
 
 def fix_left(who: str, accepted: bool) -> str:
@@ -2955,7 +3058,7 @@ def fix_checks(path: str) -> list[str]:
     (document_improve.file_fix)."""
     return [
         f"The pull request changes only {path}.",
-        "Each finding with a fix is in the document at the lines it names, or the pull request says why it is not.",
+        "Each finding with a fix or an answer is in the document, or the pull request says why it is not.",
     ]
 
 
@@ -2983,8 +3086,8 @@ def fix_issue_body(path: str, repo: str, review: int, ids: list[str], new: bool)
 
 # The comment on the fix's pull request with the questions left for the document's author, and each one's line.
 QUESTIONS_LEFT = (
-    "Only the document's author can answer these questions from its review. Merge or close this pull request, then "
-    "change the document to answer them and press Review again on the goal's page."
+    "These questions from the document's review are still open. Once this pull request merges and Muxxy has reviewed "
+    "the document again, answer them on the goal's page."
 )
 
 

@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { NewGoal } from "./NewGoal";
-import { ImproveGoal } from "./ImproveGoal";
+import { ImproveGoal, useImprove } from "./ImproveGoal";
 import { api } from "../../api";
 import { useSent } from "./useSent";
 import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
@@ -20,16 +20,16 @@ afterEach(() => vi.unstubAllGlobals());
 // A goal's page saves the accepted description through an action; this stands in for it.
 function SavingImprove({ saved }: { saved: string[] }) {
   const { send } = useSent();
-  return (
-    <ImproveGoal
-      statement="Fix the save bugs"
-      context={{ goal_id: "g-1" }}
-      onAccept={async (statement) => {
-        const goal = await send(api.acceptEnrichment("g-1", statement));
-        saved.push(goal.statement);
-      }}
-    />
-  );
+  const statement = "Fix the save bugs";
+  const improve = useImprove({
+    statement,
+    context: { goal_id: "g-1" },
+    onAccept: async (next) => {
+      const goal = await send(api.acceptEnrichment("g-1", next));
+      saved.push(goal.statement);
+    },
+  });
+  return <ImproveGoal statement={statement} improve={improve} />;
 }
 
 const PROPOSAL = {
@@ -85,11 +85,12 @@ test("the description is replaced at once, with the open questions under it and 
   newGoal(() => respond(PROPOSAL), asked);
   await typeAndImprove("Fix the save bugs");
 
-  await screen.findByTestId("improve-done");
+  expect((await screen.findByTestId("improve-done")).textContent).toBe("Rewritten. Undo");
   expect(description().value).toBe(PROPOSAL.statement);
   expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   expect(screen.queryByTestId("improve-proposal")).toBeNull();
-  expect(screen.getByTestId("improve-questions").textContent).toContain("Which release must the fix ship in?");
+  // One question reads as one.
+  expect(screen.getByTestId("improve-questions").textContent).toBe("Open questionAnswer it in the description.Which release must the fix ship in?");
   expect(asked[0]).toMatchObject({ statement: "Fix the save bugs", repos: ["o/a"] });
 });
 

@@ -1,5 +1,7 @@
 """Undo split: an open split issue takes back its parts that are not done and runs as one (undo_split.py)."""
 
+import pytest
+
 from meta_harness import db
 from meta_harness.planner import splits, store
 from meta_harness.trackers.base import TrackerError
@@ -164,3 +166,25 @@ def test_the_confirm_says_not_done_when_a_part_taken_back_had_stopped():
     }
     offer = splits.undo_offer({"ref": "jira:VL-1", "split_into": list(rows)}, rows)
     assert offer == {"offered": True, "says": "Undo the split: VL-1 takes back its 2 parts that are not done."}
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        "issues/undo-split",
+        "issues/fix-draft",
+        "issues/fix-accept",
+        "issues/split",
+        "issues/split-drafts",
+        "set-aside/retry",
+    ],
+)
+def test_an_issue_route_given_neither_a_ref_nor_words_is_refused_and_words_that_fit_nothing_too(world, route):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    url = f"/v1/goals/{goal['id']}/{route}"
+    extra = {"parts": [{"part": "paths", "text": "x"}], "issues": [{"title": "t"}]}
+
+    assert client.post(url, json=extra, headers=OPERATOR).status_code == 422
+    nothing = client.post(url, json={**extra, "words": "issue 1"}, headers=OPERATOR)
+    assert nothing.status_code == 422 and "No issue of this goal fits" in nothing.json()["detail"]

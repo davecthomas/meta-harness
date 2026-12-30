@@ -206,7 +206,7 @@ class Repos(GitHub):
             "language": "Python", "pushed_at": "2026-11-25T10:00:00Z", "permissions": {"pull": True, "push": push}, **more,
         }  # fmt: skip
         return httpx.Response(
-            200, json=[repo("acme/api", True), repo("acme/docs", False), repo("acme/old", True, archived=True)]
+            200, json=[repo("acme/api", True, id=12), repo("acme/docs", False), repo("acme/old", True, archived=True)]
         )
 
 
@@ -248,6 +248,7 @@ def test_an_operators_reachable_repos_are_githubs_answer_each_writable_or_read_o
     assert [(r["name"], r["access"]) for r in found["repos"]] == [("acme/api", "write"), ("acme/docs", "read")], (
         "an archived repo is left out, and one that can only be read says so"
     )
+    assert found["repos"][0]["id"] == 12
     assert found["repos"][0]["description"] == "About acme/api" and found["stale"] is False
     assert reach.can_push("dave", "ACME/api") is True and reach.can_push("dave", "acme/docs") is False
     assert reach.can_push("pat", "acme/api") is None, "with no list held, nothing is claimed"

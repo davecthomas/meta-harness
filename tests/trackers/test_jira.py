@@ -421,35 +421,34 @@ def moved(jira: Jira) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("now", "wanted", "move"),
+    ("now", "wanted", "move", "said"),
     [
-        (("To Do", "new"), IN_PROGRESS, ["21"]),
-        (("In Progress", "indeterminate"), IN_PROGRESS, []),
-        (("In Progress", "indeterminate"), IN_REVIEW, ["31"]),
-        (("In Review", "indeterminate"), IN_REVIEW, []),
-        (("In Review", "indeterminate"), IN_PROGRESS, ["21"]),
-        (("In Review", "indeterminate"), DONE, ["41"]),
-        (("Done", "done"), DONE, []),
-        (("Done", "done"), TODO, ["11"]),
+        (("To Do", "new"), IN_PROGRESS, ["21"], "In Progress"),
+        (("In Progress", "indeterminate"), IN_PROGRESS, [], ""),
+        (("In Progress", "indeterminate"), IN_REVIEW, ["31"], "In Review"),
+        (("In Review", "indeterminate"), IN_REVIEW, [], ""),
+        (("In Review", "indeterminate"), IN_PROGRESS, ["21"], "In Progress"),
+        (("In Review", "indeterminate"), DONE, ["41"], "Done"),
+        (("Done", "done"), DONE, [], ""),
+        (("Done", "done"), TODO, ["11"], "To Do"),
     ],
 )
-async def test_a_status_moves_the_issue_through_its_workflow_once(now, wanted, move):
+async def test_a_status_moves_the_issue_through_its_workflow_once_and_says_jiras_name_for_it(now, wanted, move, said):
     jira = workflow(now)
 
-    assert await tracker(jira).set_status("jira:VL-7", wanted) is bool(move)
+    assert await tracker(jira).set_status("jira:VL-7", wanted) == said
     assert moved(jira) == move
 
 
 async def test_a_workflow_with_no_review_status_leaves_an_issue_in_progress_and_a_named_status_is_used():
     plain = {"transitions": [m for m in MOVES["transitions"] if m["id"] != "31"]}
     jira = workflow(("In Progress", "indeterminate"), plain)
-    assert await tracker(jira).set_status("jira:VL-7", IN_REVIEW) is False and moved(jira) == []
+    assert await tracker(jira).set_status("jira:VL-7", IN_REVIEW) == "" and moved(jira) == []
 
     odd = {"transitions": [{"id": "41", "to": status("Done", "done")}, {"id": "51", "to": status("Shipped", "done")}]}
     jira = workflow(("In Review", "indeterminate"), odd)
-    assert await tracker(jira, statuses={"done": "Shipped"}).set_status("jira:VL-7", DONE) is True and moved(jira) == [
-        "51"
-    ]
+    assert await tracker(jira, statuses={"done": "Shipped"}).set_status("jira:VL-7", DONE) == "Shipped"
+    assert moved(jira) == ["51"]
 
 
 async def test_a_status_is_found_by_its_usual_name_where_the_workflows_categories_mislead():
@@ -474,7 +473,7 @@ async def test_a_status_is_found_by_its_usual_name_where_the_workflows_categorie
         (("In Dev", "indeterminate"), IN_PROGRESS, []),
     ):
         jira = workflow(now, odd)
-        assert await tracker(jira).set_status("jira:VL-7", wanted) is bool(move), (now, wanted)
+        assert bool(await tracker(jira).set_status("jira:VL-7", wanted)) is bool(move), (now, wanted)
         assert moved(jira) == move, (now, wanted)
 
 
@@ -692,14 +691,14 @@ async def test_a_moved_issue_is_labeled_first_one_left_where_it_is_is_not_and_a_
         "bot@example.com", "t", site=lambda: site, transport=httpx.MockTransport(jira), label=lambda: "bot"
     )
 
-    assert await adapter.bound(GOAL).set_status("jira:VL-7", IN_PROGRESS) is True
+    assert await adapter.bound(GOAL).set_status("jira:VL-7", IN_PROGRESS) == "In Progress"
     writes = [(method, path, body) for method, path, body in jira.asked if method != "GET"]
     assert writes[0] == ("PUT", "/rest/api/2/issue/VL-7", {"update": {"labels": [{"add": "bot"}]}})
     assert writes[1][1] == "/rest/api/2/issue/VL-7/transitions"
 
     # Another goal's copy of the adapter knows the issue is labeled; an issue already there is not written to.
     jira.asked.clear()
-    assert await adapter.bound(GOAL).set_status("jira:VL-7", TODO) is False
+    assert await adapter.bound(GOAL).set_status("jira:VL-7", TODO) == ""
     await adapter.bound(GOAL).mark("jira:VL-7")
     assert [method for method, _, _ in jira.asked if method != "GET"] == []
 

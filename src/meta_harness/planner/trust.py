@@ -40,6 +40,7 @@ from meta_harness import access_levels, db, errors
 from meta_harness.config import trust as settings
 from meta_harness.config.trust import Numbers
 from meta_harness.events.client import stable_event_id
+from meta_harness.tasks import rows as task_rows
 from meta_harness.work import Work
 
 # The levels, and what each means: no score yet, a score below the bar, and one at or above it.
@@ -108,7 +109,8 @@ def entries(conn: psycopg.Connection, dev: str) -> list[dict[str, Any]]:
     with db.step_as(conn, READS), conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
             "SELECT r.id, r.outcome, r.task_id, t.title, r.change, r.why, r.reason, r.decided_by, r.yolo, r.at "
-            "FROM planner.trust_record r LEFT JOIN tasks.task t ON t.id = r.task_id WHERE r.dev = %s ORDER BY r.id",
+            f"FROM planner.trust_record r LEFT JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = r.task_id "
+            "WHERE r.dev = %s ORDER BY r.id",
             (_name(dev),),
         ).fetchall()
 
@@ -431,7 +433,8 @@ def changes(conn: psycopg.Connection, dev: str) -> list[dict[str, Any]]:
     with db.step_as(conn, READS), conn.cursor(row_factory=dict_row) as cur:
         rows = cur.execute(
             "SELECT m.change, m.task_id, t.title, m.reviewed_by, m.merged_at FROM planner.muxxy_change m "
-            "LEFT JOIN tasks.task t ON t.id = m.task_id WHERE m.dev = %s ORDER BY m.merged_at DESC, m.change",
+            f"LEFT JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = m.task_id "
+            "WHERE m.dev = %s ORDER BY m.merged_at DESC, m.change",
             (_name(dev),),
         ).fetchall()
     return [{**row, "reverted": _is_marked(record, row["task_id"])} for row in rows]

@@ -22,6 +22,7 @@ from meta_harness.planner import (
     planning_spend,
     plans,
     review_run,
+    store,
     watch,
 )
 from meta_harness.planner.service import create_app
@@ -469,6 +470,84 @@ def test_an_intake_run_is_given_only_the_new_issues_and_their_repos(client, part
     assert _plan_issues(goal) == [new]
     assert (later["repo"], later["reads"]) == (OTHER, []), "the run works in the new issue's repo alone"
     assert "New crash" in later["description"] and "Old crash" not in later["description"]
+
+
+def _earlier(client, goal):
+    read = client.get(f"/v1/goals/{goal['id']}/plan/earlier", headers=OPERATOR)
+    assert read.status_code == 200, read.text
+    return [(i["ref"], i["decision"], i["version"]) for i in read.json()["issues"]]
+
+
+def _planned_batch(client, parts, goal, label, titles, left_out=()):
+    """One intake, planned and approved: issues with these titles join, and its plan leaves out the ones named."""
+    events, tracker, tasks = parts
+    refs = [tracker.add(REPO, _number(), body=CHECKS, labels=[label], title=title) for title in titles]
+    _turn(client.app)
+    [run] = [t for t in _planning(tasks, goal) if t["status"] != "closed"]
+    decided = [("leave_out" if title in left_out else "keep") for title in titles]
+    recorded = [
+        ("issue_planned", {"ref": ref, "decision": decision, "reason": f"Why {title}."})
+        for ref, decision, title in zip(refs, decided, titles, strict=True)
+    ]
+    _ends(events, run, recorded)
+    _turn_of_plan(client, goal)
+    _approve(client, goal)
+    _sweep(client, goal)
+    return refs
+
+
+def test_a_watching_goals_earlier_plans_are_listed_newest_first_with_each_issue_once(client, parts):
+    """Each batch of new issues has a plan of its own, so the newest plan alone listed one issue of 83."""
+    label = _label()
+    goal = _made(client, label)
+    first = _planned_batch(client, parts, goal, label, ["Fix this", "Fix that"], left_out=["Fix that"])
+    assert _earlier(client, goal) == [], "the newest plan is the goal's plan read"
+    second = _planned_batch(client, parts, goal, label, ["Add a cache"])
+    third = _planned_batch(client, parts, goal, label, ["Add a page"])
+
+    newest = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()["plan"]
+    assert [i["ref"] for i in newest["issues"]] == third
+    at = newest["version"]
+    listed = _earlier(client, goal)
+    assert listed == [(second[0], "keep", at - 1), (first[0], "keep", at - 2), (first[1], "leave_out", at - 2)]
+    read = client.get(f"/v1/goals/{goal['id']}/plan/earlier", headers=OPERATOR).json()["issues"][0]
+    assert (read["title"], read["repo"], read["reason"]) == ("Add a cache", REPO, "Why Add a cache.")
+
+    # One a person took out of the goal is the goal's no longer.
+    with db.session(autocommit=True) as conn:
+        store.drop_ref(conn, goal["id"], second[0])
+    assert [ref for ref, _, _ in _earlier(client, goal)] == first
+
+
+CANCELED = {"owner": "planner", "situation": "canceled", "reason": "the task was canceled"}
+
+
+def test_a_watching_goal_goes_on_without_an_issue_whose_task_a_person_canceled(client, parts):
+    """Its issue stays open in the tracker, and a watching goal never takes a canceled task up again. The goal once
+    called that issue stuck, asked its owner to decide on it, and logged it as Muxxy's own error."""
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+    [done, canceled] = _planned_batch(client, parts, goal, label, ["Fix this", "Fix that"])
+    by_ref = {t["external_ref"]: t for t in tasks.tasks.values()}
+    by_ref[done]["status"] = tracker.issues[done].state = "closed"
+    by_ref[canceled].update(status="canceled", goal_ended="", standing=CANCELED)
+
+    _sweep(client, goal)
+
+    assert _link(canceled)["set_aside"] == "its task was canceled" and by_ref[canceled]["status"] == "canceled"
+    assert ("issue_set_aside", canceled) in [(kind, body.get("ref")) for kind, body in events.events]
+    now = datetime.now(UTC)
+    held = list(tasks.tasks.values())
+    with db.session(autocommit=True) as conn:
+        links = store.links(conn, goal["id"])
+    for at in (now, now + 4 * actions.STUCK_AFTER):
+        assert actions.for_goal(_goal(goal["id"]), links, held, now=at) == [], "nothing asks about it again"
+
+    # A person's Retry takes it back.
+    by_ref[canceled].update(status="queued", standing=None)
+    _sweep(client, goal)
+    assert _link(canceled)["set_aside"] is None
 
 
 def test_an_intake_whose_plan_leaves_out_every_issue_can_be_approved_and_plan_again_moves_nothing(client, parts):

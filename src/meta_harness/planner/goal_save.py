@@ -4,10 +4,11 @@
 
     POST /v1/goals/{id}/change   the fields, the issues to add and a described change, saved together
 
-The route follows docs/specs/change-goal-save.md. `goal_edits.what_happens` decides what the change does, so the
-page and the save never differ. The issues and tasks left in a removed repo are closed or canceled here too.
+`goal_edits.what_happens` decides what the change does, so the page and the save never differ. The issues and
+tasks left in a removed repo are closed or canceled here too.
 """
 
+from meta_harness import spoken
 import asyncio
 import logging
 from contextlib import AbstractAsyncContextManager
@@ -25,6 +26,7 @@ from meta_harness.planner import (
     goal_changes_apply,
     goal_edits,
     issue_repo,
+    link_changes,
     membership,
     muxxy_devs,
     plan_review,
@@ -33,6 +35,7 @@ from meta_harness.planner import (
     tracker_progress,
 )
 from meta_harness.run_service import provenance
+from meta_harness.stop_steps import stops
 from meta_harness.supervisor import pulls
 
 log = logging.getLogger(__name__)
@@ -48,7 +51,6 @@ class Hooks:
     patch_model: type[BaseModel]
     goal_repos: Callable[..., Awaitable[Any]]
     mode_allowed: Callable[[str | None], None]
-    parallel_reason: Callable[[int | None], str | None]
     load: store.Load
     change_with: Callable[..., tuple[dict, dict]]
     add: Callable[[dict, str, list[str], list[str]], list[str]]
@@ -139,8 +141,6 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             "text": bool(body.text.strip()),
         }
         self_healing.refuse_change(goal, {*fields, *(name for name, on in parts.items() if on)}, fields.get("label"))
-        if "max_parallel" in fields and (why := hooks.parallel_reason(sent.max_parallel)):
-            raise errors.YoursToFix(why)
         hooks.mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))
         store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
         unreachable = None
@@ -162,9 +162,11 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                     unreachable = str(err)
         return fields, unreachable
 
-    def place(goal: dict) -> None:
+    def place(goal: dict, who: str) -> None:
+        changed: list[link_changes.Change] = []
         with db.session(autocommit=True) as conn:
-            issue_repo.place(conn, goal)
+            issue_repo.place(conn, goal, changed)
+        link_changes.record(hooks.events, changed, who)
 
     def outside(goal_id: str, what: str, err: Exception, done: dict) -> None:
         log.warning("goal %s: %s: %s", goal_id, what, err, extra={"problem": "outside"})
@@ -216,7 +218,13 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                 if ref:
                     await leave(goal_id, ref, True, who, done)
                 elif ended := await asyncio.to_thread(
-                    membership.end_task, hooks.tasks, task, f"{who} moved goal {goal_id} off its repo", who, "cancel"
+                    membership.end_task,
+                    hooks.tasks,
+                    task,
+                    f"{who} moved goal {goal_id} off its repo",
+                    who,
+                    stops.PERSON,
+                    "cancel",
                 ):
                     done["tasks_canceled"].append(ended)
                 if closed := await close_pull_request({**task, **{"pr_url": found["pr_url"]}}, goal, who):
@@ -233,7 +241,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             return
         try:
             closed = await cancel_issues.close_created(
-                goal, goal_tracker(hooks.tracker, goal), who, [], only=set(made), moved_off=made
+                goal, goal_tracker(hooks.tracker, goal), who, [], hooks.events, only=set(made), moved_off=made
             )
         except Exception as err:  # noqa: BLE001 - nothing is saved yet, and the issues stay open
             outside(goal["id"], "Muxxy could not close the issues", err, done)
@@ -242,7 +250,12 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
         for line in closed["errors"]:
             outside(goal["id"], "Muxxy could not close an issue", ValueError(line), done)
 
-    @app.post("/v1/goals/{goal_id}/change")
+    @app.post(
+        "/v1/goals/{goal_id}/change",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It saves the whole Edit goal form at once, and that page does it.")
+        ),
+    )
     async def save(goal_id: str, body: save_in, who: str = Depends(operator)) -> dict:  # type: ignore[valid-type]
         """Save the whole change under the goal's sweep lock, and plan the goal once when the change needs it.
         Refuses, and saves nothing, a change `what_happens` refuses. Answers the goal, `said` and `done`."""
@@ -285,7 +298,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             if sent.adversarial_review is not None:
                 await asyncio.to_thread(plan_review.set_enabled, goal_id, sent.adversarial_review)
             if "repos" in changed:
-                await asyncio.to_thread(place, saved)
+                await asyncio.to_thread(place, saved, who)
             if BUDGET_FIELDS & set(changed):
                 try:
                     await budget_api.changed(saved, hooks.tasks, hooks.events, who)

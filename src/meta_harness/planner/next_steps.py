@@ -58,6 +58,7 @@ from meta_harness.planner import goal_types, narratives, overview, plan_api, spe
 from meta_harness.planner import whats_left
 from meta_harness.planner.started_items import Started
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import prompts
 from meta_harness import said
 
@@ -294,12 +295,12 @@ async def write(
     model, cost): each step's repos as the model named them, which NextSteps keeps to the goal's."""
     config = narratives.settings()
     try:
-        result = await overview._structured(told, prompt, SCHEMA, transport, narratives.SPEND, config)
+        answer = await overview._structured(told, prompt, SCHEMA, transport, narratives.SPEND, config)
     except overview.OverviewError as err:
         raise NextStepsError(str(err)) from err
     where = outbound.for_console()
     steps = []
-    for step in list(result["data"].get("steps") or [])[:MAX_STEPS]:
+    for step in list(answer.data.get("steps") or [])[:MAX_STEPS]:
         texts = [str(step.get(key) or "").strip() for key in TEXTS]
         if not all(texts):
             continue
@@ -307,7 +308,7 @@ async def write(
         named = step.get("repos") if isinstance(step.get("repos"), list) else []
         repos = [str(repo).strip() for repo in named if str(repo).strip()]
         steps.append({**{key: str(text) for key, text in zip(TEXTS, written, strict=True)}, "repos": repos})
-    return steps, str(config["model"]), str(result.get("usd_cost") or "0")
+    return steps, str(config["model"]), answer.usd
 
 
 class NextSteps:
@@ -440,7 +441,20 @@ class NextSteps:
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict], next_steps: NextSteps) -> None:
     """Adds the route. load(goal_id) reads the goal or answers 404."""
 
-    @app.get("/v1/goals/{goal_id}/next-steps")
+    @app.get(
+        "/v1/goals/{goal_id}/next-steps",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the goal's next steps by their titles, with its follow-ups and the issues it left.",
+                (
+                    "what are the next steps for the goal",
+                    "show the goal's next steps",
+                    "what should the goal do next",
+                ),
+                takes={"goal_id": spoken.Input.goal()},
+            )
+        ),
+    )
     async def read(goal_id: str, write: bool = Query(True), who: str = Depends(operator)) -> dict:
         """The goal's next steps, from storage, written again only when the goal has changed, with its follow-ups
         and the issues it left. write=false reads what is stored and writes nothing, and so does a reader who may

@@ -5,7 +5,7 @@ defaults among them. A user reads and writes only their own row.
 """
 
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -87,6 +87,9 @@ class UserSettings(BaseModel):
     appearance: Literal["light", "dark", "system"] = "system"
     # Browser notifications for new inbox items, once the operator allows them in the browser.
     notifications: bool = False
+    # Whether an app the user connected may create and approve goals that merge with nobody asked, which are Assertive
+    # and YOLO ones. The app's tools hold it (edge/connect_goals.py, connect_plans.py), and only the console sets it.
+    apps_may_merge: bool = False
 
 
 def read(conn: psycopg.Connection, identity: str) -> UserSettings:
@@ -102,3 +105,10 @@ def write(conn: psycopg.Connection, identity: str, settings: UserSettings) -> Us
             (identity, Jsonb(settings.model_dump(mode="json"))),
         )
     return settings
+
+
+def saved_overrides(conn: psycopg.Connection, identity: str) -> tuple[Any] | None:
+    """The user's overrides as saved, with no default filled in (overrides.of)."""
+    return conn.execute(
+        "SELECT settings->'overrides' FROM planner.user_settings WHERE identity = %s", (identity,)
+    ).fetchone()

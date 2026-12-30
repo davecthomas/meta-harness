@@ -25,9 +25,10 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness import db, fallback, prompts
+from meta_harness.planner import store as goal_store
 from meta_harness.run_service import events, sandbox
 from meta_harness import code_hosts
-from meta_harness.run_service.shared import ref_for
+from meta_harness.run_service.shared import base_checks_id_for, ref_for
 from meta_harness import work
 
 # How long one check may run on the base before it counts as failing.
@@ -38,7 +39,7 @@ CLAIM_MINUTES = 60
 OUTPUT_CHARS = 2000
 PASSED, FAILED, RUNNING = "passed", "failed", "running"
 # What is kept as a check's output when it was not run here: the repo's own checks passed the commit.
-HOST_SAID = "not run in the sandbox: the repository's own checks passed this commit"
+HOST_SAID = "not run in the task sandbox: the repository's own checks passed this commit"
 
 
 @dataclass
@@ -200,15 +201,8 @@ def repairs_base(task_id: str) -> bool:
     if not task_id:
         return False
     with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM planner.base_fix f JOIN planner.issue_link l ON l.ref = f.ref WHERE l.task_id = %s",
-            (task_id,),
-        ).fetchone()
+        row = goal_store.base_fix_of_task(conn, task_id)
     return row is not None
-
-
-def _run_id(workflow_id: str) -> str:
-    return f"{workflow_id}-base"
 
 
 @activity.defn
@@ -314,7 +308,7 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     mine = await asyncio.to_thread(claim, held_as, request.commit, commands, request.task_id)
     if not mine:
         return await asyncio.to_thread(kept, held_as, request.commit, commands)
-    run_id = _run_id(info.workflow_id)
+    run_id = base_checks_id_for(str(info.workflow_id))
     ref = ref_for(info.workflow_id)
     tag = f"[{run_id}]"
     progress: dict[str, Any] = {"base_checks": 0}
@@ -332,6 +326,8 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
                 request.image,
                 sandbox.Resources.from_profile(request.profile),
                 await asyncio.to_thread(sandbox.services_for, request.profile),
+                # The slot is its task's, which is in flight while its base is checked.
+                task_id=request.task_id,
             ),
         )
         for command in mine:

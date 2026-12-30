@@ -44,15 +44,6 @@ def _status(client, goal_id: str) -> str:
     return client.get(f"/v1/goals/{goal_id}", headers=OPERATOR).json()["status"]
 
 
-def test_a_change_to_a_goal_with_a_run_drafting_starts_no_run(world):
-    client, _, tasks = world
-    goal = _feature(client)
-
-    _ask(client, goal["id"], "Also export to CSV.")
-
-    assert len(_plans(tasks, goal["id"])) == 1
-
-
 def test_a_change_to_a_planning_goal_with_no_run_drafting_starts_a_revising_run(world):
     client, events, tasks = world
     goal = _feature(client)
@@ -299,19 +290,6 @@ def test_a_later_planning_prompt_holds_every_change_oldest_first_after_the_goals
 
     text = _plans(tasks, goal["id"])[-1]["description"]
     assert text.index("Add exports") < text.index("first change") < text.index("second change")
-
-
-def test_a_plan_saved_from_the_revising_run_sets_each_changes_plan_version(world):
-    client, events, tasks = world
-    goal = _feature(client)
-    _planned(client, events, tasks, goal, [draft("api")])
-    _ask(client, goal["id"], "Use less memory.")
-
-    shown = _planned(client, events, tasks, goal, [draft("api", title="Build api, lean")])
-
-    changes = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["changes"]
-    assert [c["plan_version"] for c in changes] == [shown["plan"]["version"]]
-    assert "Use less memory." in shown["plan"]["note"]
 
 
 def test_a_draft_heading_marks_a_task_not_started_running_or_done():

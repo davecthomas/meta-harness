@@ -209,6 +209,23 @@ def test_the_harness_server_starts_from_a_node_it_can_run_but_not_read():
     assert egress_check.SERVER_PROC_ENTRIES == ("mem", "maps", "environ")
 
 
+def test_the_egress_check_says_what_closes_a_port_a_sandbox_reached(monkeypatch):
+    """deploy/vm/host-firewall.sh closes a run network's own address. It has no rule for an added server's private
+    address, which a sandbox reaches only through a network that is not internal."""
+    from meta_harness.run_service import egress_check
+    from meta_harness.run_service.paths import REPO_ROOT
+
+    monkeypatch.setenv("MH_GUARDED_PORTS", "8306,8091:8099")
+    assert egress_check._remedy("172.18.0.1", "10.10.1.7") == (
+        "run MH_GUARDED_PORTS=8306,8091:8099 deploy/vm/host-firewall.sh"
+    )
+    private = egress_check._remedy("10.10.1.7", "10.10.1.7")
+    assert "host-firewall.sh" not in private and "is not an internal one" in private and "deploy again" in private
+    monkeypatch.delenv("MH_GUARDED_PORTS")
+    assert egress_check._remedy("172.17.0.1", "127.0.0.1") == "run deploy/vm/host-firewall.sh"
+    assert "--limit-iface-in" in (REPO_ROOT / "deploy" / "vm" / "host-firewall.sh").read_text()
+
+
 async def test_a_network_docker_refuses_for_a_moment_is_asked_for_again(monkeypatch, caplog):
     import pytest
 

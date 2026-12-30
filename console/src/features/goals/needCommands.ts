@@ -1,12 +1,14 @@
 import { buttonLabel, bind, opens, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
 import { HEALTH } from "../admin/healthCommands";
+import { SCALE, askedToRaise } from "../admin/scaleCommands";
+import { REMOVE_ONE, addWords, raiseWords } from "../admin/serverWords";
 import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
 import { TASK } from "../tasks/taskCommands";
 import { issueUrl } from "../trackers/refs";
 import { changeLink } from "./changeLink";
 import { GOAL } from "./goalCommands";
-import { needLink } from "./needLink";
+import { REPLACE_MODEL, needLink } from "./needLink";
 import { stopsOf } from "./needOwners";
 import { PLAN } from "./planCommands";
 
@@ -67,6 +69,8 @@ export const NEED = {
   plan_document: forGoal("plan_document", GOAL.plan_document),
   improve_again: forNeed("improve_again", "Open the document's fix", "Opens the goal at its document's fix, where you run it again, review the document again or accept it as it is.", opens(atNeed("improve_again"))),
   review_document: forNeed("review_document", "Open the findings", "Opens the goal at its document's findings, where you review it again or accept it as it is.", opens(atNeed("review_document"))),
+  answer_document: asNeed("answer_document", GOAL.choose_answer, (given) => ({ goal: goal(given), finding: need(given).question?.finding, option: need(given).question?.buttons[0]?.option }), {}),
+  write_answer: forNeed("write_answer", "Answer the document's question", "Opens the goal at its document's question, where you type the answer.", opens(atNeed("answer_document"))),
   start_now: forGoal("start_now", GOAL.start, { label: "Start now", says: "Starts the goal now, without the goal it waits for." }),
   open_awaited: forNeed("open_awaited", "Open the goal it waits for", "Opens the goal this one waits for, which has stopped.", opens((given) => `/goals/${need(given).awaited_id || goal(given)}`)),
   answer_plan: forNeed("answer_plan", "Answer the plan's question", "Opens the plan, where its question and the answers are.", opens((given) => `/goals/${goal(given)}/plan`)),
@@ -98,6 +102,11 @@ export const NEED = {
   send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
   open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
   email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
+  replace_model: forNeed("replace_model", REPLACE_MODEL.label, "Opens AI models, where you choose a replacement.", opens(() => REPLACE_MODEL.to)),
+  add_servers: asNeed("add_servers", SCALE.add_server, (given) => ({ count: need(given).add ?? 1 }), {}),
+  remove_server: asNeed("remove_server", SCALE.remove_server, (given) => ({ server: need(given).server ?? "" }), { label: REMOVE_ONE }),
+  raise_servers_limit: asNeed("raise_servers_limit", SCALE.raise_limit, (given) => ({ amount: need(given).limit }), {}),
+  try_servers_again: asNeed("try_servers_again", SCALE.try_again, () => ({}), {}),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;
 
@@ -130,6 +139,11 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.improve_again);
     case "review_document":
       return named(NEED.review_document);
+    // Its first button is the question's best answer. With no answer to pick, the button opens a field.
+    case "answer_document": {
+      const first = asked.question?.buttons[0];
+      return named(first?.action === "choose_answer" ? NEED.answer_document : NEED.write_answer, first?.label);
+    }
     case "resume":
       return named(NEED.start_now);
     case "awaited_stopped":
@@ -193,6 +207,14 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.send_to_self_healing);
     case "send_invite":
       return named(NEED.email_invite);
+    case "replace_model":
+      return named(NEED.replace_model);
+    case "servers_due":
+      return asked.add ? named(NEED.add_servers, addWords(asked.add)) : named(NEED.remove_server);
+    case "servers_limit":
+      return asked.limit == null ? null : named(askedToRaise(NEED.raise_servers_limit, { ...asked, limit: asked.limit }), raiseWords(asked.limit));
+    case "servers_failed":
+      return named(NEED.try_servers_again);
     case "move_filed_issue":
     case "choose_pickup":
       return named(NEED.open_trackers);

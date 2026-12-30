@@ -18,21 +18,23 @@ export function ActionButton(props: ButtonProps & {
   // The page's own useAction, when the page holds other controls back while this one is busy. Several buttons
   // may share it: only the one pressed shows that it is busy and why it failed, and the others wait.
   action?: Action;
+  // Whether what a press began is still going after its answer, as the page's own read says: the button stays busy.
+  going?: boolean;
 }) {
-  const { run, doing, children, leftSection, disabled, action: given, ...button } = props;
+  const { run, doing, children, leftSection, disabled, action: given, going = false, ...button } = props;
   const me = useId();
   const own = useAction();
   const action = given ?? own;
   const drawn = useMayChange();
   // A press the page made itself names no control, so every button sharing the action shows it.
   const mine = action.by === null || action.by === me;
-  const busy = action.busy && mine;
+  const busy = going || (action.busy && mine);
   const failed = mine ? action.failed : null;
   if (!drawn) return null;
   const control = (
     <Button
       {...button}
-      disabled={disabled || action.busy}
+      disabled={disabled || going || action.busy}
       aria-busy={busy || undefined}
       leftSection={busy ? <Loader size={14} /> : leftSection}
       onClick={() => void action.act(run, me)}

@@ -43,7 +43,7 @@ test("the shared columns always show", () => {
 });
 
 test("each optional column shows only when it is turned on", () => {
-  const all = { repo: "Repo", issueState: "Issue state", why: "Why it is waiting", waitsOn: "Waits on", updated: "Last updated" } as const;
+  const all = { repo: "Repo", issueState: "Issue state", why: "Why it is waiting", owner: "Goal's owner", inSandbox: "In its task sandbox", waitsOn: "Waits on", updated: "Last updated" } as const;
   for (const [key, label] of Object.entries(all)) {
     const { unmount } = show([row()], { [key]: true });
     expect(heads()).toContain(label);
@@ -66,6 +66,26 @@ test("a running task's time counts up, an ended one stays still and a never-run 
   expect(table.getByText("2 min 05 s")).toBeTruthy();
   expect(table.getByText("1 h 02 min 00 s")).toBeTruthy();
   expect(table.getByText("–")).toBeTruthy();
+});
+
+test("the time in its task sandbox counts up for a task whose runs are not counted yet", () => {
+  show([row({}, { owner: "Ada", sandboxSince: "2026-11-08T20:58:30Z" })], { owner: true, inSandbox: true });
+  const table = within(screen.getByTestId("rows-table"));
+  expect(table.getByText("Ada")).toBeTruthy();
+  expect(table.getByText("1 min 30 s")).toBeTruthy();
+  act(() => void vi.advanceTimersByTime(5000));
+  expect(table.getByText("1 min 35 s")).toBeTruthy();
+});
+
+test("a page is told which row the pointer or the keyboard is on, and when it leaves", () => {
+  const told: (string | null)[] = [];
+  show([row(), row({ id: "t-2" }, { key: "t-2" })], undefined, { onPoint: (r) => told.push(r?.key ?? null) });
+  const second = within(screen.getByTestId("rows-table")).getAllByRole("link", { name: "Open task Add a root README" })[1];
+  fireEvent.mouseEnter(second);
+  fireEvent.mouseLeave(second);
+  fireEvent.focus(second);
+  fireEvent.blur(second);
+  expect(told).toEqual(["t-2", null, "t-2", null]);
 });
 
 test("an issue with no task says so, and a split issue does not", () => {

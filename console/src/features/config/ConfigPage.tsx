@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Alert, Badge, Button, Center, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
 import { atLeast, Holds, useAccess } from "../../access";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
+import { CodeBlock } from "../../code/Code";
+import { JSON_CODE } from "../../code/languages";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadOnlyNotice } from "../../components/ReadOnlyLabel";
 import { SideScroll } from "../../components/SideScroll";
@@ -23,13 +25,13 @@ import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
 import { JsonDialog, ReviewDialog, StagedBar } from "./StagedChanges";
 import { AiModelsView } from "./AiModelsView";
-import { useClassifierEngines } from "./ClassifierFields";
+import { ModelHelp, modelLabel, SAVE_HELP } from "./ModelHelp";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 import { keepTab, keptTab } from "./keptTab";
-import { dateTimeWithZone } from "../../display";
+import { dateTimeWithZone, number } from "../../display";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 // What the first version of a kind is called. Muxxy writes it, from a file under config/ for some kinds and from
@@ -48,8 +50,10 @@ export function ConfigPage() {
   const kinds = config?.kinds ?? null;
   const source = config?.source ?? "db";
   const maxSandboxes = config?.max_sandboxes ?? null;
+  const servers = config?.servers ?? 1;
   const ceilings = config?.spend_ceilings ?? null;
   const advanced = config?.advanced ?? null;
+  const autoscale = config?.autoscale ?? false;
   // A `kind` in the address always wins: a link from Help, Needs you or an error opens its own tab. The router's
   // tiers are part of AI models now: an old link to them goes there.
   const asked = params.get("kind") as ConfigKind | null;
@@ -99,7 +103,7 @@ export function ConfigPage() {
         </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
-            <KindPanel summary={k} maxSandboxes={maxSandboxes} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} asDeployment={config?.as_deployment ?? null} />
+            <KindPanel summary={k} maxSandboxes={maxSandboxes} servers={servers} autoscale={autoscale} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} asDeployment={config?.as_deployment ?? null} />
           </Tabs.Panel>
         ))}
       </Tabs>
@@ -108,13 +112,16 @@ export function ConfigPage() {
 }
 
 // asDeployment: what a profile or a repo that leaves its own setting out gets (GET /v1/config `as_deployment`).
-export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
+// autoscale: whether Muxxy adds and removes servers by itself, which sets the task policy's Task sandboxes at once.
+// servers: how many servers run task sandboxes, which the task policy's line names.
+export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; servers?: number; autoscale?: boolean; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
   // The document with the staged changes, or null while nothing is staged.
   const [staged, setStaged] = useState<Record<string, any> | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
+  const [note, setNote] = useState("");
   // When the review was opened by the unsaved-changes prompt: answers it once the review saves or closes.
   const reviewDone = useRef<((saved: boolean) => void) | null>(null);
   // The error of the review's last save, when that save failed. Closing the review then answers the prompt with
@@ -124,12 +131,12 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
   const [viewing, setViewing] = useState<ConfigVersion | null>(null);
   const profilesData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("profiles") : null).data;
   const skillsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("skills") : null).data;
-  const modelsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.configModels() : null).data;
+  const aiModels = summary.kind === "ai_models";
+  const catalog = useData(aiModels ? api.configCatalog() : null);
+  const waiting = aiModels && !catalog.data?.read_at;
   const profileDocs = profilesData?.document.profiles ?? {};
   const profileNames = Object.keys(profileDocs);
   const skillNames = Object.keys(skillsData?.document.skills ?? {}).sort();
-  const models = modelsData?.map((model) => model.name) ?? [];
-  const classifiers = useClassifierEngines(summary.kind === "ai_models");
   // What the person may do with the kind, which is its own area of the access table (access.ts): a reader reads it,
   // and nothing on the panel changes it.
   const level = useAccess().level(summary.kind);
@@ -144,7 +151,12 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
   const count = current ? countChanges(original, document) : 0;
 
   // Stages a whole document; one that matches the active version leaves nothing staged.
-  const replace = (next: Record<string, any>) => setStaged(countChanges(original, next) ? next : null);
+  const replace = (next: Record<string, any>) => {
+    if (!countChanges(original, next)) return discard();
+    // The refusal describes the document we sent, not the corrected draft.
+    if (reasons.length && countChanges(document, next)) setReasons([]);
+    setStaged(next);
+  };
 
   function changed(saved: ConfigVersion, verb: string) {
     notifications.show({ color: "teal", title: `${summary.title} ${verb}`, message: `Version ${saved.version} is active.` });
@@ -153,7 +165,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
   // The checked save of every staged change, as one version, run by the review's Save button. A refusal with
   // reasons keeps the changes staged and the review open: the review lists the reasons, and each also shows
   // beside the value it is about. Any other failure shows beside the button, with what to do next.
-  async function save(run: Run, note: string): Promise<void> {
+  async function save(run: Run): Promise<void> {
     if (!current || !staged) return;
     setReasons([]);
     reviewFailed.current = null;
@@ -166,13 +178,14 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
       throw err;
     }
     unsaved.release();
-    setStaged(null);
+    discard();
     changed(saved, "saved");
     closeReview(true);
   }
 
   function discard() {
     setStaged(null);
+    setNote("");
     setReasons([]);
   }
 
@@ -204,7 +217,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
   const unsaved = useUnsavedChanges({
     dirty: count > 0,
     describe: `the ${KIND_NAMES[summary.kind]}, made on version ${current?.version ?? ""}`,
-    save: review,
+    save: waiting ? undefined : review,
     saveOpensDialog: true,
     discard,
   });
@@ -240,16 +253,20 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
         <Group justify="space-between" wrap="wrap" gap="md">
           <Stack gap={2} style={{ flex: "1 1 360px" }}>
             <Text size="sm" data-testid="config-version-line">
-              Version {current.version} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {dateTimeWithZone(current.created_at)}
+              Active: Version {number(current.version)} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {dateTimeWithZone(current.created_at)}
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
-          {changes && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
+          <Group gap={4}>
+            {changes && !count && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
+            {aiModels && <ModelHelp about="AI models">Allowed models sets the choices for everyone. Jobs and tiers decide what runs. A sysadmin can also edit the whole version as JSON. {SAVE_HELP}</ModelHelp>}
+          </Group>
         </Group>
       </Paper>
 
       {changes && count > 0 && (
-        <StagedBar count={count} version={current.version} onDiscard={discard} onReview={() => setReviewing(true)} />
+        <StagedBar count={count} version={current.version} onEdit={() => setEditingJson(true)} onDiscard={discard} onReview={() => setReviewing(true)}
+          help={aiModels && <ModelHelp about="Review and save">{SAVE_HELP}</ModelHelp>} />
       )}
       {loose.length > 0 && (
         <Alert color="red" mb="md" title="Not saved. Fix these problems, then save again.">
@@ -261,8 +278,8 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
         <AiModelsView
           staging={staging}
           profileTools={Object.fromEntries(profileNames.map((name) => [name, profileDocs[name]?.tools ?? []]))}
-          models={models}
-          classifiers={classifiers}
+          version={current.version}
+          resolveEdits={count ? () => unsaved.confirm(() => {}) : undefined}
         />
       )}
       {summary.kind === "profiles" && <ProfilesView staging={staging} skills={skillNames} sandboxServices={asDeployment?.sandbox_services ?? null} />}
@@ -270,21 +287,21 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
       {summary.kind === "repos" && <ReposView staging={staging} asDeployment={asDeployment?.repos ?? null} />}
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
-      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
+      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} servers={servers} autoscale={autoscale} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
       {summary.kind === "advanced" && <AdvancedView staging={staging} served={advanced} field={field} />}
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
       {summary.kind === "other_harnesses" && <OtherHarnessesView staging={staging} />}
       {summary.kind === "machine_prices" && <MachinePricesView staging={staging} />}
       {summary.kind === "trust" && <TrustView staging={staging} />}
 
-      <SectionTitle>Version history</SectionTitle>
+      <SectionTitle>{aiModels ? modelLabel("Version history", "Make active copies an earlier version into a new one. Save or discard your edits first. The same checks apply. You can't restore a retired model you removed.") : "Version history"}</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
         {(versions ?? []).map((v) => (
           <Table.Tr key={v.version}>
             <Table.Td>
               <Group gap="xs">
                 <Text fw={600} size="sm">v{v.version}</Text>
-                {v.version === current.version && <Badge size="xs" color="teal" variant="light">active</Badge>}
+                {v.version === current.version && <Badge size="xs" color="teal" variant="dot">active</Badge>}
               </Group>
             </Table.Td>
             <Table.Td>
@@ -301,11 +318,12 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
                 {v.version !== current.version && (
                   <ConfirmButton
                     label="Make active"
+                    disabled={waiting}
                     title={`Make version ${v.version} active again?`}
                     says="Muxxy saves it as a new version, and the next task uses it."
                     cancel="Keep current"
                     size="compact-sm"
-                    variant="light"
+                    variant="default"
                     color="orange"
                     leftSection={<IconArrowBackUp size={14} />}
                     onConfirm={(run) => makeActive(run, v.version)}
@@ -318,20 +336,25 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
       </DataTable>
 
       <Modal opened={viewing !== null} onClose={() => setViewing(null)} size="xl" title={viewing ? `${summary.title}, version ${viewing.version}` : ""}>
-        {viewing && <Code block style={{ maxHeight: "70vh", overflow: "auto" }}>{JSON.stringify(viewing.document, null, 2)}</Code>}
+        {viewing && <CodeBlock style={{ maxHeight: "70vh", overflow: "auto" }} language={JSON_CODE} text={JSON.stringify(viewing.document, null, 2)} />}
       </Modal>
       {changes && reviewing && (
         <ReviewDialog
           version={current.version}
           before={original}
           after={document}
+          note={note}
+          onNote={setNote}
           onClose={() => closeReview(false)}
           reasons={reasons}
           onSave={save}
+          blocked={waiting ? "Wait for the gateway's model list before saving." : undefined}
+          help={aiModels && <ModelHelp about="Save changes">{SAVE_HELP} Add a note to explain your changes in Version history.</ModelHelp>}
         />
       )}
       {changes && editingJson && (
-        <JsonDialog title={`${summary.title}: version ${current.version}${count ? ` with ${count} unsaved ${count === 1 ? "change" : "changes"}` : ""}`} document={document} check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
+        <JsonDialog title={count ? `${summary.title}: draft for version ${number(current.version + 1)}` : `${summary.title}: copy of active version ${number(current.version)}`} document={document}
+          check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
       )}
     </Holds>
   );

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { Staging } from "./ConfigViews";
@@ -53,4 +53,21 @@ test("a machine type is added and removed in place", () => {
   expect(screen.getAllByTestId("machine-entry")).toHaveLength(3);
   fireEvent.click(screen.getByRole("button", { name: "Remove e2-highmem-8" }));
   expect(screen.getByTestId("staged").textContent).toBe('["e2-highmem-16",""]');
+});
+
+test("the disk's price shows its default when none is set, and saves one beside the region", async () => {
+  let staged: Record<string, any> = PRICES;
+  const view = () => (
+    <MantineProvider theme={theme}>
+      <MachinePricesView staging={{ document: staged, original: PRICES, stage: (path, value) => { staged = setIn(staged, path, value); rerender(view()); }, reasons: () => [] }} />
+    </MantineProvider>
+  );
+  const { rerender } = render(view());
+  expect(screen.getByText("$0.10, the default")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Disk, per GB per month" }));
+  const field = screen.getByRole("textbox", { name: "Disk, per GB per month" });
+  fireEvent.change(field, { target: { value: "0.17" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(staged.disk_usd_per_gb_month).toBe("0.17"));
+  expect(screen.getByText("$0.17")).toBeTruthy();
 });

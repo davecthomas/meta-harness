@@ -3,7 +3,7 @@
 import { Anchor, Button, Checkbox, Group, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import type { IssueSource, Stage, Tracker } from "../../../api";
+import type { IssueSource, Tracker } from "../../../api";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
 import { speaking } from "../../speech/SpeakButton";
 import { LabelField } from "../LabelField";
@@ -13,6 +13,7 @@ import { specName } from "../SpecDraft";
 import { LabelIssues } from "./LabelIssues";
 import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
+import { questionOf } from "./sources";
 import { StopSlider } from "./StopSlider";
 import type { GoalForm } from "./useGoalForm";
 
@@ -74,9 +75,8 @@ export function MadeOfStep(props: {
   const all = !asksChange && madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
   // The tracker's switches, which a locked tracker shows as they were saved.
   const switches = asked.filter((s) => !s.required && s.name !== "parent");
-  const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which document?" : source === "pull_request" ? "Which pull request?" : "What should it do?";
   return (
-    <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} hint={asksChange ? "Open it to add issues or describe a change." : undefined} onEdit={props.onEdit}>
+    <StepPanel n={3} question={questionOf(3, source)} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} hint={asksChange ? "Open it to add issues or describe a change." : undefined} onEdit={props.onEdit}>
       {locked.has("title") && <LockedValue lead="Title.">{title}</LockedValue>}
       {watching && (
         <Stack gap="md" data-testid="watch-label">
@@ -153,10 +153,7 @@ export function MadeOfStep(props: {
             starts={props.specStarts}
             stop={form.stopsAfter}
             open
-            onParent={(ref) => {
-              const { parent: _gone, ...rest } = trackerSettings;
-              form.setTrackerSettings(ref ? { ...rest, parent: ref } : rest);
-            }}
+            onParent={form.setParent}
           />
         ))}
       {source === "describe" && (locked.has("description") ? <LockedValue lead="Description.">{statement}</LockedValue> : props.describing)}
@@ -201,13 +198,7 @@ export function MadeOfStep(props: {
           type={source}
           locked={locked.has("stopAfter")}
           failed={form.typesFailed}
-          onChange={(next) => {
-            form.setStopAfter(next);
-            // A goal that stops before its plan makes no work items, so it starts with no epic. Moving the stop
-            // back to the plan or the build offers the epic again.
-            const before = (stage: Stage) => form.stages.indexOf(stage) < form.stages.indexOf("plan");
-            if (form.stages.includes("plan") && before(next) !== before(form.stopShown as Stage)) form.setCreateEpic(!before(next));
-          }}
+          onChange={form.chooseStop}
         />
       )}
       <Group justify="flex-end">

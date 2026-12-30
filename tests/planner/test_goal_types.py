@@ -486,6 +486,7 @@ def test_a_spec_goal_from_before_its_review_and_improve_stages_is_served_only_th
 
     assert (served["stages"], served["stage"]) == (["plan", "build"], "plan"), "no Review or Improve it never ran"
     assert goal_types.as_served(since)["stages"] == ["review", "improve", "plan", "build"]
+    assert goal_types.as_served(since)["type"] == "spec", "the page gets the type its words come from"
     assert goal_types.as_served({**since, "stage": goal_types.PLAN, "status": "planning"})["stages"][:2] == [
         "review",
         "improve",

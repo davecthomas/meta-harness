@@ -7,6 +7,7 @@ import { NewGoal } from "./NewGoal";
 import { changed } from "../../data";
 import { holdSends, isBusy } from "../../pressTest";
 import { CHECK_FIRST } from "../../action";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { AccessProvider, useServedAccess } from "../../access";
 
@@ -22,7 +23,9 @@ function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const BASE = { description: "", settings: [], credentials: [], missing_credentials: [], signed_in: true, configured: true, writes_progress: true, issue_url_prefix: null, goal_settings: [], goal_defaults: {} };
 const TRACKERS = { default: "github", trackers: [{ ...BASE, scheme: "github", title: "GitHub Issues" }, { ...BASE, scheme: "mh", title: "None: no issue tracking", built_in: true }] };
@@ -131,6 +134,26 @@ test("a described goal gets a written title as the page's title, and is saved to
     autonomy: "standard",
     start: true,
   });
+});
+
+test("a described goal is saved with nothing asked first and no look for similar goals, however long the description waits", async () => {
+  fakeTime();
+  const [created, asked]: [Record<string, unknown>[], string[]] = [[], []];
+  const statement = "Add a CSV export of the runs table to its page, with every column.";
+  stub(created, asked);
+  show();
+  await pick("describe");
+  await screen.findByRole("checkbox", { name: "o/a", checked: true });
+  await next(2);
+  fireEvent.change(screen.getByTestId("description"), { target: { value: statement } });
+  await pass(5000);
+  await next(3);
+  fireEvent.click(screen.getByRole("button", { name: "Save and plan" }));
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created).toHaveLength(1);
+  expect(created[0]).toMatchObject({ statement });
+  expect(asked.filter((call) => call.startsWith("POST /v1/goals"))).toEqual(["POST /v1/goals/title", "POST /v1/goals"]);
 });
 
 test("a goal on issues that exist has its description and title written from them, and is planned first", async () => {
@@ -418,7 +441,7 @@ test.each([
   fireEvent.click(await screen.findByTestId("pull-pick"));
   fireEvent.click(await screen.findByText("#12 Fix the login (dana)"));
   const stops = within(screen.getByTestId("stop-after"));
-  expect(Array.from(screen.getByTestId("stop-after").querySelectorAll("[data-stage]")).map((mark) => mark.getAttribute("data-stage"))).toEqual(["comment", "build", "merge"]);
+  expect(Array.from(screen.getByTestId("stop-after").querySelectorAll("[data-step]")).map((mark) => mark.getAttribute("data-step"))).toEqual(["comment", "build", "merge"]);
   expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Review, comment, and fix");
   await stopAt(stage);
   await next(3);
@@ -752,7 +775,7 @@ test.each([["Review", true], ["Improve", true], ["Plan", false]])("a goal from a
 
 // Stop after, as every type that may stop after more than one stage offers it: the planner's stops, Build picked.
 // The stages on the Stop after track, in order.
-const markStages = (): (string | null)[] => Array.from(document.querySelectorAll('[data-testid="stop-after"] [data-stage]')).map((m) => m.getAttribute("data-stage"));
+const markStages = (): (string | null)[] => Array.from(document.querySelectorAll('[data-testid="stop-after"] [data-step]')).map((m) => m.getAttribute("data-step"));
 
 const stopAfter = async () => within(await screen.findByTestId("stop-after"));
 

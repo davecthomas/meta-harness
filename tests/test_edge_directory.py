@@ -222,8 +222,12 @@ def test_the_edge_tells_the_services_each_users_role_and_a_user_made_a_muxxy_dev
             transport=httpx.MockTransport(upstream), directory=_directory(planner, operators=()),
         )  # fmt: skip
         seen.clear()
-        assert TestClient(app).get("/v1/goals").status_code == 200
-        return seen[-1].headers["x-mh-role"]
+        client = TestClient(app)
+        assert client.get("/v1/goals").status_code == 200
+        role = seen[-1].headers["x-mh-role"]
+        assert client.post("/v1/goals", json={}).status_code == 200
+        assert seen[-1].headers["x-mh-role"] == role and seen[-1].headers["x-mh-actor"] == identity
+        return role
 
     assert [role_sent(who) for who in ("dave@example.com", "mia@example.com", "pat@example.com")] == [
         "admin",
@@ -243,6 +247,7 @@ def test_a_path_with_dot_segments_or_a_service_only_call_is_refused_before_it_is
     planner = Planner(
         [
             {"email": "dave@example.com", "role": "admin", "status": "active"},
+            {"email": "mia@example.com", "role": "muxxy_dev", "status": "active"},
             {"email": "pat@example.com", "role": "user", "status": "active"},
         ]
     )
@@ -264,7 +269,7 @@ def test_a_path_with_dot_segments_or_a_service_only_call_is_refused_before_it_is
         refused = pat.patch(path, json={"role": "admin"})
         assert refused.status_code == 400 and "'..'" in refused.json()["detail"], path
     # An admin's browser holds no service key either.
-    for client in (pat, dave):
+    for client in (pat, dave, edge("mia@example.com")):
         assert client.post("/v1/events", json={"type": "attempt_finished"}).status_code == 403
         for call in ("status", "recover", "drive", "name"):
             assert client.post(f"/v1/tasks/t-1/{call}", json={}).status_code == 403
@@ -302,11 +307,14 @@ AREA_REQUESTS = [
     *[("PUT", f"/v1/config/{kind}") for kind in KINDS],
     *[("POST", f"/v1/config/{kind}/rollback") for kind in KINDS],
     ("GET", "/v1/config/ai-models"),
+    ("POST", "/v1/config/ai-models/preview"),
+    ("POST", "/v1/config/ai-models/replace"),
     ("GET", "/v1/config/skills/source"),
     ("POST", "/v1/config/skills/read"),
     ("GET", "/v1/sysadmin/health"),
     ("GET", "/v1/sysadmin/health-assignee"),
     ("GET", "/v1/sysadmin/health-preview"),
+    ("GET", "/v1/sysadmin/health-brief"),
     ("POST", "/v1/sysadmin/health/abc/file"),
     ("POST", "/v1/sysadmin/health/abc/send"),
     ("POST", "/v1/sysadmin/health/abc/dismiss"),
@@ -330,37 +338,45 @@ AREA_REQUESTS = [
     ("POST", "/v1/admin/pages/privacy/preview"),
     ("GET", "/v1/admin/logs"),
     ("GET", "/v1/admin/deploys"),
+    ("GET", "/v1/admin/cloud"),
     ("GET", "/v1/version"),
+    ("GET", "/v1/version/gateway"),
     ("GET", "/v1/kill-switch"),
     ("POST", "/v1/kill-switch"),
     ("GET", "/v1/reviewers"),
     ("POST", "/v1/costs/harvest"),
     ("POST", "/v1/costs/sizes"),
     ("GET", "/v1/costs/scale"),
-    ("POST", "/v1/costs/scale/restart"),
+    ("GET", "/v1/costs/scale/now"),
+    ("GET", "/v1/costs/scale/servers"),
+    ("POST", "/v1/costs/scale/servers"),
     ("GET", "/v1/costs/harnesses"),
     ("GET", "/v1/repos/available"),
 ]
 # What every user reads, as the spec's tables give it: most configuration, the invite domains and email, privacy
-# and terms, the version, the kill switch and their Reviewer findings.
+# and terms, the version and what is deployed, the kill switch, their Reviewer findings, the user totals with their own
+# row, Scale and cost, and Muxxy Health in brief.
 USER_READS = {
-    *[
-        ("GET", f"/v1/config/{kind}")
-        for kind in KINDS
-        if kind not in ("system_health", "other_harnesses", "machine_prices", "trust")
-    ],
+    *[("GET", f"/v1/config/{kind}") for kind in KINDS if kind not in ("system_health", "other_harnesses", "trust")],
     *[
         ("GET", f"/v1/config/{kind}/versions")
         for kind in KINDS
-        if kind not in ("system_health", "other_harnesses", "machine_prices", "trust")
+        if kind not in ("system_health", "other_harnesses", "trust")
     ],
     ("GET", "/v1/config/ai-models"),
     ("GET", "/v1/admin/invite-domains"),
     ("GET", "/v1/admin/invite-email"),
     ("GET", "/v1/admin/pages"),
     ("GET", "/v1/version"),
+    ("GET", "/v1/version/gateway"),
     ("GET", "/v1/kill-switch"),
     ("GET", "/v1/reviewers"),
+    ("GET", "/v1/admin/deploys"),
+    ("GET", "/v1/sysadmin/users"),
+    ("GET", "/v1/sysadmin/health-brief"),
+    ("GET", "/v1/costs/scale"),
+    ("GET", "/v1/costs/scale/now"),
+    ("GET", "/v1/costs/scale/servers"),
 }
 # A Muxxy dev reads those, and what steers the goals that fix Muxxy: System health's settings, Muxxy Health's
 # problems and the Self-healing system goal.
@@ -375,6 +391,7 @@ DEV_READS = USER_READS | {
 # What a configuration form picks from, and the list of kinds: open to every user.
 OPEN_CONFIG = [
     "/v1/config",
+    "/v1/config/catalog",
     "/v1/config/models",
     "/v1/config/embedding-models",
     "/v1/config/classifiers",

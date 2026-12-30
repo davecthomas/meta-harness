@@ -15,7 +15,7 @@ import httpx
 import pytest
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import code_hosts, issue_text, outbound
+from meta_harness import ai, code_hosts, issue_text, outbound, skill_chain
 from meta_harness.config import store as config_store
 from meta_harness.outbound import credentials, stages
 from meta_harness.run_service import activities, writing
@@ -198,7 +198,12 @@ async def test_a_review_comment_keeps_its_findings_and_its_summary_keeps_its_sen
         posted.append(kwargs["json"])
         return {"html_url": "https://github.com/o/r/pull/7#pullrequestreview-1"}
 
+    async def no_answer(*args, **how):
+        raise ai.AiError("The HTTP Gateway did not answer, so the model was not asked.")
+
     monkeypatch.setattr(writing, "check_all", with_gateway)
+    # With no plain lines to open with, a finding posts as its evidence alone.
+    monkeypatch.setattr(skill_chain, "ask", no_answer)
     monkeypatch.setattr(activities.events, "emit", lambda *args, **fields: None)
     monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github_api))
     finding = "No test runs renew_one. That pass keeps the code host data fresh, and nothing shows when it stops."

@@ -67,14 +67,14 @@ class Tracker:
         self.comments.append((ref, str(body)))
         return ""
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         self._gone()
         if self.fail["set_status"]:
             raise self.fail["set_status"][0]
         self.moves.append((ref, status))
         self.state = "open" if status == TODO else "closed"
         self.closed_as = "" if status == TODO else CLOSED_DONE
-        return True
+        return status
 
 
 def run(name: str, status: str = "completed", ended: str | None = PASSED, done: datetime | None = None, **more: Any):

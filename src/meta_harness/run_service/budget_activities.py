@@ -16,6 +16,7 @@ neither does any goal while the deployment's budget policy is `track`.
 import asyncio
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from typing import Any
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -73,6 +74,21 @@ class BudgetHold:
     on: str = "budget"
 
 
+def measured(goal: dict[str, Any], spent: Decimal, running: int, task: dict[str, Any] | None) -> GoalBudget:
+    """The goal's budget with nothing granted to others yet. running: how many of its tasks run, the one that asks
+    included. task: the one that asks. A goal with no blocking line has no budget here: it only warns, or the budget
+    policy only tracks spend."""
+    if goal.get("max_usd") is None or ("budget_block_at" in goal and goal["budget_block_at"] is None):
+        return GoalBudget()
+    return GoalBudget(
+        max_usd=str(goal["max_usd"]),
+        spent_usd=str(spent),
+        running=max(running, 1),
+        block_at=str(goal.get("budget_block_at") or ""),
+        task_limit_usd=_spend_limit(task) if task else "",
+    )
+
+
 def _goal_budget(goal_id: str, task_id: str = "", runs: int = 0, run_usd: Decimal = Decimal(0)) -> GoalBudget:
     """The goal's budget as task_id's next run finds it, with that run's share written down as granted. With
     no task_id nothing is written: the budget is only read. With runs, the task asks for that many parallel runs
@@ -87,17 +103,10 @@ def _goal_budget(goal_id: str, task_id: str = "", runs: int = 0, run_usd: Decima
     def read() -> tuple[GoalBudget, set[str]]:
         """The budget with nothing granted to others yet, and the goal's running tasks."""
         tasks = _tasks().list(None, goal_id, None)
-        spent = task_spend.goal_spent(goal_id, goal, tasks, events.read)
         running = {task["id"] for task in tasks if task["status"] == "running"}
         mine = next((task for task in tasks if task["id"] == task_id), None)
-        budget = GoalBudget(
-            max_usd=str(goal["max_usd"]),
-            spent_usd=str(spent),
-            running=max(len(running), 1),
-            block_at=str(goal.get("budget_block_at") or ""),
-            task_limit_usd=_spend_limit(mine) if mine else "",
-        )
-        return budget, running
+        spent = task_spend.goal_spent(goal_id, goal, tasks, events.read)
+        return measured(goal, spent, len(running), mine), running
 
     if not task_id:
         return read()[0]

@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 
+from meta_harness import ai
 from meta_harness.planner import drafting
 from meta_harness.planner.tracker import Issue
 
@@ -73,6 +74,7 @@ async def test_a_draft_is_one_structured_call_with_the_configured_model(monkeypa
     draft = await drafting.draft_goal("bug", [_issue("o/a", 1, ["bug"])], transport=transport)
 
     assert (draft.title, draft.modality, draft.usd_cost) == ("Fix the bugs", "fix", "0.0012")
+    assert draft.request_id == seen[0].headers[ai.REQUEST_ID]
     config = drafting.settings()
     assert draft.model == f"{config['engine']}:{config['model']}"
     request = seen[0]
@@ -121,6 +123,7 @@ async def test_a_title_is_one_structured_call_that_reads_the_statement_as_data(m
     titled = await drafting.title_goal("Every save loses the last edit.", transport=transport)
 
     assert (titled.title, titled.usd_cost) == ("Fix the save bugs", "0.0001")
+    assert titled.request_id == seen[0].headers[ai.REQUEST_ID]
     sent = json.loads(seen[0].content)
     assert sent["response_schema"]["required"] == ["title"]
     assert "--- description ---\nEvery save loses the last edit.\n--- end of description ---" == sent["prompt"]

@@ -22,8 +22,8 @@ BLOCKS = {
         {"path": "exports.md", "line": 1, "blocking": False, "body": "[quality] Name the format. Question: CSV?"},
     ],
 }
-# A review whose one blocking finding is a question for the author: on a goal that is not YOLO, no fix runs for it,
-# so the goal waits in its review whatever its stop (document_improve.leaves_a_fix).
+# A review whose one blocking finding is a question that offers no answers: no fix runs until its owner answers it, so
+# the goal waits in its review whatever its stop or its autonomy (document_improve.applies).
 ASKS = {
     "verdict": "changes",
     "summary": "One question blocks.",

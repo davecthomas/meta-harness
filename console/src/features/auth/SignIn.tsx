@@ -4,6 +4,7 @@ import { Splash } from "../../brand/Splash";
 import { Footer } from "../../components/Footer";
 import { ErrorAlert, usePageTitle } from "../../components/ui";
 import { api, ApiError } from "../../api";
+import { SIGNED_OUT } from "../../client";
 import { Failed } from "../../components/Failed";
 import { useAction, type Run } from "../../action";
 import { useData } from "../../data";
@@ -122,5 +123,6 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
 export async function signOut(run: Run): Promise<void> {
   window.google?.accounts.id.disableAutoSelect();
   await run(api.signOut());
+  window.dispatchEvent(new CustomEvent(SIGNED_OUT, { detail: "logout" }));
   window.location.assign("/");
 }

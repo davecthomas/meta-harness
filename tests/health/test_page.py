@@ -244,18 +244,6 @@ def test_a_kept_problem_that_comes_back_starts_its_first_seen_again(conn: psycop
     assert row["first_seen"] == row["last_seen"] == (later - timedelta(hours=1)).isoformat()
 
 
-def test_a_dismissed_problem_is_listed_after_the_rest_of_its_kind_whatever_its_priority(
-    conn: psycopg.Connection,
-) -> None:
-    _seed(
-        conn,
-        problem(1, 1, "sig-high", level="ERROR", count=30, named=[], logger="l", path="p", line=1, mark="defect"),
-        problem(2, 1, "sig-normal", level="ERROR", named=[], logger="l", path="p", line=2, mark="defect"),
-    )
-    store.dismiss(conn, "sig-high", "week", "known", "root@example.com", now=NOW)
-    assert [r["signature"] for r in store.listed(conn, now=NOW)] == ["sig-normal", "sig-high"]
-
-
 def test_the_logs_are_searched_by_what_every_time_the_line_was_logged_has_in_common() -> None:
     assert store.search("goal g-073fb2a27c1c reached its cap of 60 updates") == "reached its cap of"
     assert store.search("could not write the update") == "could not write the update"

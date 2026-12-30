@@ -2,10 +2,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { TiersView } from "./TiersView";
-import { useClassifierEngines, type ClassifierList } from "./ClassifierFields";
+import { classifierList, type ClassifierList } from "./ClassifierFields";
 import { theme } from "../../theme";
 
-// The router classifier's engine and model are picked from the list the router library offers.
+// The router classifier's engine and model are picked from Allowed models.
 
 afterEach(() => {
   cleanup();
@@ -17,26 +17,23 @@ const ENGINES = [
   { engine: "openai-compatible", models: [] },
   { engine: "openai-decisions", models: ["gpt-6-luna"] },
   { engine: "none", models: [] },
-];
+].map((engine) => ({ ...engine, allowDefault: true }));
 
 function router(classifier: Record<string, unknown>) {
-  const allowed = ENGINES.flatMap((e) => [e.engine, ...e.models.map((m) => `${e.engine}:${m}`)]);
-  return { default_tier: "simple", classifier, allowed, tiers: [{ name: "simple", thinking: "low", models: ["harness:pi-lean/claude:claude-sonnet-5-5"], allowed: ["claude:claude-sonnet-5-5"] }] };
+  return { default_tier: "simple", classifier, tiers: [{ name: "simple", thinking: "low", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }] };
 }
 
 function Tiers({ document, list, staged }: { document: Record<string, any>; list?: ClassifierList; staged: [unknown[], any][] }) {
-  const read = useClassifierEngines(list === undefined);
   return (
     <TiersView
       staging={{ document, original: document, stage: (path, value) => staged.push([path, value]), reasons: () => [] }}
       profiles={["pi-lean"]}
-      models={["claude:claude-sonnet-5-5", "pi:tier-only"]}
-      classifiers={list ?? read}
+      models={["claude:claude-sonnet-5-5"]}
+      classifiers={list}
     />
   );
 }
 
-// list: the engines as given, or, when absent, read from GET /v1/config/classifiers.
 function show(classifier: Record<string, unknown>, list?: ClassifierList) {
   const staged: [unknown[], any][] = [];
   render(
@@ -117,13 +114,14 @@ test("clearing the engine drops its model while the list is read", async () => {
   await waitFor(() => expect(staged).toEqual([[["classifier"], { min_confidence: 0.5 }]]));
 });
 
-test("an engine that lists no models takes a typed model", async () => {
+test("a custom model must join Allowed models before the classifier can use it", async () => {
   const staged = show({ engine: "openai-compatible" }, { engines: ENGINES, error: null });
   const model = open("Classifier model");
-  expect(model.getAttribute("placeholder")).toBe("Type its name");
+  expect(model.getAttribute("placeholder")).toBe("No model to pick");
   fireEvent.change(model, { target: { value: " qwen3-32b " } });
   fireEvent.keyDown(model, { key: "Enter" });
-  await waitFor(() => expect(staged).toEqual([[["classifier"], { engine: "openai-compatible", model: "qwen3-32b" }]]));
+  expect(await screen.findByText(/has no model named qwen3-32b/)).toBeTruthy();
+  expect(staged).toEqual([]);
 });
 
 test("engine none drops the model and refuses a typed one", async () => {
@@ -150,14 +148,7 @@ test("a saved model under engine none is marked", () => {
 });
 
 test("when the list cannot be read the field says why and still takes a typed name", async () => {
-  vi.stubGlobal("fetch", (url: string) =>
-    Promise.resolve(
-      url === "/v1/config/classifiers"
-        ? new Response(JSON.stringify({ detail: "Forbidden" }), { status: 403 })
-        : new Response("{}", { status: 200 }),
-    ),
-  );
-  const staged = show({});
+  const staged = show({}, { engines: null, error: "Forbidden" });
   expect(await screen.findByText(/classifier engines could not be listed, so type each exactly: Forbidden/)).toBeTruthy();
 
   const engine = open("Classifier engine");
@@ -167,40 +158,21 @@ test("when the list cannot be read the field says why and still takes a typed na
   await waitFor(() => expect(staged).toEqual([[["classifier"], { engine: "openai-decisions" }]]));
 });
 
-// The options of the open list with this accessible name, by their values.
-function offered(label: string): string[] {
-  const input = screen.getAllByLabelText(label).find((el) => el.tagName === "INPUT")!;
-  fireEvent.focus(input);
-  const list = screen.getAllByLabelText(label).find((el) => el.getAttribute("role") === "listbox")!;
-  return [...list.querySelectorAll("[role=option]")].map((o) => o.getAttribute("value") ?? "");
-}
-
-test("the classifiers row and a tier each have their own allowed list, offered only what fits", () => {
-  const staged = show({ engine: "claude" }, { engines: ENGINES, error: null });
-  // The classifiers row offers engines and engine:model entries, not a tier's models, and not engine none.
-  const forClassifiers = offered("Allowed classifier models");
-  expect(forClassifiers).toContain("openai-decisions:gpt-6-luna");
-  expect(forClassifiers).toContain("claude");
-  expect(forClassifiers).not.toContain("pi:tier-only");
-
-  // The tier's list offers the models a harness run can use, and no classifier entry. The embedding models are
-  // read by the AI models page, not by this view: AiModelsView.test.tsx shows a tier is offered none of them.
-  const forTier = offered("Allowed models of simple");
-  expect(forTier).toEqual(["claude:claude-sonnet-5-5", "pi:tier-only"]);
-  const option = [...document.querySelectorAll("[role=option]")].find((o) => o.getAttribute("value") === "pi:tier-only")!;
-  fireEvent.click(option);
-  expect(staged.at(-1)).toEqual([["tiers", 0, "allowed"], ["claude:claude-sonnet-5-5", "pi:tier-only"]]);
+test("only usable classifier entries make the engine list, and none always routes without one", () => {
+  expect(classifierList([
+    { engine: "a", provider: "A", name: "a:custom", kinds: ["classification"], selectable: true },
+    { engine: "a", provider: "A", name: "a:retired", kinds: ["classification"], selectable: false },
+    { engine: "b", provider: "B", name: "b", kinds: ["classification"], selectable: true },
+    { engine: "c", provider: "C", name: "c:text", kinds: ["completions"], selectable: true },
+  ]).engines).toEqual([
+    { engine: "a", models: ["custom"], allowDefault: false },
+    { engine: "b", models: [], allowDefault: true },
+    { engine: "none", models: [], allowDefault: false },
+  ]);
 });
 
-test("a tier's model is picked from its own allowed list only, and the classifier from the classifiers' list", () => {
-  const staged: [unknown[], any][] = [];
-  const document_ = { ...router({ engine: "claude" }), allowed: ["claude"] };
-  render(
-    <MantineProvider theme={theme}>
-      <Tiers document={document_} list={{ engines: ENGINES, error: null }} staged={staged} />
-    </MantineProvider>,
-  );
-  // pi:tier-only is among the models a harness run can use, and the tier does not allow it.
+test("tier and classifier pickers offer only the supplied choices", () => {
+  show({ engine: "claude" }, { engines: [ENGINES[0]], error: null });
   const model = open("Model 1 in simple");
   fireEvent.focus(model);
   const values = [...document.querySelectorAll(".mantine-Select-option")].map((o) => o.textContent);

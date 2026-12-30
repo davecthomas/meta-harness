@@ -48,6 +48,8 @@ Then read the whole change, with `git diff` from the base to the head, and the c
 ## Tests
 
 - Where the code has tests, the change's behavior has tests too. New behavior with no test is a finding.
+- A new test that repeats what another test checks is a finding. Name the other test. It is a follow-up and does not
+  block. A test that checks that a rule is applied does not repeat the test of the rule.
 - Each test tests the claim: it would fail if the change were wrong or missing. A test that passes either way proves
   nothing, and is a finding.
 - A check the description says failed before the change is not explained away. Run it on the base, in a worktree of
@@ -86,6 +88,19 @@ set `blocking` to false. A follow-up does not hold the pull request.
   follow-up, and do not hold the pull request for it.
 - A weakness in code the change does not edit is a follow-up for other work.
 
+## When another change must ship first
+
+Some work is safe only as two changes, one after the other. During a deploy the old code runs beside the new, so code
+that reads a new value must be live before any code writes it. Other work needs a change that has not merged yet.
+
+When the pull request cannot be made safe or complete until another change has merged by itself, record that as a
+blocking finding. Its body starts "Needs another change first:". Name the issue that makes that change next, when you
+know one. Then say what the change is, in enough detail to build it, and the evidence. Muxxy keeps the first 500
+characters, waits for that change, and sends no fix run.
+
+Do not ask the pull request to cut itself down to that first change. The rest of its task would then be missing, and
+the next round would have to reject it. If a fix run can make the pull request safe as it is, ask for that fix.
+
 ## Recording the review
 
 The `submit_review` fields, for a pull request:
@@ -94,6 +109,9 @@ The `submit_review` fields, for a pull request:
 - `findings`: one for each problem. For each:
   - `path` and `line`: where the problem is, when it is in one place.
   - `blocking`: true or false, by the test above.
+  - `purpose`: what this part of the change is for.
+  - `problem`: what a person would see go wrong with the pull request merged as it is.
+  - `fix`: the change that would settle it. When another change must ship first, say what that change does.
   - `body`: what is wrong and the evidence, then the change that would settle it.
 - `previous`: on a later round, as your prompt asks.
 

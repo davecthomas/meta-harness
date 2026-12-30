@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from meta_harness import db
-from meta_harness.planner import actions, store
+from meta_harness.planner import store
 
 from .test_intake import CHECKS, _approve, _ends, _joins, _made, _planning, _turn_of_plan  # noqa: F401
 from .test_intake import client, parts, budgets_stop, yolo_offered  # noqa: F401
@@ -23,11 +23,6 @@ REASON_FOR_PERSON = "Needs a person: grant the GitHub App the code scanning perm
 
 def _url(goal: dict, ref: str) -> str:
     return f"/v1/goals/{goal['id']}/issues/{ref.replace('#', '%23')}/plan-again"
-
-
-def test_the_card_of_a_person_held_issue_offers_plan_again_beside_done():
-    assert "plan_again_issue" in actions.LIFT_BUTTONS["do_step"]
-    assert "step_done" in actions.LIFT_BUTTONS["do_step"]
 
 
 def test_plan_again_on_a_person_held_issue_lifts_its_hold_and_sends_the_goal_back_to_planning(planned):

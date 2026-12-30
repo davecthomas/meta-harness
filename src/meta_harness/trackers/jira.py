@@ -100,7 +100,11 @@ log = logging.getLogger(__name__)
 SCHEME = "jira"
 REF = re.compile(r"^jira:(?P<key>[A-Z][A-Z0-9_]+-\d+)$")
 PROJECT = re.compile(r"^[A-Z][A-Z0-9_]+$")
-FIELDS = ["summary", "description", "labels", "status", "updated", "reporter", "issuelinks", "parent"]
+# statuscategorychangedate: when the issue last moved between to do, in progress and done, so when a done one was done.
+FIELDS = [
+    *("summary", "description", "labels", "status", "statuscategorychangedate", "updated"),
+    *("reporter", "issuelinks", "parent"),
+]
 # The fields of an issue's history whose change says who else shaped its words (JiraTracker.editors), and the most
 # pages of its history read, each of 100 changes.
 WORDS_FIELDS = {"summary", "description", "reporter"}
@@ -599,6 +603,11 @@ def markdown(text: str) -> str:
     return re.sub(r"\{(?:code|noformat)(?::[^}]*)?\}", "```", text)
 
 
+def refs_in(text: str) -> list[str]:
+    """The issues a sentence names by their keys, as refs. A word shaped like a key, such as UTF-8, is among them."""
+    return [ref_for(key) for key in dict.fromkeys(DEPENDS_KEY.findall(text))]
+
+
 def depends_on(issue: dict[str, Any], body: str) -> list[str]:
     """The issues that block this one: its "is blocked by" links, and the keys its `Depends on:` lines name."""
     keys = [
@@ -878,7 +887,8 @@ class JiraTracker:
         body = markdown(fields.get("description") or "")
         labels = list(fields.get("labels") or [])
         status = str((fields.get("status") or {}).get("name") or "")
-        done = ((fields.get("status") or {}).get("statusCategory") or {}).get("key") == "done"
+        category = ((fields.get("status") or {}).get("statusCategory") or {}).get("key")
+        done = category == "done"
         wanted = self.site().pickup_status_of(data["key"].rsplit("-", 1)[0])
         return Issue(
             ref=ref_for(data["key"]),
@@ -898,8 +908,10 @@ class JiraTracker:
             parent=ref_for(key) if (key := (fields.get("parent") or {}).get("key")) else None,
             status=status,
             awaits_status=_awaits(wanted, status) if not done else "",
+            in_progress=category == "indeterminate",
             # A done status with a name for work that will not be done (WONT_DO) was closed undone.
             closed_as=(CLOSED_WONT_DO if status.strip().lower() in WONT_DO else CLOSED_DONE) if done else "",
+            closed_at=(fields.get("statuscategorychangedate") or "") if done else "",
         )
 
     async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:
@@ -1206,10 +1218,11 @@ class JiraTracker:
         # What was read before holds the old text.
         self._open.clear()
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         """Moves the issue through its workflow: to the status the site's settings name for ours; else to one
         with the usual name for it (In Progress, Done, any name with "review"); else to one of the matching
-        Jira category. An issue already there stays.
+        Jira category. An issue already there stays. Returns the name of the status it was moved to, "" when it
+        stayed.
 
         Raises:
             TrackerError: The issue's workflow has no move to such a status from where it is.
@@ -1225,7 +1238,7 @@ class JiraTracker:
         category = (now.get("statusCategory") or {}).get("key")
         here = now.get("name", "").lower()
         if named and here == named:
-            return False
+            return ""
         moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
 
         def to(move: dict) -> tuple[str, str]:
@@ -1242,13 +1255,13 @@ class JiraTracker:
                 return "review" in name if status == IN_REVIEW else name in USUAL[status]
 
             if is_it(here):
-                return False
+                return ""
             order = {name: i for i, name in enumerate(USUAL.get(status, ()))}
             chosen = sorted((m for m in moves if is_it(to(m)[0])), key=lambda m: order.get(to(m)[0], 0))
             if not chosen:
                 # No status of the usual names: one of the right category will do, and an issue already in it stays.
                 if category == CATEGORY[status] and (status == IN_REVIEW or "review" not in here):
-                    return False
+                    return ""
                 if status != IN_REVIEW:
                     chosen = [m for m in moves if to(m)[1] == CATEGORY[status] and "review" not in to(m)[0]]
                     chosen = chosen or [m for m in moves if to(m)[1] == CATEGORY[status]]
@@ -1265,7 +1278,7 @@ class JiraTracker:
         await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
         # What was read as open may now be done.
         self._open.clear()
-        return True
+        return str((chosen[0].get("to") or {}).get("name") or status)
 
     async def ready_status(self) -> Pickup:
         """The goal's project's pick-up status, or UNSET while nobody chose one: a Jira project always has

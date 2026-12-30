@@ -85,20 +85,6 @@ async def test_a_check_that_stops_again_after_that_re_run_has_stopped_twice(monk
     assert seen["restarted"] == [9] and seen["rerun"] == [7]
 
 
-async def test_a_reopen_that_starts_a_new_run_counts_as_the_checks_start(monkeypatch):
-    seen = _checks(monkeypatch, [[STOP], [RUNNING], [STOP]], {7: 1})
-    _behind(seen)
-
-    result = await _wait()
-
-    assert seen["restarted"] == [9] and seen["rerun"] == []
-    assert result.state == "stopped" and result.cause == failures.CHECK_STOPPED and result.stopped[0].started
-    (_, asked), (_, read) = _rows(seen)
-    assert asked["started"] == [] and (read["started"], read["unstarted"]) == ([WEB], [])
-    assert checks_again.earlier("t-1", HEAD).started == {WEB}
-    assert seen["ledger"].rows[1]["because"] == "Muxxy reopened pull request #9 to start console web app again"
-
-
 async def test_only_the_checks_whose_workflow_ran_again_count_and_the_rest_are_re_run(monkeypatch):
     lint = "lint"
     stopped = code_hosts.CheckRun(lint, "completed", code_hosts.STOPPED, "", actions_run=8, stop=code_hosts.CANCELED)

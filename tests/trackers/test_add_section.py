@@ -119,26 +119,6 @@ async def test_github_gives_its_refusal_as_a_tracker_error_with_its_reason(key_f
     assert (failed.value.status, failed.value.retryable) == (422, False)
 
 
-async def test_jira_appends_the_section_to_the_description_in_wiki_markup_and_keeps_the_earlier_text():
-    earlier = "Make it so.\n\nh2. Acceptance checks\n* {{uv run pytest -q}}\n"
-    tracker, service = jira(
-        {
-            ("GET", "/rest/api/2/issue/VL-7"): {"key": "VL-7", "fields": {"description": earlier}},
-            ("PUT", "/rest/api/2/issue/VL-7"): httpx.Response(204),
-        }
-    )
-    heading, text = await prepared(outbound.JIRA, "Accepted draft", "Store the rows in Postgres.")
-
-    await tracker.add_section("jira:VL-7", heading, text)
-
-    puts = service.sent("PUT", "/rest/api/2/issue/VL-7")
-    assert puts[0] == {"update": {"labels": [{"add": "bot"}]}}, "labeled before the write"
-    description = puts[1]["fields"]["description"]
-    assert description == f"{earlier}\nh2. Accepted draft\n\nStore the rows in Postgres.\n"
-    assert description.startswith(earlier), "the earlier text is written back as Jira held it"
-    assert "## Accepted draft" in markdown(description), "the wiki heading reads back as the section"
-
-
 async def test_jira_gives_its_refusal_as_a_tracker_error_with_its_reason():
     refused = httpx.Response(400, json={"errors": {"description": "The entered text is too long."}})
     tracker, _ = jira(
@@ -332,6 +312,7 @@ async def test_the_jira_adapter_appends_the_section_as_a_jira_heading():
     # The section's text goes in wiki markup, as the description it joins is.
     assert written == f"{JIRA_DESCRIPTION}\n\nh2. Acceptance checks\n\n* {{{{uv run pytest -q}}}}\n"
     assert written.startswith(JIRA_DESCRIPTION), "the rest of the description is unchanged"
+    assert "## Acceptance checks" in markdown(written), "the wiki heading reads back as the section"
 
 
 async def test_a_jira_heading_already_there_is_refused_and_nothing_is_written():

@@ -4,6 +4,26 @@ import { api, type Tracker } from "../../api";
 import { useData } from "../../data";
 import { NewGoalAssignee } from "./NewGoalAssignee";
 
+// A tracker's settings with one of them set, or left out when it is emptied, as a goal that never had it. A switch that
+// is on is "yes".
+export function withSetting(settings: Record<string, string>, name: string, value: string): Record<string, string> {
+  const { [name]: _gone, ...rest } = settings;
+  return value ? { ...rest, [name]: value } : rest;
+}
+
+// What a setting's list belongs to, and why it is not asked for yet. The project itself is listed whole, and every
+// other list is the goal's project's, or its repos'. A tracker that asks a goal for a project (Jira) lists nothing else
+// until it is chosen.
+export function listScope(tracker: Tracker | undefined, name: string, settings: Record<string, string>, repos: string[]): { scope: Record<string, string>; waiting?: string } {
+  if (name === "project") return { scope: {} };
+  const project = (settings.project ?? "").trim();
+  const asksProject = (tracker?.goal_settings ?? []).some((s) => s.name === "project");
+  return {
+    scope: { ...(project ? { project } : {}), ...(repos.length ? { repos: repos.join(",") } : {}) },
+    ...(asksProject && !project ? { waiting: "Choose the project first" } : {}),
+  };
+}
+
 // The New goal form's part about where the goal's issues are: which tracker, when more than one is set up, and
 // what that tracker asks of a goal, drawn from what its adapter says it needs (Jira: the project). A goal uses
 // one tracker for all its issues, and keeps it and these answers.
@@ -25,16 +45,8 @@ export function GoalTrackerFields(props: {
   const chosen = props.trackers.find((t) => t.scheme === props.tracker);
   const shown = (chosen?.goal_settings ?? []).filter((s) => !props.shows || props.shows(s));
   if (props.settingsOnly && !shown.length) return null;
-  // Whether the tracker asks a goal for a project, which then scopes its other lists (Jira's assignable people,
-  // and the epics a goal's parent is picked from).
-  const asksProject = (chosen?.goal_settings ?? []).some((s) => s.name === "project");
-  const project = (props.settings.project ?? "").trim();
-  const repos = (props.repos ?? []).join(",");
-  // A choice is set, or left out when emptied, as a goal that never had it.
-  function choose(name: string, value: string) {
-    const { [name]: _gone, ...rest } = props.settings;
-    props.onSettings(value ? { ...rest, [name]: value } : rest);
-  }
+  const choose = (name: string, value: string) => props.onSettings(withSetting(props.settings, name, value));
+  const listed = (name: string) => listScope(chosen, name, props.settings, props.repos ?? []);
   return (
     <Stack gap="lg">
       {props.settingsOnly ? null : props.trackers.length > 1 ? (
@@ -70,8 +82,7 @@ export function GoalTrackerFields(props: {
             help={setting.help}
             value={props.settings[setting.name] ?? ""}
             onChange={(value) => choose(setting.name, value)}
-            scope={{ ...(project ? { project } : {}), ...(repos ? { repos } : {}) }}
-            waiting={asksProject && !project ? "Choose the project first" : undefined}
+            {...listed(setting.name)}
           />
         ) : setting.kind === "choice" ? (
           <ChoiceField
@@ -83,9 +94,7 @@ export function GoalTrackerFields(props: {
             required={setting.required}
             value={props.settings[setting.name] ?? ""}
             onChange={(value) => choose(setting.name, value)}
-            // The project itself is listed whole. Every other list is the goal's project's, or its repos'.
-            scope={setting.name === "project" ? {} : { ...(project ? { project } : {}), ...(repos ? { repos } : {}) }}
-            waiting={setting.name !== "project" && asksProject && !project ? "Choose the project first" : undefined}
+            {...listed(setting.name)}
             keyCase={setting.name === "project"}
           />
         ) : setting.kind === "switch" ? (
@@ -95,10 +104,7 @@ export function GoalTrackerFields(props: {
             label={setting.label}
             description={setting.help}
             checked={props.settings[setting.name] === "yes"}
-            onChange={(e) => {
-              const { [setting.name]: _off, ...rest } = props.settings;
-              props.onSettings(e.currentTarget.checked ? { ...rest, [setting.name]: "yes" } : rest);
-            }}
+            onChange={(e) => choose(setting.name, e.currentTarget.checked ? "yes" : "")}
           />
         ) : (
           <TextInput

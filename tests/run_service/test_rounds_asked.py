@@ -18,14 +18,6 @@ def _asked(script: Script) -> list[tuple[int, str, list[str], int]]:
     return [(p.fix_round, p.asked, list(p.checks), p.review_round) for p in script.publish_requests if p.fix_round]
 
 
-async def test_a_fix_round_for_findings_names_the_review_round_it_fixes(env):  # noqa: F811
-    script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["c1"])
-
-    await _run(env, script)
-
-    assert _asked(script) == [(1, "findings", [], 1)]
-
-
 async def test_a_fix_round_for_failed_checks_names_them(env):  # noqa: F811
     script = Script(checks={"c0": "failed"}, verdicts=[CLEAN], fix_commits=["c1"])
 

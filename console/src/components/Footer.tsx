@@ -11,10 +11,13 @@ import { useData } from "../data";
 // then 38 its name was still too small to read in either theme. The footer once showed a 20-pixel symbol.
 export const FOOTER_LOGO_HEIGHT = LOGO_HEIGHT;
 export const REPOSITORY = "https://github.com/davecthomas/meta-harness";
+const GATEWAY_REPOSITORY = "https://github.com/davecthomas/ai-api-unified-http";
+const LIBRARY_REPOSITORY = "https://github.com/davecthomas/ai-api-unified";
 
 // The foot of every page, after its content: it scrolls with the page. One dimmed line on a wide screen; on a
 // phone its parts stack. version: whether to read and show what runs. running: what runs, when the caller
-// already has it. The sign-in screen passes it from /auth/config, since /v1/version needs a session.
+// already has it. The sign-in screen passes it from /auth/config, since /v1/version needs a session. The gateway's
+// version needs one too, so that screen shows Muxxy's alone.
 type Running = { version: string; commit: string | null };
 export function Footer({ version = true, running }: { version?: boolean; running?: Running | null }) {
   return (
@@ -24,7 +27,9 @@ export function Footer({ version = true, running }: { version?: boolean; running
       direction={{ base: "column", sm: "row" }}
       align="center"
       justify="center"
-      gap={{ base: 4, sm: "md" }}
+      wrap={{ base: "nowrap", sm: "wrap" }}
+      columnGap="md"
+      rowGap={4}
       mt="xl"
       pt="md"
       pb="xs"
@@ -41,10 +46,32 @@ export function Footer({ version = true, running }: { version?: boolean; running
   );
 }
 
-// The version and the deployed commit. The commit links to it on GitHub.
+// Muxxy's version and deployed commit, then the gateway's version and its library's. Each part shows once it is read,
+// and a gateway that cannot be read leaves its part out.
 function VersionTag() {
   const { data: running } = useData(api.version());
-  return running ? <VersionText running={running} /> : null;
+  const { data: gateway } = useData(api.gatewayVersion());
+  return (
+    <>
+      {running && <VersionText running={running} />}
+      {gateway && (gateway.gateway || gateway.library) && (
+        <Text size="xs" c="dimmed" ta="center" data-testid="gateway-version">
+          {gateway.gateway && <>Gateway <Release repository={GATEWAY_REPOSITORY} version={gateway.gateway} /></>}
+          {gateway.gateway && gateway.library && " · "}
+          {gateway.library && <>ai-api-unified <Release repository={LIBRARY_REPOSITORY} version={gateway.library} /></>}
+        </Text>
+      )}
+    </>
+  );
+}
+
+// A version that links to its release on GitHub.
+function Release({ repository, version }: { repository: string; version: string }) {
+  return (
+    <Anchor href={`${repository}/releases/tag/v${version}`} target="_blank" rel="noreferrer" c="dimmed" size="xs">
+      v{version}
+    </Anchor>
+  );
 }
 
 function VersionText({ running }: { running: Running }) {

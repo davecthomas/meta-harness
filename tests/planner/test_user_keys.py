@@ -2,10 +2,12 @@
 
 import contextvars
 import json
+import time
 import uuid
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from meta_harness import user_keys
@@ -95,16 +97,23 @@ def test_a_key_id_is_the_users_own_and_holds_none_of_their_address():
         user_keys.credential_ref(ana, "mistral")
 
 
-def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys):
+def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys, monkeypatch):
     client, gateway, events, store = keys
     ana = _user("ana")
 
     before = client.get("/v1/me/keys", headers=_as(ana)).json()
     assert before["enabled"] is True and [k["set"] for k in before["keys"]] == [False, False, False, False]
 
+    # What was kept of them is dropped before the event, whose turn asks whether they have a key.
+    kept: list[bool] = []
+    emit = events.emit
+    monkeypatch.setattr(events, "emit", lambda *said, **more: (kept.append(ana in user_keys_api._standing), emit(*said, **more)))  # fmt: skip
+    user_keys_api._standing[ana] = (time.monotonic(), user_keys_api.NONE)
+
     saved = client.put("/v1/me/keys/anthropic", json={"key": f"  {KEY}\n"}, headers=_as(ana))
 
     assert saved.status_code == 200, saved.text
+    assert kept and not any(kept)
     mine = {k["provider"]: k for k in saved.json()["keys"]}
     assert mine["anthropic"]["set"] is True and mine["anthropic"]["hint"] == "WXYZ" and not mine["openai"]["set"]
     assert KEY not in saved.text, "the key is never sent back"
@@ -205,8 +214,8 @@ def test_the_keys_needed_are_for_the_providers_the_configured_models_use(keys, m
         shown = keys[0].get("/v1/me/keys", headers=_as(_user("ana"))).json()["keys"]
         return [k["provider"] for k in shown if k["needed"]]
 
-    # The router's classifiers run on the user's keys, Jev on TypeSafe's. Similar goals are the deployment's to
-    # pay for, so Google's key is not asked for.
+    # The router's classifiers run on the user's keys, Jev on TypeSafe's. A search of goals is the deployment's
+    # to pay for, so Google's key is not asked for.
     assert asked_for() == ["anthropic", "openai", "typesafe"]
     models["jobs"]["write"] = {"models": ["google-gemini:w"]}
     assert asked_for() == ["anthropic", "openai", "google", "typesafe"]
@@ -253,12 +262,17 @@ def test_a_bad_key_an_unknown_provider_and_a_gateway_that_refuses_each_say_what_
     assert "the key is saved" in refused.json()["detail"] and "credential_rejected" in refused.json()["detail"]
 
 
-def test_with_users_keys_off_nothing_is_stored_and_the_refusal_names_the_setting(tmp_path, monkeypatch):
-    monkeypatch.delenv(user_keys.SETTING, raising=False)
-    app = create_app(
+def _planner() -> FastAPI:
+    """The planner as it starts, with the settings in effect."""
+    return create_app(
         Events(), FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
         titler=_no_title,
     )  # fmt: skip
+
+
+def test_with_users_keys_off_nothing_is_stored_and_the_refusal_names_the_setting(tmp_path, monkeypatch):
+    monkeypatch.delenv(user_keys.SETTING, raising=False)
+    app = _planner()
     with TestClient(app) as client:
         ana = _user("ana")
         assert client.get("/v1/me/keys", headers=_as(ana)).json()["enabled"] is False
@@ -266,10 +280,14 @@ def test_with_users_keys_off_nothing_is_stored_and_the_refusal_names_the_setting
         assert refused.status_code == 409 and user_keys.SETTING in refused.json()["detail"]
 
 
-def test_a_setting_that_is_none_of_its_values_stops_the_service(monkeypatch):
-    monkeypatch.setenv(user_keys.SETTING, "yes")
+# A word that is no value, a store Muxxy does not have, and each store it has with no place named.
+@pytest.mark.parametrize("value", ["yes", "vault:x", "gcp:", "file:"])
+def test_a_setting_that_is_none_of_its_values_stops_the_service(monkeypatch, value: str):
+    monkeypatch.setenv(user_keys.SETTING, value)
     with pytest.raises(RuntimeError, match="Set it to off, gcp:<project> or file:<directory>"):
         user_keys.backend()
+    with pytest.raises(RuntimeError, match="Set it to off, gcp:<project> or file:<directory>"):
+        _planner()
 
 
 def test_a_key_goes_to_secret_manager_as_a_secret_named_for_the_gateway_to_read(monkeypatch):

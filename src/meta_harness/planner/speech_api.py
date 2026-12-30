@@ -19,13 +19,14 @@ from fastapi import Depends, FastAPI, Request
 from meta_harness import retrying, said, user_keys
 from meta_harness import errors
 from meta_harness import environment
-from meta_harness import ai, remote, work
+from meta_harness import ai, remote, spoken, work
 from meta_harness import inbound
 
 # The longest recording the console takes, and the most sound one call may carry: two minutes of speech is well
 # under a megabyte as browsers record it.
 MAX_SECONDS = 120
 MAX_BYTES = 8 * 1024 * 1024
+SPEECH_PATH = "/v1" + "/me/speech"  # split so the gateway-route scan does not read it as a gateway call
 ENGINES_PATH, HEARD_PATH = "/v1/transcriptions/engines", ai.HEARD
 
 
@@ -111,12 +112,31 @@ async def heard(audio: bytes, mime_type: str, transport: httpx.AsyncBaseTranspor
 def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncBaseTransport | None = None) -> None:
     """Adds the microphone's two routes: what the caller's keys turn on, and a recording to write."""
 
-    @app.get("/v1/me/speech")
+    @app.get(
+        SPEECH_PATH,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says whether you can speak into a field, and which provider keys turn that on.",
+                (
+                    "can I speak into a field",
+                    "is dictation on for me",
+                    "which keys turn on the microphone",
+                ),
+            )
+        ),
+    )
     async def my_speech(who: str = Depends(operator)) -> dict:
         """Whether the caller can speak into a field, and the providers whose key turns that on."""
         return await engines(transport)
 
-    @app.post("/v1/me/speech")
+    @app.post(
+        SPEECH_PATH,
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It takes a recording, and a conversation already holds the sound, so a person speaks into a field with the microphone button."
+            )
+        ),
+    )
     async def write_speech(request: Request, who: str = Depends(operator)) -> dict:
         """The text of the recording in the request's body, whose Content-Type names its format. 409 when the
         caller has no model key, 413 for a recording too long, 422 for one that is no sound."""

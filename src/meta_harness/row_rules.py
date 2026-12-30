@@ -50,6 +50,7 @@ BY_GOAL = (
     "planner.goal_update",
     "planner.health_problem",
     "planner.issue_link",
+    "planner.issue_moved",
     "planner.plan",
     "planner.plan_left_out",
     "planner.plan_review",
@@ -63,7 +64,7 @@ BY_GOAL = (
 # The tables of what a goal spent or may spend, by their goal_id: a goal's rows go to those who see its spend, which
 # stays its owner's for a Muxxy dev reading a goal the devs share (access_levels.sees_spend). A row of no goal is
 # shown to every reader, as before.
-SPEND_BY_GOAL = ("costs.daily_cost", "costs.hourly_cost", "run_service.goal_grant")
+SPEND_BY_GOAL = ("costs.daily_cost", "costs.hourly_cost", "planner.model_spend", "run_service.goal_grant")
 # The tables whose rows belong to a task, by their task_id.
 BY_TASK = (
     "planner.ended_pull_request",
@@ -73,16 +74,22 @@ BY_TASK = (
     "run_service.routing_decision",
     "run_service.run",
     "scheduler.repo_area_lock",
+    "scheduler.sandbox_slot",
     "scheduler.task_hold",
     "supervisor.standing",
     "tasks.approval",
     "tasks.pushed",
     "tasks.security_review",
+    "tasks.stop",
     "tasks.task_message",
     "tasks.workflow_change",
 )
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
-BY_OWNER = ("planner.talk_line", "planner.user_notice")
+BY_OWNER = (
+    "planner.app_connection",
+    "planner.talk_line",
+    "planner.user_notice",
+)
 # The tables a Muxxy dev's trust is decided from (planner/trust.py, planner/muxxy_devs.py): a sysadmin's and the
 # services' alone. A dev who read them would know their score. The secret the spot checks are drawn with is nobody's
 # but the services'.

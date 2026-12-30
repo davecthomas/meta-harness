@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { Button, Group, SegmentedControl, Switch, Text, UnstyledButton } from "@mantine/core";
+import { useMemo, useState, type ReactNode } from "react";
+import { Box, Button, Group, SegmentedControl, Switch, Text, UnstyledButton } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { ChartTable, NumbersTable } from "./ChartTable";
+import { ChartTable, NumbersTable, cell, timeCell, type Numbers } from "./ChartTable";
 import { Empty } from "./ui";
 import { dayHour, decimal, hour, month, monthDay, number } from "../display";
 
@@ -12,7 +12,8 @@ import { dayHour, decimal, hour, month, monthDay, number } from "../display";
 // the series are (views) and a switch that leaves only the guides (trend only). A hidden series leaves the totals
 // and the guides too, so every figure drawn adds up. Hovering or focusing a bucket shows its figures, and a table
 // gives the same figures as text, so nothing is read from color alone. The page says what the series are; nothing
-// here knows costs, repos or tasks.
+// here knows costs, repos or tasks. A page may add a line of levels (steps), words over some buckets (named) and a word
+// for a bucket with no record (missing).
 
 export type Bucket = "hour" | "day" | "week" | "month";
 // Stacked areas, stacked columns, lines, or the numbers as a table.
@@ -184,11 +185,42 @@ function segments(values: (number | null)[], x: (i: number) => number, y: (v: nu
   return d;
 }
 
+// The line through a level per bucket: flat across each bucket, up or down at the edge between two, broken at a gap.
+function stepped(values: (number | null)[], edge: (i: number) => number, y: (v: number) => number): string {
+  return values
+    .map((v, i) => (v === null ? "" : `${i > 0 && values[i - 1] !== null ? "L" : "M"}${decimal(edge(i), 1)},${decimal(y(v), 1)}L${decimal(edge(i + 1), 1)},${decimal(y(v), 1)}`))
+    .join("");
+}
+
+// The words over buckets, each in the first row where it clears the ones before it.
+function inRows(named: { i: number; text: string }[], x: (i: number) => number): { i: number; text: string; row: number }[] {
+  const ends: number[] = [];
+  return named.map(({ i, text }) => {
+    const half = (text.length * CHAR_PX) / 2;
+    let row = ends.findIndex((end) => x(i) - half > end + 6);
+    if (row < 0) row = ends.length;
+    ends[row] = x(i) + half;
+    return { i, text, row };
+  });
+}
+
+// About how wide one character of an 11px label is, a row of them, and the room over the figures they take.
+const CHAR_PX = 6.2;
+const NAMED_ROW_PX = 14;
+// The room a day's label takes on the axis.
+const DATE_PX = 48;
+const NAMED_ROOM = 1.15;
+// A bucket with no record, behind everything else.
+const MISSING_COLOR = "var(--mantine-color-dimmed)";
+const MISSING_OPACITY = 0.18;
+
 const HEIGHT = 300;
 const PAD = { top: 12, right: 12, bottom: 28, left: 52 };
 const GAP = 2;
+const NOTHING = "None";
 const LOOK_NAMES: Record<Look, string> = { area: "Area", bar: "Bars", line: "Lines", table: "Table" };
-const BUCKET_COLUMN: Record<Bucket, string> = { hour: "Hour", day: "Day", week: "Week from", month: "Month" };
+// What the column of buckets is called, in every table of figures over time.
+export const BUCKET_COLUMN: Record<Bucket, string> = { hour: "Hour", day: "Day", week: "Week from", month: "Month" };
 
 // The plot's edges, for what a page draws over it.
 export interface Plot {
@@ -216,8 +248,17 @@ export interface SeriesChartProps {
   title: (totals: number[]) => string;
   caption: string;
   guides?: Guides;
-  // The series hidden, which the legend's chips change. Without it the legend names the series and hides none.
-  hide?: { hidden: string[]; onChange: (hidden: string[]) => void };
+  // A line with its own level in each bucket, drawn as steps over the data and named in the legend: what the figures
+  // are read against, such as the slots the VM had that day. A bucket with none (null) is a gap in it.
+  steps?: { label: string; values: (number | null)[] };
+  // Words over some buckets' figures, by the bucket's place, such as the days a rule counts.
+  named?: Record<number, string>;
+  // What a bucket whose every value is null says, for figures that may have no record: it is shaded and named in the
+  // legend, so it never reads as a zero. Without it, such a bucket is one with nothing in it.
+  missing?: string;
+  // The series hidden, which the legend's chips change, one at a time or all at once. Without it the legend names the
+  // series and hides none. every: the names Show all and Hide all change, where the page counts more than the chart draws.
+  hide?: { hidden: string[]; onChange: (hidden: string[]) => void; every?: string[] };
   // A picker in the legend area of what the series are.
   views?: { label: string; value: string; data: { value: string; label: string }[]; onChange: (value: string) => void };
   // A switch in the legend area that leaves only the guides.
@@ -229,8 +270,9 @@ export interface SeriesChartProps {
   nothing?: string;
   // A bucket's popup, in place of its series and their total.
   tip?: (i: number) => ReactNode;
-  // The table, in place of a column for each series and their total.
-  table?: { columns: string[]; rows: string[][] };
+  // What the table's columns are called: what each series is, such as User, and what its values are, such as Pull
+  // requests merged. Or the columns and rows of a table of the page's own.
+  numbers: { each: string; figure: string } | Omit<Numbers, "caption">;
   // What a page draws over the plot, given where a place in buckets falls (0 is the first bucket's left edge).
   overlay?: (x: (place: number) => number, plot: Plot) => ReactNode;
   testId?: string;
@@ -240,6 +282,32 @@ export interface SeriesChartProps {
 function keptLook(looks: SeriesChartProps["looks"], fallback: Look): Look {
   const kept = looks ? window.localStorage.getItem(looks.key) : null;
   return looks?.offered.find((l) => l === kept) ?? fallback;
+}
+
+// The chart's numbers: a row for each bucket of each series that had something in it, and what every series shown
+// had in that bucket. One series alone takes a row for every bucket and needs no column to name it. A line's values,
+// such as scores, do not add up, so they have no total, and a zero among them is a value like any other.
+function numbersOf(props: SeriesChartProps, shown: ChartSeries[], totals: number[], lines: boolean): Numbers {
+  const { buckets, bucket, label, show, caption, numbers, nothing = NOTHING } = props;
+  if ("columns" in numbers) return { caption, ...numbers };
+  const valueOf = (v: number | null | undefined) => (v === null || v === undefined ? nothing : show(v));
+  const time = (i: number) => timeCell(bucketLabel(buckets[i], bucket), buckets[i]);
+  if (shown.length < 2) {
+    const values = shown[0]?.values ?? [];
+    return { caption, columns: [BUCKET_COLUMN[bucket], numbers.figure], rows: buckets.map((_, i) => [time(i), cell(valueOf(values[i]), values[i] ?? null)]) };
+  }
+  const had = (v: number | null | undefined) => (lines ? v !== null && v !== undefined : (v ?? 0) > 0);
+  return {
+    caption,
+    columns: [BUCKET_COLUMN[bucket], numbers.each, numbers.figure, ...(lines ? [] : [`Total that ${bucket}`])],
+    named: 1,
+    total: lines ? undefined : 3,
+    rows: buckets.flatMap((_, i) =>
+      shown
+        .filter((s) => had(s.values[i]))
+        .map((s) => [time(i), cell(label(s.key)), cell(valueOf(s.values[i]), s.values[i]), ...(lines ? [] : [cell(show(totals[i]), totals[i])])]),
+    ),
+  };
 }
 
 export function SeriesChart(props: SeriesChartProps) {
@@ -255,10 +323,13 @@ export function SeriesChart(props: SeriesChartProps) {
   const hidden = props.hide?.hidden ?? [];
   const shown = props.series.filter((s) => !hidden.includes(s.key));
   const only = props.trendOnly?.on ?? false;
-  const nothing = props.nothing ?? "None";
+  const nothing = props.nothing ?? NOTHING;
   const n = buckets.length;
   const totals = buckets.map((_, i) => round(sum(shown.map((s) => s.values[i] ?? 0))));
   const guides = drawnGuides(props.guides, totals);
+  const steps = props.steps;
+  const named = Object.entries(props.named ?? {}).map(([i, text]) => ({ i: Number(i), text })).sort((a, b) => a.i - b.i);
+  const unrecorded = (i: number) => props.missing !== undefined && shown.every((s) => (s.values[i] ?? null) === null);
 
   const width = measured || 800;
   const plotW = Math.max(width - PAD.left - PAD.right, 10);
@@ -270,16 +341,17 @@ export function SeriesChart(props: SeriesChartProps) {
   const fineValues = fine ? shown.map((s) => fine.series.find((d) => d.key === s.key)?.values ?? []) : [];
   const fineTotals = fineAt.map((k) => sum(fineValues.map((values) => Math.max(values[k] ?? 0, 0))));
   const data = lines ? shown.flatMap((s) => known(s.values)) : [...totals, ...fineTotals];
-  const peak = Math.max(0, ...(only ? [] : data), ...guides.flatMap((g) => [g.from, g.to]));
-  const ticks = axisTicks(peak);
+  const peak = Math.max(0, ...(only ? [] : data), ...guides.flatMap((g) => [g.from, g.to]), ...known(steps?.values ?? []));
+  // Room above the figures for the words over them.
+  const ticks = axisTicks(named.length ? peak * NAMED_ROOM : peak);
   const top = ticks[ticks.length - 1];
   const y = (v: number) => PAD.top + plotH - (Math.max(v, 0) / top) * plotH;
   const band = plotW / Math.max(n, 1);
   const bar = Math.max(Math.min(band - 4, 28), 2);
   const x = (i: number) => PAD.left + band * i + band / 2;
   const at = (place: number) => PAD.left + band * place;
-  // About eight date labels, however many buckets; hours by hourMark.
-  const every = Math.max(1, Math.ceil(n / 8));
+  // About eight date labels, however many buckets, and fewer where they would run together; hours by hourMark.
+  const every = Math.max(1, Math.ceil(n / Math.min(8, Math.max(1, Math.floor(plotW / DATE_PX)))));
   const mark = (b: string, i: number) => (bucket === "hour" ? hourMark(b, n) : i % every === 0 ? bucketLabel(b, bucket) : null);
   const bands = !areas
     ? []
@@ -288,13 +360,17 @@ export function SeriesChart(props: SeriesChartProps) {
       : stackOf(n, shown.length, (s, i) => shown[s].values[i] ?? 0);
   const edge = (values: number[]) => values.map((v, p) => `${fine ? at(fine.at[fineAt[p]]) : x(p)},${y(v)}`);
   const valueOf = (v: number | null | undefined) => (v === null || v === undefined ? nothing : show(v));
-  const point = (i: number) =>
-    `${bucketLabel(buckets[i], bucket)}: ${lines ? shown.map((s) => `${label(s.key)} ${valueOf(s.values[i])}`).join(", ") : show(totals[i])}`;
+  const figures = (i: number) =>
+    unrecorded(i) ? props.missing : lines ? shown.map((s) => `${label(s.key)} ${valueOf(s.values[i])}`).join(", ") : show(totals[i]);
+  const level = (i: number) => (steps && (steps.values[i] ?? null) !== null ? `, ${steps.label} ${show(steps.values[i] ?? 0)}` : "");
+  const point = (i: number) => `${bucketLabel(buckets[i], bucket)}: ${figures(i)}${level(i)}`;
   const several = shown.length > 1;
-  const columns = props.table?.columns ?? [BUCKET_COLUMN[bucket], ...shown.map((s) => label(s.key)), ...(several ? ["Total"] : [])];
-  const rows =
-    props.table?.rows ??
-    buckets.map((b, i) => [bucketLabel(b, bucket), ...shown.map((s) => valueOf(s.values[i])), ...(several ? [show(totals[i])] : [])]);
+  // Drawn once for what the page gave, so moving over the chart does not draw a long table again.
+  const table = useMemo(() => {
+    const numbers = numbersOf(props, shown, totals, lines);
+    return look === "table" ? <NumbersTable {...numbers} /> : <ChartTable {...numbers} />;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- all it reads comes from props and the look
+  }, [props, look]);
   const tipLeft = hover === null ? 0 : Math.min(Math.max(x(hover) + 12, 0), Math.max(width - 230, 0));
 
   const swatch = (key: string, off = false) =>
@@ -307,6 +383,8 @@ export function SeriesChart(props: SeriesChartProps) {
     );
   const hide = props.hide;
   const toggle = (key: string) => hide?.onChange(hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]);
+  const chips = hide?.every ?? props.series.map((s) => s.key);
+  const others = hidden.filter((key) => !chips.includes(key));
   const pickers = (props.views || props.trendOnly) && (
     <Group gap="sm" wrap="wrap">
       {props.views && (
@@ -322,11 +400,14 @@ export function SeriesChart(props: SeriesChartProps) {
       {pickers}
       <Group gap="md" wrap="wrap" data-testid={props.legendTestId}>
         {props.series.map((s) => {
+          // One that is zero over the whole span draws nothing, so its name says so. One with no record is no zero.
+          const found = known(s.values);
+          const name = !lines && found.length > 0 && found.every((v) => v === 0) ? `${label(s.key)}: ${NOTHING}` : label(s.key);
           if (!hide) {
             return (
               <Group key={s.key} gap={6} wrap="nowrap">
                 {swatch(s.key)}
-                <Text size="xs">{label(s.key)}</Text>
+                <Text size="xs">{name}</Text>
               </Group>
             );
           }
@@ -341,11 +422,30 @@ export function SeriesChart(props: SeriesChartProps) {
               style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 10px", borderRadius: 999, border: "1px solid var(--mantine-color-default-border)", opacity: off ? 0.5 : 1 }}
             >
               {swatch(s.key, off)}
-              <Text size="xs" td={off ? "line-through" : undefined}>{label(s.key)}</Text>
+              <Text size="xs" td={off ? "line-through" : undefined}>{name}</Text>
             </UnstyledButton>
           );
         })}
-        {hide && hidden.length > 0 && <Button size="compact-xs" variant="subtle" onClick={() => hide.onChange([])}>Show all</Button>}
+        {hide && (
+          <Group gap={4} wrap="nowrap">
+            <Button size="compact-xs" variant="subtle" disabled={!chips.some((key) => hidden.includes(key))} onClick={() => hide.onChange(others)}>Show all</Button>
+            <Button size="compact-xs" variant="subtle" disabled={chips.every((key) => hidden.includes(key))} onClick={() => hide.onChange([...others, ...chips])}>Hide all</Button>
+          </Group>
+        )}
+        {props.missing && buckets.some((_, i) => unrecorded(i)) && (
+          <Group gap={6} wrap="nowrap">
+            <span style={{ width: 10, height: 10, borderRadius: 2, flexShrink: 0, background: MISSING_COLOR, opacity: MISSING_OPACITY }} />
+            <Text size="xs">{props.missing}</Text>
+          </Group>
+        )}
+        {steps && (
+          <Group gap={6} wrap="nowrap">
+            <svg width={20} height={8} aria-hidden>
+              <line x1={0} x2={20} y1={4} y2={4} stroke={GUIDE_COLOR} strokeWidth={2} />
+            </svg>
+            <Text size="xs">{steps.label}</Text>
+          </Group>
+        )}
         {guides.map((g) => (
           <Group key={g.key} gap={6} wrap="nowrap">
             <svg width={20} height={8} aria-hidden>
@@ -361,20 +461,17 @@ export function SeriesChart(props: SeriesChartProps) {
     <SegmentedControl size="xs" mt="xs" aria-label="Show the chart as" value={look} onChange={pick} data={props.looks.offered.map((l) => ({ value: l, label: LOOK_NAMES[l] }))} />
   );
 
-  if (hide && props.series.length > 0 && shown.length === 0) {
+  // With every series hidden the table is out of sight and still there, in the place it has below, so it comes back
+  // open and sorted as it was.
+  const none = hide !== undefined && props.series.length > 0 && shown.length === 0;
+  const under = (look === "table" || !props.looks?.offered.includes("table")) && <Box display={none ? "none" : undefined}>{table}</Box>;
+  if (none || look === "table") {
     return (
       <div>
         {legend}
-        <Empty>Every series is hidden. Press Show all to see them.</Empty>
-      </div>
-    );
-  }
-  if (look === "table") {
-    return (
-      <div>
-        {legend}
-        <NumbersTable caption={props.caption} columns={columns} rows={rows} />
-        {looks}
+        {none && <Empty>Every series is hidden. Press Show all to see them.</Empty>}
+        {under}
+        {!none && looks}
       </div>
     );
   }
@@ -392,6 +489,9 @@ export function SeriesChart(props: SeriesChartProps) {
               </text>
             </g>
           ))}
+          {buckets.map((b, i) =>
+            unrecorded(i) ? <rect key={b} x={at(i)} y={PAD.top} width={band} height={plotH} fill={MISSING_COLOR} opacity={MISSING_OPACITY} data-missing={b} /> : null,
+          )}
           {areas &&
             !only &&
             shown.map((s, slot) => (
@@ -412,10 +512,10 @@ export function SeriesChart(props: SeriesChartProps) {
                 {stacked.map((s, slot) => {
                   const from = y(base);
                   base += s.values[i] ?? 0;
-                  const to = y(base);
-                  // A gap in the surface color between segments; the top segment's free end is rounded.
+                  // A gap in the surface color over each segment but the top one, whose free end is rounded.
                   const last = slot === stacked.length - 1;
-                  const h = Math.max(from - to - (last ? 0 : GAP), 1);
+                  const h = Math.max(from - y(base) - (last ? 0 : GAP), 1);
+                  const to = from - h;
                   const r = last ? Math.min(4, h, bar / 2) : 0;
                   const left = x(i) - bar / 2;
                   const d = `M${left},${to + h} V${to + r} Q${left},${to} ${left + r},${to} H${left + bar - r} Q${left + bar},${to} ${left + bar},${to + r} V${to + h} Z`;
@@ -448,6 +548,24 @@ export function SeriesChart(props: SeriesChartProps) {
               strokeLinecap="round"
               data-guide={g.key}
             />
+          ))}
+          {steps && <path d={stepped(steps.values, at, y)} fill="none" stroke={GUIDE_COLOR} strokeWidth={2} strokeLinejoin="round" data-testid="chart-steps" />}
+          {inRows(named, x).map(({ i, text, row }) => (
+            <text
+              key={i}
+              x={Math.min(Math.max(x(i), PAD.left + (text.length * CHAR_PX) / 2), width - (text.length * CHAR_PX) / 2)}
+              y={Math.max(y(totals[i]) - 6 - row * NAMED_ROW_PX, PAD.top)}
+              textAnchor="middle"
+              fontSize={11}
+              fontWeight={600}
+              fill="var(--mantine-color-text)"
+              stroke="var(--mantine-color-body)"
+              strokeWidth={3}
+              paintOrder="stroke"
+              data-named={buckets[i]}
+            >
+              {text}
+            </text>
           ))}
           {/* The whole column is the hit target, wider than its bar. It reads its value as an image's name. */}
           {buckets.map((b, i) => (
@@ -511,7 +629,7 @@ export function SeriesChart(props: SeriesChartProps) {
           </div>
         )}
       </div>
-      {props.looks?.offered.includes("table") ? null : <ChartTable caption={props.caption} columns={columns} rows={rows} />}
+      {under}
       {looks}
     </div>
   );

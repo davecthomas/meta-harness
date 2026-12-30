@@ -94,7 +94,7 @@ RECORDED = {
     "sandbox_blocked": ("sandbox_blocked", "run 1 ended blocked: the sandbox refused a host; it needs egress to it"),
     "sandbox_broke": (
         "sandbox_broke",
-        'run 1 stopped because its sandbox stopped working: every bash, read and ls call returns only "..."; it needs '
+        'run 1 stopped because its task sandbox stopped working: every bash, read and ls call returns only "..."; it needs '
         "a sandbox whose tools answer",
     ),
     # The agent's words after the workflow's name what is missing, and may say anything: a sandbox, a time limit.
@@ -353,6 +353,10 @@ def test_a_workflow_records_the_type_of_an_error_it_did_not_decide_as_its_cause(
         {"cause": "NoModelKey"},
     )
     assert workflows._error_kind(RuntimeError("anything else")) == ("run_error", {})
+    # A failure of before this was sent, and one that carries something else.
+    for details in ((), ("text",), ({"permissions": "all"},)):
+        lacks = ApplicationError("no permission", *details, type="GrantMissing")
+        assert workflows._error_kind(lacks) == ("run_error", {"cause": "GrantMissing"})
 
 
 def test_a_cause_names_its_diagnosis_whatever_the_reason_says():
@@ -438,9 +442,11 @@ def test_every_hold_the_sweep_writes_names_its_kind():
     ]
     assert len(calls) >= 8
     for call in calls:
-        if isinstance(call.args[2], ast.Constant) and call.args[2].value is None:
+        # _hold, the event client, the issue, the reason and the kind. A reason of None lets the issue go on.
+        reason = call.args[3]
+        if isinstance(reason, ast.Constant) and reason.value is None:
             continue
-        assert len(call.args) == 4, f"sweep.py:{call.lineno}: a hold with no kind"
+        assert len(call.args) == 5, f"sweep.py:{call.lineno}: a hold with no kind"
 
 
 @pytest.mark.parametrize(

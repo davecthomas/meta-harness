@@ -1,0 +1,3 @@
+<skill step="$step" name="$name">
+$body
+</skill>

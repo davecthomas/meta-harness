@@ -20,7 +20,9 @@ How a system is known to be down:
   failure of Temporal or the sandbox the code reports here (`gave_up`), counts against its system. A system is
   down once GIVE_UPS of them fall within WINDOW_SECONDS with no success since, and it is up again at the first
   success (`worked`). When nothing has tried it for a whole window it reads as up once more, so one piece of
-  work tries it: a failure puts it straight back down, a success records the recovery.
+  work tries it: a failure puts it straight back down, a success records the recovery. Every system whose
+  give-ups are counted has a success that is counted too. One that only the worker sees, a sandbox that started
+  or a run whose model answered, is recorded with `answered`, which first reads what the other services saw.
 
 A service that calls `install` shares what it observes as `outside_observed` events, so the Task Manager, the
 planner and the scheduler agree, and the time a system recovered outlives a restart. Anything unknown or
@@ -45,7 +47,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -69,6 +71,9 @@ GIVE_UPS = fallback.count("MH_OUTSIDE_GIVE_UPS", 3)
 WINDOW_SECONDS = fallback.seconds("MH_OUTSIDE_WINDOW_SECONDS", 300.0) or 300.0
 # How long one reading of the shared observations stands.
 FRESH_SECONDS = 15.0
+# How long a success that settles an outage waits for the shared observations before it is recorded on what this
+# process knows by itself (`answered`).
+ANSWERED_SECONDS = 10.0
 # How many of the newest shared observations are read: a day of outages is far fewer.
 READ = 500
 # The least time between two give-ups of one system this process shares: a system that is down fails every call.
@@ -139,7 +144,12 @@ SYSTEMS: tuple[System, ...] = (
     System("tracker_jira", "Jira", "Jira", "issue updates are waiting", "https://status.atlassian.com"),
     System("model_provider", "Model provider", "The model provider", "task runs and reviews are waiting"),
     System("model_gateway", "Model gateway", "The gateway to the models", "task runs and reviews are waiting"),
-    System("sandbox_host", "Task machine", "The machine that runs tasks", "task runs are waiting"),
+    System(
+        "sandbox_host",
+        "The main server's task sandbox host",
+        "The part of the main server that runs tasks",
+        "task runs are waiting",
+    ),
     System("temporal", "Muxxy's task runner", "Muxxy's task runner", "tasks are waiting", ours=True),
     System("database", "Muxxy's database", "Muxxy's database", "tasks and pages are waiting", ours=True),
     System("event_service", "Muxxy's event record", "Muxxy's event record", "updates arrive late", ours=True),
@@ -522,6 +532,7 @@ _shared_at: dict[str, float] = {}
 _emit: Callable[..., Any] | None = None
 _read_events: Callable[..., dict[str, Any]] | None = None
 _remote: tuple[float, list[Seen]] | None = None
+_shared_unread = False
 _page_down: set[str] = set()
 # The systems down at the watch's last reading; None before its first.
 _watched: frozenset[str] | None = None
@@ -536,13 +547,14 @@ def install(emit: Callable[..., Any], read: Callable[..., dict[str, Any]] | None
 
 def forget() -> None:
     """Drop everything observed and installed: a test starts from every system up."""
-    global _emit, _read_events, _remote, _watched
+    global _emit, _read_events, _remote, _shared_unread, _watched
     with _lock:
         _local.clear()
         _suspect.clear()
         _shared_at.clear()
         _page_down.clear()
     _emit = _read_events = _remote = _watched = None
+    _shared_unread = False
 
 
 def gave_up(system: "str | System | None", why: str = "", source: str = OBSERVED) -> None:
@@ -557,6 +569,24 @@ def worked(system: "str | System | None", source: str = OBSERVED) -> None:
     if found is None or found.id not in _suspect:
         return
     _observe(found, True, "", source)
+
+
+async def answered(*systems: "str | System") -> None:
+    """Record that each of these systems answered, for a success that is rare and settles an outage: a sandbox
+    that started, a run whose model answered.
+
+    `worked` records a success only for a system this process knows gave up, and a process knows what it saw
+    itself and what it last read. A service that restarted during the outage knows of none, and neither does one
+    that never saw the give-ups another service recorded. On Dec 22, 2026 the worker restarted with the deploy
+    that ended an outage of the task machine. No sandbox it started after that counted, the machine stayed
+    unsettled, and the Task Manager let the waiting tasks back one every WINDOW_SECONDS. So this reads the shared
+    record first, off the event loop and for at most ANSWERED_SECONDS, and then records. Never raises."""
+    try:
+        await asyncio.wait_for(asyncio.to_thread(observed), timeout=ANSWERED_SECONDS)
+    except Exception as err:  # noqa: BLE001 - what this process knows by itself still counts
+        log.debug("the shared record of outside systems was not read before an answer was recorded: %s", err)
+    for system in systems:
+        worked(system)
 
 
 def observe_url(url: str, ok: bool, why: str = "") -> None:
@@ -599,9 +629,31 @@ def _observe(system: "str | System | None", ok: bool, why: str, source: str) -> 
         log.debug("could not record an observation of %s: %s", system, err)
 
 
+def seen_in(events: Iterable[dict[str, Any]]) -> list[Seen]:
+    """The observations these `outside_observed` events say. One with no time it can read is left out."""
+    found = []
+    for event in events:
+        payload = event.get("payload") or {}
+        at = str(event.get("time_utc") or event.get("created_at") or "")
+        try:
+            when = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(UTC).timestamp()
+        except ValueError:
+            continue
+        found.append(
+            Seen(
+                str(payload.get("system") or ""),
+                when,
+                bool(payload.get("ok")),
+                str(payload.get("source") or OBSERVED),
+                str(payload.get("id") or ""),
+            )
+        )
+    return found
+
+
 def _shared(now: float) -> list[Seen]:
     """The other services' observations, read at most once every FRESH_SECONDS. Unreadable reads as none."""
-    global _remote
+    global _remote, _shared_unread
     if _read_events is None:
         return []
     if _remote is not None and now - _remote[0] < FRESH_SECONDS:
@@ -609,22 +661,7 @@ def _shared(now: float) -> list[Seen]:
     found: list[Seen] = []
     try:
         page = _read_events(0, READ, before_position=2**62, event_type=EVENT).get("events") or []
-        for event in page:
-            payload = event.get("payload") or {}
-            at = str(event.get("time_utc") or event.get("created_at") or "")
-            try:
-                when = datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(UTC).timestamp()
-            except ValueError:
-                continue
-            found.append(
-                Seen(
-                    str(payload.get("system") or ""),
-                    when,
-                    bool(payload.get("ok")),
-                    str(payload.get("source") or OBSERVED),
-                    str(payload.get("id") or ""),
-                )
-            )
+        found = seen_in(page)
     except Exception as err:  # noqa: BLE001 - unreadable is the same as none: this service's own still count
         log.warning(
             "the shared record of outside systems could not be read; it is read again shortly: %s",
@@ -632,8 +669,16 @@ def _shared(now: float) -> list[Seen]:
             extra={"problem": "outside"},
         )
         found = _remote[1] if _remote is not None else []
+        _shared_unread = True
+    else:
+        _shared_unread = False
     _remote = (now, found)
     return found
+
+
+def unread() -> bool:
+    """Whether the last reading of what the other services observed failed, so a system that reads as up may be down."""
+    return _shared_unread
 
 
 def observed(now: float | None = None) -> Health:
@@ -733,6 +778,13 @@ def _tell(state: State) -> None:
         )
     except Exception as err:  # noqa: BLE001 - a page reads it at the next change; the work goes on
         log.debug("could not tell the pages that %s changed: %s", state.system, err)
+
+
+def changed(event: dict[str, Any]) -> bool:
+    """Whether an `outside_observed` event says a system went down or came back, as the planner's `watch` reads them.
+    Every other one is a single try some service made, which most often changes no system's state. A pass whose own
+    calls make such tries would wake itself with each."""
+    return (event.get("payload") or {}).get("source") == READING
 
 
 def health_now() -> Health:

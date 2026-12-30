@@ -1,5 +1,6 @@
 {
   "region": "us-central1",
+  "disk_usd_per_gb_month": "0.10",
   "machines": [
     {"machine_type": "e2-highmem-8", "vcpus": 8, "memory_gib": 64, "usd_per_hour": "0.3616"},
     {"machine_type": "e2-standard-16", "vcpus": 16, "memory_gib": 64, "usd_per_hour": "0.5360"},

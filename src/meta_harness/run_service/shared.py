@@ -4,6 +4,7 @@ Payloads are dataclasses. The SDK's default data converter turns them into JSON
 and back, using the type hints on the workflow and activity signatures.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from meta_harness import environment
@@ -52,6 +53,41 @@ def run_id_for(workflow_id: str, attempt: int) -> str:
     attempt uses the same run id and re-attaches to the same run.
     """
     return f"{workflow_id}:run-{attempt}"
+
+
+# What run_id_for makes: the task's workflow id, which is the task's id or the sample's run-task-<ref>, and the run's
+# number. The ref and run-<number> are the run's two folders, so neither may lead out of one.
+RUN_ID = re.compile(rf"(?:{WORKFLOW_ID_PREFIX})?(?P<ref>[A-Za-z0-9][A-Za-z0-9._-]*):run-[0-9]+")
+
+
+def is_run(run_id: str) -> bool:
+    """Whether this is a run's id, as run_id_for makes one. A sandbox agent takes a call about no other, so nothing of
+    another is ever on a server that holds only task sandboxes."""
+    # The ref is read as every part of the run service reads it (ref_for), then held to the pattern.
+    found = RUN_ID.fullmatch(run_id)
+    return found is not None and found["ref"] == ref_for(run_id.rpartition(":")[0])
+
+
+def base_checks_id_for(workflow_id: str) -> str:
+    """The id the sandbox of a task's base checks goes by (base_checks.py), which is no run of a harness."""
+    return f"{workflow_id}-base"
+
+
+def is_base_checks(run_id: str) -> bool:
+    """Whether the id is of a base checks' sandbox (base_checks_id_for)."""
+    return run_id.endswith("-base")
+
+
+# The main server, by its name among the servers. It holds task sandboxes too, on its own Docker.
+CONTROL = "control"
+
+
+def server_said(name: str) -> str:
+    """A server's name for people, on every page that names one: "Main server", or "Server 2" for mh-server-2."""
+    if name == CONTROL:
+        return "Main server"
+    number = name.rpartition("-")[2]
+    return f"Server {number}" if number.isdecimal() else name
 
 
 # How a document review task's title starts (planner/document_review.py Document.title). Prepare reads it only for a
@@ -221,6 +257,14 @@ class HarnessRequest:
     # fix's row say (document_fix.path_of).
     task_kind: str | None = None
     only_path: str = ""
+    # The name of the grant the run spends on, once an earlier one of its grants is closed (workflows.py _grant_name).
+    # Empty: the run's id, which its first grant has.
+    grant: str = ""
+
+    @property
+    def grant_id(self) -> str:
+        """The name the HTTP Gateway and the run service's store know the run's grant by."""
+        return self.grant or self.run_id
 
 
 @dataclass
@@ -347,6 +391,12 @@ class CleanupResult:
     sandbox_left: str = ""
 
 
+# How a canceled run's record reads. Its decision is `final`, which other ends share, so these words tell it apart
+# (tasks/spend.py).
+CANCELED_WITH_TASK = "canceled with its task"
+CANCELED_WITH_ATTEMPTS = "canceled because another attempt failed"
+
+
 @dataclass
 class Attempt:
     """One tier candidate the workflow tried, and how the Decide step read the outcome."""
@@ -431,6 +481,20 @@ class TaskStatusRequest:
     # histories from before them decoding.
     reason_kind: str = ""
     reason_facts: dict[str, Any] = field(default_factory=dict)
+    # What the task waits on from now, as its waiting_on names it: "" ends the wait, None leaves it as it is.
+    waiting_on: str | None = None
+    # The pull request's head as the workflow knows it, and its last commit that changed the work: one that only brings
+    # the base in does not count. Empty before the workflow has a pull request, and in a request from before them.
+    pull_head: str = ""
+    work_sha: str = ""
+
+
+@dataclass
+class SlotRequest:
+    """A run's ask for its sandbox's slot, made by its workflow before the run starts (slot_activities.py)."""
+
+    run_id: str
+    task_id: str
 
 
 @dataclass
@@ -452,6 +516,9 @@ class AttemptRecord:
     attempt: Attempt
     candidate: Candidate
     harness: HarnessResult | None = None
+    # What a run with no harness result ended on, "" for one that only its task's cancel ended: the type of the error, or
+    # the end reason of a result that the cancel met.
+    ended_on: str = ""
 
 
 @dataclass
@@ -542,8 +609,10 @@ class ChecksResult:
     cause: str = ""
     system: str = ""
     stopped: list[StoppedCheck] = field(default_factory=list)
-    # For replaced: the pull request's head now, which the review loop goes on at.
+    # For replaced: the pull request's head now, which the review loop goes on at. And whether that head only brought the
+    # base in, so the last commit that changed the work stays the one it was. False in a result from before the field.
     head: str = ""
+    same_diff: bool = False
 
 
 # How a task ends when its run changed nothing because the base branch already has the work: its outcome, and
@@ -560,6 +629,25 @@ NEEDS_PERSON_REASON = "Needs a person:"
 def needs_person(text: str | None) -> bool:
     """Whether a model's words say a person takes the step (NEEDS_PERSON_REASON), however it cased them."""
     return (text or "").strip().lower().startswith(NEEDS_PERSON_REASON.lower())
+
+
+# How a review, or a check of the base branch, says that the work is safe or possible only after another change has
+# merged by itself: its finding starts with this and goes on to say what that change is. A coding or fix run says the
+# same with its needs_work tool. Each ends the task's work with the one cause needs_work, which Muxxy waits out
+# (supervisor/failures.py), since no fix run can put two pull requests' work in one.
+NEEDS_CHANGE_REASON = "Needs another change first:"
+# How much of what a model says that change is a task's record keeps.
+CHANGE_CHARS = 500
+
+
+def needs_change(findings: list[dict[str, Any]]) -> str:
+    """The change that must merge first, in the words of the first of these findings that blocks and says so
+    (NEEDS_CHANGE_REASON), however it cased them. "" when none does."""
+    for finding in findings:
+        body = str(finding.get("body") or "").strip()
+        if finding.get("blocking") is not False and body.lower().startswith(NEEDS_CHANGE_REASON.lower()):
+            return body[len(NEEDS_CHANGE_REASON) :].strip()[:CHANGE_CHARS]
+    return ""
 
 
 # What a fix round was asked to fix: failed checks, a review's findings, a security review's findings, or a conflict

@@ -69,7 +69,8 @@ def replaced(row: dict, task: dict | None = None) -> bool:
     for a row that does not carry the task's fields (counts)."""
     if not row.get("replaced"):
         return False
-    if row.get("task_waiting_on") or (task or {}).get("waiting_on") or row.get("refused_reason"):
+    held = shown.waits_on_person({"waiting_on": row.get("task_waiting_on")}) or shown.waits_on_person(task or {})
+    if held or row.get("refused_reason"):
         return True
     return row_stage(row, task) not in (shown.RUNNING, shown.REVIEW)
 
@@ -115,17 +116,13 @@ def pull_request_open(row: dict) -> bool:
     return bool(row.get("pr_url")) and row.get("pr_state") not in ("closed", "merged")
 
 
-# The reason the goal's Cancel gives each task it ends (sweep.cancel_goal_tasks).
-GOAL_CANCELED_REASON = "its goal was canceled"
-
-
 def finished(row: dict) -> bool:
     """Whether the issue's own work is done. One with a task is done only once the task ended as done (a task
     canceled because its issue closed elsewhere counts, but not one the goal's Cancel ended, even when Cancel
     closed its issue); one with no task once it is closed or merged."""
     if row.get("task_id") or row.get("task_status"):
         status = row.get("task_status")
-        if status == "canceled" and GOAL_CANCELED_REASON in str(row.get("task_status_reason") or ""):
+        if status == "canceled" and row.get("task_goal_ended") == "canceled":
             return False
         return status == "closed" or (status == "canceled" and row.get("state") == "closed")
     return row.get("state") == "closed" or row.get("pr_state") == "merged"
@@ -235,7 +232,7 @@ def column(
     stage = row_stage(row)
     watched = bool(held) or waits
     if not watched and (stage == shown.STOPPED or row.get("refused_reason") or _set_aside(row)):
-        canceled = row.get("task_status") == CANCELED and not (row.get("refused_reason") or _set_aside(row))
+        canceled = row.get("task_status") == CANCELED and not row.get("refused_reason")
         return CANCELED if canceled else "stopped"
     # A task an outside system or Muxxy holds may have stopped while its pull request is still open: it is in review.
     if stage == shown.REVIEW or (watched and pull_request_open(row)):

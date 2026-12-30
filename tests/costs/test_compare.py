@@ -86,13 +86,15 @@ def _runs() -> Events:
 
 
 def _costs(conn) -> None:
-    store.record(
+    store.add(
         conn,
+        "model",
         [
             store.Cost(day=DAY, source="model", item="task", usd=Decimal("10.00"), operator="a@example.com"),
             store.Cost(day=DAY, source="model", item="task", usd=Decimal("2.00"), operator="b@example.com"),
             store.Cost(day=DAY, source="cloud", item="Compute Engine", usd=Decimal("5.00")),
         ],
+        0,
     )
 
 
@@ -177,12 +179,14 @@ def test_only_an_admin_sees_the_comparison_and_it_ends_where_the_cloud_bill_does
     compare.register(app, lambda: "dave@example.com", lambda: True)
     with db.connect(autocommit=True) as conn:
         _costs(conn)
-        store.record(
+        store.add(
             conn,
+            "model",
             [
                 store.Cost(day=date(2026, 11, 11), source="model", item="task", usd=Decimal("1")),
                 store.Cost(day=date(2026, 11, 11), source="cloud", item="Compute Engine", usd=Decimal("2")),
             ],
+            0,
         )
     with TestClient(app, raise_server_exceptions=False) as client:
         found = client.get("/v1/costs/harnesses", params={"from": "2026-11-10", "to": "2026-11-12"})
@@ -230,5 +234,7 @@ def test_a_task_sent_back_numbers_its_runs_again_and_each_run_keeps_its_own_toke
 
 def test_system_healths_own_work_takes_no_seat(clean):
     with db.connect(autocommit=True) as conn:
-        store.record(conn, [store.Cost(day=DAY, source="model", item="task", usd=Decimal("1"), operator="system")])
+        store.add(
+            conn, "model", [store.Cost(day=DAY, source="model", item="task", usd=Decimal("1"), operator="system")], 0
+        )
         assert compare.users(conn, DAY, DAY) == 0

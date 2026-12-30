@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import code_hosts, fallback, issue_text, outbound
-from meta_harness.planner import completing, filings, follow_ups, issue_builder, sizing, splits, themes
+from meta_harness.planner import completing, filings, follow_ups, issue_builder, sizing, splits, themes, wakes
 from meta_harness.trackers.base import MOVED, THERE, UNSET, Issue, Ready, TrackerError
 
 from .test_issue_builder import spied
@@ -457,7 +457,9 @@ def test_a_move_that_fails_with_an_unexpected_error_still_files_the_follow_up_an
     assert "fields" in record.getMessage() and not [r for r in caplog.records if "reviews" in r.getMessage()]
 
 
-def test_a_follow_up_that_could_not_be_filed_names_what_failed(world, caplog):
+def test_a_follow_up_that_could_not_be_filed_names_what_failed(world, caplog, monkeypatch):
+    monkeypatch.setattr(wakes, "_unfinished", set())
+
     class Unread(Events):
         def read(self, from_position, limit, **filters):
             raise ConnectionError("the event service did not answer")
@@ -470,6 +472,7 @@ def test_a_follow_up_that_could_not_be_filed_names_what_failed(world, caplog):
         "goal g-1: the follow-ups of github:o/r#1 were not filed: ConnectionError: the event service did not answer"
     )
     assert world == [], "the next sweep looks again"
+    assert wakes.waits_for_timer("g-1"), "the timer's sweep, however many events name the goal before it"
 
 
 def test_a_pull_request_spanning_themes_files_one_issue_for_each_with_its_own_findings(world, monkeypatch):

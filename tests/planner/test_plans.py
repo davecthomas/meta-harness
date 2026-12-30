@@ -180,6 +180,12 @@ def test_a_planning_runs_last_word_on_an_issue_and_its_last_summary_are_the_plan
     ]
     assert plans.latest_summary(summaries) == ("Second.", ["None covers export"])
     assert plans.latest_summary([]) == ("", [])
+    # The call behind a plan is its last summary's, never an earlier one's.
+    for event, version in zip(summaries, ("claude-haiku-4-5-20251001", "claude-haiku-4-5-20250901"), strict=True):
+        event["payload"]["call"] = {"model_version": version}
+    assert (plans.latest_call(summaries) or {})["model_version"] == "claude-haiku-4-5-20251001"
+    del summaries[0]["payload"]["call"]
+    assert plans.latest_call(summaries) is None and plans.latest_call([]) is None
 
 
 def test_the_shipped_configuration_plans_every_goal_and_its_settings_are_checked():
@@ -299,33 +305,6 @@ def test_the_plan_check_reads_a_command_check_as_a_command_whatever_words_it_hol
     for check in ("Checked in Chrome before the merge", "The owner approves the change"):
         body = f"Build.\n\n## Acceptance checks\n\n- {check}"
         assert plans.problems([draft("person", body=body)], REPOS) == [(["person"], f"person: {said}", said)], check
-
-
-def test_a_plan_drafted_from_an_issue_asking_for_a_chrome_check_has_no_task_for_it_and_names_it_in_gaps():
-    import asyncio
-
-    class FakeEvents:
-        """The events a fake model's tool calls leave: one real task, a summary naming the manual step."""
-
-        def read(self, *_args, **_kwargs):
-            gap = "Checking the phone layout in Chrome before the merge is a step only a person can do."
-            return {
-                "events": [
-                    {"position": 1, "event_type": "issue_drafted", "payload": draft("layout")},
-                    {
-                        "position": 2,
-                        "event_type": "plan_summarized",
-                        "payload": {"summary": "Fix the layout.", "gaps": [gap]},
-                    },
-                ]
-            }
-
-    goal = {"repos": REPOS}
-    found = asyncio.run(planning.gather(goal, {"id": "t", "status": "closed"}, FakeEvents(), []))
-    assert [d["draft_id"] for d in found["drafts"]] == ["layout"]
-    assert not any("Chrome" in d["title"] or "Chrome" in d["body"] for d in found["drafts"])
-    assert any("Chrome" in g for g in found["gaps"])
-    assert found["invalid"] == []
 
 
 def test_a_check_changed_under_any_checks_heading_changes_the_task_and_the_same_checks_change_nothing():

@@ -81,7 +81,9 @@ def test_a_smoke_task_that_never_ends_is_canceled_and_counts_as_failed(tmp_path:
     assert not ok and "was still running after 0 seconds" in what and tasks.canceled == ["t-1"]
 
 
-@pytest.mark.parametrize(("held", "code"), [(smoke.KILL_SWITCH_ON, 10), (smoke.DRAINING, 11)])
+@pytest.mark.parametrize(
+    ("held", "code"), [(smoke.KILL_SWITCH_ON, 10), (smoke.DRAINING, 11), (smoke.PERSON_DRAINS, 12)]
+)
 def test_no_smoke_task_runs_while_no_task_may_start_and_the_code_says_why(tmp_path: Path, held: str, code: int):
     """The deploy reads the code: a skip is no pass, and after a VM boot a scheduler that still drains fails it."""
     tasks = Tasks([])

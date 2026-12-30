@@ -261,25 +261,26 @@ def test_each_summary_says_where_it_came_from():
     assert sources == set(pr_summary.SOURCES)
 
 
-async def test_an_opened_pull_request_records_its_summary_and_source(host):
-    await ActivityEnvironment().run(activities.publish, _request(OWN))
+@pytest.mark.parametrize(
+    ("summary", "source", "heading", "text"),
+    [
+        (OWN, "run", pr_summary.RUN_HEADING, OWN),
+        (None, "files", pr_summary.FALLBACK_HEADING, pr_summary.fallback(FILES)),
+    ],
+    ids=["the-runs-own", "the-fallback"],
+)
+async def test_an_opened_pull_request_records_its_summary_and_source(host, summary, source, heading, text):
+    await ActivityEnvironment().run(activities.publish, _request(summary))
 
     assert _summaries(host) == [
         {
             "pr_url": "https://github.com/o/r/pull/7",
             "fix_round": 0,
-            "source": "run",
-            "heading": pr_summary.RUN_HEADING,
-            "text": OWN,
+            "source": source,
+            "heading": heading,
+            "text": text,
         }
     ]
-
-
-async def test_a_fallback_is_recorded_as_the_meta_harness_s(host):
-    await ActivityEnvironment().run(activities.publish, _request(None))
-
-    [summary] = _summaries(host)
-    assert summary["source"] == "files" and summary["heading"] == pr_summary.FALLBACK_HEADING
 
 
 async def test_a_fix_round_s_summary_in_the_fallback_s_words_is_recorded_as_the_run_s(host):

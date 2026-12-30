@@ -26,6 +26,7 @@ An ended goal's next-steps read lists every issue it left open, created or not, 
 left-open (`left_issues`), and each says whether Close as not planned closes it (whats_left.py).
 """
 
+from meta_harness import spoken
 from meta_harness import errors
 import asyncio
 from functools import partial
@@ -34,7 +35,8 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import access_levels, db, outbound
-from meta_harness.planner import board, closing, goal_moves, plans, store
+from meta_harness.events.client import Events
+from meta_harness.planner import board, closing, goal_moves, link_changes, plans, store
 from meta_harness.run_service.provenance import COMMENT, ISSUE, Provenance
 from meta_harness.run_service.provenance import parse as parse_provenance
 from meta_harness.trackers.base import Issue, Tracker, TrackerError, read_each
@@ -137,6 +139,8 @@ def left_why(link: dict, links: list[dict]) -> tuple[dict[str, Any], str | None]
     if same := duplicate_of(link, links):
         return said.fixed(f"It is the same work as {same}, which the goal kept."), CLOSE
     if aside := link.get("set_aside"):
+        if aside == said.TASK_CANCELED:
+            return said.fixed("Its task was canceled, and the goal went on without it."), None
         if link.get("task_id"):
             return said.fixed("Muxxy set its task aside, and the goal went on without it.", aside), None
         return said.fixed("Muxxy set it aside before any task took it, and the goal went on without it.", aside), CLOSE
@@ -197,9 +201,11 @@ async def left_issues(goal: dict, tracker: Tracker, left: list[str] | None) -> l
     return found
 
 
-def _closed(ref: str) -> None:
+def _closed(ref: str, events: Events, who: str) -> None:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        store.set_link_state(conn, ref, "closed")
+        store.set_link_state(conn, ref, "closed", changed)
+    link_changes.record(events, changed, who)
 
 
 async def close_created(
@@ -207,6 +213,7 @@ async def close_created(
     tracker: Tracker,
     who: str,
     left: list[str],
+    events: Events,
     only: set[str] | None = None,
     moved_off: dict[str, str] | None = None,
 ) -> dict[str, list[str]]:
@@ -235,7 +242,7 @@ async def close_created(
         except (TrackerError, ValueError) as err:
             done["errors"].append(f"{ref}: {err}")
             continue
-        await asyncio.to_thread(_closed, ref)
+        await asyncio.to_thread(_closed, ref, events, who)
         done["closed"].append(ref)
     return done
 
@@ -244,12 +251,31 @@ async def close_created(
 LISTED = ("ref", "title", "why", "suggested")
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any, tasks: Any) -> None:
+LEFT_OPEN_SPOKEN = spoken.Spoken(
+    "Lists the open issues the ended goal created, with why each was left.",
+    ("what issues did the goal leave open", "list the issues left open", "show the open issues the goal made"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+CLOSE_LEFT_OPEN_SPOKEN = spoken.Spoken(
+    "Closes each open issue the ended goal created, as not planned.",
+    (
+        "close the goal's open issues",
+        "close the issues the goal left open",
+        "close the left open issues as not planned",
+    ),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+
+def register(
+    app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any, tasks: Any, events: Events
+) -> None:
     """Adds the routes that list and close what an ended goal left open."""
     from meta_harness.planner.sweep import goal_tracker
     from meta_harness.tasks.client import TaskApiError
 
-    @app.get("/v1/goals/{goal_id}/left-open")
+    @app.get("/v1/goals/{goal_id}/left-open", openapi_extra=spoken.route(LEFT_OPEN_SPOKEN))
     async def left_open(goal_id: str, who: str = Depends(operator)) -> dict:
         """The open issues the goal created, each with its title, why the goal did not finish it and the
         choice that fits (left_why): what a cancel with `close_issues`, or close-left-open, would close. So an
@@ -264,7 +290,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: store.Load, track
         found = await left_issues(goal, goal_tracker(tracker, goal), kept)
         return {"issues": [{key: item[key] for key in LISTED} for item in found if item["closes"]]}
 
-    @app.post("/v1/goals/{goal_id}/close-left-open")
+    @app.post("/v1/goals/{goal_id}/close-left-open", openapi_extra=spoken.route(CLOSE_LEFT_OPEN_SPOKEN))
     async def close_left_open(goal_id: str, who: str = Depends(operator)) -> dict:
         """Close, as not planned, each open issue the ended goal created. Answers the refs `closed` and the
         `errors`, as a cancel with `close_issues` does, and keeps open the issue of each task whose pull
@@ -282,4 +308,4 @@ def register(app: FastAPI, operator: Callable[..., str], load: store.Load, track
             raise errors.OutsideError(
                 f"the goal's tasks could not be read ({err}), so nothing was closed.", "Try again"
             ) from err
-        return await close_created(goal, goal_tracker(tracker, goal), who, left)
+        return await close_created(goal, goal_tracker(tracker, goal), who, left, events)

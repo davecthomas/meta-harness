@@ -1,7 +1,9 @@
 import type { MhEvent } from "./api";
 import { money, moneyText, number, timeWithSeconds } from "./display";
-import { callText, modelCallText, modelName, outputText, sent } from "./toolCalls";
+import { markdownParts, textOf, type Part } from "./code/parts";
+import { callParts, fileShown, modelCallText, modelName, outputParts, outputText, sent, type OutputText, type Shown } from "./toolCalls";
 import { checksAgainWords, mergedOnApproval, withBaseFailures } from "./features/tasks/path";
+import { sayServed, type Served } from "./said";
 import type { ChecksPayload, MergeChecksPayload } from "./features/tasks/api";
 
 export type LineKind =
@@ -17,6 +19,14 @@ export interface Line {
   detail?: string;
   // Starts closed, as a long output does; a prompt starts open.
   folded?: boolean;
+  // `text` and `detail` in parts, when some of either is code, for its colors (code/Code.tsx).
+  parts?: Part[];
+  detailParts?: Part[];
+  // The tool call the line shows, with what it prints, and the call an output answers. An output's parts wait for the
+  // two to meet (partsOf).
+  call?: { id: string; shown: Shown };
+  answers?: string;
+  output?: { time: string; found: OutputText };
 }
 
 function short(value: unknown, n: number): string {
@@ -41,20 +51,60 @@ function checksLine(p: ChecksPayload): string {
   return `checks ${p.state}${at}${checksFound(p)}`;
 }
 
+// A line from its parts, which it keeps when one of them is code.
+function lineOf(e: MhEvent, kind: LineKind, parts: Part[]): Line {
+  const all = [`${timeWithSeconds(e.time_utc)} `, ...parts];
+  return { position: e.position, kind, text: textOf(all), parts: parts.every((part) => typeof part === "string") ? undefined : all };
+}
+
 // A command's output with its own line breaks: its first lines, and the rest folded under them.
 function output(e: MhEvent, kind: LineKind, value: unknown): Line {
-  const { first, rest, cut } = outputText(value);
+  const found = outputText(value);
   const time = timeWithSeconds(e.time_utc);
-  const shown = first.map((l) => `  ${l}`).join("\n");
-  const left = cut > 0 ? `${number(cut)} more characters were not kept` : "";
-  if (rest.length === 0) return { position: e.position, kind, text: `${time}${shown ? `\n${shown}` : " (no output)"}${left ? `\n  … ${left}` : ""}` };
+  if (found.first.length === 0) return { position: e.position, kind, text: `${time} (no output)${found.cut > 0 ? `\n  … ${notKept(found.cut)}` : ""}` };
+  const { parts, detailParts } = outputLines(time, found, null);
   return {
     position: e.position,
     kind,
-    text: `${time}\n${shown}\n  … ${rest.length} more line${rest.length === 1 ? "" : "s"}`,
-    detail: rest.join("\n") + (left ? `\n… ${left}` : ""),
-    folded: true,
+    text: textOf(parts),
+    detail: detailParts && textOf(detailParts),
+    folded: detailParts && true,
+    // What a failed call gave back is its error, never the file it asked for.
+    answers: kind !== "error" && e.payload?.tool_call_id ? String(e.payload.tool_call_id) : undefined,
+    output: { time, found },
   };
+}
+
+function notKept(characters: number): string {
+  return `${number(characters)} more characters were not kept`;
+}
+
+function outputLines(time: string, found: OutputText, shown: Shown | null): { parts: Part[]; detailParts?: Part[] } {
+  const { first, rest, cut } = found;
+  const left = cut > 0 ? notKept(cut) : "";
+  const more = rest.length ? `${rest.length} more line${rest.length === 1 ? "" : "s"}` : left;
+  return {
+    parts: [`${time}\n`, ...outputParts(found, shown, 0, first.length, "  "), more ? `\n  … ${more}` : ""],
+    detailParts: rest.length ? [...outputParts(found, shown, first.length), left ? `\n… ${left}` : ""] : undefined,
+  };
+}
+
+// A line in parts, for its colors. shown: what the call an output answers printed, when that call is here (filesShown).
+export function partsOf(line: Line, shown: Shown = { file: "", numbered: false }): Pick<Line, "parts" | "detailParts"> {
+  return line.output ? outputLines(line.output.time, line.output.found, line.kind === "error" ? null : shown) : line;
+}
+
+// What each output line shows, by the line's position: the call it answers says it. A call id can come again in a later
+// run, so an output takes the newest call before it.
+export function filesShown(lines: Line[]): Map<number, Shown> {
+  const calls = new Map<string, Shown>();
+  const files = new Map<number, Shown>();
+  for (const line of lines) {
+    if (line.call) calls.set(line.call.id, line.call.shown);
+    const shown = line.answers && calls.get(line.answers);
+    if (shown) files.set(line.position, shown);
+  }
+  return files;
 }
 
 // How one event reads in a terminal, or null for events a terminal leaves out.
@@ -67,7 +117,7 @@ export function describe(e: MhEvent): Line | null {
     case "task_admitted": return line("info", "admitted by the scheduler");
     case "task_held": return line("warn", `held: ${moneyText(String(p.reason ?? ""))}`);
     case "task_routed": return line("info", `routed to tier ${p.tier} (${p.method}): ${(p.candidates ?? []).join(", ")}`);
-    case "run_prompt": return { ...line("info", `prompt (${p.template})`), detail: String(p.prompt ?? "") };
+    case "run_prompt": return { ...line("info", `prompt (${p.template})`), detail: String(p.prompt ?? ""), detailParts: markdownParts(String(p.prompt ?? "")) };
     case "run_guidance": {
       // The repository's AGENTS.md files the run follows, read at its task's base commit (run_service/guidance.py).
       const files = ((p.files ?? []) as { path: string }[]).map((f) => f.path);
@@ -79,17 +129,20 @@ export function describe(e: MhEvent): Line | null {
       // A call that failed carries its error, and no model, tokens or cost.
       if (!p.model) return line("error", modelCallText(p));
       return line("model", `model ${modelName(p)}  ${modelCallText(p)}`);
-    case "tool_call": return line("tool", callText(String(p.tool ?? ""), p.args));
+    case "tool_call": {
+      const tool = String(p.tool ?? "");
+      return { ...lineOf(e, "tool", callParts(tool, p.args)), call: p.tool_call_id ? { id: String(p.tool_call_id), shown: fileShown(tool, p.args) } : undefined };
+    }
     case "tool_result": return output(e, p.is_error ? "error" : "result", p.output);
     // The model's words, sent as each model call returns, before its tools run.
-    case "model_text": return line("text", sent(p.text).text);
+    case "model_text": return lineOf(e, "text", markdownParts(sent(p.text).text));
     case "file_changed": return line("file", `M ${p.path}`);
     case "tests_run": return line(p.passed === false ? "error" : "result", `tests ${short(p, 200)}`);
     case "guardrail_blocked": return line("error", `guardrail blocked ${short(p, 200)}`);
     case "compacted": return line("info", "context compacted");
     case "plan_updated": return line("info", `plan: ${(p.steps ?? []).map((s: { step: string; status: string }) => `${s.status === "done" ? "[x]" : s.status === "in_progress" ? "[>]" : "[ ]"} ${s.step}`).join("  ")}`);
     // A turn's words, unless model_text already showed them as they came.
-    case "turn_finished": return p.text && !p.text_shown ? line("text", sent(p.text).text) : null;
+    case "turn_finished": return p.text && !p.text_shown ? lineOf(e, "text", markdownParts(sent(p.text).text)) : null;
     case "run_finished": return line(p.status === "FINISHED" ? "status" : "error", `run ${p.status} (${p.end_reason ?? ""})${p.error ? ": " + p.error : ""}`);
     // A wait for the code host's checks prints nothing while it lasts, so its start and its end are said.
     case "attempt_finished": {
@@ -117,12 +170,14 @@ export function describe(e: MhEvent): Line | null {
     case "task_cancel_requested": return line("warn", `cancel requested: ${p.reason}`);
     case "budget_hold": return line("warn", `held for budget: ${moneyText(String(p.reason ?? ""))}`);
     case "review_hold": return line("warn", `review held for an operator: ${p.reason}`);
+    case "sandbox_wait": return line("status", p.waiting ? "waiting for a free task sandbox" : "a task sandbox is free, so the run starts");
+    case "run_moved": return line("warn", sayServed(p.said as Partial<Served> | undefined));
     case "finding_dismissed": return line("info", `${e.actor ?? "operator"} dismissed finding ${p.finding} of round ${p.round}: ${p.reason}`);
     case "review_proceeded": return line("info", `${e.actor ?? "operator"}: send round ${p.round} to its fix run now`);
     case "budget_decision": return line("info", `${e.actor ?? "operator"}: ${p.action === "end" ? "end the task" : p.max_usd ? `raise the spend limit to ${money(p.max_usd)}` : "look at the budget again"}`);
     case "operator_message": return line("warn", `${e.actor ?? "operator"}: ${p.when === "stop" ? "stop after this turn" : `${p.text} (${p.when === "after_stop" ? "after it stops" : "next turn"})`}`);
     case "task_question_asked": return line("info", `${e.actor ?? "operator"} asks: ${p.question}`);
-    case "task_question_answered": return line("text", `Muxxy: ${p.answer}`);
+    case "task_question_answered": return lineOf(e, "text", ["Muxxy: ", ...markdownParts(String(p.answer))]);
     case "operator_message_delivered": return line("info", `operator message delivered (${p.when})`);
     default: return null;
   }

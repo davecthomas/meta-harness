@@ -1,3 +1,4 @@
+import { through } from "../connect/through";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { TicketText } from "../../components/TicketText";
 import { Alert, Anchor, Badge, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, Timeline, UnstyledButton } from "@mantine/core";
@@ -7,6 +8,7 @@ import { planApi } from "./api";
 import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, usePageTitle } from "../../components/ui";
 import { ApprovedPlan, GoalPlan, replanSaying, useTrackNewTasks } from "../goals/GoalPlan";
+import { PlannedEarlier } from "../goals/PlannedEarlier";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
 import { ChooseIssues } from "../goals/NotReady";
@@ -22,8 +24,8 @@ import type { Send } from "../../client";
 import { useData } from "../../data";
 import { may } from "../goals/moves";
 import { dateTimeWithZone, moneyShort } from "../../display";
-import { WaitSays } from "../goals/WaitButtons";
-import { FindingCard, ReviewFindings } from "./ReviewFindings";
+import { QuestionSays } from "../goals/QuestionButtons";
+import { GoalFinding, ReviewFindings } from "./ReviewFindings";
 import { Questions, questionsOf, type Answers } from "./questions";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
@@ -196,7 +198,7 @@ export function AfterItShips({ notes }: { notes: string[] }) {
 // What the plan waits for outside the goal that asks nobody: an issue another goal has, with which goal, and one
 // Muxxy could not read.
 export function WaitsOutside({ waits }: { waits: NonNullable<Plan["waits"]> }) {
-  return <Lines title="Waits for issues outside this goal" testid="plan-waits">{waits.map((wait) => <WaitSays key={wait.ref} says={wait.says} links={wait.links} />)}</Lines>;
+  return <Lines title="Waits for issues outside this goal" testid="plan-waits">{waits.map((wait) => <QuestionSays key={wait.ref} says={wait.says} links={wait.links} />)}</Lines>;
 }
 
 // A part of the plan that is a few lines to read, one under another. Nothing when it has none.
@@ -333,6 +335,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
         // decision's box when the decision is about them: not said twice.
         <ReviewFindings
           review={review}
+          of="plan"
           says={[review.says ?? "", review.state === "done" || review.state === "partial" ? changedByReview(plan) : ""].join("")}
           hideOpen={openInDecision}
           action={action}
@@ -357,7 +360,7 @@ export function History({ versions }: { versions: PlanVersion[] }) {
         {[...versions].reverse().map((v) => (
           <Timeline.Item key={v.version} title={<Text size="sm" fw={600}>Version {v.version}</Text>}>
             <Text size="sm" c="dimmed">
-              {MADE_BY[v.source] ?? v.source}{v.source === "edited" ? ` by ${v.created_by}` : ""} · {v.tasks} task{v.tasks === 1 ? "" : "s"} · {dateTimeWithZone(v.created_at)}
+              {MADE_BY[v.source] ?? v.source}{v.source === "edited" ? ` by ${through(v.created_by, v.created_by_app)}` : ""} · {v.tasks} task{v.tasks === 1 ? "" : "s"} · {dateTimeWithZone(v.created_at)}
               {v.stopped_at ? ` · stopped at its ${v.stopped_at} limit` : ""}
             </Text>
           </Timeline.Item>
@@ -475,9 +478,10 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
         </Group>
       )}
       {openFindings.map((f) => (
-        <FindingCard
+        <GoalFinding
           key={f.id}
           finding={f}
+          of="plan"
           action={action}
           onDismiss={dismissFinding(f.id)}
         />
@@ -502,11 +506,14 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       {!read && !plan ? (
         <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the plan.</Text></Group>
       ) : planning ? (
-        <GoalPlan
-          goal={goal}
-          embedded
-          onApproved={onApproved}
-        />
+        <>
+          <GoalPlan
+            goal={goal}
+            embedded
+            onApproved={onApproved}
+          />
+          <PlannedEarlier goalId={goalId} />
+        </>
       ) : (
         <ApprovedPlan goal={goal} />
       )}

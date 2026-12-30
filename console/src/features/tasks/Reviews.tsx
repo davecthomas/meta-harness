@@ -4,6 +4,7 @@ import { offers } from "./TaskManagerPanel";
 import { Alert, Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
+import { ModelCall } from "../../components/ModelCall";
 import { Empty } from "../../components/ui";
 import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
@@ -12,11 +13,8 @@ import { TASK } from "./taskCommands";
 import type { Run } from "../../action";
 import { Offered } from "../../access";
 import { dateTimeWithZone } from "../../display";
-
-function repoOf(prUrl: string | null): string | null {
-  const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl ?? "");
-  return m ? m[1] : null;
-}
+import { briefly } from "../../plainLines";
+import { PullFinding, repoOf } from "./PullFinding";
 
 function nextLine(round: ReviewRound, taskId: string) {
   const n = round.next;
@@ -37,14 +35,14 @@ function noReviewYet(task: Task): ReactNode {
 }
 
 // Every review round on a task's pull request: the verdict, who reviewed which commit, the summary, the
-// findings linked to their lines at the reviewed commit, and what came next.
+// findings as their pull request shows them (PullFinding), and what came next.
 //
 // While the task holds its newest review for an operator (waiting_on: review), each of that round's findings
 // can be dismissed, with why, and Send to fix now ends the wait: the fix run is asked only for what is left.
 // Send to fix now and Dismiss the finding are busy from the press until the page shows the answer, each with a
 // failure beside it (action.ts).
 export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] }) {
-  const [dismissing, setDismissing] = useState<{ round: number; n: number; body: string } | null>(null);
+  const [dismissing, setDismissing] = useState<{ round: number; n: number; says: string } | null>(null);
   const [reason, setReason] = useState("");
   // A round named in the address (?round=, as a review's box on the timeline opens it) is scrolled to and marked.
   const [params] = useSearchParams();
@@ -92,46 +90,45 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
               <Group gap="xs">
                 <Text fw={650}>Round {r.round}</Text>
                 <VerdictBadge verdict={r.verdict} />
-                <CandidateName pair={r.reviewer} />
-                {r.reviewed_at && <Text size="xs" c="dimmed">{dateTimeWithZone(r.reviewed_at)}</Text>}
+                {!r.provenance && <CandidateName pair={r.reviewer} />}
+                {!r.provenance?.at && r.reviewed_at && <Text size="xs" c="dimmed">{dateTimeWithZone(r.reviewed_at)}</Text>}
               </Group>
               {r.head_sha && repo && (
                 <Text size="xs" c="dimmed">at commit <Anchor href={`https://github.com/${repo}/commit/${r.head_sha}`} target="_blank" ff="monospace" size="xs">{r.head_sha.slice(0, 7)}</Anchor></Text>
               )}
             </Group>
+            <ModelCall call={r.provenance} pair={r.reviewer} />
             {r.summary && (
               <Text size="sm" style={{ whiteSpace: "pre-wrap" }}><AsWritten>{r.summary}</AsWritten></Text>
             )}
             {r.findings.length > 0 && (
-              <Stack gap={4}>
-                {r.findings.map((f, i) => (
-                  <Group key={i} gap="xs" align="flex-start" wrap="nowrap" data-testid={`finding-${r.round}-${f.n ?? i + 1}`} opacity={f.dismissed ? 0.6 : 1}>
-                    {f.path && repo && r.head_sha ? (
-                      <Anchor href={`https://github.com/${repo}/blob/${r.head_sha}/${f.path}${f.line ? `#L${f.line}` : ""}`} target="_blank" ff="monospace" size="xs" style={{ whiteSpace: "nowrap" }}>
-                        {f.path}{f.line ? `:${f.line}` : ""}
-                      </Anchor>
-                    ) : f.path ? <Text ff="monospace" size="xs">{f.path}</Text> : null}
-                    <Text size="sm" td={f.dismissed ? "line-through" : undefined}>{f.body}</Text>
-                    <OutcomeBadge outcome={f.outcome} />
-                    {f.dismissed && (
-                      <Badge color="gray" variant="light" tt="none" style={{ flexShrink: 0 }} title={f.dismissed.reason}>
-                        dismissed{f.dismissed.by ? ` by ${f.dismissed.by}` : ""}: <AsWritten>{f.dismissed.reason}</AsWritten>
-                      </Badge>
-                    )}
-                    {held === r.round && !f.dismissed && (
-                      <Button
-                        size="compact-xs"
-                        variant="light"
-                        color="orange"
-                        style={{ flexShrink: 0 }}
-                        aria-label={`Dismiss finding ${f.n ?? i + 1}`}
-                        onClick={() => setDismissing({ round: r.round, n: f.n ?? i + 1, body: f.body })}
-                      >
-                        Dismiss
-                      </Button>
-                    )}
-                  </Group>
-                ))}
+              <Stack gap="xs">
+                {r.findings.map((f, i) => {
+                  const n = f.n ?? i + 1;
+                  return (
+                    <PullFinding
+                      key={n}
+                      finding={f}
+                      repo={repo}
+                      commit={r.head_sha}
+                      over={!!f.dismissed}
+                      testId={`finding-${r.round}-${n}`}
+                      marks={(f.outcome || f.dismissed) && (
+                        <>
+                          <OutcomeBadge outcome={f.outcome} />
+                          {f.dismissed && (
+                            <Badge color="gray" variant="light" tt="none" title={f.dismissed.reason}>
+                              dismissed{f.dismissed.by ? ` by ${f.dismissed.by}` : ""}: <AsWritten>{f.dismissed.reason}</AsWritten>
+                            </Badge>
+                          )}
+                        </>
+                      )}
+                      action={held === r.round && !f.dismissed && (
+                        <Button size="xs" variant="default" aria-label={`Dismiss finding ${n}`} onClick={() => setDismissing({ round: r.round, n, says: briefly(f, f.body) })}>Dismiss</Button>
+                      )}
+                    />
+                  );
+                })}
               </Stack>
             )}
             <Group justify="space-between">
@@ -148,7 +145,7 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
       ))}
       <Modal opened={dismissing !== null} onClose={() => setDismissing(null)} title={`Dismiss finding ${dismissing?.n ?? ""}`}>
         <Stack gap="md">
-          <Text size="sm" c="dimmed">{dismissing?.body}</Text>
+          <Text size="sm" c="dimmed">{dismissing?.says}</Text>
           <Textarea
             label="Why"
             description="Shown on this review and posted on the pull request."

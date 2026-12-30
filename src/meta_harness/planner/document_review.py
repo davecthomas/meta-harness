@@ -12,7 +12,8 @@ Before each review Muxxy reads the document where it lives and saves that text a
 (document_lives.read),
 and records beside the version where it read it. A version is reviewed once, unless a person asks again of a version
 whose review did not finish. Muxxy starts at most the spec type's round limit of reviews unasked
-(goal_types.round_limit), counted again from each review a person asks for.
+(goal_types.round_limit), counted again from each review a person asks for, which the review after a person's answer
+to one of its questions is.
 
 What the planner does for a reviewing goal at each pass (`turn`):
 
@@ -21,8 +22,9 @@ What the planner does for a reviewing goal at each pass (`turn`):
 - with no review of the newest version, one starts, once for that version;
 - a review that ended goes to document_flow.review_ended: one with no finding that blocks passes, and the goal stops
   after it or moves on; one with a finding that blocks, or one that did not finish, waits on its owner
-  (actions.REVIEW_DOCUMENT), with Review again and Accept as it is. A goal planned with findings left open has them
-  in its plan prompt (`plan_block`).
+  (actions.REVIEW_DOCUMENT), with Review again and Accept as it is, or with the first question it asks and its answers
+  (actions.ANSWER_DOCUMENT, document_questions.py). A goal planned with findings left open has them in its plan prompt
+  (`plan_block`).
 
 The findings are always on the goal page (`current`), drawn as a plan review's are.
 """
@@ -32,9 +34,9 @@ import logging
 import re
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import quote
 
-from meta_harness import prompts, said
+from meta_harness import code_hosts, outbound, prompts, said
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import document_fix, document_lives, goal_types, review_run, specs
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds
@@ -46,6 +48,8 @@ SKILL = "document-review"
 # The scheduler admits these runs of a reviewing goal by their kind (kinds.DOCUMENT_REVIEW).
 REF = "document-review"
 KINDS = ("quality", "coherence", "completeness", "risk")
+# Who answered a question of the document's review, as its finding keeps it (document_questions.py).
+PERSON, MUXXY = "person", "muxxy"
 # The line of a finding that says what would settle it: new text ("Fix"), or the author's choice ("Question").
 _ENDS = re.compile(r"\n?\s*(Fix(?:\s*\([^)]*\))?|Question)\s*:\s*", re.IGNORECASE)
 
@@ -87,13 +91,29 @@ def unasked_since_asked(found: list[dict]) -> int:
     return count
 
 
+def answered_by(goal_id: str, found: list[dict]) -> str:
+    """The person the document's next review is for: who answered a question since its newest review, or whose answer
+    that review's merged fix wrote into the document. "" when it follows no person's answer."""
+    if not found:
+        return ""
+    newest = int(found[-1]["round"])
+    fix = document_fix.of_round(goal_id, newest)
+    applied = set(fix.finding_ids) if fix is not None and fix.state == document_fix.LANDED else set()
+    for finding in review_run.findings_of(found):
+        given = finding["answer"] if review_run.answer_of(finding) else {}
+        if given.get("by") == PERSON and (given["round"] == newest or review_run.ids_of(finding) & applied):
+            return str(given["who"])
+    return ""
+
+
 def owed(goal: dict, item: dict, found: list[dict]) -> bool:
     """Whether the planner starts a review of the document's version by itself: the goal is reviewing, the version
-    has no review yet, and Muxxy has started fewer than the round limit since a person last asked."""
+    has no review yet, and either Muxxy has started fewer than the round limit since a person last asked, or the review
+    follows a person's answer to one of its questions (answered_by), which counts as theirs."""
     return (
         goal.get("status") == goal_types.REVIEWING
         and review_run.row_of(found, item["version"]) is None
-        and unasked_since_asked(found) < goal_types.round_limit()
+        and (unasked_since_asked(found) < goal_types.round_limit() or bool(answered_by(goal["id"], found)))
     )
 
 
@@ -197,10 +217,18 @@ class Document:
 
         def more(label: str, raw: dict[str, Any]) -> dict[str, Any]:
             line = raw.get("line")
-            # A question waits on the author's choice; a fix is new text for the lines it names.
+            # A question waits on the author's choice, among the answers it may offer; a fix is new text for the lines
+            # it names.
             return {"asks": label.lower().startswith("question"), "line": line if isinstance(line, int) else None}
 
         return review_run.parse_findings(review, round_no, "d", KINDS, _ENDS, more)
+
+    def passages(self, goal_id: str, version: Any, findings: list[dict[str, Any]]) -> list[str]:
+        """The passage each finding is about (passage_of), while the saved text is the version reviewed."""
+        spec = specs.of(goal_id)
+        text = str(spec["text"]) if spec else ""
+        same = bool(text) and document_lives.version(text) == version
+        return [passage_of(text, f["line"]) if same and f.get("line") else "" for f in findings]
 
     def extra(self, item: dict, person: str) -> dict[str, Any]:
         """Where Muxxy read the version, and who asked for its review: the round limit counts from a person's
@@ -227,7 +255,7 @@ DOCUMENT = review_run.register(Document())
 
 def open_findings(found: list[dict]) -> list[dict]:
     """The findings still open across the goal's reviews, as their rows keep them."""
-    return [f for r in found for f in r["findings"] if f["status"] == review_run.OPEN]
+    return [f for f in review_run.findings_of(found) if f["status"] == review_run.OPEN]
 
 
 def reviewed(found: list[dict]) -> bool:
@@ -242,7 +270,8 @@ _COMMIT = re.compile(r" at commit ([0-9a-f]{7,40})$")
 
 def passage_of(text: str, line: int) -> str:
     """The passage a finding at `line` is about: from that line to the end of its paragraph, at most PASSAGE_LINES
-    lines and PASSAGE_CHARS characters, as the reviewer read the numbered text (_numbered)."""
+    lines and PASSAGE_CHARS characters, as the reviewer read the numbered text (_numbered). It starts at `line`, so
+    how many lines it holds says where it ends."""
     lines = task_text(text).splitlines()
     if not 1 <= line <= len(lines):
         return ""
@@ -254,37 +283,52 @@ def passage_of(text: str, line: int) -> str:
     return "\n".join(kept)[:PASSAGE_CHARS].rstrip()
 
 
-def link_to(spec: dict | None, read_from: str, line: int | None) -> str:
-    """Where a file's reviewed commit shows the line a finding is about: the file at the commit Muxxy read, at that
-    line. Empty for a document that is not a file in a repo, or one read with no commit."""
+def link_to(spec: dict | None, read_from: str, line: int | None, passage: str = "") -> str:
+    """Where a file's reviewed commit shows the lines a finding is about: the file at the commit Muxxy read, from
+    that line to the end of its passage, when it has one (code_hosts.file_url). Empty for a document that is not a
+    file in a repo, or one read with no commit."""
     commit = _COMMIT.search(read_from or "")
     if not spec or spec.get("source") != specs.FILE or not commit or not spec.get("repo") or not spec.get("path"):
         return ""
-    where = f"https://github.com/{spec['repo']}/blob/{commit.group(1)}/{quote(str(spec['path']))}"
-    return f"{where}#L{line}" if line else where
+    last = line + passage.count("\n") if line and passage else None
+    return code_hosts.file_url(str(spec["repo"]), commit.group(1), str(spec["path"]), line, last)
 
 
 def _with_passage(finding: dict, found: list[dict], spec: dict | None, text: str) -> dict:
     """A finding with the passage it is about and, for a file, a link to it at the reviewed commit. The passage comes
     from the saved text, so only a finding of the version that text is gets one: the text of an earlier version is
-    not kept."""
-    row = next((r for r in found if any(f["id"] == finding["id"] for f in r["findings"])), None)
+    not kept. One a later review raised again is about the version that review read (review_run.once)."""
+    row = (
+        review_run.row_of(found, finding["version"])
+        if finding.get("version")
+        else next((r for r in found if any(f["id"] == finding["id"] for f in r["findings"])), None)
+    )
     if row is None:
         return finding
     line = finding.get("line")
     line = line if isinstance(line, int) and line > 0 else None
     same = bool(text) and row["version"] == document_lives.version(text)
-    return {
-        **finding,
-        "passage": passage_of(text, line) if same and line else "",
-        "url": link_to(spec, str(row["read_from"] or ""), line),
-    }
+    passage = passage_of(text, line) if same and line else ""
+    return {**finding, "passage": passage, "url": link_to(spec, str(row["read_from"] or ""), line, passage)}
+
+
+def _with_answer(finding: dict) -> dict:
+    """A finding with the answer its question was given and who gave it, in words (`answered`). Muxxy's own, the best
+    one, comes with why the review recommends it."""
+    said_as = review_run.answer_of(finding)
+    if not said_as:
+        return finding
+    given = finding["answer"]
+    by_muxxy = given["by"] == MUXXY
+    if by_muxxy and given["option"] == finding.get("recommended") and finding.get("recommended_why"):
+        said_as = f"{said_as} {finding['recommended_why']}"
+    return {**finding, "answered": said.answered(by_muxxy, said_as)}
 
 
 def current(goal_id: str) -> dict | None:
-    """The document's review as its page shows it (review_run.current), with where its newest review stands
-    (review_run.standing), where Muxxy read the text, and how many characters of it the review read when that was
-    not all of it (shown_chars, else None). None when there is none."""
+    """The document's review as its page shows it (review_run.current), with the answer each question was given
+    (_with_answer), where its newest review stands (review_run.standing), where Muxxy read the text, and how many
+    characters of it the review read when that was not all of it (shown_chars, else None). None when there is none."""
     review = review_run.current(DOCUMENT, goal_id)
     if review is None:
         return None
@@ -292,7 +336,7 @@ def current(goal_id: str) -> dict | None:
     spec, chars = specs.of(goal_id), shown_chars()
     text = str(spec["text"]) if spec else ""
     cut = bool(found) and document_lives.version(text) == found[-1]["version"] and is_cut(text, chars)
-    review["findings"] = [_with_passage(f, found, spec, text) for f in review["findings"]]
+    review["findings"] = [_with_answer(_with_passage(f, found, spec, text)) for f in review["findings"]]
     return {
         **review,
         "standing": review_run.standing(found),
@@ -303,19 +347,24 @@ def current(goal_id: str) -> dict | None:
 
 def asks(goal: dict) -> dict | None:
     """What the goal's document review asks its owner, for the list of needs (actions.REVIEW_DOCUMENT): the open
-    findings that block and whether they are all questions for the author, why the review did not finish, or that
-    Muxxy reviewed the document as many times as it does unasked and it changed since (`limit`). A review whose fix
-    merged and whose document could not be read after says so, with why and what still blocks (`merged`,
-    document_fix.unread). Whether Improve the document is offered is the improve stage's (stages.Review.asks). None
-    while it asks nothing: the goal is not in its review stage, or its review runs, has not started, or passed."""
+    findings that block and whether they are all questions no one has answered, why the review did not finish, or that
+    Muxxy reviewed the document as many times as it does unasked and it changed since (`limit`). A question that
+    blocks is asked all the same past that limit: only its author can answer it, and no more reviews would. A review
+    whose fix merged and whose document could not be read after says so, with why and what still blocks (`merged`,
+    document_fix.unread). Which question is asked, with its answers, and whether Improve the document is offered are
+    the stage's (stages.Review.asks). None while it asks nothing: the goal is not in its review stage, or its review
+    runs, has not started, or passed, or a person answered and the changed document's review starts (answered_by)."""
     if goal_types.stage_of(goal) != goal_types.REVIEW:
         return None
     found = rows(goal["id"])
     newest = _newest(goal["id"])
-    if found and newest is not None and not owed(goal, {"version": newest}, found):
-        if review_run.row_of(found, newest) is None:
-            return {"blocking": 0, "why": "", "limit": goal_types.round_limit()}
     blocking = still_blocking(found)
+    asked = review_run.asked(blocking)
+    if found and changed_since(goal["id"], found):
+        if answered_by(goal["id"], found):
+            return None
+        if not asked and not owed(goal, {"version": newest}, found):
+            return {"blocking": len(blocking), "why": "", "limit": goal_types.round_limit()}
     if why := document_fix.unread(goal["id"], found):
         return {"blocking": len(blocking), "why": why, "merged": True}
     stands = review_run.standing(found)
@@ -323,7 +372,7 @@ def asks(goal: dict) -> dict | None:
         return {
             "blocking": len(blocking),
             "why": "",
-            "questions": bool(blocking) and all(f.get("asks") for f in blocking),
+            "questions": bool(blocking) and len(asked) == len(blocking),
         }
     if stands == review_run.UNFINISHED:
         return {"blocking": 0, "why": str(found[-1]["summary"] or "").strip()}
@@ -345,9 +394,16 @@ def how_left(goal_id: str) -> str:
     return goal_types.ACCEPTED if still_blocking(found) else goal_types.REVIEWED
 
 
+def _change_for_plan(finding: dict) -> str:
+    """What would settle a finding, for the plan: its fix or its question, with the answer it was given, if any."""
+    answer = _with_answer(finding).get("answered") or ""
+    return " ".join(part for part in (str(finding.get("change") or ""), answer) if part)
+
+
 def plan_block(goal_id: str) -> prompts.Prompt | None:
     """What the plan of a goal whose document was reviewed is told of the findings still open
-    (config/prompts/plan-goal-review-findings.txt), or None when none is open."""
+    (config/prompts/plan-goal-review-findings.txt), or None when none is open. A question its owner answered, whose fix
+    did not land, comes with the answer."""
     found = open_findings(rows(goal_id))
     if not found:
         return None
@@ -359,7 +415,7 @@ def plan_block(goal_id: str) -> prompts.Prompt | None:
                 id=f["id"],
                 severity=f["severity"],
                 says=f["says"],
-                change=f.get("change") or "",
+                change=_change_for_plan(f),
             )
             for f in found
         ],
@@ -369,11 +425,12 @@ def plan_block(goal_id: str) -> prompts.Prompt | None:
 
 def in_words(goal_id: str, gaps: list[str], choices: dict[str, list[str]]) -> tuple[list[str], dict[str, list[str]]]:
     """The plan's gaps, and each gap's answers kept under its new text, with each open finding's id the planner left
-    in one replaced by the finding's own words: a reader of the plan never sees the review's ids."""
+    in one replaced by the finding in one line (plain_lines.brief): a reader of the plan never sees the review's ids."""
     found = open_findings(rows(goal_id))
     if not found or not any(f.get("id") for f in found):
         return gaps, choices
-    says = {str(f["id"]): str(f["says"]).strip() for f in found if f.get("id") and str(f.get("says") or "").strip()}
+    said_as = {str(f["id"]): plain_lines.brief(f, str(f.get("says") or "").strip()) for f in found if f.get("id")}
+    says = {name: words for name, words in said_as.items() if words}
     if not says:
         return gaps, choices
     ids = re.compile(
@@ -387,14 +444,16 @@ def in_words(goal_id: str, gaps: list[str], choices: dict[str, list[str]]) -> tu
 
 
 def findings_text(collected: dict) -> str:
-    """The review's findings in one text, as an epic or issue gets them: the reviewer's summary, then each finding
-    with its fix or question. A model's words, which outbound.prepare passes through the writing pass."""
+    """The review's findings in one text, as an epic or issue gets them: the reviewer's summary, then each finding with
+    its plain lines first and what the reviewer wrote after them (plain_lines.drawn). A tracker draws no folded
+    section, so More detail is a line of its own."""
     lines = [str(collected.get("summary") or "").strip()]
     for f in collected.get("findings") or []:
+        evidence = review_run.evidence(f)
         where = f" ({', '.join(f['tasks'])}{', line ' + str(f['line']) if f.get('line') else ''})" if f["tasks"] else ""
         mark = "Blocks" if f["severity"] == review_run.BLOCKING else "Suggestion"
-        change = f" {'Question' if f.get('asks') else 'Fix'}: {f['change']}" if f.get("change") else ""
-        lines.append(f"- {f['id']}, {mark}{where}: {f['says']}{change}")
+        text = plain_lines.drawn(plain_lines.of(f, evidence), evidence, asks=bool(f.get("asks")), folds=False)
+        lines.append(outbound.listed(f"{f['id']}, {mark}{where}", text))
     return "\n".join(line for line in lines if line)
 
 
@@ -444,6 +503,12 @@ def _newest(goal_id: str) -> str | None:
     return document_lives.version(str(spec["text"])) if spec else None
 
 
+def changed_since(goal_id: str, found: list[dict]) -> bool:
+    """Whether the goal's document changed since its reviews (found): the version saved now has none."""
+    newest = _newest(goal_id)
+    return newest is not None and review_run.row_of(found, newest) is None
+
+
 async def turn(
     goal: dict,
     tasks: Any,
@@ -453,7 +518,8 @@ async def turn(
     failures: dict[str, str] | None = None,
 ) -> tuple[dict, str] | None:
     """A reviewing goal's turn in the planner's pass: an ended review is read and its findings told where the
-    document lives; with no review of the newest version, one starts. A review that could not start is kept as one
+    document lives; with no review of the newest version, one starts, for the person whose answer it follows, if any
+    (answered_by). A review that could not start is kept as one
     that failed, with why, so the goal waits on its owner with Review again. Returns the goal as it is now and how its
     review stands (BLOCKED or PASSED) once that review ended, for what follows it (document_flow.review_ended), else
     None. failures: what each goal's review last could not do, so the same failure is logged once."""
@@ -474,7 +540,8 @@ async def turn(
         if not owed(fresh, item, found):
             return None
         try:
-            await start(fresh, tasks, events, tracker)
+            person = await asyncio.to_thread(answered_by, goal["id"], found)
+            await start(fresh, tasks, events, tracker, person or None)
             failures.pop(goal["id"], None)
         except review_run.ReviewError as err:
             if failures.get(goal["id"]) != str(err):

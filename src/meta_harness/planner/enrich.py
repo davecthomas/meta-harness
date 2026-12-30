@@ -1,22 +1,31 @@
 # Created by the meta-harness in run t-08ea31be07bf:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""Goal enrichment: a model proposes a more detailed goal statement, and the operator accepts an edited one.
+"""Goal enrichment: a model rewrites a goal's statement so it reads one way, and the operator accepts an edited one.
 
     POST /v1/goals/enrich             {statement, goal_id?, title?, repos, tracker?, project?, label?, issues}
-                                      a richer statement, what was added and why, and questions for the operator
+                                      the rewritten statement, what was added and why, and at most
+                                      MAX_QUESTIONS questions for the operator
     POST /v1/goals/{id}/enrich/accept {statement}: save the edited statement on the goal
 
-The planner, the sizing and every task read a goal's statement, so a thin one costs at every step. A proposal
-asks one model, through the HTTP Gateway's /v1/structured, to state the goal's outcome, scope, what is out of
-scope, how success is checked, its constraints and which issues it covers. Whatever the model would have to
-assume goes into the questions, never into the statement as fact. The model and its limits are
-config/planner.json's goal_enrich, checked when the routes are registered at startup. The call goes through
-`retrying.async_transport`, and a proposal is safe to send again: it saves nothing. The proposal then goes
-through the outbound pipeline, so the writing pass runs on it before the operator reads it.
+The planner, the plan's review and the repo picker read a goal's statement, so an unclear one costs at each of
+them. A proposal asks one model, through the HTTP Gateway's /v1/structured, to say the goal's outcome and what
+the input says of its scope, checks and limits. It adds no fact, writes no sentence about what is unsaid and
+repeats no field the goal already holds.
 
-What a proposal cost, the model call and the writing pass's rewrites, goes straight into costs.daily_cost: a
-planning cost of the goal when goal_id is given, else a planning cost of no goal. A model that fails after its
-retries answers 502 with a sentence the console shows; the goal is left as it was.
+This model reads the form and nothing else, and the planner reads the repository next. So the model asks nothing
+the planner can find or decide: where the code is, how to build the change, how success is checked, what is out
+of scope. A question is for a statement that names no outcome, or that reads two ways that lead to different
+work. Most statements get none, and MAX_QUESTIONS is the most one gets. The planner asks the rest on its plan,
+with answers to press (plan_questions.py).
+
+The model and its limits are config/planner.json's goal_enrich, checked when the routes are registered at
+startup. The call goes through `retrying.async_transport`, and a proposal is safe to send again: it saves
+nothing. The proposal then goes through the outbound pipeline, so the writing pass runs on it before the
+operator reads it. The statement goes through as an engineer's text (drafting.STATEMENT_READER), and what was added
+and the questions as an operator's.
+
+The model call and the writing pass's rewrites are costs of the goal when goal_id is given, else of no goal. A model
+that fails after its retries answers 502 with a sentence the console shows; the goal is left as it was.
 
 Accept saves the statement the operator edited while the goal can still change (not met or canceled), and
 records goal_changed with the operator as its actor and `enriched: true`.
@@ -26,10 +35,7 @@ Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness 
 
 import asyncio
 import json
-import logging
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 from functools import cache
 from typing import Any, Awaitable, Callable
 
@@ -37,30 +43,26 @@ import httpx
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
+from meta_harness import spoken
 from meta_harness import access_levels, charter, db, goal_repos, outbound
 from meta_harness import prompts
-from meta_harness.costs import model_source
-from meta_harness.costs import store as costs_store
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import goal_moves, store
-from meta_harness.run_service import writing
+from meta_harness.planner import drafting, goal_moves, store
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import ai, work
 
-log = logging.getLogger("meta_harness.planner")
-
 PLANNER_CONFIG_PATH = REPO_ROOT / "config" / "planner.json"
 # The longest statement a goal takes (service.GoalIn, GoalPatch).
 STATEMENT_CHARS = 4000
-# The longest issue body the model reads, and the most added items and questions kept.
+# The longest issue body the model reads, and the most added items kept.
 BODY_CHARS = 2000
 MAX_ADDED = 12
-MAX_QUESTIONS = 10
+# The most questions a proposal asks. They are asked before anything has read the repository, and each is
+# reading for a person with no button to press, so only what changes which work gets done is asked here.
+MAX_QUESTIONS = 2
 # Goals whose statement no longer changes: reopen one first.
 ENDED = ("met", "canceled")
-# The kind of cost a proposal is, as the cost page groups it.
-PLANNING = "planning"
 
 ENRICH_SCHEMA = {
     "type": "object",
@@ -69,13 +71,13 @@ ENRICH_SCHEMA = {
             "type": "string",
             "description": (
                 f"The goal statement, rewritten, in plain prose under {STATEMENT_CHARS - 500} characters. It "
-                "states the outcome, the scope, what is out of scope, how success is checked, the constraints, "
-                "and which of the listed issues the goal covers. Only facts the input gives."
+                "says the outcome, then what the input says about scope, checks and limits. Only facts the "
+                "input gives, and no sentence about what it leaves unsaid."
             ),
         },
         "added": {
             "type": "array",
-            "description": "Each thing the new statement says that the old one did not.",
+            "description": "Each thing the new statement says that the old one did not. Empty when it adds nothing.",
             "items": {
                 "type": "object",
                 "properties": {
@@ -90,8 +92,9 @@ ENRICH_SCHEMA = {
             "type": "array",
             "items": {"type": "string"},
             "description": (
-                "Questions only the operator can answer: each thing the statement needs that the input does not "
-                "say. Empty when nothing is unknown."
+                f"At most {MAX_QUESTIONS} questions whose answer changes which work gets done, and that the "
+                "planner cannot settle by reading the repository: the statement names no outcome, or it reads "
+                "two ways that lead to different work. Empty for most statements."
             ),
         },
     },
@@ -125,8 +128,6 @@ class Proposal:
     questions: list[str]
     model: str
     usd_cost: str
-    # The writing pass's own record (writing.record, kind `enrich`), or None when it looked at nothing.
-    writing: dict[str, Any] | None = None
 
 
 @cache
@@ -161,16 +162,18 @@ def check_settings() -> None:
 
 def prompt(known: Known, max_issues: int) -> prompts.Prompt:
     """The model's input: the facts, then the statement, each between markers
-    (config/prompts/improve-goal-input.txt)."""
+    (config/prompts/improve-goal-input.txt). A fact the goal lacks is left out: given an empty title, label and
+    list of issues, the model wrote a sentence into the statement saying the goal had none."""
     facts = {
-        "title": known.title or None,
+        "title": known.title,
         "repos": known.repos,
-        "tracker": known.tracker or None,
-        "project": known.project or None,
-        "label": known.label or None,
+        "tracker": known.tracker,
+        "project": known.project,
+        "label": known.label,
         "issues": [{**issue, "body": (issue.get("body") or "")[:BODY_CHARS]} for issue in known.issues[:max_issues]],
     }
-    return prompts.render("improve-goal-input", facts=json.dumps(facts, indent=1), statement=known.statement.strip())
+    given = {name: value for name, value in facts.items() if value}
+    return prompts.render("improve-goal-input", facts=json.dumps(given, indent=1), statement=known.statement.strip())
 
 
 def fitted(statement: str) -> str:
@@ -183,8 +186,8 @@ def fitted(statement: str) -> str:
     return (head[:cut] if cut > 0 else head).rstrip()
 
 
-async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tuple[dict, dict]:
-    """One /v1/structured call on goal_enrich's model. Returns (the data, the whole result)."""
+async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tuple[dict, str]:
+    """One /v1/structured call on goal_enrich's model. Returns (the data, what it cost)."""
     config = settings()
     try:
         # A proposal saves nothing, so a call that may have reached the gateway is safe to send again.
@@ -201,18 +204,18 @@ async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tupl
         )
     except errors.MuxxyError as err:
         raise EnrichError(str(err)) from err
-    data, result = answer.data, answer.raw
-    return data, result
+    return answer.data, answer.usd
 
 
 async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = None) -> Proposal:
-    """One model call that proposes a richer statement, then the writing pass on what it wrote.
+    """One model call that rewrites the statement, then the writing pass on what it wrote. Keeps the first
+    MAX_QUESTIONS questions, whatever the model sent.
 
     Raises:
         EnrichError: The gateway is not set, cannot be reached, refused, or the model gave no usable answer.
     """
     config = settings()
-    data, result = await _ask(known, transport)
+    data, usd = await _ask(known, transport)
     statement = str(data.get("statement") or "").strip()
     if not statement:
         raise EnrichError("the model wrote an empty statement. Try again")
@@ -228,7 +231,7 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
     questions = [" ".join(str(q).split()) for q in raw_questions]
     questions = [q for q in questions if q][:MAX_QUESTIONS]
     # Shown on the console and posted nowhere, and still model-written text for a person to read.
-    body = outbound.for_console(outbound.BODY)
+    body = outbound.for_console(outbound.BODY, reader=drafting.STATEMENT_READER)
     line = outbound.for_console()
     texts = [(statement, body)]
     texts += [(text, line) for item in added for text in (item["what"], item["why"])]
@@ -246,76 +249,8 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
         added=added,
         questions=questions,
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
-        writing=writing.record("enrich", outbound.writing_outcomes(checked)),
+        usd_cost=usd,
     )
-
-
-def _usd(value: Any) -> Decimal:
-    try:
-        return Decimal(str(value or "0"))
-    except InvalidOperation:
-        return Decimal(0)
-
-
-def costs_of(proposal: Proposal, goal: dict | None, repos: list[str], who: str) -> list[costs_store.Cost]:
-    """What a proposal cost, as cost rows: the model call, and the writing pass's rewrites when they cost.
-    A planning cost of the goal when there is one, else of no goal."""
-    goal = goal or {}
-    day = datetime.now(UTC).date()
-    engine, model = model_source.model_of(proposal.model)
-    made = costs_store.Cost(
-        day=day,
-        source=model_source.SOURCE,
-        item=PLANNING,
-        activity="write",
-        usd=_usd(proposal.usd_cost),
-        goal_id=goal.get("id") or "",
-        repo=goal_repos.item_repo(goal.get("repos") or repos or []),
-        model=model,
-        engine=engine,
-        operator=goal.get("created_by") or who,
-    )
-    found = [made] if made.usd else []
-    rewrite = proposal.writing or {}
-    if usd := _usd(rewrite.get("usd_cost")):
-        engine, model = model_source.model_of(str(rewrite.get("model") or ""))
-        found.append(
-            costs_store.Cost(
-                day=day,
-                source=model_source.SOURCE,
-                item=model_source.WRITING,
-                activity="clean_up",
-                usd=usd,
-                goal_id=made.goal_id,
-                repo=made.repo,
-                model=model,
-                engine=engine,
-                operator=made.operator,
-            )
-        )
-    return found
-
-
-def record_costs(found: list[costs_store.Cost]) -> None:
-    """Save a proposal's costs, as the deployment's own work: the cost store adds a cost to the row it sums into,
-    which the person who asked may not read, such as one of no goal (row_rules.py). Each row still names its
-    operator. A failure is logged: the operator has the proposal, and the log has the cost."""
-    if not found:
-        return
-    try:
-        with db.session(work.Work.for_deployment("a goal proposal's cost"), autocommit=True) as conn:
-            costs_store.record(conn, found)
-    except Exception as err:  # noqa: BLE001 - the proposal stands; the log keeps what it cost
-        spent = ", ".join(f"{c.item} {c.usd} USD" for c in found)
-        # Muxxy's own rows in its own database: a write that fails is most often a row the table refuses.
-        log.error(
-            "could not record a goal proposal's cost (%s): %s: %s",
-            spent,
-            type(err).__name__,
-            err,
-            extra={"problem": "defect"},
-        )
 
 
 class IssueIn(BaseModel):
@@ -358,6 +293,20 @@ def known_of(body: EnrichIn, goal: dict | None) -> Known:
     )
 
 
+ENRICH_SPOKEN = spoken.Spoken(
+    "Suggests a richer statement for a goal, with what was added and questions for you. Saves nothing.",
+    ("enrich the goal statement", "suggest a better statement for the goal", "improve the goal's statement"),
+    takes={"statement": spoken.Input.words(), "goal_id": spoken.Input.goal()},
+    question=True,
+)
+
+ACCEPT_ENRICH_SPOKEN = spoken.Spoken(
+    "Saves the richer statement you accepted as the goal's statement.",
+    ("accept the richer statement", "save the suggested statement", "use the enriched statement for the goal"),
+    takes={"goal_id": spoken.Input.goal(), "statement": spoken.Input.words()},
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -369,19 +318,20 @@ def register(
     served(goal_id): the goal as its own read serves it (service.py), which Accept answers."""
     check_settings()
 
-    @app.post("/v1/goals/enrich")
+    @app.post("/v1/goals/enrich", openapi_extra=spoken.route(ENRICH_SPOKEN))
     async def enrich_goal(body: EnrichIn, who: str = Depends(operator)) -> dict:
-        """A richer statement for the goal, what was added and why, and questions only the operator can
-        answer. Saves nothing but its cost, which a named goal carries, so only whoever may change that goal asks.
+        """The goal's statement rewritten to read one way, what was added and why, and the few questions the
+        planner cannot settle. Saves nothing. A named goal carries its cost, so only whoever may change that goal asks.
         404 for an unknown goal_id; 502 when the model fails, saying what to do."""
         goal = await asyncio.to_thread(load, body.goal_id, access_levels.CHANGE) if body.goal_id else None
+        known = known_of(body, goal)
         try:
-            proposal = await propose(known_of(body, goal))
+            with work.current().about(goal_repos.item_repo(known.repos)).on(body.goal_id).run():
+                proposal = await propose(known)
         except EnrichError as err:
             raise errors.OutsideError(
                 f"could not propose a statement: {err}. Try again, or write the statement yourself"
             ) from err
-        await asyncio.to_thread(record_costs, costs_of(proposal, goal, body.repos, who))
         return {
             "goal_id": body.goal_id,
             "statement": proposal.statement,
@@ -391,7 +341,7 @@ def register(
             "usd_cost": proposal.usd_cost,
         }
 
-    @app.post("/v1/goals/{goal_id}/enrich/accept")
+    @app.post("/v1/goals/{goal_id}/enrich/accept", openapi_extra=spoken.route(ACCEPT_ENRICH_SPOKEN))
     async def accept(goal_id: str, body: AcceptIn, who: str = Depends(operator)) -> dict:
         """Save the statement the operator accepted and edited, and record goal_changed by them. Answers the goal
         as its own read serves it, so a page shows it at once in every list. 409 for a met or canceled goal, or

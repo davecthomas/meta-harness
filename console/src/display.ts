@@ -92,9 +92,9 @@ export function moneyShort(value: Amount): string {
 
 // A price as an admin set it, with the decimal places they gave, up to four: a machine's price per hour can need
 // them. "$0.7231", "$1,250.5", "$30".
-export function moneyAsSet(value: Amount): string {
+export function moneyAsSet(value: Amount, minimumPlaces = 0): string {
   const places = String(amount(value)).split(".")[1]?.length ?? 0;
-  return money(value, Math.min(places, 4));
+  return money(value, Math.min(Math.max(places, minimumPlaces), 4));
 }
 
 // A label on a chart's dollar axis whose top label is `top`: whole dollars once the axis reaches $10, else dollars
@@ -114,6 +114,12 @@ export function number(value: Amount, places?: number): string {
 // "8.1M"; de-DE "8,1 Mio.".
 export function numberShort(value: Amount): string {
   return written(numberFormat("short", { notation: "compact" }), amount(value));
+}
+
+// Memory, from bytes, to a tenth of a GB of 1024 MB, as a run's limits are set: "2.9 GB", "8 GB"; de-DE "2,9 GB".
+export function gigabytes(bytes: number): string {
+  const size = Math.round((bytes / 1024 ** 3) * 10) / 10;
+  return `${number(size, Number.isInteger(size) ? 0 : 1)} GB`;
 }
 
 // Dollar-hours, to two or three figures: they span from under 1 to several hundred. "1.23", "12.3", "1,235".
@@ -294,7 +300,8 @@ export function timeOrDay(value: Moment, now: Moment = Date.now()): string {
   return shown.getFullYear() !== today.getFullYear() ? date(shown) : monthDay(shown);
 }
 
-const counted = (count: number, unit: string) => `${number(count)} ${unit}${count === 1 ? "" : "s"}`;
+// A count with what it counts: "1 day", "28 days"; units: a plural that is not the word with an s, "3 sandboxes".
+export const counted = (count: number, unit: string, units = `${unit}s`) => `${number(count)} ${count === 1 ? unit : units}`;
 
 // How long ago, in words: "just now" under a minute, then "5 minutes ago", "3 hours ago", "2 days ago". A moment
 // after now is just now.
@@ -349,6 +356,12 @@ export function everyWords(ms: number): string {
 // How long one call took, which can be milliseconds: "<1 s" under a second, else as `duration` writes it.
 export function callDuration(ms: number): string {
   return ms < 1000 ? `<${number(1)} s` : duration(ms);
+}
+
+// How long a quick thing took, to the tenth of a second while under ten seconds: "0.3 s", "4.2 s"; de-DE "0,3 s". The
+// least it says is a tenth, and past ten seconds it reads as `duration` writes it.
+export function quickDuration(ms: number): string {
+  return ms < 9_950 ? `${number(Math.max(ms, 100) / 1000, 1)} ${SHORT_UNITS[0]}` : duration(ms);
 }
 
 // A length of time that counts up on the page, down to the second, each unit after the first in two digits so the

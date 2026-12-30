@@ -23,7 +23,7 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, Query
 
-from meta_harness import acting, fallback, github_user, owners, passes
+from meta_harness import acting, fallback, github_user, owners, passes, spoken
 from meta_harness.planner import dev_repo, github_api, muxxy_devs
 
 SETTING = "MH_REACHABLE_REPOS_SECONDS"
@@ -45,6 +45,7 @@ def hold_seconds() -> float:
 def _entry(repo: dict[str, Any]) -> dict[str, Any]:
     may = repo.get("permissions") or {}
     return {
+        "id": repo.get("id"),
         "name": repo["full_name"],
         "description": repo.get("description") or "",
         "private": bool(repo.get("private")),
@@ -235,6 +236,15 @@ async def repos_of(
     return {r["name"].lower(): r["name"] for r in found["repos"] if r["access"] == "write" or not write}
 
 
+async def readable(who: str) -> set[str] | None:
+    """The repos, lowercased, whose own facts the caller is shown: what the code host said of them (repo_health.py).
+    None for every repo. Those are kept once for every caller, so a console user held to their own GitHub access sees
+    them only for a repo that access reaches. An admin sees every repo's."""
+    if owners.asking_admin() or not own_access():
+        return None
+    return set(await repos_of(who, write=False))
+
+
 def can_push(identity: str, repo: str) -> bool | None:
     """Whether the operator's held list says they can push to the repo; None when no list is held. A Muxxy dev can
     push to Muxxy's own repo by their role."""
@@ -246,8 +256,14 @@ def can_push(identity: str, repo: str) -> bool | None:
     return any(r["name"].lower() == repo.lower() and r["access"] == "write" for r in _chosen(identity, held[1])[1])
 
 
+REACHABLE_SPOKEN = spoken.Spoken(
+    "Lists the repos your GitHub access reaches.",
+    ("which repos can I reach", "list the repos my github reaches", "what repos does my github access cover"),
+)
+
+
 def register(app: FastAPI, operator: Callable[..., str], transport: httpx.AsyncBaseTransport | None = None) -> None:
-    @app.get("/v1/repos/reachable")
+    @app.get("/v1/repos/reachable", openapi_extra=spoken.route(REACHABLE_SPOKEN))
     async def list_reachable(
         refresh: bool = Query(False), with_repos: bool = Query(True, alias="repos"), who: str = Depends(operator)
     ) -> dict:

@@ -17,8 +17,8 @@ Made by:
 - `Work.for_deployment` for the deployment's own work, by name: it reads everything, the deployment's keys pay,
   and it acts as the GitHub App.
 
-`current()` is the work in effect, and `paid_by`, `acting` and `seen_by` make the next from it where one fact
-changes for a step. A workflow carries ids and never a `Work`.
+`current()` is the work in effect, and `paid_by`, `acting`, `seen_by`, `about` and `on` make the next from it where one
+fact changes for a step. A workflow carries ids and never a `Work`.
 """
 
 from __future__ import annotations
@@ -36,6 +36,13 @@ from meta_harness import acting as _acting
 # Whose GitHub access the running work uses: an operator's login, or "" for the GitHub App. Only a `Work` sets it,
 # and the code host reads it as `Work.acts_as`.
 _acts_as: contextvars.ContextVar[str] = contextvars.ContextVar("mh_acting_as", default="")
+# The goal and the task the running work is about, "" for none. Only a `Work` sets them, and a model call's record
+# reads them (spend.record).
+_about_goal: contextvars.ContextVar[str] = contextvars.ContextVar("mh_about_goal", default="")
+_about_task: contextvars.ContextVar[str] = contextvars.ContextVar("mh_about_task", default="")
+# The connected app the running work was asked for through, by the name it gave itself, or "" for none. Only a `Work`
+# sets it, and the history reads it (from_app).
+_app: contextvars.ContextVar[str] = contextvars.ContextVar("mh_from_app", default="")
 
 
 def _name(user: str | None) -> str | None:
@@ -72,6 +79,13 @@ class Work:
     # (inbound.reads_every_goal). A sysadmin's such work reads every user's goal; any other work, a change and every
     # other list included, reads only what their role reads without it (access_levels.WHILE_READING).
     reading: bool = False
+    # The goal and the task the work is about, for the record of the model calls it makes (spend.record). Empty: none,
+    # several, or not known. They say nothing of who reads, who pays or who acts.
+    goal_id: str = ""
+    task_id: str = ""
+    # The connected app the person asked through, by the name it gave itself (docs/specs/connect-apps.md). Empty: they
+    # asked in Muxxy. It decides who the history says acted, and what an app may not do for its person.
+    app: str = ""
 
     @property
     def is_admin(self) -> bool:
@@ -88,6 +102,7 @@ class Work:
         reading: bool = False,
         for_reading: str | None = None,
         for_role: str | None = None,
+        app: str = "",
     ) -> Work:
         """A request's work.
 
@@ -100,7 +115,9 @@ class Work:
 
         reading: the request reads widely (inbound.reads_every_goal). A service's request for a user reads so only
         when the user's own request did too (for_reading), so a change never reads more through the service it
-        calls."""
+        calls.
+
+        app: the connected app the edge says the person asked through."""
         named_actor = bool(actor and actor.strip())
         if named_actor and role is not None:
             user, said = _name(actor), access_levels.role_of(role)
@@ -112,12 +129,17 @@ class Work:
             user, said = _name(actor), access_levels.USER
         else:
             user, said = None, ""
-        return cls(for_user=user, role=said, payer=user, payer_named=False, reading=bool(user) and reading)
+        return cls(for_user=user, role=said, payer=user, payer_named=False, reading=bool(user) and reading, app=app)
 
     @classmethod
     def for_goal(cls, goal: dict[str, Any]) -> Work:
         """A service's own work for one goal."""
-        return cls(payer=owners.owner_of(goal) or None, acts_as=_acting.of(goal), repo=goal_repo(goal))
+        return cls(
+            payer=owners.owner_of(goal) or None,
+            acts_as=_acting.of(goal),
+            repo=goal_repo(goal),
+            goal_id=str(goal.get("id") or ""),
+        )
 
     @classmethod
     def for_task(cls, task_id: str | None, goal_id: str | None = None) -> Work:
@@ -125,7 +147,7 @@ class Work:
         acts_as = _acting.of_goal(goal_id) if goal_id else _acting.of_task(task_id)
         # The run service asks the planner who pays for a task where it makes a model call (activities._who_pays),
         # so an activity's work names no payer until then, and a call it forgot to name one for is refused.
-        return cls(acts_as=acts_as, named=False, payer_named=False)
+        return cls(acts_as=acts_as, named=False, payer_named=False, goal_id=str(goal_id or ""), task_id=task_id or "")
 
     @classmethod
     def as_user(cls, user: str | None, role: str = access_levels.USER, admin: bool = False) -> Work:
@@ -153,6 +175,14 @@ class Work:
         """This work about one repo, such as a task's. Empty or None: none."""
         return dataclasses.replace(self, repo=repo or "")
 
+    def on(self, goal_id: str | None = None, task_id: str | None = None) -> Work:
+        """This work about one goal, one task, or a task of a goal. Empty or None: none."""
+        return dataclasses.replace(self, goal_id=str(goal_id or ""), task_id=str(task_id or ""))
+
+    def through(self, app: str | None) -> Work:
+        """This work asked for through a connected app. Empty or None: in Muxxy."""
+        return dataclasses.replace(self, app=app or "")
+
     def seen_by(self, user: str | None, role: str = access_levels.USER) -> Work:
         """This work reading as another user, in their role. None: everything."""
         found = _name(user)
@@ -167,6 +197,9 @@ class Work:
             (user_keys._payer, user_keys._payer.set(self.payer if self.payer_named else user_keys.UNNAMED)),
             (_acts_as, _acts_as.set(self.acts_as)),
             (user_keys._repo, user_keys._repo.set(self.repo)),
+            (_about_goal, _about_goal.set(self.goal_id)),
+            (_about_task, _about_task.set(self.task_id)),
+            (_app, _app.set(self.app)),
         ]
 
     def begin(self) -> None:
@@ -203,4 +236,13 @@ def current() -> Work:
         payer_named=payer_named,
         repo=user_keys._repo.get(),
         reading=owners.reading(),
+        goal_id=_about_goal.get(),
+        task_id=_about_task.get(),
+        app=_app.get(),
     )
+
+
+def from_app(actor: str | None) -> str:
+    """The connected app through which `actor` did what the running work records, or "" when they did it in Muxxy.
+    What a service does under its own name in the same work, such as the planner naming a new goal, is no app's."""
+    return _app.get() if actor and not owners.is_service_actor(actor) else ""

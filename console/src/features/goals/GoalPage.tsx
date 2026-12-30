@@ -18,6 +18,7 @@ import { StopGoal } from "./StopGoal";
 import { STOP_ICONS } from "./stopIcons";
 import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
 import { WaitsFor } from "./WaitsFor";
+import { GoalHeading } from "./GoalHeading";
 import { GoalStanding } from "./GoalStanding";
 import { StageLine } from "./StageLine";
 import { HealthProblem } from "./HealthProblem";
@@ -39,6 +40,7 @@ import { useSent } from "./useSent";
 import { may } from "./moves";
 import { Holds, Offered } from "../../access";
 import { spendHidden } from "./goalCost";
+import { useOpeningTab } from "./lastTab";
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
@@ -124,8 +126,9 @@ export function GoalPage() {
       current = false;
     };
   }, [running, progressRead.readAt]);
-  // The selected tab is the address's ?tab=<id>, so a link, a reload, Back and Forward open it. Without a known
-  // one the goal's status says which tab opens, and nothing is written to the address for that.
+  // The selected tab is the address's ?tab=<id>, so a link, a reload, Back and Forward open it. Without a known one
+  // the goal opens on the tab it was left on, else on the one its status names (lastTab.ts), and nothing is written
+  // to the address for that.
   const [search, setSearch] = useSearchParams();
   const setSearchRef = useRef(setSearch);
   setSearchRef.current = setSearch;
@@ -185,6 +188,10 @@ export function GoalPage() {
   // person picks first takes ?do= off too (goTab), and the action is not done.
   const arrived = goal?.id === goalId;
   const planning = goal ? planningOf(goal) : false;
+  const tabs = GOAL_TABS.filter((t) => t.id !== "spend" || !goal || !spendHidden(goal));
+  const has = (id: string) => tabs.some((t) => t.id === id);
+  // The status's tab is chosen once per goal, from the first row shown for it, and never follows the row after that.
+  const opening = useOpeningTab(goalId, picked && has(picked) ? picked : null, arrived && goal ? openingTab(goal.status) : undefined, has);
   // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.
   const marks = useTabNeeds(goalId, goTab, arrived);
   // The goal's needs, from the one list every page reads (needsYou.ts).
@@ -251,8 +258,7 @@ export function GoalPage() {
   const changes = may(goal, "change");
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !changes, save: saveField };
-  const tabs = GOAL_TABS.filter((t) => t.id !== "spend" || !spendHidden(goal));
-  const active = picked && tabs.some((t) => t.id === picked) ? picked : openingTab(goal.status, planning);
+  const active = picked && has(picked) ? picked : (opening ?? openingTab(goal.status));
   shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {
@@ -261,11 +267,6 @@ export function GoalPage() {
   };
   // What the goal's runs have spent, once the board has added it up: newer than the planner's last look.
   // (spentNow: read with the board, newer than the figure the goal came with.)
-
-  // What the goal was created from, joined as "a and b" or "a, b and c". Empty when none is recorded.
-  // A document goal's source is the document's name: Overview names that path once, as the link that opens it.
-  const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean).map((x) => (goal.spec && x === goal.spec.name.trim() ? "the document" : x));
-  const sourceText = sources.length > 1 ? sources.slice(0, -1).join(", ") + " and " + sources[sources.length - 1] : (sources[0] ?? "");
 
   // The header's action buttons, best first. On a phone the first few stay in a row and the rest go in a menu. A move
   // a listed need offers is drawn with that need, at the top of the page, and not here too (needOwners.ts).
@@ -368,25 +369,7 @@ export function GoalPage() {
         }
       />
           <Stack gap={6}>
-            {/* Named, so it is told apart from the narrative under it: this is what the goal is for. */}
-            <Text
-              size="xs"
-              fw={650}
-              c="dimmed"
-              tt="uppercase"
-              data-testid="goal-summary-heading"
-              title={sourceText ? "Goal summary - Created from " + sourceText : undefined}
-              style={{ letterSpacing: 0.4, overflowWrap: "anywhere" }}
-            >
-              Goal summary
-              {sourceText && (
-                <>
-                  {" - Created from "}
-                  {/* The source is shown as it was recorded: a label keeps its case. */}
-                  <span style={{ textTransform: "none" }}>{sourceText}</span>
-                </>
-              )}
-            </Text>
+            <GoalHeading goal={goal} />
             <DescriptionField goal={goal} readOnly={!changes} />
             {/* A pull request goal's words are locked: it plans nothing, so there is nothing for AI to improve. */}
             {changes && !goal.pull_request && <ImproveLink goal={goal} />}

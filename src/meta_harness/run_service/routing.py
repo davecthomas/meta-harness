@@ -118,10 +118,14 @@ def candidate(engine: str, model: str) -> Candidate:
 OUTPUT_LIMITS_PATH = REPO_ROOT / "config" / "output_limits.json"
 
 
-def _output_limits() -> dict[str, Any]:
-    """config/output_limits.json: a default and a limit per model. It is a file of its own because the
-    models.json schema in the gateway library refuses fields it does not know."""
-    return dict(json.loads(OUTPUT_LIMITS_PATH.read_text(encoding="utf-8")))
+def output_limits() -> tuple[int, dict[str, int]]:
+    """Keep the fallback separate so only explicit limits qualify a model for coding."""
+    limits = json.loads(OUTPUT_LIMITS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(limits, dict):
+        raise CandidateError("output_limits.json must contain an object.")
+    if problems := _limit_errors(limits):
+        raise CandidateError("output_limits.json: " + "; ".join(problems))
+    return limits["default"], limits.get("models") or {}
 
 
 def _limit_errors(limits: dict[str, Any]) -> list[str]:
@@ -140,16 +144,9 @@ def _limit_errors(limits: dict[str, Any]) -> list[str]:
 
 
 def output_limit(model: str) -> int:
-    """The most output tokens a run may use on this model: its entry in models.json, else the default.
-
-    Raises:
-        CandidateError: The limit is missing or not a positive integer.
-    """
-    limits = _output_limits()
-    problems = _limit_errors(limits)
-    if problems:
-        raise CandidateError("; ".join(problems))
-    return int((limits.get("models") or {}).get(model, limits["default"]))
+    """Use the model's reply limit, keeping the default for other jobs and earlier runs."""
+    default, models = output_limits()
+    return models.get(model, default)
 
 
 def pinned(pin: str) -> Candidate:
@@ -248,6 +245,31 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
     return kept
 
 
+def runs_on(tier: str, email: str) -> bool:
+    """Whether the keys that pay for this user's work can run a model of the tier, with the user's own models for it."""
+    from meta_harness import overrides
+
+    models = overrides.tier_models(overrides.tiers(_router_document(), overrides.of(email))).get(tier) or []
+    return _run([candidate(*model.split(":", 1)) for model in models], email)
+
+
+def pin_runs_on(pin: str, email: str) -> bool:
+    """Whether the keys that pay for this user's work can run a pair the task is pinned to, as the run's first step asks
+    (run_service/activities.py `prepare`)."""
+    return _run(pinned_all(pin), email)
+
+
+def _run(candidates: list[Candidate], email: str) -> bool:
+    from meta_harness.planner import user_keys_api
+
+    if user_keys_api.standing(email) == user_keys_api.NONE:
+        return False
+    try:
+        return bool(with_a_key(candidates, user_keys_api.providers_of(email)))
+    except ValueError:
+        return False
+
+
 def above(config: Any, tier: str, providers: list[str] | None) -> tuple[str, list[Candidate], str | None]:
     """The tier above TIER in the router's order, its candidates that the payer's keys can run (with_a_key), and its
     thinking level, else the router's: where a run still going at its turn checkpoint steps up to (workflows.py,
@@ -329,13 +351,19 @@ def validate() -> list[str]:
     errors = [error for name, profile in profiles().items() for error in profile_errors(name, profile)]
     if errors:
         raise CandidateError(f"{PROFILES_PATH.name}: " + "; ".join(errors))
-    limit_errors = _limit_errors(_output_limits())
-    if limit_errors:
-        raise CandidateError("output_limits.json: " + "; ".join(limit_errors))
+    _, coding_limits = output_limits()
+    # File-only deployments bypass the console's save check. A preexisting database choice
+    # must not prevent the worker from starting while the sysadmin fixes it.
+    from_file = not _from_database()
     lines = []
     config = router().config
     for tier in config.tiers:
-        names = [candidate(c.engine, c.model).label for c in tier.candidates]
+        names = []
+        for entry in tier.candidates:
+            pair = candidate(entry.engine, entry.model)
+            if from_file and pair.model not in coding_limits:
+                raise CandidateError(f"tier {tier.name}: set a limit for {pair.model} in output_limits.json")
+            names.append(pair.label)
         thinking = getattr(tier, "thinking", None)
         level = getattr(thinking, "value", thinking)
         if level is not None and level not in THINKING_LEVELS:
@@ -374,17 +402,19 @@ def review_policy_lines() -> list[str]:
     Raises:
         CandidateError: The review rules are malformed.
     """
+    from meta_harness.config import store
     from meta_harness.config.kinds import ConfigError, check_task_policy
 
     try:
         policy = task_policy()
     except (OSError, ValueError, KeyError, TypeError, ConfigError) as err:
         raise CandidateError(f"task_policy: no review rules ({err})") from err
-    problems = check_task_policy(policy, stored=True)
+    # A policy the VM outgrew by shrinking runs at the room the VM has (store.max_parallel), so it stops no worker.
+    problems = check_task_policy(policy, fits_vm=False, stored=True)
     if problems:
         raise CandidateError(f"task_policy: {'; '.join(problems)}")
     reviewers, max_rounds = policy["review"]["reviewers"], policy["review"]["max_rounds"]
-    lines = [f"tasks: up to {policy['max_parallel']} at once", f"review: up to {max_rounds} fix rounds"]
+    lines = [f"task sandboxes: up to {store.max_parallel()} at once", f"review: up to {max_rounds} fix rounds"]
     for pair in reviewers:
         try:
             lines.append(f"reviewer {pinned(pair).label}")

@@ -66,17 +66,11 @@ def test_a_goal_with_a_plan_starts_at_its_first_planning_run():
     assert got["running_as_of"] == at(60).isoformat()
 
 
-def test_a_goal_with_no_plan_starts_when_it_starts():
-    log = Log().status(0, "paused", "active")
-    got = run(goal("active", started=0), log, now=45)
-    assert got["running_seconds"] == seconds(45)
-    assert got["running_since"] == at(0).isoformat()
-
-
 def test_a_goal_saved_and_started_later_does_not_count_the_time_it_was_saved():
     log = Log().status(120, "paused", "active")
     got = run(goal("active", started=120), log, now=150)
     assert got["running_seconds"] == seconds(30)
+    assert got["running_since"] == at(120).isoformat()
     saved = run(goal("paused", started=None), Log(), now=150)
     assert saved["running_seconds"] == 0 and saved["running_since"] is None
 

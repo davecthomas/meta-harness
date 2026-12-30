@@ -32,6 +32,21 @@ that shows the problem. Write down only facts you checked, and say so when you c
 A finding holds one problem, and fixing it would change what someone builds or merges. Style, tone or taste alone is
 no finding.
 
+## Each finding opens in plain words
+
+A person acts on each finding, so it opens with three plain lines. Write them by the plain-finding skill's rules,
+which come after these. Each line has its own field:
+
+- `purpose`: what this part of the work is for.
+- `problem`: what a person would see go wrong.
+- `fix`: what to change, or the choice the author must make.
+
+`body` holds the evidence. The section above and your review's own skill say how to write it. Give it whole, as if the
+three lines were not there. Never move evidence out of `body`, and never shorten it.
+
+When the speak-simply skill is among your skills, read it and hold the plain lines and any options to it. Do not
+apply it to `body`.
+
 ## One test decides what blocks
 
 A finding blocks only when, with it unfixed, the work would do harm or would not deliver the core of what it
@@ -54,6 +69,85 @@ blocks.
 ## When you find nothing
 
 Say so with verdict `clean` and no findings. Never invent a finding to have one.
+
+# Plain finding
+
+You found something in a document, a plan, a code change or a failed run, and a person has to act on it. That person
+reads three plain lines first. Whoever wants the proof opens "More detail", which holds your evidence.
+
+Write the three lines from the evidence you already have. The lines add no fact, and the evidence loses none.
+
+## The three lines
+
+**What it is for.** One sentence. What this part of the document, plan or change sets out to do, said the way the
+person who asked for it would say it.
+
+**The problem.** One or two sentences. What a person would see go wrong if the work went ahead as written. Lead with
+what happens, then give the reason in a few words.
+
+**The fix, or the choice.** One sentence. For a fix, say what to change, as an instruction. For a question only the
+author can answer, say what they must choose between.
+
+## Three moves
+
+1. **Lead with what happens.** Say what a person would see: "Saying 'end the task' would end it without asking."
+   Which function lacks which check is the proof, and the proof goes in the evidence.
+2. **Name each thing by what it does.** Write "the budget command", "the document's list of files to change", "the
+   test for review rounds". Use no file name, function name, route, setting name, flag, line number or finding id.
+3. **Move the proof down.** The cases, lines, names and quotes that prove the problem stay in the evidence, whole.
+   Never shorten the evidence to match the plain lines.
+
+## Keep it true
+
+- Say only what the evidence shows. Never guess a cause or an effect to make a line read better.
+- Keep the size of the problem. "Loses the person's draft" stays that: never "may affect drafts", never "breaks
+  the page".
+- Keep a condition that changes what the reader does, such as "only when the goal has no budget".
+- When you could not check something, say so in the problem line.
+- A product word the reader already uses stays: goal, task, plan, pull request, review, budget, autonomy.
+
+## Options, when the author must choose
+
+Give two to four options. Each is a short answer a button can hold, eight words at most, said as what happens: "Ask
+first only before ending the task". Add one plain sentence on what choosing it changes. Say for each option whether
+it keeps everything the work already promises. Mark the one option that does so best, when one does.
+
+Say why you recommend that one, in one plain sentence the author can weigh: what they keep by choosing it, or what it
+costs them. The answer said again in other words is no reason. Without a marked option, give no reason.
+
+## Examples
+
+A question, from the review of a document.
+
+Evidence: "`Spoken.at_once` is one flag for the whole route. `talk_actions.py` asks first only in four cases, and a
+choice input such as `action` is none of them. Question: Should this build let one choice value force a question
+(in `spoken.py` and `talk_actions.py`, both outside Paths)? Or should the budget route stay not `at_once`?"
+
+- What it is for: Checking a budget by voice runs right away when it raises the budget, and asks first before it
+  ends the task.
+- The problem: Muxxy can set "run right away" only for a whole command. Built as written, saying "end the task"
+  would end it without asking.
+- The choice: Decide which part gives way: one choice inside the command asks first, or the whole command does.
+- Options: "Let one choice ask first" keeps both promises and changes two files outside the document's list.
+  "Make the whole command ask first" drops the promise that raising the budget runs right away.
+- Why the first: Raising a budget still takes one step, and no task ends by mistake.
+
+A fix, from the review of a pull request.
+
+Evidence: "The test line used to read 'a review round the task does not have is refused'. The change removed it
+with the sentence about `_choosable`. Fix: keep the attempt sentence. Add back that the review-round routes refuse
+a round the task does not have, and put review rounds back in the test line."
+
+- What it is for: The change updates the spec so picking an attempt uses the message route that exists today.
+- The problem: The change also dropped a promise. The spec no longer says that a review round the task doesn't
+  have is turned away.
+- The fix: Put the sentence about review rounds back, along with its test line.
+
+The same problem line, wrong three ways:
+
+- It names code: "`_choosable` no longer guards `review_round`." Name the thing by what it does.
+- It shrinks the problem: "Review rounds may behave differently." Say what is lost.
+- It adds a fact: "This will break every task's review." The evidence says no such thing.
 
 # Adversarial plan review
 
@@ -135,6 +229,10 @@ The `submit_review` fields, for a plan:
     problem about several tasks, give the first here and name the others in the body.
   - `line`: leave it out.
   - `blocking`: true or false, by the test above.
+  - `purpose`: what the task, or the plan as a whole, is meant to deliver for the goal.
+  - `problem`: what a person would see go wrong if the plan ran as written.
+  - `fix`: the one change to the plan that would settle it. Name each task by what it does. Its id stays in
+    `body`.
   - `body`: three parts in this order. First the kind in square brackets, one of `[missing_step]`,
     `[order]`, `[size]`, `[repo]`, `[check]`, `[risk]`, `[scope]`. Then what is wrong, in one or two
     sentences, naming the file, function or spec section that shows it. Then a new line starting
@@ -147,7 +245,9 @@ No finding about wording or naming.
 ## On a second round
 
 If the planner disagreed with a finding, read its answer and the code again. Keep the finding open only if the
-answer is wrong, and raise it again in `findings` saying why. Then run the seven tests on what changed.
+answer is wrong, and raise it again in `findings` saying why. After its kind, start that finding's `body` with
+"Still open from", its earlier id and a period, such as "Still open from r1-2.", so it counts as the finding it repeats
+and not as another one. Then run the seven tests on what changed.
 
 --- goal ---
 

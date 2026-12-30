@@ -1,9 +1,11 @@
 """A goal acts as its operator on GitHub: whose access the code host uses. No test calls GitHub."""
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
-from meta_harness import acting
+from meta_harness import acting, db
 from meta_harness.planner import github_api
 from meta_harness import code_hosts
 from meta_harness.run_service.activities import cleanup_run, goal_auto_merge, publish
@@ -12,6 +14,8 @@ from meta_harness.run_service.shared import PublishRequest
 from .test_github_connection import _connect, configured, reaching  # noqa: F401
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from meta_harness import work
+
+import goal_rows
 
 
 def _new_goal(client, headers) -> dict:
@@ -47,6 +51,25 @@ def test_a_goal_acts_as_the_operator_who_made_it_once_they_have_connected_github
         acting.ActingError, match="pat has no working GitHub connection.*Connect GitHub again in Settings"
     ):
         acting.token("pat")
+
+
+@pytest.mark.db
+def test_whose_connection_a_goal_uses_is_held_for_a_while_then_read_again(monkeypatch):
+    """Another service's process learns that an operator took a goal over by reading the goal again: `set_for` drops
+    what is held in its own process alone."""
+    clock = [1000.0]
+    monkeypatch.setattr(acting, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    # Nothing is held as the test starts, and what it holds goes with it.
+    monkeypatch.setattr(acting, "_held", {})
+    with db.connect(autocommit=True) as conn:
+        goal_id = goal_rows.insert(conn, "dave", acts_as="dave")
+        assert acting.of_goal(goal_id) == "dave"
+        conn.execute("UPDATE planner.goal SET owner = 'pat', acts_as = 'pat' WHERE id = %s", (goal_id,))
+
+    clock[0] += acting.HELD_SECONDS - 1
+    assert acting.of_goal(goal_id) == "dave", "held, so a loop over many tasks does not read the goal for each"
+    clock[0] += 2
+    assert acting.of_goal(goal_id) == "pat", "read again once the last read is old"
 
 
 class Api(httpx.AsyncBaseTransport):
@@ -166,7 +189,6 @@ async def test_a_tracker_or_spec_read_uses_the_acting_operator_and_the_app_other
 def test_the_goal_page_says_whose_access_a_goal_uses_and_another_operator_takes_it_over(migrated, registry, configured):  # noqa: F811
     from fastapi.testclient import TestClient
 
-    from meta_harness import db
     from meta_harness.planner import reach
     from meta_harness.planner.service import create_app
 

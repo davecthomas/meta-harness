@@ -84,6 +84,10 @@ The `submit_review` fields, for a plan:
     problem about several tasks, give the first here and name the others in the body.
   - `line`: leave it out.
   - `blocking`: true or false, by the test above.
+  - `purpose`: what the task, or the plan as a whole, is meant to deliver for the goal.
+  - `problem`: what a person would see go wrong if the plan ran as written.
+  - `fix`: the one change to the plan that would settle it. Name each task by what it does. Its id stays in
+    `body`.
   - `body`: three parts in this order. First the kind in square brackets, one of `[missing_step]`,
     `[order]`, `[size]`, `[repo]`, `[check]`, `[risk]`, `[scope]`. Then what is wrong, in one or two
     sentences, naming the file, function or spec section that shows it. Then a new line starting
@@ -96,4 +100,6 @@ No finding about wording or naming.
 ## On a second round
 
 If the planner disagreed with a finding, read its answer and the code again. Keep the finding open only if the
-answer is wrong, and raise it again in `findings` saying why. Then run the seven tests on what changed.
+answer is wrong, and raise it again in `findings` saying why. After its kind, start that finding's `body` with
+"Still open from", its earlier id and a period, such as "Still open from r1-2.", so it counts as the finding it repeats
+and not as another one. Then run the seven tests on what changed.

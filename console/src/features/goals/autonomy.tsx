@@ -45,7 +45,7 @@ const USUAL: Autonomy[] = ["ask", "standard", "full"];
 
 // The levels the sysadmin offers, from the defaults the store holds: a sysadmin's save reaches every page showing
 // the picker, in every tab, with no reload.
-function useOffered(): Autonomy[] {
+export function useOffered(): Autonomy[] {
   const modes = useData(api.settingDefaults()).data?.autonomy_modes;
   return modes?.length ? ORDER.filter((m) => modes.includes(m)) : USUAL;
 }

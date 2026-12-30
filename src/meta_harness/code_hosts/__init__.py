@@ -4,7 +4,8 @@
     runs = await host.check_runs(repo, sha)
 
 `of()` with no work follows the work in effect at each call. The types every call answers with are named here, and
-so are the adapter's helpers that read text or run git in a workspace and call no host, such as `pr_number`.
+so are the adapter's helpers that read or write text or run git in a workspace and call no host, such as `pr_number`
+and `file_url`.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
         reader as reader,
         branch_at as branch_at,
         pr_number as pr_number,
+        file_url as file_url,
         JOB_LOGS_MOST as JOB_LOGS_MOST,
         checks_state as checks_state,
         merge_check_as_judged as merge_check_as_judged,
@@ -69,6 +71,7 @@ if TYPE_CHECKING:
         local_changed as local_changed,
         merge_local as merge_local,
         run_git as run_git,
+        read_git as read_git,
         workspace_diff as workspace_diff,
     )
 

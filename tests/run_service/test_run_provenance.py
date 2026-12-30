@@ -88,13 +88,6 @@ def test_a_record_that_does_not_hold_together_is_refused(change, why):
         run_provenance.check({**made, **change}, "t-1")
 
 
-def test_a_hand_started_workflows_runs_are_its_tasks():
-    made = run_provenance.build(
-        run_provenance.TaskOrigin(task_id="t-1"), "run-task-t-1:run-2", "review", "x", "review-v4"
-    )
-    run_provenance.check({**made, "follows": "run-task-t-1:run-1"}, "t-1")
-
-
 @pytest.mark.parametrize(
     ("run_id", "follows"),
     [

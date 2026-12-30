@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import importlib.util
+import ipaddress
 import re
 from pathlib import Path
 from types import ModuleType
@@ -54,7 +55,7 @@ def test_every_unit_runs_muxxy_from_the_running_release():
 
 
 def test_the_scripts_a_deploy_runs_over_ssh_use_the_running_release():
-    for script in ("drain.sh", "smoke.sh", "size.sh"):
+    for script in ("drain.sh", "smoke.sh", "servers.sh"):
         text = (ROOT / "deploy" / "vm" / script).read_text()
         assert "cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness" in text, script
 
@@ -63,9 +64,92 @@ def test_only_the_worker_unit_gets_the_router_models_config():
     # Relative to the worker's working directory, the release it started from.
     assert _env_lines("mh-worker.service") == ["Environment=AI_MODELS_CONFIG=config/models.json"]
     for unit in UNITS.glob("*.service"):
-        if unit.name == "mh-worker.service":
-            continue
-        assert not any("AI_MODELS_CONFIG" in line for line in _env_lines(unit.name)), unit.name
+        if unit.name != "mh-worker.service":
+            assert not any("AI_MODELS_CONFIG" in line for line in _env_lines(unit.name)), unit.name
+
+
+def _stack_blocks(kind: str) -> dict[str, str]:
+    """Each resource of the two Terraform stacks whose type ends with KIND: its name in Terraform, and its text."""
+    stacks = "\n".join(path.read_text() for path in sorted((ROOT / "deploy" / "terraform").glob("*/*.tf")))
+    found = re.findall(rf'^resource "(\w*{kind})" "(\w+)" \{{\n(.*?)^\}}', stacks, re.S | re.M)
+    assert found, f"no stack has a {kind}"
+    return {f"{type_}.{name}": body for type_, name, body in found}
+
+
+def _listed(name: str, body: str) -> list[str]:
+    """The entries of the list NAME is set to in a resource's text, quotes left out."""
+    value = re.search(rf"\b{name}\s*=\s*\[(.*?)\]", body, re.S)
+    return [entry.strip().strip('"') for entry in value[1].split(",")] if value else []
+
+
+def test_the_network_lets_in_these_ports_from_these_places_and_nothing_else() -> None:
+    """Google Cloud refuses a connection in that no rule allows, so the rules are the whole of what is open. An
+    added server runs model-written code: on the VM it reaches the HTTP Gateway, 8080, and no service."""
+    rules = {}
+    for address, body in _stack_blocks("google_compute_firewall").items():
+        assert "direction" in body and '"INGRESS"' in body, address
+        assert re.findall(r"^  (allow|deny|dynamic)\b", body, re.M) == ["allow"], f"{address} is one allow"
+        assert re.findall(r'protocol\s*=\s*"(\w+)"', body) == ["tcp"], address
+        assert "service_accounts" not in body, f"{address} picks its machines by tag"
+        name = re.search(r'name\s*=\s*"([^"]+)"', body)[1]
+        sources = _listed("source_ranges", body) + _listed("source_tags", body)
+        rules[name] = (sources, _listed("target_tags", body), _listed("ports", body))
+    assert rules == {
+        "mh-allow-iap-ssh": (["35.235.240.0/20"], ["mh-vm", "mh-server"], ["22"]),
+        "mh-allow-edge": (["var.subnet_range"], ["mh-vm"], ["8301-8304"]),
+        "mh-allow-server-to-gateway": (["mh-server"], ["mh-vm"], ["8080"]),
+        "mh-allow-vm-to-server": (["mh-vm"], ["mh-server"], ["8306", "8091-8099"]),
+    }
+
+
+def test_added_servers_have_addresses_the_edges_rule_leaves_out_and_a_way_to_the_internet() -> None:
+    variables = (ROOT / "deploy" / "terraform" / "platform" / "variables.tf").read_text()
+    ranges = {
+        name: ipaddress.ip_network(re.search(rf'variable "{name}" \{{.*?default\s*=\s*"([^"]+)"', variables, re.S)[1])
+        for name in ("subnet_range", "server_subnet_range")
+    }
+    # mh-allow-edge admits all of subnet_range to the services' ports. Google Cloud also refuses two subnets that
+    # overlap, which would fail the apply and stop every deploy after it.
+    assert not ranges["subnet_range"].overlaps(ranges["server_subnet_range"])
+    subnet = _stack_blocks("google_compute_subnetwork")["google_compute_subnetwork.servers"]
+    assert re.search(r"ip_cidr_range\s*=\s*var\.server_subnet_range\n", subnet)
+    # No server has a public address: packages and the release come through the NAT, and logs go to Google inside.
+    assert re.search(r"private_ip_google_access\s*=\s*true", subnet)
+    nat = _stack_blocks("google_compute_router_nat")["google_compute_router_nat.nat"]
+    assert re.search(r'source_subnetwork_ip_ranges_to_nat\s*=\s*"ALL_SUBNETWORKS_ALL_IP_RANGES"', nat)
+
+
+def test_an_added_server_reads_no_secret_and_only_the_vm_and_the_deploy_can_read_the_servers_key() -> None:
+    key = _stack_blocks("random_password")["random_password.servers_key"]
+    assert int(re.search(r"length\s*=\s*(\d+)", key)[1]) >= 32
+    secret = _stack_blocks("google_secret_manager_secret")["google_secret_manager_secret.servers_key"]
+    assert 'secret_id = "MH_SERVERS_KEY"' in secret
+    grants = _stack_blocks("_iam_member")
+    # The VM reads it by its grant to every secret but the one its condition names, and the deploy account manages
+    # every secret. vm_user_keys reaches only the secrets that hold users' keys. No grant names the key.
+    readers = {
+        address
+        for address, body in grants.items()
+        if "servers_key" in body
+        or (address.startswith("google_project_iam_member.") and '"roles/secretmanager.' in body)
+    }
+    assert readers == {f"google_project_iam_member.{name}" for name in ("vm_secrets", "vm_user_keys", "deploy")}
+    assert "secrets/aiapi-" in grants["google_project_iam_member.vm_user_keys"]
+    assert "MH_SERVERS_KEY" not in grants["google_project_iam_member.vm_secrets"]
+    given = {
+        address: re.findall(r'"(roles/[^"]+)"', body)
+        for address, body in grants.items()
+        if re.search(r"^  member\s*=.*(local\.server_sa|google_service_account\.server\.)", body, re.M)
+    }
+    assert given == {"google_project_iam_member.server": ["roles/logging.logWriter", "roles/monitoring.metricWriter"]}
+
+
+def test_the_deploy_may_act_as_every_account_a_machine_or_the_edge_runs_as() -> None:
+    """Without it Google Cloud refuses to create the machine, or to let the deploy sign in to it."""
+    accounts = {address.split(".")[1] for address in _stack_blocks("google_service_account")} - {"deploy"}
+    acts_as = _stack_blocks("_iam_member")["google_service_account_iam_member.deploy_acts_as"]
+    assert set(re.findall(r"=\s*google_service_account\.(\w+)\.name", acts_as)) == accounts
+    assert '"roles/iam.serviceAccountUser"' in acts_as and "local.deploy_sa" in acts_as
 
 
 def test_every_tier_candidate_is_a_harness_pair():
@@ -125,7 +209,7 @@ def test_the_startup_script_reports_the_commit_the_deploy_waits_for():
     assert _startup_result(3, A, previous=B) == f"failed {A}: rolled back to {B}"
     assert "guest-attributes/mh/boot" in startup and 'report "$(result "$status")"' in startup
     assert "--query-path mh/boot" in VM_SSH.read_text() and "result=$(vm_read)" in deploy
-    assert 'vm_await 1800 "ok $GITHUB_SHA" "failed $GITHUB_SHA*"' in deploy
+    assert 'vm_await "$left" "ok $GITHUB_SHA" "failed $GITHUB_SHA*"' in deploy
 
 
 def test_a_rollback_after_a_failed_smoke_task_names_the_failed_commit_and_ends_rolled_back_only_when_back():
@@ -389,8 +473,8 @@ def test_the_update_logs_in_until_the_vm_takes_the_jobs_key_and_starts_the_updat
         assert run.count("vm_startup") == 1, "the update itself is not in the retry loop"
     vm_ssh = VM_SSH.read_text()
     login = vm_ssh[vm_ssh.index("vm_login() {") : vm_ssh.index("\n}\n", vm_ssh.index("vm_login() {"))]
-    assert "for try in 1 2 3 4 5 6" in login and "vm_ssh true 120" in login and "systemd-run" not in login
-    assert "could not log in to the VM in 6 tries" in login
+    assert "tries=${1:-6}" in login and "vm_ssh true 120" in login and "systemd-run" not in login
+    assert "could not log in to the VM in $tries tries" in login
 
 
 def test_a_failed_smoke_task_puts_the_vm_back_before_the_edge_and_the_console_move():
@@ -429,26 +513,167 @@ def test_a_failed_smoke_task_puts_the_vm_back_before_the_edge_and_the_console_mo
     assert "steps.smoke.outcome" in issue and "rollback.txt" in issue and "steps.platform.outputs.applied" in issue
     assert "Task runs were not checked again after the VM went back." in issue
     # Each step that can run long has a limit, so a job that runs out never skips going back or the issue.
-    for name in ("drain running tasks before the VM is replaced", "run a smoke task through the deployed system"):
+    for name in ("drain the sandboxes before the VM is replaced", "run a smoke task through the deployed system"):
         assert "timeout-minutes:" in job.split(f"- name: {name}")[1].split("- name:")[0], name
     assert "timeout-minutes:" in rollback
     assert "BACK_WHY: ${{ steps.before.outputs.why }}" in issue and "The commit to go back to:" in issue
 
 
-def test_the_drain_waits_as_long_as_the_longest_task_may_run_and_the_job_leaves_room_for_it():
+def _deploy_steps() -> list[dict]:
+    """The deploy job's steps, as the workflow file lists them."""
+    import yaml
+
+    return yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())["jobs"]["deploy"]["steps"]
+
+
+def _drain_times(tmp_path: Path) -> dict[str, int]:
+    """What the step that works out the drain's times answers, in minutes: `wait` and `minutes`."""
+    outputs = tmp_path / "drain-outputs"
+    env = {**os.environ, "GITHUB_OUTPUT": str(outputs)}
+    script = _step_run("work out how long a drain may last")
+    subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, check=True)
+    return {name: int(value) for name, value in (line.split("=") for line in outputs.read_text().splitlines())}
+
+
+def test_the_drain_waits_as_long_as_the_longest_task_may_run_and_the_job_leaves_room_for_it(tmp_path: Path):
     """A drain cut short interrupts long tasks. The step's limit is longer than its own wait, so only the wait running
     out goes on to the apply, and the job's limit holds the wait and the rest of a deploy that goes back."""
     import yaml
 
     job = yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())["jobs"]["deploy"]
-    drain = next(step for step in job["steps"] if step.get("name") == "drain running tasks before the VM is replaced")
+    drain = next(step for step in job["steps"] if step.get("name") == "drain the sandboxes before the VM is replaced")
     profiles = json.loads((ROOT / "config" / "harness_profiles.json").read_text())["profiles"]
     longest = max(profile["max_minutes"] for profile in profiles.values())
-    assert "+ 10 ))" in drain["run"] and "ceiling=30" not in drain["run"]
+    assert _drain_times(tmp_path)["wait"] == longest + 10
+    assert drain["env"]["WAIT"] == "${{ steps.drain.outputs.wait }}" and "WAIT * 60" in drain["run"]
     assert drain["timeout-minutes"] > longest + 10 and "continue-on-error" not in drain
     assert drain["timeout-minutes"] + 150 <= job["timeout-minutes"] <= 360, (
         "the drain, a deploy that goes back, GitHub's most"
     )
+
+
+def test_the_drains_end_time_covers_its_wait_and_every_step_until_the_new_vms_boot_ends_it(tmp_path: Path):
+    """An end time before the VM restarted would start tasks on a VM about to stop. One long after it would keep Muxxy
+    from starting anything when the deploy could not end its drain."""
+    steps = _deploy_steps()
+    names = [step.get("name") for step in steps]
+    drain, booted = (
+        names.index("drain the sandboxes before the VM is replaced"),
+        names.index("wait for the VM to boot the commit"),
+    )
+    times = _drain_times(tmp_path)
+    # An in-place update restarts no VM, so its step never runs under a drain.
+    after = [step for step in steps[drain + 1 : booted + 1] if step["name"] != "update the running VM in place"]
+    assert len(after) == 3, "a new step before the boot has ended the drain takes time too"
+    left_after_the_wait = steps[drain]["timeout-minutes"] - times["wait"]
+    limits = [_limit_of_a_vm_that_boots(step) for step in after]
+    assert times["minutes"] == times["wait"] + left_after_the_wait + sum(limits), (
+        "a step's limit changed: change the minutes in the step that works out how long a drain may last"
+    )
+    assert 'drain.sh on $DRAIN_MINUTES"' in steps[drain]["run"]
+    assert steps[drain]["env"]["DRAIN_MINUTES"] == "${{ steps.drain.outputs.minutes }}"
+
+
+def _limit_of_a_vm_that_boots(step: dict) -> int:
+    """A step's limit in a deploy that stops the VM and starts it again, in minutes."""
+    either = re.fullmatch(
+        r"\$\{\{ steps\.release_plan\.outputs\.boots == 'true' && (\d+) \|\| \d+ \}\}", str(step["timeout-minutes"])
+    )
+    return int(either[1]) if either else step["timeout-minutes"]
+
+
+END_DRAIN = "end the drain of a deploy that stopped before the VM restarted"
+OVER = "tell the main server that this deploy is over"
+
+
+def test_a_deploy_that_fails_or_is_canceled_ends_its_drain():
+    """Only the new VM's boot ended a deploy's drain, so a deploy that stopped before it left Muxxy starting nothing."""
+    steps = _deploy_steps()
+    names = [step.get("name") for step in steps]
+    end = steps[names.index(END_DRAIN)]
+    assert end["if"] == "(failure() || cancelled()) && steps.draining.outcome != 'skipped'"
+    draining = [step["name"] for step in steps if step.get("id") == "draining"]
+    assert draining == ["drain the sandboxes before the VM is replaced"], "the one step that starts a drain"
+    assert [step["name"] for step in steps if "drain.sh on" in step.get("run", "")] == draining
+    assert "drain.sh off" in end["run"]
+    # It never fails the job further, and GitHub stops a canceled job's last steps after five minutes.
+    assert end["continue-on-error"] is True and end["timeout-minutes"] < 5
+    # Only the deploy's word that it is over comes after it, and the issue, which runs only once a step before failed.
+    assert names[names.index(END_DRAIN) + 1 :] == [OVER, "open an issue for the failed deploy"]
+    assert steps[-1]["if"] == "failure()"
+
+
+def test_ending_the_drain_tries_three_times_and_never_fails(tmp_path: Path):
+    run, calls = _run_step(tmp_path, END_DRAIN, {}, [f"ok {B}"])
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert sum("drain.sh off" in call for call in calls) == 3
+    assert "it ends by itself at its end time" in run.stdout
+
+
+@pytest.mark.parametrize(("given", "size"), [("", "e2-highmem-16"), ("n2-highmem-32", "n2-highmem-32")])
+def test_a_deploy_keeps_the_machine_type_the_main_server_runs_unless_it_is_given_one(
+    tmp_path: Path, given: str, size: str
+):
+    """Nothing but the person who starts a deploy by hand changes the main server's size, so no pass of the planner's,
+    and no ask left from before added servers, stops the tasks on it."""
+    run, calls = _run_size_step(tmp_path, given)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert (tmp_path / "outputs").read_text() == f"machine_type={size}\n"
+    assert not [call for call in calls if "ssh" in call], "the main server is asked nothing"
+
+
+def test_a_deploy_given_no_machine_type_of_google_clouds_stops_before_it_changes_anything(tmp_path: Path):
+    run, _calls = _run_size_step(tmp_path, "large; rm -rf /")
+    assert run.returncode == 1 and "is not a Compute Engine machine type" in run.stdout
+
+
+def _run_size_step(tmp_path: Path, given: str):
+    """Runs the step that works out the VM's size on a VM at e2-highmem-16. Returns the run and gcloud's calls."""
+    bin_dir, calls = tmp_path / "bin", tmp_path / "gcloud-calls"
+    bin_dir.mkdir()
+    calls.touch()
+    (bin_dir / "gcloud").write_text(f'#!/bin/bash\necho "$*" >>{calls}\necho e2-highmem-16\n')
+    (bin_dir / "gcloud").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "ZONE": "z",
+        "PROJECT": "p",
+        "GIVEN": given,
+        "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+    }
+    script = _step_run("work out the VM's size")
+    run = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    return run, calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("script", "args", "runs"),
+    [
+        ("drain.sh", ["on", "210"], "scheduler|drain|on|--minutes|210"),
+        ("drain.sh", ["on"], "scheduler|drain|on"),
+        ("drain.sh", ["off"], "scheduler|drain|off"),
+        ("drain.sh", ["off", "the deploy stopped"], "scheduler|drain|off|--reason|the deploy stopped"),
+        # The slots held, never the tasks that run: a task between its runs has no sandbox to wait for.
+        ("drain.sh", ["running"], "scheduler|sandboxes"),
+        ("servers.sh", [], "deploy|servers"),
+        ("servers.sh", ["--keys", "mh-server-1,mh-server-2"], "deploy|servers|--keys|mh-server-1,mh-server-2"),
+        ("servers.sh", ["--there", '{"mh-server-1": {}}'], 'deploy|servers|--there|{"mh-server-1": {}}'),
+        ("servers.sh", ["--over", "900"], "deploy|servers|--over|900"),
+    ],
+)
+def test_the_scripts_a_deploy_runs_on_the_vm_run_these_commands(
+    tmp_path: Path, script: str, args: list[str], runs: str
+):
+    (tmp_path / "env").write_text("MH_SERVICE_KEY=k\n")
+    (tmp_path / "sudo").write_text('#!/bin/bash\nshift 4\nIFS="|"\necho "$*"\n')
+    (tmp_path / "sudo").chmod(0o755)
+    text = (ROOT / "deploy" / "vm" / script).read_text()
+    assert ".venv/bin/mh" in text
+    text = text.replace("/etc/meta-harness/env", str(tmp_path / "env")).replace("/opt/meta-harness", str(tmp_path))
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    run = subprocess.run(["bash", "-c", text, script, *args], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stdout.strip()) == (0, runs), run.stderr
 
 
 def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time():
@@ -462,7 +687,8 @@ def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time(
     assert "systemctl start mh-postgres mh-temporal" in update
     assert update.index("swap_services") < update.index("restart mh-worker")
     # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
-    assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in update
+    assert "changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in services
+    assert "if egress_changed || ! verify_egress; then\n    restart mh-egress" in update
     assert "verify_egress" in update
     assert 'if gateway_changed; then\n    swap_gateway "$GW_REL"' in update
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
@@ -534,11 +760,14 @@ def test_terraform_init_is_tried_again_after_a_passing_storage_error():
 def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert deploy.count("for try in 1 2 3; do") == 8, (
-        "init and plan in both stacks, the edge's plan, the VM's size, the edge's commit to go back to, and the VM's "
-        "metadata after it went back"
+    assert deploy.count("for try in 1 2 3; do") == 10, (
+        "init and plan in both stacks, the edge's plan and the state it reads before it, the VM's size, the edge's "
+        "commit to go back to, the end of a stopped deploy's drain, and a deploy's word that it is over. The added "
+        "servers' plan has its own loop (tests/test_deploy_servers.py)"
     )
-    assert "for try in 1 2 3; do" in VM_SSH.read_text().split("vm_read() {")[1], "each read of the VM's report"
+    for reads in ("vm_read", "vm_servers", "vm_keep_commit"):
+        body = VM_SSH.read_text().split(f"\n{reads}() {{")[1].split("\n}")[0]
+        assert "for try in 1 2 3; do" in body, reads
 
 
 def test_a_deploy_blocked_by_a_failed_check_opens_an_issue_that_names_the_check():
@@ -554,31 +783,29 @@ def test_the_e2e_judges_a_starter_crash_after_a_completed_workflow_by_its_result
     assert '[ "$status" -eq 139 ] && grep -q' in stack
 
 
-def test_a_deploy_that_replaces_the_vm_drains_running_tasks_first():
-    """#99: so no new task starts on a VM about to go, and running ones finish, up to a ceiling."""
+def test_a_deploy_that_replaces_the_vm_drains_its_sandboxes_first():
+    """#99: so no new task starts on a VM about to go, and the sandboxes alive finish, up to a ceiling."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
     drain, apply = (
-        deploy.index("name: drain running tasks before the VM is replaced"),
+        deploy.index("name: drain the sandboxes before the VM is replaced"),
         deploy.index("name: move the VM to the commit"),
     )
     assert deploy.index("name: plan the VM's move to the commit") < drain < apply
     assert "if: steps.release_plan.outputs.replaced == 'true'" in deploy[drain:apply]
-    assert "drain.sh on" in deploy[drain:apply] and "max_minutes" in deploy[drain:apply]
-    assert "$GITHUB_STEP_SUMMARY" in deploy[drain:apply], "tasks interrupted past the ceiling are named"
+    assert "drain.sh on" in deploy[drain:apply]
+    assert "### Sandboxes the VM replacement interrupted" in deploy[drain:apply], "those past the ceiling are named"
+    assert "$GITHUB_STEP_SUMMARY" in deploy[drain:apply]
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
     assert 'drain.sh" off' in boot, "the new VM's boot ends the drain"
 
 
-def test_a_deploy_keeps_the_vms_size_unless_an_admin_asked_for_another():
-    """A merge once could move the VM back to the release stack's default size. Each deploy now plans the VM at the
-    size given to it, else the one an admin asked for on the Scale and cost page, else the one it runs."""
+def test_both_plans_of_the_vm_are_given_the_size_worked_out_before_them():
+    """A merge once could move the VM back to the release stack's default size."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
     size, plan = deploy.index("name: work out the VM's size"), deploy.index("name: plan the VM's move to the commit")
     assert size < plan
     step = deploy[size:plan]
     assert "GIVEN: ${{ inputs.machine_type }}" in step, "the input is read from the environment, never the script"
-    assert "deploy/vm/size.sh" in step and "machineType.basename()" in step
-    assert "size=${GIVEN:-${asked:-$runs}}" in step
     assert deploy.count('[ -n "$MACHINE_TYPE" ] && sizing=(-var "machine_type=$MACHINE_TYPE")') == 2, "both plans"
     assert deploy.count('"${sizing[@]}" && break') == 2
     assert "machine_type:" in deploy[: deploy.index("concurrency:")], "Run workflow takes a machine type"
@@ -666,11 +893,29 @@ def test_the_platform_stack_checks_the_project_number_it_is_given():
     assert "self.number == var.project_number" in platform
 
 
-def test_only_a_console_source_or_docs_change_skips_the_slow_checks():
+def test_a_change_to_documentation_alone_runs_no_check():
+    """A new line in AGENTS.md ran the console's and the control plane's tests (2026-12-24)."""
     scope, _ = _checks_scripts()
 
-    assert not scope.needs_slow_checks(["console/src/features/tasks/TaskPage.tsx", "console/src/theme.ts"])
-    assert not scope.needs_slow_checks(["docs/technical-design.md", "README.md", "console/src/api.ts", ""])
+    for paths in (["AGENTS.md"], ["README.md"], ["docs/technical-design.md", "AGENTS.md", ""]):
+        assert scope.scope(paths) == "docs", paths
+        assert set(scope.skips(paths)) == {name for name in _check_jobs() if not _whole(name)}, paths
+
+
+def test_no_test_reads_the_documentation_whose_change_runs_none():
+    """One that did would fail first on main, or on a later pull request that has nothing to do with it."""
+    read = re.compile(r'(?:\b(?:\w*ROOT|root)|parents\[\d\])\s*/\s*"(?:AGENTS\.md|README\.md|docs\b)')
+    readers = [
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("*.py") if read.search(path.read_text())
+    ]
+    assert not readers, f"checks_scope.py runs no check for these files, so no test may read them: {readers}"
+    for name in ("AGENTS.md", "README.md", "docs"):
+        assert read.search(f'(ROOT / "{name}").read_text()'), f"the search finds a read of {name}"
+
+
+def test_a_change_beside_the_consoles_source_and_docs_runs_the_checks():
+    scope, _ = _checks_scripts()
+
     # A dependency, a build setting, any service or image code, a workflow: the checks run.
     for path in (
         "console/package-lock.json",
@@ -682,8 +927,8 @@ def test_only_a_console_source_or_docs_change_skips_the_slow_checks():
         "config/models.json",
         "tests/test_edge.py",
     ):
-        assert scope.needs_slow_checks(["console/src/api.ts", path]), path
-    assert scope.needs_slow_checks([]), "with nothing to go on, the checks run"
+        assert scope.scope(["console/src/api.ts", "AGENTS.md", path]) == "run", path
+    assert scope.scope([]) == "run", "with nothing to go on, the checks run"
 
 
 def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
@@ -691,15 +936,9 @@ def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
     scope, _ = _checks_scripts()
 
     assert scope.scope(["console/src/features/config/SkillsView.tsx"]) == "console"
-    assert scope.scope(["console/src/api.ts", "docs/technical-design.md", "README.md"]) == "console"
-    assert scope.scope(["docs/technical-design.md"]) == "docs"
-    # AGENTS.md is read by a Python test, and any other file may change what one tests: they run.
-    assert scope.scope(["console/src/api.ts", "AGENTS.md"]) == "skip"
-    assert scope.scope(["console/src/api.ts", "src/meta_harness/planner/service.py"]) == "run"
+    assert scope.scope(["console/src/api.ts", "docs/technical-design.md", "README.md", "AGENTS.md"]) == "console"
     assert scope.scope(["console/package.json"]) == "run"
-    assert scope.scope([]) == "run"
     assert "console web app" not in scope.SKIPS["console"] and "control plane tests" in scope.SKIPS["console"]
-    assert set(scope.SKIPS["skip"]) == {"zero-cost end-to-end check", "sandbox runs this repo's checks"}
     workflow = (ROOT / ".github" / "workflows" / "control-plane.yml").read_text()
     console_job = workflow.split("  console-parts:", 1)[1].split("\n  console:", 1)[0]
     # Every test that reads the console's source runs there (tests/test_console_source_mark.py), and none skips.
@@ -881,6 +1120,19 @@ def test_an_optional_secret_is_nothing_when_missing_and_stops_the_boot_when_it_e
     )
     assert outage.returncode != 0 and "email=" not in outage.stdout
     assert "the optional secret MH_JIRA_EMAIL exists but could not be read" in outage.stderr
+
+
+@pytest.mark.parametrize(
+    ("answer", "key"), [('echo "NOT_FOUND" >&2; exit 1', ""), ('echo "a key of 32 characters or more"', "a key of 32")]
+)
+def test_the_main_server_learns_the_key_of_the_added_servers_once_the_deployment_has_one(tmp_path, answer, key):
+    """A deploy from before the platform stack made it writes an empty one, which means no added servers
+    (tests/run_service/test_sandbox_agent.py)."""
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    lines = "\n".join(line for line in boot.splitlines() if "servers_key" in line)
+    ran = _bash(_secret_functions(tmp_path, answer) + lines)
+    assert ran.returncode == 0 and ran.stdout.startswith(f"MH_SERVERS_KEY={key}"), ran.stderr
+    assert key or ran.stdout == "MH_SERVERS_KEY=\n"
 
 
 def test_the_boot_script_reads_no_secret_where_a_failure_would_go_unnoticed():
@@ -1129,14 +1381,35 @@ def _matrix(workflow: str, job: str) -> list[dict]:
 
 
 def test_the_control_plane_tests_split_the_suite_where_the_sandbox_check_does():
-    """Two parts side by side: the first names the folders the sandbox check's first Python part names, and the second
-    ignores exactly those, so a new folder runs in it without a change here."""
+    """Three parts side by side. The first two run, between them, the folders the sandbox check's first Python part
+    names, and the last ignores exactly those, so a new folder runs in it without a change here.
+
+    The planner's folder is most of what those folders take, so it is cut by file name: the first part runs the files
+    a pattern matches, with the other folders, and the second runs the planner's folder without them. Every file is
+    in one of the two, a new one included. As one part the folders ran up to a 15-minute limit, which stopped the part
+    four times on Dec 22, 2026 with no test failed."""
+    import fnmatch
+
     sandbox = dict(re.findall(r"- part: (\S+)\n\s+checks: (.+)", (WORKFLOWS / "e2e.yml").read_text()))
     named = sandbox["python-a"].split("uv run pytest -q -n auto ", 1)[1].split()
-    first, rest = _matrix("control-plane.yml", "test-parts")
-    assert first["tests"].split() == named
+    first, second, rest = _matrix("control-plane.yml", "test-parts")
+    # The same pattern, run by the first part and left out by the second. The first part names every other folder.
+    *others, pattern = first["tests"].split()
+    assert pattern.startswith("tests/planner/test_")
+    assert sorted([*others, "tests/planner"]) == sorted(named)
+    assert second["tests"] == f"tests/planner --ignore-glob={pattern}"
+    files = [f"tests/planner/{path.name}" for path in (ROOT / "tests/planner").glob("test_*.py")]
+    matched = [name for name in files if fnmatch.fnmatchcase(name, pattern)]
+    assert matched and len(matched) < len(files), "each part runs some of the planner's test files"
+    # The shell reads the pattern for the first part and pytest for the second. They agree on lowercase names.
+    assert all(name == name.lower() for name in files), "a planner test file's name is lowercase"
     assert rest["tests"] == " ".join(f"--ignore={folder}" for folder in named)
-    assert {first["data"], rest["data"]} == {"planner", "rest"}
+    # Each part keeps the lines its tests ran under a name of its own. One part runs the lint and the version check.
+    assert [part["data"] for part in (first, second, rest)] == ["planner", "planner-2", "rest"]
+    job = (WORKFLOWS / "control-plane.yml").read_text().split("  test-parts:", 1)[1].split("\n  test:", 1)[0]
+    assert job.count("matrix.data == 'planner'") == 2
+    # The step runs the tests unquoted, so the shell turns the first part's pattern into its files.
+    assert "uv run pytest -q -rs -n auto $COVER $TESTS | tee pytest.out" in job
 
 
 def test_the_coverage_report_runs_no_test_and_reads_what_the_test_parts_recorded():
@@ -1175,6 +1448,15 @@ def test_the_end_to_end_parts_run_every_step_once():
     result = (WORKFLOWS / "e2e.yml").read_text().split("\n  e2e:\n", 1)[1].split("\n  # The checks a task", 1)[0]
     assert "name: zero-cost end-to-end check" in result and "needs: [scope, e2e-parts]" in result
     assert '[ "$PARTS" = success ]' in result
+
+
+def test_only_the_end_to_end_server_step_runs_with_a_second_server():
+    """Production has none, so every other step has to run as it does: with no key for one and no limit of its own."""
+    script = (ROOT / "samples/temporal-run-task/e2e.sh").read_text()
+    before, server = script.split("\nif wanted server; then\n")
+    assert "export MH_SERVERS_KEY MH_MAX_SANDBOXES=" in server
+    assert "MH_SERVERS_KEY" not in before and "MH_MAX_SANDBOXES" not in before
+    assert server.count("\nif wanted ") == 0, "the settings last until the script ends"
 
 
 def test_the_e2e_script_refuses_a_step_it_does_not_have(tmp_path):
@@ -1225,22 +1507,31 @@ def test_the_sandbox_check_runs_only_for_a_change_to_what_it_proves():
         assert not scope.touches_the_sandbox(paths)
         assert scope.skips(paths) == ["sandbox runs this repo's checks"]
     # A scope that skips it already lists it once.
-    assert scope.skips(["console/src/api.ts", "AGENTS.md"]) == list(scope.SKIPS["skip"])
+    assert scope.skips(["console/src/api.ts", "AGENTS.md"]) == list(scope.SKIPS["console"])
 
 
-def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services():
+def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services(monkeypatch):
     """VL-14401: a sandbox on its run's internal network could reach the gateway and the control-plane services
     at the network's gateway address. One script holds the rule; the VM's boot and CI's end-to-end check run it,
     and the egress check proves it from inside a sandbox."""
+    from meta_harness.run_service.egress_check import guarded_ports
+
+    monkeypatch.delenv("MH_GUARDED_PORTS", raising=False)
+    services = [8301, 8302, 8303, 8304]
+    assert guarded_ports() == [8080, *services]
     script = (ROOT / "deploy/vm/host-firewall.sh").read_text()
     assert "-i br-+" in script and "--dst-type LOCAL --limit-iface-in" in script and "-j DROP" in script
     assert "8080,8301:8304" in script and "iptables -C" in script, "the rule is added once, however often boot runs"
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
-    assert boot.index("host-firewall.sh") < boot.index("systemctl enable mh-postgres"), (
+    assert boot.index('"$MH/deploy/vm/host-firewall.sh"') < boot.index("systemctl enable mh-postgres"), (
         "the rule is in place before a service starts"
     )
     e2e = (ROOT / ".github/workflows/e2e.yml").read_text()
     assert e2e.index("deploy/vm/host-firewall.sh") < e2e.index("run: make e2e")
+    firewall, checked = re.findall(r'MH_GUARDED_PORTS: "([^"]+)"', e2e)
+    assert firewall == checked
+    monkeypatch.setenv("MH_GUARDED_PORTS", checked)
+    assert guarded_ports() == [8099, *services], "CI uses its fake gateway and the same service ports as the VM"
     check = (ROOT / "src/meta_harness/run_service/egress_check.py").read_text()
     assert "guarded_ports()" in check and "host-firewall.sh" in check
 
@@ -1255,20 +1546,44 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
         named = [line.split("=", 1)[1] for line in unit.read_text().splitlines() if line.startswith("User=")]
         users[unit.stem] = named[0] if named else "root"
     assert {name for name, user in users.items() if user == "mh"} == {
-        "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate",
+        "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate", "mh-sandbox-agent",
     }  # fmt: skip
     assert {name for name, user in users.items() if user == "mh-svc"} == {
         "mh-planner@", "mh-tasks@", "mh-events@", "mh-scheduler@",
     }  # fmt: skip
-    assert users["mh-postgres"] == "root" and len(users) == 11
+    assert users["mh-postgres"] == "root" and len(users) == 12
     assert users["mh-gateway@"] == "root"
     assert "--user ${GATEWAY_USER}" in (UNITS / "mh-gateway@.service").read_text()
     services = (ROOT / "deploy/vm/services.sh").read_text()
     assert '"$(id -u mh-svc)" "$(id -g mh-svc)"' in services, "the container's user is mh-svc"
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
-    assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in boot
+    assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in services and "\nmh_user\n" in boot
     assert "docker mh-svc" not in boot.replace("gpasswd -d mh-svc docker", ""), "nothing adds mh-svc to docker"
     assert "grep -qx docker" in boot, "a boot stops when mh-svc is in the docker group"
+
+
+def test_nothing_starts_the_sandbox_agent_on_the_main_server():
+    """A deploy copies every unit file to the main server, where the worker uses Docker itself. The agent is for a
+    server that holds only task sandboxes, and that server's own boot starts it."""
+    agent = "mh-sandbox-agent"
+    for script in (ROOT / "deploy/vm").glob("*.sh"):
+        if script.name == "boot-server.sh":
+            continue
+        text = script.read_text()
+        assert agent not in text, f"{script.name} names the agent"
+        assert not re.search(r"systemctl [^\n]*mh-[\w-]*\*", text), f"{script.name} starts units by a pattern"
+    for unit in UNITS.glob("*.service"):
+        if unit.stem != agent:
+            assert agent not in unit.read_text(), f"{unit.name} brings the agent up with it"
+
+
+def test_the_sandbox_agent_listens_on_the_servers_private_address_alone():
+    unit = (UNITS / "mh-sandbox-agent.service").read_text()
+    assert "sandbox-agent serve --host ${MH_SERVER_ADDRESS} --port 8306\n" in unit
+    assert """ExecStartPre=/bin/sh -c 'test -n "$$MH_SERVER_ADDRESS"'\n""" in unit, "with none, it does not start"
+    assert "Restart=always\n" in unit
+    boot = (ROOT / "deploy/vm/boot.sh").read_text()
+    assert "MH_SERVER_ADDRESS" not in boot, "the main server has none, so the agent cannot start there by hand either"
 
 
 def test_the_planner_reads_an_images_programs_from_the_file_the_image_builder_writes():
@@ -1526,6 +1841,7 @@ elif args[0] == "run":
     labels = dict(l.partition("=")[::2] for l in flag("--label"))
     containers[name] = {"id": f"id{len(state['calls'])}", "labels": labels, "running": True, "open": 0}
     state["calls"].append(f"run {name}")
+    state["publish"] = flag("--publish")
 elif args[0] == "rename":
     containers[args[2]] = containers.pop(args[1])
     state["calls"].append(f"rename {args[1]} {args[2]}")
@@ -1558,7 +1874,10 @@ sys.exit(code)
 """
 
 
-def _stack(tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str = "github.com:443") -> str:
+def _stack(
+    tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str = "github.com:443", publish: str = "",
+    fails: bool = False,
+) -> str:  # fmt: skip
     """Runs stack.sh COMMAND against the stand-in docker; returns what it logged."""
     state = tmp_path / "state"
     bindir = tmp_path / "bin"
@@ -1576,6 +1895,7 @@ def _stack(tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str
         "EGRESS_ALLOW": allow,
         "WAIT_SECONDS": "2",
         "RETIRE_RECHECK_SECONDS": "0",
+        "EGRESS_CONTROL_PUBLISH": publish,
     }
     run = subprocess.run(
         ["bash", str(ROOT / "samples" / "temporal-run-task" / "stack.sh"), *command],
@@ -1583,7 +1903,7 @@ def _stack(tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str
         capture_output=True,
         text=True,
     )
-    assert run.returncode == 0, run.stdout + run.stderr
+    assert (run.returncode != 0) is fails, run.stdout + run.stderr
     return run.stdout
 
 
@@ -1604,6 +1924,22 @@ def test_start_egress_keeps_a_proxy_with_the_same_image_and_allowlist(tmp_path):
         "run mh-egress-proxy-next",
         "rename mh-egress-proxy-next mh-egress-proxy",
     ], "nothing replaced it"
+
+
+def test_the_control_listener_is_this_machines_alone_unless_the_server_gives_its_address(tmp_path):
+    _stack(tmp_path, "egress")
+    assert _docker_state(tmp_path)["publish"] == ["127.0.0.1::8091"], "as it has always been"
+    _stack(tmp_path, "egress", image_id="sha256:b", publish="10.10.1.2:8091-8099")
+    assert _docker_state(tmp_path)["publish"] == ["10.10.1.2:8091-8099:8091"], "a new proxy finds a port beside the old"
+
+
+@pytest.mark.parametrize(
+    "publish", ("0.0.0.0:8091-8099", ":8091", "8091", "10.10.1.2", "[::]:8091", "10.10.1.2:80 -v /:/x")
+)
+def test_the_control_listener_is_never_open_to_every_address(tmp_path, publish):
+    said = _stack(tmp_path, "egress", publish=publish, fails=True)
+    assert f"EGRESS_CONTROL_PUBLISH is {publish}. Set it to one address of this server" in said
+    assert _docker_state(tmp_path)["calls"] == [], "no proxy started"
 
 
 def test_a_new_proxy_starts_beside_the_old_one_and_takes_its_name_on_every_run_network(tmp_path):
@@ -1824,7 +2160,9 @@ def test_local_stage_names_are_not_taken_for_outside_images(tmp_path):
 
 
 def _boot_lines() -> list[str]:
-    text = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    """What a boot runs, on the main server or on one that holds only task sandboxes, and the functions both use."""
+    names = ("boot.sh", "boot-server.sh", "services.sh")
+    text = "\n".join((ROOT / "deploy" / "vm" / name).read_text() for name in names)
     return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
 
 
@@ -2050,8 +2388,9 @@ def _run_step(
     """Runs the step NAME from a folder laid out as the checkout, with stand-ins on PATH: gcloud, whose reads of the
     VM's report fail the first time and then answer REPORTS in turn (the last one again and again), whose SSH login
     works when LOGIN, whose other commands over SSH print SAYS and drop the connection, and whose metadata change
-    fails FAILS times; git, which fetches nothing and shows a startup script; and a sleep and a timeout that do not
-    wait. Returns the run and gcloud's calls; the step's outputs are in tmp_path/outputs."""
+    fails FAILS times; git, which fetches nothing and shows a startup script; a timeout that does not wait; and a
+    clock that only sleep moves, so a deadline passes after the same reads on any machine. Returns the run and
+    gcloud's calls; the step's outputs are in tmp_path/outputs."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     calls, reads, changes = tmp_path / "gcloud-calls", tmp_path / "reads", tmp_path / "changes"
@@ -2078,7 +2417,10 @@ esac
 """
     )
     (bin_dir / "git").write_text('#!/bin/bash\n[ "$1" = show ] && echo "the startup script of ${2%%:*}"\nexit 0\n')
-    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    clock = tmp_path / "clock"
+    clock.write_text("1000\n")
+    (bin_dir / "sleep").write_text(f"#!/bin/sh\necho $(($(cat {clock}) + $1)) >{clock}\n")
+    (bin_dir / "date").write_text(f'#!/bin/sh\n[ "$*" = +%s ] && exec cat {clock}\nexec /bin/date "$@"\n')
     (bin_dir / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
     for stub in bin_dir.iterdir():
         stub.chmod(0o755)
@@ -2117,6 +2459,56 @@ def test_going_back_waits_through_a_failed_read_and_a_dropped_connection_for_the
     assert f"--setenv=MH_ROLLBACK_TO={A}" in started[0] and "--setenv=MH_ROLLBACK_FOR=smoke" in started[0]
     assert sum("get-guest-attributes" in call for call in calls) == 4, "a failed read, an old report, running, done"
     assert not (tmp_path / "rollback.txt").exists()
+
+
+WAIT = "wait for the VM to boot the commit"
+
+
+def test_a_restart_on_the_commit_the_vm_ran_waits_for_its_new_boot(tmp_path: Path):
+    """The first change of machine type on production moved the VM and ended red. The report of the boot before
+    read "ok" for the commit, so the wait passed at once, and the smoke task ran one second into the boot."""
+    reports = [f"ok {B}", f"ok {B}", "running", "running", f"ok {B}"]
+    run, calls = _run_step(tmp_path, WAIT, {"BOOTED": "true"}, reports)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert f"the VM runs {B}" in run.stdout
+    assert (tmp_path / "outputs").read_text() == f"result=ok {B}\n"
+    # A read that failed and the old report twice are no new boot. Then running, read once by each wait, and done.
+    assert sum("get-guest-attributes" in call for call in calls) == 6
+
+
+def test_a_restart_whose_boot_fails_is_read_from_the_new_boot(tmp_path: Path):
+    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true"}, [f"ok {B}", "running", f"failed {B}"])
+    assert run.returncode == 1
+    assert f"the VM's boot failed (failed {B})" in run.stdout
+    assert (tmp_path / "outputs").read_text() == f"result=failed {B}\n"
+
+
+def test_a_report_that_never_changes_is_left_to_the_smoke_task(tmp_path: Path):
+    """The boot ended before the first read, or never began. The report cannot tell which, so the step fails
+    neither: it warns, and the smoke task runs."""
+    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true", "VM_BOOT_BEGINS_SECONDS": "10"}, [f"ok {B}"])
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert f"::warning::The VM's report still reads 'ok {B}' 5 minutes after the VM started again." in run.stdout
+    assert (tmp_path / "outputs").read_text() == f"result=ok {B}\n"
+
+
+@pytest.mark.parametrize(
+    ("booted", "reports", "reads"),
+    [
+        # Another commit ran before, so its report is already another one.
+        ("true", [f"ok {A}", "running", f"ok {B}"], 4),
+        # A replaced VM has no report until its startup script writes one.
+        ("true", ["running", f"ok {B}"], 3),
+        # An update in place starts no boot.
+        ("false", [f"ok {B}"], 2),
+    ],
+)
+def test_a_deploy_of_another_commit_and_an_update_in_place_read_the_report_no_more_often(
+    tmp_path: Path, booted: str, reports: list[str], reads: int
+):
+    run, calls = _run_step(tmp_path, WAIT, {"BOOTED": booted}, reports)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert sum("get-guest-attributes" in call for call in calls) == reads
 
 
 def test_going_back_that_did_not_finish_says_the_vm_still_runs_the_commit_that_failed(tmp_path: Path):
@@ -2168,12 +2560,13 @@ SMOKE = "run a smoke task through the deployed system"
         ("[smoke] no smoke task: the kill switch is on\n[smoke] exit 10\n", "true", 0, "skipped"),
         ("[smoke] no smoke task: the scheduler is draining\n[smoke] exit 11\n", "false", 0, "skipped"),
         ("[smoke] no smoke task: the scheduler is draining\n[smoke] exit 11\n", "true", 1, "skipped"),
+        ("[smoke] no smoke task: a person set the scheduler to drain\n[smoke] exit 12\n", "true", 0, "skipped"),
         ("[smoke] smoke task t-1 on m\n", "false", 1, "unknown"),
     ],
 )
 def test_the_smoke_step_says_whether_task_runs_were_checked(tmp_path, says, booted, code, result):
-    """Only a smoke task that ran and failed puts the VM back. A skip is reported, and after a VM boot a scheduler that
-    still drains keeps the edge and the console where they were."""
+    """Only a smoke task that ran and failed puts the VM back. A skip is reported, and after a VM boot a deploy's drain
+    that is still on keeps the edge and the console where they were. A person's drain is theirs to keep on."""
     run, _calls = _run_step(tmp_path, SMOKE, {"BOOTED": booted}, [f"ok {B}"], says=says)
     assert run.returncode == code, run.stdout + run.stderr
     assert f"result={result}" in (tmp_path / "outputs").read_text().splitlines()

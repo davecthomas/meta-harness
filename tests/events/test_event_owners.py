@@ -209,6 +209,30 @@ def test_a_change_every_console_shows_reaches_every_user_and_tells_them_nothing_
     assert [e["payload"]["note"] for e in _read(run, _user("root"), admin=True)] == ["the admin's own words"]
 
 
+def test_a_catalog_change_refreshes_every_console_but_only_admins_hear_the_model_notice() -> None:
+    run = f"run-{uuid.uuid4().hex[:8]}"
+    catalog = {"service_version": "3.3", "library_version": "4.22", "from_service_version": None}
+    notice = {
+        "model": "engine:old",
+        "standing": "deprecated",
+        "was": None,
+        "sunset_date": None,
+        "replacement": None,
+        "used_by": ["Plan a goal"],
+    }
+    _record(
+        new_event("model_catalog_changed", "planner", catalog, run_id=run),
+        new_event("model_standing_changed", "planner", notice, run_id=run),
+    )
+    ana, admin = _user("ana"), _user("root")
+    [change] = _changed(run, ana)
+    assert set(change) == LINE
+    assert (change["event_type"], change["changes"]) == ("model_catalog_changed", ["config", "needs"])
+    assert _read(run, ana) == []
+    assert [e["changes"] for e in _changed(run, admin, admin=True)] == [["config", "needs"], ["needs"]]
+    assert [e["payload"] for e in _read(run, admin, admin=True)] == [catalog, notice]
+
+
 def test_what_only_a_sysadmin_sees_is_told_to_a_sysadmin_alone():
     run = f"run-{uuid.uuid4().hex[:8]}"
     moved = {"signature": "meta_harness.planner:abc", "state": "filed", "from": "fixing", "reason": "x"}
@@ -226,6 +250,24 @@ def test_a_first_sign_in_is_told_to_a_sysadmin_alone_and_not_to_the_new_user():
     assert [e["payload"]["email"] for e in _read(run, _user("root"), admin=True)] == [pat]
     for user in (pat, _user("ana")):
         assert _changed(run, user) == [] and _read(run, user) == []
+
+
+def test_a_task_stopped_in_a_users_goal_is_told_to_every_sysadmin_as_it_happens_and_to_no_user():
+    """The Task Manager records it (supervisor/stops.py) naming the goal and its owner where the event service looks
+    for neither, so a sysadmin's open console hears of it. The owner hears of the task's own standing."""
+    ana, run = _user("ana"), f"run-{uuid.uuid4().hex[:8]}"
+    goal, task = _goal_with_a_task(ana)
+    stopped = {
+        "task": task,
+        "title": "Fix it",
+        "goal": goal,
+        "goal_owner": ana,
+        "cause": "failed",
+        "reason": "It failed.",
+    }
+    _record(new_event("task_stopped", "test", stopped, run_id=run, actor="supervisor"))
+    assert [line["changes"] for line in _changed(run, _user("root"), admin=True)] == [["needs"]]
+    assert _changed(run, ana) == [] and _changed(run, _user("bo")) == []
 
 
 def test_a_notice_coming_due_is_told_to_its_person_alone():

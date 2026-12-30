@@ -1,5 +1,7 @@
 // Created by the meta-harness in run t-2b069d4cd0f3:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { JSON_CODE, languageOfPath, SHELL, SHELL_WORD } from "./code/languages";
+import { codePart, languageOfOutput, linesFrom, numberedLines, type Part } from "./code/parts";
 import { callDuration, money, numberShort } from "./display";
 
 // How many lines of an output show before the rest folds away.
@@ -41,10 +43,36 @@ function field(args: Record<string, unknown>, key: string): string {
 }
 
 // A tool call as a person reads it: a command as it would be typed, a file tool with its file.
-export function callText(tool: string, value: unknown): string {
+export function callParts(tool: string, value: unknown): Part[] {
   const args = argsOf(value);
-  if (tool === "bash" && field(args, "command")) return `$ ${field(args, "command")}`;
-  return named(tool, args) ?? `${tool} ${short(value ?? {}, 160)}`;
+  if (tool === "bash" && field(args, "command")) return ["$ ", codePart(SHELL, field(args, "command"))];
+  const words = named(tool, args);
+  return words === null ? [`${tool} `, codePart(JSON_CODE, short(value ?? {}, 160))] : [words];
+}
+
+// A command that only prints one file, or some of its lines: cat, head, tail or sed -n. It may come after a cd, and go
+// through head, tail or cut -c, which leave each line a line of the file.
+const CD = /^\s*(?:cd [^\s;&|]+ ?(?:&&|;) ?)?/.source;
+const FILE = /([\w./@+-]*\w)/.source;
+const LIMITS = /(?: ?\| ?(?:(?:head|tail)(?: -(?:n ?)?[+-]?\d+)?|cut -c ?[\d,-]+))*\s*$/.source;
+const PRINTS = new RegExp(`${CD}(?:cat|(?:head|tail|sed -n)(?: (?:-[a-z]?\\d*|\\+?\\d+|(["']?)[\\d,$p]+\\1))*) ${FILE}${LIMITS}`);
+// A command that searches one file and numbers the lines it prints.
+const OPTIONS = /(?: (?:-\w*[ABCm] \d+|-[\w-]+(?:=\S+)?))*/.source;
+const NUMBERS = new RegExp(`${CD}(?:grep|rg)${OPTIONS} (?:-\\w*n\\w*(?: \\d+)?|--line-number)${OPTIONS} ${SHELL_WORD} ${FILE}${LIMITS}`);
+
+// What a call gives back, as its arguments name it: a file's lines, each after its number when `numbered`. No file when
+// they name none.
+export interface Shown {
+  file: string;
+  numbered: boolean;
+}
+
+export function fileShown(tool: string, value: unknown): Shown {
+  const args = argsOf(value);
+  if (tool === "read") return { file: field(args, "path"), numbered: false };
+  const command = tool === "bash" ? field(args, "command") : "";
+  const searched = NUMBERS.exec(command)?.[1];
+  return { file: searched ?? PRINTS.exec(command)?.[2] ?? "", numbered: searched !== undefined };
 }
 
 function named(tool: string, args: Record<string, unknown>): string | null {
@@ -67,21 +95,35 @@ export function callTitle(tool: string, value: unknown): string {
   return named(tool, args) ?? `${tool} ${short(value ?? {}, 120)}`;
 }
 
+// The arguments that hold a file's text, in the tools that change a file.
+const FILE_TEXT = new Set(["content", "oldText", "newText"]);
+
 // The whole call: a command as typed, or one `name: value` line for each other argument.
-export function callBody(tool: string, value: unknown): string {
+export function bodyParts(tool: string, value: unknown): Part[] {
   const args = argsOf(value);
   const command = field(args, "command");
-  if (tool === "bash" && command) return command;
+  if (tool === "bash" && command) return [codePart(SHELL, command)];
   const keys = Object.keys(args);
-  if (keys.length === 0) return sent(value).text;
-  return keys
-    .map((key) => {
-      const v = args[key];
-      if (typeof v === "string") return `${key}: ${v}`;
-      if (v && typeof v === "object") return `${key}:\n${JSON.stringify(v, null, 2).replace(/^/gm, "  ")}`;
-      return `${key}: ${String(v)}`;
-    })
-    .join("\n");
+  if (keys.length === 0) return [sent(value).text];
+  const language = languageOfPath(field(args, "path"));
+  return keys.flatMap((key, i): Part[] => {
+    const v = args[key];
+    const name = `${i ? "\n" : ""}${key}:`;
+    if (typeof v === "string") return FILE_TEXT.has(key) ? [`${name} `, codePart(language, v)] : [`${name} ${v}`];
+    if (v && typeof v === "object") return [`${name}\n`, codePart(JSON_CODE, JSON.stringify(v, null, 2), 0, Infinity, "  ")];
+    return [`${name} ${String(v)}`];
+  });
+}
+
+// What a call gave back as code, or the lines of it asked for: colored by the escape codes in it, as a diff, or as the
+// files its lines are from, which the output says itself or its call does (`shown`). Null for a failed call: what it
+// gave back is its error, never the file it asked for.
+export function outputParts({ first, rest, cut }: OutputText, shown: Shown | null, from = 0, to = Infinity, indent = ""): Part[] {
+  const lines = [...first, ...rest];
+  const text = lines.join("\n");
+  const language = languageOfOutput(text) || (shown && !shown.numbered ? languageOfPath(shown.file) : "");
+  const numbered = language || !shown ? null : numberedLines(lines, shown.numbered ? shown.file : "", cut > 0);
+  return linesFrom(numbered ?? [codePart(language, text)], from, to, indent);
 }
 
 export interface OutputText {
@@ -100,9 +142,35 @@ export function outputText(output: unknown): OutputText {
   return { first: all.slice(0, OUTPUT_LINES), rest: all.slice(OUTPUT_LINES), cut };
 }
 
-// A call's model, as <engine>:<model> when the event names the engine.
+// A call's model: the exact version that answered, and <engine>:<model> as it was asked for when the event names none.
 export function modelName(p: Record<string, any>): string {
-  return p.engine ? `${p.engine}:${p.model}` : String(p.model);
+  return p.model_version || (p.engine ? `${p.engine}:${p.model}` : String(p.model));
+}
+
+// The model call that made something, as an API serves it under `provenance` (src/meta_harness/call_provenance.py shown).
+// A text is "" when it is not known.
+export interface CallProvenance {
+  model_version: string;
+  model: string;
+  provider: string;
+  at: string;
+  request_id: string;
+  fell_back: boolean;
+}
+
+// The same facts of a model_call event, which holds them itself. Null for one from before events held them. A call that
+// failed can have its time alone.
+export function callOf(p: Record<string, any>): CallProvenance | null {
+  if (!p.model_version && !p.served_by && !p.request_id && !p.at) return null;
+  const served = String(p.served_by ?? "");
+  return {
+    model_version: String(p.model_version ?? ""),
+    model: served.slice(served.indexOf(":") + 1) || String(p.model ?? ""),
+    provider: String(p.provider ?? ""),
+    at: String(p.at ?? ""),
+    request_id: String(p.request_id ?? ""),
+    fell_back: p.fell_back === true,
+  };
 }
 
 // A model call as a line: its tokens, cost and time. A call that failed carries its error and no model.

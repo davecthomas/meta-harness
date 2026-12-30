@@ -1,5 +1,5 @@
-"""The Costs page counts each model call once: from the event that records its cost, or else from the gateway's
-own record of it, by the user and the repo that record names."""
+"""The Costs page counts each model call once: from the event that records its cost, or else, as for a call that
+failed, from the gateway's own record of it, by the user and the repo that record names."""
 
 import json
 import re
@@ -7,10 +7,10 @@ from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
+import psycopg
 import pytest
 
 from meta_harness import db, environment, migrations, spend, user_keys
-from meta_harness.config import ai_models
 from meta_harness.costs import gateway_source, model_source, store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,23 +40,41 @@ def test_a_call_an_event_records_and_a_runs_call_are_left_to_the_events():
     assert gateway_source.counted(_record("a", "talk"))
     assert not gateway_source.counted(_record("b", spend.RECORDED + "goal_drafted"))
     assert not gateway_source.counted(_record("c", "t-1", tag_run_id="t-1:run-1"))
+    assert not gateway_source.counted(_record("c", "t-1", tag_run_id="t-1:run-1", status="error"))
+    # No event holds what a failed call cost.
+    assert gateway_source.counted(_record("e", spend.RECORDED + "goal_drafted", status="error"))
+    assert gateway_source.counted(_record("f", "talk", status="error"))
     # From before Muxxy named what each call was for: it cannot be told from a call an event counted.
     assert not gateway_source.counted(_record("d", None))
     assert not gateway_source.counted({"event": "ai_api_call_cost", "workflow_id": "talk"})
 
 
-def test_a_call_reads_as_a_cost_of_its_user_repo_model_and_kind():
-    cost = gateway_source.cost_of(_record("a", "talk"), PEOPLE)
-    assert (cost.source, cost.item, cost.usd, cost.day) == ("model", "talk", Decimal("0.25"), DAY)
+@pytest.mark.parametrize(("job", "kind"), [("talk", "talk"), ("chatroom", "chatroom"), ("decision", "chatroom")])
+def test_a_call_reads_as_a_cost_of_its_user_repo_model_and_kind(job: str, kind: str) -> None:
+    cost = gateway_source.cost_of(_record("a", job), PEOPLE)
+    assert (cost.source, cost.item, cost.usd, cost.day) == ("model", kind, Decimal("0.25"), DAY)
+    assert cost.activity == job
     assert (cost.operator, cost.repo, cost.engine, cost.model) == (DAVE, "acme/web", "claude", "claude-sonnet-5-5")
     # Muxxy's own work, and an id no user has, are the deployment's.
     assert gateway_source.cost_of(_record("b", "embed", caller_id="meta-harness"), PEOPLE).operator == ""
     assert gateway_source.cost_of(_record("c", "write", caller_id="meta-harness:u-gone"), PEOPLE).operator == ""
 
 
-def test_every_job_has_a_kind():
-    jobs = {job.key for job in ai_models.JOBS} | {"speech", "embed"}
-    assert not jobs - set(gateway_source.KINDS), "give each new job its kind on the Costs page in KINDS"
+@pytest.mark.parametrize(
+    ("event", "item", "activity"),
+    [
+        ("goal_drafted", "planning", "write"),
+        ("issue_sized", "planning", "size"),
+        ("narrative_written", "narratives", "report"),
+        ("writing_checked", "writing", "clean_up"),
+    ],
+)
+def test_a_failed_call_is_a_cost_of_its_events_kind_and_activity(event: str, item: str, activity: str) -> None:
+    # The gateway names no model for a request no model answered.
+    failed = _record("a", spend.RECORDED + event, status="error", served_by=None)
+    cost = gateway_source.cost_of(failed, PEOPLE)
+    assert (cost.item, cost.activity, cost.usd) == (item, activity, Decimal("0.25"))
+    assert (cost.operator, cost.repo, cost.engine, cost.model) == (DAVE, "acme/web", "", "")
 
 
 def test_each_event_the_costs_page_counts_marks_the_calls_whose_cost_it_records():
@@ -123,6 +141,19 @@ def test_a_harvest_counts_each_unrecorded_call_once_by_its_user_and_repo(conn, t
     log.write_text(json.dumps(_record("talked", "talk")) + "\n")
     assert gateway_source.harvest(conn, str(log), PEOPLE) == 0
     assert store.total(conn, DAY, DAY, {}) == Decimal("1.00")
+
+
+def test_a_harvest_counts_a_failed_call_once_and_leaves_the_answered_one_to_its_event(
+    conn: psycopg.Connection, tmp_path: Path
+) -> None:
+    log = tmp_path / "cost-events.jsonl"
+    drafts = spend.RECORDED + "goal_drafted"
+    _write(log, _record("failed", drafts, status="error", total_usd="0.10"), _record("answered", drafts))
+
+    assert gateway_source.harvest(conn, str(log), PEOPLE) == 1
+    assert gateway_source.harvest(conn, str(log), PEOPLE) == 0
+    assert store.top(conn, DAY, DAY, "kind", {}, 10) == [("planning", Decimal("0.10"))]
+    assert store.top(conn, DAY, DAY, "activity", {}, 10) == [("write", Decimal("0.10"))]
 
 
 def test_no_cost_file_is_nothing_to_harvest(conn, tmp_path):

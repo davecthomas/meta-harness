@@ -1,6 +1,6 @@
 import { accessOf } from "../../access";
 import { api } from "../../api";
-import { shown } from "../../data";
+import { changed, shown } from "../../data";
 import { speechApi, type Talk } from "./api";
 import { converse, type Barred } from "./conversation";
 import { browserSound } from "./sound";
@@ -41,4 +41,5 @@ export const talk = converse({
     return socket;
   },
   sound: browserSound,
+  changed: (what) => void changed(what),
 });
