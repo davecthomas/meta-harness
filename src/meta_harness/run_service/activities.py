@@ -3134,7 +3134,12 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
     does. A failure of the work's goes to a fix run, as before. A stop that is not the work's is the base's, as a
     failure the base has too is: it is left out of failed and listed in stopped with its cause, so a merge whose
     every other check passed has passed, and the base's repair asks a person about it (planner/base_fix.py). The run
-    workflow takes the same steps for a passed answer as before, so this needs no patch."""
+    workflow takes the same steps for a passed answer as before, so this needs no patch.
+
+    A failure an outage of GitHub Actions may have caused, a partial one too, is left to the base's repair the same
+    way: it holds the check, runs it again on the base's newest commit once Actions is back, and what the check says
+    then decides. So no fix run is paid for GitHub's own failure. With that repair off (repairs is False) nobody would
+    run it again, so the failure stays the work's."""
     passed = sorted({r.name for r in runs if r.ended == code_hosts.PASSED})
     # As every reader of a commit's own checks counts them (failures.unpassed): a replaced check whose newer run is
     # here too is that run's, and one whose newer run is not here is a stop, which the base's repair has too.
@@ -3142,7 +3147,9 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
     failed = [r.name for r in others if r.ended == code_hosts.FAILED]
     stopped = [r for r in others if r.ended != code_hosts.FAILED]
     on_base = set(await _not_this_merges(request, failed)) if failed and repairs else set()
-    actions = checks_again.of_actions(await outside.health() if stopped else outside.Health())
+    systems = await outside.health() if others else outside.Health()
+    actions = checks_again.of_actions(systems)
+    back = systems.recovered_after(checks_again.ACTIONS, None)
     attempts, unread = await checks_again.attempts(request.repo, stopped)
     for run_id, _, err in unread:
         activity.logger.warning(
@@ -3156,11 +3163,15 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
 
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
-            return checks_again.of_run(run, on_base=run.name in on_base)
+            # One that ended before Actions came back is the outage's too, until it has run again.
+            held = {**actions, "actions_partial": True} if checks_again.ended_before(run, back) else actions
+            return checks_again.of_run(run, on_base=run.name in on_base, **(held if repairs else {}))
         usual = await _usual(request.repo, wait, run) if run.limit_seconds else None
         return checks_again.of_run(run, starts=starts[run.name], startable=False, usual_seconds=usual, **actions)
 
     answers = [(run, await ask(run)) for run in others]
+    if any(run.ended == code_hosts.FAILED and found.step == failures.WAIT_FOR_ACTIONS for run, found in answers):
+        await _repair_starts(request)
     state, _ = failures.of_checks(found for _, found in answers)
     # Each stop that goes to a person or waits for Actions; together they have the first cause of_checks names.
     left = [(run, found) for run, found in answers if found.cause]
@@ -3244,6 +3255,18 @@ async def _not_this_merges(request: MergeChecksRequest, failed: Collection[str])
         )
         return []
     return sorted(found)
+
+
+async def _repair_starts(request: MergeChecksRequest) -> None:
+    """Looks at the base, so that its repair has the checks this merge leaves to it whichever goal's sweep comes next.
+    A look that fails is made again by that sweep (planner/base_fix.py)."""
+    try:
+        await look_at_base(request.repo, request.base, request.task_id, "")
+    except Exception as err:  # noqa: BLE001 - what the merge's checks come to does not wait on the look
+        # These steps ask the code host and the database; their failing is most often one of those.
+        activity.logger.warning(
+            "wait_merge_checks: the base could not be looked at for its repair: %s", err, extra={"problem": "outside"}
+        )
 
 
 async def _rerunning_merge(request: MergeChecksRequest) -> bool:
