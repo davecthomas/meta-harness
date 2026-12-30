@@ -111,6 +111,15 @@ def test_a_check_that_keeps_stopping_during_actions_trouble_waits_then_goes_back
     assert found(drives_left=False).owner == "operator", "with Actions well, a person is asked"
 
 
+def test_a_failed_check_an_outage_may_have_caused_waits_then_goes_back_with_none_of_its_own_tries():
+    for left in (True, False):
+        waits = decide(_ready("checks_failed", True, outside="github_actions", drives_left=left))
+        assert (waits.owner, waits.system, waits.ask, waits.moves) == ("outside", "github_actions", "", ())
+    again = decide(_ready("checks_failed", True, drives_left=False, after_outside=True))
+    assert (again.owner, again.action, again.kind) == ("supervisor", "review", "retry_after_outside_review")
+    assert again.situation in UNCOUNTED_SITUATIONS, "none of the task's own tries"
+
+
 def test_a_failed_check_keeps_its_three_decisions():
     sent = decide(_ready("checks_failed", True))
     assert (sent.owner, sent.situation, sent.action, sent.kind) == (

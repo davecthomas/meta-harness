@@ -111,7 +111,7 @@ RECORDED = {
     ),
     "checks_stopped_outside": (
         "checks_stopped_outside",
-        "Console web app stopped while GitHub Actions was having trouble. (outside_system github_actions)",
+        "Console web app did not pass while GitHub Actions was having trouble. (outside_system github_actions)",
     ),
     "check_limit_low": (
         "check_limit_low",

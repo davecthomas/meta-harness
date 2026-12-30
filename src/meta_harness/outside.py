@@ -116,7 +116,7 @@ SYSTEMS: tuple[System, ...] = (
         "checks and merges are waiting",
         GITHUB_STATUS_URL,
         component="Actions",
-        slows="some checks may start late",
+        slows="some checks may be late",
     ),
     System(
         "github_api",
@@ -451,13 +451,15 @@ class Seen:
 @dataclass(frozen=True)
 class State:
     """Where one system stands. down: its work waits. trouble: its status page reports less than a full outage, so
-    work goes on and only what is stuck waits. since: when it went down, or when its trouble began. unsettled: it was
-    down, nothing has tried it for a whole window and nothing has worked since, so one piece of work may try it.
-    recovered_at: when it last came back, from an outage or from trouble."""
+    work goes on and only what is stuck waits. partial: that trouble is a partial outage, or what an outage eased to,
+    so what failed there may be the system's own failure (Health.fails). since: when it went down, or when its trouble
+    began. unsettled: it was down, nothing has tried it for a whole window and nothing has worked since, so one piece
+    of work may try it. recovered_at: when it last came back, from an outage or from trouble."""
 
     system: str
     down: bool = False
     trouble: bool = False
+    partial: bool = False
     since: float | None = None
     source: str = OBSERVED
     unsettled: bool = False
@@ -489,6 +491,12 @@ class Health(dict[str, State]):
         """Whether its status page reports trouble short of an outage. False while it is down, which says more."""
         state = self.of(system)
         return state.trouble and not state.down
+
+    def fails(self, system: "str | System | None") -> bool:
+        """Whether what failed there may be the system's own failure: it is down, or it has a partial outage or one that
+        is easing. A check that failed then says nothing about the work, so nobody pays to fix it."""
+        state = self.of(system)
+        return state.down or state.partial
 
     def down(self) -> list[Down]:
         """The systems that are down, longest first."""
@@ -600,6 +608,8 @@ _shared_unread = False
 # The parts of GitHub its status page last said are down, and those it said have trouble.
 _page_down: set[str] = set()
 _page_trouble: set[str] = set()
+# Those of the second whose trouble is a partial outage.
+_page_partial: set[str] = set()
 # The systems down, and those with trouble, at the watch's last reading, each with whether it was down; None before
 # its first.
 _watched: frozenset[tuple[str, bool]] | None = None
@@ -621,6 +631,7 @@ def forget() -> None:
         _shared_at.clear()
         _page_down.clear()
         _page_trouble.clear()
+        _page_partial.clear()
     _emit = _read_events = _remote = _watched = None
     _shared_unread = False
 
@@ -788,12 +799,16 @@ async def health(now: float | None = None) -> Health:
     listed = {system.id: page[system.component] for system in SYSTEMS if system.component in page}
     full = {system for system, status in listed.items() if status == github_status.MAJOR_OUTAGE}
     some = set(listed) - full
+    partly = {system for system, status in listed.items() if status == github_status.PARTIAL_OUTAGE}
     with _lock:
+        # An outage that eases to less trouble is not over: what failed in it may still be read, so it counts as a
+        # partial one until the page lists the part no more.
+        partly |= some & (_page_down | _page_partial)
         changes = (
             (STATUS_PAGE, "its status page reports a major outage", full - _page_down, _page_down - full),
             (TROUBLE, "its status page reports trouble", some - _page_trouble, _page_trouble - some),
         )
-        for kept, reads in ((_page_down, full), (_page_trouble, some)):
+        for kept, reads in ((_page_down, full), (_page_trouble, some), (_page_partial, partly)):
             kept.clear()
             kept.update(reads)
     # What began is recorded before what ended, so trouble that became an outage does not read as a recovery.
@@ -812,10 +827,17 @@ async def health(now: float | None = None) -> Health:
     for system in some:
         before = found.of(system)
         if before.source == OBSERVED and (before.down or before.unsettled):
-            found[system] = replace(before, trouble=True)
+            found[system] = replace(before, trouble=True, partial=system in partly)
             continue
         since = before.since if before.trouble and before.since is not None else now
-        found[system] = State(system, trouble=True, since=since, source=STATUS_PAGE, recovered_at=before.recovered_at)
+        found[system] = State(
+            system,
+            trouble=True,
+            partial=system in partly,
+            since=since,
+            source=STATUS_PAGE,
+            recovered_at=before.recovered_at,
+        )
     for system, state in list(found.items()):
         # The page's word is live: a part it no longer lists is up, whatever an old event says. Recorded once, so the
         # time it came back stays where it is at the next reading.
@@ -823,7 +845,7 @@ async def health(now: float | None = None) -> Health:
             continue
         if state.trouble:
             _ended(system, TROUBLE)
-            state = found[system] = replace(state, trouble=False)
+            state = found[system] = replace(state, trouble=False, partial=False)
         if state.source == STATUS_PAGE and state.since is not None:
             if state.down:
                 _ended(system, STATUS_PAGE)
@@ -907,13 +929,14 @@ def health_now() -> Health:
     # Inside a loop the status page cannot be awaited from here: what was observed and last read is the answer.
     found = observed()
     with _lock:
-        full, some = set(_page_down), set(_page_trouble)
+        full, some, partly = set(_page_down), set(_page_trouble), set(_page_partial)
     for system in full:
         before = found.of(system)
         found[system] = State(system, down=True, since=before.since or time.time(), source=STATUS_PAGE)
     for system in some - {state.system for state in found.values() if state.down}:
         before = found.of(system)
-        found[system] = replace(before, trouble=True, since=before.since or time.time(), source=STATUS_PAGE)
+        since = before.since or time.time()
+        found[system] = replace(before, trouble=True, partial=system in partly, since=since, source=STATUS_PAGE)
     return found
 
 
