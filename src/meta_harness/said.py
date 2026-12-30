@@ -1361,6 +1361,8 @@ _FOUND = {
     "inherited": "passed, apart from checks that were already failing on the default branch",
     # A merge commit's checks that stopped, where no failure was the work's: the default branch's repair has them.
     "stopped": "passed, apart from checks that stopped before they finished",
+    # A merge commit's checks that stopped or failed during trouble at GitHub Actions: they run again once it is over.
+    "outside": "passed, apart from checks that did not pass while GitHub Actions was having trouble",
     # A task that only reviews runs its review on failed checks too (run_service/workflows.py REVIEWED).
     "failed": "failed",
 }

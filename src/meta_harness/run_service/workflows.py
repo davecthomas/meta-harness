@@ -2873,10 +2873,18 @@ class RunTask:
                 # did for the base's failures, and the same steps run for a passed answer as before, so a recorded
                 # history replays as it ran and this needs no patch.
                 left = [*checks.inherited, *(check.name for check in checks.stopped)]
+                # During trouble at GitHub Actions nobody knows yet whether the merge broke them.
+                troubled = checks.cause == failures.CHECKS_STOPPED_OUTSIDE
                 if left:
                     # Said, so a merge whose deploy the base had already broken or that stopped is not read as live.
-                    found = f"passed, except {', '.join(left)}, which this merge did not break"
-                state = "inherited" if checks.inherited else "stopped" if checks.stopped else checks.state
+                    why = (
+                        "which did not pass while GitHub Actions was having trouble"
+                        if troubled
+                        else "which this merge did not break"
+                    )
+                    found = f"passed, except {', '.join(left)}, {why}"
+                state = "stopped" if checks.stopped else checks.state
+                state = "inherited" if checks.inherited else "outside" if troubled else state
                 self._because("merged", found=state)
                 return "merged", f"{reason}; the merge commit's checks: {found}"
             if checks.state == "pending":

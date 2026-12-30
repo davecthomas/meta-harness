@@ -33,6 +33,12 @@ def _task(cause: str) -> dict:
     }
 
 
+def _said(cause: str) -> str:
+    """How its sentence starts. During trouble at GitHub Actions a check that failed waits as one that stopped does, so
+    the sentence is true of both."""
+    return "Console web app " + ("did not pass" if cause == failures.CHECKS_STOPPED_OUTSIDE else "stopped")
+
+
 def _no_findings(*texts: str) -> None:
     for text in texts:
         assert "finding" not in text.lower() and "review still" not in text.lower(), text
@@ -43,7 +49,7 @@ def test_its_card_says_what_stopped_and_how_it_goes_on(cause: str):
     card = explain.diagnose(_task(cause))
 
     assert card["kind"] == cause and card["summary"] == explain.CHECK_SUMMARIES[cause]
-    assert card["cause"].startswith("Console web app stopped")
+    assert card["cause"].startswith(_said(cause))
     _no_findings(card["summary"], card["cause"], card["fix"])
 
 
@@ -70,7 +76,7 @@ def test_what_it_needs_of_a_person_is_the_step_that_lifts_its_cause():
 def test_its_issue_is_told_what_stopped(cause: str):
     told = tracker_progress.told_for(_task(cause))
 
-    assert told is not None and told.comment.startswith("A pull request is open. Console web app stopped")
+    assert told is not None and told.comment.startswith(f"A pull request is open. {_said(cause)}")
     _no_findings(told.comment)
 
 
