@@ -112,7 +112,7 @@ const JOBS: [string, string][] = [
   ["clean_up", "Clean up text"],
   ["health_issue", "Summarize System health problems"],
   ["health_check", "Check a System health problem"],
-  ["similar_goals", "Find similar goals"],
+  ["similar_goals", "Search goals"],
   ["talk_find", "Match what a person asks for"],
   ["talk", "Talk with Muxxy"],
 ];

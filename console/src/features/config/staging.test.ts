@@ -6,7 +6,7 @@ test("a refused save's reason that names a job lands on that job's row", () => {
   expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
   expect(reasonTarget("ai_models", doc, "Size an issue names a model twice. Remove the repeat")).toBe("job:size");
   expect(reasonTarget("ai_models", doc, "Size an issue uses claude:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:size");
-  expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:similar_goals");
+  expect(reasonTarget("ai_models", doc, "Search goals uses openai:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:similar_goals");
   expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
   expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
 });

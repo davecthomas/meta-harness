@@ -14,8 +14,7 @@ specs and narratives. Each needs its words before Muxxy can find it by voice.
   `acts_as_api.py`, `aside_api.py`, `base_fix.py`, `budget_api.py`, `cancel_issues.py`, `close_removed.py`,
   `enrich.py`, `fix_issue.py`, `goal_changes.py`, `goal_cleanup.py`, `issue_finder.py`, `narratives.py`,
   `needs.py`, `next_steps.py`, `overview.py`, `plan_api.py`, `ready_api.py`, `restart_checks_api.py`,
-  `similar_goals.py`, `sizing_api.py`, `spec_files.py`, `specs.py`, `undo_split.py`,
-  `unstick_api.py` and `watch.py`, all under `src/meta_harness/planner`.
+  `sizing_api.py`, `spec_files.py`, `specs.py`, `undo_split.py`, `unstick_api.py` and `watch.py`, all under `src/meta_harness/planner`.
 - **`says` uses the console's words**, starting from the sentence of the console command that runs the route
   (`console/src/features/goals/goalCommands.ts`, `planCommands.ts`, `issueCommands.ts` and `needCommands.ts`).
 - **An issue is said by its ref or its title.** Each route that acts on one of a goal's issues (run-anyway, split,
@@ -46,7 +45,7 @@ src/meta_harness/planner/goal_changes.py, src/meta_harness/planner/goal_cleanup.
 src/meta_harness/planner/issue_finder.py, src/meta_harness/planner/narratives.py, src/meta_harness/planner/needs.py,
 src/meta_harness/planner/next_steps.py, src/meta_harness/planner/overview.py, src/meta_harness/planner/plan_api.py,
 src/meta_harness/planner/ready_api.py, src/meta_harness/planner/restart_checks_api.py,
-src/meta_harness/planner/similar_goals.py, src/meta_harness/planner/sizing_api.py,
+src/meta_harness/planner/sizing_api.py,
 src/meta_harness/planner/spec_files.py, src/meta_harness/planner/specs.py,
 src/meta_harness/planner/undo_split.py, src/meta_harness/planner/unstick_api.py, src/meta_harness/planner/watch.py,
 tests/spoken_waiting/planner_parts.txt, tests/planner

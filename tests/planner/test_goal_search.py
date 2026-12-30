@@ -8,11 +8,12 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import goal_rows
 from meta_harness import db, owners, work
-from meta_harness.config import ai_models
+from meta_harness.config import ai_models, kinds
 from meta_harness.planner import goal_search, planning
 from meta_harness.planner.service import create_app
 
@@ -48,6 +49,13 @@ class Gateway(httpx.AsyncBaseTransport):
 World = tuple[TestClient, Events, Gateway]
 
 
+def _planner(events: Events, gateway: Gateway) -> FastAPI:
+    return create_app(
+        events, FakeTracker(), FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={"edge-key": "edge"},
+        sweep_seconds=0, titler=_no_title, gateway_transport=gateway,
+    )  # fmt: skip
+
+
 @pytest.fixture
 def world(migrated, registry, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:  # noqa: F811
     """The planner with no goal another test left, for an operator's key and for users through the edge."""
@@ -56,11 +64,7 @@ def world(migrated, registry, monkeypatch: pytest.MonkeyPatch) -> Iterator[World
     with db.connect(autocommit=True) as conn:
         conn.execute("TRUNCATE planner.goal CASCADE")
     events, gateway = Events(), Gateway()
-    app = create_app(
-        events, FakeTracker(), FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={"edge-key": "edge"},
-        sweep_seconds=0, titler=_no_title, gateway_transport=gateway,
-    )  # fmt: skip
-    with TestClient(app) as client:
+    with TestClient(_planner(events, gateway)) as client:
         yield client, events, gateway
     work.Work.from_request(None).begin()
 
@@ -288,7 +292,7 @@ def test_a_search_the_gateway_fails_says_why_and_the_next_one_works(world: World
 
 
 @pytest.mark.db
-def test_a_search_with_no_model_says_who_picks_one_and_the_similar_goals_switch_does_not_turn_it_off(
+def test_a_search_with_no_model_says_who_picks_one_and_a_saved_switch_that_is_off_is_ignored(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, _, gateway = world
@@ -318,6 +322,59 @@ def test_a_person_can_say_a_search_of_their_goals(world: World) -> None:
     entry = next(e for e in client.get("/v1/spoken").json()["entries"] if e["id"] == "GET /v1/goals")
     assert entry["takes"]["q"] == {"kind": "words"} and not entry["changes"]
     assert {"find goals about {q}", "search my goals for {q}"} <= set(entry["phrases"])
+
+
+# What a planning configuration may hold beside the model, from when it was saved: as it was served, and as no check
+# would take it.
+LEFT = [
+    pytest.param({}, id="the model alone"),
+    pytest.param({"enabled": True, "cutoff": 0.7, "most": 3}, id="beside other values"),
+    pytest.param({"enabled": "no", "cutoff": 7, "most": None}, id="beside values that mean nothing"),
+]
+
+
+@pytest.mark.parametrize("left", LEFT)
+def test_the_searchs_model_is_the_saved_one_whatever_is_saved_beside_it(
+    monkeypatch: pytest.MonkeyPatch, left: dict[str, Any]
+) -> None:
+    saved = {**kinds.seed_planning(), "similar_goals": {"model": "voyage:voyage-4", **left}}
+    monkeypatch.setattr(planning, "settings", lambda: saved)
+    assert kinds.check_planning(saved) == []
+    goal_search.check_settings()
+    assert goal_search.embedding_model() == "voyage:voyage-4"
+
+
+def test_a_configuration_that_names_no_model_uses_the_deployments(monkeypatch: pytest.MonkeyPatch) -> None:
+    shipped = kinds.seed_planning()
+    assert shipped["similar_goals"] == {"model": SMALL}
+    monkeypatch.setattr(planning, "settings", lambda: {k: v for k, v in shipped.items() if k != "similar_goals"})
+    goal_search.check_settings()
+    assert goal_search.embedding_model() == SMALL
+
+
+@pytest.mark.parametrize(
+    ("setting", "says"),
+    [
+        ("openai", "similar_goals must be an object"),
+        ({"model": "nope"}, "similar_goals.model must be <engine>:<model>"),
+        ({"model": 5}, "similar_goals.model must be <engine>:<model>"),
+    ],
+)
+def test_a_planning_configuration_with_a_model_the_search_cannot_use_says_what_to_write(
+    setting: object, says: str
+) -> None:
+    reasons = kinds.check_planning({**kinds.seed_planning(), "similar_goals": setting})
+    assert len(reasons) == 1 and reasons[0].startswith(says)
+
+
+@pytest.mark.parametrize("model", ["", "nope"])
+def test_the_planner_does_not_start_without_a_model_to_search_with(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
+    saved = {**kinds.seed_planning(), "similar_goals": {"model": model}}
+    monkeypatch.setattr(planning, "settings", lambda: saved)
+    with pytest.raises(RuntimeError, match="similar_goals.model must"):
+        goal_search.check_settings()
+    with pytest.raises(RuntimeError, match="similar_goals.model must"):
+        _planner(Events(), Gateway())
 
 
 @pytest.mark.parametrize(

@@ -18,6 +18,7 @@ from typing import get_args
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from meta_harness import spoken
@@ -40,7 +41,7 @@ PARTS_MODULES = frozenset(
     for name in (
         "acts_as_api aside_api base_fix budget_api cancel_issues close_removed enrich fix_issue goal_changes "
         "goal_cleanup issue_finder narratives needs next_steps overview plan_api ready_api restart_checks_api "
-        "similar_goals sizing_api spec_draft spec_files specs undo_split unstick_api watch"
+        "sizing_api spec_draft spec_files specs undo_split unstick_api watch"
     ).split()
 )
 ADMIN_MODULES = frozenset(
@@ -230,6 +231,17 @@ def test_the_waiting_lists_name_real_routes() -> None:
         for name in LISTS
     }
     assert {name: sorted(waiting(name) - real[name]) for name in LISTS} == {name: [] for name in LISTS}
+
+
+@pytest.mark.parametrize(
+    "line", ["POST /v1/goals/similar", "POST /v1/goals/similar/answer", "GET /v1/goals/similar/shown"]
+)
+def test_the_similar_goals_routes_are_gone_and_no_one_can_ask_for_one(line: str) -> None:
+    client = TestClient(apps()["planner"])
+    method, path = line.split()
+    assert client.request(method, path, headers={"Authorization": "Bearer op-key"}).status_code in (404, 405)
+    assert line not in {each for _, route in every_route() for each in lines(route)}
+    assert line not in {entry["id"] for entry in client.get("/v1/spoken").json()["entries"]}
 
 
 def test_every_entry_follows_the_phrase_rules() -> None:

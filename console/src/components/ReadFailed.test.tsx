@@ -7,7 +7,6 @@ import { api, type IssueProgress } from "../api";
 import { SupervisorHealth } from "../features/overview/SupervisorHealth";
 import { Overview, TodaySpend } from "../features/overview/Overview";
 import { Activity } from "../features/repos/Activity";
-import { SimilarShown } from "../features/performance/SimilarShown";
 import { WhatsLeft } from "../features/goals/WhatsLeft";
 import { SetAsideIssues } from "../features/goals/SetAside";
 import { Checks, useChecks } from "../features/tasks/Checks";
@@ -116,7 +115,6 @@ test.each<[string, () => Promise<HTMLElement>]>([
   ["the Task Manager's state", () => (failReads(), draw(<SupervisorHealth />), screen.findByTestId("read-failed"))],
   ["the pull requests", () => (failReads(), draw(<Activity />), screen.findByTestId("read-failed"))],
   ["today's spend", () => (failReads(), draw(<TodaySpend />), screen.findByTestId("read-failed"))],
-  ["the similar goals shown", () => (failReads(), draw(<SimilarShown />), screen.findByTestId("read-failed"))],
   ["what an ended goal leaves", () => (failReads(), draw(<WhatsLeft goalId="g-1" ended followUp tracker="GitHub" />), screen.findByTestId("read-failed"))],
   ["what a goal set aside", () => (failReads(), draw(<SetAsideIssues goalId="g-1" issues={[]} readOnly={false} onChanged={() => undefined} />), screen.findByTestId("read-failed"))],
   [

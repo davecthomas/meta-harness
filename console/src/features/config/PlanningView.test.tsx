@@ -1,17 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { theme } from "../../theme";
 import { PlanningView } from "./PlanningView";
 import { reasonTarget } from "./staging";
-
-// The Similar goals row lists the embedding models it picks from: answered here, so no read is left retrying
-// after a test ends.
-beforeEach(() => {
-  vi.stubGlobal("fetch", () =>
-    Promise.resolve(new Response(JSON.stringify({ models: [{ name: "openai:text-embedding-3-small" }] }), { status: 200, headers: { "Content-Type": "application/json" } })));
-});
-afterEach(() => vi.unstubAllGlobals());
 
 const DOC = { candidate: "harness:pi-plan/claude:claude-opus-5-5", max_usd: "3.00", goals: "all", max_issues: 60, issue_chars: 4000 };
 
@@ -67,14 +59,10 @@ test("a refused save's reason shows on the setting it is about", () => {
   expect(reasonTarget("planning", DOC, "goals must be one of all, from_description")).toBe("goals");
 });
 
-test("the Similar goals tip says what New goal shows, and does not name the planner", async () => {
-  show();
-  fireEvent.mouseEnter(screen.getByRole("button", { name: "What Similar goals is" }));
-  const tip = (await screen.findByRole("tooltip")).textContent ?? "";
-  // New goal shows the open goals while a person writes; the planner plays no part.
-  expect(tip).toMatch(/New goal/);
-  expect(tip).toMatch(/open goals/);
-  expect(tip).not.toMatch(/planner/i);
+test("a saved document that still holds the similar goals values draws no setting for them", () => {
+  show({ ...DOC, similar_goals: { enabled: true, model: "openai:text-embedding-3-small", cutoff: 0.7, most: 3 } });
+  expect(screen.getByText("Every goal")).toBeTruthy();
+  expect(screen.queryByText(/similar/i)).toBeNull();
 });
 
 test("every name on the planning tab has an info tip with text", () => {

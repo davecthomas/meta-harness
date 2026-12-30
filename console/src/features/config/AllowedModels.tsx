@@ -254,7 +254,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
                 onClick={() => setKind(k === kind ? null : k)}>{TYPES[k]} {number(choices(selected, k).length)}</Button>
             ))}
             <ModelHelp about="Model types and counts">
-              Text models write replies. Embeddings help find similar goals. Voice handles speech. Classifiers pick a coding tier.
+              Text models write replies. Embeddings find goals by meaning. Voice handles speech. Classifiers pick a coding tier.
               Counts cover usable selections across all providers. A model can count for several types. Retired models don't count.
             </ModelHelp>
           </Group>

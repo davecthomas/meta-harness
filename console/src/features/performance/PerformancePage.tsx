@@ -7,7 +7,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { api, type CostFilter, type Costs } from "../../api";
-import { SimilarShown } from "./SimilarShown";
 import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, usePageTitle } from "../../components/ui";
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
@@ -132,7 +131,7 @@ export function costLabel(key: string, costs: Pick<Costs, "labels" | "group_by">
   return key;
 }
 
-// Performance: the AI costs of the work, with the key numbers, the goals' costs and the similar goals shown.
+// Performance: the AI costs of the work, with the key numbers and the goals' costs.
 // The cloud bill is the deployment's, so it is on the sysadmin's Costs page, with every user's AI cost.
 export function PerformancePage() {
   usePageTitle("Performance");
@@ -152,7 +151,6 @@ export function PerformancePage() {
           </>
         )}
       />
-      <SimilarShown />
     </>
   );
 }

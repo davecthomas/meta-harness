@@ -17,7 +17,7 @@ const UNUSED: CatalogModel = { ...OLD, model: "oldest", name: "a:oldest", standi
 const ROWS: ModelReplacement[] = [
   { model: UNUSED, used_by: [], choices: [] },
   { model: OLD, used_by: ["Size an issue", "Plan a goal"], choices: [NEXT, { ...NEXT, name: "a:unpriced", selectable: false }, OLD, UNUSED] },
-  { model: { ...OLD, name: "a:embed", standing: "deprecated", kinds: ["embedding"], sunset_date: null }, used_by: ["Find similar goals"],
+  { model: { ...OLD, name: "a:embed", standing: "deprecated", kinds: ["embedding"], sunset_date: null }, used_by: ["Search goals"],
     choices: [{ ...NEXT, name: "a:search", kinds: ["embedding"] }] },
 ];
 
@@ -87,7 +87,7 @@ test("an unused removal is explicit, and the embedding warning and input-only pr
   fireEvent.change(screen.getByLabelText("Replace a:embed"), { target: { value: "a:search" } });
   expect(screen.getByText("$3.00 in")).toBeTruthy();
   expect(screen.getByText("→ $4.00 in")).toBeTruthy();
-  expect(screen.getByText(/next search rebuilds embeddings.*similarity cut-off/)).toBeTruthy();
+  expect(screen.getByText(/first search after the switch rebuilds the embeddings of every goal it looks through.*takes longer and costs more/)).toBeTruthy();
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Replace models" }));
   await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith("/v1/config/ai-models/replace", expect.objectContaining({

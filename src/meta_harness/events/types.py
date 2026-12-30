@@ -2297,9 +2297,8 @@ REGISTRY: list[EventType] = [
         )
         for name in ("app_connected", "app_disconnected")
     ),
-    # New goal showed an operator an open goal like the one they were writing, or the operator said what it is
-    # (planner/similar_goals.py). answer: shown, opened, not_duplicate, same_work, different. The cut-off is
-    # set from these. The new goal's description is never recorded.
+    # New goal showed a person an open goal like the one they were writing, or the person said what it is. answer:
+    # shown, opened, not_duplicate, same_work, different. No service writes it now, and the recorded ones stay readable.
     EventType(
         "goal_similarity_judged",
         1,

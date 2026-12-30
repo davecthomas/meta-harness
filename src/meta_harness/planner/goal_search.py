@@ -1,12 +1,13 @@
 """How close each goal is to a text, by meaning, and the goals closest to a search.
 
 The Goals page's search, and Talk with Muxxy's, is the goal list with a text (`GET /v1/goals?q=`): the route reads
-every goal the list would show, and `closest` ranks them. New goal's similar goals check (similar_goals.py) ranks a
-person's open goals with the same `compare`.
+every goal the list would show, and `closest` ranks them.
 
 A goal is compared by its title and its description, as one vector kept in `planner.goal_embedding`. It is made the
 first time the goal is compared, and again when that text or the model changes, so a search of goals seen before
 embeds only its own words (docs/technical-design.md, "Goals page").
+
+The model is the planning configuration's `similar_goals.model`, which the AI models page's job "Search goals" sets.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import math
+import re
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
@@ -21,13 +23,51 @@ import httpx
 from psycopg.rows import dict_row
 
 from meta_harness import ai, db, work
+from meta_harness.config import kinds
+from meta_harness.planner import planning
 
 # How many goals a search gives back.
 MOST = 10
 # The longest text a search takes.
 SEARCH_CHARS = 200
+MODEL_PATTERN = re.compile(r"^[a-z0-9-]+:[A-Za-z0-9._-]+$")
 
 Goal = dict[str, Any]
+
+
+def check(document: dict[str, Any]) -> list[str]:
+    """Problems with the model the planning configuration names in `similar_goals`. Any other value there is ignored,
+    since a saved configuration may hold some."""
+    setting = document.get("similar_goals", {})
+    if not isinstance(setting, dict):
+        return ["similar_goals must be an object: it names the embedding model that finds goals"]
+    model = setting.get("model", "")
+    if model and (not isinstance(model, str) or not MODEL_PATTERN.match(model)):
+        return ["similar_goals.model must be <engine>:<model>, an embedding model the HTTP Gateway serves"]
+    return []
+
+
+def _setting() -> dict[str, Any]:
+    """The planning configuration's `similar_goals`, over the deployment's own (config/planner.json): a planning
+    configuration saved before this setting has none, and uses the deployment's."""
+    seed = kinds.seed_planning().get("similar_goals") or {}
+    return {**seed, **(planning.settings().get("similar_goals") or {})}
+
+
+def embedding_model() -> str:
+    """The model a search compares goals with, as engine:model. Empty when none is named, which `closest` says."""
+    return str(_setting().get("model") or "")
+
+
+def check_settings() -> None:
+    """Raises RuntimeError unless an embedding model is named: another model costs differently, so none is
+    assumed."""
+    setting = _setting()
+    problems = check({"similar_goals": setting})
+    if not setting.get("model"):
+        problems.append("similar_goals.model must name an embedding model, as <engine>:<model>")
+    if problems:
+        raise RuntimeError(f"the planning configuration's similar_goals is not usable: {'; '.join(problems)}")
 
 
 class Kept(NamedTuple):

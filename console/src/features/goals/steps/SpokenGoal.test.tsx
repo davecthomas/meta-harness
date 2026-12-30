@@ -5,10 +5,10 @@ import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { AccessProvider, useServedAccess } from "../../../access";
 import { theme } from "../../../theme";
+import { fakeTime, pass } from "../../../testClock";
 import { FORM_QUIET_MS } from "../../speech/conversation";
 import { fakeTalk, type FakeSocket } from "../../speech/fakeTalk";
 import { NewGoal } from "../NewGoal";
-import { MIN_CHARS, WAIT_MS } from "../SimilarGoals";
 
 // New goal filled in by a spoken conversation: what the planner's `fill` frames do to the page, and what the page
 // tells it. Each goes through the page's own controls, so these tests read the page as a person sees it.
@@ -254,41 +254,26 @@ test("a described goal goes on while its labels are still being read, and the fo
   expect(field(form, "label")).toMatchObject({ step: 4, choices: [], reading: true, needed: false });
 });
 
-test("a save asks about a similar goal in the form, and the answer lets the same save go on", async () => {
+test("a save by voice asks nothing first and looks for no similar goals, however long the description waits", async () => {
+  fakeTime();
   const created: Row[] = [];
-  const similar = { goal_id: "g-9", title: "Export runs", since: "2026-12-01T00:00:00Z", score: 0.9, status: "active" };
-  let full = true;
+  const sends: string[] = [];
   stub(created, (url, init) => {
-    if (url === "/v1/goals/similar") return respond({ goals: [similar] });
-    // The first save fails, a moment after it is sent.
-    if (url !== "/v1/goals" || init?.method !== "POST" || !full) return null;
-    full = false;
-    return new Promise((done) => setTimeout(done, 40)).then(() => respond({ detail: "You have 3 open goals. End one first." }, 409));
+    if ((init?.method ?? "GET") !== "GET") sends.push(url);
+    return null;
   });
   const { fill } = await talk();
   await fill({ source: "describe" });
   await fill({ repos: ["acme/web"], statement: LONG });
-  expect(LONG.length).toBeGreaterThan(MIN_CHARS);
-  await screen.findByTestId("similar-goals", {}, { timeout: WAIT_MS + 3000 });
-  await fill({}, "Continue");
+  await pass(5000);
+  const { form } = await fill({}, "Continue");
+  expect(form.asks).toBe("");
+  expect(form.buttons.filter((one: Row) => one.answers)).toEqual([]);
 
-  const { form, why } = await fill({}, "Save", true);
-  expect(why).toBe("");
-  expect(form.asks).toBe('Is this the same work as "Export runs"?');
-  expect(form.buttons.filter((one: Row) => one.answers).map((one: Row) => one.label)).toEqual(["Yes, same work", "No, different"]);
-  expect(button(form, "Save")).toBeUndefined();
-  expect(created).toHaveLength(0);
-
-  // The answer waits for the save it let go on, so a failure of it is told.
-  const answer = await fill({}, "No, different");
-  expect(answer).toMatchObject({ pressed: true, form: { asks: "" } });
-  expect(answer.why).toContain("You have 3 open goals. End one first.");
-  expect(created).toHaveLength(0);
-
-  // Saved again, it does not ask twice.
   expect(await fill({}, "Save", true)).toMatchObject({ pressed: true, why: "", form: null });
   expect(created).toHaveLength(1);
   expect(created[0]).toMatchObject({ statement: LONG, start: false });
+  expect(sends.filter((url) => url.startsWith("/v1/goals"))).toEqual(["/v1/goals/title", "/v1/goals"]);
 });
 
 test("New goal gives its form, and makes the reads it needs, only while a conversation is on", async () => {

@@ -42,7 +42,6 @@ import { api, type IssueSource, type Tracker, type UserSettings } from "../../ap
 import { NeedButton, type Need } from "./needActions";
 import { startsWhen } from "./goalsToWaitFor";
 import { aiWriting } from "../../components/AiWriting";
-import { useSimilarGoals } from "./SimilarGoals";
 import { ImproveGoal, useImprove } from "./ImproveGoal";
 import { useSpecDraft } from "./SpecDraft";
 import { ConnectButton } from "../github/GitHubConnect";
@@ -514,8 +513,6 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
   // Why Save cannot be pressed: what the goal lacks, or a wait, which only a start can hold.
   const saveHeld = lacking ?? (waits ? SAVE_CANNOT_WAIT : null);
 
-  const similar = useSimilarGoals(statement);
-
   // The GitHub permission the goal's issues need before it starts, asked of the server from their Paths, and why
   // it could not be asked. The person gives the permission in another tab, so the form stays. The store reads the
   // connection again when it changes, and the need is asked again.
@@ -633,26 +630,18 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
     return goal.id;
   }
 
-  // The save the last press began, which the similar goal question's answer lets go on.
-  const saving = useRef<Promise<WhyNot>>(Promise.resolve(null));
   // Saves the goal and opens its page: started for Save and start, else Save. Resolves why it was not saved, or null.
-  function save(started: boolean): Promise<WhyNot> {
+  async function save(started: boolean): Promise<WhyNot> {
     // A press tries again, so the last failure no longer stands.
     setError(null);
-    saving.current = (async () => {
-      // A similar open goal still showing is asked about once, before the goal is made.
-      if (!(await similar.beforeSave())) return null;
-      let id: string | null = null;
-      const failed = await saver.outcome(async (run) => {
-        id = await create(started, run);
-      }, started ? "start" : "save");
-      if (!id) return failed ? failureText(failed) : started ? lacking : saveHeld;
-      similar.saved(id);
-      unsaved.release();
-      navigate(`/goals/${id}`);
-      return null;
-    })();
-    return saving.current;
+    let id: string | null = null;
+    const failed = await saver.outcome(async (run) => {
+      id = await create(started, run);
+    }, started ? "start" : "save");
+    if (!id) return failed ? failureText(failed) : started ? lacking : saveHeld;
+    unsaved.release();
+    navigate(`/goals/${id}`);
+    return null;
   }
 
   const dirty = Boolean(source || statementOwn || label.trim() || refs.length || spec);
@@ -740,7 +729,6 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
                   <Anchor component="button" type="button" size="sm" onClick={() => (source === "issues" ? setAgain((n) => n + 1) : draftFromRefs(refs))}>Try again</Anchor>
                 </Text>
               )}
-              {similar.panel}
               {source === "spec" && specDraft.element}
               <ImproveGoal statement={statement} improve={improve} />
     </>
@@ -799,9 +787,8 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
           onStep={go}
           onContinue={answer}
           improve={improve}
-          similar={similar}
           startLabel={startLabel}
-          save={lastStep ? { run: save, held: saveHeld, startHeld: lacking, busy: saver.busy || sender.busy, last: () => saving.current } : null}
+          save={lastStep ? { run: save, held: saveHeld, startHeld: lacking, busy: saver.busy || sender.busy } : null}
         />
       )}
       {/* The goal's title is the page's title: "New goal" until one is written from what the goal is. */}
@@ -933,7 +920,6 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
                   Muxxy could not check which GitHub permissions these issues need: {permissionUnread}. You can still save. If one is missing, the goal's page shows a button to give it.
                 </Text>
               )}
-              {similar.question}
               {(saver.failed || shownError) && (
                 <Alert color="red" title={saver.failed && !saver.failed.answered ? "Muxxy may have saved the goal" : "The goal was not saved"} data-testid="goal-not-saved">
                   {/* A failed save says what to do next: after no answer, check before saving again. */}
