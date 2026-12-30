@@ -169,7 +169,7 @@ const AI_MODEL_JOBS = {
     { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: true },
     { key: "pr_review", name: "Review a pull request", does: "Reads a task's pull request and gives a verdict with findings.", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
-    { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },
+    { key: "similar_goals", name: "Search goals", does: "Turns a search and each goal's title and description into numbers, to find the goals closest in meaning", tool: "", fallback: false, optional: false, many: false },
   ].map((job) => ({ ...job, catalog: job.key === "similar_goals" ? "embedding" : "completions" })),
   to_replace: [{ model: CATALOG.models[2], used_by: ["Report on work", "the classifiers"], choices: [CATALOG.models[1], CATALOG.models[0]] }],
 };
@@ -451,7 +451,7 @@ const SCALE = {
   by_servers: { rows: [0, 1, 2].map(scaleCost), now: scaleCost(2), pick: 1, other_per_month: 188.48, unpriced: "" },
 };
 
-// The Performance page's key numbers, each goal's cost, and the goals New goal showed as similar.
+// The Performance page's key numbers and each goal's cost.
 function performance(q: URLSearchParams) {
   const both = (average: number, median: number, count: number) => ({ average, median, count });
   return {
@@ -467,7 +467,6 @@ const GOAL_COSTS = {
     { goal_id: "g-2", title: "Held stalled goal", status: "stalled", total: 12, parts: { planning: 2, task: 10 } },
   ],
 };
-const SIMILAR = { cutoff: 0.82, model: EMBEDDING, shown: [{ goal_id: "g-2", title: "Held stalled goal", score: 0.87, answer: "started anyway", new_goal_id: "g-1", by: "operator@example.com", at: NOW }] };
 
 // The goal types as the planner serves them, each with its card in New goal's step 1.
 const GOAL_TYPES = [
@@ -551,7 +550,6 @@ export function answer(world: World, url: URL): unknown {
     const running = gone.length ? [{ task_id: "t-2", title: "Held unresolved task", repo: "o/r", status: "review_unresolved", pr_url: "https://github.com/o/r/pull/8" }] : [];
     return { removed: gone, added: repos.filter((r) => r !== "o/r"), running, not_started: [], plan: "now", why: null, planning_usd: "5.00", refused: repos.length ? [] : ["a goal needs at least one repo: pick one"] };
   }
-  if (path === "/v1/goals/similar/shown") return SIMILAR;
   if (path === "/v1/performance") return performance(q);
   if (path === "/v1/costs") return costs(q);
   if (path === "/v1/costs/goals") return { from: q.get("from"), to: q.get("to"), ...GOAL_COSTS };

@@ -120,11 +120,25 @@ def test_the_page_lists_each_job_once_and_every_model_the_gateway_knows(monkeypa
     body = client.get("/v1/config/ai-models").json()
     assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
     assert {j["key"]: j["catalog"] for j in body["jobs"]} == {j.key: j.catalog for j in ai_models.JOBS}
+    # The key is the one a saved document holds. The page shows the name.
+    assert ai_models.seed()["jobs"]["similar_goals"]["models"]
+    assert next(j["name"] for j in body["jobs"] if j["key"] == "similar_goals") == "Search goals"
     issue = next(j for j in body["jobs"] if j["key"] == "health_issue")
     assert issue["many"] and issue["fallback"] and issue["optional"]
     assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(
         body["known"]
     )
+
+
+@pytest.mark.usefixtures("extra_model_providers")
+def test_the_embedding_models_are_listed_for_the_setting_and_are_only_embedding_models() -> None:
+    from meta_harness.config.models import catalog, embedding_catalog
+
+    found = [m["name"] for m in embedding_catalog()]
+
+    assert "openai:text-embedding-3-small" in found and "voyage:voyage-4" in found
+    assert all(":" in name for name in found) and found == sorted(found, key=lambda n: tuple(n.split(":", 1)))
+    assert not set(found) & {m["name"] for m in catalog()}, "a completions model is not an embedding model"
 
 
 def test_a_job_with_no_model_leaves_the_services_own_setting_alone():

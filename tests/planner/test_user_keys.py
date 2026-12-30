@@ -214,8 +214,8 @@ def test_the_keys_needed_are_for_the_providers_the_configured_models_use(keys, m
         shown = keys[0].get("/v1/me/keys", headers=_as(_user("ana"))).json()["keys"]
         return [k["provider"] for k in shown if k["needed"]]
 
-    # The router's classifiers run on the user's keys, Jev on TypeSafe's. Similar goals are the deployment's to
-    # pay for, so Google's key is not asked for.
+    # The router's classifiers run on the user's keys, Jev on TypeSafe's. A search of goals is the deployment's
+    # to pay for, so Google's key is not asked for.
     assert asked_for() == ["anthropic", "openai", "typesafe"]
     models["jobs"]["write"] = {"models": ["google-gemini:w"]}
     assert asked_for() == ["anthropic", "openai", "google", "typesafe"]

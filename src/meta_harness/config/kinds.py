@@ -174,9 +174,9 @@ def check_planning(document: dict[str, Any], others: dict[str, dict[str, Any]] |
         value = document.get(key, 1)
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             reasons.append(f"{key} must be a whole number above 0: how many {what}")
-    from meta_harness.planner import later_work, narratives, overview, similar_goals, split_rule, voice
+    from meta_harness.planner import goal_search, later_work, narratives, overview, split_rule, voice
 
-    reasons += similar_goals.check(document)
+    reasons += goal_search.check(document)
     reasons += split_rule.check(document)
     reasons += later_work.check(document)
     reasons += voice.check(document)

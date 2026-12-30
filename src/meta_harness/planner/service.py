@@ -177,7 +177,6 @@ from meta_harness.planner import (
     suggestions,
     updates,
     goal_search,
-    similar_goals,
     talk_catalog,
     sizing_api,
     spec_draft,
@@ -2278,7 +2277,7 @@ def create_app(
     github_user.check_settings()
     overview.check_settings()
     narratives.check_settings()
-    similar_goals.check_settings()
+    goal_search.check_settings()
     talk_catalog.check_settings()
     writing_rules.check_settings()
     findings.check_settings()
@@ -3630,7 +3629,7 @@ def create_app(
         # and a search holds no thread while the model answers.
         if not (words := q.strip()):
             return await run_in_threadpool(page)
-        model = await run_in_threadpool(lambda: str(similar_goals.settings().get("model") or ""))
+        model = await run_in_threadpool(goal_search.embedding_model)
         found = await goal_search.closest(words, await run_in_threadpool(everyone), model, gateway_transport)
         shown = await run_in_threadpool(rows, [goal for _, goal in found])
         near = [{**goal, "similarity": similarity} for goal, (similarity, _) in zip(shown, found, strict=True)]
@@ -4674,7 +4673,6 @@ def create_app(
     acts_as_api.register(app, operator, load, events, github_transport)
     watch.register(app, operator, load, events, look_at_once, served)
     self_healing.register(app, operator, tasks)
-    similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
 
     def open_goals() -> list[dict]:

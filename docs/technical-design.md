@@ -307,8 +307,7 @@ models (`planner/key_check.py`). It runs none.
 
 The HTTP Gateway, `ai-api-unified-http`, is a service that gives any program ai-api-unified over HTTP. pi and its
 client are written in TypeScript, so they cannot load the Python library. The planner, the Task Manager and the
-worker's writing pass also use the gateway for single model calls. The Goals page's search and the similar goals
-check use it for embeddings.
+worker's writing pass also use the gateway for single model calls. The Goals page's search uses it for embeddings.
 
 **Why Muxxy uses it.** An agent needs a model, but code in its sandbox must never hold a provider key. The gateway
 holds the keys and gives each run limited access in their place.
@@ -1444,18 +1443,6 @@ chosen, and a described goal gets its title from its description on Continue. Te
 written over. Choosing another source clears panel 3. A sentence above the buttons says what each Save button does
 next.
 
-While the description is written, New goal shows the open goals most like it, so the same work is not planned twice
-(`planner/similar_goals.py`, `goals/SimilarGoals.tsx`). Two seconds after typing stops, when the description has 40
-characters or more, `POST /v1/goals/similar` embeds it through `ai.embed` and compares it by cosine similarity with
-each open goal (`store.OPEN_GOAL_STATUSES`). A goal's vector is kept in
-`planner.goal_embedding`, and is made again when the goal's text or the model changes. Up to `most` goals (3) at or
-above `cutoff` (0.70) show under the description, each with its score, Open it and Not a duplicate. Saving while a
-row shows asks once whether the closest goal is the same work. Nothing blocks the save, and a check that fails says
-so in one line. Each goal shown and each answer is a `goal_similarity_judged` event, without the description's text.
-The Performance page lists them (`GET /v1/goals/similar/shown`, `SimilarShown.tsx`), so an admin can set the cut-off
-from the answers. The settings are the planning configuration's `similar_goals`: `enabled`, `model`, `cutoff` and
-`most`. A bad value, or no model, stops the planner at startup. The model is the AI models job "Find similar goals".
-
 ### Goal types
 
 `planner/goal_types.py` holds one definition for each kind of goal, in the order New goal's step 1 offers them:
@@ -1581,8 +1568,8 @@ review", "Improved: ready to build" and "Planned").
 `service.rows` gives each row, and so do the other answers with a goal row: create, pause, Build this plan, Plan this
 document, cancel, complete, reopen and raise budget (`goal_types.as_served`). A short list of goals reads the columns
 the questions need (`goal_types.ASKED_COLUMNS`) and serves each goal's `started_at`, `stage`, `ending` and
-`ending_said` beside its status (`goal_types.stage_and_ending`): the search, similar goals, a repo's running goals, a
-goal started from What's left and next steps' started goals. The console's `goalStatus` draws each of them from the
+`ending_said` beside its status (`goal_types.stage_and_ending`): the search, a repo's running goals, a goal started
+from What's left and next steps' started goals. The console's `goalStatus` draws each of them from the
 `ending` the planner serves, and works out none itself, so a goal that stopped after its plan reads Planned
 everywhere. The planner serves no ending for a goal that ended its work: its status, `met` or `canceled`, says how
 it ended.
@@ -6199,9 +6186,10 @@ read. It answers the 10 closest, the closest first, as the list's own rows with 
 with each goal's title and description by cosine. One `ai.embed` call, under the asker's own `Work`, embeds the text
 and each goal with no vector of its text as it is now by the current model. The module keeps new vectors in
 `planner.goal_embedding` as the deployment's work, since a person may read a goal they may not change. The model is
-the job "Find similar goals", and that check's `enabled` switch does not turn search off. New goal's similar goals
-check ranks goals with the same module. With `q`, the route reads the database on worker threads and holds none of
-them while it waits for the gateway.
+the AI models job "Search goals" (key `similar_goals`). A job with none uses `similar_goals.model` in the planning
+configuration, then in `config/planner.json`. The planner does not start with no model, or with one that is no
+`<engine>:<model>` (`goal_search.check_settings`). With `q`, the route reads the database on worker threads and holds
+none of them while it waits for the gateway.
 
 The search is in the address (`?q=`). It runs once typing pauses, or on Enter, which also repeats the search shown.
 With no status picked, it looks through every goal and the tabs show All. A picked status and Only mine narrow it.

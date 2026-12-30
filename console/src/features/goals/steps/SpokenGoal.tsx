@@ -12,7 +12,6 @@ import { checkKeys, finder } from "../issueFinder";
 import type { Improve } from "../ImproveGoal";
 import { useLabelSuggestions } from "../LabelField";
 import { pickOf, pullOf } from "../PullRequestPick";
-import type { Similar } from "../SimilarGoals";
 import { specOf } from "../SpecField";
 import { offers, questionOf, type Card, type Source } from "./sources";
 import type { GoalForm } from "./useGoalForm";
@@ -27,13 +26,12 @@ const DESCRIPTION_MAX = 4000;
 const TITLE_MAX = 80;
 
 // What the page saves with: null before the last step shows its Save buttons. held, startHeld: why Save and the start
-// button cannot be pressed. last: the save a press began, which waits while the page asks about a similar goal.
+// button cannot be pressed.
 export interface Saving {
   run: (started: boolean) => Promise<WhyNot>;
   held: string | null;
   startHeld: string | null;
   busy: boolean;
-  last: () => Promise<WhyNot>;
 }
 
 export function SpokenGoal(props: {
@@ -64,11 +62,10 @@ export function SpokenGoal(props: {
   onStep: (next: number) => void;
   onContinue: (step: number) => void;
   improve: Improve;
-  similar: Similar;
   startLabel: string;
   save: Saving | null;
 }): null {
-  const { form, step, lacks, trackers, similar, improve, save } = props;
+  const { form, step, lacks, trackers, improve, save } = props;
   const { source, watching, chosen, tracker, trackerSettings, asked, untracked, statement, title, budget } = form;
   const pulled = source === "pull_request";
   const selfHealing = source === "self_healing";
@@ -363,31 +360,13 @@ export function SpokenGoal(props: {
       },
     });
   }
-  // While the page asks about a similar goal, its answers are what can be pressed.
-  if (similar.asks) {
-    for (const { label, press, goesOn: saves } of similar.answers) {
-      buttons.push({
-        label,
-        why: null,
-        answers: true,
-        press: () => {
-          press();
-          return saves && save ? save.last() : null;
-        },
-      });
-    }
-  } else if (save) {
+  if (save) {
     const saver = (label: string, started: boolean, held: string | null) =>
       buttons.push({
         label,
         why: save.busy ? "Muxxy is saving the goal now." : held,
         asks: true,
-        press: () => {
-          // A save that waits for the page's question is answered by the question.
-          const asks = similar.asksFirst();
-          const saved = save.run(started);
-          return asks ? null : saved;
-        },
+        press: () => save.run(started),
       });
     if (!watching) saver("Save", false, save.held);
     saver(props.startLabel, true, save.startHeld);
@@ -404,7 +383,7 @@ export function SpokenGoal(props: {
     next: goesOn && !lacks[step] ? () => props.onContinue(step) : null,
     nextLabel: "Continue",
     busy: props.writing,
-    asks: similar.asks,
+    asks: "",
     questions: improve.done?.questions ?? [],
   });
   return null;

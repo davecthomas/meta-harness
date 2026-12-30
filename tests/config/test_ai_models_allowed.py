@@ -343,7 +343,7 @@ def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
     document = made()
     document["jobs"]["similar_goals"]["models"] = ["claude:claude-haiku-4-5"]
 
-    assert any("Find similar goals" in r for r in ai_models.check(document, OTHERS))
+    assert any("Search goals" in r for r in ai_models.check(document, OTHERS))
 
 
 def test_talking_takes_one_speech_model_and_no_other_kind():
