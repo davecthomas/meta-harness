@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
+import { Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { useAccess } from "../access";
 import { api } from "../api";
@@ -9,6 +9,7 @@ import { openText, retriesOf } from "./ReadFailed";
 import { useAction } from "../action";
 import { Failed } from "./Failed";
 import { dateTimeWithZone } from "../display";
+import { Notice } from "./Notice";
 
 // The kill switch on every page: a Stop everything button in the header for whoever changes it (a sysadmin, by the
 // access table's kill_switch area), and while it is on, or a deploy drains, a banner over every page saying so, with
@@ -132,19 +133,19 @@ export function KillSwitchBanner() {
   const [change, setChange] = useState<Change | null>(null);
   if (error && !state) {
     return (
-      <Alert color="yellow" mb="md" title="Could not read the kill switch">
+      <Notice tone="warning" mb="md" title="Could not read the kill switch">
         {openText(error)}. {retriesOf(api.killSwitch())}
         {more && <Details>{more}</Details>}
-      </Alert>
+      </Notice>
     );
   }
   if (!state || (!state.engaged && !state.draining)) return null;
   const by = `${state.changed_by}, ${dateTimeWithZone(state.changed_at)}`;
   return (
     <>
-      <Alert
+      <Notice
         mb="md"
-        color={state.engaged ? "red" : "yellow"}
+        tone={state.engaged ? "error" : "warning"}
         icon={state.engaged ? <IconAlertTriangle /> : <IconHourglass />}
         title={state.engaged ? "Kill switch is on: nothing runs" : "A deploy is in progress: no new task starts, and running ones finish"}
         data-testid="kill-switch-banner"
@@ -171,7 +172,7 @@ export function KillSwitchBanner() {
             </Text>
           )}
         </Group>
-      </Alert>
+      </Notice>
       <Confirm change={change} onClose={() => setChange(null)} />
     </>
   );

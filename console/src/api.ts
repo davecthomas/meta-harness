@@ -1,3 +1,4 @@
+import type { Tone } from "./components/Notice";
 import type { Served } from "./said";
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
@@ -570,6 +571,20 @@ export interface Outside {
   checked_at: string;
 }
 
+// One thing that is true now and ends by itself, such as an outage, with what of the reader's work it affects
+// (planner/conditions.py). components/NoticesFor.tsx draws it where that shows. affects: everything, or how many
+// pieces of work of each of these tasks, goals and repos, and count in all.
+export interface Condition {
+  key: string;
+  kind: string;
+  tone: Tone;
+  says: string;
+  since: string | null;
+  url: string | null;
+  label: string | null;
+  affects: { everything: boolean; count: number; tasks: Record<string, number>; goals: Record<string, number>; repos: Record<string, number> };
+}
+
 // Whose console a sysadmin sees (edge/app.py VIEWS): their own, or that of one of the other roles.
 export type View = "sysadmin" | "user" | "muxxy_dev";
 
@@ -646,6 +661,12 @@ export const api = {
       const listed = (systems: unknown) => (Array.isArray(systems) ? (systems as OutsideSystem[]).filter((d) => typeof d?.id === "string") : []);
       return { down: listed(found?.down), trouble: listed(found?.trouble) };
     }),
+  // What is true now, with what of the reader's work it affects. A task that moves on is no longer affected, so it is
+  // read again when a task, a goal or a repo changes, as well as when an outside system does.
+  conditions: () =>
+    read<Condition[]>("/v1/conditions", { on: ["outside", "task", "goal", "issue", "repo"] }, (found: { conditions?: Condition[] }) =>
+      Array.isArray(found?.conditions) ? found.conditions.filter((c) => typeof c?.key === "string" && !!c.affects) : [],
+    ),
   // Each answers the switch as it now stands, which every page shows at once.
   setKillSwitch: (engaged: boolean, reason: string) =>
     send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }, { changes: [{ kinds: ["config"] }], shows: shows(api.killSwitch(), (now: KillSwitch) => now) }),

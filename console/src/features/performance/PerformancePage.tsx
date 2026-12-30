@@ -4,7 +4,7 @@ import { adminApi } from "../admin/api";
 import { useData } from "../../data";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Alert, Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Anchor, Button, Center, Group, Loader, MultiSelect, NativeSelect, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, TextInput } from "@mantine/core";
 import { useMediaQuery } from "@mantine/hooks";
 import { api, type CostFilter, type Costs } from "../../api";
 import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, usePageTitle } from "../../components/ui";
@@ -19,6 +19,7 @@ import { CostChart } from "./CostChart";
 import { seriesColor } from "../../components/SeriesChart";
 import { cssPercent, dateRange, dateTimeWithZone, money, percentChange, share } from "../../display";
 import { StatGrid, StatTile } from "../../components/StatTile";
+import { Notice } from "../../components/Notice";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin
 // sees every cost source; anyone else, the model cost of their own work, and the page says which it is showing.
@@ -251,9 +252,9 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
         </Text>
       )}
       {own && (
-        <Alert color="blue" mb="md" data-testid="own-scope">
+        <Notice tone="info" mb="md" data-testid="own-scope">
           This page shows the goals you created: what their model calls cost and how their tasks went. An admin sees every goal&apos;s cost.
-        </Alert>
+        </Notice>
       )}
       <Paper p="sm" mb="lg" withBorder>
         <Stack gap="xs">
@@ -335,16 +336,16 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
 
       {!costs && !error && <Center h={240}><Loader /></Center>}
       {costs && unread && (
-        <Alert color="yellow" variant="light" title="The Google Cloud bill cannot be read yet" mb="lg" data-testid="cost-unread">
+        <Notice tone="warning" title="The Google Cloud bill cannot be read yet" mb="lg" data-testid="cost-unread">
           <Said raw={unread} />
           <OpenHealthButton mt="xs" />
-        </Alert>
+        </Notice>
       )}
       {costs && !unread && category === "all" && cloudUnread && (
-        <Alert color="yellow" variant="light" title="These totals leave out the Google Cloud bill" mb="lg" data-testid="cost-unread">
+        <Notice tone="warning" title="These totals leave out the Google Cloud bill" mb="lg" data-testid="cost-unread">
           <Said raw={cloudUnread} />
           <OpenHealthButton mt="xs" />
-        </Alert>
+        </Notice>
       )}
       {costs && !unread && (
         <>

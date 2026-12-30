@@ -1,10 +1,12 @@
 import { Said } from "../../components/Said";
-import { Alert, Group, Stack, Text } from "@mantine/core";
+import { Group, Stack, Text } from "@mantine/core";
 import { IconFlag, IconHandStop, IconHourglass, IconProgress } from "@tabler/icons-react";
 import type { GoalStanding as Standing } from "../../api";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { GOAL_BUDGET_NEEDS, NeedButton, type Need } from "./needActions";
 import { ownerOf } from "./needOwners";
+import { Notice } from "../../components/Notice";
+import { NoticesFor } from "../../components/NoticesFor";
 
 // Where the goal stands, at the top of its page, in the one sentence the planner serves for its standing
 // (planner/goal_standing.py). The planner reads that standing from the goal's needs, the one list, so it waits on you
@@ -14,14 +16,15 @@ import { ownerOf } from "./needOwners";
 // document, a plan that waits for its owner), this line draws its button (needOwners.ts: no other part of the page
 // draws the needs this line draws). A goal a sysadmin stopped says why, in their words, until its owner resumes it.
 // One that waits for a sysadmin says that to a reader who is none.
-// Any other goal that is moving, held or done shows nothing here. One an outside system holds says that, calmly.
+// Any other goal that is moving, held or done shows nothing here. One an outside system holds shows the notice about
+// that system, or one calm line until the notice is read.
 
 // The needs another part of the page says in full: the budget's, in the budget alert.
 const SAID_ELSEWHERE: string[] = [...GOAL_BUDGET_NEEDS];
 
 export function GoalStanding({ standing, needs = [], goalId = "", label = null }: { standing: Standing | null | undefined; needs?: Need[]; goalId?: string; label?: string | null }) {
   const system = heldBy({ standing });
-  if (system) return <Alert color="gray" variant="light" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Alert>;
+  if (system) return <NoticesFor goals={[goalId]} otherwise={<Notice tone="quiet" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Notice>} />;
   // The buttons this line draws: the needs no other part of the page draws (needOwners.ts).
   const mine = needs.filter((need) => ownerOf(need, standing) === "standing");
   // A goal that speaks for a stage of its document or its plan, or stopped after one, says where it stands at every
@@ -49,33 +52,33 @@ export function GoalStanding({ standing, needs = [], goalId = "", label = null }
   if (standing?.state === "sysadmin_stopped") {
     // The header's Resume is the owner's way on: the line names no need of its own.
     return (
-      <Alert color="orange" variant="light" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
+      <Notice tone="ask" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
         {body}
-      </Alert>
+      </Notice>
     );
   }
   if (standing?.state === "needs_you") {
     // Every need is one another part of the page says in full: that part is the one to read.
     if (!atStage && !mine.length && needs.length > 0 && needs.every((need) => SAID_ELSEWHERE.includes(need.action ?? ""))) return null;
     return (
-      <Alert color="orange" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
+      <Notice tone="ask" title="This goal needs you" icon={<IconHandStop size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
         {body}
-      </Alert>
+      </Notice>
     );
   }
   if (standing?.state === "waits_sysadmin") {
     // Nothing here is the reader's to do, so the line offers no button.
     return (
-      <Alert color="gray" variant="light" icon={<IconHourglass size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
+      <Notice tone="quiet" icon={<IconHourglass size={18} />} mb="md" data-testid="goal-standing" data-state={standing.state}>
         {body}
-      </Alert>
+      </Notice>
     );
   }
   if (!atStage && !mine.length) return null;
   const stopped = standing?.state === "stopped" || !standing;
   return (
-    <Alert color={stopped ? "cyan" : "blue"} variant="light" icon={stopped ? <IconFlag size={18} /> : <IconProgress size={18} />} mb="md" data-testid="goal-standing" data-state={standing?.state ?? "stopped"}>
+    <Notice tone={stopped ? "ended" : "info"} icon={stopped ? <IconFlag size={18} /> : <IconProgress size={18} />} mb="md" data-testid="goal-standing" data-state={standing?.state ?? "stopped"}>
       {body}
-    </Alert>
+    </Notice>
   );
 }

@@ -14,53 +14,20 @@ it, their goals' issues held for it and their goals' repos whose default-branch 
 """
 
 import asyncio
-import logging
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, outside, shown, spoken
-from meta_harness.planner import needs, store
-from meta_harness.run_service import base_repair
-from meta_harness.supervisor import failures
-
-log = logging.getLogger("meta_harness.planner")
-
-# The tasks an outage can hold: every one that is not over, and a failed one, which waits for the system that
-# failed it to come back (shown.of_task).
-WAITING = [*shown.NOT_OVER, "failed"]
+from meta_harness import outside, spoken
+from meta_harness.planner import outside_work
 
 
 def held(tasks: Any) -> dict[str, int]:
-    """How much of the caller's work each outside system holds, by system id. tasks: the Task API client, which
-    lists only what the caller may see. What cannot be read counts as nothing: the list of what is down stands."""
-    counts: dict[str, int] = {}
-
-    def add(system: str | None) -> None:
-        if system:
-            counts[system] = counts.get(system, 0) + 1
-
-    try:
-        for task in tasks.list(WAITING, None, None):
-            add(needs.held_by(task))
-    except Exception as err:  # noqa: BLE001 - the systems that are down are still the answer
-        log.info("the tasks an outage holds could not be counted, and are counted again at the next read: %s", err)
-    try:
-        with db.session(autocommit=True) as conn:
-            # The goals whose work an outage can hold: every one that runs.
-            goals = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
-            repos = sorted({str(name).lower() for goal in goals for name in goal.get("repos") or []})
-            for goal in goals:
-                for link in store.links(conn, goal["id"]):
-                    if link.get("state") == "open" and not link.get("task_id"):
-                        add(failures.system_of(link) or None)
-        for repo in repos:
-            add(base_repair.held_by(repo))
-    except Exception as err:  # noqa: BLE001 - the systems that are down are still the answer
-        log.info("the issues and repos an outage holds could not be counted, and are counted again: %s", err)
-    return counts
+    """How much of the caller's work each outside system holds, by system id (outside_work.pieces)."""
+    return dict(Counter(piece.held for piece in outside_work.pieces(tasks) if piece.held))
 
 
 def view(

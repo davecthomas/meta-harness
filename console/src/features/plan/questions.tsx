@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Alert, Anchor, Box, Group, List } from "@mantine/core";
+import { Anchor, Box, Group, List } from "@mantine/core";
 import type { Action, Run } from "../../action";
 import type { GoalPlan, PlanQuestion } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import { moneyShort } from "../../display";
 import { QuestionButtons, QuestionSays, type GapRuns } from "../goals/QuestionButtons";
 import { SHOWN_BEFORE_COUNTING } from "./ReviewFindings";
+import { Notice } from "../../components/Notice";
 
 // What a plan asks its owner. The service decides the questions, their buttons and their words
 // (planner/plan_questions.py), and QuestionButtons draws the buttons; this lists the questions.
@@ -52,7 +53,7 @@ export function Questions({ questions, settleAll = "", action, answers }: { ques
   const shown = all ? questions : questions.slice(0, SHOWN_BEFORE_COUNTING);
   const gaps = questions.flatMap((question) => (question.gap && question.buttons.some((button) => button.action === "settle_gap") ? [question.gap] : []));
   return (
-    <Alert color="yellow" variant="light" p="sm" title="Read these before you decide" data-testid="plan-questions">
+    <Notice tone="warning" p="sm" title="Read these before you decide" data-testid="plan-questions">
       <List size="sm" spacing={4}>
         {/* Keyed by the question, so an answer typed on one stays when another is settled. */}
         {shown.map((question) => (
@@ -68,6 +69,6 @@ export function Questions({ questions, settleAll = "", action, answers }: { ques
           <ActionButton size="xs" variant="default" action={action} doing="Saving…" run={(run) => answers.onSettleAll(gaps, run)}>{settleAll}</ActionButton>
         </Group>
       )}
-    </Alert>
+    </Notice>
   );
 }

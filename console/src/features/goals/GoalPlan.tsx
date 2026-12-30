@@ -5,7 +5,7 @@ import { useNow } from "../../clock";
 import { speaking } from "../speech/SpeakButton";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { readNow, shown as held, useData } from "../../data";
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, SegmentedControl, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, SegmentedControl, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { groupingOf, groupsOf, inManyRepos, stageNumbers, type Grouping } from "./planGroups";
@@ -33,6 +33,7 @@ import { useAction, type Run } from "../../action";
 import { sayEach } from "./sayEach";
 import { PlanSteps } from "./PlanSteps";
 import { dateTimeWithZone, durationWords } from "../../display";
+import { Notice } from "../../components/Notice";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
 // While the planner drafts, how often the plan is read again for its draft.
@@ -174,12 +175,12 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stand }: { 
         {open && text && <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{text}</Text>}
         {checks !== null ? (
           open && (
-            <Alert color="teal" variant="light" title="Acceptance checks" p="xs">
+            <Notice tone="good" title="Acceptance checks" p="xs">
               <Text size="sm" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>{checks || "(none listed)"}</Text>
-            </Alert>
+            </Notice>
           )
         ) : (
-          <Alert color="orange" variant="light" p="xs">No acceptance checks: the body needs a "## Acceptance checks" section.</Alert>
+          <Notice tone="ask" p="xs">No acceptance checks: the body needs a "## Acceptance checks" section.</Notice>
         )}
         {(draft.depends_on.length > 0 || draft.labels.length > 0) && (
           <Group gap="xs">
@@ -541,7 +542,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           plan says it is approving, the Plan tab's decision bar above says how many tasks exist so far (barSays):
           said there once, not here too. */}
       {approving && !(barSays && shown.approving) && (
-        <Alert color="blue" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">
+        <Notice tone="info" mb="md" title="Starting the goal" data-testid="approve-progress" role="status">
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
@@ -550,7 +551,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 : "Starting its tasks."}
             </Text>
           </Group>
-        </Alert>
+        </Notice>
       )}
       {waiting && (
         <Stack gap={2} mb="md" data-testid="plan-waiting">
@@ -566,7 +567,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       {drafting && (
         // What the planner is doing is the decision's sentence (planner/actions.py): the run writing the plan, or
         // the step Muxxy is on once it ended. On the Plan tab the decision bar above says it (barSays).
-        <Alert color="blue" mb="md" title={barSays ? undefined : shown.decision?.says} data-testid="plan-drafting">
+        <Notice tone="info" mb="md" title={barSays ? undefined : shown.decision?.says} data-testid="plan-drafting">
           <Group gap="xs">
             <Loader size="xs" />
             <Text size="sm">
@@ -577,7 +578,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             </Text>
             <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Open the planner task</Anchor>
           </Group>
-        </Alert>
+        </Notice>
       )}
       {plan && (
         <Stack gap="md">
@@ -603,15 +604,15 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           <ModelCall call={plan.provenance} />
           </Stack>
           {shown.applied_fix && !dirty && !embedded && !locked && (
-            <Alert color="blue" variant="light" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
+            <Notice tone="info" title={`The planner fixed ${shown.applied_fix.fixes.length === 1 ? "a gap" : `${shown.applied_fix.fixes.length} gaps`} in its plan`} data-testid="plan-applied-fix">
               <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
                 <div style={{ flex: "1 1 280px" }}><FixFacts need={shown.applied_fix} /></div>
                 <CommandButton command={PLAN.undo_fix} given={{ goal: goal.id }} size="xs" variant="default" action={changing} doing="Undoing…" onDone={changed} />
               </Group>
-            </Alert>
+            </Notice>
           )}
           {dirty && (
-            <Alert color="yellow" title="Edits not saved yet">
+            <Notice tone="warning" title="Edits not saved yet">
               <Group gap="sm">
                 <Text size="sm">Saving makes version {plan.version + 1}. You can approve the plan once it is saved.</Text>
                 <ActionButton size="xs" action={changing} doing="Saving…" run={save}>Save as version {plan.version + 1}</ActionButton>
@@ -627,13 +628,13 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   Discard
                 </Button>
               </Group>
-            </Alert>
+            </Notice>
           )}
           {/* While the planner writes a new version, the last one's problems are being fixed: nothing to read here. */}
           {!dirty && !drafting && !plan.already_done && reasons.length > 0 && (
-            <Alert color={muxxyReplans ? "blue" : "red"} title={muxxyReplans ? "This version had problems. Muxxy is planning again." : "This plan can't be approved yet"} role="alert" data-testid="plan-invalid">
+            <Notice tone={muxxyReplans ? "info" : "error"} title={muxxyReplans ? "This version had problems. Muxxy is planning again." : "This plan can't be approved yet"} role="alert" data-testid="plan-invalid">
               <List size="sm" spacing={2}>{reasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
-            </Alert>
+            </Notice>
           )}
           {tasks.length > 1 && !embedded && (
             <div>
@@ -768,7 +769,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {base.length > 0 && untracked && (
             <Text size="sm" c="dimmed">This goal has no issue tracker, so its tasks exist only in Muxxy.</Text>
           )}
-          {stopped && <Alert color="red" title="The plan was not approved" role="alert" data-testid="approve-error"><Text size="sm">{stopped}</Text></Alert>}
+          {stopped && <Notice tone="error" title="The plan was not approved" role="alert" data-testid="approve-error"><Text size="sm">{stopped}</Text></Notice>}
           <Group justify="flex-end" align="flex-start">
             <Button variant="default" onClick={() => setAsking(null)}>Not yet</Button>
             <ActionButton color="teal" action={approver} doing="Approving…" run={approval(untracked ? false : track)}>{PLAN.approve.asks.confirm}</ActionButton>

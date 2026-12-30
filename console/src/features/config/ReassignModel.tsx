@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
+import { Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { useAction } from "../../action";
 import { api, type ModelCatalog } from "../../api";
@@ -10,6 +10,7 @@ import type { Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
 import { ModelHelp } from "./ModelHelp";
 import { ReplacementPicker } from "./ModelPicker";
+import { Notice } from "../../components/Notice";
 
 export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
   model: string; staging: Staging; catalog: ModelCatalog; jobs: string[]; onClose: () => void;
@@ -40,10 +41,10 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
   return (
     <Modal opened centered size="lg" title="This model is in use" onClose={() => !change.busy && onClose()}>
       <Stack gap="md" style={{ overflowWrap: "anywhere" }}>
-        <Alert color="yellow" icon={<IconAlertTriangle aria-hidden />}>
+        <Notice tone="warning" icon={<IconAlertTriangle aria-hidden />}>
           <strong>{current ? modelLabelWithPrice(current) : model}</strong><br />Used by: {jobs.join(", ")}
           <ModelDescription model={current} compact />
-        </Alert>
+        </Notice>
         {failed ? <Failed failure={failed} /> : !choices ? <Text role="status">Checking replacements…</Text> :
           !available.length ? <Text role="alert">No active model fits every use. Allow another provider or change the assignments separately.</Text> :
           <>

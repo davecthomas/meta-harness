@@ -169,6 +169,19 @@ def working(task: dict[str, Any]) -> bool:
     )
 
 
+# The kinds a running task records while its pull request, or the merge commit, waits for the code host's checks, and
+# the Task Manager's situations for a ready one whose merge waits for them (supervisor/rules.py).
+CHECK_WAITS = ("waiting_for_checks", "merge_checks_waiting", "back_to_checks")
+CHECK_SITUATIONS = ("merge_waiting", "checks_missing_waiting", "checks_missing", "merge_check_stopped")
+
+
+def waits_for_checks(task: dict[str, Any]) -> bool:
+    """Whether the task's next step waits for the code host's checks: on its pull request, or on its merge commit."""
+    if task.get("status") == "running":
+        return task.get("reason_kind") in CHECK_WAITS and not task.get("waiting_on")
+    return task.get("status") == "ready" and (task.get("standing") or {}).get("situation") in CHECK_SITUATIONS
+
+
 def held_outside(task: dict[str, Any]) -> bool:
     """Whether a system outside Muxxy holds the task: its standing's owner, or a queued task's hold."""
     standing = task.get("standing") or {}

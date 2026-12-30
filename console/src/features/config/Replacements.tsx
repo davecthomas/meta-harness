@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Group, NativeSelect, Paper, Stack, Text } from "@mantine/core";
+import { Group, NativeSelect, Paper, Stack, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconSwitchHorizontal } from "@tabler/icons-react";
 import { api, ApiError, type ModelReplacement } from "../../api";
@@ -13,6 +13,7 @@ import { hasDescription, ModelDescription } from "./ModelDescription";
 import { ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { ReplacementPicker, type ModelChoice } from "./ModelPicker";
 import { jobName } from "./staging";
+import { Notice } from "../../components/Notice";
 
 const REMOVE = "remove-from-allowed";
 const TIER_REPLACEMENT = "If a coding tier uses the model, its replacement needs a verified output limit.";
@@ -71,7 +72,7 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
           {next && <Text size="sm" fw={600}>→ {price(next)}</Text>}
         </div>
       </div>
-      {jobs.includes(jobName("similar_goals")) && <Alert color="yellow" mx="sm" mb="sm">{EMBEDDING_WARNING}</Alert>}
+      {jobs.includes(jobName("similar_goals")) && <Notice tone="warning" mx="sm" mb="sm">{EMBEDDING_WARNING}</Notice>}
       <Reasons reasons={reasons} />
     </div>
   );

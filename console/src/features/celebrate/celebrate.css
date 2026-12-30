@@ -43,4 +43,5 @@
 /* The notices the person closes (Notices.tsx): at the top of the screen, under any celebration, over the page. Only
    the cards take a click. */
 .notices { position: fixed; top: 12px; left: 50%; z-index: 290; display: flex; flex-direction: column; gap: 8px; width: min(560px, calc(100vw - 32px)); transform: translateX(-50%); pointer-events: none; }
-.notice-card { pointer-events: auto; }
+/* It lies over the page, so nothing shows through it. */
+.notices .notice-card { pointer-events: auto; border: 1px solid var(--mantine-color-default-border); background: var(--mantine-color-body); box-shadow: var(--mantine-shadow-md); }

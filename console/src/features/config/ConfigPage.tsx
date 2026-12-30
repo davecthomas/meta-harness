@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { Alert, Badge, Button, Center, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Badge, Button, Center, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
 import { atLeast, Holds, useAccess } from "../../access";
@@ -32,6 +32,7 @@ import type { Run } from "../../action";
 import { useData } from "../../data";
 import { keepTab, keptTab } from "./keptTab";
 import { dateTimeWithZone, number } from "../../display";
+import { Notice } from "../../components/Notice";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 // What the first version of a kind is called. Muxxy writes it, from a file under config/ for some kinds and from
@@ -88,9 +89,9 @@ export function ConfigPage() {
         title="Configuration"
       />
       {source === "file" && (
-        <Alert color="yellow" icon={<IconInfoCircle />} mb="lg" title="This deployment reads its configuration from files">
+        <Notice tone="warning" icon={<IconInfoCircle />} mb="lg" title="This deployment reads its configuration from files">
           Muxxy stores the versions you save here, but its services use them only once MH_CONFIG_SOURCE is db.
-        </Alert>
+        </Notice>
       )}
       <Tabs value={shown} onChange={(value) => value && setParams({ kind: value })} keepMounted={false}>
         <SideScroll chosen={shown}>
@@ -269,9 +270,9 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
           help={aiModels && <ModelHelp about="Review and save">{SAVE_HELP}</ModelHelp>} />
       )}
       {loose.length > 0 && (
-        <Alert color="red" mb="md" title="Not saved. Fix these problems, then save again.">
+        <Notice tone="error" mb="md" title="Not saved. Fix these problems, then save again.">
           <List size="sm" spacing={4}>{loose.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
-        </Alert>
+        </Notice>
       )}
 
       {summary.kind === "ai_models" && (

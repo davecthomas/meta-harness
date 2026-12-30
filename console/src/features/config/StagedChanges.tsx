@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Alert, Button, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
+import { Button, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { useAction, type Run } from "../../action";
 import { CodeBlock, DiffBlock } from "../../code/Code";
@@ -8,6 +8,7 @@ import { JSON_CODE } from "../../code/languages";
 import { ActionButton } from "../../components/ActionButton";
 import { number } from "../../display";
 import { describeChanges, lineDiff } from "./staging";
+import { Notice } from "../../components/Notice";
 
 // The bar above a kind's view while changes are staged: how many, against which version, and the way to
 // drop them or to review and save them as the next version.
@@ -72,10 +73,10 @@ export function ReviewDialog(props: {
     <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${number(props.version + 1)}`} size="xl">
       <Stack gap="md">
         {(props.reasons ?? []).length > 0 && (
-          <Alert color="red" title="Not saved: Muxxy refused this version" data-testid="review-refused">
+          <Notice tone="error" title="Not saved: Muxxy refused this version" data-testid="review-refused">
             <List size="sm" spacing={4}>{props.reasons!.map((r) => <List.Item key={r}>{r}</List.Item>)}</List>
             <Text size="sm" mt="xs">Go back to editing, fix each problem listed above, and save again. Your changes are still here.</Text>
-          </Alert>
+          </Notice>
         )}
         <Text size="sm">Changes in this draft compared with active version {number(props.version)}:</Text>
         <ScrollArea.Autosize mah="35vh">
@@ -101,7 +102,7 @@ export function ReviewDialog(props: {
           </Stack>
         )}
         <TextInput label="Note" description="Shown in the version history." value={props.note} onChange={(e) => props.onNote(e.currentTarget.value)} />
-        {props.blocked && <Alert color="yellow">{props.blocked}</Alert>}
+        {props.blocked && <Notice tone="warning">{props.blocked}</Notice>}
         <Group justify="flex-end" align="flex-start">
           <Button variant="default" disabled={saving.busy} onClick={props.onClose}>Back to editing</Button>
           <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={props.onSave}>

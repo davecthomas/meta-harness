@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
-import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core";
+import { Tooltip, ActionIcon, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconInfoCircle } from "@tabler/icons-react";
 import { issueUrl, refLabel } from "../api";
 import { ApiError, SIGNED_OUT, sessionEnded } from "../client";
@@ -11,6 +11,7 @@ import { ReadOnlyLabel } from "./ReadOnlyLabel";
 import { errorText } from "./ReadFailed";
 import { SettingLink } from "./SettingLink";
 import { Details } from "./Said";
+import { Notice } from "./Notice";
 
 // Small pieces every page shares, so each page reads as layout and data.
 
@@ -153,7 +154,7 @@ export function ErrorAlert({ error: given, more, next, retry = true, field }: { 
   const message = more || (typeof given !== "string" && !(given instanceof ApiError) ? given.message : "");
   const signedOut = sessionEnded(given);
   return (
-    <Alert color="red" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert">
+    <Notice tone="error" mb="md" title={signedOut ? "Your session ended" : "Something failed"} data-testid="error-alert">
       <Stack gap="xs">
         <Text size="sm">{signedOut ? "The console could not read this page because you are no longer signed in." : error}</Text>
         {!signedOut && <SettingLink field={named} />}
@@ -180,7 +181,7 @@ export function ErrorAlert({ error: given, more, next, retry = true, field }: { 
           </>
         )}
       </Stack>
-    </Alert>
+    </Notice>
   );
 }
 

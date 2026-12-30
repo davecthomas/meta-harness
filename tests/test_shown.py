@@ -57,6 +57,37 @@ def test_a_task_shows_one_status_from_its_own_state_and_its_goals(task, goal, ex
     assert shown.of_task(task, goal) == expected
 
 
+@pytest.mark.parametrize(
+    "task,waits",
+    [
+        (_task("running", pr_url="https://x/pull/1", reason_kind="waiting_for_checks"), True),
+        (_task("running", pr_url="https://x/pull/1", reason_kind="merge_checks_waiting"), True),
+        (_task("running", pr_url="https://x/pull/1", reason_kind="back_to_checks"), True),
+        # It waits for a person before its checks matter.
+        (_task("running", reason_kind="waiting_for_checks", waiting_on="budget"), False),
+        (_task("running", pr_url="https://x/pull/1"), False),
+        (_task("running", reason_kind="waiting_for_sandbox"), False),
+        (_task("ready", standing={"owner": "supervisor", "situation": "merge_waiting"}), True),
+        (_task("ready", standing={"owner": "supervisor", "situation": "checks_missing_waiting"}), True),
+        (_task("ready", standing={"owner": "operator", "situation": "ready"}), False),
+        (_task("ready"), False),
+        (_task("queued"), False),
+        # A kind a task kept from before it ended says nothing about now.
+        (_task("failed", reason_kind="waiting_for_checks"), False),
+        (_task("closed", reason_kind="merge_checks_waiting"), False),
+    ],
+)
+def test_a_task_waits_for_checks_only_while_its_next_step_does(task, waits):
+    assert shown.waits_for_checks(task) is waits
+
+
+def test_each_wait_for_checks_is_a_kind_or_a_situation_the_code_records():
+    from meta_harness.supervisor import rules
+
+    assert set(shown.CHECK_WAITS) <= set(shown.WAITING_KINDS)
+    assert set(shown.CHECK_SITUATIONS) <= {name for rule in rules.RULES.values() for name in rule.situations}
+
+
 def test_every_name_a_task_can_show_has_a_label_in_the_console():
     labels = set(re.findall(r"^  ([a-z_]+): \{ label:", STATUS_TS.read_text(), re.M))
     assert not set(shown.NAMES) - labels

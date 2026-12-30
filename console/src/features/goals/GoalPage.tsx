@@ -24,7 +24,8 @@ import { StageLine } from "./StageLine";
 import { HealthProblem } from "./HealthProblem";
 import { useGoalNeeds } from "../overview/needsYou";
 import { headerMoves } from "./needOwners";
-import { goalBadge } from "../../components/Outside";
+import { NoticesFor } from "../../components/NoticesFor";
+import { goalBadge, heldBy } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
 import { ActionMenu } from "../../components/ActionMenu";
 import { CommandButton } from "../../components/CommandButton";
@@ -383,6 +384,8 @@ export function GoalPage() {
       {!open && <ErrorAlert error={leftOpen} retry={false} />}
       <ErrorAlert error={unread && `${REFRESH_FAILED}: ${unread}`} next={READS_AGAIN} />
       <BudgetAlert goal={goal} onResumed={() => undefined} />
+      {/* A goal an outside system holds shows its notice in its standing's place. */}
+      {!heldBy(goal) && <NoticesFor goals={[goal.id]} />}
       <GoalStanding standing={goal.standing} needs={goalNeeds} goalId={goal.id} label={goal.label ?? null} />
       <HealthProblem goal={goal} />
       <GoalChanges changes={goal.changes ?? []} />

@@ -58,12 +58,13 @@ Element.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
 // A combobox scrolls its selected option into view, which jsdom does not implement.
 Element.prototype.scrollIntoView = function scrollIntoView() {};
 
-// Every page reads what outside systems are down (components/Outside.tsx). A test that serves no answer of its
-// own is answered "nothing is down" here, so no page's test reaches the network for it or logs a failed read
+// Every page reads what is true now and which outside systems are down (components/NoticesFor.tsx, Outside.tsx). A
+// test that serves no answer of its own is answered "nothing" here, so no page's test reaches the network for it or logs a failed read
 // after the test has ended. A test that stubs fetch answers it itself.
 const network = globalThis.fetch;
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  if (url.startsWith("/v1/conditions")) return Promise.resolve(new Response(JSON.stringify({ conditions: [], checked_at: "" }), { status: 200 }));
   if (url.startsWith("/v1/outside")) return Promise.resolve(new Response(JSON.stringify({ down: [], checked_at: "" }), { status: 200, headers: { "Content-Type": "application/json" } }));
   return network(input, init);
 }) as typeof fetch;

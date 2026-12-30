@@ -7,6 +7,7 @@ import { VoiceMark } from "../../components/Voice";
 import { api } from "../../api";
 import { ReviewsInProgress } from "../tasks/reviewing";
 import { ResumeBudget, budgetOf, spentOf } from "../goals/budget";
+import { NoticesFor } from "../../components/NoticesFor";
 import { WaitsOnOutside } from "../../components/Outside";
 import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, usePageTitle } from "../../components/ui";
 import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
@@ -122,6 +123,7 @@ export function Overview() {
       )}
       {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
       </div>
+      <NoticesFor all="mine" />
       {/* What an outside system holds, apart from what needs the operator: each says what it waits on. */}
       {waiting.length > 0 && (
         <Stack gap="xs" mb="lg" data-testid="needs-you-waiting">

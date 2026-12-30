@@ -14,6 +14,7 @@ import { VerdictBadge } from "./words";
 import { WaitLine } from "./WaitLine";
 import { plainKey, useRowKeys } from "../../components/rowKeys";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
+import { NoticesFor } from "../../components/NoticesFor";
 import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
 import { useSort } from "../../components/sort";
@@ -188,6 +189,7 @@ export function TasksPage() {
         </Group>
       </Group>
       <ErrorAlert error={tasks.error} />
+      <NoticesFor tasks={tasks.items.map((t) => t.id)} />
       {clearable && tasks.items.length > 0 && (
         <Group mb="sm" gap="sm">
           <ConfirmButton

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
+import { Anchor, Group, Stack, Text } from "@mantine/core";
 import { api, type DocumentFixShown, type Goal, type ReviewShown } from "../../api";
 import { ownerOf } from "./needOwners";
 import { useData } from "../../data";
@@ -10,6 +10,7 @@ import { NeedButton } from "./needActions";
 import { issueUrl } from "../trackers/refs";
 import { ReviewFindings } from "../plan/ReviewFindings";
 import { number } from "../../display";
+import { Notice } from "../../components/Notice";
 
 // The needs that wait on a decision about the document, drawn in orange; the others are a next stage's button.
 const DECIDE = new Set(["review_document", "answer_document", "improve_again"]);
@@ -48,12 +49,12 @@ export function DocumentReview({ goal }: { goal: Goal }) {
   const story = data?.story ?? null;
   if (!review && !needs.length) return null;
   const needButtons = needs.map((need) => (
-    <Alert key={need.key ?? need.action} color={DECIDE.has(need.action ?? "") ? "orange" : "cyan"} variant="light" data-need-key={need.key}>
+    <Notice key={need.key ?? need.action} tone={DECIDE.has(need.action ?? "") ? "ask" : "ended"} data-need-key={need.key}>
       <Stack gap="xs" align="flex-start">
         <Text size="sm">{need.what}</Text>
         <NeedButton need={need} planning={false} goalId={goal.id} label={goal.label ?? null} onDone={() => undefined} />
       </Stack>
-    </Alert>
+    </Notice>
   ));
   const around = (
     <>

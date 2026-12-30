@@ -19,7 +19,6 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Anchor,
   ActionIcon,
-  Alert,
   Button,
   Group,
   Loader,
@@ -57,6 +56,7 @@ import { CeilingRefused } from "./budget";
 import { Failed } from "../../components/Failed";
 import { moneyShort } from "../../display";
 import { useAccess } from "../../access";
+import { Notice } from "../../components/Notice";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -910,10 +910,10 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
                   : `${startLabel} starts ${startsFirst}. The planned tasks then show on the goal's page, where you edit and approve them before any task runs${untracked ? "" : `. Nothing is created in ${trackerTitle} until you approve`}.`}
               </Text>
               {permission.map((need) => (
-                <Alert key={need.scope} color="yellow" title="A GitHub permission is missing" data-testid="goal-permission">
+                <Notice key={need.scope} tone="warning" title="A GitHub permission is missing" data-testid="goal-permission">
                   <Text size="sm" mb={6}>{need.what}</Text>
                   <NeedButton need={need} planning={false} goalId="" label={null} onDone={() => undefined} />
-                </Alert>
+                </Notice>
               ))}
               {permissionUnread && (
                 <Text size="sm" c="orange" ta="right" data-testid="permission-unread">
@@ -921,7 +921,7 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
                 </Text>
               )}
               {(saver.failed || shownError) && (
-                <Alert color="red" title={saver.failed && !saver.failed.answered ? "Muxxy may have saved the goal" : "The goal was not saved"} data-testid="goal-not-saved">
+                <Notice tone="error" title={saver.failed && !saver.failed.answered ? "Muxxy may have saved the goal" : "The goal was not saved"} data-testid="goal-not-saved">
                   {/* A failed save says what to do next: after no answer, check before saving again. */}
                   {saver.failed ? <Failed failure={saver.failed} /> : <Text size="sm">{shownError}</Text>}
                   {/* A goal works on GitHub as its creator: the ask comes with the button that connects. */}
@@ -929,7 +929,7 @@ export function NewGoal({ conversation = talk }: { conversation?: Conversation }
                   <CeilingRefused said={notSaved} />
                   {notSaved.includes("add a model key first") && <Button component={Link} to="/settings" size="xs" mt={6}>Open Settings</Button>}
                   {!saver.failed && <Text size="sm" mt={4}>Nothing was created. Fix the problem above, then save again.</Text>}
-                </Alert>
+                </Notice>
               )}
               {lacking && !shownError && <Text size="sm" c="dimmed" ta="right" data-testid="goal-lacking">{lacking}</Text>}
               {waits && <Text size="sm" c="dimmed" ta="right" data-testid="save-cannot-wait">{SAVE_CANNOT_WAIT}</Text>}

@@ -7,8 +7,9 @@ import { ROUTES, VIEWS, at, draw } from "./testWorld";
 //
 // The third is the one that matters. On 2026-12-02 GitHub Actions was down and every page said something else
 // about it: a red count, Retry all, "This goal needs you", "Reconnect GitHub", "Open the fix task". While a
-// system is down, what it holds asks nothing: every page shows the one notice, and nothing about a held item
-// says it needs you, failed, or offers a way to retry, merge, fix or reconnect.
+// system is down, what it holds asks nothing: a page that shows held work shows the one notice, a page that shows
+// none shows no notice, and nothing about a held item says it needs you, failed, or offers a way to retry, merge,
+// fix or reconnect.
 //
 // A new route is in this test the moment it is in the route table. One that cannot be drawn here fails by name.
 
@@ -55,6 +56,10 @@ const NAMES: [RegExp, string][] = [
   [/^Muxxy asks you before it retries a task or sends one back\. You merge every pull request yourself\.$/, "the goal's own autonomy setting, described on its Settings tab"],
 ];
 
+// The pages that show work the outage in this world affects, so the only ones that show its notice. A held task's own
+// page says what it waits on in its panel instead. /admin/kill-switch opens the Overview.
+const SHOWS_THE_NOTICE = ["/", "/goals", "/goals?show=all", "/goals/:goalId", "/tasks", "/tasks?show=review", "/tasks?show=ended", "/tasks?show=all", "/tasks?show=all&view=tiles", "/repos", "/sysadmin/health", "/admin/kill-switch"];
+
 const named = (text: string) => NAMES.some(([pattern]) => pattern.test(text));
 
 // Whether the page's headings start at h1 and never go down more than one level at a time.
@@ -90,12 +95,12 @@ describe.each([...ROUTES, ...VIEWS])("the route %s", (route) => {
       expect(document.title, `${path} must set its own tab title in the "${world}" world`).not.toBe("Muxxy");
       expect(document.title).toMatch(/ \u00b7 Muxxy$/);
       expect(skippedLevel(), `${path} skips a heading level in the "${world}" world`).toEqual([]);
-      expect(document.querySelector('[data-testid="outside-notice"]'), `${path} shows the notice with nothing down`).toBeNull();
+      expect(document.querySelector('[data-testid="condition"]'), `${path} shows the notice with nothing down`).toBeNull();
       cleanup();
     }
   }, 60_000);
 
-  test("during an outage shows the notice, and says nothing misleading about what the outage holds", async () => {
+  test("during an outage shows the notice only if it shows held work, and says nothing misleading about that work", async () => {
     // What the page draws whatever the work is doing: its own headings, labels and help.
     await draw("empty", path);
     const chrome = new Set(strings());
@@ -103,9 +108,10 @@ describe.each([...ROUTES, ...VIEWS])("the route %s", (route) => {
     cleanup();
 
     await draw("outage", path);
-    const notice = document.querySelector('[data-testid="outside-notice"]');
-    expect(notice, `${path} shows no outage notice`).not.toBeNull();
-    expect(notice!.textContent).toContain("GitHub Actions is down");
+    const notices = Array.from(document.querySelectorAll('[data-testid="condition"]')).map((el) => el.textContent ?? "");
+    const wanted = SHOWS_THE_NOTICE.includes(route);
+    expect(notices.length, wanted ? `${path} shows held work, so it shows the notice once` : `${path} shows no held work, so the outage is not its news`).toBe(wanted ? 1 : 0);
+    if (wanted) expect(notices[0]).toContain("GitHub Actions is down");
 
     const said = strings().filter((text) => !chrome.has(text) && !named(text));
     const misleading = said.filter((text) => MISLEADS.test(text));

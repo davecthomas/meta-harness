@@ -110,6 +110,12 @@ function whatsLeft(world: World) {
 
 const DOWN = { id: SYSTEM, name: "GitHub Actions", since: NOW, says: "GitHub Actions is down, so checks on pull requests are not starting.", url: "https://www.githubstatus.com", held: 3 };
 
+// The same outage as the planner's list of what is true now, with what of this world's work it affects.
+const CONDITION = {
+  key: `outside_down:${SYSTEM}`, kind: "outside_down", tone: "info", says: DOWN.says, since: NOW, url: DOWN.url, label: "GitHub Actions status",
+  affects: { everything: false, count: 3, tasks: { "t-1": 1, "t-2": 1 }, goals: { "g-1": 3 }, repos: { "o/r": 1 } },
+};
+
 // The days from one date to another, both included, as a cost or performance read lists them.
 function daysOf(from: string | null, to: string | null): string[] {
   const out: string[] = [];
@@ -483,6 +489,7 @@ export function answer(world: World, url: URL): unknown {
   const q = url.searchParams;
   const all = tasks(world);
   if (path === "/v1/me") return { identity: "operator@example.com", roles: ["operator", "admin"] };
+  if (path === "/v1/conditions") return { conditions: world === "outage" ? [CONDITION] : [], checked_at: NOW };
   if (path === "/v1/outside") return { down: world === "outage" ? [DOWN] : [], checked_at: NOW };
   if (path === "/v1/kill-switch") return { engaged: false, draining: false, changed_by: "x", reason: null, changed_at: NOW, running: 0 };
   if (path === "/v1/version") return { version: "1.0.0", commit: "abc1234" };

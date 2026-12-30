@@ -2,7 +2,7 @@ import { blockedWait } from "./waitWords";
 import { HoldLine } from "./HoldLine";
 import { HolderLine } from "./HolderLine";
 import { Said } from "../../components/Said";
-import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
+import { Anchor, Group, Stack, Text } from "@mantine/core";
 import { IconHourglass } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type IssueProgress, type Task } from "../../api";
@@ -11,6 +11,7 @@ import { RaiseGoalBudget } from "../goals/budget";
 import { TaskName } from "../../components/TaskName";
 import { readNow, useData } from "../../data";
 import { dateTimeWithZone } from "../../display";
+import { Notice } from "../../components/Notice";
 
 // A task that has not started says why at the top of its page in a sentence, and what would start it: the action
 // when it is the operator's to take, or that nothing is needed. A blocked task shows each issue it waits on.
@@ -91,7 +92,7 @@ export function WaitingToStart({ task }: { task: Task }) {
   // A task with a pull request has run before: it waits to carry on, not to start.
   const title = task.pr_url ? "Waiting its turn" : "Waiting to start";
   return (
-    <Alert color="blue" title={title} icon={<IconHourglass size={18} />} mb="md" data-testid="waiting-to-start">
+    <Notice tone="info" title={title} icon={<IconHourglass size={18} />} mb="md" data-testid="waiting-to-start">
       {task.status === "blocked" ? (
         <Blocked task={task} />
       ) : task.held ? (
@@ -103,6 +104,6 @@ export function WaitingToStart({ task }: { task: Task }) {
       ) : (
         <Text size="sm"><Said served={task.starts} inline /></Text>
       )}
-    </Alert>
+    </Notice>
   );
 }
