@@ -64,7 +64,7 @@ routes beside it. The first address in `MH_CONSOLE_ORIGIN` is the console origin
    wrote cannot send the code to them. The page signs the person in if needed. It is a page of the console because the
    session cookie is `SameSite=Strict`, so the first request that comes from another site has no session.
 4. The page shows the app's name, the host it returns to, who is signed in, and what the app will be able to do. It
-   says the name is the app's own claim. It has the switch for goals that merge themselves (below), as Settings does.
+   says the name is the app's own claim. It has the switch for Assertive and YOLO mode (below), as Settings does.
    For a return to this computer it warns to go on only if the person just
    started this. **Allow** and **Cancel**. Allow is a change like any other, taken only from the console's own address.
 5. Allow makes a connection and gives the app a code. The app trades the code for tokens.
@@ -145,10 +145,11 @@ name the person and the app.
 
 ### Goals that merge themselves
 
-Settings, under Connected apps, has a switch: **Let connected apps create and approve goals that merge themselves**. The
-Allow page has it too, so a person who works in those levels can turn it on as they connect. Pressing Allow alone never
-turns it on. It is off until the person turns it on, and it covers every app they connect. It is `apps_may_merge` in their own settings
-(`planner/settings.py`). An app cannot set it, since its token opens only the tools, and each change to it is recorded.
+Settings, under Connected apps, has a switch: **Let apps connected via MCP use Assertive and YOLO mode**. An icon
+beside it says what off and on each do. The Allow page has it too, so a person who works in those levels can turn it on
+as they connect. Pressing Allow alone never turns it on. It is off until the person turns it on, and it covers every app
+they connect. It is `apps_may_merge` in their own settings (`planner/settings.py`). An app cannot set it, since its token
+opens only the tools, and each change to it is recorded.
 
 With it on:
 

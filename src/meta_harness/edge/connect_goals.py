@@ -174,8 +174,8 @@ MERGES_ALONE = "It merges its pull requests with nobody asked, as the person all
 NOT_STARTED = "{title} is saved and not started. Open {link} to start it."
 LOWERED = (
     "It runs at Standard: your saved autonomy is {saved}, which merges with nobody asked, and your apps may not create "
-    "such goals. You can raise this one on its page. To use {saved} from your apps, turn on Goals that merge "
-    "themselves in Settings, under Connected apps: {settings}"
+    "such goals. You can raise this one on its page. To use {saved} from your apps, turn on "
+    "'Let apps connected via MCP use Assertive and YOLO mode' in Settings, under Connected apps: {settings}"
 )
 
 
