@@ -112,7 +112,7 @@ def test_a_problem_its_check_finds_no_fault_in_files_nothing_and_its_card_says_w
     assert shown["state"] == rules.SUGGESTED and not shown["filing_error"] and not shown["filing_waits"]
     assert shown["check"]["verdict"] == rules.NOT_A_BUG and shown["check"]["reason"] == REASON
     assert shown["check"]["cites"] == [f"{UPDATES}:42"] and shown["summary"] == REPORTS
-    store.final(shown, False)
+    store.final(shown, filing.AUTOMATIC)
     assert "file_issue" in shown["buttons"] and not shown["attention"]
     assert shown["next_step"].startswith("Muxxy checked its code and found no fault, so it filed no issue.")
     # Its card recommends letting it go, and says why, though File issue stays one press away.
@@ -152,7 +152,7 @@ def test_a_problem_its_check_cannot_tell_about_files_nothing_and_needs_you_asks_
 
     assert tracker.created == []
     shown = store.one(conn, "sig-loud", NOW)
-    store.final(shown, False)
+    store.final(shown, filing.AUTOMATIC)
     assert shown["check"]["verdict"] == rules.UNSURE and shown["attention"]
     [need] = actions.for_health([shown], filing.AUTOMATIC)
     assert need["action"] == "file_health_issue" and need["signature"] == "sig-loud"
@@ -237,7 +237,7 @@ def test_a_closed_issue_its_check_finds_no_fault_in_stays_closed_once_per_close_
         )
     ]
     shown = store.one(conn, "sig-loud", NOW)
-    store.final(shown, False)
+    store.final(shown, filing.AUTOMATIC)
     assert shown["buttons"][0] == "file_issue" and shown["issue"]["closed_as"] == CLOSED_DONE
     assert "so it left its issue closed" in shown["next_step"]
     # A sysadmin's File issue opens it again, saying what the check found, and pays for no check.

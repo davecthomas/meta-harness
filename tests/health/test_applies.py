@@ -30,7 +30,7 @@ class Recorded:
 def _served(conn: psycopg.Connection, now=NOW) -> dict[str, dict[str, Any]]:
     rows = store.listed(conn, now=now)
     for row in rows:
-        store.final(row, False)
+        store.final(row, "ask")
         destination.apply(row, row.get("fix_at"))
     return {row["signature"]: row for row in rows}
 

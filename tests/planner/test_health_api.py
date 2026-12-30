@@ -382,6 +382,29 @@ def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(
     assert refused.status_code == 409 and "System health is off" in refused.json()["detail"]
 
 
+@pytest.mark.parametrize("mode", ["ask", "automatic"])
+def test_a_normal_suggestion_with_an_old_unsure_check_is_optional_on_both_lists(
+    filing_on, monkeypatch, mode: str
+) -> None:
+    from dataclasses import replace
+
+    client, tracker = filing_on
+    monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH, file_issues=mode))
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.health_problem SET assessment = %s WHERE signature = 'sig-err'",
+            ('{"verdict":"unsure","at":"2026-01-01T00:00:00Z"}',),
+        )
+
+    rows = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    row = next(p for p in rows if p["signature"] == "sig-err")
+    assert row["priority"] == "normal" and row["check"]["verdict"] == "unsure"
+    assert "file_issue" in row["buttons"] and not row["attention"]
+    needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
+    assert not any(n.get("signature") == "sig-err" for n in needs)
+    assert tracker.created == []
+
+
 def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> None:
     client, tracker = filing_on
     with db.connect(autocommit=True) as conn:
@@ -389,6 +412,7 @@ def test_a_sysadmin_files_a_high_problem_from_its_need_or_its_row(filing_on) -> 
         store.refresh(conn)
     row = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"][0]
     assert row["buttons"] == ["file_issue", "dismiss", "open_logs"] and row["issue"] is None
+    assert row["attention"]
     # The high defect is asked of the sysadmin alone: its button files it, with System health's label, so the goal
     # that watches the label fixes it.
     assert row["why_first"].endswith(

@@ -897,7 +897,7 @@ export const TOPICS: Topic[] = [
     slug: "sysadmin-health",
     title: "For the sysadmin: Muxxy Health",
     blocks: [
-      { kind: "text", text: "[Muxxy Health](/sysadmin/health) lists each problem Muxxy's services logged in the last week, one card each. It opens on Needs attention. Choose All open, Dismissed or All to see more. Search, or filter by kind, priority, service and when it was seen." },
+      { kind: "text", text: "[Muxxy Health](/sysadmin/health) lists each problem Muxxy's services logged in the last week. It opens on Needs attention. All open includes suggestions you can choose to file. Expired lists problems that no longer apply and explains why. Choose Dismissed to see problems an admin dismissed or All to see every problem. Search or filter by kind, priority, service and when Muxxy last saw the problem." },
       { kind: "text", text: "Cards are grouped as Defects, Setup, Outages and Work. A Work problem is listed under the task or goal it names. A card starts with a plain summary and the next step. Press Technical details for the logged message, and Open logs to find it in [Logs](/sysadmin/logs)." },
       { kind: "heading", text: "Act on a problem" },
       {

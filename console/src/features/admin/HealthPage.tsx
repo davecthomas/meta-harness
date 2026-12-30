@@ -93,15 +93,15 @@ export function HealthPage() {
       {list && problems.length > 0 && !showing.length && (
         calm ? (
           <Group gap="sm" py="md" data-testid="health-calm">
-            {counted.views.open > 0 ? (
-              <>
-                <Text size="sm">Nothing needs attention.</Text>
-                <Anchor component="button" type="button" size="sm" onClick={() => choose({ ...filters, view: "open" })}>
-                  {`All open ${counted.views.open}`}
-                </Anchor>
-              </>
-            ) : (
-              <Text size="sm">Nothing needs attention, and every problem this week is dismissed.</Text>
+            <Text size="sm">
+              {counted.views.dismissed === counted.views.all
+                ? "Nothing needs attention, and every problem this week is dismissed."
+                : "Nothing needs attention."}
+            </Text>
+            {counted.views.open > 0 && (
+              <Anchor component="button" type="button" size="sm" onClick={() => choose({ ...filters, view: "open" })}>
+                {`All open ${counted.views.open}`}
+              </Anchor>
             )}
           </Group>
         ) : (

@@ -272,8 +272,7 @@ def _row(**given: Any) -> dict:
         # Something failed.
         {"filing_error": "the tracker refused it"},
         {"kind": rules.DEFECT, "state": rules.FIXING, "fix_error": "the code host refused the branch"},
-        # An action is offered: here, one held for a sysadmin is offered Send to the self-healing goal.
-        {"kind": rules.DEFECT, "state": rules.SUGGESTED, "buttons": ["file_issue", "dismiss"]},
+        # A hold needs a decision, even at normal priority.
         {"kind": rules.DEFECT, "state": rules.FILED, "buttons": ["send", "dismiss"]},
     ],
 )
@@ -284,9 +283,16 @@ def test_a_problem_that_needs_a_sysadmin_is_marked_for_attention(given: dict) ->
 @pytest.mark.parametrize(
     "given",
     [
-        # A work problem, or a normal defect with nothing offered, is read, not acted on.
+        # Filing a normal suggestion is optional, even after an inconclusive check.
         {},
         {"kind": rules.DEFECT, "state": rules.SUGGESTED},
+        {"kind": rules.DEFECT, "state": rules.SUGGESTED, "buttons": ["file_issue", "dismiss"]},
+        {
+            "kind": rules.DEFECT,
+            "state": rules.SUGGESTED,
+            "buttons": ["file_issue"],
+            "check": {"verdict": rules.UNSURE},
+        },
         # A high defect whose goal is at work on it waits for no one.
         {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FILED, "goal_id": "g-1"},
         {"kind": rules.DEFECT, "priority": rules.HIGH, "state": rules.FIXING},

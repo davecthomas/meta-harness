@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
-from meta_harness.health import deploys, reading, rules, trend
+from meta_harness.health import deploys, policy, reading, rules, trend
 from meta_harness.health.reading import SETTLED
 from meta_harness.planner import store as planner_store
 from meta_harness.run_service import rows as run_rows
@@ -814,7 +814,7 @@ def pattern(problem: dict[str, Any]) -> bool:
 def applying(problem: dict[str, Any]) -> bool:
     """Whether the problem still applies, as the last sweep decided it (rules.applies). One that does not has no
     buttons, needs no sysadmin, makes no ask and starts no fix. problem: its row, or the row as served."""
-    return problem.get("applies") is not False
+    return policy.applying(problem)
 
 
 def buttons(problem: dict[str, Any]) -> list[str]:
@@ -878,45 +878,21 @@ def not_a_defect(kind: str, what: str) -> str:
     )
 
 
-# The buttons that ask a sysadmin to act on a problem, rather than only read it.
+# The actions that require filing to be enabled, including optional ones.
 ACTING = ("file_issue", "send")
-# The states in which a fix is on its way, which wait for no one unless something in them failed.
-UNDER_WAY = (rules.FIXING, rules.FIX_MERGED, rules.VERIFIED)
 
 
-def attention(problem: dict[str, Any]) -> bool:
-    """Whether a problem needs a sysadmin, which the Health page opens on: nothing that needs one is left out of
-    that view. One not dismissed that a sysadmin alone can fix (a setup problem, or one with Muxxy's own systems),
-    a high defect that waits for someone (suggested, filed with no goal, or back after its fix), one whose filing
-    or fix failed, or one offering File issue or SEND. A fix on its way waits for no one unless it failed, and one a
-    deploy caused waits for no one. problem: as the page shows it, with the buttons it offers now."""
-    from meta_harness import outside
-
-    if problem["state"] == rules.DISMISSED or not applying(problem):
-        return False
-    failed = bool(problem.get("filing_error") or problem.get("fix_error"))
-    if problem["state"] in UNDER_WAY or problem["kind"] == rules.DEPLOY:
-        # A deploy's restarts caused it, and it ended with them.
-        return failed
-    system = outside.classify(str(problem.get("message") or ""))
-    ours = system is not None and system.ours
-    # Its check found no fault in Muxxy: it waits for no one, though a sysadmin may still file it.
-    cleared = (problem.get("check") or {}).get("verdict") == rules.NOT_A_BUG
-    waiting = problem["state"] in (rules.SUGGESTED, rules.REGRESSED) or bool(problem.get("refiled"))
-    waiting = waiting or (problem["state"] == rules.FILED and not problem.get("goal_id"))
-    loud = problem["kind"] == rules.DEFECT and problem["priority"] == rules.HIGH and waiting and not cleared
-    offers = any(b in problem["buttons"] for b in ACTING) and not cleared
-    return failed or problem["kind"] == rules.SETUP or ours or loud or offers
+def attention(problem: dict[str, Any], filing: str = "ask") -> bool:
+    """Whether the Health page should show this row in Needs attention."""
+    return policy.action(problem, filing) is not None
 
 
-def final(problem: dict[str, Any], filing_off: bool) -> None:
-    """The problem as the Health page shows it now: the buttons the settings leave it, and whether it needs the
-    sysadmin, which only those decide. filing_off: nothing is filed now, and no issue gets the label either. Every
-    problem the page serves goes through here. next_step: what happens next, beside a summary (health/summary.py)."""
-    if filing_off:
+def final(problem: dict[str, Any], filing: str) -> None:
+    """Apply filing permissions and the attention rule to the row before showing it."""
+    if filing == "off":
         # Nothing is filed or sent while filing is off: the page says why, and offers neither button.
         problem["buttons"] = [b for b in problem["buttons"] if b not in ACTING]
-    problem["attention"] = attention(problem)
+    problem["attention"] = attention(problem, filing)
     problem["next_step"] = next_step(problem) if problem["summary"] else ""
 
 

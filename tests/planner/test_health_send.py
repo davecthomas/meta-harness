@@ -95,7 +95,7 @@ def _row(signature: str) -> dict[str, Any]:
 def _shown(signature: str) -> dict[str, Any]:
     with db.connect(autocommit=True) as conn:
         shown = store.one(conn, signature)
-    store.final(shown, False)
+    store.final(shown, "ask")
     return shown
 
 
@@ -440,6 +440,16 @@ def test_one_failure_several_services_logged_is_asked_about_once() -> None:
     # A normal problem stands for no high one.
     normal = {**by_tasks, "priority": "normal"}
     assert [need["signature"] for need in actions.for_health([normal, by_runs], filing="ask")] == ["s-runs"]
+    # A more frequent report that expired must not hide the current one.
+    expired = {**by_tasks, "applies": False}
+    assert [need["signature"] for need in actions.for_health([expired, by_runs], filing="ask")] == ["s-runs"]
+    # The check cleared only the first report.
+    cleared = {**by_tasks, "check": {"verdict": "not_a_bug"}}
+    assert [need["signature"] for need in actions.for_health([cleared, by_runs], filing="ask")] == ["s-runs"]
+    # A normal suggestion cannot stand in for a decision about an already filed issue.
+    held = {**by_runs, "state": "filed", "priority": "normal", "buttons": ["send"], "held": FAILED}
+    [need] = actions.for_health([normal, held], filing="ask")
+    assert need["action"] == actions.SEND_TO_SELF_HEALING and need["signature"] == "s-runs"
 
 
 def test_three_lines_about_one_of_muxxys_own_systems_are_one_ask() -> None:

@@ -5705,7 +5705,8 @@ both raises an error.
   such a setting, as `config:system_health.assignee`. While a check cannot be made, the last answer stands. Any
   other outage is over after that hour, and any other problem applies for a day after its last sighting. A
   problem whose fix is under way, waits on its deploy, was verified or came back, and one a sysadmin dismissed,
-  is served as it stands (`rules.STANDS`). A problem that no longer applies stays listed until its week ends.
+  is served as it stands (`rules.STANDS`). A problem that no longer applies moves out of All open.
+  It stays under Expired and All until its week ends.
   Its card says "No longer applies" and why: what its check found ("The GitHub App has the permission now"), or,
   for one that went quiet, "Not seen since" its last sighting in the reader's own time, which the console writes
   from `last_seen`. It has no buttons (`store.buttons`, `destination.apply`). It needs no sysadmin (`store.attention`),
@@ -5718,8 +5719,11 @@ both raises an error.
   The sysadmin's settings for it are the `system_health` configuration kind, and its model is the `health_issue` job.
   A defect moves to suggested while `suggestions` is on. The sysadmin's Health page (`/sysadmin/health`,
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
-  attention (`store.attention`), with a search and filters over the week, and with Dismiss and a kind of their choosing, both
-  undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
+  attention. `health/policy.action` decides what needs a person for both the page (`store.attention`) and Needs you
+  (`actions.for_health`). A normal suggestion stays in All open. A sysadmin can still file it. The button and an
+  inconclusive check alone ask nothing. A hold on sending an issue for repair still needs a decision at any priority.
+  The page offers search and filters over the week. Admins can dismiss a problem or choose its kind and undo either
+  choice. Each sweep keeps those choices (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
   The page's Events part (`GET /v1/sysadmin/health/events`, `health/event_checks.py`) says how Muxxy's own events are
   doing, a line for each check: how fast the planner's last test event came back
   ([the events check](#event-service)), whether an event was lost in the last day, and whether each change had its
