@@ -396,6 +396,34 @@ async def test_trouble_that_becomes_an_outage_is_down_and_recovers_when_the_outa
     assert better.recovered_after("github_actions", None) is not None, "checks run again, so what waited goes on"
 
 
+@pytest.mark.parametrize(
+    "before,status,fails",
+    [
+        ({}, "major_outage", True),
+        ({}, "partial_outage", True),
+        # 2026-12-30: slow starts fail no check.
+        ({}, "degraded_performance", False),
+        ({}, "under_maintenance", False),
+        # An outage that eases is not over: what failed in it is still the newest answer.
+        ({"Actions": "partial_outage"}, "degraded_performance", True),
+        ({"Actions": "major_outage"}, "degraded_performance", True),
+    ],
+)
+async def test_what_failed_may_be_githubs_own_in_an_outage_a_partial_one_and_until_either_is_over(
+    monkeypatch, before, status, fails
+):
+    page = _page(monkeypatch, before)
+    await outside.health()
+    page["now"] = {"Actions": status}
+    for _ in range(2):
+        assert (await outside.health()).fails("github_actions") is fails
+    assert outside.health_now().fails("github_actions") is fails, "a read inside a loop agrees"
+    page["now"] = {}
+    assert not (await outside.health()).fails("github_actions")
+    page["now"] = {"Actions": "degraded_performance"}
+    assert not (await outside.health()).fails("github_actions"), "the next slow spell is its own"
+
+
 async def test_muxxys_own_calls_giving_up_put_a_part_of_github_down_while_its_page_says_trouble(monkeypatch):
     _page(monkeypatch, {"API Requests": "partial_outage"})
     _put_down("github_api")
@@ -682,8 +710,7 @@ async def test_the_endpoint_lists_trouble_apart_from_what_is_down(monkeypatch):
     [found] = answer["trouble"]
     assert (found["id"], found["held"], found["url"]) == ("github_actions", 1, outside.GITHUB_STATUS_URL)
     assert found["says"] == (
-        "GitHub Actions is having trouble, so some checks may start late. Muxxy keeps working. "
-        "Nothing is needed from you."
+        "GitHub Actions is having trouble, so some checks may be late. Muxxy keeps working. Nothing is needed from you."
     )
 
 

@@ -689,7 +689,7 @@ async def test_a_check_stopped_while_github_actions_is_down_names_actions_and_st
     assert result.outcome == "review_unresolved" and _kinds(result) == ["standard"]
     assert (
         result.outcome_reason
-        == "Console web app stopped while GitHub Actions was having trouble. (outside_system github_actions)"
+        == "Console web app did not pass while GitHub Actions was having trouble. (outside_system github_actions)"
     )
 
 

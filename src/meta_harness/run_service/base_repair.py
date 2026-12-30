@@ -24,7 +24,7 @@ checks end, so the planner does not start a second fix beside it.
 
 import asyncio
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -183,7 +183,7 @@ def _answers(
     most: int | None,
     usual: dict[str, int],
     refused: Collection[str] = (),
-    trouble: bool = False,
+    actions: Mapping[str, bool] | None = None,
 ) -> list[tuple[code_hosts.CheckRun, failures.CheckFailure]]:
     """What failures.of_check says of each check that did not pass on the base's newest commit. Its commit is the
     newest, so no newer commit holds it. A stop the host says a newer run replaced was left out, or reads as
@@ -193,22 +193,22 @@ def _answers(
     operator asked or an outage's hold ended: those run again however often they ran, and a stopped check is started
     again as if it had not been. Otherwise a stopped check was started again as often as its workflow run's attempt
     is past the first. A check whose workflow run's attempt is not known, that is no GitHub Actions job, or that the
-    code host refused (refused) cannot run again. usual: how long each check usually takes. trouble: GitHub Actions
-    has trouble short of an outage, so nobody is asked about a stop: it waits."""
+    code host refused (refused) cannot run again. usual: how long each check usually takes. actions: how GitHub
+    Actions stands (checks_again.of_actions); None when it is well."""
     found = []
     for run in runs:
         # A workflow run whose attempt could not be read is not run again: nothing would bound how often.
         can = (run.actions_run or 0) in attempts and run.name not in refused and most != 0
         if run.ended == code_hosts.FAILED:
             left = can and (most is None or attempts[run.actions_run or 0] <= most)
-            found.append((run, checks_again.of_run(run, rerun_left=left)))
+            found.append((run, checks_again.of_run(run, rerun_left=left, **(actions or {}))))
             continue
         starts = 0 if most is None else checks_again.starts(run, attempts)
         usually = usual.get(run.name)
         found.append(
             (
                 run,
-                checks_again.of_run(run, starts=starts, startable=can, usual_seconds=usually, actions_trouble=trouble),
+                checks_again.of_run(run, starts=starts, startable=can, usual_seconds=usually, **(actions or {})),
             )
         )
     return found
@@ -256,7 +256,12 @@ async def _usual(repo: str, runs: list[code_hosts.CheckRun]) -> dict[str, int]:
 
 
 async def _judge(
-    repo: str, base: str, sha: str, runs: list[code_hosts.CheckRun], most: int | None, trouble: bool = False
+    repo: str,
+    base: str,
+    sha: str,
+    runs: list[code_hosts.CheckRun],
+    most: int | None,
+    actions: Mapping[str, bool] | None = None,
 ) -> _Judged:
     """Asks failures.of_check of each check that did not pass, and runs again each it says to (a failed check's
     re-run, a stopped check's start) through the one loop that does (checks_again.run_again). The base's newest
@@ -270,7 +275,7 @@ async def _judge(
     attempts, unread = await checks_again.attempts(repo, runs)
     why = _refused(repo, unread)
     usual = await _usual(repo, runs)
-    answers = _answers(runs, attempts, most, usual, trouble=trouble)
+    answers = _answers(runs, attempts, most, usual, actions=actions)
     again = [run for run, found in answers if found.step in (failures.RERUN, failures.START_AGAIN)]
 
     async def newest() -> None:
@@ -283,7 +288,7 @@ async def _judge(
     why = _refused(repo, done.refused) or why
     if done.refused:
         refused = {run.name for _, mine, _ in done.refused for run in mine}
-        answers = _answers(runs, attempts, most, usual, refused, trouble)
+        answers = _answers(runs, attempts, most, usual, refused, actions)
     return _Judged(answers, attempts, usual, done, why)
 
 
@@ -379,16 +384,16 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         return Base(HEALTHY, sha)
     names = sorted({r.name for r in found})
     systems = await outside.health()
-    if systems.is_down(HELD_BY):
+    failed = any(run.ended == code_hosts.FAILED and run.actions_run for run in found)
+    if systems.is_down(HELD_BY) or (failed and systems.fails(HELD_BY)):
         # A check that stopped while GitHub Actions is down is the outage's (failures.of_check waits for Actions), and
-        # one that failed then says nothing about the branch either: a rerun now starts nothing or fails the same way.
-        # They are held: not rerun, not counted as failing, and no fix task is started for them until they have run
-        # again after Actions is back.
+        # one that failed then, or in a partial outage, says nothing about the branch either: a rerun now starts nothing
+        # or fails the same way. They are held: not rerun, not counted as failing, and no fix task is started for them
+        # until they have run again after Actions is back.
         await asyncio.to_thread(_seen, repo, base, sha, RUNNING, goal_id)
         await asyncio.to_thread(_hold, repo, sha, HELD_BY)
         return Base(RUNNING, sha, names)
-    trouble = systems.has_trouble(HELD_BY)
-    if not trouble and await asyncio.to_thread(_release, repo, sha):
+    if not systems.has_trouble(HELD_BY) and await asyncio.to_thread(_release, repo, sha):
         # Held through an outage or trouble that is over: what did not pass runs once more, however often it ran
         # before, and what it says then is the first that counts.
         try:
@@ -402,7 +407,8 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
         kept = await asyncio.to_thread(_touch, repo, sha)
         return Base(kept, sha, names)
     try:
-        judged = await _judge(repo, base, sha, found, await asyncio.to_thread(most_reruns), trouble)
+        most = await asyncio.to_thread(most_reruns)
+        judged = await _judge(repo, base, sha, found, most, checks_again.of_actions(systems))
     except _Moved:
         # The newer commit's own checks decide, at the next look.
         return Base(RUNNING, sha, names)
@@ -424,7 +430,7 @@ async def look(repo: str, base: str, goal_id: str = "") -> Base:
 
 
 # The outside system whose outage holds a base's failed checks.
-HELD_BY = "github_actions"
+HELD_BY = checks_again.ACTIONS
 
 
 def _hold(repo: str, sha: str, system: str) -> None:

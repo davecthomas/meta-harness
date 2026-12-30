@@ -1945,6 +1945,10 @@ def _to_merge(facts: Facts) -> Decision:
         return _start_over(
             "merge_conflict", f"{what[1]}, and the fix runs did not resolve the conflict", "start_over_conflict", facts
         )
+    if not facts.drives_left and how == "checks_failed" and facts.after_outside:
+        # It waited for GitHub Actions, whose outage may be what failed it: it goes back once more, which is none of
+        # its drives.
+        return _back_after_actions(_named(facts))
     if not facts.drives_left:
         return Decision(
             "operator",
@@ -1961,6 +1965,18 @@ def _to_merge(facts: Facts) -> Decision:
         action=what[2],
         kind="merge_conflict" if how == "conflict" else "merge_checks_failed",
         facts=_named(facts),
+    )
+
+
+def _back_after_actions(named: dict[str, Any]) -> Decision:
+    """A ready task that waited for GitHub Actions goes back to run its checks again, now that Actions is back."""
+    return Decision(
+        "supervisor",
+        "retry_after_outside",
+        "GitHub Actions is back, so the Task Manager sends the task back to run its checks again",
+        action="review",
+        kind="retry_after_outside_review",
+        facts=named,
     )
 
 
@@ -1990,14 +2006,7 @@ def _stopped_check(facts: Facts, sends: bool) -> Decision:
     if facts.actions_trouble:
         return waiting_on("github_actions")
     if sends and facts.after_outside:
-        return Decision(
-            "supervisor",
-            "retry_after_outside",
-            "GitHub Actions is back, so the Task Manager sends the task back to run its checks again",
-            action="review",
-            kind="retry_after_outside_review",
-            facts=named,
-        )
+        return _back_after_actions(named)
     if sends:
         return Decision(
             "operator",

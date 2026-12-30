@@ -687,9 +687,9 @@ class Supervisor:
         waits_on, after_outside = self._outside(task, now) if stopped and not permission else ("", False)
         named = failures.of(task).outside if stopped and not permission else ""
         trouble = named if named and self._health.has_trouble(named) else ""
-        if how == "checks_stopped" and not stopped and _waited_on(earlier, "github_actions"):
-            # Its check stopped, and it waited for GitHub Actions at the last pass: it goes back once Actions is well.
-            after_outside = not (missing["actions_down"] or missing["actions_trouble"])
+        if how in ("checks_stopped", "checks_failed") and not stopped and _waited_on(earlier, "github_actions"):
+            # Its check did not pass, and it waited for GitHub Actions at the last pass: it goes back once Actions is well.
+            after_outside = not (self._health.is_down("github_actions") or self._health.has_trouble("github_actions"))
         if failure == UNREAD and self._health.is_down("model_gateway"):
             waits_on = waits_on or "model_gateway"
         # A merge that waits on checks waits on GitHub Actions while it is down, and one the code host will not
@@ -700,6 +700,10 @@ class Supervisor:
             and how in ("checks_pending", "checks_missing", "checks_stopped")
         ):
             waits_on = waits_on or ("github_actions" if self._health.is_down("github_actions") else "")
+        if pull_state == "open" and may_merge and how == "checks_failed" and self._health.fails("github_actions"):
+            # The failure may be the outage's, so it uses none of the task's tries. Once Actions is back the task goes
+            # back to its review, whose wait runs the check again (run_service/activities.py _settle).
+            waits_on = waits_on or "github_actions"
         if "unknown" in (pull_state, how if pull_state == "open" and (may_merge or stopped) else ""):
             hosts = self._health.first_down(GITHUB)
             waits_on = waits_on or (hosts.id if hosts else "")

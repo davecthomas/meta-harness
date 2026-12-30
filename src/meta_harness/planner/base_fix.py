@@ -120,14 +120,14 @@ async def host_failing(goal: dict, tasks: Any, errors: list[str], fresh: str = "
     base that is not settled is looked at again when nobody has for a minute, or when it is named by fresh. One
     a task's own merge broke is left out until that task is over."""
     found: dict[str, dict] = {}
-    actions_down = (await outside.health()).is_down(base_repair.HELD_BY)
+    actions_fail = (await outside.health()).fails(base_repair.HELD_BY)
     for name in goal.get("repos") or []:
         kept = await asyncio.to_thread(base_repair.current, name)
         if kept is None:
             continue
-        if actions_down and kept["state"] == base_repair.FAILED:
-            # It failed before the outage was known, and nothing can run its checks again now: no fix task is
-            # started on what an outage may have caused. The look below holds it until Actions is back.
+        if actions_fail and kept["state"] == base_repair.FAILED:
+            # It failed before the outage, or the partial one, was known: no fix task is started on what it may have
+            # caused. The look below holds it until Actions is back.
             try:
                 await base_repair.look(name, kept["base"], goal["id"])
             except CodeHostError as err:

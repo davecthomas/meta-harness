@@ -26,6 +26,8 @@ COMPONENTS = ("Actions", "Pull Requests", "API Requests", "Git Operations", "Iss
 OPERATIONAL = "operational"
 # The one status that says a part is down. Any other that is not operational is trouble (outside.py State.trouble).
 MAJOR_OUTAGE = "major_outage"
+# The trouble in which some of the work a part runs fails for its own reasons (outside.py State.partial).
+PARTIAL_OUTAGE = "partial_outage"
 # How long one reading of the status page stands, so a pass over many tasks reads it once.
 FRESH_SECONDS = 60.0
 

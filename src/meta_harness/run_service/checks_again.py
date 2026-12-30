@@ -34,10 +34,10 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness import code_hosts, db
+from meta_harness import code_hosts, db, outside
 from meta_harness.run_service import events
 from meta_harness.supervisor import failures, ledger
 from meta_harness.tasks import store as task_store
@@ -50,6 +50,8 @@ START = "start_checks"
 # A pull request closed and reopened to start its checks again, whoever did it (`restart`, and the Task Manager's
 # remedy of the same name). The task policy's remedies.restart_checks turns off the wait's and the Task Manager's.
 RESTART = "restart_checks"
+# The outside system that runs the checks (outside.py).
+ACTIONS = "github_actions"
 # The situation of a failed check's re-run made once more at a commit because a fix run asked only for it changed
 # nothing (run_service/shared.py ChecksRequest.again). Its row is a re-run (RERUN) whose finding is marked ONCE_MORE.
 UNCHANGED = "fix_changed_nothing"
@@ -236,11 +238,14 @@ def of_run(
     starts: int = 0,
     startable: bool = True,
     usual_seconds: int | None = None,
-    again: bool = False,
     actions_trouble: bool = False,
+    actions_partial: bool = False,
 ) -> failures.CheckFailure:
     """failures.of_check's answer for a check that did not pass, as failures.unpassed or the code host gave it, with
-    what the caller counted of it (the keywords are of_check's)."""
+    what the caller counted of it (the keywords are of_check's). A failed check that some other system ran, such as a
+    scan of an app's, did not fail for GitHub Actions' reasons, so it never waits for Actions."""
+    if run.ended == code_hosts.FAILED and not run.actions_run:
+        actions_down = actions_partial = False
     return failures.of_check(
         run.ended,
         run.stop,
@@ -252,9 +257,27 @@ def of_run(
         startable=startable,
         limit_seconds=run.limit_seconds,
         usual_seconds=usual_seconds,
-        again=again,
         actions_trouble=actions_trouble,
+        actions_partial=actions_partial,
     )
+
+
+def of_actions(systems: outside.Health) -> dict[str, bool]:
+    """How GitHub Actions stands, as of_check's keywords: read in one place, so no caller leaves one out."""
+    return {
+        "actions_down": systems.is_down(ACTIONS),
+        "actions_trouble": systems.has_trouble(ACTIONS),
+        "actions_partial": systems.fails(ACTIONS) and not systems.is_down(ACTIONS),
+    }
+
+
+def ended_before(run: code_hosts.CheckRun, back: datetime | None) -> bool:
+    """Whether a check ended before GitHub Actions last came back (outside.Health.recovered_after), so what it said may
+    be the outage's: it runs again before anything is judged by it. False when either time is not known."""
+    if back is None or not run.completed_at:
+        return False
+    ended = datetime.fromisoformat(run.completed_at)
+    return (ended if ended.tzinfo else ended.replace(tzinfo=UTC)) < back
 
 
 def at_limit(run: code_hosts.CheckRun) -> bool:
