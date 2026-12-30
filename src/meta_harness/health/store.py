@@ -1173,6 +1173,11 @@ def next_step(problem: dict[str, Any]) -> str:
             "A plan left its issue out. The problem was logged again, so Muxxy checked its code again and found no "
             f"fault. The issue stays out: {again}"
         )
+    if policy.watching(problem):
+        return (
+            "Muxxy checks again if a file it read changes or the weekly count grows by half. "
+            "After a deploy, it waits for the problem to happen again."
+        )
     verdict = (problem.get("check") or {}).get("verdict")
     if verdict in (rules.NOT_A_BUG, rules.UNSURE) and "file_issue" in problem["buttons"]:
         found = "found no fault" if verdict == rules.NOT_A_BUG else "could not tell whether it is a fault"

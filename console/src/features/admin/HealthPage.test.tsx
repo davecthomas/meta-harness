@@ -862,6 +862,17 @@ test("the badge agrees with the filled button: Fix first, Watching", async () =>
   }
 });
 
+test("Watching without a recommendation leaves both actions available and neither highlighted", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({
+    buttons: ["file_issue", "dismiss"], recommended: "", standing: "Watching",
+  })] }));
+  draw();
+  const card = within(await screen.findByTestId("health-problem"));
+  expect(card.getByText("Watching")).toBeTruthy();
+  expect(card.getByRole("button", { name: "File issue" }).getAttribute("data-variant")).toBe("default");
+  expect(card.getByRole("button", { name: "Dismiss" }).getAttribute("data-variant")).toBe("default");
+});
+
 test("a card draws its week as a graph, with the fix marked and one word on its course", async () => {
   const points = [...Array(16).fill(10), ...Array(12).fill(0)];
   serve([], () => ({ ...LIST, problems: [problem({ trend: { points, fix_at: 16, word: "Falling since the fix", tone: "good", rates: "40 per day before, none since" } })] }));

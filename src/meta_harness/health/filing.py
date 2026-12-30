@@ -984,8 +984,7 @@ def _left(now: datetime) -> list[str]:
         rows = conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
             "AND applies AND auto_seen_at IS NULL AND last_seen >= %s AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) "
-            # One its check found no fault in, or could not tell, was left on purpose: its card says why, and an
-            # unsure one is asked about as such (planner/actions.for_health).
+            # A check that found no fault or could not tell waits for new evidence (assess.due_again).
             "AND (assessment IS NULL OR assessment->>'verdict' = %s) RETURNING signature",
             (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH, _deployed(conn, now), rules.BUG),
         ).fetchall()

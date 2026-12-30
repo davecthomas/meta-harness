@@ -52,14 +52,16 @@ def action(problem: dict[str, Any], filing: str) -> Action | None:
         return "card" if failed or ours or kind == rules.SETUP else None
     # Reopening a closed issue or replacing a missing one is a repair decision, even at normal priority.
     if "file_issue" in buttons and filing != "off":
-        if verdict == rules.UNSURE and (high or state == rules.FILED or failed):
+        # Ending a dismissal can put a problem back in suggested with its previous issue still attached.
+        issue = problem.get("issue") or {}
+        repair = state == rules.FILED or issue.get("closed_as") or issue.get("missing")
+        if verdict == rules.UNSURE and (repair or failed or (high and problem.get("pattern"))):
             return "file"
         if state == rules.FILED:
             return "card"
         if high and (filing == "ask" or problem.get("filing_error")):
             return "file"
-    # The automatic pass takes a bounded batch. Reaching its limit leaves work for the next
-    # pass, not a decision for a person. Shared patterns are never filed automatically.
+    # A busy queue or an inconclusive check leaves the next step with the automatic pass.
     if filing == "automatic" and state == rules.SUGGESTED and not problem.get("pattern"):
         return "card" if failed or ours else None
     if not high:
@@ -69,3 +71,14 @@ def action(problem: dict[str, Any], filing: str) -> Action | None:
     if failed or ours or state in (rules.SUGGESTED, rules.REGRESSED) or problem.get("refiled"):
         return "card"
     return "card" if state == rules.FILED and not problem.get("goal_id") else None
+
+
+def watching(problem: dict[str, Any]) -> bool:
+    """Whether a high suggestion is waiting for evidence before the next automatic check."""
+    return (
+        problem.get("attention") is False
+        and problem.get("state") == rules.SUGGESTED
+        and problem.get("priority") == rules.HIGH
+        and "file_issue" in problem["buttons"]
+        and (problem.get("check") or {}).get("verdict") == rules.UNSURE
+    )

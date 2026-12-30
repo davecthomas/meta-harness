@@ -189,7 +189,7 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
   const settle = (send: () => Send<unknown>) => (run: Run) => run(send());
   // The planner's fixed order (health/moves.py), the same on every card: the one it recommends is the filled button.
   // Reading the logs is no move: it sits with the technical details.
-  const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
+  const look = (move: string) => (problem.recommended === move ? "filled" : "default");
   const navigate = useNavigate();
   // Its issue gets System health's label. With no goal watching the label, New goal opens with the Self-healing
   // system card picked, so the goal that starts takes the issue in.

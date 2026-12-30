@@ -5842,8 +5842,10 @@ both raises an error.
   unreadable kill switch or spend holds every start and is logged once per outage. Turning `auto_start` off starts
   nothing new and stops nothing running. A sysadmin goal's budget and
   repo come from the system, and its level changes as any goal's does: `store.update` refuses `max_usd`, `budget_mode`, `budget_overage_percent` and `repos`.
-  Needs you (`actions.for_health`) asks whether to file a high defect when filing needs approval, a check
-  cannot decide or filing failed. An automatic pass takes up to three problems. The next pass takes queued
+  Needs you (`actions.for_health`) asks whether to file a high defect when filing needs approval or failed.
+  With automatic filing on, an inconclusive check alone leaves a suggestion in Watching, even at high priority.
+  The planner checks again when the evidence changes (`assess.due_again`). A confirmed bug can then go to the
+  Self-healing system goal. An automatic pass takes up to three problems. The next pass takes queued
   work without asking a person. A closed issue that comes back with an inconclusive check still needs a
   decision. An open issue on hold offers Send to the self-healing goal. An optional suggestion cannot hide
   either decision, even when another service logged it more often for the same task. With filing off,

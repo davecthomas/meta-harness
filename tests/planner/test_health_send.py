@@ -475,6 +475,8 @@ def test_a_frequent_optional_suggestion_cannot_hide_a_repair_for_the_same_task(m
     assert [n["signature"] for n in actions.for_health([missing, closed], mode)] == ["s-runs"]
     other = {**held, "signature": "s-planner", "issue": {"ref": "jira:VL-3"}}
     assert [n["signature"] for n in actions.for_health([held, other], mode)] == ["s-runs", "s-planner"]
+    restored = {**closed, "state": "suggested", "priority": "high"}
+    assert [n["signature"] for n in actions.for_health([restored, other], mode)] == ["s-runs", "s-planner"]
 
 
 def test_three_lines_about_one_of_muxxys_own_systems_are_one_ask() -> None:

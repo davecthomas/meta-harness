@@ -382,9 +382,9 @@ def test_with_filing_off_the_page_says_why_and_offers_no_file_issue(
     assert refused.status_code == 409 and "System health is off" in refused.json()["detail"]
 
 
-@pytest.mark.parametrize("mode", ["ask", "automatic"])
-def test_a_normal_suggestion_with_an_old_unsure_check_is_optional_on_both_lists(
-    filing_on, monkeypatch, mode: str
+@pytest.mark.parametrize(("mode", "priority"), [("ask", "normal"), ("automatic", "normal"), ("automatic", "high")])
+def test_a_suggestion_with_an_old_unsure_check_is_optional_on_both_lists_unless_approval_is_due(
+    filing_on, monkeypatch, mode: str, priority: str
 ) -> None:
     from dataclasses import replace
 
@@ -392,14 +392,15 @@ def test_a_normal_suggestion_with_an_old_unsure_check_is_optional_on_both_lists(
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH, file_issues=mode))
     with db.connect(autocommit=True) as conn:
         conn.execute(
-            "UPDATE planner.health_problem SET assessment = %s WHERE signature = 'sig-err'",
-            ('{"verdict":"unsure","at":"2026-01-01T00:00:00Z"}',),
+            "UPDATE planner.health_problem SET priority = %s, assessment = %s WHERE signature = 'sig-err'",
+            (priority, '{"verdict":"unsure","at":"2026-01-01T00:00:00Z"}'),
         )
 
     rows = client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
     row = next(p for p in rows if p["signature"] == "sig-err")
-    assert row["priority"] == "normal" and row["check"]["verdict"] == "unsure"
+    assert row["priority"] == priority and row["check"]["verdict"] == "unsure"
     assert "file_issue" in row["buttons"] and not row["attention"]
+    assert bool(row["recommended"]) == (priority == "normal")
     needs = client.get("/v1/needs", headers=ROOT).json()["needs"]
     assert not any(n.get("signature") == "sig-err" for n in needs)
     assert tracker.created == []

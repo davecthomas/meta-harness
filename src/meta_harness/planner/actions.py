@@ -1967,7 +1967,7 @@ def for_health(found: list[dict], filing: str) -> list[dict]:
     """Group the Health page's requests for Needs you, using the same rows and filing permissions."""
     own, high, to_file, to_send = [], 0, [], []
     # Pick the requests before grouping. A more frequent log with no request cannot answer one.
-    decisions = [(row, policy.action(row, filing)) for row in found]
+    decisions: list[tuple[dict, policy.Action | None]] = [(row, policy.action(row, filing)) for row in found]
     for problem, action in decisions:
         if action is None or action == "card" or _said_by_another(problem, action, decisions):
             continue
@@ -2039,6 +2039,7 @@ def _said_by_another(problem: dict, action: policy.Action, decisions: list[tuple
             return None
 
     at = seen(problem)
+    ref = (problem.get("issue") or {}).get("ref")
     for other, ask in decisions:
         if other is problem or other.get("kind") != "defect":
             continue
@@ -2047,11 +2048,11 @@ def _said_by_another(problem: dict, action: policy.Action, decisions: list[tuple
             continue
         if not tasks <= set(other.get("tasks") or []):
             continue
-        if action == "file" and problem.get("state") == "suggested" and policy.has_issue(other):
+        if action == "file" and not ref and problem.get("state") == "suggested" and policy.has_issue(other):
             return True
         if ask != action or other.get("priority") != problem.get("priority"):
             continue
-        if (other.get("issue") or {}).get("ref") != (problem.get("issue") or {}).get("ref"):
+        if (other.get("issue") or {}).get("ref") != ref:
             continue
         if weight(other) > weight(problem):
             return True
