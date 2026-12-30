@@ -115,8 +115,8 @@ export function SettingsPage() {
       <MyTrust />
       <GitHubSection />
       <ModelKeysSection />
-      <ConnectedApps mayMerge={settings.apps_may_merge ?? false} save={save} />
-      <Paper p="md" withBorder maw={720} mb="lg">
+      <ConnectedApps />
+      <Paper p="md" withBorder maw={720} mb="lg" id="new-goal-defaults">
         <Title order={2} size="h4" mb="sm">New goal defaults</Title>
         <Facts
           items={[

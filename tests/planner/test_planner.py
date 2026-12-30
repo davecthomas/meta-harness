@@ -6,6 +6,7 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from psycopg.types.json import Jsonb
 from fastapi.testclient import TestClient
 
 from meta_harness import db, kept, migrations, passes, work
@@ -1749,6 +1750,27 @@ def test_a_user_reads_defaults_then_saves_and_reads_back_their_own_settings(part
         )
         assert bad.status_code == 422
         assert client.put("/v1/me/settings", json={**wanted, "colour": "red"}, headers=as_me).status_code == 422
+
+
+def test_settings_that_hold_a_retired_setting_are_read_and_saved_without_it(parts):
+    """A row saved before the setting went still holds it, and a page opened before then still sends it."""
+    events, tracker, tasks = parts
+    app = create_app(
+        events, tracker, tasks, operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0, titler=_no_title
+    )
+    me = f"user-{uuid.uuid4().hex[:6]}@example.com"
+    as_me = {"Authorization": "Bearer svc", "X-MH-Actor": me}
+    with TestClient(app) as client:
+        with client.app.state.pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO planner.user_settings (identity, settings) VALUES (%s, %s)",
+                (me, Jsonb({"appearance": "dark", "apps_may_merge": True})),
+            )
+        shown = client.get("/v1/me/settings", headers=as_me)
+        assert shown.status_code == 200 and shown.json()["appearance"] == "dark"
+        assert "apps_may_merge" not in shown.json()
+        saved = client.put("/v1/me/settings", json={**shown.json(), "apps_may_merge": True}, headers=as_me)
+        assert saved.status_code == 200 and "apps_may_merge" not in saved.json()
 
 
 def test_an_operator_edits_a_goals_description_and_budget(api, parts):

@@ -9,8 +9,9 @@ these tools:
 - A goal spends at most the person's saved budget. A chat may name less, never more. With none saved, it creates no
   goal, since nothing else would keep the app from picking the amount.
 - No goal starts where budgets only track spend, since no budget would stop it.
-- A goal runs at Chill or Standard and is never told to merge by itself, unless the person turned on in Settings that
-  their apps may (planner/settings.py `apps_may_merge`). The other levels merge with nobody asked.
+- A goal runs at the autonomy the person saved for new goals. A chat may name Chill or Standard for anyone. Assertive
+  and YOLO merge with nobody asked, so it may name them, or Merge as a stop, only up to the saved level
+  (connect_tools.py `reaches`).
 - A person's apps make at most ten goals in 24 hours (planner/connections.py).
 - The tools show only goals the person owns, whatever else their role reads.
 
@@ -34,7 +35,7 @@ from meta_harness import display, remote
 from meta_harness.edge import connect_tools
 from meta_harness.edge.connect_mcp import Caller
 from meta_harness.edge.connect_oauth import Connections, PlannerAway
-from meta_harness.edge.connect_tools import AsThePerson, Said
+from meta_harness.edge.connect_tools import MERGES_ITSELF, AsThePerson, Said, reaches, saved_level
 from meta_harness.edge.connect_tools import refused as _refused
 
 # The goals a list holds at most, newest first.
@@ -71,11 +72,9 @@ MODALITY = {
 }
 # The starts with no plan to approve: they are saved, and the person starts them in the console.
 SAVED_NOT_STARTED = ("watch_label", "pull_request")
-# The levels of autonomy as a chat names them and as the planner does, and every level's name as people read it. A chat
-# may choose one of MERGES_ITSELF only where the person's settings let it.
+# The levels of autonomy as a chat names them and as the planner does, and every level's name as people read it.
 LEVELS = {"chill": "ask", "ask": "ask", "standard": "standard", "assertive": "full", "full": "full", "yolo": "yolo"}
 LEVEL_NAMES = {"ask": "Chill", "standard": "Standard", "full": "Assertive", "yolo": "YOLO"}
-MERGES_ITSELF = ("full", "yolo")
 # The level that also approves its own plan (planner/yolo.py).
 APPROVES_ITSELF = "yolo"
 
@@ -118,13 +117,14 @@ FIELDS = {
         "more than the saved budget."
     ),
     "autonomy": (
-        "How much Muxxy does without asking: chill or standard. Left out: the person's saved level. assertive and yolo "
-        "merge with nobody asked, and yolo also approves its own plan. Send one of those only when the person named "
-        "it. Muxxy refuses both unless the person allowed them in Settings."
+        "How much Muxxy does without asking: chill, standard, assertive or yolo. Left out: the person's saved level. "
+        "assertive and yolo merge with nobody asked, and yolo also approves its own plan. Send one of those only when "
+        "the person named it. Muxxy refuses one above their saved level."
     ),
     "stop_after": (
         "The stage to stop after, such as plan or build, or comment for a pull request. Left out: the goal runs "
-        "to its build. merge only when the person asked for that. Muxxy refuses it unless they allowed it in Settings."
+        "to its build. merge only when the person asked for that. Muxxy refuses it unless their saved level is "
+        "assertive or yolo."
     ),
 }
 
@@ -148,14 +148,13 @@ ONLY_TRACKS = (
     "Create it in Muxxy: {new}"
 )
 NOT_A_LEVEL = "Send autonomy as chill, standard, assertive or yolo."
-NOT_ALLOWED_LEVEL = (
-    "An app creates a goal at Chill or Standard: send autonomy as chill or standard. The higher levels merge with "
-    "nobody asked. The person can allow them for apps in Settings, under Connected apps: {settings}"
+ABOVE_SAVED = (
+    "{asked} is more than {saved}, the autonomy {who} saved for new goals. Leave autonomy out to use {saved}. To allow "
+    "{asked}, they pick it in Settings, under New goal defaults: {settings}"
 )
 NO_MERGE = (
-    "An app cannot create a goal that merges by itself. Send a stop_after before merge, such as build, and the "
-    "person merges the pull request themselves. The person can allow it for apps in Settings, under Connected apps: "
-    "{settings}"
+    "{who} saved {saved} for new goals, where a person merges each pull request. Send a stop_after before merge, such "
+    "as build. To allow merge, they pick Assertive in Settings, under New goal defaults: {settings}"
 )
 TEN_A_DAY = (
     "The apps connected for {who} have created 10 goals in 24 hours, which is the most they may. Create this one "
@@ -170,13 +169,8 @@ NO_REPOS = "There are no repos to name yet. Add one in Muxxy: {repos}"
 MADE = "Created the goal {title}. Budget: {budget}. Autonomy: {level}."
 STARTED = "It has started, and waits for the person to approve its plan: {link}"
 STARTED_ALONE = "It has started, and Muxxy approves its plan with nobody asked: {link}"
-MERGES_ALONE = "It merges its pull requests with nobody asked, as the person allowed in Settings."
+MERGES_ALONE = "It merges its pull requests with nobody asked."
 NOT_STARTED = "{title} is saved and not started. Open {link} to start it."
-LOWERED = (
-    "It runs at Standard: your saved autonomy is {saved}, which merges with nobody asked, and your apps may not create "
-    "such goals. You can raise this one on its page. To use {saved} from your apps, turn on "
-    "'Let apps connected via MCP use Assertive and YOLO mode' in Settings, under Connected apps: {settings}"
-)
 
 
 @dataclass
@@ -236,18 +230,28 @@ def misfit(asked: Asked) -> str | None:
     return None
 
 
-def not_allowed(asked: Asked) -> str | None:
-    """Why this goal needs the person to allow apps to merge, or None when a person merges what it makes."""
-    if (asked.stop_after or "").strip().lower() == "merge":
-        return NO_MERGE
-    if asked.autonomy is not None and LEVELS[asked.autonomy.strip().lower()] in MERGES_ITSELF:
-        return NOT_ALLOWED_LEVEL
+def above_saved(asked: Asked, saved: str, who: str, settings: str) -> str | None:
+    """Why this goal does more without asking than the person saved for new goals, or None when it does not.
+
+    settings: the address of the setting, which the answer links to."""
+    says = {"saved": LEVEL_NAMES[saved], "who": who, "settings": settings}
+    if (asked.stop_after or "").strip().lower() == "merge" and not reaches(saved, "full"):
+        return NO_MERGE.format(**says)
+    if asked.autonomy is not None:
+        level = LEVELS[asked.autonomy.strip().lower()]
+        if not reaches(saved, level):
+            return ABOVE_SAVED.format(asked=LEVEL_NAMES[level], **says)
     return None
 
 
-def merges_itself(goal: dict[str, Any]) -> bool:
-    """Whether a goal the planner served merges its pull requests with nobody asked."""
-    return bool(goal.get("auto_merge")) or str(goal.get("autonomy") or "") in MERGES_ITSELF
+def merging_level(goal: dict[str, Any]) -> str | None:
+    """The level at which a goal the planner served merges its pull requests with nobody asked, or None when a person
+    merges them. A pull request goal that stops after merge says so in `auto_merge` (planner/goal_types.py
+    `merging`), and counts as Assertive."""
+    level = str(goal.get("autonomy") or "")
+    if level in MERGES_ITSELF:
+        return level
+    return "full" if goal.get("auto_merge") else None
 
 
 def spec_of(document: dict[str, str]) -> dict[str, str] | None:
@@ -355,9 +359,12 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
         )
         saved = settings.get("planner") or {}
         new_goal = page(ctx, "/goals/new")
-        may_merge = connect_tools.lets_merge(settings)
-        if not may_merge and (why := not_allowed(asked)) is not None:
-            return _refused(why.format(settings=page(ctx, "/settings#connected-apps")))
+        held = saved_level(settings)
+        if held not in LEVEL_NAMES:
+            held = "standard"
+        why = above_saved(asked, held, caller.who, page(ctx, "/settings#new-goal-defaults"))
+        if why is not None:
+            return _refused(why)
         if defaults.get("budget_policy") != "block":
             # Only a budget that stops work holds a goal made from a chat. Anything else is read as none.
             return _refused(ONLY_TRACKS.format(new=new_goal))
@@ -375,11 +382,7 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
             )
             return _refused(over)
         max_usd = named if named is not None else saved_budget
-        held = str(saved.get("autonomy") or ("full" if saved.get("auto_merge") else "standard"))
-        lowered = asked.autonomy is None and held in MERGES_ITSELF and not may_merge
-        autonomy = LEVELS[asked.autonomy.strip().lower()] if asked.autonomy else ("standard" if lowered else held)
-        if autonomy not in LEVELS.values():
-            autonomy = "standard"
+        autonomy = LEVELS[asked.autonomy.strip().lower()] if asked.autonomy else held
         goal = goal_of(asked, saved, max_usd, autonomy)
 
         place = await connections.take_goal(caller.connection) if connections is not None else None
@@ -418,12 +421,10 @@ def add(server: MCPServer, planner: AsThePerson, connections: Connections | None
         # A pull request goal merges by where it stops, and any other by its level (planner/goal_types.py `merging`).
         alone = goal.get("stops_after") == "merge" if asked.start == "pull_request" else autonomy in MERGES_ITSELF
         going = STARTED_ALONE if autonomy == APPROVES_ITSELF else STARTED
-        apps_switch = page(ctx, "/settings#connected-apps")
         lines = [
             MADE.format(title=title, budget=display.money(max_usd), level=LEVEL_NAMES[autonomy]),
             going.format(link=link) if started else NOT_STARTED.format(title=title, link=link),
             *([MERGES_ALONE] if alone else []),
-            *([LOWERED.format(saved=LEVEL_NAMES[held], settings=apps_switch)] if lowered else []),
             *facts["said"],
         ]
         return Said("\n".join(lines), facts, ended=f"made goal {made['id']}")

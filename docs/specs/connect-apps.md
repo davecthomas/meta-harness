@@ -15,7 +15,7 @@ in the chat, reads its plan there, changes it and approves it.
 - What a chat can spend and merge is held to limits its owner set in the console.
 
 **Not included.** Pausing, changing, canceling or resuming a goal. The Self-healing system start. Issues assigned to
-Muxxy as a source. Choosing Merge for a pull request goal. Choosing Assertive or YOLO. A budget above the saved one.
+Muxxy as a source. A budget or an autonomy above the saved one.
 Answering a question about a task that loosens a guard. Reviewing a document's findings. Planning a goal again once its
 work has started. Each stays in the console, and the answer links there.
 
@@ -64,7 +64,7 @@ routes beside it. The first address in `MH_CONSOLE_ORIGIN` is the console origin
    wrote cannot send the code to them. The page signs the person in if needed. It is a page of the console because the
    session cookie is `SameSite=Strict`, so the first request that comes from another site has no session.
 4. The page shows the app's name, the host it returns to, who is signed in, and what the app will be able to do. It
-   says the name is the app's own claim. It has the switch for Assertive and YOLO mode (below), as Settings does.
+   says the name is the app's own claim. It names the mode the person saved for new goals, which the app works in.
    For a return to this computer it warns to go on only if the person just
    started this. **Allow** and **Cancel**. Allow is a change like any other, taken only from the console's own address.
 5. Allow makes a connection and gives the app a code. The app trades the code for tokens.
@@ -93,7 +93,7 @@ routes beside it. The first address in `MH_CONSOLE_ORIGIN` is the console origin
 The edge calls the planner with the service key, the person and their role, as it does for the console. A sysadmin's
 connection is sent as a Muxxy dev, so it reads and changes nothing only a sysadmin may. The goal is still a sysadmin's,
 and the merge rules read its owner, not the request's role. That is one reason a chat starts a goal that merges by itself
-only where the person turned that on (below).
+only for a person who saved Assertive or YOLO (below).
 
 The tools reach only goals the person owns. A Muxxy dev's role also reads their team's goals, and the tools leave those
 out.
@@ -117,15 +117,13 @@ out.
   person chose the amount. Under `track`, every start is refused, as a watch is today, since no budget would hold.
 - **How many.** A person's apps may create at most 10 goals in 24 hours. Each may start a paid planning run, and an app
   can repeat itself.
-- **Autonomy.** Chill or Standard: the one named, else the saved one. Assertive and YOLO are refused when named, since
-  both merge with nobody asked. A saved Assertive or YOLO becomes Standard, and the answer says so, with a
-  link to the switch. The person can
-  raise it in the console, or let their apps use those levels (below).
+- **Autonomy.** The one named, else the saved one. Muxxy refuses Assertive and YOLO above the saved one, with a link to
+  the setting, since both merge with nobody asked (below).
 - **Repos.** The ones named, else the saved ones, else Muxxy picks, where New goal lets it.
 - **Starting.** Issues, a document and a description start at once: each waits for an approved plan. A watched label
   and a pull request have no plan to approve, so they are saved not started, and the answer links to the goal to start
   it.
-- **Pull request.** Stops after Comment or Build. Merge is refused unless the person allowed it (below).
+- **Pull request.** Stops after Comment or Build. Muxxy refuses Merge unless the person saved Assertive or YOLO (below).
 - **Answer.** The goal's name, status, link, budget and autonomy, what happens next, and whatever the planner said.
 - The planner's own refusals are passed on as written.
 - A create that got no answer is never sent again, a deploy's restart included (`retrying.ONCE`). The answer says to
@@ -145,25 +143,24 @@ name the person and the app.
 
 ### Goals that merge themselves
 
-Settings, under Connected apps, has a switch: **Let apps connected via MCP use Assertive and YOLO mode**. An icon
-beside it says what off and on each do. The Allow page has it too, so a person who works in those levels can turn it on
-as they connect. Pressing Allow alone never turns it on. It is off until the person turns it on, and it covers every app
-they connect. It is `apps_may_merge` in their own settings (`planner/settings.py`). An app cannot set it, since its token
-opens only the tools, and each change to it is recorded.
+An app works in the autonomy the person saved for new goals, in Settings under New goal defaults. There is no second
+setting for apps. New goal saves the level last picked there too, so it moves with what the person does. An app cannot
+change it, since its token opens only the tools, and Muxxy records each change to it.
 
-With it on:
+The saved level is also the most an app may use (`reaches` in `edge/connect_tools.py`):
 
-- `create_goal` takes Assertive and YOLO, uses a saved one as it is, and takes Merge as a pull request's stop. A pull
-  request goal still stops after Build when no stop is named.
-- `approve_plan` approves for a goal that merges by itself.
+- `create_goal` uses the saved level, or one the app names. An app may name Chill or Standard for anyone, since a person
+  merges those goals' pull requests. It takes Merge as a pull request's stop only for a person who saved Assertive or
+  YOLO. A pull request goal that names no stop still stops after Build.
+- `approve_plan` approves for a goal that merges by itself, up to the saved level.
+- `edit_plan` and `plan_again` change a YOLO goal only for a person who saved YOLO. Such a goal approves its own plan, so
+  an app's change to it merges with nobody asked.
 - Every other limit stays: a budget that stops the goal, the saved budget as the most, ten goals a day, and the levels
   the sysadmin offers.
 
-With it off, `edit_plan` and `plan_again` also refuse a YOLO goal. Such a goal approves its own plan, so an app's change to
-it would merge with nobody asked.
-
-What the person accepts: Muxxy cannot tell their words from text the app read somewhere. With this on, such text can
-become merged code, and on a repo that deploys on merge, deployed code. For a sysadmin that includes Muxxy's own repo.
+What a person who saves Assertive or YOLO accepts: Muxxy cannot tell their words from text the app read somewhere. Such
+text can become merged code, and on a repo that deploys on merge, deployed code. For a sysadmin that includes Muxxy's own
+repo.
 
 ## Part 2: read, change and approve a plan
 
@@ -198,11 +195,11 @@ is sent and a newer version exists, the planner refuses:
 The console sends none and behaves as before.
 
 **Where a chat cannot approve.** A goal with no budget, a Muxxy that only tracks spend, and a goal that merges its pull
-requests by itself, unless the person allowed that. The limit below is accepted only because a budget caps the spend
-and a person merges. Where either is not so, the tool refuses and links to the goal in Muxxy.
+requests by itself at a level above the saved one. The tool refuses and links to the goal in Muxxy.
 
 **The limit we accept.** Muxxy cannot tell a person's yes from an app's own decision. An app with its prompts turned
-off can approve a plan by itself. The budget caps what it spends, and a person still merges each pull request.
+off can approve a plan by itself. The budget caps what it spends. A person still merges each pull request, unless they
+saved Assertive or YOLO.
 
 A task the app adds or rewrites with `edit_plan` raises no question about loosening a guard, since only a planning run
 asks those. The same is true of an edit on the Plan tab today. The review of the pull request and the person who merges
@@ -253,8 +250,9 @@ Part 1:
 - Two refreshes with one token inside 60 seconds give the same successor.
 - An app the person disconnected is refused at its next call. A person sees and ends only their own connections.
 - Each of the five starts sends the planner the right goal. The watched label and the pull request are not started.
-- No saved budget makes no goal, with or without an amount from the app. A budget above the saved one, `track`, an eleventh goal in a day, Assertive, YOLO
-  and Merge are refused. A saved Assertive or YOLO makes a Standard goal.
+- No saved budget makes no goal, with or without an amount from the app. Muxxy refuses a budget above the saved one,
+  `track`, an eleventh goal in a day, and Assertive, YOLO or Merge above the saved level. Each saved level makes a goal
+  at that level.
 - A Muxxy dev's tools show and change no goal another person owns.
 - A sysadmin's connection is sent as a Muxxy dev.
 - By hand after the deploy, before anyone is told: Claude Code and Claude on the web each connect and create a goal.
