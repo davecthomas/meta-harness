@@ -116,8 +116,8 @@ def planner_with(goals: dict[str, dict[str, Any]] | None = None, plan: Any = Non
     held = {GOAL: goal()} if goals is None else goals
     found: dict[str, Any] = {f"GET /v1/goals/{each}": row for each, row in held.items()}
     found[f"GET /v1/goals/{GOAL}/plan"] = shown() if plan is None else plan
-    # What a person who never opened the setting has: their apps make and approve nothing that merges itself.
-    found["GET /v1/me/settings"] = {"planner": {}, "apps_may_merge": False}
+    # What a person who saved no level has, which is Standard: their apps approve nothing that merges itself.
+    found["GET /v1/me/settings"] = {"planner": {}}
     return Planner(answers={**found, **answers})
 
 
@@ -937,9 +937,9 @@ def test_approving_the_plan_of_a_goal_that_stops_after_its_plan_says_nothing_is_
         # A goal read that does not say where it stops is one nothing is known to stop.
         ({"budget_block_at": None}, "stops no goal at a budget"),
         ({"budget_policy": None}, "stops no goal at a budget"),
-        ({"auto_merge": True}, "merges its pull requests with nobody asked"),
-        ({"autonomy": "full"}, "merges its pull requests with nobody asked"),
-        ({"autonomy": "yolo"}, "merges its pull requests with nobody asked"),
+        ({"auto_merge": True}, "does more without asking"),
+        ({"autonomy": "full"}, "does more without asking"),
+        ({"autonomy": "yolo"}, "does more without asking"),
     ],
 )
 def test_approve_plan_refuses_a_goal_no_budget_holds_or_no_person_merges(tmp_path, held, says):
@@ -952,17 +952,27 @@ def test_approve_plan_refuses_a_goal_no_budget_holds_or_no_person_merges(tmp_pat
 
     assert refused["refused"] and says in refused["text"], refused["text"]
     assert refused["text"].endswith(f"The person approves it in Muxxy: {LINK}/plan")
-    # The person's setting for goals that merge themselves is read only for one of those.
-    asked_first = [f"GET /v1/goals/{GOAL}"] + (["GET /v1/me/settings"] if "merges" in says else [])
+    # The level the person saved is read only for a goal that merges itself.
+    asked_first = [f"GET /v1/goals/{GOAL}"] + (["GET /v1/me/settings"] if "without asking" in says else [])
     assert approvals(planner) == [] and as_person(planner) == asked_first
 
 
-ALLOWS = {"GET /v1/me/settings": {"planner": {}, "apps_may_merge": True}}
+def saved_at(level: str) -> dict[str, Any]:
+    """The planner's answer for a person who saved this level for new goals."""
+    return {"GET /v1/me/settings": {"planner": {"autonomy": level}}}
 
 
-@pytest.mark.parametrize("held", [{"auto_merge": True}, {"autonomy": "full"}, {"autonomy": "yolo"}])
-def test_an_app_the_person_lets_merge_approves_for_a_goal_that_merges_itself(tmp_path, held):
-    planner = planner_with({GOAL: goal(**held)}, **ALLOWS)
+@pytest.mark.parametrize(
+    ("level", "held"),
+    [
+        ("full", {"auto_merge": True}),
+        ("full", {"autonomy": "full"}),
+        ("yolo", {"autonomy": "full"}),
+        ("yolo", {"autonomy": "yolo"}),
+    ],
+)
+def test_an_app_approves_for_a_goal_that_merges_itself_up_to_the_saved_level(tmp_path, level, held):
+    planner = planner_with({GOAL: goal(**held)}, **saved_at(level))
     planner.answers[APPROVE] = approved()
     with edge_over(tmp_path, planner) as client:
         said = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
@@ -976,21 +986,28 @@ def test_an_app_the_person_lets_merge_approves_for_a_goal_that_merges_itself(tmp
 @pytest.mark.parametrize(
     "held", [{"max_usd": None, "budget_block_at": None}, {"budget_policy": "track", "budget_block_at": None}]
 )
-def test_an_app_the_person_lets_merge_still_needs_a_budget_that_holds(tmp_path, held):
-    planner = planner_with({GOAL: goal(autonomy="yolo", **held)}, **ALLOWS)
+def test_a_saved_yolo_still_needs_a_budget_that_holds(tmp_path, held):
+    planner = planner_with({GOAL: goal(autonomy="yolo", **held)}, **saved_at("yolo"))
     with edge_over(tmp_path, planner) as client:
         refused = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
     assert refused["refused"] and "budget" in refused["text"] and approvals(planner) == []
 
 
-@pytest.mark.parametrize("allowed", [True, False])
+def test_a_saved_assertive_does_not_approve_for_a_yolo_goal(tmp_path):
+    planner = planner_with({GOAL: goal(autonomy="yolo")}, **saved_at("full"))
+    with edge_over(tmp_path, planner) as client:
+        refused = tool(client, connected(client)["access_token"], "approve_plan", {"goal": GOAL, "version": 3})
+    assert refused["refused"] and "does more without asking" in refused["text"] and approvals(planner) == []
+
+
+@pytest.mark.parametrize(("level", "allowed"), [("yolo", True), ("full", False), ("standard", False)])
 @pytest.mark.parametrize(
     ("name", "arguments"),
     [("edit_plan", {"change": [{"id": "api", "title": "x"}]}), ("plan_again", {"note": "Use CSV."})],
 )
-def test_the_plan_of_a_yolo_goal_changes_only_where_the_person_lets_apps_merge(tmp_path, allowed, name, arguments):
+def test_the_plan_of_a_yolo_goal_changes_only_for_a_person_who_saved_yolo(tmp_path, level, allowed, name, arguments):
     """A YOLO goal approves its own plan and merges, so what an app writes there ships with nobody asked."""
-    planner = planner_with({GOAL: goal(autonomy="yolo")}, **(ALLOWS if allowed else {}))
+    planner = planner_with({GOAL: goal(autonomy="yolo")}, **saved_at(level))
     saves(planner)
     replans(planner)
     with edge_over(tmp_path, planner) as client:

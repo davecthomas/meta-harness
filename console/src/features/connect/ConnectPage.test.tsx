@@ -61,7 +61,9 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(page).toContain("Create goals, which spend up to your saved budget");
   expect(page).toContain("Change a goal's plan, and ask Muxxy to plan it again, which costs money");
   expect(page).toContain("Approve a plan, which starts work that spends the goal's budget");
-  expect(page).not.toContain("Assertive and YOLO");
+  // The settings are not stubbed here: with them unread, the page names no mode and can still allow the app.
+  expect(page).toContain("Create and approve goals in your saved mode");
+  expect(page).not.toContain("saved mode,");
   expect(screen.queryByTestId("connect-this-computer")).toBeNull();
   expect(screen.getByRole("button", { name: "Allow" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -69,49 +71,18 @@ test("the page names the app, where the browser goes back to and who is signed i
   expect(sent).toEqual([{ path: "/auth/connect/details", body: { request: REQUEST } }]);
 });
 
-const MERGES = "Create and approve goals in Assertive and YOLO mode";
-const mergeSwitch = () => screen.findByRole("switch", { name: "Let apps connected via MCP use Assertive and YOLO mode" });
-
-test("a person who lets apps use Assertive and YOLO is told this app can too, with the switch on", async () => {
-  edge({ "/v1/me/settings": () => respond({ planner: { repos: [] }, apps_may_merge: true }) });
+test.each([
+  ["yolo", "Create and approve goals in your saved mode, YOLO, where Muxxy merges pull requests without asking you"],
+  ["full", "Create and approve goals in your saved mode, Assertive, where Muxxy merges pull requests without asking you"],
+  ["standard", "Create and approve goals in your saved mode, Standard"],
+  ["ask", "Create and approve goals in your saved mode, Chill"],
+])("the page names the mode the person saved, and says where Muxxy merges by itself: %s", async (autonomy, says) => {
+  edge({ "/v1/me/settings": () => respond({ planner: { repos: [], auto_merge: false, autonomy } }) });
   show();
 
-  expect(await screen.findByText(MERGES)).toBeTruthy();
-  expect(((await mergeSwitch()) as HTMLInputElement).checked).toBe(true);
-});
-
-test("the switch for Assertive and YOLO is off until the person turns it on here, which saves it", async () => {
-  let saved = { planner: { repos: ["acme/web"] }, apps_may_merge: false };
-  const sent = edge({ "/v1/me/settings": () => respond(saved) });
-  const answered = globalThis.fetch;
-  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    if (url === "/v1/me/settings" && init?.body) saved = JSON.parse(String(init.body));
-    return answered(url, init);
-  });
-  show();
-  const field = (await mergeSwitch()) as HTMLInputElement;
-  expect(field.checked).toBe(false);
-  expect(screen.queryByText(MERGES)).toBeNull();
-
-  fireEvent.click(field);
-
-  expect(await screen.findByText(MERGES)).toBeTruthy();
-  // The one setting changes and the rest are sent as they were.
-  expect(sent.filter((each) => each.path === "/v1/me/settings")).toEqual([
-    { path: "/v1/me/settings", body: { planner: { repos: ["acme/web"] }, apps_may_merge: true } },
-  ]);
-});
-
-test("Allow alone leaves the switch as it was", async () => {
-  const sent = edge({ "/v1/me/settings": () => respond({ planner: { repos: [] }, apps_may_merge: false }) });
-  const went = leaving();
-  show();
-  await mergeSwitch();
-
-  fireEvent.click(screen.getByRole("button", { name: "Allow" }));
-
-  await waitFor(() => expect(went).toEqual([ALLOWED]));
-  expect(sent.map((each) => each.path)).toEqual(["/auth/connect/details", "/auth/connect/allow"]);
+  await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(says));
+  // The saved mode is the one setting: the page has no switch of its own.
+  expect(screen.queryByRole("switch")).toBeNull();
 });
 
 test("Allow sends the browser to the address in the edge's answer", async () => {

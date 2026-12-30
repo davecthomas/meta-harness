@@ -29,6 +29,9 @@ WAIT_SECONDS = 40.0
 # A goal's id as the planner makes one (planner/store.py): nothing that could name another address.
 GOAL_ID = re.compile(r"g-[0-9a-z]{1,40}")
 
+# The levels of autonomy at which a goal merges its pull requests with nobody asked, least to most.
+MERGES_ITSELF = ("full", "yolo")
+
 TOO_SLOW = "Muxxy took too long to answer, and created nothing. Try again in a minute."
 NO_SUCH_GOAL = "You have no goal with this id. Call list_goals to see your goals."
 
@@ -73,15 +76,25 @@ class AsThePerson:
             return None
         return found
 
-    async def may_merge(self, caller: Caller) -> bool:
-        """Whether the person lets their connected apps create and approve goals that merge with nobody asked. They
-        turn it on in Settings, and an app has no way to."""
-        return lets_merge(await self.ask(caller, "GET", "/v1/me/settings"))
+    async def may_use(self, caller: Caller, level: str) -> bool:
+        """Whether the person's apps may act on a goal at this level of autonomy (`reaches`). The person saves theirs in
+        the console, and an app has no way to."""
+        return reaches(saved_level(await self.ask(caller, "GET", "/v1/me/settings")), level)
 
 
-def lets_merge(settings: dict[str, Any]) -> bool:
-    """`may_merge`, from the person's settings (planner/settings.py). Settings that do not say so mean no."""
-    return settings.get("apps_may_merge") is True
+def saved_level(settings: dict[str, Any]) -> str:
+    """How much the person's new goals do without asking, as they saved it (planner/settings.py `PlannerDefaults`).
+    It is also the most their connected apps may use. Settings that name none mean Standard."""
+    saved = settings.get("planner") or {}
+    return str(saved.get("autonomy") or ("full" if saved.get("auto_merge") else "standard"))
+
+
+def reaches(saved: str, level: str) -> bool:
+    """Whether an app may act at this level for a person who saved that one. A person merges what a goal below
+    Assertive makes, so an app may use those levels for anyone. It uses Assertive and YOLO up to the saved level."""
+    if level not in MERGES_ITSELF:
+        return True
+    return saved in MERGES_ITSELF and MERGES_ITSELF.index(level) <= MERGES_ITSELF.index(saved)
 
 
 @dataclass

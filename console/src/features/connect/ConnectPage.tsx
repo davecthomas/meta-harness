@@ -5,8 +5,7 @@ import { useAction, type Run } from "../../action";
 import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useData } from "../../data";
-import { useSaveSettings } from "../settings/saveSettings";
-import { AppsMayMerge } from "./AppsMayMerge";
+import { AUTONOMY, autonomyOf, mergesItself } from "../goals/autonomy";
 
 // What the edge answers a request it cannot read: one that expired, was changed, or was never its own.
 const NOT_READABLE = 422;
@@ -21,11 +20,10 @@ export function ConnectPage() {
   const { data: found, error, more, status } = useData(request ? api.connectDetails(request) : null);
   const title = found ? `Connect ${found.app} to Muxxy via MCP?` : "Connect an app";
   usePageTitle(title);
-  // The person's own setting for every app they connect: the list says all this one could do, and the switch under it
-  // changes it here, as Settings does. With the settings unread, the page shows no switch and still connects.
+  // The mode the person saved for new goals is the most any app they connect may use (edge/connect_tools.py), so the
+  // list names it. With the settings unread, it says so without the name and still connects.
   const settings = useData(api.settings()).data;
-  const mayMerge = settings?.apps_may_merge ?? false;
-  const save = useSaveSettings();
+  const mode = settings ? autonomyOf(settings.planner) : null;
   // One action for both buttons: while one is carried out, the other waits, and the pair says it is busy.
   const action = useAction();
   // Sends the choice, then the browser to where the edge says: back to the app.
@@ -64,10 +62,13 @@ export function ConnectPage() {
               <List.Item>Create goals, which spend up to your saved budget</List.Item>
               <List.Item>Change a goal's plan, and ask Muxxy to plan it again, which costs money</List.Item>
               <List.Item>Approve a plan, which starts work that spends the goal's budget</List.Item>
-              {mayMerge && <List.Item>Create and approve goals in Assertive and YOLO mode</List.Item>}
+              <List.Item>
+                Create and approve goals in your saved mode
+                {mode && <>, <b>{AUTONOMY[mode].label}</b></>}
+                {mode && mergesItself(mode) && ", where Muxxy merges pull requests without asking you"}
+              </List.Item>
             </List>
           </div>
-          {settings && <AppsMayMerge mayMerge={mayMerge} save={save} />}
           <Group gap="sm" align="flex-start" aria-busy={action.busy || undefined}>
             <ActionButton action={action} doing="Allowing…" run={choose(api.connectAllow)}>Allow</ActionButton>
             <ActionButton action={action} variant="default" doing="Canceling…" run={choose(api.connectCancel)}>Cancel</ActionButton>

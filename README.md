@@ -528,9 +528,9 @@ The server gives an app these eight tools:
 | `get_progress` | Shows where each task stands, its pull request and why it stopped | No |
 
 An app can't spend more than your saved budget on a goal, and it creates at most 10 goals in
-24 hours. It can't create or approve goals that merge themselves unless you allow that in
-Settings. The history names the app beside you for what it did. **Disconnect** in Settings ends
-its access at once.
+24 hours. It works in the mode you saved for new goals in Settings: Chill, Standard, Assertive or
+YOLO. In Assertive and YOLO, Muxxy merges pull requests without asking you. The history names
+the app beside you for what it did. **Disconnect** in Settings ends its access at once.
 
 On your own machine the address is `http://127.0.0.1:8300/mcp`. It needs no sign-in, and only apps
 on that machine can reach it.
