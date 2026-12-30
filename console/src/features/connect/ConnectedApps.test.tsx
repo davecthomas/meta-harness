@@ -102,13 +102,25 @@ test("on a local stack, whose edge names no address, it is the one this page is 
   expect((await screen.findByTestId("mcp-address")).textContent).toBe(`${window.location.origin}/mcp`);
 });
 
-test("the switch that lets apps make goals that merge themselves is off until the person turns it on", async () => {
+test("the switch that lets apps use Assertive and YOLO is off until the person turns it on", async () => {
   const { saved } = show([]);
 
-  const field = await screen.findByRole("switch", { name: "Let connected apps create and approve goals that merge themselves" });
+  const field = await screen.findByRole("switch", { name: "Let apps connected via MCP use Assertive and YOLO mode" });
   expect((field as HTMLInputElement).checked).toBe(false);
-  expect(screen.getByTestId("apps-may-merge").textContent).toContain("Each goal still needs a budget.");
+  expect(screen.getByTestId("apps-may-merge").textContent).toContain("When this is on, Muxxy makes more independent decisions, such as merging pull requests for those goals.");
   fireEvent.click(field);
 
   await waitFor(() => expect(saved).toEqual([{ apps_may_merge: true }]));
+});
+
+test("the i beside the switch says what off and on each do, and opening it changes nothing", async () => {
+  const { saved } = show([]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "What's this for? Assertive and YOLO mode" }));
+
+  const help = (await screen.findByRole("dialog", { name: "Assertive and YOLO mode" })).textContent;
+  expect(help).toContain("Off: apps can create Chill and Standard goals. You merge each pull request yourself.");
+  expect(help).toContain("On: apps can also create and approve Assertive and YOLO goals. Muxxy merges each pull request once its checks and review pass.");
+  expect(help).toContain("This applies to every app you connect via MCP.");
+  expect(saved).toEqual([]);
 });

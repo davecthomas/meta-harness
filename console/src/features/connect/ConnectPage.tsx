@@ -19,7 +19,7 @@ export function ConnectPage() {
   const [search] = useSearchParams();
   const request = search.get("request") ?? "";
   const { data: found, error, more, status } = useData(request ? api.connectDetails(request) : null);
-  const title = found ? `Connect ${found.app} to Muxxy?` : "Connect an app";
+  const title = found ? `Connect ${found.app} to Muxxy via MCP?` : "Connect an app";
   usePageTitle(title);
   // The person's own setting for every app they connect: the list says all this one could do, and the switch under it
   // changes it here, as Settings does. With the settings unread, the page shows no switch and still connects.
@@ -64,7 +64,7 @@ export function ConnectPage() {
               <List.Item>Create goals, which spend up to your saved budget</List.Item>
               <List.Item>Change a goal's plan, and ask Muxxy to plan it again, which costs money</List.Item>
               <List.Item>Approve a plan, which starts work that spends the goal's budget</List.Item>
-              {mayMerge && <List.Item>Create and approve goals that merge themselves</List.Item>}
+              {mayMerge && <List.Item>Create and approve goals in Assertive and YOLO mode</List.Item>}
             </List>
           </div>
           {settings && <AppsMayMerge mayMerge={mayMerge} save={save} />}
