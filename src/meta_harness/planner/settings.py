@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import psycopg
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class PlannerDefaults(BaseModel):
@@ -21,8 +21,9 @@ class PlannerDefaults(BaseModel):
     latitude: float | None = Field(default=None, ge=0, le=1)
     max_usd: Decimal | None = Field(default=None, gt=0)
     auto_merge: bool = False
-    # How much a new goal does without asking, as last chosen on New goal: ask, standard or full. None: not
-    # chosen yet, so full when auto_merge is on, else standard.
+    # How much a new goal does without asking, as last chosen on New goal or in Settings: ask, standard, full or yolo.
+    # It is also the most a connected app may use (edge/connect_tools.py `reaches`). None: not chosen yet, so full when
+    # auto_merge is on, else standard.
     autonomy: Literal["ask", "standard", "full", "yolo"] | None = None
     # Whether a new goal starts with adversarial plan review on, as last chosen on New goal.
     plan_review: bool = False
@@ -80,6 +81,11 @@ class Overrides(BaseModel):
     repos: dict[str, RepoOverride] = Field(default_factory=dict)
 
 
+# Settings this model no longer has. A row saved with one still holds it, and a console page opened before it went still
+# sends it.
+RETIRED = ("apps_may_merge",)
+
+
 class UserSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     planner: PlannerDefaults = Field(default_factory=PlannerDefaults)
@@ -87,9 +93,12 @@ class UserSettings(BaseModel):
     appearance: Literal["light", "dark", "system"] = "system"
     # Browser notifications for new inbox items, once the operator allows them in the browser.
     notifications: bool = False
-    # Whether an app the user connected may create and approve goals that merge with nobody asked, which are Assertive
-    # and YOLO ones. The app's tools hold it (edge/connect_goals.py, connect_plans.py), and only the console sets it.
-    apps_may_merge: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_retired(cls, data: Any) -> Any:
+        """Leaves out a setting this model no longer has, so it stops nobody's settings from being read or saved."""
+        return {name: value for name, value in data.items() if name not in RETIRED} if isinstance(data, dict) else data
 
 
 def read(conn: psycopg.Connection, identity: str) -> UserSettings:

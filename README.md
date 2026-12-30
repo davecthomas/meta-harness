@@ -526,12 +526,12 @@ The server gives an app these nine tools:
 | `plan_again` | Has Muxxy plan the goal again, with a note on what to change | Yes, for the planning run |
 | `approve_plan` | Approves a plan, which starts the work | Yes, up to the goal's budget |
 | `get_progress` | Shows where each task stands, its pull request and why it stopped | No |
-| `merge_pull_request` | Merges a task's pull request where Muxxy offers you a Merge. Off until you allow it in Settings | No |
+| `merge_pull_request` | Merges a task's pull request where Muxxy offers you a Merge. Works when your saved mode is Assertive or YOLO | No |
 
 An app can't spend more than your saved budget on a goal, and it creates at most 10 goals in
-24 hours. It can't merge, or create or approve goals that merge themselves, unless you allow
-that in Settings. The history names the app beside you for what it did. **Disconnect** in Settings ends
-its access at once.
+24 hours. It works in the mode you saved for new goals in Settings: Chill, Standard, Assertive or
+YOLO. In Assertive and YOLO, Muxxy merges pull requests without asking you. The history names
+the app beside you for what it did. **Disconnect** in Settings ends its access at once.
 
 On your own machine the address is `http://127.0.0.1:8300/mcp`. It needs no sign-in, and only apps
 on that machine can reach it.
@@ -652,8 +652,8 @@ Report a vulnerability privately through
 Pull requests never set a version. The deploy computes each commit's version from `main`'s history:
 a base in [`VERSION`](VERSION), with a minor bump for each feature and a patch bump for each fix since
 ([`versioning.py`](src/meta_harness/versioning.py)). A pull request's title names its kind
-(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`). Each successful deploy publishes a
-[release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
+(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`), after its ticket (`[VL-12]` or `[no ticket]`).
+Each successful deploy publishes a [release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
 
 ## Contributing
 

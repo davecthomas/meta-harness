@@ -3,8 +3,8 @@
 
 It presses the console's Merge (`POST /v1/tasks/{task_id}/merge`), and only where `GET /v1/needs` offers the person that
 Merge now, so it decides nothing about a task. A change that waits for an approval is read and approved in Muxxy. Muxxy
-cannot tell a person's yes from an app's own decision, so an app merges only where the person turned on that their apps
-may (planner/settings.py `apps_may_merge`).
+cannot tell a person's yes from an app's own decision, so an app merges only for a person who saved Assertive or YOLO for
+new goals, where Muxxy merges with nobody asked (connect_tools.py `AsThePerson.may_use`).
 """
 
 from __future__ import annotations
@@ -24,13 +24,14 @@ from meta_harness.edge.connect_tools import NO_SUCH_GOAL, AsThePerson, Said, ref
 MERGE_PULL_REQUEST = (
     "Merges the pull request of one task of one of the person's Muxxy goals. A merge can deploy the code. Call this "
     "only after the person has seen the pull request and clearly said to merge it. It works only where get_progress "
-    "shows that the task needs the person to merge it, and the person has allowed apps to merge in Settings."
+    "shows that the task needs the person to merge it. The person's saved mode for new goals must be Assertive or YOLO."
 )
 
 TASK = "The task's ref, as get_progress gives it."
 NO_SUCH_TASK = "This goal has no task with this ref. Call get_progress to see its tasks."
 NOT_ALLOWED = (
-    "Your apps may not merge. Merge it in Muxxy, or turn on the setting for connected apps in Settings: {link}"
+    "Apps merge only for a person whose saved mode for new goals is Assertive or YOLO. Merge this one in Muxxy: {link} "
+    "To let apps merge, pick Assertive in Settings, under New goal defaults: {settings}"
 )
 NO_MERGE_OFFERED = "Muxxy offers no Merge for this task now. Call get_progress to see where it stands: {link}"
 UNSURE = "The merge got no answer, so it may have been asked for. Call get_progress before trying again."
@@ -63,8 +64,9 @@ def add(server: MCPServer, planner: AsThePerson, tasks: AsThePerson, console: st
             if row is None:
                 return refused(NO_SUCH_TASK)
             link = connect_tools.page(console, ctx, f"/tasks/{row['task_id']}")
-            if not await planner.may_merge(caller):
-                return refused(NOT_ALLOWED.format(link=link))
+            if not await planner.may_use(caller, "full"):
+                settings = connect_tools.page(console, ctx, "/settings#new-goal-defaults")
+                return refused(NOT_ALLOWED.format(link=link, settings=settings))
             needs = (await planner.ask(caller, "GET", "/v1/needs"))["needs"]
             if not any(need["action"] == "merge" and need.get("task_id") == row["task_id"] for need in needs):
                 return refused(NO_MERGE_OFFERED.format(link=link))

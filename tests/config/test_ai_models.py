@@ -130,6 +130,29 @@ def test_the_page_lists_each_job_once_and_every_model_the_gateway_knows(monkeypa
     )
 
 
+def test_a_model_that_makes_video_is_never_offered_for_a_cost_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ai_api_unified.pricing.pricing_registry import DICT_MODEL_INFO
+    from ai_api_unified.videos.ai_google_gemini_videos import AIGoogleGeminiVideos
+    from ai_api_unified.videos.ai_openai_videos import AIOpenAIVideos
+
+    from meta_harness.config import models
+
+    google = sorted(AIGoogleGeminiVideos.SUPPORTED_VIDEO_MODELS)[0]
+    openai = sorted(AIOpenAIVideos.SUPPORTED_VIDEO_MODELS)[0]
+    offered = {m["name"] for m in models.catalog()}
+    text = next(m for m in models.catalog() if m["engine"] == "google-gemini")
+    # The registry prices some video models by the token, the way it prices this completions model.
+    priced = DICT_MODEL_INFO[("google", text["model"])]
+    monkeypatch.setitem(DICT_MODEL_INFO, ("google", google), priced)
+    monkeypatch.setitem(DICT_MODEL_INFO, ("openai", openai), priced)
+
+    now = {m["name"] for m in models.catalog()}
+
+    assert f"google-gemini:{google}" not in now and f"openai-responses:{openai}" not in now
+    assert now == offered - {f"google-gemini:{google}", f"openai-responses:{openai}"}, "every other model stays"
+    assert text["name"] in now
+
+
 @pytest.mark.usefixtures("extra_model_providers")
 def test_the_embedding_models_are_listed_for_the_setting_and_are_only_embedding_models() -> None:
     from meta_harness.config.models import catalog, embedding_catalog

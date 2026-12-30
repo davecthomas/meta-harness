@@ -13,10 +13,10 @@ PULL = "https://github.com/acme/web/pull/40"
 SEND = "POST /v1/tasks/t-4/merge"
 
 
-def planner(allows: bool = True, action: str = "merge", **goals: Any) -> Any:
+def planner(saved: str = "full", action: str = "merge", **goals: Any) -> Any:
     found = planner_with(goals or None)
     found.answers[ISSUES_READ] = {"issues": [row(4, "attention", "Needs you", pr_url=PULL)]}
-    found.answers["GET /v1/me/settings"] = {"planner": {}, "apps_may_merge": allows}
+    found.answers["GET /v1/me/settings"] = {"planner": {"autonomy": saved}}
     found.answers["GET /v1/needs"] = {"needs": [{"action": action, "task_id": "t-4"}]}
     found.answers[SEND] = {"id": "t-4"}
     return found
@@ -28,8 +28,9 @@ def merge(tmp_path: Any, found: Any, **asked: str) -> dict[str, Any]:
         return tool(client, connected(client)["access_token"], "merge_pull_request", sent)
 
 
-def test_it_presses_merge_where_muxxy_offers_one(tmp_path):
-    found = planner()
+@pytest.mark.parametrize("saved", ["full", "yolo"])
+def test_it_presses_merge_where_muxxy_offers_one(tmp_path, saved):
+    found = planner(saved)
 
     said = merge(tmp_path, found)
 
@@ -41,7 +42,8 @@ def test_it_presses_merge_where_muxxy_offers_one(tmp_path):
 @pytest.mark.parametrize(
     "found, asked, why",
     [
-        (planner(allows=False), {}, "Your apps may not merge"),
+        (planner("standard"), {}, "/settings#new-goal-defaults"),
+        (planner("ask"), {}, "saved mode for new goals is Assertive or YOLO"),
         (planner(action="approve_change"), {}, "offers no Merge"),
         (planner(), {"task": "github:acme/web#5"}, "no task with this ref"),
         (planner(**{GOAL: goal(owner=ANA)}), {}, NO_SUCH_GOAL),

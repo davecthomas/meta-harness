@@ -97,5 +97,10 @@ def register(
         a caller who cannot talk reads the reason there."""
         person = await inbound.accept(websocket)
         await talk.hold(
-            person, talk_tools.Session(tasks, events, reads, catalog=catalog), model(), standing(), transport
+            person,
+            talk_tools.Session(tasks, events, reads, catalog=catalog),
+            model(),
+            standing(),
+            transport,
+            pool=getattr(app.state, "pool", None),
         )

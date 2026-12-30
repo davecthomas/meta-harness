@@ -51,6 +51,18 @@ def _speech() -> dict[tuple[str, str], str]:
     return {("openai", model): OpenAI.PROVIDER_ENGINE_TOKEN for model in OpenAI.SUPPORTED_SPEECH_TO_SPEECH_MODELS}
 
 
+@cache
+def _video() -> frozenset[tuple[str, str]]:
+    """Each model that makes video, by the registry's provider and model, for the providers a harness reaches.
+    The list is the library's own: the registry prices some of them by the token, as it prices a completions
+    model, so its prices cannot tell the two apart."""
+    from ai_api_unified.videos.ai_google_gemini_videos import AIGoogleGeminiVideos as Google
+    from ai_api_unified.videos.ai_openai_videos import AIOpenAIVideos as OpenAI
+
+    google = {("google", model) for model in Google.SUPPORTED_VIDEO_MODELS}
+    return frozenset(google | {("openai", model) for model in OpenAI.SUPPORTED_VIDEO_MODELS})
+
+
 def embedding_catalog() -> list[dict[str, Any]]:
     """Keep the picker working for consoles opened before the shared catalog shipped."""
     kept = gateway.current()
@@ -66,8 +78,10 @@ def catalog() -> list[dict[str, Any]]:
         engine = ENGINE_FOR_PROVIDER.get(provider)
         rates = info.pricing.token_rates if info.pricing is not None else None
         # No output price: an embedding or image model. A "decisions/" model is a classifier. A model that
-        # takes and gives speech answers no completions call, so no run can use it.
-        if not engine or rates is None or rates.output_per_1m is None or "/" in model or (provider, model) in _speech():
+        # takes and gives speech, or makes video, answers no completions call, so no run can use it.
+        if not engine or rates is None or rates.output_per_1m is None or "/" in model:
+            continue
+        if (provider, model) in _speech() or (provider, model) in _video():
             continue
         found.append(_row(engine, model, info))
     return _by_name(found)
