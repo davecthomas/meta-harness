@@ -269,14 +269,15 @@ async def _to(person: inbound.Socket, kind: str, **fields: Any) -> None:
 
 
 async def _shows(held: _Held, frame: dict[str, Any]) -> None:
-    """Keeps the page the person has open now, as a `page` frame says it. A page with another goal or task than the
-    one before moves the conversation onto it, since that is the one the person now means. A change of tab moves
-    nothing."""
+    """Keeps the page the person has open now, as a `page` frame says it. A page that shows another goal or task than
+    the one before moves the conversation onto it, since that is the one the person now means. A change of tab moves
+    nothing, and neither does a page that shows no goal or task: the conversation stays on the one last spoken of."""
     session = held.session
     pages = session.catalog.pages(session.conversation) if session.catalog is not None else []
     before, session.page = session.page, talk_page.at(frame, pages)
-    if (session.page.goal, session.page.task) != (before.goal, before.task):
-        session.on(goal=session.page.goal, task=session.page.task)
+    now = session.page
+    if (now.goal or now.task) and (now.goal, now.task) != (before.goal, before.task):
+        session.on(goal=now.goal, task=now.task)
     await _offers_first(held)
 
 

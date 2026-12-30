@@ -714,7 +714,8 @@ PAGE_SCHEMA = _schema(
 )
 # The tool that takes each kind of entry, in the order a `page` answer keeps them.
 TAKEN_BY = {"question": "ask", "page": "open", "change": "do"}
-# The most entries a `page` answer holds. A goal's page has more, and the changes, which come last, are cut.
+# The most entries a `page` answer holds. A goal's page has more. The changes come last, the ones that run at once
+# first among them, such as Pause, and the rest are cut.
 OFFERED_MOST = 40
 
 
@@ -733,7 +734,7 @@ def _offers(session: Session, kind: str) -> dict[str, Any]:
         for one in entries
         if _may_use(one, admin) and any(_given_by_page(wants, kind) for wants in (one.get("takes") or {}).values())
     ]
-    fits.sort(key=lambda one: order.index(_kind(one)))
+    fits.sort(key=lambda one: (order.index(_kind(one)), not one.get("at_once")))
     kept = [_answer_of(one) for one in fits[:OFFERED_MOST]]
     _returns(session, kept)
     offers: dict[str, Any] = {tool: [] for tool in TAKEN_BY.values()}

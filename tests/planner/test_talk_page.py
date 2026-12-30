@@ -128,6 +128,9 @@ async def test_another_goal_or_task_moves_the_conversation_and_another_tab_does_
     assert (session.page.label, session.task) == ("Task: Spend", "t-1")
     await _goes(held, "/tasks/t-3")
     assert (session.page.task, session.task) == ("t-3", "t-3")
+    # A page that shows no goal or task leaves the conversation on the one before.
+    await _goes(held, "/repos")
+    assert (session.page.task, session.task) == ("", "t-3")
 
 
 @pytest.mark.parametrize(
@@ -209,8 +212,8 @@ def test_page_answers_with_the_page_its_task_and_what_can_be_done_there(held):
         "ask": [{"id": COST["id"], "says": COST["says"]}],
         "open": [{"id": "task", "says": "One task."}, {"id": "task.spend", "says": "What it spent."}],
         "do": [
-            {"id": MERGE["id"], "says": "Merges it."},
             {"id": RAISE["id"], "says": "Raises its limit.", "takes": {"max_usd": {"kind": "amount"}}, "at_once": True},
+            {"id": MERGE["id"], "says": "Merges it."},
         ],
         "more": 0,
     }
@@ -234,7 +237,9 @@ def test_page_gives_a_sysadmin_a_sysadmins_entry(held):
 def test_page_answers_about_a_goal_and_cuts_its_changes_first(held, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(talk_tools, "OFFERED_MOST", 3)
     question = {**PAUSE, "id": "GET /v1/goals/{goal_id}/plan", "says": "Reads its plan.", "changes": False}
-    session = _offering(held, PAUSE, {**PAUSE, "id": "cancel"}, question)  # noqa: F811
+    # A change that runs at once is kept before one that asks first, wherever the catalog lists it.
+    resume = {**PAUSE, "id": "POST /v1/goals/{goal_id}/resume", "says": "Resumes it.", "at_once": True}
+    session = _offering(held, PAUSE, {**PAUSE, "id": "cancel"}, resume, question)  # noqa: F811
     asyncio.run(_goes(held, "/goals/g-1"))
     result = _page(session)
     assert result["goal"]["title"] == "Speed up the build" and "task" not in result
@@ -242,9 +247,9 @@ def test_page_answers_about_a_goal_and_cuts_its_changes_first(held, monkeypatch:
     assert [[one["id"] for one in offers[tool]] for tool in ("ask", "open", "do")] == [
         [question["id"]],
         ["goal"],
-        [PAUSE["id"]],
+        [resume["id"]],
     ]
-    assert offers["more"] == 1 and "cancel" not in session.found
+    assert offers["more"] == 2 and not {"cancel", PAUSE["id"]} & session.found
     assert talk_tools.said_next(session, "page", result, False) == [
         "Approve the plan",
         "What is in its plan?",

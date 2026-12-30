@@ -3434,7 +3434,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   The catalog (`planner/talk_catalog.py`) holds the routes each service can be asked for by voice and the pages of
   the conversation. `find` and `page` give a sysadmin's entry only to a sysadmin, and only the pages the person may open.
   `page` gives the entries that take the page's own goal or task, up to 40: the questions first, then the pages, then
-  the changes. `more` counts the rest, which `find` still finds. A task's cost is the total its spend route adds up,
+  the changes, those that run at once before the rest. `more` counts what is left out, which `find` still finds. A task's cost is the total its spend route adds up,
   and is left out for a person who may not see it.
 
   What a goal or a task needs comes from the needs list, never from its own fields. When the person has dealt
@@ -3444,8 +3444,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 - **Which goal or task.** A tool takes a name: the title, or the words the person used. One whose title is the
   name is it; else the only one the palette's search finds for the name. When several fit, the answer holds
   their titles (`which`) and Muxxy asks which. With no name a tool answers about the one the conversation is on:
-  the goal or the task a tool last spoke of, or the one on a page the person opened since. When there is none, it
-  answers about the one on the open page. So "it" and "tell me more" need no name. The name `open page` always means
+  the goal or the task a tool last spoke of, or the one on a page the person opened since. A page that shows no goal
+  or task, and a change of tab, leave the conversation where it was. When there is none, it answers about the one on
+  the open page. So "it" and "tell me more" need no name. The name `open page` always means
   the one on the open page, whatever Muxxy last spoke of: "this task" and "the one I have open" use it. A task's page
   has the task's goal too. When the open page shows no goal or task of that kind, the answer names the page and
   Muxxy asks which one is meant. One function decides all of this for every tool (`talk_tools.meant`).
@@ -6257,8 +6258,7 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   settings, while it is open) or `follow_up` (What's left), so the palette offers none of them to a sysadmin reading
   another user's goal, whose row lists no move. The service refuses one that does not apply now. A caller with no button of the command's own runs it through one hook
   (`useCommandRunner`, `console/src/runCommand.ts`): the palette, after the command's question when its button asks
-  first (`ConfirmDialog`), and a spoken conversation, after the planner has asked
-  ([The console's Talk button](#the-consoles-talk-button)). The hook opens a page, runs a send through `useAction`
+  first (`ConfirmDialog`). The hook opens a page, runs a send through `useAction`
   (its `outcome` gives the caller the failure) and does what the console does itself.
   Every send a goal's, a plan's, an issue's, a task's or a System health problem's button runs is a command
   (`features/goals/goalCommands.ts`, `planCommands.ts`, `issueCommands.ts`, `features/tasks/taskCommands.ts`,
