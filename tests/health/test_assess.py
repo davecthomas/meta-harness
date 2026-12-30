@@ -248,20 +248,24 @@ def test_a_closed_issue_its_check_finds_no_fault_in_stays_closed_once_per_close_
     assert len(model.asked) == 2 and store.one(conn, "sig-loud", NOW)["issue"]["closed_as"] == ""
 
 
-def test_a_verified_fix_whose_problem_came_back_keeps_its_issue_closed_when_its_check_finds_no_fault(
-    conn, monkeypatch
+@pytest.mark.parametrize("priority", [rules.HIGH, rules.NORMAL])
+@pytest.mark.parametrize(("verdict", "ask"), [(rules.NOT_A_BUG, False), (rules.UNSURE, True)])
+def test_a_verified_fix_whose_problem_came_back_waits_for_a_person_only_when_the_check_is_unsure(
+    conn, monkeypatch, priority: str, verdict: str, ask: bool
 ) -> None:
     asked: list[Any] = []
 
     async def answered(system, shown, schema, transport, again, job=filing.JOB, config=None):
         asked.append(shown)
-        data = {"verdict": rules.NOT_A_BUG, "reports": REPORTS, "reason": REASON, "cites": [], "title": "",
+        data = {"verdict": verdict, "reports": REPORTS, "reason": REASON, "cites": [], "title": "",
                 "problem": "", "fix": "", "tests": ""}  # fmt: skip
         return data, "claude:claude-opus-5-5", "0.01"
 
     monkeypatch.setattr(filing, "structured", answered)
     deployed, verified = NOW - timedelta(hours=40), NOW - timedelta(hours=10)
-    fixes._merged(conn, state=rules.VERIFIED, deployed_at=deployed, deploy_check="Deploy", verified_at=verified)
+    fixes._merged(
+        conn, state=rules.VERIFIED, priority=priority, deployed_at=deployed, deploy_check="Deploy", verified_at=verified
+    )
     fixes._sighting(conn, NOW - timedelta(hours=2), count=3)
     tracker, events = fixes.Tracker(), fixes.Events()
 
@@ -276,6 +280,11 @@ def test_a_verified_fix_whose_problem_came_back_keeps_its_issue_closed_when_its_
         rules.FILED,
     )
     assert store.reopens(row)
+    shown = store.one(conn, "sig-a", NOW)
+    store.final(shown, filing.AUTOMATIC)
+    assert shown["priority"] == priority and shown["attention"] is ask
+    assert "file_issue" in shown["buttons"]
+    assert bool(actions.for_health([shown], filing.AUTOMATIC)) is ask
 
 
 def test_a_plan_that_leaves_a_problems_issue_out_is_kept_shown_and_read_by_its_next_check(conn) -> None:

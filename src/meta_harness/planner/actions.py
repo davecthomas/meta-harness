@@ -1968,12 +1968,12 @@ def for_health(found: list[dict], filing: str) -> list[dict]:
     own, high, to_file, to_send = [], 0, [], []
     for problem in found:
         action = policy.action(problem, filing)
+        if action is None or action == "card" or _said_by_another(problem, found):
+            continue
         if isinstance(action, outside.System):
             own.append((problem, action))
         elif action == "send":
             to_send.append(problem)
-        elif action is None or action == "card" or _said_by_another(problem, found):
-            continue
         elif action == "file":
             to_file.append(problem)
         elif action == "high":
@@ -2023,8 +2023,8 @@ def _said_by_another(problem: dict, found: list[dict]) -> bool:
     """Whether another problem on the list is the same failure, logged by another service: it names every task
     this one names, was last seen within minutes of it, and was logged more often (or as often, and sorts first).
     One task's failure is logged by the task service, the run service and the Task Manager, each under its own
-    signature, and asked three times (2026-12-04). A current report still stands for the others once filed.
-    A hold needs a decision on its own issue and never goes through this check."""
+    signature, and asked three times (2026-12-04). The one asked about stands for the rest, whatever its state:
+    the Health page still lists each."""
     tasks = set(problem.get("tasks") or [])
     if not tasks or problem.get("kind") != "defect":
         return False
@@ -2040,7 +2040,7 @@ def _said_by_another(problem: dict, found: list[dict]) -> bool:
 
     at = seen(problem)
     for other in found:
-        if other is problem or other.get("kind") != "defect" or not policy.current(other) or policy.cleared(other):
+        if other is problem or other.get("kind") != "defect" or other.get("state") == "dismissed":
             continue
         # Only one at the same priority stands for it: a normal one is asked about nowhere.
         if other.get("priority") != problem.get("priority"):
@@ -2087,7 +2087,7 @@ def _what_broke(problem: dict) -> str:
 
 
 def file_need(problem: dict) -> dict:
-    """A high defect as an action whose button files it as an issue,
+    """A high defect or a repair awaiting a decision as an action whose button files it as an issue,
     or opens its closed issue again. Its signature is the problem's, which the button files. One automatic filing
     failed for says why, and one whose check could not tell says so, with why."""
     error = str(problem.get("filing_error") or "").strip().rstrip(".")
