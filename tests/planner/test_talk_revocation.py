@@ -44,7 +44,7 @@ class LiveGateway:
             return [json.dumps({"type": "session.started", "session_id": f"s-{uuid.uuid4().hex[:6]}"})]
         if kind == "text":
             self.texts.append(sent["text"])
-            if self.tool_on_text and len(self.texts) > 1:
+            if self.tool_on_text:
                 return [
                     json.dumps(
                         {
@@ -129,7 +129,7 @@ def _open_talk(client: TestClient, email: str, role: str):
     ws = client.websocket_connect("/v1/me/talk", headers=_headers(email, role))
     conn = ws.__enter__()
     assert conn.receive_json()["type"] == "started"
-    assert conn.receive_json()["type"] == "turn_end"
+    assert conn.receive_json()["type"] == "suggest"
     return ws, conn
 
 
@@ -220,7 +220,6 @@ def test_tool_call_and_text_after_demotion_are_blocked_immediately_before_watche
     ada_cm, ada_ws = _open_talk(client, ada, "admin")
     try:
         ada_gw = gateways[-1]
-        assert len(ada_gw.texts) == 1
         assert (
             client.patch(f"/v1/admin/users/{ada}", json={"role": "user"}, headers=_headers(root, "admin")).status_code
             == 200
@@ -228,7 +227,7 @@ def test_tool_call_and_text_after_demotion_are_blocked_immediately_before_watche
         ada_ws.send_json({"type": "text", "text": "show sysadmin needs"})
         ended = ada_ws.receive_json()
         assert ended["type"] == "ended" and ended["reason"] == "off"
-        assert len(ada_gw.texts) == 1, "post-demotion text must never be forwarded to the model"
+        assert ada_gw.texts == [], "post-demotion text must never be forwarded to the model"
     finally:
         ada_cm.__exit__(None, None, None)
 

@@ -3,11 +3,11 @@
 import json
 
 import pytest
-from planner.test_talk import ANA, Gateway, _frame, _pages, _until_turn_end, served  # noqa: F401
+from planner.test_talk import ANA, Gateway, _asks, _frame, _opened, _pages, served  # noqa: F401
 from planner.test_talk_lines import CANCEL, Tasks, _reads, routes  # noqa: F401
 
 from meta_harness import remote
-from meta_harness.planner import talk, talk_actions
+from meta_harness.planner import talk_actions, talk_tools
 from meta_harness.planner.talk_turns import Turns
 
 
@@ -82,7 +82,7 @@ class Real:
         if sent["type"] == "text":
             # The question's own turn ends only now, after the person has answered it.
             over, self.asking = [_frame("turn_end")] if self.asking else [], False
-            if sent["text"] in (talk.OPENING, self.no):
+            if sent["text"] == self.no:
                 return [
                     *over,
                     _frame("transcript", role="assistant", text="All right.", final=True),
@@ -191,13 +191,12 @@ def test_a_commands_frame_from_an_older_console_is_ignored_and_the_conversation_
     with served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
         for frame in frames:
             ws.send_text(frame)
-        assert ws.receive_json()["type"] == "started"
-        _until_turn_end(ws)
-        ws.send_json({"type": "text", "text": "Next."})
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
+        _asks(ws, "Next.")
         ws.send_json({"type": "end"})
         assert ws.receive_json()["reason"] == "you"
-    assert gateway.words == [talk.OPENING, "Next."]
+    assert gateway.words == [talk_tools.NEEDS, "Next."]
 
 
 def test_the_planner_offers_no_run_tool_and_sends_no_run_frame_to_a_console_that_sent_commands(served):  # noqa: F811
@@ -205,8 +204,7 @@ def test_the_planner_offers_no_run_tool_and_sends_no_run_frame_to_a_console_that
     with served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
         ws.send_text(OLD_COMMANDS)
         ws.send_text(_pages("goals"))
-        frames = [ws.receive_json()]
-        frames += _until_turn_end(ws)
+        frames = [_opened(ws), *_asks(ws)]
         ws.send_json({"type": "end"})
     assert "run" not in [tool["name"] for tool in gateway.started[0]["tools"]]
     assert "run" not in [frame["type"] for frame in frames if isinstance(frame, dict)]

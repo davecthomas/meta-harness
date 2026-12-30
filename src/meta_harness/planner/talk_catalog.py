@@ -99,7 +99,8 @@ PAGES_MOST, PHRASES_MOST, PHRASE_CHARS, TEXT_CHARS = 300, 6, 80, 300
 
 
 def pages_sent(frame: dict[str, Any]) -> list[dict[str, Any]]:
-    """The page entries a console's `pages` frame holds, cut to the limits. A page with no id, sentence or address\n    is left out, and so is one that is not a dict."""
+    """The page entries a console's `pages` frame holds, cut to the limits. A page with no id, sentence or address
+    is left out, and so is one that is not a dict."""
     listed = frame.get("pages")
     found: list[dict[str, Any]] = []
     for one in listed if isinstance(listed, list) else []:
@@ -113,6 +114,7 @@ def pages_sent(frame: dict[str, Any]) -> list[dict[str, Any]]:
             {
                 "id": name[:TEXT_CHARS],
                 "kind": PAGE,
+                "label": str(one.get("label") or "").strip()[:TEXT_CHARS],
                 "says": says[:TEXT_CHARS],
                 "phrases": phrases[:PHRASES_MOST],
                 "address": address[:TEXT_CHARS],
@@ -199,6 +201,11 @@ class Catalog:
         with self._lock:
             self._pages[conversation] = [{**page, SERVICE: PAGE} for page in pages]
         self._forget()
+
+    def pages(self, conversation: str) -> list[dict[str, Any]]:
+        """The pages of this conversation alone."""
+        with self._lock:
+            return list(self._pages.get(conversation, []))
 
     def drop_pages(self, conversation: str) -> None:
         """Drops a conversation's pages and the vectors of their phrases, as it ends."""

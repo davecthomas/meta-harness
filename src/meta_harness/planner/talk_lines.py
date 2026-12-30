@@ -54,6 +54,7 @@ TOPICS = {
     "goal": "a goal",
     "plan": "a goal's plan",
     "task": "a task",
+    "page": "the page you have open",
     "find": "what Muxxy can do for you",
 }
 NAMED = {"goal": "the goal '{}'", "plan": "the plan for '{}'", "task": "the task '{}'"}
