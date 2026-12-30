@@ -21,7 +21,7 @@ from meta_harness import acting, display, fallback, github_user, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.config import model_alerts
 from meta_harness.costs import machine
-from meta_harness.health import destination
+from meta_harness.health import destination, policy
 from meta_harness.health import store as health_store
 from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import (
@@ -1963,55 +1963,22 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     return last <= state.recovered_at
 
 
-def for_health(found: list[dict], filing: str = "off") -> list[dict]:
-    """What System health asks of the sysadmin. found: the Health page's rows (health/store.listed), each with the
-    buttons the settings leave it (store.final). filing: how suggested defects are filed now (health/filing.mode):
-    ask, automatic or off.
-
-    With filing by the File issue button, each high suggested defect is a `file_health_issue` action, whose button
-    files it. With automatic filing the sweep files them, and only one it failed to file, or left unfiled after a
-    pass, is asked, with why. With filing off (suggestions or
-    System health off), one `check_health` action names the high defects nobody dismissed or filed, and its button
-    opens the Health page, which says why filing is off. Each of Muxxy's own systems (its database, its task
-    runner, its event record) with a problem in the last day is a `check_health` action whatever the setting,
-    since no outside status page will report it. A problem that no longer applies (health/rules.applies) asks
-    nothing.
-
-    A filed problem that waits for a sysadmin, at any priority, is a SEND action: its row offers "Send to the
-    self-healing goal" (health/store.auto_hold: it came back after its fix, its fix never deployed, its last fix
-    ended without a merged change, it was dismissed before, or the health code logged it), and the action says why.
-    Its button gives the issue System health's label, so the goal that watches the label fixes it. Any other filed
-    defect has the label already, and asks nothing.
-
-    A defect whose check could not tell whether it is a fault (health/assess.py), so System health filed nothing or
-    left its closed issue closed, is a `file_health_issue` action at any priority while filing is on, and says so
-    with the check's reason. One whose check found no fault asks nothing: its row says why."""
+def for_health(found: list[dict], filing: str) -> list[dict]:
+    """Group the Health page's requests for Needs you, using the same rows and filing permissions."""
     own, high, to_file, to_send = [], 0, [], []
-    for problem in found:
-        if problem.get("state") == "dismissed" or problem.get("kind") == "deploy" or _said_by_another(problem, found):
-            # A deploy's restarts caused it, and it ended with them (health/deploys.py).
+    # Pick the requests before grouping. A more frequent log with no request cannot answer one.
+    decisions: list[tuple[dict, policy.Action | None]] = [(row, policy.action(row, filing)) for row in found]
+    for problem, action in decisions:
+        if action is None or action == "card" or _said_by_another(problem, action, decisions):
             continue
-        if problem.get("applies") is False:
-            # It no longer applies, as the last sweep decided it (health/rules.applies): it asks nothing.
-            continue
-        system = outside.classify(str(problem.get("message") or ""))
-        buttons = problem.get("buttons") or []
-        if system is not None and system.ours and int((problem.get("counts") or {}).get("day") or 0):
-            own.append((problem, system))
-        elif "send" in buttons:
-            # It waits for a sysadmin, whatever its priority: the row says why (store.auto_hold).
+        if isinstance(action, outside.System):
+            own.append((problem, action))
+        elif action == "send":
             to_send.append(problem)
-        elif problem.get("kind") == "defect" and _verdict(problem) == "unsure" and "file_issue" in buttons:
-            # Its check could not tell, so nothing was filed: the sysadmin decides, whatever its priority.
-            if filing != "off":
-                to_file.append(problem)
-        elif problem.get("kind") == "defect" and problem.get("priority") == "high":
-            # One whose check found no fault waits for no one: its row says why.
-            waits = problem.get("state") == "suggested" and _verdict(problem) != "not_a_bug"
-            if waits and (filing == "ask" or (filing == "automatic" and _left_unfiled(problem))):
-                to_file.append(problem)
-            elif filing == "off" and problem.get("state") in ("seen", "suggested"):
-                high += 1
+        elif action == "file":
+            to_file.append(problem)
+        elif action == "high":
+            high += 1
     out = []
     if high:
         many = "problem" if high == 1 else "problems"
@@ -2053,12 +2020,11 @@ def for_health(found: list[dict], filing: str = "off") -> list[dict]:
 _SAME_FAILURE = timedelta(minutes=5)
 
 
-def _said_by_another(problem: dict, found: list[dict]) -> bool:
-    """Whether another problem on the list is the same failure, logged by another service: it names every task
+def _said_by_another(problem: dict, action: policy.Action, decisions: list[tuple[dict, policy.Action | None]]) -> bool:
+    """Whether another request covers the same decision and failure: it names every task
     this one names, was last seen within minutes of it, and was logged more often (or as often, and sorts first).
     One task's failure is logged by the task service, the run service and the Task Manager, each under its own
-    signature, and asked three times (2026-12-04). The one asked about stands for the rest, whatever its state:
-    the Health page still lists each."""
+    signature, and asked three times (2026-12-04). Sending or reopening a specific issue settles only that issue."""
     tasks = set(problem.get("tasks") or [])
     if not tasks or problem.get("kind") != "defect":
         return False
@@ -2073,16 +2039,22 @@ def _said_by_another(problem: dict, found: list[dict]) -> bool:
             return None
 
     at = seen(problem)
-    for other in found:
-        if other is problem or other.get("kind") != "defect" or other.get("state") == "dismissed":
-            continue
-        # Only one at the same priority stands for it: a normal one is asked about nowhere.
-        if other.get("priority") != problem.get("priority"):
+    ref = (problem.get("issue") or {}).get("ref")
+    for other, ask in decisions:
+        if other is problem or other.get("kind") != "defect":
             continue
         then = seen(other)
         if at is None or then is None or abs(at - then) > _SAME_FAILURE:
             continue
-        if tasks <= set(other.get("tasks") or []) and weight(other) > weight(problem):
+        if not tasks <= set(other.get("tasks") or []):
+            continue
+        if action == "file" and not ref and problem.get("state") == "suggested" and policy.has_issue(other):
+            return True
+        if ask != action or other.get("priority") != problem.get("priority"):
+            continue
+        if (other.get("issue") or {}).get("ref") != ref:
+            continue
+        if weight(other) > weight(problem):
             return True
     return False
 
@@ -2095,11 +2067,6 @@ def _problem_title(problem: dict) -> str:
     if summary:
         return plain_words.capped((plain_words.sentences(summary) or [summary])[0], 120).rstrip(".")
     return f"A problem the {problem.get('service') or 'a service'} logged"
-
-
-def _left_unfiled(problem: dict) -> bool:
-    """Whether automatic filing failed for the problem, or a pass left it unfiled."""
-    return bool(problem.get("filing_error") or problem.get("filing_waits"))
 
 
 def _summary(problem: dict) -> str:
@@ -2125,18 +2092,13 @@ def _what_broke(problem: dict) -> str:
     return f"The {problem.get('service') or 'a service'} logged this {times} in the last {span}: {message}."
 
 
-def _verdict(problem: dict) -> str:
-    """What the problem's check answered (health/assess.py): bug, not_a_bug or unsure; "" before any check."""
-    return str((problem.get("check") or {}).get("verdict") or "")
-
-
 def file_need(problem: dict) -> dict:
-    """A high suggested defect, or one whose check could not tell, as an action whose button files it as an issue,
+    """A high defect or a repair awaiting a decision as an action whose button files it as an issue,
     or opens its closed issue again. Its signature is the problem's, which the button files. One automatic filing
     failed for says why, and one whose check could not tell says so, with why."""
     error = str(problem.get("filing_error") or "").strip().rstrip(".")
     failed = f" Muxxy could not file it: {error}." if error else ""
-    if _verdict(problem) == "unsure":
+    if (problem.get("check") or {}).get("verdict") == "unsure":
         reason = str((problem.get("check") or {}).get("reason") or "").strip().rstrip(".")
         why = f": {reason}" if reason else ""
         ask = (

@@ -440,9 +440,6 @@ def _health_needs() -> list[dict]:
             extra={"problem": "setup", "fix_at": "config:system_health"},
         )
         how = health_filing.OFF
-    # The buttons the settings leave each row, as the Health page offers them: a need asks only what a row offers.
-    for row in rows:
-        health_store.final(row, how == health_filing.OFF)
     return actions.for_health(rows, how)
 
 

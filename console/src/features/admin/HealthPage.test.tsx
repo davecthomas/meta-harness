@@ -1,8 +1,9 @@
 import { saysOnce } from "../../saysOnce";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { streamIs } from "../../data";
 import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
@@ -588,6 +589,37 @@ test("the page opens on what the planner says needs attention, and each view say
   expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
 });
 
+test("Expired keeps the search and history, and All open and High leave expired problems out", async () => {
+  const expired = problem({ signature: "sig-expired", applies: false });
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  serve(sent, () => ({ ...MIXED, problems: [...MIXED.problems, expired] }));
+  draw("/sysadmin/health?view=open&q=cap");
+  await screen.findByTestId("health-defect");
+  expect(signatures()).toEqual(["sig-a"]);
+  expect(screen.getByRole("radio", { name: "All open 1" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Dismissed 1" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "All 3" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Expired 1" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-expired"]));
+  expect(where().get("view")).toBe("expired");
+  expect(where().get("q")).toBe("cap");
+  expect(screen.getByRole("radio", { name: "High 0" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  await waitFor(() => expect(signatures()).toEqual(["sig-a"]));
+  expect(where().get("view")).toBe("open");
+  expect(sent).toEqual([]);
+  expect(shown([expired], { ...DEFAULTS, view: "all", priority: "high" }, {})).toEqual([]);
+});
+
+test("an expired problem alone leaves nothing open without claiming it was dismissed", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({ applies: false })] }));
+  draw("/sysadmin/health");
+  const calm = await screen.findByTestId("health-calm");
+  expect(calm.textContent).toBe("Nothing needs attention.");
+  expect(screen.getByRole("radio", { name: "All open 0" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Expired 1" })).toBeTruthy();
+});
+
 test("with every problem dismissed the page says so, and offers no empty view", async () => {
   serve([], () => ({ ...MIXED, problems: [MIXED.problems[3]] }));
   draw("/sysadmin/health");
@@ -767,11 +799,25 @@ test("a card shows the message as it was logged, with the ids it names and no cu
   expect(work.textContent).not.toContain("…");
 });
 
-test("a suggested defect offers File issue, and one press asks the planner to file it", async () => {
+test("reconnecting refreshes attention for the same sightings and keeps File issue on a normal suggestion", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
-  serve(sent, () => ({ ...LIST, problems: [problem({ buttons: ["file_issue", "dismiss", "open_logs"] })] }));
-  draw();
+  const suggestion = problem({
+    priority: "normal", buttons: ["file_issue", "dismiss", "open_logs"],
+    check: { verdict: "unsure", reports: "", reason: "The code shows neither.", cites: [], at: NOW },
+  });
+  let attention = true;
+  serve(sent, () => ({ ...LIST, problems: [{ ...suggestion, attention }] }));
+  act(() => streamIs(true));
+  draw("/sysadmin/health");
+  await screen.findByRole("radio", { name: "Needs attention 1" });
+  act(() => streamIs(false));
+  attention = false;
+  act(() => streamIs(true));
+  await screen.findByRole("radio", { name: "Needs attention 0" });
+  expect(signatures()).toEqual([]);
+  fireEvent.click(screen.getByRole("radio", { name: "All open 1" }));
   const row = await screen.findByTestId("health-problem");
+  expect(sent).toEqual([]);
   expect(within(row).queryByRole("button", { name: /Fix it|fix it/ })).toBeNull();
   fireEvent.click(within(row).getByRole("button", { name: "File issue" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/file", method: "POST", body: null }]));
@@ -814,6 +860,17 @@ test("the badge agrees with the filled button: Fix first, Watching", async () =>
     const names = within(card).getAllByRole("button").map((b) => b.textContent).filter((t) => t && t !== "Show all");
     expect(names.slice(0, 2)).toEqual(["File issue", "Dismiss"]);
   }
+});
+
+test("Watching without a recommendation leaves both actions available and neither highlighted", async () => {
+  serve([], () => ({ ...LIST, problems: [problem({
+    buttons: ["file_issue", "dismiss"], recommended: "", standing: "Watching",
+  })] }));
+  draw();
+  const card = within(await screen.findByTestId("health-problem"));
+  expect(card.getByText("Watching")).toBeTruthy();
+  expect(card.getByRole("button", { name: "File issue" }).getAttribute("data-variant")).toBe("default");
+  expect(card.getByRole("button", { name: "Dismiss" }).getAttribute("data-variant")).toBe("default");
 });
 
 test("a card draws its week as a graph, with the fix marked and one word on its course", async () => {
@@ -955,7 +1012,7 @@ test("a cause's card is found by its title, by any line that logged it and by an
 
 test("a problem that no longer applies says why, with no buttons and no next step", async () => {
   const gone = { ...CAUSE, applies: false, applies_reason: "The GitHub App has the permission now", buttons: ["open_logs" as const], open_fix: undefined, recommended: "", next_step: "", attention: false };
-  const quiet = problem({ signature: "sig-quiet", applies: false, applies_reason: "", buttons: ["open_logs"], state: "suggested" });
+  const quiet = problem({ signature: "sig-quiet", applies: false, applies_reason: "", pattern: true, buttons: ["file_issue", "dismiss", "open_logs"], why_first: "File it first." });
   serve([], () => ({ ...LIST, problems: [gone, quiet] }));
   draw();
   // The page lists defects before setup problems, so each card is found by its problem.
@@ -973,9 +1030,31 @@ test("a problem that no longer applies says why, with no buttons and no next ste
   // A problem with no cause says it the same way, in place of where its fix stands.
   expect(plain.textContent).toContain("No longer applies");
   expect(plain.textContent).not.toContain("Suggested for a fix");
+  expect(plain.textContent).not.toContain("High priority");
+  expect(within(plain).queryByTestId("health-pattern")).toBeNull();
+  expect(within(plain).queryByTestId("health-why-first")).toBeNull();
+  expect(within(plain).queryByRole("button", { name: "File issue" })).toBeNull();
+  expect(within(plain).getByRole("link", { name: "Open logs" })).toBeTruthy();
   // One that went quiet says since when in the reader's own time, as its counts line does.
   expect(within(plain).getByTestId("health-applies").textContent).toBe(`Not seen since ${timeOrDay(quiet.last_seen)}.`);
   expect(within(plain).queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
+test("an expired issue keeps its repair history without asking for another fix", async () => {
+  const issue = { ref: "jira:VL-9", url: "https://example.atlassian.net/browse/VL-9", closed_as: "", missing: false, held_by: "" };
+  const expired = problem({
+    applies: false, state: "filed", issue, refiled: "stale", summary: "Goal updates stopped.", next_step: "Send it again.",
+    held: "A sysadmin decides on the next fix.", buttons: ["send", "dismiss", "open_logs"],
+  });
+  serve([], () => ({ ...LIST, problems: [expired] }));
+  draw("/sysadmin/health?view=expired");
+  const card = within(await screen.findByTestId("health-problem"));
+  expect(card.getByRole("link", { name: "VL-9" }).getAttribute("href")).toBe(issue.url);
+  expect(card.getByText("Its fix merged and never deployed")).toBeTruthy();
+  expect(card.queryByRole("img", { name: "Needs attention" })).toBeNull();
+  expect(card.queryByTestId("health-next-step")).toBeNull();
+  expect(card.queryByTestId("health-held")).toBeNull();
+  expect(card.queryByRole("button", { name: "Send to the self-healing goal" })).toBeNull();
 });
 
 // A Muxxy dev reads Muxxy Health (the access table's health area) and changes none of it: every problem shows, with

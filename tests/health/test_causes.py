@@ -23,7 +23,7 @@ def _served(conn: psycopg.Connection, *events: dict) -> list[dict[str, Any]]:
     store.refresh(conn, now=NOW)
     rows = store.listed(conn, now=NOW)
     for row in rows:
-        store.final(row, False)
+        store.final(row, "ask")
         destination.apply(row, row.get("fix_at"))
     return rows
 

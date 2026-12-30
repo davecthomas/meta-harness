@@ -18,6 +18,7 @@ import { ActionMenu } from "../../components/ActionMenu";
 import { dateTimeWithZone, money, timeOrDay } from "../../display";
 import { fileUrl } from "../../codeHost";
 import { HEALTH } from "./healthCommands";
+import { highPriority } from "./healthQuery";
 import { SELF_HEALING_START } from "../goals/steps/sources";
 import { useAccess } from "../../access";
 
@@ -188,7 +189,7 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
   const settle = (send: () => Send<unknown>) => (run: Run) => run(send());
   // The planner's fixed order (health/moves.py), the same on every card: the one it recommends is the filled button.
   // Reading the logs is no move: it sits with the technical details.
-  const look = (move: string) => (problem.recommended ? (problem.recommended === move ? "filled" : "default") : undefined);
+  const look = (move: string) => (problem.recommended === move ? "filled" : "default");
   const navigate = useNavigate();
   // Its issue gets System health's label. With no goal watching the label, New goal opens with the Self-healing
   // system card picked, so the goal that starts takes the issue in.
@@ -328,13 +329,14 @@ export function told(problem: HealthProblem): { summary: string; next: string } 
 
 // Why a problem was filed again after a merged fix: it came back after the deploy, or the deploy never passed.
 function Refiled({ problem }: { problem: HealthProblem }) {
+  const tone = problem.applies === false ? "info" : "attention";
   if (problem.refiled === "regressed") {
     const times = problem.regressed.seen === 1 ? "once" : `${problem.regressed.seen} times`;
     const at = problem.regressed.at;
     const first = at ? `, first ${timeOrDay(at)}` : "";
-    return <span title={at ? dateTimeWithZone(at) : undefined}><StateLabel state="attention">{`Came back ${times} after its fix was deployed${first}`}</StateLabel></span>;
+    return <span title={at ? dateTimeWithZone(at) : undefined}><StateLabel state={tone}>{`Came back ${times} after its fix was deployed${first}`}</StateLabel></span>;
   }
-  if (problem.refiled === "stale") return <StateLabel state="attention">Its fix merged and never deployed</StateLabel>;
+  if (problem.refiled === "stale") return <StateLabel state={tone}>Its fix merged and never deployed</StateLabel>;
   return null;
 }
 
@@ -360,7 +362,7 @@ function Notes({ problem }: { problem: HealthProblem }) {
         </Text>
       )}
       {problem.fix_error && <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_error} inline /></Text>}
-      {problem.held && (
+      {problem.applies !== false && problem.held && (
         <Text size="xs" c="dimmed" component="div" data-testid="health-held" style={BREAKS}>Its issue has no label: <Said raw={problem.held} inline /></Text>
       )}
       {problem.left_out && (
@@ -423,15 +425,17 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
       <Stack gap={6}>
         <Group justify="space-between" align="flex-start" gap="xs" wrap="wrap">
           <Group gap="md" wrap="wrap" style={{ minWidth: 0 }}>
-            {problem.priority === "high" && <StateLabel state="attention">High priority</StateLabel>}
+            {highPriority(problem) && <StateLabel state="attention">High priority</StateLabel>}
             <Text size="sm" fw={500}>{problem.kind_chosen ? `${kindLabel(problem.kind)}, chosen` : kindLabel(problem.kind)}</Text>
             <Standing problem={problem} />
           </Group>
-          <Stack gap={4} align="flex-end">
-            {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
-            {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
-            {!over && <Actions problem={problem} list={list} />}
-          </Stack>
+          {!over && (
+            <Stack gap={4} align="flex-end">
+              {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
+              {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
+              <Actions problem={problem} list={list} />
+            </Stack>
+          )}
         </Group>
         {/* What it is about and what to do, when its record says: one card for every line that logged the cause. */}
         {cause && (
@@ -451,10 +455,10 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {problem.summary && !cause && (
           <Box data-testid="health-summary">
             {summary && <Text size="sm" component="div" style={BREAKS}><Said raw={summary} inline /></Text>}
-            {next && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{next}</Text>}
+            {!over && next && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{next}</Text>}
           </Box>
         )}
-        {problem.pattern && !said && (
+        {!over && problem.pattern && !said && (
           <Text size="sm" data-testid="health-pattern">Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them.</Text>
         )}
         {/* With a summary or a cause, what a service logged is the technical detail: closed until asked for. */}

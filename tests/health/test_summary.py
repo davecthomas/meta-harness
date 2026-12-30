@@ -128,7 +128,7 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
     shown = store.one(conn, "sig-loud", NOW)
     assert shown["summary"] == SAID and shown["row"]["summary_at"] == NOW
     # The next step is code's, worked out from where the problem stands when it is shown: filing is the step.
-    store.final(shown, False)
+    store.final(shown, filing.ASK)
     assert shown["next_step"] == "A sysadmin can file an issue for it here, so a fix can start."
     # Filed and held for a sysadmin, sending it to the self-healing goal is the step.
     conn.execute(
@@ -137,7 +137,7 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
         (NOW,),
     )
     held = store.one(conn, "sig-loud", NOW)
-    store.final(held, False)
+    store.final(held, filing.ASK)
     assert held["next_step"] == (
         "Its issue is filed and waits for a sysadmin. Press Send to the self-healing goal here so the goal fixes it."
     )
@@ -147,13 +147,13 @@ def test_a_problem_gets_a_summary_and_a_next_step_on_its_card_and_a_dismissed_on
     )
     # The dismissed problem has none, and the card says nothing of one.
     quiet = store.one(conn, "sig-quiet", NOW)
-    store.final(quiet, False)
+    store.final(quiet, filing.ASK)
     assert (quiet["summary"], quiet["next_step"]) == ("", "")
     assert SAID in offline
     # Every kind reads in plain words, each with its own next step: here the defect is someone's work.
     conn.execute("UPDATE planner.health_problem SET kind_chosen = 'work', kind = 'work' WHERE signature = 'sig-loud'")
     work = store.one(conn, "sig-loud", NOW)
-    store.final(work, False)
+    store.final(work, filing.ASK)
     assert work["summary"] == SAID
     assert work["next_step"] == "It belongs to the work it names, whose own page says what that work waits for."
     # A problem that stops qualifying loses its summary: here it is dismissed.

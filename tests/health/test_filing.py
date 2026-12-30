@@ -15,7 +15,7 @@ import pytest
 from meta_harness import outbound, problems
 from meta_harness.health import assess, filing, rules, store
 from meta_harness.health.settings import LABEL, OLD_LABEL, Settings
-from meta_harness.planner import completing, issue_builder, label_watch, sizing, splits
+from meta_harness.planner import actions, completing, issue_builder, label_watch, sizing, splits
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, MOVED, UNSET, Issue, Ready, TrackerError
@@ -660,6 +660,22 @@ def test_a_failed_filing_releases_only_its_own_hold(conn) -> None:
     assert _row(conn)["filing_since"] == later
 
 
+def test_the_next_pass_files_a_queued_defect_without_asking_a_person(conn, monkeypatch: pytest.MonkeyPatch) -> None:
+    _seed(conn)
+    tracker, events, model = Tracker(), Emitted(), Model()
+    automatic = replace(HEALTH, file_issues=filing.AUTOMATIC)
+    with monkeypatch.context() as limited:
+        limited.setattr(filing, "MOST_PER_PASS", 0)
+        assert asyncio.run(filing.file_due(tracker, events, automatic, model.transport(), NOW)) == []
+    queued = store.one(conn, "sig-loud", NOW)
+    assert queued["filing_waits"] and not queued["filing_error"] and model.asked == []
+    assert actions.for_health([queued], filing.AUTOMATIC) == []
+    assert actions.for_health([queued], filing.ASK)[0]["action"] == "file_health_issue"
+    later = NOW + timedelta(minutes=1)
+    assert asyncio.run(filing.file_due(tracker, events, automatic, model.transport(), later)) == ["jira:VL-100"]
+    assert len(model.asked) == 1 and len(tracker.created) == 1
+
+
 def test_automatic_filing_files_only_high_defects_and_waits_an_hour_after_a_failure(conn) -> None:
     _seed(conn)
     events, model = Emitted(), Model()
@@ -796,6 +812,7 @@ def test_a_deleted_issue_is_read_once_a_day_and_offered_to_be_filed_again(conn) 
     assert events.moves() == [("sig-loud", rules.FILED, rules.FILED, "its issue is gone from the tracker")]
     listed = store.one(conn, "sig-loud", NOW)
     assert listed["issue"]["missing"] and listed["buttons"] == ["file_issue", "dismiss", "open_logs"]
+    assert store.attention(listed, filing.ASK)
     again = _file(tracker, Emitted(), Model())
     assert again["ref"] == "jira:VL-101" and store.one(conn, "sig-loud", NOW)["issue"]["missing"] is False
 
