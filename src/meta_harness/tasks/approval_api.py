@@ -20,16 +20,17 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import code_hosts, db, inbound, owners, said
+from meta_harness import code_hosts, db, inbound, owners, said, spoken
 from meta_harness.events import pages
 from meta_harness.events.client import Events
 from meta_harness.planner import change_authors, muxxy_devs, trust
 from meta_harness.planner.change_authors import Need, Standing
 from meta_harness.run_service import change_facts, change_gate, security_review
 from meta_harness.run_service.change_facts import Change
-from meta_harness.stop_steps import noted
+from meta_harness.stop_steps import checked, noted, steps
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import failures
-from meta_harness.tasks import approvals, reviews, store
+from meta_harness.tasks import approvals, refreshing, reviews, store
 from meta_harness.tasks.approvals import ApprovalError, Approver
 from meta_harness.work import Work
 
@@ -38,6 +39,29 @@ MERGE, YOLO, REVIEW, SEND_BACK = "merge", "yolo", "review", "send_back"
 # The presses on a change that waits, in the order the page shows them. YOLO is a sysadmin's alone.
 PRESSES = (YOLO, MERGE, REVIEW, SEND_BACK)
 RELOAD = "Reload the page, read the change, then press again"
+
+
+READ_APPROVAL_SPOKEN = spoken.Spoken(
+    "Tells why a task's change waits for a person, who may approve it and what its reviews said.",
+    ("why is the task waiting for approval", "what does the task's change wait on", "show the approval of the task"),
+    takes={"task_id": spoken.Input.task()},
+)
+YOLO_SPOKEN = spoken.Spoken(
+    "Leaves the waiting change to Muxxy: one more review round with its fixes, then the merge. A sysadmin's alone.",
+    ("approve the task's change with one more review", "leave the task's change to Muxxy", "yolo the task"),
+    takes={"task_id": spoken.Input.task()},
+    admin=True,
+)
+REVIEW_AGAIN_SPOKEN = spoken.Spoken(
+    "Sends the waiting change through one more review round. It then waits again.",
+    ("review the task's change again", "send the task's change to another review", "run another review of the task"),
+    takes={"task_id": spoken.Input.task()},
+)
+SEND_BACK_SPOKEN = spoken.Spoken(
+    "Sends the waiting change back to its author with a comment saying why.",
+    ("send the task's change back", "send the task back to its author", "send back the task's change with a comment"),
+    takes={"task_id": spoken.Input.task(), "comment": spoken.Input.words()},
+)
 
 
 class PressIn(BaseModel):
@@ -60,6 +84,8 @@ class Press:
     standing: Standing
     need: Need
     change: Change
+    # The task as it was before GitHub was asked, which the start it asks for is checked against.
+    seen: Seen
 
     def begin(self, conn: psycopg.Connection) -> None:
         """Puts the change to wait when its approver presses before it did. Each press calls it in the transaction
@@ -199,7 +225,7 @@ class Approvals:
         await asyncio.to_thread(self._held, press, pressing, standing, need, waited)
         if standing.authors:
             await asyncio.to_thread(self._same, task_id, row, change, head, who.service and bool(need.who))
-        return Press(task_id, approver, standing, need, change)
+        return Press(task_id, approver, standing, need, change, Seen.of(task))
 
     def _may(self, approver: Approver | None, standing: Standing, need: Need) -> bool:
         """Whether this person may approve the change (change_gate.may_approve). A service with nobody asking may not."""
@@ -430,7 +456,7 @@ class Approvals:
             recorded = await asyncio.to_thread(
                 pages.every, self.events.read, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES)
             )
-        rounds = reviews.rounds(task, recorded)
+        rounds = await asyncio.to_thread(reviews.shown, task, recorded)
 
         may = await asyncio.to_thread(presses, need, authors, row) if need.who else []
         # Before it waits only whoever may approve it is told what it will wait for, as on its row (offered).
@@ -508,10 +534,14 @@ def register(
     the task moved."""
 
     def queue(task_id: str, press: Press, who: inbound.Caller, yolo: bool) -> dict[str, Any]:
+        with app.state.pool.connection() as conn:
+            found = store.get_to_approve(conn, task_id)
+        refreshing.ahead(found, steps.REVIEW, person=True)
         with app.state.pool.connection() as conn, conn.transaction():
             # The task's row first, as every press takes it: a press that landed while this one read GitHub has moved
             # the task, and this one then changes nothing.
-            task, previous = store.requeue(conn, task_id, "review", None, who.actor)
+            start = checked.check(conn, task_id, steps.REVIEW, who.actor, press.seen)
+            task, previous = store.requeue(conn, start)
             if yolo:
                 press.keep(conn, yolo=True)
             else:
@@ -529,13 +559,13 @@ def register(
             )
         return row(task)
 
-    @app.get("/v1/tasks/{task_id}/approval")
+    @app.get("/v1/tasks/{task_id}/approval", openapi_extra=spoken.route(READ_APPROVAL_SPOKEN))
     async def read_approval(task_id: str, who: inbound.Caller = Depends(caller)) -> dict[str, Any]:
         """What a change to Muxxy's own repo waits for, for whoever reads the task: its authors, why it waits, its
         files and checks, what changed since an earlier approval, and its newest review and security review."""
         return await approving.page(task_id, who)
 
-    @app.post("/v1/tasks/{task_id}/approval/yolo", status_code=202)
+    @app.post("/v1/tasks/{task_id}/approval/yolo", status_code=202, openapi_extra=spoken.route(YOLO_SPOKEN))
     async def yolo(task_id: str, body: PressIn | None = None, who: inbound.Caller = Depends(caller)) -> dict[str, Any]:
         """A sysadmin leaves the change to Muxxy: one more review round, whose fixes Muxxy makes, a security review
         when it changes a protected file, and then the merge. It waits for the sysadmin again when that fails."""
@@ -543,7 +573,7 @@ def register(
         assert press is not None
         return await noted.started(events, lambda: queue(task_id, press, who, True))
 
-    @app.post("/v1/tasks/{task_id}/approval/review", status_code=202)
+    @app.post("/v1/tasks/{task_id}/approval/review", status_code=202, openapi_extra=spoken.route(REVIEW_AGAIN_SPOKEN))
     async def review_again(
         task_id: str, body: PressIn | None = None, who: inbound.Caller = Depends(caller)
     ) -> dict[str, Any]:
@@ -552,7 +582,7 @@ def register(
         assert press is not None
         return await noted.started(events, lambda: queue(task_id, press, who, False))
 
-    @app.post("/v1/tasks/{task_id}/approval/send-back", status_code=202)
+    @app.post("/v1/tasks/{task_id}/approval/send-back", status_code=202, openapi_extra=spoken.route(SEND_BACK_SPOKEN))
     async def send_back(task_id: str, body: SendBackIn, who: inbound.Caller = Depends(caller)) -> dict[str, Any]:
         """Send the change back to its author with why. It stays parked until someone who may change it starts a run,
         and it waits for an approval again after that. The comment is for people: no run reads it. 409 for a change

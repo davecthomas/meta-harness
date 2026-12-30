@@ -1,6 +1,6 @@
 """The planner service and its part of the REST API: goals.
 
-    GET, POST  /v1/goals                      list goals, or create one
+    GET, POST  /v1/goals                      list goals, or those closest in meaning to a search (goal_search.py), or create one
     GET, PATCH /v1/goals/{id}                 a goal with its issues, or change any field an operator set on it
     GET        /v1/goals/{id}/issues          each issue with its task status, pull request, PR state and checks
     POST       /v1/goals/{id}/pause, /resume, /cancel   resume also starts a goal saved without starting
@@ -61,6 +61,7 @@ from typing import Any, Literal, cast
 
 import psycopg
 from fastapi import Depends, FastAPI, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
@@ -71,6 +72,7 @@ from meta_harness import said, sorting
 from meta_harness import console_links, fallback, outbound
 from meta_harness import charter, prompts
 from meta_harness import said as plain_words
+from meta_harness.outbound import findings
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import access_levels, acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
@@ -164,6 +166,7 @@ from meta_harness.planner import (
     plans,
     progress,
     ready,
+    refresh,
     ready_api,
     recent_repos,
     stuck_follow_ups,
@@ -173,7 +176,8 @@ from meta_harness.planner import (
     sizing,
     suggestions,
     updates,
-    similar_goals,
+    goal_search,
+    talk_catalog,
     sizing_api,
     spec_draft,
     spec_files,
@@ -206,7 +210,7 @@ from meta_harness.planner import (
     filings,
 )
 from meta_harness.planner import gateway_version_api, muxxy_devs
-from meta_harness.planner import milestones, notices
+from meta_harness.planner import connections_api, milestones, notices
 from meta_harness.planner import refs as ref_rule
 from meta_harness.planner import pickup_api, plan_waits
 from meta_harness.planner.watch import WatchIn
@@ -246,6 +250,186 @@ from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import spend, spoken
 
+# What a person can say to read the goal list. Each status has the words the console shows for it (status.ts).
+GOAL_LIST_SPOKEN = spoken.Spoken(
+    "Lists the goals you can see, with where each stands, or the ones closest in meaning to your words. Filter by "
+    "status, by System health goals or by only yours.",
+    (
+        "how are my goals doing",
+        "how are the System health goals doing",
+        "list my goals",
+        "show the goals that are out of budget",
+        "find goals about {q}",
+        "search my goals for {q}",
+    ),
+    takes={
+        "q": spoken.Input.words(),
+        "status": spoken.Input.choice(
+            spoken.Choice(("reviewing",), "reviewing"),
+            spoken.Choice(("planning",), "planning"),
+            spoken.Choice(("active",), "active"),
+            spoken.Choice(("paused",), "paused"),
+            spoken.Choice(("met", "done"), "met"),
+            spoken.Choice(("stalled",), "stalled"),
+            spoken.Choice(("out of budget",), "budget_exhausted"),
+            spoken.Choice(("canceled",), "canceled"),
+        ),
+        "system_health": spoken.Input.switch(),
+        "mine": spoken.Input.switch(),
+    },
+)
+
+# What a person can say to make a goal: each input New goal asks for that a person can say. The levels have the
+# words the console shows for them.
+AUTONOMY_WORDS = (
+    spoken.Choice(("chill", "ask"), "ask"),
+    spoken.Choice(("standard",), "standard"),
+    spoken.Choice(("assertive", "full"), "full"),
+    spoken.Choice(("yolo",), "yolo"),
+)
+GOAL_CREATE_SPOKEN = spoken.Spoken(
+    "Creates a goal from a description, with its repos, issues, label, level and budget. With only a description, "
+    "Muxxy picks the repos. Muxxy asks before it saves.",
+    (
+        "create a goal to {statement}",
+        "start a new goal",
+        "make a goal from the issues {refs}",
+        "watch the label {label} with a new goal",
+        "create a goal from the spec {spec}",
+    ),
+    takes={
+        "statement": spoken.Input.words(),
+        "title": spoken.Input.words(),
+        "repos": spoken.Input.repos(),
+        "spec.repo": spoken.Input.repo(),
+        "spec.path": spoken.Input.spec(),
+        "spec.ref": spoken.Input.issues(),
+        "label": spoken.Input.words(),
+        "watch": spoken.Input.switch(),
+        "refs": spoken.Input.issues(),
+        "tracker": spoken.Input.choice(*(spoken.Choice((scheme,), scheme) for scheme in tracker_registry.SUPPORTED)),
+        "autonomy": spoken.Input.choice(*AUTONOMY_WORDS),
+        "max_usd": spoken.Input.amount(),
+    },
+)
+GOAL_CHANGE_SPOKEN = spoken.Spoken(
+    "Changes only what you name on a goal: its title, description, label, repos, level or budget.",
+    (
+        "rename the goal {goal} to {title}",
+        "change the description of {goal}",
+        "set the budget of {goal} to {max_usd}",
+        "change the level of {goal}",
+    ),
+    takes={
+        "goal_id": spoken.Input.goal(),
+        "title": spoken.Input.words(),
+        "statement": spoken.Input.words(),
+        "label": spoken.Input.words(),
+        "repos": spoken.Input.repos(),
+        "autonomy": spoken.Input.choice(*AUTONOMY_WORDS),
+        "max_usd": spoken.Input.amount(),
+    },
+)
+GOAL_CANCEL_SPOKEN = spoken.Spoken(
+    "Cancels the goal and ends the work it has not finished.",
+    ("cancel {goal}", "cancel the goal {goal}", "end the goal {goal}"),
+    takes={"goal_id": spoken.Input.goal(), "close_issues": spoken.Input.switch()},
+)
+GOAL_ADD_ISSUES_SPOKEN = spoken.Spoken(
+    "Adds the issues you name to the goal. Say a key such as VL-1531 and the goal's tracker is assumed.",
+    ("add the issue {refs} to {goal}", "put these issues in {goal}", "add issues to the goal {goal}"),
+    takes={"goal_id": spoken.Input.goal(), "refs": spoken.Input.issues()},
+)
+
+
+def goal_read(says: str, *phrases: str, at_once: bool = False) -> spoken.Spoken:
+    """The words of a route that is about one goal and takes nothing else."""
+    return spoken.Spoken(says, phrases, takes={"goal_id": spoken.Input.goal()}, at_once=at_once)
+
+
+GOAL_SPOKEN = goal_read(
+    "Shows one goal: where it stands, its tasks and what happened on it.",
+    "how is {goal} doing",
+    "show me the goal {goal}",
+    "what is the state of {goal}",
+)
+PAUSE_SPOKEN = goal_read(
+    "Pauses the goal, so no new task starts until it is resumed.",
+    "pause {goal}",
+    "hold {goal}",
+    "pause the goal {goal}",
+    at_once=True,
+)
+RESUME_SPOKEN = goal_read(
+    "Makes the goal active again, so its tasks start.",
+    "resume {goal}",
+    "start {goal} again",
+    "carry on with {goal}",
+    at_once=True,
+)
+REOPEN_SPOKEN = goal_read(
+    "Reopens the goal, which makes new tasks for its open issues.",
+    "reopen {goal}",
+    "open {goal} again",
+    "bring back the goal {goal}",
+)
+COMPLETE_SPOKEN = goal_read(
+    "Marks the goal met, since every part of it is already done.",
+    "finish {goal}",
+    "mark {goal} as met",
+    "{goal} is done",
+)
+SWEEP_SPOKEN = goal_read(
+    "Reads the goal's issues from its tracker now, without waiting for its next regular read.",
+    "check for new issues on {goal}",
+    "look for new issues in {goal}",
+    "read the issues of {goal} now",
+    at_once=True,
+)
+UPDATE_ASK_SPOKEN = goal_read(
+    "Has the planner write an update on the goal now.",
+    "ask for an update on {goal}",
+    "update me on {goal}",
+    "write a new update for {goal}",
+    at_once=True,
+)
+STOP_SPOKEN = spoken.Spoken(
+    "Pauses another user's goal and tells its owner your reason.",
+    ("stop the goal {goal} for its owner", "stop {goal} and tell why", "stop the goal {goal} because {reason}"),
+    takes={"goal_id": spoken.Input.goal(), "reason": spoken.Input.words()},
+    admin=True,
+)
+UPDATES_SPOKEN = goal_read(
+    "Lists the planner's updates on the goal, newest first.",
+    "what are the updates on {goal}",
+    "read me the updates for {goal}",
+    "what has the planner said about {goal}",
+)
+ISSUES_SPOKEN = goal_read(
+    "Lists the goal's issues, each with its task, pull request and checks.",
+    "which issues are in {goal}",
+    "list the issues of {goal}",
+    "how are the issues of {goal} doing",
+)
+CANCEL_EFFECTS_SPOKEN = goal_read(
+    "Says what canceling the goal would do to each of its tasks.",
+    "what would canceling {goal} do",
+    "what happens to the tasks if I cancel {goal}",
+    "which tasks would stop if {goal} is canceled",
+)
+SPEND_SPOKEN = goal_read(
+    "Shows where the goal's money went, task by task, against its budget.",
+    "how much has {goal} spent",
+    "what did {goal} cost",
+    "where did the money of {goal} go",
+)
+REMOVED_SPOKEN = goal_read(
+    "Lists the issues taken out of the goal, which you can add back.",
+    "which issues were removed from {goal}",
+    "what left the goal {goal}",
+    "show the removed issues of {goal}",
+)
+
 log = logging.getLogger("meta_harness.planner")
 
 # The goals a timed sweep covers, whose record of their issues' states it keeps current.
@@ -269,7 +453,8 @@ class GoalIn(BaseModel):
     label: str | None = Field(default=None, min_length=1, max_length=100)
     # Issues the goal holds from the start, by ref (github:owner/repo#n), besides its label's.
     refs: list[str] = Field(default_factory=list, max_length=500)
-    modality: str = "fix"
+    # Left out: what the rest of the request names decides it (goal_types.asked_modality).
+    modality: str | None = None
     auto_merge: bool = False
     # How much is done without asking: ask, standard or full (store.AUTONOMY). Left out: full when auto_merge
     # is on, else standard.
@@ -323,9 +508,21 @@ class GoalIn(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
+    def _watch_switch(cls, data: Any) -> Any:
+        """A spoken request turns a watch on or off with true or false: true is a watch with no limits."""
+        if not isinstance(data, dict):
+            return data
+        if isinstance(data.get("watch"), bool):
+            return {**data, "watch": {} if data["watch"] is True else None}
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
     def _preset_statement(cls, data: Any) -> Any:
-        """A preset's statement is the server's, so its request may leave it out (self_healing.with_statement)."""
-        return self_healing.with_statement(data)
+        """A preset's statement is the server's, so its request may leave it out (self_healing.with_statement). So
+        may a watching goal's and a pull request goal's, whose words come from the label and the pull request: a
+        connected app sends neither (docs/specs/connect-apps.md). Any other goal still needs its statement."""
+        return pull_request_goal.with_statement(watch.with_statement(self_healing.with_statement(data)))
 
 
 class CancelIn(BaseModel):
@@ -354,6 +551,12 @@ class LineCommentIn(BaseModel):
 
 class RefsIn(BaseModel):
     refs: list[str] = Field(min_length=1, max_length=500)
+
+
+def with_tracker(refs: list[str], scheme: str) -> list[str]:
+    """Refs as the planner holds them: a key said without its tracker, such as VL-1531, gets the goal's tracker in
+    front. A ref that names a tracker stays as it is, so planner/refs.py still refuses another tracker's."""
+    return [ref if ":" in ref else f"{scheme}:{ref}" for ref in refs]
 
 
 class TitleIn(BaseModel):
@@ -494,6 +697,22 @@ def _config_saved(kind: str, document: dict[str, Any]) -> None:
     tracker_accounts.saved(kind)
 
 
+def starts_with(pool: Any, scheme: str, spec: Any, site: dict | None, who: str) -> dict[str, str]:
+    """What a new goal of this user's starts with for a tracker: the tracker's own default, under what the
+    user chose for themselves (their Jira project). A choice the tracker no longer takes is left out: a
+    project the sysadmin stopped listing falls back to the default."""
+    defaults = spec.goal_defaults(site)
+    with pool.connection() as conn:
+        mine = settings.read(conn, who).planner.tracker_settings.get(scheme) or {}
+    # Their own account is not among these: New goal starts with it only where the tracker can assign it, and
+    # a goal that names no assignee uses its owner's (assignees.person_for).
+    asked = {setting.name for setting in spec.goal_settings} - {ASSIGNEE}
+    chosen = {name: value for name, value in mine.items() if name in asked and value}
+    if chosen and spec.check_goal({**defaults, **chosen}, site):
+        return defaults
+    return {**defaults, **chosen}
+
+
 def create_app(
     events: Events,
     tracker: Tracker,
@@ -551,10 +770,10 @@ def create_app(
     @asynccontextmanager
     async def goal_turn(goal_id: str) -> AsyncIterator[None]:
         """Holds the goal for one step of the planner's work on it: a step of the sweep pass (each), or the first
-        step a request does itself (plan_asked, review_asked). Whoever waited reads the goal again and acts on what
-        the step before left, so two never both start its planning run, release it or move it. A request used to
-        race the turn its own change woke: both found the goal had nothing to plan, both paused it, and the second
-        failed. Held outside the goal's lock, never inside: a step takes that lock itself for its sweep, its watch and
+        step a request does itself (plan_asked, review_asked, an answer to a document's question). Whoever waited
+        reads the goal again and acts on what the step before left, so two never both start its planning run, release
+        it or move it. A request used to race the turn its own change woke: both found the goal had nothing to plan,
+        both paused it, and the second failed. Held outside the goal's lock, never inside: a step takes that lock itself for its sweep, its watch and
         its cancel.
 
         It holds the goal in this copy and waits for no lead itself. Both who take it are in the copy that leads
@@ -673,7 +892,7 @@ def create_app(
         """Give a goal with no title one its model writes. A failure leaves it untitled, and the console shows
         the start of its statement instead."""
         try:
-            with spend.recorded_on("goal_titled"):
+            with work.current().on(goal["id"]).run(), spend.recorded_on("goal_titled"):
                 titled = await name(goal["statement"])
         except Exception as err:  # noqa: BLE001 - a title is a convenience: log it and go on
             log.warning("could not title goal %s: %s", goal["id"], err, extra={"problem": "outside"})
@@ -687,7 +906,13 @@ def create_app(
             return
         events.emit(
             "goal_titled",
-            {"goal_id": goal["id"], "title": titled.title, "model": titled.model, "usd_cost": titled.usd_cost},
+            {
+                "goal_id": goal["id"],
+                "title": titled.title,
+                "model": titled.model,
+                "usd_cost": titled.usd_cost,
+                "request_id": titled.request_id,
+            },
             actor="planner",
             tags={"goal_id": goal["id"]},
         )
@@ -1012,7 +1237,7 @@ def create_app(
         sweep, and the goal's page keeps the one before it."""
         for goal in only if only is not None else await listed(updates.goals, "updates"):
             try:
-                with work.current().paid_by(owners.owner_of(goal)).about(work.goal_repo(goal)).run():
+                with work.current().paid_by(owners.owner_of(goal)).about(work.goal_repo(goal)).on(goal["id"]).run():
                     await updates.write(goal, tasks, events, update_writer)
             except asyncio.CancelledError:
                 raise
@@ -1235,8 +1460,9 @@ def create_app(
         return goal["status"] == goal_types.REVIEWING
 
     async def review_asked(goal: dict) -> None:
-        """review_now for a request that just moved the goal to its review, as the goal's turn: the turn the move's
-        event wakes waits here, and a goal that turn already took out of review is left as it is."""
+        """review_now for a request that just moved the goal to its review, or answered a question of it, as the goal's
+        turn: the turn the request's event wakes waits here, and a goal that turn already took out of review is left as
+        it is."""
         async with goal_turn(goal["id"]):
             fresh = await asyncio.to_thread(load, goal["id"])
             if in_review(fresh):
@@ -1933,6 +2159,8 @@ def create_app(
     app.state.plans_turn = plans_turn
     # Every reviewing goal's turn in the pass, before the plans' (document_review.turn).
     app.state.reviews_turn = reviews_turn
+    # The pass's updates of the goals it is given, or of every goal that has them.
+    app.state.update_goals = update_goals
     # Holds a goal for work that changes it, one at a time (goal_lock).
     app.state.goal_lock = goal_lock
     # Ends what former Muxxy devs left on Muxxy's own repo, for the pass, the press that takes the role away and tests.
@@ -2049,8 +2277,10 @@ def create_app(
     github_user.check_settings()
     overview.check_settings()
     narratives.check_settings()
-    similar_goals.check_settings()
+    goal_search.check_settings()
+    talk_catalog.check_settings()
     writing_rules.check_settings()
+    findings.check_settings()
     charter.check_settings()
     prompts.check_settings()
     health_settings.check_settings()
@@ -2203,14 +2433,31 @@ def create_app(
     app.include_router(pickup_api.router(operator, bound_tracker))
     app.include_router(config_api.router(lambda: app.state.pool, operator, events, in_use, _config_saved))
 
-    @app.get("/health")
+    @app.get(
+        "/health",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Service probes call it to see the planner is up, and a person has nothing to ask.")
+        ),
+    )
     def health() -> dict[str, Any]:
         with app.state.pool.connection() as conn:
             conn.execute("SELECT 1")
         # Whether this copy leads: a deploy waits for the new copy to lead once the old one stops (services.sh).
         return {"status": "ok", "leads": passes.leads()}
 
-    @app.get("/v1/repos")
+    @app.get(
+        "/v1/repos",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the repos Muxxy works on.",
+                (
+                    "which repos do you work on",
+                    "list the repos",
+                    "show me the repos",
+                ),
+            )
+        ),
+    )
     async def registered_repos(
         pushable_too: bool = Query(False, alias="pushable"), who: str = Depends(operator)
     ) -> dict:
@@ -2260,7 +2507,12 @@ def create_app(
 
     restart_checks_api.register(app, operator, pull_to_change, events, retry=retry_as)
 
-    @app.get("/v1/pulls/{task_id}/attempts")
+    @app.get(
+        "/v1/pulls/{task_id}/attempts",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It compares a task's attempts side by side, and the Task page's Attempts tab does that.")
+        ),
+    )
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:
         """A task's attempts side by side: each one's candidate, how it ended, its cost, and its changes from its own
         workspace. waiting says the task waits for an operator to pick one, and pickable which ones it waits on."""
@@ -2304,7 +2556,12 @@ def create_app(
             )
         return {"task_id": task_id, "waiting": waiting, "attempts": found}
 
-    @app.get("/v1/pulls/{task_id}/diff")
+    @app.get(
+        "/v1/pulls/{task_id}/diff",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It returns a pull request's patches, and the Task page's Changes tab shows them.")
+        ),
+    )
     async def pull_diff(task_id: str, who: str = Depends(operator)) -> dict:
         """The files the task's pull request changes against its base, with their patches, and its head commit.
         Served here with run service code, as the configuration API is, until the run service has an HTTP API."""
@@ -2350,7 +2607,12 @@ def create_app(
             "title": commit.get("title", ""),
         }
 
-    @app.get("/v1/pulls/{task_id}/checks")
+    @app.get(
+        "/v1/pulls/{task_id}/checks",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It reads the code host's checks for the Task page, which asks it again as they run.")
+        ),
+    )
     async def pull_checks(task_id: str, sha: str | None = Query(None), who: str = Depends(operator)) -> dict:
         """The code host's checks on the commit the task waits on, for an operator to watch: its pull request's
         head, or its merge commit once merged (`of`). Each check has its state, how it ended (`ended`: passed, failed
@@ -2455,7 +2717,13 @@ def create_app(
             "checks": checks,
         }
 
-    @app.post("/v1/pulls/{task_id}/comments", status_code=201)
+    @app.post(
+        "/v1/pulls/{task_id}/comments",
+        status_code=201,
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It posts a comment on lines of a pull request, and the Task page's Changes tab does that.")
+        ),
+    )
     async def pull_comment(task_id: str, body: LineCommentIn, who: str = Depends(operator)) -> dict:
         """A review comment on lines of the pull request, posted as the GitHub App, its text naming the operator."""
         _, repo, number = await pull_to_change(task_id)
@@ -2482,7 +2750,20 @@ def create_app(
         events.emit("pull_request_commented", {**comment, "provenance": payload(signed)}, task_id=task_id, actor=who)
         return comment
 
-    @app.get("/v1/search")
+    @app.get(
+        "/v1/search",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Finds goals and tasks whose text holds the words you say.",
+                (
+                    "search for {q}",
+                    "find goals and tasks with the words {q}",
+                    "look up {q}",
+                ),
+                takes={"q": spoken.Input.words()},
+            )
+        ),
+    )
     def search(q: str = Query(min_length=1, max_length=200), who: str = Depends(operator)) -> dict:
         """Goals and tasks whose text holds q, for the console's command palette. Issues come in as their tasks:
         a task's title is its issue's. The planner reads its own goals and asks the Task API for tasks."""
@@ -2521,13 +2802,30 @@ def create_app(
         with app.state.pool.connection() as conn:
             return settings.read(conn, who).planner.plan_review
 
-    @app.get("/v1/me/settings")
+    @app.get(
+        "/v1/me/settings",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Reads your own settings.",
+                (
+                    "show my settings",
+                    "what are my settings",
+                    "read my settings",
+                ),
+            )
+        ),
+    )
     def my_settings(who: str = Depends(operator)) -> dict:
         """The signed-in user's own settings, or the defaults when they have saved none."""
         with app.state.pool.connection() as conn:
             return settings.read(conn, who).model_dump(mode="json")
 
-    @app.put("/v1/me/settings")
+    @app.put(
+        "/v1/me/settings",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It saves the whole Settings form at once, and the Settings page does that.")
+        ),
+    )
     async def save_my_settings(body: settings.UserSettings, who: str = Depends(operator)) -> dict:
         """Save the signed-in user's own settings. Each user writes only their own row. A default repo is one a
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
@@ -2558,7 +2856,10 @@ def create_app(
         held to."""
         return config_store.current_document("planning"), config_store.task_spend_ceiling()
 
-    @app.get("/v1/me/defaults")
+    @app.get(
+        "/v1/me/defaults",
+        openapi_extra=spoken.route(spoken.Unspoken("It gives the Settings page the default shown beside each field.")),
+    )
     def my_defaults(who: str = Depends(operator)) -> dict:
         """The sysadmin's defaults for what a user may override, for the Settings page to show beside each
         field: the planner's voice, the spend limit of a task of each size, the planning spend limits, and the
@@ -2582,6 +2883,9 @@ def create_app(
             "max_split_parts": split_rule.max_parts(),
             "max_new_tasks": later_work.most(),
             "max_task_usd": f"{ceiling:.2f}",
+            # Whether a budget stops work (`block`) or spend is only recorded (`track`): a connected app starts no
+            # goal under track, since no budget would hold it (edge/connect_goals.py).
+            "budget_policy": config_store.budget_policy(fresh=True),
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),
             # Each kind of task with the models that run it, and every model a user may pick for one.
@@ -2597,7 +2901,12 @@ def create_app(
             },
         }
 
-    @app.get("/v1/repos/{owner}/{name}/checks")
+    @app.get(
+        "/v1/repos/{owner}/{name}/checks",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It fills the list a sysadmin picks a repo's deploy check from, on the Repos page.")
+        ),
+    )
     async def repo_checks(owner: str, name: str, who: str = Depends(operator)) -> dict:
         """The names of the checks on the newest commit of the repo's default branch: what a setting that names
         one of them (a repo's deploy check) is picked from. 502, saying why, when the code host cannot be read."""
@@ -2607,7 +2916,19 @@ def create_app(
             names = await code_hosts.of().check_names(repo)
         return {"repo": repo, "checks": names}
 
-    @app.get("/v1/repos/available")
+    @app.get(
+        "/v1/repos/available",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the repos Muxxy's GitHub apps can reach that are not registered yet.",
+                (
+                    "which repos can I add",
+                    "what repos are available",
+                    "list repos I could register",
+                ),
+            )
+        ),
+    )
     async def available_repos(who: str = Depends(operator)) -> dict:
         """The repos the deployment's GitHub Apps are installed on and the registry does not list yet, and where
         to install an app on more."""
@@ -2633,22 +2954,19 @@ def create_app(
             "install_urls": sorted({r["install_url"] for r in installed}),
         }
 
-    def starts_with(scheme: str, spec: Any, site: dict | None, who: str) -> dict[str, str]:
-        """What a new goal of this user's starts with for a tracker: the tracker's own default, under what the
-        user chose for themselves (their Jira project). A choice the tracker no longer takes is left out: a
-        project the sysadmin stopped listing falls back to the default."""
-        defaults = spec.goal_defaults(site)
-        with app.state.pool.connection() as conn:
-            mine = settings.read(conn, who).planner.tracker_settings.get(scheme) or {}
-        # Their own account is not among these: New goal starts with it only where the tracker can assign it, and
-        # a goal that names no assignee uses its owner's (assignees.person_for).
-        asked = {setting.name for setting in spec.goal_settings} - {ASSIGNEE}
-        chosen = {name: value for name, value in mine.items() if name in asked and value}
-        if chosen and spec.check_goal({**defaults, **chosen}, site):
-            return defaults
-        return {**defaults, **chosen}
-
-    @app.get("/v1/trackers")
+    @app.get(
+        "/v1/trackers",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the trackers Muxxy supports and whether each one is set up and signed in.",
+                (
+                    "which trackers are set up",
+                    "list the trackers",
+                    "show me the trackers",
+                ),
+            )
+        ),
+    )
     def list_trackers(who: str = Depends(operator)) -> dict:
         """Every tracker the meta-harness supports, as its adapter describes it: its settings, for the console's
         form; whether it is set up and signed in; and where its issues are read, for a link to one. `default` is
@@ -2670,7 +2988,9 @@ def create_app(
                     "goal_settings": [asdict(setting) for setting in spec.goal_settings],
                     # What a new goal starts with for them, from the tracker's settings: Jira's default project.
                     # The signed-in user's own choice comes first: their Jira project.
-                    "goal_defaults": starts_with(scheme, spec, set_up.get(scheme), who) if scheme in set_up else {},
+                    "goal_defaults": starts_with(app.state.pool, scheme, spec, set_up.get(scheme), who)
+                    if scheme in set_up
+                    else {},
                     "credentials": spec.credentials,
                     # The meta-harness's own tracker has nothing to set up: it is the choice of no tracker.
                     "configured": scheme in set_up or spec is own,
@@ -2691,7 +3011,12 @@ def create_app(
             )
         return {"default": tracker_registry.default(), "trackers": found}
 
-    @app.get("/v1/trackers/{scheme}/choices/{setting}")
+    @app.get(
+        "/v1/trackers/{scheme}/choices/{setting}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It fills the pick lists for a tracker's settings, on New goal and the Trackers page.")
+        ),
+    )
     async def tracker_choices(scheme: str, setting: str, request: Request, who: str = Depends(operator)) -> dict:
         """What the console offers for one of a tracker's settings, as value and label, so a name is picked and
         not typed. The query says what the setting belongs to, which the adapter reads: Jira's `projects` (every
@@ -2709,7 +3034,7 @@ def create_app(
         mine = await asyncio.to_thread(assignees.account_of, who, scheme)
         return {"choices": found, "suggested": assignees.suggested(found, who), "mine": mine}
 
-    @app.get("/v1/labels")
+    @app.get("/v1/labels", openapi_extra=spoken.route(spoken.Unspoken("It fills the label pick list on New goal.")))
     async def labels(
         repo: str | None = None,
         tracker: str | None = None,
@@ -2736,7 +3061,12 @@ def create_app(
         held = await asyncio.to_thread(holding, [i.ref for found in issues.values() for i in found])
         return {"repos": names, "labels": self_healing.offered(drafting.count_labels(issues, held))}
 
-    @app.get("/v1/repos/{owner}/{name}/issues")
+    @app.get(
+        "/v1/repos/{owner}/{name}/issues",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It fills the issue picker on New goal, and a person cannot page through it by voice.")
+        ),
+    )
     async def repo_issues(
         owner: str,
         name: str,
@@ -2777,7 +3107,14 @@ def create_app(
             ],
         }
 
-    @app.post("/v1/goals/scope-need")
+    @app.post(
+        "/v1/goals/scope-need",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It checks a workflow-file need for a goal being made, and the New goal page asks it as the form fills in."
+            )
+        ),
+    )
     async def new_goal_needs(body: DraftIn, who: str = Depends(operator)) -> dict:
         """What the New goal page asks before the goal starts: the GitHub permission need, when an issue's Paths
         name a workflow file and the connection the goal will act as lacks the scope. Nothing is saved."""
@@ -2803,7 +3140,14 @@ def create_app(
             by_ref = {ref: i for ref, i in by_ref.items() if ref in set(picked)}
         return {"needs": actions.for_new_goal({ref: list(i.paths) for ref, i in by_ref.items()}, missing, who)}
 
-    @app.post("/v1/goals/title")
+    @app.post(
+        "/v1/goals/title",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The New goal page writes the title as the description is typed, and the person edits it there."
+            )
+        ),
+    )
     async def title_from(body: TitleIn, who: str = Depends(operator)) -> dict:
         """The title a goal with this description would get, saved nowhere: the New goal page shows it as the
         page's title before the goal is saved, as the title the goal is then created with."""
@@ -2817,12 +3161,25 @@ def create_app(
         # What the title cost is recorded, as a saved goal's is: of no goal yet, so it counts as planning.
         events.emit(
             "goal_titled",
-            {"goal_id": "", "title": titled.title, "model": titled.model, "usd_cost": titled.usd_cost},
+            {
+                "goal_id": "",
+                "title": titled.title,
+                "model": titled.model,
+                "usd_cost": titled.usd_cost,
+                "request_id": titled.request_id,
+            },
             actor=who,
         )
         return {"title": titled.title}
 
-    @app.post("/v1/goals/draft")
+    @app.post(
+        "/v1/goals/draft",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The New goal page drafts a goal from a label's issues and shows it for the person to edit."
+            )
+        ),
+    )
     async def draft_goal(body: DraftIn, who: str = Depends(operator)) -> dict:
         """A goal drafted by a model from the open issues of one label or of several. Nothing is saved: the
         operator edits it first. A goal takes one label, so a draft from several comes back with `label` null
@@ -2862,11 +3219,12 @@ def create_app(
                 "issues": len(issues),
                 "model": drafted.model,
                 "usd_cost": drafted.usd_cost,
+                "request_id": drafted.request_id,
             },
             actor=who,
         )
         return {
-            **asdict(drafted),
+            **{key: value for key, value in asdict(drafted).items() if key != "request_id"},
             "label": labels[0] if len(labels) == 1 else None,
             "labels": labels,
             "repos": names,
@@ -2882,6 +3240,16 @@ def create_app(
         if spec is None:
             return None
         specs.check(spec)
+        if specs.by_path(spec):
+            # Read here, with the caller's access, so the text is the file's and never what the caller sent.
+            repo = specs.repo_named(spec.repo, names)
+            if repo is None:
+                raise errors.YoursToFix(
+                    f"{spec.repo} is not one of the goal's repos: name a repo of the goal, or load the specification "
+                    "as a file"
+                )
+            file = await spec_files.read_file(repo, str(spec.path))
+            return (spec.name or file.name).strip(), file.text, specs.Lives(specs.FILE, repo=repo, path=file.path)
         if spec.text is not None:
             if not spec.name:
                 raise errors.YoursToFix("a specification sent as text needs a name: its file name will do")
@@ -2944,8 +3312,8 @@ def create_app(
         So the checks the route runs before the pick read no repo name."""
         own_access = owners.asking() is not None and github_user.settings() is not None
         from_text = goal_types.plans_from_text(body.modality, body.spec is not None and body.spec.text is not None)
-        by_ref = body.refs or (body.spec is not None and body.spec.ref is not None)
-        if not (own_access and from_text) or by_ref or body.label:
+        by_ref = body.spec is not None and body.spec.ref is not None
+        if not (own_access and (from_text or body.refs)) or by_ref or body.label:
             raise errors.YoursToFix(
                 "Pick its repos: a goal that takes issues by label or by key, or plans from a specification issue, "
                 "needs them."
@@ -2966,8 +3334,11 @@ def create_app(
             )
         return picked
 
-    @app.post("/v1/goals", status_code=201)
+    @app.post("/v1/goals", status_code=201, openapi_extra=spoken.route(GOAL_CREATE_SPOKEN))
     async def create(body: GoalIn, who: str = Depends(operator)) -> dict:
+        if any(":" not in ref for ref in body.refs):
+            scheme = getattr(tracker_named(body.tracker), "scheme", "") or body.tracker or tracker_registry.default()
+            body.refs = with_tracker(body.refs, scheme)
         return await make_goal(body, who)
 
     async def make_goal(body: GoalIn, who: str, record: start_items.Record | None = None) -> dict:
@@ -2998,6 +3369,14 @@ def create_app(
         if pulled:
             pull_request_goal.refuse_other_sources(body.label, body.refs, body.spec, body.watch)
             body.repos = [pull_request_goal.asked_repo(str(body.pull_request), body.repos)]
+        # Settled before the first check that asks whether the goal plans from its text. Assigned issues count only
+        # when the request asks for them: the person's own default for them is not read yet.
+        asked_tracker = tracker_registry.spec(body.tracker or tracker_registry.default())
+        asks_assigned = bool(asked_tracker and asked_tracker.takes_assigned(body.tracker_settings))
+        body.modality = goal_types.asked_modality(
+            body.modality,
+            names_work=bool(body.label or body.refs or body.spec or body.watch or asks_assigned or pulled),
+        )
         # A watching goal's repos are the ones its issues are in, which it gains as they come.
         picks_repos = not body.repos and body.watch is None
         if picks_repos:
@@ -3034,7 +3413,7 @@ def create_app(
             # What the goal does not say starts as its creator's own choice, else the tracker's default: their
             # Jira project, else the site's default project.
             defaults = await asyncio.to_thread(
-                starts_with, chosen_tracker, spec, tracker_registry.settings(chosen_tracker), who
+                starts_with, app.state.pool, chosen_tracker, spec, tracker_registry.settings(chosen_tracker), who
             )
             body.tracker_settings = {**defaults, **body.tracker_settings}
         assigned = bool(spec and spec.takes_assigned(body.tracker_settings))
@@ -3060,7 +3439,8 @@ def create_app(
         if not pulled:
             await ready.chosen(bound_tracker(scheme, names, body.tracker_settings))
         loaded = await loaded_spec(body, scheme, names)
-        pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
+        # Refs of a goal whose repos Muxxy picks are checked once it has picked them, below.
+        pairs = [] if picks_repos else checked_refs(body.refs, names, scheme, body.tracker_settings)
         if watched is not None and not healing:
             body.title, body.statement = watch.title(str(body.label)), watch.statement(str(body.label))
         fields = {
@@ -3110,6 +3490,7 @@ def create_app(
         if picks_repos:
             reasons = await picked_for(body, who)
             new = dataclasses.replace(new, repos=list(reasons))
+            pairs = checked_refs(body.refs, list(reasons), scheme, body.tracker_settings)
         # An issue an open goal holds is left out, so the rest of the goal is saved; said says so.
         said: list[str] | None = [] if record is None else None
 
@@ -3196,31 +3577,63 @@ def create_app(
         # to say once the goal is saved.
         return {**goal_types.as_served(goal), "said": [*(said or []), *unmoved]}
 
-    @app.get("/v1/goals")
+    @app.get("/v1/goals", openapi_extra=spoken.route(GOAL_LIST_SPOKEN))
     @inbound.lists_every_goal
-    def list_goals(
+    async def list_goals(
         status: str | None = None,
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         mine: bool = False,
         sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created"] | None = None,
         descending: bool = False,
+        system_health: bool | None = None,
+        q: str = Query("", max_length=goal_search.SEARCH_CHARS),
         who: str = Depends(operator),
     ) -> dict:
         """One page of the goals the asker may see, newest first: their own, and for a sysadmin every user's, the
         one list that reads so (inbound.lists_every_goal). mine: only the goals the asker may change (Only mine on
         the Goals page, and every other list of goals in the console). sort: one of store.GOAL_SORT_NAMES, ordering
-        every goal the filters match before the page is cut."""
+        every goal the filters match before the page is cut. system_health: true answers only System health goals, for
+        whoever reads them (access_levels.SYSTEM_GOAL); false leaves them out. q: a text to search by meaning. Of every
+        goal the filters match, the goal_search.MOST closest to it come back, the closest first, each with its
+        `similarity`, and the order and the page do not apply."""
+        if system_health and not owners.reads_area(access_levels.SYSTEM_GOAL):
+            raise inbound.NotAllowed(
+                "Only a sysadmin or a Muxxy dev can see System health goals.", "List your own goals instead."
+            )
         statuses = status.split(",") if status else None
-        with app.state.pool.connection() as conn:
+
+        def everyone() -> list[dict]:
+            with app.state.pool.connection() as conn:
+                return store.page_goals(conn, statuses, None, 0, mine=mine, system_health=system_health)[0]
+
+        def page() -> dict:
             if sort in store.WORKED_OUT_SORTS:
-                everyone, total = store.page_goals(conn, statuses, None, 0, mine=mine)
-                goals = worked_out_page(everyone, sort, descending, limit, offset)
+                matching = everyone()
+                goals, total = worked_out_page(matching, sort, descending, limit, offset), len(matching)
             else:
-                goals, total = store.page_goals(
-                    conn, statuses, limit, offset, mine=mine, sort=sort, descending=descending
-                )
-        return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
+                with app.state.pool.connection() as conn:
+                    goals, total = store.page_goals(
+                        conn,
+                        statuses,
+                        limit,
+                        offset,
+                        mine=mine,
+                        sort=sort,
+                        descending=descending,
+                        system_health=system_health,
+                    )
+            return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
+
+        # Every read of the database runs on the threads a plain `def` route runs on, so a list is served as one is,
+        # and a search holds no thread while the model answers.
+        if not (words := q.strip()):
+            return await run_in_threadpool(page)
+        model = await run_in_threadpool(goal_search.embedding_model)
+        found = await goal_search.closest(words, await run_in_threadpool(everyone), model, gateway_transport)
+        shown = await run_in_threadpool(rows, [goal for _, goal in found])
+        near = [{**goal, "similarity": similarity} for goal, (similarity, _) in zip(shown, found, strict=True)]
+        return {"goals": near, "total": len(near), "offset": 0, "limit": goal_search.MOST}
 
     def worked_out_page(everyone: list[dict], sort: str, descending: bool, limit: int, offset: int) -> list[dict]:
         """The page of these goals (newest first) ordered by a value `rows` works out: the owner's name, the cost
@@ -3279,7 +3692,7 @@ def create_app(
             goal["owner_name"] = names[goal["id"]]
 
     def standings(goals: list[dict]) -> None:
-        """Give each goal its `standing` (goal_standing.of): whether it moves, is held, or waits on a person, from
+        """Give each goal its `standing` (goal_standing.of_goal): whether it moves, is held, or waits on a person, from
         its current tasks and its needs. One read of the open tasks serves every goal asked for, and one goal asked
         for alone reads its own tasks only. A Task API that does not answer leaves the standing out: the goal is
         still shown."""
@@ -3304,16 +3717,7 @@ def create_app(
         for goal in wanted:
             of_goal = by_goal.get(goal["id"], [])
             goal["active_at"] = goal_activity.of(goal, of_goal)
-            goal["standing"] = goal_standing.of(
-                goal["status"],
-                of_goal,
-                functools.partial(needs.of_goal, goal, of_goal),
-                stages.standing(goal, of_goal),
-                stages.stopped(goal),
-                goal.get("sysadmin_stop_reason"),
-                owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
-                functools.partial(needs.left_to_sysadmin, goal, of_goal),
-            )
+            goal["standing"] = goal_standing.of_goal(goal, of_goal)
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
     # every one could be read.
@@ -3338,7 +3742,7 @@ def create_app(
             checked[goal["id"]] = last
         return {"states_checked_at": last[1], "states_complete": last[2]}
 
-    @app.get("/v1/goals/{goal_id}")
+    @app.get("/v1/goals/{goal_id}", openapi_extra=spoken.route(GOAL_SPOKEN))
     async def read(goal_id: str, who: str = Depends(operator)) -> dict:
         return await served(goal_id)
 
@@ -3401,10 +3805,18 @@ def create_app(
 
     # What the stages of a goal's document need from the planner: their turns and their routes (document_flow.py).
     flow = stage_deps.Deps(
-        tasks, events, lambda goal: goal_tracker(tracker, goal), load, plan_asked, served, document_failures
+        tasks,
+        events,
+        lambda goal: goal_tracker(tracker, goal),
+        load,
+        plan_asked,
+        served,
+        goal_turn,
+        review_asked,
+        document_failures,
     )
 
-    @app.get("/v1/goals/{goal_id}/updates")
+    @app.get("/v1/goals/{goal_id}/updates", openapi_extra=spoken.route(UPDATES_SPOKEN))
     async def goal_updates(goal_id: str, who: str = Depends(operator)) -> dict:
         """The planner's updates on the goal, newest first, whether it writes them, why the latest could
         not be written when it could not, and where a planning goal's plan stands now."""
@@ -3514,7 +3926,7 @@ def create_app(
         }
         return owners.spend_shown(goal, answer)
 
-    @app.post("/v1/goals/{goal_id}/updates")
+    @app.post("/v1/goals/{goal_id}/updates", openapi_extra=spoken.route(UPDATE_ASK_SPOKEN))
     async def ask_for_update(goal_id: str, who: str = Depends(operator)) -> dict:
         """Has the planner write an update now, whether or not anything has changed since its last. The goal's owner
         pays for it, so it is a change of the goal."""
@@ -3536,7 +3948,7 @@ def create_app(
         app.state.update_errors.pop(goal_id, None)
         return {"update": written}
 
-    @app.get("/v1/goals/{goal_id}/issues")
+    @app.get("/v1/goals/{goal_id}/issues", openapi_extra=spoken.route(ISSUES_SPOKEN))
     async def goal_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """Each of the goal's issues with its task's status, pull request URL, pull request state and checks,
         the goal's status, `moved` (the issues another goal took from it, newest first, each with the goal that has it
@@ -3565,7 +3977,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             return store.moved_from(conn, goal_id)
 
-    @app.get("/v1/goals/{goal_id}/cancel-effects")
+    @app.get("/v1/goals/{goal_id}/cancel-effects", openapi_extra=spoken.route(CANCEL_EFFECTS_SPOKEN))
     def goal_cancel_effects(goal_id: str, who: str = Depends(operator)) -> dict:
         """What canceling the goal would do to each of its tasks, by the rule the cancel applies: the ids of
         those canceled, those stopped, and those left with a pull request open (goal_moves.cancel_effect)."""
@@ -3651,7 +4063,7 @@ def create_app(
             row["stage"] = board.own_stage(task)
         return board.place(goal, rows, found, asked), board.place(goal, own, mine, asked)
 
-    @app.get("/v1/goals/{goal_id}/spend")
+    @app.get("/v1/goals/{goal_id}/spend", openapi_extra=spoken.route(SPEND_SPOKEN))
     def goal_spend(goal_id: str, who: str = Depends(operator)) -> dict:
         """Where the goal's money went: each of its tasks with what its runs spent, in all and by kind of run
         (the task's own runs, reviews, fixes), most expensive first, and the goal's total against its budget. Only for
@@ -3691,14 +4103,15 @@ def create_app(
         total = str(sum((Decimal(r["usd"]) for r in rows), Decimal(0)))
         return {"goal_id": goal_id, "max_usd": goal["max_usd"], "usd": total, "by_kind": by_kind, "tasks": rows}
 
-    @app.post("/v1/goals/{goal_id}/issues")
+    @app.post("/v1/goals/{goal_id}/issues", openapi_extra=spoken.route(GOAL_ADD_ISSUES_SPOKEN))
     async def add_issues(goal_id: str, body: RefsIn, who: str = Depends(operator)) -> dict:
         """Hold issues for the goal by ref. An active goal takes them in at once."""
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
         said: list[str] = []
-        added = await asyncio.to_thread(add, goal, who, body.refs, said)
+        refs = with_tracker(body.refs, goal.get("tracker") or "github")
+        added = await asyncio.to_thread(add, goal, who, refs, said)
         # Each to its pick-up status first, so the goal takes it in as it takes an issue that is ready.
         said += await take_back.pick_up(goal_tracker(tracker, goal), added)
         if added and goal["status"] == "active":
@@ -3711,13 +4124,20 @@ def create_app(
         load(goal_id, access_levels.CHANGE)
         return membership.leave(goal_id, ref, force, who, tasks, events)
 
-    @app.delete("/v1/goals/{goal_id}/issues/{ref:path}")
+    @app.delete(
+        "/v1/goals/{goal_id}/issues/{ref:path}",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "Removing an issue by its tracker path is done with the x button on an issue in the Work tab of the Goal page."
+            )
+        ),
+    )
     def drop_issue(goal_id: str, ref: str, force: bool = False, who: str = Depends(operator)) -> dict:
         """Remove an issue from the goal, whether or not it has a task yet (membership.leave says what that
         does). A task with a pull request open is refused (409) unless `force` is set."""
         return drop(goal_id, ref, force, who)
 
-    @app.get("/v1/goals/{goal_id}/removed")
+    @app.get("/v1/goals/{goal_id}/removed", openapi_extra=spoken.route(REMOVED_SPOKEN))
     def removed_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """The issues taken out of the goal, newest first, for its page to offer each one back
         (`POST /v1/goals/{goal_id}/issues` holds it again)."""
@@ -3758,7 +4178,20 @@ def create_app(
         answer = await asyncio.to_thread(count, found)
         return {**answer, "renewing": True} if renewing else answer
 
-    @app.get("/v1/activity")
+    @app.get(
+        "/v1/activity",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Shows the pull requests Muxxy opened and merged over a year. Say mine to count only yours.",
+                (
+                    "show the pull request activity",
+                    "how many pull requests were merged",
+                    "show my pull request activity",
+                ),
+                takes={"mine": spoken.Input.switch(), "year": spoken.Input.number()},
+            )
+        ),
+    )
     @inbound.lists_every_goal
     async def pull_request_activity(
         year: int | None = None,
@@ -3778,7 +4211,20 @@ def create_app(
         activity.check_year(year, zone)
         return await activity_answer(mine, who, lambda found: activity.activity(found, tz=tz, year=year))
 
-    @app.get("/v1/activity/merged")
+    @app.get(
+        "/v1/activity/merged",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Counts the pull requests Muxxy has merged in every repo. Say mine to count only yours.",
+                (
+                    "how many pull requests has Muxxy merged",
+                    "show the merged pull requests",
+                    "show my merged pull requests",
+                ),
+                takes={"mine": spoken.Input.switch()},
+            )
+        ),
+    )
     @inbound.lists_every_goal
     async def merged_pull_requests(tz: str | None = None, mine: bool = False, who: str = Depends(operator)) -> dict:
         """The pull requests Muxxy has merged, in every repo and all time, for the chart on the Repos page's Activity
@@ -3788,7 +4234,7 @@ def create_app(
         activity.zone_of(tz)
         return await activity_answer(mine, who, lambda found: activity.merged(found, tz=tz))
 
-    @app.patch("/v1/goals/{goal_id}")
+    @app.patch("/v1/goals/{goal_id}", openapi_extra=spoken.route(GOAL_CHANGE_SPOKEN))
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:
         """Change only the fields sent. A field that may be empty (label, max_usd, max_parallel, provenance) is
         cleared when sent as null; any other sent as null is left as it is. A change to the budget takes effect at
@@ -3827,7 +4273,19 @@ def create_app(
                 log.warning("goal %s: could not look at its new budget: %s", goal_id, err, extra={"problem": "outside"})
         return await served(goal_id)
 
-    @app.get("/v1/supervisor")
+    @app.get(
+        "/v1/supervisor",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Shows what the supervisor found on its last pass and what it fixed.",
+                (
+                    "what did the supervisor find",
+                    "how is the supervisor doing",
+                    "show the supervisor",
+                ),
+            )
+        ),
+    )
     def supervised(who: str = Depends(operator)) -> dict:
         """What the supervisor's last pass found: when it ran, how many tasks each owner has, what it
         recovered, ended and canceled, and what it could not do. `every_seconds` is how often it runs (0: it
@@ -3854,7 +4312,20 @@ def create_app(
             ),
         }
 
-    @app.get("/v1/supervisor/remedies")
+    @app.get(
+        "/v1/supervisor/remedies",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the fixes the supervisor applied, for one goal or one task if you name it.",
+                (
+                    "what has the supervisor fixed",
+                    "list the supervisor's fixes",
+                    "show the supervisor fixes for {goal}",
+                ),
+                takes={"goal_id": spoken.Input.goal(), "task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def remedies_applied(
         task_id: str | None = None,
         goal_id: str | None = None,
@@ -3865,7 +4336,19 @@ def create_app(
         try of one remedy, with why it was needed, what was done and what happens next (supervisor/ledger.py)."""
         return {"remedies": ledger.read(task_id, goal_id, limit)}
 
-    @app.get("/v1/limits")
+    @app.get(
+        "/v1/limits",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Shows the most task sandboxes that can run at once and what the servers can hold.",
+                (
+                    "what are the task sandbox limits",
+                    "how many task sandboxes can run",
+                    "show the limits",
+                ),
+            )
+        ),
+    )
     def limits(who: str = Depends(operator)) -> dict:
         """The most sandboxes at once, across all goals, and what the servers hold, the ceiling on it. A goal's own
         limit counts its tasks, so neither bounds it."""
@@ -3911,7 +4394,7 @@ def create_app(
                     extra={"problem": "outside"},
                 )
 
-    @app.post("/v1/goals/{goal_id}/pause")
+    @app.post("/v1/goals/{goal_id}/pause", openapi_extra=spoken.route(PAUSE_SPOKEN))
     async def pause(goal_id: str, who: str = Depends(operator)) -> dict:
         """Pause the goal: no task of it starts, and each coding or fix run in progress stops after its current
         turn, keeping its work, until it resumes. Reviews, checks and merges in progress go on."""
@@ -3919,7 +4402,7 @@ def create_app(
         await asyncio.to_thread(tell_running, goal_id, "pause", who)
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/stop")
+    @app.post("/v1/goals/{goal_id}/stop", openapi_extra=spoken.route(STOP_SPOKEN))
     async def stop(goal_id: str, body: StopIn, who: str = Depends(operator)) -> dict:
         """A sysadmin stops another user's goal that reviews, plans or runs, for the reason they write: the one change
         a sysadmin may make to a goal they may not change (goal_moves.stop). The goal pauses, its tasks are told as at
@@ -3930,7 +4413,7 @@ def create_app(
             await asyncio.to_thread(tell_running, goal_id, "pause", who)
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/resume")
+    @app.post("/v1/goals/{goal_id}/resume", openapi_extra=spoken.route(RESUME_SPOKEN))
     async def resume(goal_id: str, body: NextIn | None = None, who: str = Depends(operator)) -> dict:
         """Make the goal active, but not a met or canceled one: that is reopen. Its first start, for a goal
         saved without starting, sweeps it at once. A goal that plans its own issues, with no approved plan
@@ -3990,7 +4473,7 @@ def create_app(
             look_at_once(goal)
         return {**goal_types.as_served(goal), **({"said": said} if said else {})}
 
-    @app.post("/v1/goals/{goal_id}/cancel")
+    @app.post("/v1/goals/{goal_id}/cancel", openapi_extra=spoken.route(GOAL_CANCEL_SPOKEN))
     async def cancel(goal_id: str, body: CancelIn | None = None, who: str = Depends(operator)) -> dict:
         """Cancel the goal, and end its work: its queued and blocked tasks with no pull request are canceled,
         and its running tasks are asked to stop, whether they have a pull request or not. A parked task with a
@@ -4023,7 +4506,7 @@ def create_app(
             )
         return {**goal_types.as_served(goal), "tasks": done, "issues": closed}
 
-    @app.post("/v1/goals/{goal_id}/complete")
+    @app.post("/v1/goals/{goal_id}/complete", openapi_extra=spoken.route(COMPLETE_SPOKEN))
     def complete(goal_id: str, who: str = Depends(operator)) -> dict:
         """Set a goal met by hand, for one whose remaining issues no longer matter, or whose plan finds every part
         already done (plans.all_done). A goal that stopped after a stage
@@ -4052,7 +4535,7 @@ def create_app(
             )
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/reopen")
+    @app.post("/v1/goals/{goal_id}/reopen", openapi_extra=spoken.route(REOPEN_SPOKEN))
     async def reopen(goal_id: str, who: str = Depends(operator)) -> dict:
         """Make a met or canceled goal active again, and take in its label's open issues at once."""
         goal = await asyncio.to_thread(move, goal_id, who, "active", {"met", "canceled", "active"})
@@ -4067,7 +4550,7 @@ def create_app(
         passes.once("sweep of one goal", sweep_one(goal))
         return goal_types.as_served(goal)
 
-    @app.post("/v1/goals/{goal_id}/sweep")
+    @app.post("/v1/goals/{goal_id}/sweep", openapi_extra=spoken.route(SWEEP_SPOKEN))
     async def sweep_now(goal_id: str, who: str = Depends(operator)) -> dict:
         """Sweeps the goal now: it takes in its new issues and makes their tasks, a change of the goal."""
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
@@ -4190,7 +4673,6 @@ def create_app(
     acts_as_api.register(app, operator, load, events, github_transport)
     watch.register(app, operator, load, events, look_at_once, served)
     self_healing.register(app, operator, tasks)
-    similar_goals.register(app, operator, events, gateway_transport)
     speech_api.register(app, operator, gateway_transport)
 
     def open_goals() -> list[dict]:
@@ -4219,6 +4701,7 @@ def create_app(
             plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
         ),
+        clients.scheduler(),
     )
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
@@ -4285,11 +4768,13 @@ def create_app(
                 "or write the title and description yourself"
             ) from err
 
-    spec_draft.register(app, operator, spec_issue, spec_drafter)
+    spec_draft.register(app, operator, spec_issue, spec_drafter, readable)
     users.register(app, operator, events, role_ended)
     trust_api.register(app, operator, events, tracker)
+    refresh.register(app, operator, events, tracker, tasks)
     cancel_tasks_api.register(app, operator, events, tasks, goal_lock)
     notices.register(app, operator)
+    connections_api.register(app, operator, events)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)
     sysadmin.register(app, operator, events)
@@ -4312,9 +4797,11 @@ def create_app(
     gateway_version_api.register(app, operator, gateway_transport)
 
     async def start_goal(fields: dict, who: str, record: start_items.Record) -> dict:
-        """Creates a goal as POST /v1/goals does, for one started from another goal's items."""
+        """Creates a goal as POST /v1/goals does, for one started from another goal's items. The request is about that
+        other goal, and making this one is not."""
         try:
-            return await make_goal(GoalIn(**fields), who, record)
+            with work.current().on().run():
+                return await make_goal(GoalIn(**fields), who, record)
         except ValidationError as err:
             raise errors.YoursToFix(f"the new goal could not be made: {err}. Create it from New goal instead") from err
 

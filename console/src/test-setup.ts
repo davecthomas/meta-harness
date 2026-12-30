@@ -47,6 +47,14 @@ Object.defineProperty(document, "fonts", {
   value: { addEventListener: () => {}, removeEventListener: () => {}, ready: Promise.resolve() },
 });
 window.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
+// jsdom lays nothing out: the page and everything on it measure 0 by 0. Mantine takes a field of that size for one
+// scrolled out of view and hides its open dropdown, whose options then have no name to be found by. So the page has
+// the window's size, and everything on it is in view.
+Object.defineProperties(document.documentElement, {
+  clientWidth: { configurable: true, get: () => window.innerWidth },
+  clientHeight: { configurable: true, get: () => window.innerHeight },
+});
+Element.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20);
 // A combobox scrolls its selected option into view, which jsdom does not implement.
 Element.prototype.scrollIntoView = function scrollIntoView() {};
 

@@ -125,6 +125,69 @@ def test_a_lock_held_through_every_try_stops_the_migrate_and_says_what_to_do(mon
 
 
 @pytest.mark.db
+def test_a_migrate_drops_what_agent_chat_stored_and_keeps_every_other_rule_of_a_repo(conn):
+    """Production holds Agent Chat's schema, the decisions people made in it and the rules those decisions wrote."""
+    planner = {migration.name[5:]: migration for migration in migrations.discover()["planner"]}
+    dropped = planner["agent_chat_dropped.sql"]
+    repo = f"o/r-{uuid.uuid4().hex[:8]}"
+    migrations.apply(conn)
+    try:
+        # The database as the release before left it.
+        conn.execute("DELETE FROM planner.schema_migrations WHERE version = %s", (dropped.version,))
+        conn.execute(planner["repo_decision.sql"].path.read_text())
+        conn.execute("CREATE SCHEMA chatroom")
+        conn.execute("CREATE TABLE chatroom.schema_migrations (version integer PRIMARY KEY, name text NOT NULL)")
+        conn.execute("INSERT INTO chatroom.schema_migrations VALUES (1, '0001_chatroom.sql')")
+        conn.execute("CREATE TABLE chatroom.chat_entry (id text PRIMARY KEY, owner text NOT NULL)")
+        conn.execute("INSERT INTO chatroom.chat_entry VALUES ('e-1', 'ana@example.com')")
+        conn.execute("INSERT INTO planner.row_rule_applied (relation, digest) VALUES ('chatroom.chat_entry', 'd')")
+        conn.execute("INSERT INTO planner.repo_guidance (repo, blob, path) VALUES (%s, 'b1', 'CLAUDE.md')", (repo,))
+        for text, status, origin, key in (
+            ("Learned.", "kept", "learned", None),
+            ("Standard.", "rule", "standard", "k-1"),
+            ("Decided.", "proposed", "decision", None),
+            # A standard rule a person decided in its own words, and later took out of the file.
+            ("Standard, then decided.", "removed", "decision", "k-2"),
+        ):
+            conn.execute(
+                "INSERT INTO planner.repo_rule (repo, text, status, origin, rule_key) VALUES (%s, %s, %s, %s, %s)",
+                (repo, text, status, origin, key),
+            )
+        conn.execute(
+            "INSERT INTO planner.repo_decision (id, key, repo, title, stands, why, rule_id, decided_by) "
+            "SELECT 'd-' || id, text, repo, 'A title', 'It stands.', 'A reason.', id, 'ana@example.com' "
+            "FROM planner.repo_rule WHERE repo = %s AND origin = 'decision'",
+            (repo,),
+        )
+
+        assert migrations.apply(conn) == [dropped]
+
+        assert migrations.apply(conn) == []
+        gone = conn.execute("SELECT to_regnamespace('chatroom'), to_regclass('planner.repo_decision')").fetchone()
+        assert gone == (None, None)
+        applied = conn.execute("SELECT relation FROM planner.row_rule_applied WHERE relation ~ '^chatroom'")
+        assert applied.fetchall() == [], "nor the record of a row rule its tables had"
+        guidance = conn.execute("SELECT * FROM planner.repo_guidance WHERE repo = %s", (repo,))
+        assert guidance.description and "path" not in [column.name for column in guidance.description]
+        assert len(guidance.fetchall()) == 1, "what a run read of the repo's file stays"
+        rules = conn.execute(
+            "SELECT text, status, origin, rule_key FROM planner.repo_rule WHERE repo = %s ORDER BY id", (repo,)
+        ).fetchall()
+        assert rules == [
+            ("Learned.", "kept", "learned", None),
+            ("Standard.", "rule", "standard", "k-1"),
+            ("Standard, then decided.", "removed", "standard", "k-2"),
+        ], "a standard rule keeps its key, so no repo is offered it twice"
+    finally:
+        # Whatever failed above, every other test reads the tables as `mh migrate` leaves them.
+        conn.execute("DROP SCHEMA IF EXISTS chatroom CASCADE")
+        conn.execute("DELETE FROM planner.row_rule_applied WHERE relation ~ '^chatroom'")
+        migrations.apply(conn)
+        for table in ("repo_rule", "repo_guidance"):
+            conn.execute(sql.SQL("DELETE FROM planner.{} WHERE repo = %s").format(sql.Identifier(table)), (repo,))
+
+
+@pytest.mark.db
 def test_a_migrate_leaves_a_table_whose_row_rule_is_in_place_alone(conn):
     """Setting a rule takes a lock every query on its table waits behind, and the migrate runs on every deploy."""
     from meta_harness import row_rules

@@ -108,6 +108,65 @@ async def test_what_a_conversation_costs_is_recorded_as_it_grows_and_never_twice
     assert talk.usd == Decimal("0.035")
 
 
+def _rows(ledger: spend.Memory) -> list[tuple[str, str, Decimal]]:
+    """Which request each row names, what became of it, and its cost."""
+    return [(tried.call.request_id, tried.status, tried.usd) for tried in ledger.tries]
+
+
+GATEWAYS_ID = "f" * 32
+STARTED = _frame(
+    "session.started", session_id="s-1", request_id=GATEWAYS_ID, engine="openai-realtime", model="gpt-talk"
+)
+
+
+async def test_every_row_of_a_conversation_names_the_one_request_it_is(spend_in_memory: spend.Memory) -> None:
+    seen: list[httpx.Request] = []
+    wire = remote.Staged().say(STARTED, _usage("0.010"), _ended("0.015")).end()
+    async with _talk(wire, seen, work=MINE.on("g-1")) as talk:
+        async for _ in talk:
+            pass
+    assert _rows(spend_in_memory) == [
+        (GATEWAYS_ID, spend.ANSWERED, Decimal("0.010")),
+        (GATEWAYS_ID, spend.ANSWERED, Decimal("0.005")),
+    ]
+    assert {(tried.call, tried.goal_id) for tried in spend_in_memory.tries} == {(talk.call, "g-1")}
+    assert talk.call.served_by == "openai-realtime:gpt-talk"
+    # Muxxy named the handshake. A gateway that gives no id back leaves that one.
+    async with _talk(remote.Staged().say(_ended("0.01")).end(), seen) as talk:
+        async for _ in talk:
+            pass
+    first, second = (request.headers[ai.REQUEST_ID] for request in seen)
+    assert first != second and talk.call.request_id == second
+
+
+@pytest.mark.parametrize(
+    ("wire", "became"),
+    [
+        (remote.Staged().say(STARTED, _usage("0.01")).lose(), spend.LOST),
+        (remote.Staged().say(STARTED, _usage("0.01"), _frame("error", code="x")).end(1011), spend.FAILED),
+    ],
+    ids=["lost", "failed"],
+)
+async def test_a_conversation_cut_off_says_so_once_beside_what_it_cost(
+    spend_in_memory: spend.Memory, wire: remote.Staged, became: str
+) -> None:
+    with pytest.raises(ai.AiError):
+        async with _talk(wire) as talk:
+            async for _ in talk:
+                pass
+    assert _rows(spend_in_memory) == [
+        (GATEWAYS_ID, spend.ANSWERED, Decimal("0.01")),
+        (GATEWAYS_ID, became, Decimal(0)),
+    ]
+
+
+async def test_a_conversation_with_nothing_to_pay_still_leaves_its_row(spend_in_memory: spend.Memory) -> None:
+    async with _talk(remote.Staged().say(STARTED, _ended("0")).end()) as talk:
+        async for _ in talk:
+            pass
+    assert _rows(spend_in_memory) == [(GATEWAYS_ID, spend.ANSWERED, Decimal(0))]
+
+
 async def test_a_conversation_the_caller_leaves_is_ended_and_its_last_cost_counted(spend_in_memory):
     wire = _ends_when_asked("0.020").say(_frame("session.started", session_id="s-2"), _usage("0.012"))
     async with _talk(wire) as talk:
@@ -200,12 +259,15 @@ async def test_a_failure_is_told_with_the_gateways_own_code_so_it_counts_against
                 pass
 
 
-async def test_a_conversation_the_gateway_will_not_open_says_why(monkeypatch):
-    refused = httpx.MockTransport(lambda request: httpx.Response(403, json={"error": "model_denied"}))
+async def test_a_conversation_the_gateway_will_not_open_says_why(monkeypatch, spend_in_memory: spend.Memory):
+    denial = {"error": "model_denied", "request_id": GATEWAYS_ID}
+    refused = httpx.MockTransport(lambda request: httpx.Response(403, json=denial))
     with pytest.raises(ai.AiError) as denied:
         async with ai.converse(MINE, MODEL, system=SYSTEM, transport=refused):
             pass
     assert denied.value.what == "The HTTP Gateway answered 403 (model_denied)." and denied.value.status == 403
+    # It was asked, so it has its row. One that never reached the gateway, below, has none.
+    assert _rows(spend_in_memory) == [(GATEWAYS_ID, spend.FAILED, Decimal(0))]
 
     def down(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no", request=request)
@@ -220,6 +282,7 @@ async def test_a_conversation_the_gateway_will_not_open_says_why(monkeypatch):
         async with ai.converse(MINE, MODEL, system=SYSTEM, transport=httpx.MockTransport(down)):
             pass
     assert unreachable.value.status is None
+    assert len(spend_in_memory.tries) == 1
 
     monkeypatch.setenv("GATEWAY_URL", "")
     with pytest.raises(ai.NoModel, match="GATEWAY_URL"):

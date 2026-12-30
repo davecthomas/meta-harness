@@ -1,5 +1,5 @@
 """A pull request goal: one pull request Muxxy did not open, which its one task reviews, and fixes unless the goal stops
-after comment (goal_types.PULL_REQUEST, docs/specs/review-and-fix-a-pull-request.md).
+after comment (goal_types.PULL_REQUEST).
 
     GET /v1/repos/{owner}/{name}/pulls   the repo's open pull requests, each with whether it can be picked and why not
 
@@ -21,6 +21,7 @@ it, so the list shows what that access shows.
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from meta_harness import spoken
 import psycopg
 from fastapi import Depends, FastAPI
 
@@ -96,15 +97,34 @@ def _cut(text: str, most: int) -> str:
     return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
 
+# What an address that names no pull request is told.
+NOT_AN_ADDRESS = "{pull_request!r} is not a GitHub pull request's address: pick the pull request from the list"
+
+
+def with_statement(data: Any) -> Any:
+    """A new goal's request with a pull request goal's statement, when it names a pull request and leaves the
+    statement out: the words New goal sends for its stop, so a caller that is not New goal need not know them. Any
+    other request as it came.
+
+    Raises:
+        ValueError: The address names no GitHub pull request, so there is no number to write."""
+    if not isinstance(data, dict) or "statement" in data or not isinstance(data.get("pull_request"), str):
+        return data
+    try:
+        _, number = code_hosts.pr_number(data["pull_request"])
+    except code_hosts.CodeHostError as err:
+        raise ValueError(NOT_AN_ADDRESS.format(pull_request=data["pull_request"])) from err
+    words = REVIEW_ONLY if data.get("stops_after") == goal_types.COMMENT else REVIEW_AND_FIX
+    return {**data, "statement": words.format(number=number)}
+
+
 def asked_repo(pull_request: str, repos: list[str]) -> str:
     """The repo a request's pull request is in, once the request names no other: a pull request goal works in that
     repo alone. Raises YoursToFix for a URL that names no GitHub pull request, or another repo beside it."""
     try:
         repo, _ = code_hosts.pr_number(pull_request)
     except code_hosts.CodeHostError as err:
-        raise errors.YoursToFix(
-            f"{pull_request!r} is not a GitHub pull request's address: pick the pull request from the list"
-        ) from err
+        raise errors.YoursToFix(NOT_AN_ADDRESS.format(pull_request=pull_request)) from err
     others = [name for name in repos if name.lower() != repo.lower()]
     if others:
         raise errors.YoursToFix(
@@ -266,7 +286,20 @@ def register(
     """Adds the route. readable(names, who) gives each repo's name if the caller may read it, or answers 404, and
     names whose access the call uses."""
 
-    @app.get("/v1/repos/{owner}/{name}/pulls")
+    @app.get(
+        "/v1/repos/{owner}/{name}/pulls",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the open pull requests of a repo and says which ones a goal can work on.",
+                (
+                    "which pull requests are open in {repo}",
+                    "list the open pull requests in {repo}",
+                    "show open pull requests for {repo}",
+                ),
+                takes={"repo": spoken.Input.repo()},
+            )
+        ),
+    )
     async def open_pulls(owner: str, name: str, who: str = Depends(operator)) -> dict:
         """The repo's open pull requests, the most recently changed first, each with whether a pull request goal can
         work on it and why not. A local repo has none."""

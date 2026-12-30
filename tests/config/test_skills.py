@@ -10,6 +10,7 @@ import pytest
 from meta_harness import prompts
 from meta_harness.config import kinds, skills
 from meta_harness.run_service import activities
+from meta_harness.run_service.paths import REPO_ROOT
 
 SKILL_MD = '---\nname: tidy-notes\ndescription: "Tidy a file of notes: \\"one idea per line\\"."\n---\n\nRead the notes, then tidy them.\n'
 
@@ -98,11 +99,8 @@ def test_a_locked_skill_is_always_the_shipped_files_and_every_other_skill_is_ope
         "speak-simply",
         "design-and-scope",
         "talk-with-muxxy",
-        "chat-skeptic",
-        "chat-enthusiast",
-        "chat-historian",
-        "chat-minimalist",
         "review-core",
+        "plain-finding",
         "pull-request-review",
     }
     held = {**shipped, "tidy-notes": _skill()}
@@ -306,44 +304,68 @@ def test_a_run_loads_a_renamed_skill_under_its_old_name_and_keeps_the_old_copy_u
 REVIEW_SKILLS = ("adversarial-plan-review", "document-review", "pull-request-review")
 
 
-def _core() -> str:
-    return skills.shipped_text("review-core")
+def _own(name: str) -> str:
+    """A shipped skill's own text, without its frontmatter and without the text of any skill it builds on."""
+    return skills.seed_skills()["skills"][name]["files"]["SKILL.md"].split("---\n", 2)[2].strip()
 
 
 def test_review_core_is_locked_and_every_review_skill_builds_on_it_and_opens_saying_so():
+    from meta_harness.planner import document_review, plan_review, review_run
+    from meta_harness.run_service.prompt_activities import REVIEW_SKILL
+
+    assert {plan_review.PLAN, document_review.DOCUMENT} <= set(review_run.SUBJECTS.values())
+    assert {each.skill for each in review_run.SUBJECTS.values()} | {REVIEW_SKILL} == set(REVIEW_SKILLS)
     shipped = skills.seed_skills()["skills"]
-    assert shipped["review-core"]["source"] == {"kind": "shipped", "locked": True}
-    assert skills.builds_on(shipped["review-core"]["files"]["SKILL.md"]) == "", "one level: the core builds on none"
+    for name in ("review-core", "plain-finding"):
+        assert shipped[name]["source"] == {"kind": "shipped", "locked": True}
+    assert skills.builds_on(shipped["review-core"]["files"]["SKILL.md"]) == "plain-finding"
     for name in REVIEW_SKILLS:
-        own = shipped[name]["files"]["SKILL.md"]
-        assert skills.builds_on(own) == "review-core"
+        assert skills.builds_on(shipped[name]["files"]["SKILL.md"]) == "review-core"
         assert (
-            own.split("---\n", 2)[2]
-            .lstrip()
+            _own(name)
             .split("\n\n")[1]
             .startswith("This skill builds on review-core, and review-core's rules apply here too.")
         )
     skills.check_locked(list(REVIEW_SKILLS))
 
 
-def test_a_review_skill_reaches_its_reviewer_with_review_core_first_by_every_path(monkeypatch):
+def test_a_review_skill_reaches_its_reviewer_with_review_core_then_plain_finding_first_by_every_path(monkeypatch):
     from meta_harness.planner import document_review, plan_review, review_run
 
-    core = _core()
+    shared = f"{_own('review-core')}\n\n{_own('plain-finding')}"
     for name in REVIEW_SKILLS:
         text = skills.shipped_text(name)
-        own = skills.seed_skills()["skills"][name]["files"]["SKILL.md"].split("---\n", 2)[2].strip()
-        assert text == f"{core}\n\n{own}", f"{name}: the core, then its own text, each once"
-    assert review_run.skill_text(plan_review.PLAN).startswith(core)
-    assert review_run.skill_text(document_review.DOCUMENT).startswith(core)
+        assert text == f"{shared}\n\n{_own(name)}", f"{name}: the review rules, how to word a finding, its own text"
+    assert review_run.skill_text(plan_review.PLAN).startswith(shared)
+    assert review_run.skill_text(document_review.DOCUMENT).startswith(shared)
 
     monkeypatch.setattr(activities.routing, "skills", lambda: skills.seed_skills()["skills"])
-    [sent] = activities.run_skills({"name": "pi-review", "skills": ["pull-request-review"]})
-    loaded = sent["files"]["SKILL.md"]
-    assert loaded.startswith("---\nname: pull-request-review\n"), "the frontmatter stays first, for the harness"
-    assert skills.frontmatter(loaded)["description"].startswith("Review a pull request")
-    assert loaded.index(core) < loaded.index("# Pull request review")
-    assert loaded.count(core) == 1
+    sent = activities.run_skills({"name": "pi-review", "skills": list(REVIEW_SKILLS)})
+    assert [s["name"] for s in sent] == list(REVIEW_SKILLS)
+    for skill in sent:
+        name, loaded = skill["name"], skill["files"]["SKILL.md"]
+        assert loaded.startswith(f"---\nname: {name}\n"), "the frontmatter stays first, for the harness"
+        assert skills.frontmatter(loaded)["description"].startswith("Review a")
+        assert loaded.split("---\n", 2)[2].strip() == skills.shipped_text(name), "a run reads what a prompt holds"
+
+
+def test_every_review_is_told_to_open_a_finding_in_plain_words_in_fields_the_review_tool_takes():
+    """review-core names the three plain lines and each review's own skill says what they mean for its subject. A field
+    a skill names and submit_review does not take would be lost without a word."""
+    tool = (REPO_ROOT / "images/harness-pi/extension/owned-tools.ts").read_text(encoding="utf-8")
+    schema = tool[tool.index("const FindingSchema = Type.Object({") :]
+    taken = set(re.findall(r"^\t(\w+): Type\.", schema[: schema.index("\n});")], flags=re.MULTILINE))
+    lines = {"purpose", "problem", "fix"}
+    core = _own("review-core")
+    assert all(f"`{field}`" in core for field in (*lines, "body")) and "the plain-finding skill" in core
+    asked = {}
+    for name in REVIEW_SKILLS:
+        recording = _own(name).split("## Recording the review", 1)[1].split("\n- `previous`", 1)[0]
+        rows = re.findall(r"^  - (`.*?):", recording, flags=re.MULTILINE)
+        asked[name] = set(re.findall(r"`(\w+)`", " ".join(rows)))
+        assert lines | {"body", "blocking"} <= asked[name] <= taken, f"{name}: every field is one the tool takes"
+    offers = {name for name, fields in asked.items() if {"options", "recommended"} & fields}
+    assert offers == {"document-review"}, "only a document's author is asked to choose"
 
 
 def test_the_review_loops_prompt_holds_the_pull_request_review_skill():
@@ -358,17 +380,20 @@ def test_the_review_loops_prompt_holds_the_pull_request_review_skill():
     prompt = asyncio.run(activities.loop_prompt(request))
 
     assert REVIEW_SKILL == "pull-request-review"
-    assert skills.shipped_text(REVIEW_SKILL) in prompt and prompt.count(_core()) == 1
+    assert skills.shipped_text(REVIEW_SKILL) in prompt
+    assert prompt.count(_own("review-core")) == prompt.count(_own("plain-finding")) == 1
 
 
-def test_every_reviewer_profile_loads_the_pull_request_review_skill():
+def test_every_reviewer_profile_loads_the_pull_request_review_skill_and_speak_simply():
     """The review loop's prompt holds the skill whatever the profile. A reviewer's profile loads it too, so a review
-    whose prompt does not hold it, such as the security review, has it among its skills."""
+    whose prompt does not hold it, such as the security review, has it among its skills. review-core holds a
+    finding's plain lines to speak-simply, which reaches a reviewer only through its profile."""
+    assert "the speak-simply skill" in " ".join(_own("review-core").split())
     profiles = kinds.seed_profiles()["profiles"]
     reviewers = {name for name, profile in profiles.items() if "submit_review" in profile["tools"]}
     assert reviewers == {"pi-review"}
     for name in reviewers:
-        assert "pull-request-review" in profiles[name]["skills"], f"{name} reviews and must load it"
+        assert {"pull-request-review", "speak-simply"} <= set(profiles[name]["skills"]), f"{name} reviews: load both"
     coding = {name for name, profile in profiles.items() if "write" in profile["tools"]}
     assert all("pull-request-review" not in profiles[name]["skills"] for name in coding), "a coding run reviews none"
 
@@ -383,18 +408,19 @@ def _sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.:!?])\s+", " ".join(flat.split())) if len(s.strip()) >= 40]
 
 
-def test_no_rule_of_review_core_is_written_twice():
-    """review-core holds the rules every review shares. A sentence of it in another skill or a prompt is a copy that
-    would drift from it."""
+@pytest.mark.parametrize("name", ["review-core", "plain-finding"])
+def test_no_rule_of_a_shared_skill_is_written_twice(name: str):
+    """review-core holds the rules every review shares, and plain-finding how each words a finding. A sentence of one
+    in another skill or a prompt is a copy that would drift from it."""
     root = skills.skills_dir().parent
     others = [
         path
         for path in (*skills.skills_dir().rglob("*.md"), *(root / "prompts").glob("*.txt"))
-        if path.parent.name != "review-core"
+        if path.parent.name != name
     ]
     texts = {path: " ".join(path.read_text(encoding="utf-8").split()) for path in others}
-    sentences = _sentences(_core())
-    assert len(sentences) >= 15, "the check reads the core's rules"
+    sentences = _sentences(_own(name))
+    assert len(sentences) >= 15, "the check reads the skill's rules"
     copies = [(str(path.relative_to(root)), s) for s in sentences for path, text in texts.items() if s in text]
     assert copies == []
 
@@ -419,3 +445,32 @@ def test_a_skill_builds_only_on_a_locked_skill_and_the_one_it_builds_on_must_be_
     (tmp_path / "locked.json").write_text('{"locked": ["tidy-notes", "core"]}')
     skills.check_locked(["tidy-notes"])
     assert skills.shipped_text("tidy-notes") == "Shared rules.\n\nTidy them."
+
+
+def test_a_skill_reaches_a_model_with_every_skill_down_its_chain_nearest_first(tmp_path: Path, monkeypatch):
+    def ship(name: str, base: str = "") -> None:
+        (tmp_path / name).mkdir(exist_ok=True)
+        above = f"builds_on: {base}\n" if base else ""
+        (tmp_path / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: D.\n{above}---\n\nSays {name}.\n")
+
+    ship("top", "middle")
+    ship("middle", "bottom")
+    ship("bottom")
+    (tmp_path / "locked.json").write_text('{"locked": ["top", "middle", "bottom"]}')
+    monkeypatch.setenv("MH_SKILLS_DIR", str(tmp_path))
+
+    skills.check_locked(["top"])
+    assert skills.shipped_text("top") == "Says middle.\n\nSays bottom.\n\nSays top."
+    [sent] = skills.for_run(skills.seed_skills()["skills"], ["top"])
+    assert sent["files"]["SKILL.md"].endswith("---\n\nSays middle.\n\nSays bottom.\n\nSays top.\n")
+
+    (tmp_path / "locked.json").write_text('{"locked": ["top", "middle"]}')
+    with pytest.raises(RuntimeError, match="bottom must be locked, since middle builds on it"):
+        skills.check_locked(["top"])
+
+    (tmp_path / "locked.json").write_text('{"locked": ["top", "middle", "bottom"]}')
+    ship("bottom", "middle")
+    with pytest.raises(RuntimeError, match="middle, bottom, middle"):
+        skills.check_locked(["top"])
+    with pytest.raises(skills.SkillError, match="build on each other in a circle"):
+        skills.shipped_text("top")

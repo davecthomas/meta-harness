@@ -36,6 +36,15 @@ const waited = (labels: { add?: string }): Partial<Asked> => ({
   },
 });
 
+// The question a document's review asks, with the answers it offers, the best first (planner/document_questions.py).
+const asked = (...answers: { label: string; option: number; changes: string }[]): Partial<Asked> => ({
+  question: {
+    key: "document:d1-1", kind: "document", says: "The export has no owner. Who owns it?", finding: "d1-1", send: "Send the answer", note: "Muxxy writes your answer into the document.",
+    buttons: [...answers.map((answer) => ({ action: "choose_answer" as const, ...answer })), { action: "write_answer" as const, label: answers.length ? "Something else" : "Answer it" }],
+  },
+});
+const TWO = [{ label: "The data team owns it", option: 2, changes: "The team answers for failures." }, { label: "No one owns it", option: 1, changes: "The export goes." }];
+
 // Every action, with the needs to try it on. byHand: the button opens a form or leaves for another site, so
 // its command opens the goal at the need, where the button is, and only the label is the same.
 const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
@@ -47,6 +56,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   plan_document: { needs: [about("plan_document")] },
   improve_again: { needs: [about("improve_again")] },
   review_document: { needs: [about("review_document"), about("review_document", { improve: true })] },
+  answer_document: { needs: [about("answer_document", asked(...TWO)), about("answer_document")] },
   resume: { needs: [about("resume")] },
   awaited_stopped: { needs: [about("awaited_stopped", { awaited_id: "g-9" }), about("awaited_stopped")] },
   answer_plan: { needs: [about("answer_plan")] },
@@ -157,6 +167,26 @@ test.each(all)("the command for $name is NeedButton's first button", async ({ ne
   } else expect(command.asks).toBeUndefined();
   await waitFor(() => expect(drawn.sent).toEqual([{ url: described.path, method: described.init.method, body: String(described.init.body ?? "") }]));
   expect(command.changes).toBe(true);
+});
+
+test("a document's question answers away from its goal's page as it does on it, and one with no answer to pick opens a field", async () => {
+  const drawn = draw(about("answer_document", asked()));
+  const named = firstButton(about("answer_document", asked()));
+  expect([named?.label, named && "page" in named.command.runs && named.command.runs.page({ need: about("answer_document", asked()) })]).toEqual(["Answer it", "/goals/g-1?need=answer_document&key=answer_document%3Ag-1"]);
+  const buttons = screen.getByTestId("buttons");
+  expect([...buttons.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Answer it", "Review again", "Accept as it is"]);
+  fireEvent.click(drawn.first()!);
+  const send = within(buttons).getByRole("button", { name: "Send the answer" });
+  expect(send.hasAttribute("disabled"), "nothing typed yet").toBe(true);
+  // A pasted answer shows whole: the field has lines of its own, and its two buttons share the row under it.
+  const field = within(buttons).getByRole("textbox");
+  expect(field.tagName, "a field of more than one line").toBe("TEXTAREA");
+  const row = within(buttons).getByTestId("typed-answer-buttons");
+  expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Send the answer", "Cancel"]);
+  expect(row.contains(field), "the field has its own row").toBe(false);
+  fireEvent.change(field, { target: { value: " The data team. " } });
+  fireEvent.click(send);
+  await waitFor(() => expect(drawn.sent).toEqual([{ url: "/v1/goals/g-1/document-review/answers", method: "POST", body: JSON.stringify({ finding: "d1-1", words: "The data team." }) }]));
 });
 
 // A first button that runs a task's, a System health problem's or the VM's command is that command (asNeed):

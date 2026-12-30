@@ -17,7 +17,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from meta_harness import goal_repos
+from meta_harness import goal_repos, work
 from meta_harness.planner import copies, sizing
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 
@@ -82,7 +82,8 @@ async def findings(
     be sized is let through: the sweep's own look is not this one's to replace.
 
     progress: told how many drafts are sized so far, as each one is, so the Plan tab can say it. task_id: the
-    planning task that drafted them, named on each issue_sized, so its page shows the sizing."""
+    planning task that drafted them, named on each issue_sized, so its page shows the sizing, and on the call's own
+    record."""
     if sizer is None:
         return []
     found = []
@@ -121,7 +122,8 @@ async def findings(
             return counted((issue, text, known[text], False))
         try:
             async with room:
-                sized = await sizer(issue)
+                with work.current().on(goal["id"], task_id).run():
+                    sized = await sizer(issue)
             return counted((issue, text, sized, True))
         except Exception as err:  # noqa: BLE001 - a task the sizer fails on is let through, as the sweep does
             # Most often the sizer's model call failed.

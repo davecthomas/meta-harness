@@ -23,12 +23,13 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import {
+	type CallProvenance,
 	createModelClientStream,
-	type GatewayTurnResponse,
 	MODEL_CLIENT_API,
 	MODEL_CLIENT_MODEL,
 	MODEL_CLIENT_PROVIDER,
 	type ModelCallRecord,
+	provenanceOf,
 	type RunContext,
 	SPEND_LIMIT_ERROR,
 } from "../extension/model-client.ts";
@@ -41,7 +42,6 @@ import {
 	type IssueDraft,
 	type NeedsWork,
 	needsWorkTool,
-	NOTE_LIMIT,
 	PLANNING_TOOLS,
 	planIssueTool,
 	planSummaryTool,
@@ -119,8 +119,6 @@ export interface RunRequest {
 	 * false, and an agent whose work waits on an unmerged change has only blocked to stop with.
 	 */
 	needs_work?: boolean;
-	/** Only the worker can offer a note on a new run. Absent: no field or instruction. */
-	allow_chat_note?: boolean;
 	/**
 	 * The turn checkpoint: a run still going after this many turns stops once its turn ends, and the control plane
 	 * hands its work to a stronger model. Absent: no checkpoint, as for a run with no stronger tier above it.
@@ -238,6 +236,11 @@ export class Harness {
 	// The run's turn checkpoint (RunRequest.step_up_turns). A follow-up has none.
 	private stepUpTurns?: number;
 	private lastAssistantError?: string;
+	/**
+	 * The last model call that got an answer. pi runs every tool call of an answer before it calls the model again, so
+	 * this is the call behind whatever tool runs now.
+	 */
+	private lastAnswered?: CallProvenance;
 	/** Replies in a row that ended at the output limit, and whether the last turn was one. */
 	private cutOffStreak = 0;
 	private lastReplyCutOff = false;
@@ -246,9 +249,6 @@ export class Harness {
 	// Args of tool calls still running, by tool call id. A list, because Gemini's tool calls carry no id
 	// and the library sets each id to the tool's name, so two parallel writes share one.
 	private readonly toolArgs = new Map<string, unknown[]>();
-	// pi returns results in call order, even when parallel calls share an ID or one fails validation.
-	private notes: (string | undefined)[] = [];
-	private noteSent = false;
 
 	private constructor(config: HarnessConfig, modelRuntime: ModelRuntime, model: Model<Api>) {
 		this.config = config;
@@ -291,7 +291,6 @@ export class Harness {
 					return harness.context;
 				},
 				onModelCall: (call) => harness?.recordModelCall(call),
-				onToolCalls: (turn) => harness?.separateNotes(turn),
 			}),
 		});
 		const reachable = await modelRuntime.getAvailable();
@@ -357,15 +356,6 @@ export class Harness {
 		const run = this.newRun(request.run_id, "run", request.harness_session_id, request.profile, request.acceptance_checks);
 		this.sessionProfile = request.profile;
 		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking, maxOutputTokens: request.max_output_tokens };
-		const tools = request.profile.tools;
-		if (request.allow_chat_note === true) {
-			if (tools.includes("create_issue") || tools.includes("plan_summary")) this.context.chatNoteTools = new Set(["plan_summary"]);
-			else if (tools.includes("submit_review")) this.context.chatNoteTools = new Set(["submit_review"]);
-			// Many workers never call update_plan, so a worker's note can also go on the calls that change files.
-			else if (tools.includes("write") || tools.includes("update_plan")) {
-				this.context.chatNoteTools = new Set(["update_plan", ...["edit", "write"].filter((tool) => tools.includes(tool))]);
-			}
-		}
 		this.stepUpTurns = request.step_up_turns;
 		this.track(run, async () => {
 			this.session = await this.createSession(
@@ -735,7 +725,7 @@ export class Harness {
 	private onSummary(summary: PlanSummary): void {
 		const run = this.current;
 		if (!run) return;
-		this.emit("plan_summarized", run, { ...summary });
+		this.emit("plan_summarized", run, { ...summary, call: this.lastAnswered });
 		this.config.log(`run ${run.run_id}: plan summarized, ${summary.gaps.length} gaps`);
 	}
 
@@ -744,27 +734,12 @@ export class Harness {
 		const run = this.current;
 		if (!run) return;
 		run.review = review;
-		this.emit("review_submitted", run, { ...review });
+		this.emit("review_submitted", run, { ...review, call: this.lastAnswered });
 		this.config.log(`run ${run.run_id}: review submitted, verdict ${review.verdict}, ${review.findings.length} findings`);
 	}
 
 	private emit(type: RunEventType, run: RunState, data: Record<string, unknown>): void {
 		this.events.append(type, run.run_id, data);
-	}
-
-	/** Remove even unsolicited or malformed notes before pi can quote arguments in a validation error. */
-	private separateNotes(turn: GatewayTurnResponse): void {
-		this.notes = turn.tool_calls.map(({ name, input }) => {
-			if (!input || typeof input !== "object" || !Object.hasOwn(input, "chat_note")) return;
-			// Replaying the opaque token would restore the original arguments, including the note.
-			turn.conversation_token = null;
-			const text = input.chat_note;
-			delete input.chat_note;
-			if (this.noteSent || !this.context?.chatNoteTools?.has(name) || typeof text !== "string" || text.length > 2 * NOTE_LIMIT) return;
-			// Python's strip also treats the record separators and NEXT LINE as whitespace.
-			if (!/[^\s\u001C-\u001F\u0085]/u.test(text) || Array.from(text).length > NOTE_LIMIT || /[\0\uD800-\uDFFF]/u.test(text)) return;
-			return text;
-		});
 	}
 
 	/** Called by the model client after every gateway call, before pi sees the result. */
@@ -774,6 +749,7 @@ export class Harness {
 		const usage = run.usage;
 		usage.calls += 1;
 		const response = call.response;
+		const provenance = provenanceOf(call);
 		if (!response) {
 			usage.failed_calls += 1;
 			this.emit("model_call", run, {
@@ -782,11 +758,13 @@ export class Harness {
 				error: call.error,
 				error_code: call.errorCode ?? null,
 				aborted: call.aborted ?? false,
+				...provenance,
 			});
 			// The grant refuses every further turn, so the run ends now, with its own reason.
 			if (call.errorCode === SPEND_LIMIT_ERROR) void this.stop("spend_limit");
 			return;
 		}
+		this.lastAnswered = provenance;
 		const u = response.usage;
 		usage.input_tokens += u.input_tokens;
 		usage.output_tokens += u.output_tokens;
@@ -812,6 +790,7 @@ export class Harness {
 			run_spend_limit_usd: response.run_grant?.spend_limit_usd ?? null,
 			cache_hit: response.cache_hit,
 			latency_ms: call.latencyMs,
+			...provenance,
 		});
 	}
 
@@ -852,17 +831,6 @@ export class Harness {
 			case "turn_end": {
 				const message = event.message;
 				if (message.role !== "assistant") return;
-				const noteTools = this.context?.chatNoteTools;
-				const note = this.notes.find((text, index) => {
-					const result = event.toolResults[index];
-					return text && result && noteTools?.has(result.toolName) && !result.isError;
-				});
-				this.notes = [];
-				if (note) {
-					// Keep the declaration stable for the prompt cache. Later calls still lose the private field.
-					this.noteSent = true;
-					this.emit("chat_note", run, { text: note });
-				}
 				const text = message.content
 					.filter((block) => block.type === "text")
 					.map((block) => block.text)

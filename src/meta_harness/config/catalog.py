@@ -13,6 +13,22 @@ from pydantic import BaseModel, BeforeValidator, Field, HttpUrl, TypeAdapter, Va
 from meta_harness import db, environment, errors, passes, remote, retrying
 from meta_harness.run_service import routing
 
+# deploy/vm/boot.sh gives these keys to both the planner and the gateway. Keys are by
+# provider ID, never engine: the gateway's "anthropic" classifier runs on Bedrock.
+PROVIDER_KEYS = {
+    "anthropic": environment.ANTHROPIC_API_KEY,
+    "google": environment.GOOGLE_GEMINI_API_KEY,
+    "openai": environment.OPENAI_API_KEY,
+    "typesafe": environment.TYPESAFE_API_KEY,
+}
+
+
+def configured(provider: str) -> bool:
+    """Check the deployment's key when an admin chooses a model, independently of personal keys."""
+    setting = PROVIDER_KEYS.get(provider)
+    return setting is not None and bool(setting().strip())
+
+
 # A gateway capability alone does not mean Muxxy can use every engine that offers it.
 ENGINES: dict[str, tuple[str, set[str] | None]] = {
     "completions": ("completions", {"claude", "openai-responses", "google-gemini"}),
@@ -117,6 +133,11 @@ class Model:
     description_url: str | None = None
 
     @property
+    def available(self) -> bool:
+        """Whether an admin can choose this model here. Keep the gateway's own verdict in selectable."""
+        return self.selectable and configured(self.provider)
+
+    @property
     def standing(self) -> str:
         """A missed sunset calls for attention but only a retirement stops use."""
         if self.status == "deprecated" and self.sunset_date and self.sunset_date < datetime.now(UTC).date().isoformat():
@@ -134,7 +155,19 @@ class Catalog:
     engines: list[Engine]
     service_version: str
     library_version: str
+    providers: frozenset[str]
     read_at: datetime | None = None
+
+    def resolve(self, name: str) -> Model | None:
+        """Look up a listed model or a typed classifier whose server supplies its own models."""
+        if model := self.models.get(name):
+            return model
+        engine, _, typed = name.partition(":")
+        if typed.strip():
+            for entry in self.engines:
+                if entry.engine == engine and not entry.lists_models:
+                    return Model(name, entry.provider, engine, typed, ("classification",))
+        return None
 
     def known(self, kind: str) -> set[str]:
         """Include retired names so a saved use can still be identified."""
@@ -222,7 +255,8 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
                 models[row.name] = row
     if missing := {kind for kind, _ in ENGINES.values()} - seen:
         raise BadCatalog(f"The gateway catalog lacks models for {', '.join(sorted(missing))}.")
-    return Catalog(models, engines, answer.service_version, answer.library_version, read_at)
+    providers = frozenset(row.provider for row in (*answer.engines, *answer.models))
+    return Catalog(models, engines, answer.service_version, answer.library_version, providers, read_at)
 
 
 _cached: Catalog | None = None
@@ -260,10 +294,18 @@ def standing(name: str) -> str | None:
 def served() -> dict[str, Any]:
     """The catalog for the console. A missing first read leaves the saved choices visible."""
     kept = current()
+    providers = PROVIDER_KEYS.keys() | (kept.providers if kept else set())
     return {
         "service_version": kept.service_version if kept else None,
         "library_version": kept.library_version if kept else None,
         "read_at": kept.read_at.isoformat() if kept and kept.read_at else None,
+        "provider_setup": {
+            provider: {
+                "configured": configured(provider),
+                "setting": PROVIDER_KEYS[provider].name if provider in PROVIDER_KEYS else None,
+            }
+            for provider in sorted(providers)
+        },
         "models": [m.served() for m in kept.models.values()] if kept else [],
         "engines": [asdict(e) for e in kept.engines] if kept else [],
     }

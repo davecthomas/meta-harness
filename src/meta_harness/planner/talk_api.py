@@ -22,7 +22,7 @@ from meta_harness import ai, inbound, spoken, user_keys
 from meta_harness.spoken import Unspoken
 from meta_harness import work as works
 from meta_harness.config import ai_models
-from meta_harness.planner import talk, talk_lines, talk_tools
+from meta_harness.planner import talk, talk_catalog, talk_lines, talk_tools
 from meta_harness.run_service import routing
 
 
@@ -54,6 +54,12 @@ def standing() -> dict[str, Any]:
     return {"enabled": can, "chosen": True, "providers": named}
 
 
+def _own(app: FastAPI) -> dict[str, Any]:
+    """The planner's own spoken entries, read from its app."""
+    found = spoken.entries(app, "planner")
+    return {"hash": spoken.hash_of(found), "entries": found}
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -61,10 +67,18 @@ def register(
     events: Any = None,
     transport: httpx.AsyncBaseTransport | None = None,
     reads: talk_tools.Reads | None = None,
+    scheduler: Any = None,
 ) -> None:
     """Adds the route that says whether the caller can talk with Muxxy, and the conversation's socket. tasks,
     events: the clients the conversation's tools read through. reads: the planner's own reads of goals and
-    plans, for the tools that answer about them. transport: a test's stand-in for the gateway."""
+    plans, for the tools that answer about them. scheduler: the scheduler's client, whose routes `find` searches too. transport: a test's stand-in for the gateway."""
+
+    sources: dict[str, Callable[[], dict[str, Any]]] = {"planner": lambda: _own(app)}
+    for name, client in (("tasks", tasks), ("scheduler", scheduler), ("events", events)):
+        if client is not None:
+            # Read when a conversation opens, so a client that cannot is a service that cannot be read.
+            sources[name] = lambda client=client: client.spoken()
+    catalog = talk_catalog.Catalog(sources)
 
     @app.get("/v1/me/talk", openapi_extra=spoken.route(Unspoken(_IN_TALK)))
     async def my_talk(who: str = Depends(operator)) -> dict:
@@ -82,4 +96,11 @@ def register(
         """One spoken conversation with the caller. It is always accepted, and its last frame says why it ended:
         a caller who cannot talk reads the reason there."""
         person = await inbound.accept(websocket)
-        await talk.hold(person, talk_tools.Session(tasks, events, reads), model(), standing(), transport)
+        await talk.hold(
+            person,
+            talk_tools.Session(tasks, events, reads, catalog=catalog),
+            model(),
+            standing(),
+            transport,
+            pool=getattr(app.state, "pool", None),
+        )

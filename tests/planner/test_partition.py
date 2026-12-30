@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.config import store as config_store
-from meta_harness.planner import similar_goals
 from meta_harness.planner.service import create_app
 from meta_harness.supervisor import ledger
 
@@ -31,18 +30,6 @@ def _goal_of(owner: str, title: str = "Work") -> str:
     with db.connect(autocommit=True) as conn:
         goal_rows.insert(conn, owner, goal_id=goal_id, title=title, repos=[REPO])
     return goal_id
-
-
-def test_new_goals_similar_goals_are_the_askers_own_and_never_another_users():
-    ana, bo = _user("ana"), _user("bo")
-    hers, his = _goal_of(ana, "Ana's secret launch"), _goal_of(bo, "Bo's work")
-
-    with work.current().seen_by(bo).run():
-        seen = {g["id"] for g in similar_goals.open_goals()}
-        assert his in seen and hers not in seen
-        assert similar_goals._sees(his) and not similar_goals._sees(hers)
-    # The planner's own work, with nobody asking, still reads every open goal.
-    assert {hers, his} <= {g["id"] for g in similar_goals.open_goals()}
 
 
 def test_the_task_managers_record_is_read_for_the_askers_own_goals_only():

@@ -200,8 +200,6 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/admin/CostUser.tsx": OTHER + "a user's account: the Costs page's picker lists removed users last",
     "features/admin/UserStatsPage.tsx": OTHER + "a user's account",
     "features/admin/UsersPage.tsx": OTHER + "a user's account",
-    "features/chatroom/Composer.tsx": OTHER + "HTTP 409 when the thread changed before the owner saved a decision",
-    "features/chatroom/pages.tsx": OTHER + "HTTP 403 or 404 when the person cannot open a thread",
     "features/goals/GoalFailures.tsx": DISPLAY
     + "an ended goal's count of what it left unfinished, which asks nothing; what needs the operator is read from the list",
     "features/goals/GoalHistory.tsx": DISPLAY
@@ -249,8 +247,11 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     planner = ROOT / "src" / "meta_harness" / "planner"
     service, overview = (planner / "service.py").read_text(), (planner / "overview.py").read_text()
     # The goal's badge, the goal's panel, the report's facts and buttons, and the answers' buttons.
-    # The goal's standing reads its needs from the one list (goal_standing.of).
-    assert "goal_standing.of(" in service and "needs.of_goal, goal" in service and "needs.by_id" in service
+    # The goal's standing reads its needs from the one list, for its page and for the planner's updates
+    # (goal_standing.of_goal).
+    assert "needs_list.of_goal, goal" in (planner / "goal_standing.py").read_text() and "needs.by_id" in service
+    for reader in (service, (planner / "updates.py").read_text()):
+        assert "goal_standing.of_goal(" in reader
     assert overview.count("all_needs.") >= 2 and "all_needs.of_goal(goal, tasks, MAX_NEEDS)" in overview
     # needs.py decides through actions.py alone.
     assert "actions.for_goal(" in (planner / "needs.py").read_text()
@@ -357,6 +358,15 @@ INPUTS = {
         "plan_gap_dismissed",
         "plan_approval_started",
         "plan_approval_stopped",
+    ),
+    "a goal's document: its review, its questions' answers, its fix and its stage": (
+        "document_review_started",
+        "document_review_finished",
+        "document_review_accepted",
+        "document_question_answered",
+        "document_fix_filed",
+        "document_fix_ended",
+        "goal_stage_moved",
     ),
     "a task's status, standing and holds": (
         "task_status_changed",

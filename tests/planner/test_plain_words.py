@@ -304,7 +304,7 @@ async def test_at_yolo_an_update_keeps_no_need_for_a_step_muxxy_takes(monkeypatc
     async def now(*_):
         return goal, [], plan, None, [], None, {"goal": {"open_issues": 0}, "issues": []}, "digest"
 
-    async def checked(written):
+    async def checked(written, found):
         return None
 
     def save(goal_id, state, written, version=None):

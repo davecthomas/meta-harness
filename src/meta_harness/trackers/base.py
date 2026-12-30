@@ -147,6 +147,8 @@ class Issue:
     # The status the issue needs before a goal takes it in, when it is in another; NOT_CHOSEN while its project's
     # pick-up status is not chosen. Empty when it is in that status, or its tracker has no statuses.
     awaits_status: str = ""
+    # Whether the tracker counts the status as work under way, whatever its name. False where it has no statuses.
+    in_progress: bool = False
     # How a closed issue was closed (CLOSED_DONE or CLOSED_WONT_DO). Empty while it is open, and where the tracker
     # does not say.
     closed_as: str = ""

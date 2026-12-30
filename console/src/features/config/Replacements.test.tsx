@@ -16,8 +16,8 @@ const OLD: CatalogModel = {
 const UNUSED: CatalogModel = { ...OLD, model: "oldest", name: "a:oldest", standing: "retired", selectable: false, replacement: "off:disabled" };
 const ROWS: ModelReplacement[] = [
   { model: UNUSED, used_by: [], choices: [] },
-  { model: OLD, used_by: ["Agent Chat", "Plan a goal"], choices: [NEXT, { ...NEXT, name: "a:unpriced", selectable: false }, OLD, UNUSED] },
-  { model: { ...OLD, name: "a:embed", standing: "deprecated", kinds: ["embedding"], sunset_date: null }, used_by: ["Find similar goals"],
+  { model: OLD, used_by: ["Size an issue", "Plan a goal"], choices: [NEXT, { ...NEXT, name: "a:unpriced", selectable: false }, OLD, UNUSED] },
+  { model: { ...OLD, name: "a:embed", standing: "deprecated", kinds: ["embedding"], sunset_date: null }, used_by: ["Search goals"],
     choices: [{ ...NEXT, name: "a:search", kinds: ["embedding"] }] },
 ];
 
@@ -68,7 +68,6 @@ test("suggestions stay blank, clearing disables the save, and only the chosen ro
   fireEvent.change(pick, { target: { value: NEXT.name } });
   expect(save.disabled).toBe(false);
   expect(screen.getByText("→ $4.00 in, $20.00 out")).toBeTruthy();
-  expect(screen.getByText(/Everyone who uses Agent Chat/)).toBeTruthy();
   fireEvent.change(pick, { target: { value: "" } });
   expect(save.disabled).toBe(true);
   fireEvent.change(pick, { target: { value: NEXT.name } });
@@ -88,7 +87,7 @@ test("an unused removal is explicit, and the embedding warning and input-only pr
   fireEvent.change(screen.getByLabelText("Replace a:embed"), { target: { value: "a:search" } });
   expect(screen.getByText("$3.00 in")).toBeTruthy();
   expect(screen.getByText("→ $4.00 in")).toBeTruthy();
-  expect(screen.getByText(/next search rebuilds embeddings.*similarity cut-off/)).toBeTruthy();
+  expect(screen.getByText(/first search after the switch rebuilds the embeddings of every goal it looks through.*takes longer and costs more/)).toBeTruthy();
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Replace models" }));
   await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith("/v1/config/ai-models/replace", expect.objectContaining({
@@ -133,7 +132,7 @@ test("help explains why a replacement must fit the coding tier even when another
 
 test.each(["Models to replace", "Replace a:old", "Price per 1M tokens", "Replace models"])("read-only: %s has help but no replacement controls", async (about) => {
   show(true);
-  expect(screen.getByText("Agent Chat, Plan a goal")).toBeTruthy();
+  expect(screen.getByText("Size an issue, Plan a goal")).toBeTruthy();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByRole("button", { name: "Replace models" })).toBeNull();
   fireEvent.click(screen.getByLabelText(`What's this for? ${about}`));

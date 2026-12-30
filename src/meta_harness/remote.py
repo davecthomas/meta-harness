@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
 from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -80,8 +81,6 @@ SYSTEMS: dict[str, System] = {
     "planner": System("Muxxy's planner", 30.0, retrying.THROUGH_RESTART),
     "events": System("Muxxy's event service", 10.0, retrying.THROUGH_RESTART),
     "scheduler": System("Muxxy's scheduler", 5.0, retrying.THROUGH_RESTART),
-    # A long retry on an optional offer or note would tie up a handoff slot for later runs.
-    "chatroom": System("Chatroom", 5.0, retrying.QUICK),
     "harness": System("the run's task sandbox", 10.0),
     "task sandbox agent": System(
         "the server that holds the task sandbox", 30.0, retrying.THROUGH_RESTART, connect=10.0
@@ -111,6 +110,14 @@ class Refused(errors.OutsideError):
         self.headers: dict[str, str] = {k.lower(): v for k, v in dict(headers or {}).items()}
         told = f": {said.capped(detail)}" if detail else ""
         super().__init__(f"{SYSTEMS[system].says} answered {status}{told}")
+
+    def said(self) -> dict[str, Any]:
+        """The answer's own fields when it is a JSON object, as Muxxy's services answer (errors.body), else none."""
+        try:
+            found = json.loads(self.body)
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
 
 
 def bearer(token: str) -> dict[str, str]:
@@ -292,6 +299,56 @@ class _Upgrades(httpx.AsyncBaseTransport):
         except (OSError, TimeoutError, InvalidHandshake) as err:
             raise httpx.ConnectError(str(err) or "the handshake did not finish", request=request) from err
         return httpx.Response(101, request=request, extensions={WIRE: _Net(connection)})
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+class EachTry(Protocol):
+    """A caller that signs and records every try of its calls, not only the last (`connect`'s `each_try`). The retries
+    send one call several times, and the system may act on, and charge for, each."""
+
+    def headers(self) -> dict[str, str]:
+        """The headers of the next try, and of no other."""
+        ...
+
+    def ended(self, sent: dict[str, str], answer: Any, headers: dict[str, str]) -> None:
+        """What came of a try that was sent. sent: the headers it alone had. answer: what `Remote.call` gives for it:
+        the answer's data, or the `Refused` or `Unreachable` it would raise. headers: the answer's own, in lower
+        case."""
+        ...
+
+
+class _Told(httpx.AsyncBaseTransport):
+    """The network under the retries, which tells an `EachTry` of each try. One that never reached the system is not
+    told, nor is a handshake that opened a socket: what comes of that is what the socket says. A call its caller
+    stopped waiting for counts as sent, with no answer."""
+
+    def __init__(self, system: str, inner: httpx.AsyncBaseTransport, caller: EachTry) -> None:
+        self.system, self.inner, self.caller = system, inner, caller
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        sent = self.caller.headers()
+        request.headers.update(sent)
+        try:
+            response = await self.inner.handle_async_request(request)
+            # Read here, so an answer cut short is a try that got none.
+            await response.aread()
+        except retrying.NOT_SENT:
+            raise
+        except (httpx.RequestError, asyncio.CancelledError):
+            self.caller.ended(sent, Unreachable(self.system, f"{request.method} {request.url.path}"), {})
+            raise
+        if WIRE in response.extensions:
+            return response
+        response.request = request
+        answer: Any
+        try:
+            answer = _data(self.system, response)
+        except Refused as err:
+            answer = err
+        self.caller.ended(sent, answer, {name.lower(): value for name, value in response.headers.items()})
+        return response
 
     async def aclose(self) -> None:
         await self.inner.aclose()
@@ -545,6 +602,7 @@ def connect(
     policy: retrying.Policy | None = None,
     proxy: str | None = None,
     follow_redirects: bool = False,
+    each_try: EachTry | None = None,
 ) -> Remote:
     """A `Remote` for one system.
 
@@ -556,10 +614,13 @@ def connect(
     repeat: says a request that may have been acted on is harmless to send again (retrying.always for a read
         sent as a POST).
     timeout, policy: for the one call that differs from its system's row, such as a long model call.
+    each_try: signs each try of a call and hears what came of it, the ones the retries send again included.
     """
     row = SYSTEMS[system]
     # A test's network answers a handshake itself (`Staged.answers`). The real one dials it.
     network = transport or _Upgrades(proxy)
+    if each_try is not None:
+        network = _Told(system, network, each_try)
     http = httpx.AsyncClient(
         transport=retrying.async_transport(network, policy or row.policy, repeat or retrying.never),
         base_url=base_url.rstrip("/"),

@@ -23,6 +23,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from meta_harness import display
 from meta_harness.config import catalog
 from meta_harness.run_service.paths import REPO_ROOT
 
@@ -113,12 +114,23 @@ JOBS: tuple[Job, ...] = (
         optional=True,
         many=True,
     ),
-    # `upgraded` supplies the model an older empty job inherits from Planning.
+    # `upgraded` supplies the model an older empty job inherits from Planning. Saved documents and recorded costs hold
+    # its key.
     Job(
         "similar_goals",
-        "Find similar goals",
-        "Turns a goal's text into numbers to compare",
+        "Search goals",
+        "Turns a search and each goal's title and description into numbers, to find the goals closest in meaning",
         fallback=False,
+        catalog="embedding",
+    ),
+    # One model: two embedding models' numbers cannot be compared. optional: with none, a request is matched by
+    # its words. The deployment pays for it (user_keys_api.DEPLOYMENT_PAYS).
+    Job(
+        "talk_find",
+        "Match what a person asks for",
+        "Turns what a person asks Muxxy for, and the phrases it can match, into numbers to compare",
+        fallback=False,
+        optional=True,
         catalog="embedding",
     ),
     # One model and no second: a conversation cannot move to another model halfway. optional: with none,
@@ -130,18 +142,11 @@ JOBS: tuple[Job, ...] = (
         optional=True,
         catalog="speech",
     ),
-    Job(
-        "chatroom",
-        "Agent Chat",
-        "Agents choose names, post findings and reply. They try models in order, skipping providers you have no key for.",
-        optional=True,
-        many=True,
-    ),
 )
 BY_KEY = {job.key: job for job in JOBS}
 # The jobs added after documents were saved: a saved document may lack them, and `upgraded` adds each with the
 # default model config/planner.json names. Every other job must be in a document.
-ADDED_LATER = ("health_issue", "health_check", "talk", "chatroom")
+ADDED_LATER = ("health_issue", "health_check", "talk", "talk_find")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -181,18 +186,13 @@ def _with_fallbacks(key: str, models: list[str], planner: dict[str, Any]) -> lis
     return [*models, *(str(m) for m in more if str(m) not in models)]
 
 
-def _defaults(key: str, planner: dict[str, Any]) -> list[str]:
+def defaults(key: str, planner: dict[str, Any]) -> list[str]:
     """The order a job uses with files or a saved version from before the job existed."""
     section = planner.get(key)
     if not isinstance(section, dict):
         return []
     first = _calls(_model(section.get("engine"), section.get("model")))
     return _with_fallbacks(key, first["models"], planner)
-
-
-def chatroom_defaults(planner: dict[str, Any]) -> list[str]:
-    """Use the same Agent Chat order for file-only deployments as for older saved versions."""
-    return _defaults("chatroom", planner)
 
 
 def classifiers(router: dict[str, Any]) -> list[str]:
@@ -226,11 +226,11 @@ def _with_added_jobs(jobs: dict[str, Any]) -> dict[str, Any]:
     if not missing:
         return jobs
     planner = planner_file()
-    return {**jobs, **{key: {"models": _defaults(key, planner)} for key in missing}}
+    return {**jobs, **{key: {"models": defaults(key, planner)} for key in missing}}
 
 
 def inherits_embedding(document: dict[str, Any]) -> bool:
-    """Whether Find similar goals uses Planning's model because the saved version named none."""
+    """Whether Search goals uses Planning's model because the saved version named none."""
     job = (document.get("jobs") or {}).get("similar_goals")
     return isinstance(job, dict) and not job.get("models")
 
@@ -243,9 +243,10 @@ def _embedding(planning: dict[str, Any], planner: dict[str, Any]) -> dict[str, A
 
 
 def upgraded(document: dict[str, Any], planning: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Read a saved version with one list of everything it allowed or ran, including inherited models."""
+    """Read a saved version with one list of everything it allowed or ran, including inherited models. A job an
+    earlier release had, which this one does not, is left out: `check` would refuse every save that lists it."""
     changed = deepcopy(document)
-    jobs = _with_added_jobs(changed.get("jobs") or {})
+    jobs = _with_added_jobs({key: job for key, job in (changed.get("jobs") or {}).items() if key in BY_KEY})
     changed["jobs"] = jobs
     if inherits_embedding(changed):
         jobs["similar_goals"].update(_embedding(planning or {}, planner_file()))
@@ -288,7 +289,7 @@ def derive(
             "health_issue": _calls(filed("health_issue")),
             "health_check": _calls(filed("health_check")),
             "talk": _calls(filed("talk")),
-            "chatroom": _calls(filed("chatroom")),
+            "talk_find": _calls(filed("talk_find")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _embedding(planning, planner),
         },
@@ -346,7 +347,7 @@ def known() -> set[str]:
 def _known(current: catalog.Catalog | None, kind: str) -> set[str]:
     if current is None:
         return set()
-    return {name for name in current.known(kind) if current.models[name].selectable}
+    return {name for name in current.known(kind) if current.models[name].available}
 
 
 REQUIRED = {
@@ -355,7 +356,7 @@ REQUIRED = {
     "speech": "voice model",
     "classification": "classifier",
 }
-EMBEDDING_CHANGE = "Find similar goals uses a single embedding model. Change it under Models to replace."
+EMBEDDING_CHANGE = "Search goals uses a single embedding model. Change it under Models to replace."
 
 
 @dataclass(frozen=True)
@@ -379,27 +380,14 @@ def uses(router: dict[str, Any], jobs: dict[str, Any]) -> dict[str, tuple[str, l
     return found
 
 
-def _kinds(current: catalog.Catalog, name: str) -> tuple[str, ...]:
-    """What the gateway can run, including classifiers whose server chooses the names."""
-    if model := current.models.get(name):
-        return model.kinds
-    engine, _, typed = name.partition(":")
-    if typed.strip() and any(e.engine == engine and not e.lists_models for e in current.engines):
-        return ("classification",)
-    return ()
-
-
 def _usable(current: catalog.Catalog, allowed: set[str]) -> set[str]:
-    """Kinds with at least one allowed model the provider still runs."""
-    return {
-        kind
-        for name in allowed
-        if name not in current.models or current.models[name].selectable
-        for kind in _kinds(current, name)
-    }
+    """Kinds with at least one allowed model this deployment can use."""
+    return {kind for name in allowed if (model := current.resolve(name)) and model.available for kind in model.kinds}
 
 
 def _unavailable(model: catalog.Model) -> str:
+    if model.selectable:
+        return f"{model.name}, but this deployment has no key for {model.provider}. Pick another provider."
     if model.status != "retired":
         return f"{model.name}, which has no price. Pick another."
     suggestion = f" The gateway suggests {model.replacement}." if model.replacement else ""
@@ -410,11 +398,11 @@ def check_list(current: catalog.Catalog, allowed: set[str], previous: set[str] |
     """Check additions and the kinds left after every addition and removal."""
     reasons = []
     for name in sorted(allowed - (previous or set())):
-        model = current.models.get(name)
-        if model and not model.selectable:
-            reasons.append(f"Allowed models: you picked {_unavailable(model)}")
-        elif not _kinds(current, name):
+        model = current.resolve(name)
+        if not model:
             reasons.append(f"Allowed models: the gateway does not list {name}. Pick a model it lists.")
+        elif not model.available:
+            reasons.append(f"Allowed models: you picked {_unavailable(model)}")
     lost = (_usable(current, previous) if previous is not None else set(REQUIRED)) - _usable(current, allowed)
     for kind, label in REQUIRED.items():
         if kind in lost:
@@ -423,7 +411,7 @@ def check_list(current: catalog.Catalog, allowed: set[str], previous: set[str] |
 
 
 def _check_allowed(proposed: Any, router: dict[str, Any], jobs: dict[str, Any], before: Snapshot) -> list[str]:
-    """Check the whole edit. An existing retirement must not block an unrelated repair."""
+    """Check the whole edit. An unavailable model in use must not block an unrelated repair."""
     if not isinstance(proposed, list) or not all(isinstance(m, str) and m.strip() == m and m for m in proposed):
         return ["Allowed models: give a list of model names. Use engine:model or a classifier engine with a default."]
     allowed = set(proposed)
@@ -438,17 +426,24 @@ def _check_allowed(proposed: Any, router: dict[str, Any], jobs: dict[str, Any], 
     reasons = check_list(current, allowed, previous)
     for label, (kind, names) in proposed_uses.items():
         subject = f"{label} use" if label == "the classifiers" else f"{label} uses"
+        prior = was.get(label, ("", []))[1]
         for name in dict.fromkeys(names):
+            if not name.strip():
+                position = display.number(names.index(name) + 1)
+                reasons.append(f"{label}: model {position} is blank. Pick a model or remove that entry.")
+                continue
             if name not in allowed:
                 reasons.append(f"{subject} {name}, which is not an allowed model. Allow it, or pick another.")
-            model = current.models.get(name)
-            already = name in was.get(label, ("", []))[1]
-            if model and not model.selectable:
-                if not already:
+            model = current.resolve(name)
+            already = name in prior
+            if model and not model.available:
+                # A saved fallback can stay, but making it the first try needs the provider's key.
+                promoted = name == names[0] and name not in prior[:1]
+                if not already or (promoted and not catalog.configured(model.provider)):
                     reasons.append(f"{subject} {_unavailable(model)}")
-                continue
-            kinds = _kinds(current, name)
-            if kind not in kinds and (kinds or not already):
+                if not model.selectable:
+                    continue
+            if (model and kind not in model.kinds) or (not model and not already):
                 article = "an" if kind == "embedding" else "a"
                 reasons.append(f"{subject} {name}. Pick {article} {REQUIRED[kind]} for this job.")
     return reasons

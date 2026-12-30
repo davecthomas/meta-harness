@@ -12,7 +12,7 @@
 # Run as root. Safe to run again: the rule is added once.
 #   MH_GUARDED_PORTS   the ports, as iptables multiport takes them. The gateway and the services the edge calls.
 set -euo pipefail
-ports=${MH_GUARDED_PORTS:-8080,8301:8305}
+ports=${MH_GUARDED_PORTS:-8080,8301:8304}
 rule=(INPUT -i br-+ -p tcp -m multiport --dports "$ports" -m conntrack --ctstate NEW
   -m addrtype --dst-type LOCAL --limit-iface-in -j DROP)
 if iptables -C "${rule[@]}" 2>/dev/null; then

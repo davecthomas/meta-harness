@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { App, HEADER_HEIGHT, LOGO_HEIGHT } from "./App";
 import { api } from "./api";
+import { read } from "./client";
 import { readNow, shown } from "./data";
 import { forgetRepoHealth } from "./features/repos/health";
 import { theme } from "./theme";
@@ -37,7 +38,8 @@ test("the shell signs in, shows the navigation, and opens the page for the path"
   for (const name of ["Overview", "Goals", "Tasks", "New goal"]) {
     expect(screen.getAllByRole("link", { name }).length).toBeGreaterThan(0);
   }
-  expect(within(screen.getByRole("main")).getByText(/No open goal yet\./)).toBeTruthy();
+  // With no goal open, the page settles on the goals that were met.
+  expect(await within(screen.getByRole("main")).findByText(/No goal is met yet\./)).toBeTruthy();
   // New goal sits just above Goals, and Help at the foot of the pane, after every page's entry.
   const pane = Array.from(document.querySelectorAll("nav a")).map((a) => a.textContent);
   expect(pane.indexOf("New goal")).toBe(pane.indexOf("Goals") - 1);
@@ -507,7 +509,7 @@ test("class names only: every header control is in the header, Stop everything h
   const header = document.querySelector("header") as HTMLElement;
   expect(header.contains(stop)).toBe(true);
   expect(stop.className).toContain("header-stop");
-  for (const name of [/^Needs you/, "Toggle theme", "Your account"]) {
+  for (const name of ["Menu", /^Needs you/, "Toggle theme", "Your account"]) {
     const control = within(header).getByRole("button", { name });
     expect(control.className).toContain("header-touch");
   }
@@ -520,56 +522,44 @@ function held(): { promise: Promise<Response>; give: (body: unknown, status?: nu
   return { promise, give: (body, status = 200) => done(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) };
 }
 
-test("Agent Chat opens from the menu without reading it on other pages, and an account change drops drafts and late results", async () => {
+test("an account change drops what the last person saw and typed, and the answers that come late", async () => {
   let identity = "one@example.com";
-  const search = held(), post = held(), next = held();
+  const search = held(), send = held(), next = held();
   const asked: string[] = [];
-  const first = { id: "old", root_id: "old", repo_name: "o/r", repo_id: "github:1", seq: 1, kind: "message", text: "Old post", at: "2026-01-01T00:00:00Z" };
-  const page = { entries: [first], through: 1, thread_seq: 1, before: null, newer_count: 0 };
-  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+  const report = (headline: string) => ({ written: true, report: { headline, moving: [], not_moving: [], needs_you: [], spend: "", finished: "", goals: 1, written_at: "2026-01-01T00:00:00Z" } });
+  vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
-    if (url === "/v1/me") return respond({ identity, areas: { chatroom: "change" } });
+    if (url === "/v1/me") return respond({ identity });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
-    if (url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/r" }] });
-    if (url === "/v1/chatroom/room") return respond({ agents: [], categories: [] });
-    if (url === "/v1/chatroom/search") return search.promise;
-    if (url.startsWith("/v1/chatroom/entries")) {
-      if (init.method === "POST") return post.promise;
-      return identity === "one@example.com" ? respond(page) : next.promise;
-    }
+    if (url.startsWith("/v1/overview/report")) return identity === "one@example.com" ? respond(report("Old headline")) : next.promise;
+    if (url === "/v1/overview/ask") return send.promise;
+    if (url === "/v1/search") return search.promise;
     return respond({}, 404);
   });
-  renderAt("/goals");
-  const link = await screen.findByRole("link", { name: "Agent Chat" });
-  expect(link.getAttribute("href")).toBe("/chatroom");
-  expect(asked.some((path) => path.includes("chatroom"))).toBe(false);
-  fireEvent.click(link);
-  await screen.findByText("Old post");
-  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Secret draft" } });
-  fireEvent.change(screen.getByLabelText("Search words"), { target: { value: "Secret phrase" } });
-  fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
-  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Post reply" }));
+  renderAt("/");
+  await screen.findByText("Old headline");
+  fireEvent.change(screen.getByLabelText("Ask a question about the goals and tasks"), { target: { value: "Secret draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
   // Both operations are still in flight when the identity changes.
-  const privateRead = api.chatEntries({ view: "discussions", words: "Secret phrase" });
+  const privateRead = read<string>("/v1/search", { on: ["goal"] }, undefined, { words: "Secret phrase" });
   const outstanding = readNow(privateRead);
   identity = "two@example.com";
   await act(() => readNow(api.me()));
-  await screen.findByRole("heading", { name: "Agent Chat" });
-  expect(screen.getByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
-  expect(document.body.textContent).not.toContain("Old post");
-  expect(screen.queryByDisplayValue(/Secret/)).toBeNull();
-  expect(screen.queryByRole("dialog")).toBeNull();
+  const question = await screen.findByLabelText("Ask a question about the goals and tasks");
+  expect((question as HTMLInputElement).value).toBe("");
+  expect(document.body.textContent).not.toContain("Old headline");
   const count = asked.length;
   await act(async () => {
-    search.give(page);
-    post.give(first);
+    search.give("Late result");
+    send.give({ answer: "Late answer", in_record: true });
     await outstanding;
   });
-  expect(asked.slice(count).filter((path) => path.includes("chatroom"))).toEqual([]);
+  expect(asked.slice(count).filter((url) => /overview\/ask|search/.test(url))).toEqual([]);
   expect(shown(privateRead)).toBeNull();
+  expect(document.body.textContent).not.toContain("Late answer");
   expect(asked.join(" ")).not.toMatch(/secret/i);
-  await act(async () => next.give({ ...page, entries: [] }));
-  expect(await screen.findByText(/No messages yet/)).toBeTruthy();
+  await act(async () => next.give(report("New headline")));
+  expect(await screen.findByText("New headline")).toBeTruthy();
 });
 
 test("session loss unmounts the signed-in view and forgets the account before asking for sign-in", async () => {
@@ -716,4 +706,61 @@ test("/sysadmin/invites opens the Users page with the Invites tab selected", asy
   expect(await screen.findByRole("heading", { name: "Users" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: "Invites" }).getAttribute("aria-selected")).toBe("true");
   expect(await screen.findByLabelText("Only allow invites to these email domains")).toBeTruthy();
+});
+
+function helpMenu(path: string) {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["admin"] });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt(path);
+}
+
+const listed = () => screen.queryByTestId("help-nav");
+
+test("Help's list is open on a Help page and closed elsewhere", async () => {
+  helpMenu("/help/issues");
+  expect((await screen.findAllByRole("button", { name: "Close Help" })).length).toBeGreaterThan(0);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  cleanup();
+  helpMenu("/goals");
+  expect((await screen.findAllByRole("button", { name: "Open Help" })).length).toBeGreaterThan(0);
+  expect(listed()).toBeNull();
+});
+
+test("the arrow opens and closes Help's list without leaving the page, and the press lasts until Help is entered or left", async () => {
+  helpMenu("/goals");
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open Help" }))[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  expect(screen.getByRole("heading", { name: "Goals" })).toBeTruthy();
+  // Still pressed open after a move that stays outside Help.
+  fireEvent.click(screen.getAllByRole("link", { name: "Tasks" })[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  // Entering Help sets it by the page again: pressing Help opens /help.
+  fireEvent.click(screen.getAllByRole("link", { name: "Help" })[0]);
+  expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("button", { name: "Close Help" })[0]);
+  expect(listed()).toBeNull();
+});
+
+test("an arrow press made outside Help does not come back after Help is entered and left", async () => {
+  helpMenu("/goals");
+  fireEvent.click((await screen.findAllByRole("button", { name: "Open Help" }))[0]);
+  expect((await screen.findAllByTestId("help-nav")).length).toBe(1);
+  fireEvent.click(screen.getAllByRole("link", { name: "Help" })[0]);
+  expect(await screen.findByRole("heading", { name: "Help" })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole("link", { name: "Goals" })[0]);
+  expect((await screen.findAllByRole("button", { name: "Open Help" })).length).toBeGreaterThan(0);
+  expect(listed()).toBeNull();
+});
+
+test("Help stays above Admin, with its list scrolling inside half the menu's height", async () => {
+  helpMenu("/help");
+  const list = await screen.findByTestId("help-nav");
+  expect(list.style.maxHeight).toBe("50vh");
+  expect(list.style.overflowY).toBe("auto");
+  const help = screen.getAllByRole("link", { name: "Help" })[0];
+  const admin = await screen.findByText(/^(Sysadmin|Admin)$/);
+  expect(help.compareDocumentPosition(admin) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

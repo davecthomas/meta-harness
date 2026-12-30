@@ -21,10 +21,9 @@ from typing import Any, Callable
 
 from fastapi import Depends, FastAPI
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, db, errors, inbound, outbound, passes, work
-from meta_harness.planner import closing, link_changes, membership, splits, store
+from meta_harness import access_levels, db, errors, inbound, outbound, passes, spoken, work
+from meta_harness.planner import closing, issue_words, link_changes, membership, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.stop_steps import stops
@@ -35,8 +34,15 @@ log = logging.getLogger("meta_harness.planner")
 RENEWABLE = ("failed", "canceled")
 
 
-class UndoIn(BaseModel):
-    ref: str = Field(min_length=1, max_length=300)
+class UndoIn(issue_words.Named):
+    pass
+
+
+UNDO_SPLIT_SPOKEN = spoken.Spoken(
+    "Takes back the parts of a split issue that are not done, so it runs as one task. Name the issue by its number or its title.",
+    ("undo the split of {words}", "take back the parts of the issue {words}", "run the split issue {words} as one"),
+    takes={"goal_id": spoken.Input.goal(), "words": spoken.Input.words()},
+)
 
 
 def _link(ref: str) -> dict | None:
@@ -182,7 +188,7 @@ def register(
 ) -> None:
     """Adds the Undo split route. swept(goal) sweeps an active goal at once, so the original's task is made now."""
 
-    @app.post("/v1/goals/{goal_id}/issues/undo-split")
+    @app.post("/v1/goals/{goal_id}/issues/undo-split", openapi_extra=spoken.route(UNDO_SPLIT_SPOKEN))
     async def undo_split(goal_id: str, body: UndoIn, who: str = Depends(operator)) -> dict:
         """Take back an open split issue's parts that are not done, and run it as one issue. 404 for an issue
         the goal does not hold, 409 while a part is at work (naming it) or for an issue not split, 502 when a
@@ -190,13 +196,12 @@ def register(
         goal = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         if goal["status"] in ("met", "canceled"):
             raise errors.NotNow(f"the goal is {goal['status']}: reopen it first")
-        link = await asyncio.to_thread(_link, body.ref)
+        ref = await issue_words.ref_of(goal_id, body.ref, body.words)
+        link = await asyncio.to_thread(_link, ref)
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
-            raise errors.NotThere(
-                f"{body.ref} is not one of this goal's issues. Reload the page to see the issues it has"
-            )
+            raise errors.NotThere(f"{ref} is not one of this goal's issues. Reload the page to see the issues it has")
         if link["state"] != "open" or not splits.is_replaced(link):
-            raise errors.NotNow(f"{body.ref} is not split into parts that run in its place. Reload the page")
+            raise errors.NotNow(f"{ref} is not split into parts that run in its place. Reload the page")
         answer = await undo(goal, link, tracker, tasks, events, who)
         if goal["status"] == "active":
             passes.once("sweep of one goal", swept(goal))

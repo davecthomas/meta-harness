@@ -17,17 +17,23 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import re
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import errors, passes, shown
+from meta_harness import ai, clients, errors, owners, passes, shown
 from meta_harness import said as plain_words
+from meta_harness import work as works
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import membership
 from meta_harness.planner import goal_moves
 from meta_harness.planner import needs as needs_list
+from meta_harness.planner import talk_catalog, talk_form
+from meta_harness.planner.goal_search import cosine
 
 log = logging.getLogger("meta_harness.planner.talk")
 
@@ -82,9 +88,27 @@ class Session:
     # open page since. A tool called with no name answers about these, so "this goal" needs no name.
     goal: str = ""
     task: str = ""
-    # Whether the console of this conversation runs commands (talk_commands.py). Then what a need or a plan
-    # says the person can do leads the things to say, since saying it does it.
-    runs: bool = False
+    # What `find` searches, which only a conversation the planner opens has (talk_api.py), and the conversation's id,
+    # which holds its own pages in the catalog.
+    catalog: talk_catalog.Catalog | None = None
+    conversation: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # The ids `find` returned in this conversation: `ask`, `do` and `open` take no other.
+    found: set[str] = field(default_factory=set)
+    # Which of them `find` returned matched by words only: `do` asks first for one, whatever it says.
+    by_words: set[str] = field(default_factory=set)
+    # The client of each service a found route is called through, by the name the catalog gives the service. A
+    # service with none here is called as `clients` gives it.
+    services: dict[str, Any] = field(default_factory=dict)
+
+    def client(self, service: str) -> Any:
+        """The client of a service, or None for a name that is no service. The planner's own routes are called
+        through its client too, so they meet the row rules and sysadmin checks a console call meets."""
+        if service in self.services:
+            return self.services[service]
+        known = {"planner": clients.planner, "scheduler": clients.scheduler}
+        if service in known:
+            return known[service]()
+        return {"tasks": self.tasks, "events": self.events}.get(service)
 
     def on(self, goal: str = "", task: str = "") -> None:
         """The conversation is on this goal, this task, or the task and its goal."""
@@ -174,7 +198,11 @@ def _schema(tool: str, description: str, /, **takes: str) -> dict[str, Any]:
     }
 
 
-SCHEMA_NO_NAME = "Call it with no name for the one the conversation is on: the one last spoken of, or the one on the person's open page."
+SCHEMA_NO_NAME = (
+    "Call it with no name for the one the conversation is on: the one last spoken of, or the one on the person's "
+    "open page. In place of a name, `most recent started` is the person's open one that started last, `most recent "
+    "created` is the one created last, and `most recent` is the one that started last, else the one created last."
+)
 NEEDS_SCHEMA = _schema(
     "needs",
     "What needs the person now: how many things, and one of them. Call it with no input for the first. Call it "
@@ -267,6 +295,8 @@ async def meant(session: Session, given: dict[str, Any], kind: str) -> tuple[dic
     has ended; several are offered by title to ask the person which. With no name: the one the conversation is
     on."""
     name = str(given.get("name") or "").strip()[:NAME_MOST]
+    if name.casefold() in RECENT:
+        return await _most_recent(session, kind, name.casefold())
     if not name:
         on = session.goal if kind == "goal" else session.task
         if on:
@@ -282,6 +312,38 @@ async def meant(session: Session, given: dict[str, Any], kind: str) -> tuple[dic
     if not fits:
         return None, {"found": 0, "tell": f"No {kind} fits that name. Ask the person to say it another way."}
     return None, {"found": len(fits), "which": [str(one.get("title") or "") for one in fits[:SUGGESTED]]}
+
+
+RECENT = ("most recent started", "most recent created", "most recent")
+
+
+def _start(kind: str, one: dict) -> str:
+    """When a goal or a task started, or "" if it has not. A task has started once it is past queued. Its
+    work_began_at is set only by a send-back, so a first run falls back to the row's other times."""
+    if kind == "goal":
+        return str(one.get("started_at") or "")
+    if shown.stage(one) == shown.QUEUED:
+        return ""
+    return str(one.get("work_began_at") or one.get("updated_at") or one.get("created_at") or "")
+
+
+async def _most_recent(session: Session, kind: str, which: str) -> tuple[dict | None, dict[str, Any] | None]:
+    """The person's open goal or task that started last, was created last, or both in that order, from the rows
+    the goal list and the task list serve them. Another person's row is never in those lists."""
+    if kind == "goal":
+        rows = await asyncio.to_thread(reads(session).goals)
+    else:
+        rows = await asyncio.to_thread(session.tasks.list, None, None, None)
+    rows = [one for one in rows if not _ended(kind, one)]
+    created = "created_at"
+    pick = None
+    if which != "most recent created":
+        pick = max((one for one in rows if _start(kind, one)), key=lambda one: _start(kind, one), default=None)
+    if pick is None and which != "most recent started":
+        pick = max((one for one in rows if one.get(created)), key=lambda one: str(one[created]), default=None)
+    if pick is None:
+        return None, {"found": 0, "tell": f"No open {kind} fits that. Ask the person which {kind} they mean."}
+    return pick, None
 
 
 def _ended(kind: str, one: dict) -> bool:
@@ -300,6 +362,8 @@ def _standing(goal: dict) -> dict[str, Any]:
         "status": goal.get("status") or "",
         "standing": stands.get("state") or "",
         "why": stands.get("reason") or "",
+        # Marked so Muxxy can tell them apart when a sysadmin asks about their goals.
+        **({"system_health": True} if owners.for_sysadmin(goal) else {}),
     }
 
 
@@ -357,7 +421,7 @@ async def plan(session: Session, given: dict[str, Any]) -> dict[str, Any]:
         "says": decision.get("says") or "",
         "can": [str(button.get("label") or "") for button in decision.get("buttons") or []],
         "open_findings": len(findings),
-        "findings": [str(f.get("says") or f.get("title") or "") for f in findings[:MOST]],
+        "findings": [plain_lines.brief(f, str(f.get("says") or f.get("title") or "")) for f in findings[:MOST]],
     }
 
 
@@ -380,6 +444,208 @@ async def task(session: Session, given: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+FIND_SCHEMA = _schema(
+    "find",
+    "Finds what Muxxy can answer, change or show for a request no other tool answers. Give `what` in the person's "
+    "words, without names. It returns the best matches, each with its id, its kind, what it says, what it takes and "
+    "whether it runs at once. `found` is 0 when nothing fits. A match marked `only_sysadmin` is not the person's to use.",
+    what="What the person wants, in their own words, such as `pause this goal`.",
+)
+ASK_SCHEMA: dict[str, Any] = {
+    "name": "ask",
+    "description": (
+        "Answers a question with a route `find` returned, whose kind is `question`. Give its `id`, and the goal's or "
+        "the task's title when it is about one, and each input it takes by the name `find` gave. It never changes "
+        "anything. A long answer comes back cut."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The id `find` returned for the question."},
+            "goal": {"type": "string", "description": "The goal's title, or the words the person called it by."},
+            "task": {"type": "string", "description": "The task's title, or the words the person called it by."},
+        },
+        "required": ["id"],
+        "additionalProperties": True,
+    },
+}
+DO_SCHEMA: dict[str, Any] = {
+    "name": "do",
+    "description": (
+        "Makes a change with a route `find` returned, whose kind is `change`. Call it only for something the person "
+        "asked for, once for each thing they say. Give its `id`, and the goal's or the task's title when it is about "
+        "one, and each input it takes by the name `find` gave. A change that does not run at once comes back as a "
+        "question with its own `id`. Ask the person, then call `do` again with only that `id` once they say yes."
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "The id `find` returned for the change, or the question's id."},
+            "goal": {"type": "string", "description": "The goal's title, or the words the person called it by."},
+            "task": {"type": "string", "description": "The task's title, or the words the person called it by."},
+        },
+        "required": ["id"],
+        "additionalProperties": True,
+    },
+}
+# A word a request and a phrase share too often to say what they are about.
+COMMON = frozenset(
+    (
+        "a",
+        "an",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "my",
+        "our",
+        "your",
+        "me",
+        "i",
+        "we",
+        "you",
+        "it",
+        "its",
+        "to",
+        "of",
+        "for",
+        "on",
+        "in",
+        "at",
+        "by",
+        "with",
+        "and",
+        "or",
+        "please",
+        "can",
+        "could",
+        "would",
+        "will",
+        "do",
+        "does",
+        "is",
+        "are",
+        "be",
+        "show",
+        "tell",
+        "give",
+        "let",
+        "get",
+        "want",
+        "need",
+        "now",
+    )
+)
+# A phrase matched by words needs at least this share of the request's words.
+WORD_SHARE = 0.5
+Scored = list[tuple[float, dict[str, Any]]]
+
+
+def _words(text: str) -> set[str]:
+    """The less common words of a text, in lower case."""
+    return {word for word in re.findall(r"[a-z0-9]+", text.casefold()) if word not in COMMON}
+
+
+def _by_words(what: str, entries: list[dict[str, Any]]) -> Scored:
+    """Each entry scored by the share of the request's words that its best phrase holds."""
+    asked = _words(what)
+    if not asked:
+        return []
+    return [
+        (max((len(asked & _words(text)) / len(asked) for text in talk_catalog.phrases_of(one)), default=0.0), one)
+        for one in entries
+    ]
+
+
+def closeness(vector: list[float], phrases: list[list[float]]) -> float:
+    """An entry's score for a request: the cosine of the request and the entry's closest phrase, 0.0 with none."""
+    return max((cosine(vector, each) for each in phrases), default=0.0)
+
+
+async def _by_meaning(session: Session, chosen: str, what: str, entries: list[dict[str, Any]]) -> Scored:
+    """Each entry scored by the closeness of its best phrase to the request, both as vectors."""
+    catalog = session.catalog
+    assert catalog is not None
+    await catalog.embed(chosen, session.conversation)
+    [mine] = await ai.embed(works.current(), talk_catalog.JOB, chosen, [what])
+    scored: Scored = []
+    for one in entries:
+        held = [v for t in talk_catalog.phrases_of(one) if (v := catalog.vector(chosen, t)) is not None]
+        scored.append((closeness(mine, held), one))
+    return scored
+
+
+def _kind(entry: dict[str, Any]) -> str:
+    if entry.get("kind") == "page":
+        return "page"
+    return "question" if entry.get("question") or not entry.get("changes") else "change"
+
+
+def _answer_of(entry: dict[str, Any], by_words: bool) -> dict[str, Any]:
+    """One match as the model is given it: its id, kind, words, inputs and whether it runs at once."""
+    return {
+        "id": entry["id"],
+        "kind": _kind(entry),
+        "says": entry.get("says") or "",
+        "takes": entry.get("takes") or {},
+        "at_once": bool(entry.get("at_once")),
+        **({"by_words": True} if by_words else {}),
+    }
+
+
+async def find(session: Session, given: dict[str, Any]) -> dict[str, Any]:
+    """The entries that fit what the person said: the `most` best above the cutoff, held to what they may use. A
+    sysadmin's entry that fits better than any they may use comes back with its words and no id. With no usable
+    embedding the request is matched by its words, and each match says so."""
+    what = str(given.get("what") or "").strip()[:NAME_MOST]
+    if session.catalog is None or not what:
+        return {"found": 0}
+    entries = session.catalog.entries(session.conversation)
+    chosen, by_words = talk_catalog.model(), False
+    scored: Scored | None = None
+    if chosen:
+        try:
+            scored = await _by_meaning(session, chosen, what, entries)
+        except errors.MuxxyError as err:
+            log.warning(
+                "talk: find matched by words, as embedding failed: %s: %s",
+                type(err).__name__,
+                err,
+                extra={"problem": "outside"},
+            )
+    if scored is None:
+        scored, by_words = _by_words(what, entries), True
+    settings = talk_catalog.settings()
+    need = WORD_SHARE if by_words else settings.cutoff
+    admin = works.current().is_admin
+    mine = [(score, one) for score, one in scored if admin or not one.get("admin")]
+    # Pages the person may not open are left out, with no answer that says so.
+    mine = [(score, one) for score, one in mine if _kind(one) != "page" or one.get("may_open", True)]
+    best = max((score for score, _ in mine), default=-1.0)
+    matches = [(score, _answer_of(one, by_words)) for score, one in mine if score >= need]
+    if not admin:
+        barred = [(score, one) for score, one in scored if one.get("admin") and _kind(one) != "page" and score >= need]
+        top = max(barred, key=lambda each: each[0], default=None)
+        if top is not None and top[0] > best:
+            matches.append((top[0], {"says": top[1].get("says") or "", "only_sysadmin": True}))
+    matches.sort(key=lambda each: each[0], reverse=True)
+    kept = [answer for _, answer in matches[: settings.most]]
+    session.found.update(str(answer["id"]) for answer in kept if "id" in answer)
+    for answer in kept:
+        if "id" in answer:
+            (session.by_words.add if by_words else session.by_words.discard)(str(answer["id"]))
+    return {"found": len(kept), "matches": kept} if kept else {"found": 0}
+
+
+def _after_find(result: dict[str, Any]) -> list[str]:
+    """With several matches, their sentences, shortened, for the person to say."""
+    matches = result.get("matches") or []
+    if len(matches) < 2:
+        return [NEEDS]
+    return [plain_words.capped(str(each.get("says") or ""), NAMED) for each in matches if each.get("says")]
+
+
 def _after_needs(result: dict[str, Any]) -> list[str]:
     return [MORE, NEXT] if result.get("need") else [GOALS]
 
@@ -396,6 +662,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool(GOAL_SCHEMA, goal, lambda result: [ITS_PLAN, NEEDS]),
     Tool(PLAN_SCHEMA, plan, lambda result: [NEEDS, GOALS]),
     Tool(TASK_SCHEMA, task),
+    Tool(FIND_SCHEMA, find, _after_find),
 )
 BY_NAME = {tool.name: tool for tool in TOOLS}
 # Said to the model when a tool failed in a way that has no words of its own.
@@ -407,7 +674,7 @@ WHY_NOT_READ = "Muxxy could not read it. Ask again."
 
 def schemas() -> list[dict[str, Any]]:
     """Every tool as the model is told of it."""
-    return [tool.schema for tool in TOOLS]
+    return [*(tool.schema for tool in TOOLS), ASK_SCHEMA, DO_SCHEMA]
 
 
 def _can(result: dict[str, Any]) -> list[str]:
@@ -419,21 +686,22 @@ def _can(result: dict[str, Any]) -> list[str]:
 
 def said_next(session: Session, name: str, result: dict[str, Any], failed: bool) -> list[str]:
     """Up to four things the person can say after a tool's answer, for the console to offer. After an answer
-    that asks which goal or task was meant: their titles. After a command's question: yes and no. After one
-    that failed: what always works. Where the console runs commands, what the answer says the person can do
-    comes first. An answer of no tool here that ends with the next need, as a command's does, is followed as
+    that asks which goal or task was meant: their titles. After a command's question: yes and no. After one with a
+    form: what the form takes next. After one that failed: what always works. What the answer says the person can do comes first, since `do` is always offered and saying it does it. An answer of no tool here that ends with the next need, as a command's does, is followed as
     the needs are."""
-    if failed:
+    if failed and not result.get("form"):
         return [NEEDS]
     if result.get("which"):
         return [str(title) for title in result["which"]][:SUGGESTED]
     if result.get("ask"):
         return [YES, NO]
+    if result.get("form"):
+        return talk_form.say(result["form"])[:SUGGESTED]
     if name in BY_NAME:
         said = BY_NAME[name].say(result)
     else:
         said = _after_needs(result) if "need" in result else [NEEDS]
-    offered: list[str] = [*(_can(result) if session.runs else []), *said]
+    offered: list[str] = [*_can(result), *said]
     # Each thing to say once, in order.
     return [words for at, words in enumerate(offered) if words not in offered[:at]][:SUGGESTED]
 

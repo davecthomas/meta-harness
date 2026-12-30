@@ -25,6 +25,7 @@ from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxR
 from meta_harness import charter, clients, environment, errors, fallback, local_repos, prompts
 from meta_harness.config import advanced
 from meta_harness.config import skills as shipped_skills
+from meta_harness.outbound import findings
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
@@ -194,6 +195,7 @@ async def main() -> None:
         sys.exit(1)
     try:
         writing_rules.check_settings()
+        findings.check_settings()
     except RuntimeError as err:
         print(f"[worker] the writing pass's settings are not usable: {err}", flush=True)
         sys.exit(1)
@@ -232,9 +234,9 @@ async def main() -> None:
     # still starts. Each is read again where it is used: a task it loads, a run's lease and its new files, a merge,
     # the run folder sweep, a model call and the writing pass.
     advanced.check_settings(WORKER_READS)
-    # Check both service addresses now so the startup report names a bad one before the first run.
+    # The scheduler's address, which each run records its sandbox's slot with (scheduler/client.py). Read now, so a bad
+    # one is in the report below rather than found at the first run.
     fallback.address(environment.MH_SCHEDULER_URL)
-    fallback.address(environment.MH_CHATROOM_URL)
     # Which settings fell back to their default (fallback.py), for what needs the operator. A report that cannot
     # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
     # falls back or is fixed, so a sysadmin's save clears it with no restart.

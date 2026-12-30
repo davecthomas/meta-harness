@@ -9,6 +9,7 @@ from typing import Any
 
 import psycopg
 import pytest
+import starts
 from click.testing import CliRunner
 
 from meta_harness import cli, clients
@@ -425,7 +426,7 @@ def test_a_start_that_was_canceled_in_the_queue_is_one_and_the_start_after_that_
 def test_a_cancels_answer_is_not_given_to_a_failure_the_task_had_left_before_it(conn):
     task_id = _new(conn)
     store.set_status(conn, task_id, "canceled", "stopped by hand")
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     changed = "task_status_changed"
     failed = _event(task_id, changed, -9, **{"from": "running", "to": "failed", "reason_kind": "max_turns"})
     queued = _event(task_id, changed, -8, **{"from": "failed", "to": "queued"})
@@ -476,7 +477,7 @@ def test_a_stop_with_a_row_is_not_read_from_its_event_too(conn):
 def test_a_cancels_row_and_the_event_of_the_failure_before_it_tell_one_start(conn):
     task_id = _new(conn)
     store.set_status(conn, task_id, "canceled", "stopped by hand")
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     failed = _event(
         task_id, "task_status_changed", -5, **{"from": "running", "to": "failed", "reason_kind": "max_turns"}
     )
@@ -587,7 +588,7 @@ def test_the_command_prints_each_stopped_task_and_the_causes_and_writes_nothing(
         store.set_status(conn, each, "running")
         _run(conn, each, 1, 2)
         store.set_status(conn, each, "failed", "it ran out", reason_kind="max_turns")
-    store.requeue(conn, closed, "retry", None, "pat")
+    starts.requeue(conn, closed, "retry", None, "pat")
     conn.execute("UPDATE tasks.stop SET was_offered = false WHERE task_id = %s", (closed,))
     store.set_status(conn, closed, "running")
     store.set_status(conn, closed, "closed", "merged")
@@ -652,7 +653,7 @@ def test_a_task_that_moves_while_the_command_reads_hides_no_other(conn, monkeypa
     def moves(*args: Any, **kwargs: Any) -> Any:
         read.append(list(args[2]))
         if len(read) == 1:
-            store.requeue(conn, read[0][0], "retry", None, "pat")
+            starts.requeue(conn, read[0][0], "retry", None, "pat")
         return history(*args, **kwargs)
 
     monkeypatch.setattr(stops, "history", moves)

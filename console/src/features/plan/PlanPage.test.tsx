@@ -187,10 +187,11 @@ test("open questions show a few and count the rest", () => {
 
 test("the history lists the plan's versions, newest first, and is left out for a single one", () => {
   const v = (version: number, source: string, by: string, tasks: number) => ({ version, source, created_by: by, created_at: "2026-11-25T10:00:00Z", note: null, stopped_at: version === 1 ? "turns" : null, tasks, problems: 0 });
-  const { unmount } = shown(<History versions={[v(1, "planned", "planner", 44), v(2, "edited", "dave", 45)]} />);
+  const { unmount } = shown(<History versions={[v(1, "planned", "planner", 44), v(2, "edited", "dave", 45), { ...v(3, "edited", "dave", 46), created_by_app: "Claude" }]} />);
   const items = screen.getByTestId("plan-history").textContent ?? "";
   expect(items.indexOf("Version 2")).toBeLessThan(items.indexOf("Version 1"));
   expect(items).toContain("Edited by dave · 45 tasks");
+  expect(items).toContain("Edited by dave, using Claude · 46 tasks");
   expect(items).toContain("stopped at its turns limit");
   unmount();
   shown(<History versions={[v(1, "planned", "planner", 44)]} />);
@@ -256,9 +257,22 @@ test("a review says what it found in one line, shows only what is open in full, 
   // What the planner fixed is a count until it is opened.
   expect(within(part).queryByText("Problem r1-1.")).toBeNull();
   fireEvent.click(within(part).getByTestId("review-fixed"));
-  expect(within(part).getByTestId("review-list").querySelectorAll("li")).toHaveLength(2);
+  expect(within(part).getAllByTestId("review-finding")).toHaveLength(3);
   fireEvent.click(within(cards[0]).getByRole("button", { name: "Not a problem" }));
   await vi.waitFor(() => expect(posts).toContain("/v1/goals/g-1/plan/review/findings/r2-1/dismiss"));
+});
+
+test("a plan's finding opens in its plain lines and keeps the tasks it is about in sight", () => {
+  const lines = { purpose: "The plan adds a page for exports.", problem: "Two tasks change the same page at once.", fix: "Run one after the other.", plain_ok: true };
+  shown(<ReviewPart plan={reviewed([finding("r2-1", { ...lines, tasks: ["api", "page"] })])} goal={GOAL} onChanged={() => undefined} />);
+  const card = within(screen.getByTestId("plan-review")).getByTestId("review-finding");
+  expect(within(card).getAllByTestId("plain-line").map((line) => line.textContent)).toEqual([
+    `What it is for: ${lines.purpose}`, `The problem: ${lines.problem}`, `Suggested fix: ${lines.fix}`,
+  ]);
+  const fold = within(card).getByText("More detail").closest("details") as HTMLDetailsElement;
+  expect(fold.open).toBe(false);
+  expect(fold.textContent).toContain("Problem r2-1.");
+  for (const task of ["api", "page"]) expect(within(card).getByText(task).closest("details")).toBeNull();
 });
 
 test("more open findings than a person reads are grouped by kind, each with its count", async () => {

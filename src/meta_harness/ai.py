@@ -3,13 +3,14 @@
 A feature says what it wants: the work the call is for, the job, the model, the prompts and the shape of the
 answer. This module does everything else, the same way for every call: it refuses work that named nobody to pay,
 checks the spend limits, finds the HTTP Gateway, signs and sends the call under the payer's keys with the job's
-fallbacks, retries, reads the answer, records what it cost, and fails with one error that says what to do.
+fallbacks, retries, reads the answer, records each try with what it cost and which call it was, whether it answered
+or failed, and fails with one error that says what to do.
 
 Twelve features each did all of that by hand, and each did only the parts its author remembered: three checked
 a spend limit, and one named no payer, which refused every Muxxy Health summary for a day (2026-12-05).
 
     answer = await ai.ask(work.current(), "report", model, system, prompt, SCHEMA, max_tokens=400)
-    answer.data, answer.model, answer.usd
+    answer.data, answer.model, answer.usd, answer.call
 
 A spoken conversation is one call that stays open (`converse`). The same holds for it: who pays, the limits, the
 payer's keys, its cost.
@@ -24,13 +25,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
 import httpx
 
-from meta_harness import environment, errors, prompts, remote, retrying, spend, user_keys
+from meta_harness import call_provenance, environment, errors, prompts, remote, retrying, spend, user_keys
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.work import Work
 
 STRUCTURED = "/v1/structured"
@@ -40,6 +43,9 @@ SECONDS = 60.0
 SPOKEN, TALK = "/v1/speech-to-speech", "talk"
 # How long a conversation that is being ended waits for the gateway's last report of what it cost.
 LAST_REPORT_SECONDS = 5.0
+# The header that names a request to the gateway, which keeps the id on its cost record and its log. An id the gateway
+# does not accept is replaced with one of its own, which its answer gives.
+REQUEST_ID = "X-Request-Id"
 # What a close of the gateway's socket means as the status its HTTP routes answer with, which is how a failure
 # is told apart everywhere else (outside.classify). Any other close is the gateway or the provider failing.
 CLOSES = {4400: 400, 4401: 401, 4403: 403, 4408: 408, 4429: 429}
@@ -79,10 +85,13 @@ class Answer:
     data: dict[str, Any]
     # The model that was asked, as engine:model.
     model: str
-    # What the call cost, as the gateway said it.
+    # What the request cost, as the gateway said it: every provider call it made, one that failed before the model
+    # that answered included. A caller takes the cost from here, never from `raw`.
     usd: str
-    # The gateway's whole answer, for a caller that reads more of it: its token counts, its request id.
+    # The gateway's whole answer, for a caller that reads more of it, such as its token counts.
     raw: dict[str, Any]
+    # Which call answered: the gateway's id for it, and the model with its exact version.
+    call: CallProvenance = CallProvenance()
 
 
 def then(err: errors.MuxxyError, again: str) -> str:
@@ -160,6 +169,8 @@ async def ask(
         raise NoModel(f"The {job} job has no model to ask.", "A sysadmin picks one under Configuration, AI models.")
     _checked(work, purpose or job)
     url, key = _gateway()
+    uses = [use for p in (system, prompt) if isinstance(p, prompts.Prompt) for use in p.uses]
+    tries = _Tries(work, purpose or job, model, uses)
     body = {
         "engine": engine,
         "model": name,
@@ -183,38 +194,79 @@ async def ask(
                 timeout=timeout,
                 repeat=retrying.always if repeat else None,
                 policy=policy,
+                each_try=tries,
             ) as gateway:
                 result = await gateway.post(STRUCTURED, json=body, headers=headers)
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so the model was not asked.") from err
     except remote.Refused as err:
         raise _refused(err) from err
-    cost = str(result.get("usd_cost") or "0") if isinstance(result, dict) else "0"
-    spend.record(
-        work,
-        purpose or job,
-        cost,
-        model,
-        [use for p in (system, prompt) if isinstance(p, prompts.Prompt) for use in p.uses],
-    )
     data = result.get("data") if isinstance(result, dict) else None
     if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
         finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
         raise AiError(f"The model did not finish ({finish}).", finish=str(finish or ""))
-    return Answer(data=data, model=model, usd=cost, raw=result)
+    return Answer(data=data, model=model, usd=tries.usd, raw=result, call=tries.call)
 
 
 def _text(given: str | prompts.Prompt) -> str:
     return given.text if isinstance(given, prompts.Prompt) else given
 
 
-def _code(body: str) -> str:
-    """The gateway's own error code in its failed answer, such as `provider_error`; empty when it holds none."""
+def _told(body: str) -> dict[str, Any]:
+    """The fields of the gateway's failed answer; none when it is not a JSON object."""
     try:
         found = json.loads(body)
     except ValueError:
-        return ""
-    code = found.get("error") if isinstance(found, dict) else None
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _usd(told: Any) -> str:
+    """What a request cost, from the gateway's answer or its failed answer: every provider call it made
+    (`usd_total`), or the answering call alone (`usd_cost`) when one of them has no known price. "0" for neither."""
+    given = told if isinstance(told, dict) else {}
+    usd = given.get("usd_total")
+    if usd is None:
+        usd = given.get("usd_cost")
+    return str(usd) if spend.amount(usd) else "0"
+
+
+class _Tries:
+    """The tries of one model call, as they are sent (remote.EachTry). Each goes under an id of its own, since the
+    gateway keeps one record for each request, and leaves one row whatever came of it: a provider can charge for a try
+    that then fails. A try that never left leaves none. The spend limits are checked again before each try after the
+    first, since the one before it can have cost money.
+
+    purpose: what the spend limits count it as. model: the model on its row; none is the engine the answer names.
+    used: the prompts on its row."""
+
+    def __init__(self, work: Work, purpose: str, model: str = "", used: list[str] | None = None) -> None:
+        self.work, self.purpose, self.model, self.used = work, purpose, model, used
+        # The id of the last try, what it cost and which call it was: the answer's own, once there is one.
+        self.sent, self.usd, self.call = "", "0", CallProvenance()
+
+    def headers(self) -> dict[str, str]:
+        if self.sent:
+            spend.allow(self.work, self.purpose)
+        self.sent = uuid.uuid4().hex
+        return {REQUEST_ID: self.sent}
+
+    def ended(self, sent: dict[str, str], answer: Any, headers: dict[str, str]) -> None:
+        told, status = answer if isinstance(answer, dict) else {}, spend.ANSWERED
+        # A failure's body can name the engine that failed. With an error in it, no model answered.
+        if isinstance(answer, remote.Refused):
+            told, status = {"error": "", **_told(answer.body)}, spend.FAILED
+        elif isinstance(answer, remote.Unreachable):
+            told, status = {"error": ""}, spend.LOST
+        self.usd = _usd(told)
+        self.call = call_provenance.of_gateway(told, headers.get(REQUEST_ID.lower()) or sent[REQUEST_ID])
+        model = self.model or call_provenance.identifier(told.get("engine"))
+        spend.record(self.work, self.purpose, self.usd, model, self.used, status=status, call=self.call)
+
+
+def _code(body: str) -> str:
+    """The gateway's own error code in its failed answer, such as `provider_error`; empty when it holds none."""
+    code = _told(body).get("error")
     return code if isinstance(code, str) and code.isidentifier() else ""
 
 
@@ -268,7 +320,9 @@ async def embed(
     found: list[list[float]] = []
     try:
         with work.run():
-            async with remote.connect("gateway", url, transport=transport, repeat=retrying.always) as gateway:
+            async with remote.connect(
+                "gateway", url, transport=transport, repeat=retrying.always, each_try=_Tries(work, job, model)
+            ) as gateway:
                 for start in range(0, len(texts), EMBED_MOST):
                     batch = texts[start : start + EMBED_MOST]
                     result = await gateway.post(
@@ -277,7 +331,6 @@ async def embed(
                         headers={**remote.bearer(key), user_keys.WORKFLOW_HEADER: spend.workflow(job)},
                     )
                     result = result if isinstance(result, dict) else {}
-                    spend.record(work, job, str(result.get("usd_cost") or "0"), model)
                     vectors = sorted(result.get("vectors") or [], key=lambda v: v["index"])
                     if len(vectors) != len(batch):
                         raise AiError(f"The HTTP Gateway returned {len(vectors)} vectors for {len(batch)} texts.")
@@ -304,17 +357,16 @@ async def hear(work: Work, audio: bytes, mime_type: str, *, transport: httpx.Asy
     body = {"audio_base64": base64.b64encode(audio).decode("ascii"), "mime_type": mime_type}
     try:
         with work.run():
-            async with remote.connect("gateway", url, remote.bearer(key), transport=transport) as gateway:
-                result = await gateway.post(
-                    HEARD, json=body, headers={user_keys.WORKFLOW_HEADER: spend.workflow(SPEECH)}
-                )
+            async with remote.connect(
+                "gateway", url, remote.bearer(key), transport=transport, each_try=_Tries(work, SPEECH)
+            ) as gateway:
+                headers = {user_keys.WORKFLOW_HEADER: spend.workflow(SPEECH)}
+                result = await gateway.post(HEARD, json=body, headers=headers)
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so nothing was written.") from err
     except remote.Refused as err:
         raise _refused(err, told=False) from err
-    result = result if isinstance(result, dict) else {}
-    spend.record(work, SPEECH, str(result.get("usd_cost") or "0"), str(result.get("engine") or ""))
-    return str(result.get("text") or "").strip()
+    return str(result.get("text") or "").strip() if isinstance(result, dict) else ""
 
 
 class Conversation:
@@ -325,6 +377,9 @@ class Conversation:
     What it costs is recorded as it grows, at each of the gateway's reports, so the spend limits count a
     conversation while it runs, and one that is cut off loses only what it cost since its last report. A limit
     reached at a report ends the conversation, and `stopped` then holds the limit's own error.
+
+    Each of its rows names the one request it is. One that failed or was lost leaves a row that says so, and so does
+    one that ended with nothing to pay.
     """
 
     def __init__(
@@ -338,6 +393,8 @@ class Conversation:
         self.work, self.model, self.system = work, model, system
         # The gateway's id for it, once it has started, and what it has cost so far.
         self.id, self.usd = "", Decimal(0)
+        # Which call it is, from the gateway's first frame.
+        self.call = CallProvenance()
         # Why Muxxy ended it, when it did: a spend limit that was reached, or totals it could not read.
         self.stopped: errors.MuxxyError | None = None
         self._start, self._transport = start, transport
@@ -346,6 +403,8 @@ class Conversation:
         # The gateway's own word on why it failed, which comes just before it closes the socket.
         self._error: dict[str, Any] = {}
         self._over = False
+        # Whether it has a row, and whether what became of it is recorded.
+        self._recorded = self._settled = False
 
     async def __aenter__(self) -> Conversation:
         """Opens it. Raises as `converse` says."""
@@ -356,16 +415,18 @@ class Conversation:
             )
         _checked(self.work, TALK)
         url, key = _gateway()
+        tries = _Tries(self.work, TALK, self.model, list(self.system.uses))
         try:
             with self.work.run():
                 gateway = await self._open.enter_async_context(
-                    remote.connect("gateway", url, remote.bearer(key), transport=self._transport)
+                    remote.connect("gateway", url, remote.bearer(key), transport=self._transport, each_try=tries)
                 )
                 self._socket = await self._open.enter_async_context(
                     gateway.socket(
                         SPOKEN, headers={user_keys.JOB_HEADER: TALK, user_keys.WORKFLOW_HEADER: spend.workflow(TALK)}
                     )
                 )
+            self.call = CallProvenance(request_id=tries.sent)
             await self.send(
                 {
                     "type": "session.start",
@@ -391,6 +452,8 @@ class Conversation:
             if not self._over:
                 await self.end()
         finally:
+            # Ended, and the gateway never said so.
+            self._settle(spend.LOST)
             await self._open.aclose()
 
     async def send(self, frame: bytes | dict[str, Any]) -> None:
@@ -403,8 +466,10 @@ class Conversation:
         try:
             await self._socket.send(frame if isinstance(frame, bytes) else json.dumps(frame))
         except remote.Unreachable as err:
+            self._settle(spend.LOST)
             raise _lost() from err
         except remote.Refused as err:
+            self._settle(spend.FAILED)
             raise self._closed(err) from err
 
     async def end(self) -> None:
@@ -425,12 +490,15 @@ class Conversation:
             raw = await self._socket.receive()
         except remote.Unreachable as err:
             self._over = True
+            self._settle(spend.LOST)
             raise _lost() from err
         except remote.Refused as err:
             self._over = True
+            self._settle(spend.FAILED)
             raise self._closed(err) from err
         if raw is None:
             self._over = True
+            self._settle(spend.ANSWERED)
             raise StopAsyncIteration
         if isinstance(raw, bytes):
             return raw
@@ -443,6 +511,7 @@ class Conversation:
         kind = frame.get("type")
         if kind == "session.started":
             self.id = str(frame.get("session_id") or "")
+            self.call = call_provenance.of_gateway(frame, self.call.request_id)
         elif kind == "usage":
             await self._count(frame, check=True)
         elif kind == "session.ended":
@@ -456,7 +525,7 @@ class Conversation:
         spend limit, or when the totals cannot be read, since a call whose limit cannot be checked is not made."""
         total = spend.amount(usage.get("usd_cost"))
         if total > self.usd:
-            spend.record(self.work, TALK, total - self.usd, self.model, list(self.system.uses))
+            self._record(total - self.usd, spend.ANSWERED)
             self.usd = total
         if not check or self.stopped is not None:
             return
@@ -465,6 +534,17 @@ class Conversation:
         except (spend.OverLimit, errors.Fault) as err:
             self.stopped = err
             await self.send({"type": "session.end"})
+
+    def _record(self, usd: Decimal, status: str) -> None:
+        self._recorded = True
+        uses = list(self.system.uses)
+        spend.record(self.work, TALK, usd, self.model, uses, status=status, call=self.call)
+
+    def _settle(self, status: str) -> None:
+        """Records what became of it, once: the first word on it stands. Its reports already recorded what it cost."""
+        if not self._settled and (status != spend.ANSWERED or not self._recorded):
+            self._record(Decimal(0), status)
+        self._settled = True
 
     def _closed(self, err: remote.Refused) -> AiError:
         """The error for a close the gateway gave with a failure, worded from its own `error` frame."""

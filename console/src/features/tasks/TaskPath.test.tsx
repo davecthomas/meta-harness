@@ -139,7 +139,7 @@ test("a box's hover adds what the box does not show: a review's summary and find
     ...EVENTS.slice(0, 3),
     ev("plan_updated", 4, { steps: [{ step: "List the refs", status: "done" }, { step: "Wire the picker", status: "in_progress" }] }, "t:run-1"),
     ...EVENTS.slice(3, 9),
-    ev("review_submitted", 16, { summary: "The picker works, but a typed name is accepted unchecked.", findings: [{ path: "console/src/x.tsx", line: 42, body: "Refuse a name the list lacks." }] }, "t:run-2"),
+    ev("review_submitted", 16, { summary: "The picker works, but a typed name is accepted unchecked.", findings: [{ path: "console/src/x.tsx", line: 42, body: "Refuse a name the list lacks." }, { path: "console/src/y.tsx", line: 7, body: "`pick` drops the last name.", problem: "The last name is missing." }] }, "t:run-2"),
     ...EVENTS.slice(9),
   ];
   const path = steps(events);
@@ -152,6 +152,7 @@ test("a box's hover adds what the box does not show: a review's summary and find
   const review = text("t:run-2");
   expect(review).toContain("The picker works, but a typed name is accepted unchecked.");
   expect(review).toContain("console/src/x.tsx:42: Refuse a name the list lacks.");
+  expect(review).toContain("console/src/y.tsx:7: The last name is missing.");
   expect(review).toContain("Click to open round 1 in Reviews.");
   expect(review).not.toContain("t:run-2");
   expect(review).not.toContain("harness:pi-review");

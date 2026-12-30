@@ -5,6 +5,8 @@ import { MemoryRouter, RouterProvider, createMemoryRouter } from "react-router-d
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import type { Goal, GoalPlan as Plan, PlanDraft, PlanItem } from "../../api";
+import { forget } from "../../data";
+import { dateTimeWithZone } from "../../display";
 import { planSentence, tasksOf } from "./PlanReview";
 import { theme } from "../../theme";
 import { ApprovedPlan, GoalPlan, inOrder, splitBody, plannedIn, planningFor, stagesOf } from "./GoalPlan";
@@ -1074,6 +1076,8 @@ function approvedServing(top: Partial<Plan>, issues: object[]) {
 
 const MERGED = { ref: "jira:VL-1", repo: "o/a", state: "closed", depends_on: [], refused_reason: null, task_id: "t-9", task_status: "closed", shown: "closed", task_status_reason: null, pr_url: "https://github.com/o/a/pull/1822", pr_state: "merged" };
 
+const PROVENANCE = { model_version: "claude-opus-5-5-20260115", model: "claude-opus-5-5", provider: "anthropic", at: "2026-12-26T15:04:05Z", request_id: "0b3f8c1d2e4a", fell_back: false };
+
 test("an approved version's line says who approved it and when, and a version not approved keeps its line", async () => {
   approvedServing({ approved_by: "Muxxy", approved_version: 1 }, []);
   const { unmount } = render(
@@ -1092,11 +1096,50 @@ test("an approved version's line says who approved it and when, and a version no
   expect(kept.textContent).not.toContain("Approved");
 });
 
+test.each([
+  ["planned", "Version 1The planning run"],
+  // The planner's fix is saved when a person accepts it, which can be long after the call that wrote it.
+  ["suggested", `Version 1 · ${dateTimeWithZone("2026-11-10T10:00:00Z")}The planning run`],
+] as const)("a %s version not approved shows its own time only when the call's time below does not stand for it", async (source, line) => {
+  const plan = { ...OVER_ISSUES().plan!, source, task_id: "t-plan", created_at: "2026-11-10T10:00:00Z", provenance: PROVENANCE };
+  approvedServing({ approved_at: null, approved_by: null, approved_version: null, status: "planning", plan }, []);
+  render(
+    <MantineProvider theme={theme}><MemoryRouter><GoalPlan goal={JIRA_GOAL} onApproved={() => undefined} embedded /></MemoryRouter></MantineProvider>,
+  );
+  expect((await screen.findByTestId("plan-version-line")).textContent).toBe(line);
+  expect(screen.getByTestId("model-call").textContent).toContain(dateTimeWithZone(PROVENANCE.at));
+});
+
+test.each([
+  ["on the Plan tab", (goal: Goal) => <GoalPlan goal={goal} onApproved={() => undefined} embedded />, "plan-version-line"],
+  ["on a page of its own", (goal: Goal) => <GoalPlan goal={goal} onApproved={() => undefined} />, "goal-plan"],
+  ["once approved", (goal: Goal) => <ApprovedPlan goal={goal} />, "approved-plan"],
+])("a plan names the exact model version that wrote it, when, and the request ID %s, and nothing when that is not known", async (where, drawn, part) => {
+  const goal = { ...JIRA_GOAL, status: "active" } as Goal;
+  const plan = OVER_ISSUES().plan!;
+  for (const provenance of [PROVENANCE, null]) {
+    approvedServing({ approved_by: "Muxxy", approved_version: 1, plan: { ...plan, provenance } }, []);
+    const { unmount } = render(<MantineProvider theme={theme}><MemoryRouter>{drawn(goal)}</MemoryRouter></MantineProvider>);
+    if (part === "goal-plan") await screen.findAllByText(/Version 1/);
+    else await screen.findByTestId(part);
+    const calls = screen.queryAllByTestId("model-call").map((call) => call.textContent);
+    expect(calls, where).toEqual(provenance ? [`claude-opus-5-5-20260115${dateTimeWithZone(PROVENANCE.at)}Request ID 0b3f8c1d2e4a`] : []);
+    unmount();
+    forget();
+  }
+});
+
 test("the approved plan view names who approved it", async () => {
   approvedServing({ approved_by: "dave", approved_version: 1 }, []);
   render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
   const section = await screen.findByTestId("approved-plan");
   expect(section.textContent).toContain("Plan version 1, approved by dave, ");
+});
+
+test("the approved plan view names the connected app it was approved through", async () => {
+  approvedServing({ approved_by: "dave", approved_by_app: "Claude", approved_version: 1 }, []);
+  render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+  expect((await screen.findByTestId("approved-plan")).textContent).toContain("Plan version 1, approved by dave, using Claude, ");
 });
 
 test("a kept issue whose task merged shows its state now and links to its task and pull request, with the reason under Details", async () => {

@@ -44,15 +44,18 @@ def secrets() -> tuple[Setting, ...]:
 
 
 AI_MODELS_CONFIG = Setting("AI_MODELS_CONFIG")
+ANTHROPIC_API_KEY = Setting("ANTHROPIC_API_KEY", secret=True)
 EGRESS_PROXY_CONTAINER = Setting("EGRESS_PROXY_CONTAINER", "mh-egress-proxy")
 FAKE_FIRST_REVIEW = Setting("FAKE_FIRST_REVIEW", "clean")
 FAKE_GATEWAY_GRANTS = Setting("FAKE_GATEWAY_GRANTS")
 FAKE_TURN_SECONDS = Setting("FAKE_TURN_SECONDS", "2")
 GATEWAY_API_KEY = Setting("GATEWAY_API_KEY", secret=True)
 # The HTTP Gateway's cost file, its HTTP_COST_LOG_PATH on the VM (deploy/vm/units/mh-gateway@.service): the Costs page
-# reads the model calls no event records from it (costs/gateway_source.py). Elsewhere there is no such file.
+# counts Muxxy's calls from before their rows counted by it (costs/gateway_source.py, which says when this can go).
+# Elsewhere there is no such file.
 MH_GATEWAY_COST_LOG = Setting("MH_GATEWAY_COST_LOG", "/var/lib/meta-harness/gateway/cost-events.jsonl")
 GATEWAY_URL = Setting("GATEWAY_URL")
+GOOGLE_GEMINI_API_KEY = Setting("GOOGLE_GEMINI_API_KEY", secret=True)
 HARNESS_DIR = Setting("HARNESS_DIR")
 HARNESS_IMAGE = Setting("HARNESS_IMAGE", "harness-pi:dev")
 HARNESS_PROFILES = Setting("HARNESS_PROFILES")
@@ -64,8 +67,6 @@ MH_ADDED_SERVERS = Setting("MH_ADDED_SERVERS")
 # Where the cost service reads the Google Cloud bill: <project>.<dataset>, or a table or view in one. Unset, there is
 # no cloud cost to read. A deployment sets it at boot (deploy/vm/boot.sh, deploy/README.md).
 MH_BILLING_EXPORT_TABLE = Setting("MH_BILLING_EXPORT_TABLE")
-# The edge forwards room requests here. The worker sends offers and notes to the same service.
-MH_CHATROOM_URL = Setting("MH_CHATROOM_URL", "http://127.0.0.1:8305")
 MH_COMMIT = Setting("MH_COMMIT")
 MH_CONSOLE_ADMINS = Setting("MH_CONSOLE_ADMINS")
 MH_CONSOLE_DEV_IDENTITY = Setting("MH_CONSOLE_DEV_IDENTITY")
@@ -110,6 +111,7 @@ MH_TASKS_URL = Setting("MH_TASKS_URL")
 MH_TASK_API_KEY = Setting("MH_TASK_API_KEY", secret=True)
 MH_VERSION = Setting("MH_VERSION")
 MH_ZONE = Setting("MH_ZONE")
+OPENAI_API_KEY = Setting("OPENAI_API_KEY", secret=True)
 RUNS_DIR = Setting("RUNS_DIR")
 # The most disk, in GB, one run may use: its workspace and reads, and what its container writes (disk_watch.py).
 RUN_DISK_LIMIT_GB = Setting("RUN_DISK_LIMIT_GB", "10")
@@ -118,3 +120,4 @@ SANDBOX_HEARTBEAT_SECONDS = Setting("SANDBOX_HEARTBEAT_SECONDS", "2")
 TEMPORAL_ADDRESS = Setting("TEMPORAL_ADDRESS", "localhost:7233")
 TEMPORAL_NAMESPACE = Setting("TEMPORAL_NAMESPACE", "default")
 TEMPORAL_UI_URL = Setting("TEMPORAL_UI_URL", "http://localhost:8233")
+TYPESAFE_API_KEY = Setting("TYPESAFE_API_KEY", secret=True)

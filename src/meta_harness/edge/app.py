@@ -72,7 +72,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from meta_harness import access_levels, auth, console_links, fallback, said
+from meta_harness import access_levels, auth, console_links, fallback, said, spoken
 from meta_harness import __version__, remote, retrying
 from meta_harness.edge import added_servers
 from meta_harness.edge.directory import Directory
@@ -94,6 +94,8 @@ from meta_harness import environment
 from meta_harness import inbound
 from meta_harness import user_keys
 from meta_harness.edge import talk
+from meta_harness.edge import connect_goals, connect_mcp, connect_oauth, connect_plans, connect_progress
+from meta_harness.edge import connect_tokens, connect_tools
 
 log = logging.getLogger("meta_harness.edge")
 
@@ -143,7 +145,6 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/reviewers", "MH_TASKS_URL", "http://127.0.0.1:8302"),
     ("/v1/events", "MH_EVENTS_URL", "http://127.0.0.1:8301"),
     ("/v1/kill-switch", environment.MH_SCHEDULER_URL.name, environment.MH_SCHEDULER_URL.default),
-    ("/v1/chatroom", environment.MH_CHATROOM_URL.name, environment.MH_CHATROOM_URL.default),
 ]
 # A deploy restarts each service for a few seconds. A request that cannot connect is tried again for this
 # long: a refused connection means the service never saw it, so even a change is safe to send again.
@@ -186,8 +187,8 @@ def sysadmins_from_env() -> set[str]:
 
 # Calls only a control-plane service makes. The edge forwards with its service key, so it refuses these from a
 # browser: appending events (which would forge the audit record and a goal's counted spend), setting a task's
-# status, recovery or drive, and reading a document fix's seed, the whole document its run service commits.
-SERVICE_ONLY_TASK_CALLS = ("status", "recover", "drive", "name", "seed")
+# status, recovery, drive or text, and reading a document fix's seed, the whole document its run service commits.
+SERVICE_ONLY_TASK_CALLS = ("status", "recover", "drive", "name", "seed", "text")
 # How soon a console is told to ask again while the edge has not yet read who may use it.
 NOT_READY_RETRY_SECONDS = 2
 
@@ -213,9 +214,6 @@ def forwarded_path(request: Request) -> str:
 
 def service_only(method: str, path: str) -> bool:
     """Whether a request is one only a control-plane service may make, never a browser."""
-    # Only the worker can ask for an offer or send a note from a run.
-    if path in ("/v1/chatroom/offer", "/v1/chatroom/notes"):
-        return True
     if path == "/v1/events" or path.startswith("/v1/events/"):
         return method in WRITE_METHODS
     # Submitting a task names its repo, which the run service clones and pushes to. Only the planner does it.
@@ -239,8 +237,6 @@ def target_for(path: str) -> str | None:
         return (environment.MH_PLANNER_URL() or "http://127.0.0.1:8303").rstrip("/")
     for prefix, env, default in ROUTES:
         if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
-            if env == environment.MH_CHATROOM_URL.name:
-                return fallback.address(environment.MH_CHATROOM_URL).rstrip("/")
             return environment.by_name(env, default).rstrip("/")
     return None
 
@@ -388,6 +384,21 @@ def new_ticket(who: str, key: str, now: float | None = None, scope: str = STREAM
     return jwt.encode(claims, key, algorithm="HS256")
 
 
+NEEDS_SIGN_IN = "A conversation needs a signed-in person."
+KEEPS_ITS_VIEW = "The conversation runs under the view it opened with (voice-pages.md)."
+ONLY_CONSOLE = "Only the console and the probes call it."
+PASSES_ON = "It passes a request to another service or serves the console. The words belong on the routes it reaches."
+NO_EDGE_CLIENT = "The planner has no client for the edge, so a spoken request cannot reach it."
+NO_EDGE_CLIENT_PAGES = (
+    "The planner has no client for the edge. A person reaches it by opening its page, which the page catalog holds."
+)
+
+
+def _unspoken(why: str) -> dict[str, Any]:
+    """The `openapi_extra` of an edge route that has no words, with the reason."""
+    return spoken.route(spoken.Unspoken(why))
+
+
 def create_app(
     dist: Path | None = None,
     operators: set[str] | None = None,
@@ -405,8 +416,6 @@ def create_app(
     directory: Directory | None = None,
     sysadmins: set[str] | None = None,
 ) -> FastAPI:
-    # Check the address at startup without making sign-in depend on a running Chatroom.
-    fallback.address(environment.MH_CHATROOM_URL)
     # A bad list of the servers that hold only task sandboxes falls back to none and is logged (fallback.py).
     added_servers.there()
     app_dir = dist or REPO_ROOT / "console" / "dist"
@@ -519,7 +528,7 @@ def create_app(
     # Added last, so it is outermost: it compresses a JSON answer for a browser that takes it, and leaves a stream.
     app.add_middleware(GZipMiddleware, exclude_content_types=("text/event-stream",))
 
-    def signed_in(request: Request) -> tuple[str, JSONResponse | None]:
+    def signed_in(request: Request) -> tuple[str, Response | None]:
         """Who is asking, and the refusal to send when they may not. With Google sign-in on, only a
         valid session counts; locally, MH_CONSOLE_DEV_IDENTITY names the operator."""
         if verify is not None:
@@ -532,11 +541,16 @@ def create_app(
             who = local_identity
             if not who:
                 return "", JSONResponse({"detail": "nobody is signed in: set MH_CONSOLE_DEV_IDENTITY"}, status_code=401)
+        return who, on_the_list(who)
+
+    def on_the_list(who: str) -> Response | None:
+        """The refusal for a person the user list does not let in, or None for one it does. Asked on every
+        request, so a person taken off the list is refused at once, whatever they still hold."""
         if not users.ready():
-            return who, not_ready()
+            return not_ready()
         if not users.allowed(who):
-            return who, private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
-        return who, None
+            return private(JSONResponse({"detail": NOT_LISTED.format(who=who)}, 403))
+        return None
 
     def not_ready() -> Response:
         """The edge has not read the console's users yet, as on a fresh instance while the planner restarts.
@@ -567,13 +581,15 @@ def create_app(
             return private(JSONResponse({"detail": detail}, status_code=403))
         return None
 
-    @app.get("/auth/config")
+    @app.get("/auth/config", openapi_extra=_unspoken(ONLY_CONSOLE))
     def auth_config() -> Response:
         # The version and commit are public: the sign-in footer shows them, and /v1/version needs a session.
         body = {"google_client_id": client_id or None, "version": __version__, "commit": deployed_commit()}
+        # Where an AI app connects, for Settings to show: null where it is the address the console was opened at.
+        body["mcp_address"] = connect_oauth.addresses(origins).resource if origins else None
         return private(JSONResponse(body))
 
-    @app.post("/auth/google")
+    @app.post("/auth/google", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_in(request: Request, credential: str = Body(embed=True)) -> Response:
         refused = foreign(request)
         if refused:
@@ -619,8 +635,8 @@ def create_app(
         return issue
 
     # Where to open the live event stream, or a conversation with Muxxy, and the ticket that opens it.
-    app.post("/auth/stream-ticket")(ticket_for(STREAM))
-    app.post("/auth/talk-ticket")(ticket_for(talk.SCOPE))
+    app.post("/auth/stream-ticket", openapi_extra=_unspoken(ONLY_CONSOLE))(ticket_for(STREAM))
+    app.post("/auth/talk-ticket", openapi_extra=_unspoken(ONLY_CONSOLE))(ticket_for(talk.SCOPE))
 
     def admit(ticket: str) -> dict[str, str]:
         """The headers the planner is sent for the person a talk ticket names: who they are and their role, as on
@@ -657,17 +673,38 @@ def create_app(
             )
         await talk.carry(await inbound.accept(websocket), admit, planner)
 
-    @app.post("/auth/logout")
+    if verify is not None and signing_key and origins:
+        # An AI app signs in as a person (docs/specs/connect-apps.md). With no Google sign-in there is no session
+        # to allow an app from and no key to sign its tokens with, so there are no such routes.
+        signer, connections = connect_tokens.Signer(signing_key), connect_oauth.Connections(planner, key)
+        connect_oauth.register(app, signer, connections, origins, signed_in, foreign)
+        app_signs_in = (signer, connections, connect_oauth.addresses(origins))
+        tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), app_signs_in)
+        as_person = connect_tools.AsThePerson(planner, key)
+        connect_goals.add(tools, as_person, connections, origin)
+        connect_plans.add(tools, as_person, origin)
+        connect_progress.add(tools, as_person, origin)
+    elif verify is None:
+        # A local stack: the tools answer as the console does, as MH_CONSOLE_DEV_IDENTITY, and count no goals.
+        tools = connect_mcp.register(app, origins, on_the_list, lambda who: role_of(who, ""), None, local_identity)
+        as_person = connect_tools.AsThePerson(planner, key)
+        connect_goals.add(tools, as_person, None, origin)
+        connect_plans.add(tools, as_person, origin)
+        connect_progress.add(tools, as_person, origin)
+
+    @app.post("/auth/logout", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     def sign_out() -> Response:
         response = private(JSONResponse({"signed_out": True}))
         response.delete_cookie(SESSION_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
         return response
 
-    @app.get("/health")
+    @app.get(
+        "/health", openapi_extra=spoken.route(spoken.Unspoken("Only probes call it, to see that the edge answers."))
+    )
     def health() -> dict:
         return {"status": "ok"}
 
-    @app.get("/v1/me")
+    @app.get("/v1/me", openapi_extra=_unspoken(NO_EDGE_CLIENT))
     def me(request: Request) -> Response:
         who, denied = signed_in(request)
         if denied:
@@ -687,7 +724,7 @@ def create_app(
             found["view"] = "sysadmin" if role == access_levels.ADMIN else role
         return private(JSONResponse(found))
 
-    @app.post("/auth/view")
+    @app.post("/auth/view", openapi_extra=_unspoken(KEEPS_ITS_VIEW))
     def view(request: Request, to: str = Body(embed=True, alias="as")) -> Response:
         """A sysadmin switches between the console as a regular user ("user") or a Muxxy dev ("muxxy_dev") sees it and
         their own ("sysadmin"). The session is replaced by one that says which, and ends when the old one would
@@ -732,7 +769,7 @@ def create_app(
         )
         return response
 
-    @app.get("/v1/version")
+    @app.get("/v1/version", openapi_extra=_unspoken(NO_EDGE_CLIENT))
     def version(request: Request) -> Response:
         """What runs: the version every shipping pull request bumps, and the commit, which tells apart deployments
         of one version. MH_COMMIT is the deployed commit; locally, the checkout's."""
@@ -743,7 +780,7 @@ def create_app(
             return refused
         return private(JSONResponse({"version": __version__, "commit": deployed_commit()}))
 
-    @app.get("/v1/admin/logs")
+    @app.get("/v1/admin/logs", openapi_extra=_unspoken(NO_EDGE_CLIENT_PAGES))
     async def admin_logs(
         request: Request,
         unit: str | None = None,
@@ -794,7 +831,7 @@ def create_app(
             )
         )
 
-    @app.get("/v1/admin/deploys")
+    @app.get("/v1/admin/deploys", openapi_extra=_unspoken(NO_EDGE_CLIENT_PAGES))
     def deploys(request: Request) -> Response:
         """What is deployed: the commit the release stack deployed to the VM and the edge, and the edge's revision.
         Where it runs is /v1/admin/cloud's, which fewer people read."""
@@ -813,7 +850,7 @@ def create_app(
             )
         )
 
-    @app.get("/v1/admin/cloud")
+    @app.get("/v1/admin/cloud", openapi_extra=_unspoken(ONLY_CONSOLE))
     def cloud(request: Request) -> Response:
         """Where the deployment runs: its Google Cloud project, region and zone, and its servers that hold only task
         sandboxes, for the Google Cloud page's links."""
@@ -833,7 +870,11 @@ def create_app(
             )
         )
 
-    @app.api_route("/v1/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+    @app.api_route(
+        "/v1/{rest:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        openapi_extra=_unspoken(PASSES_ON),
+    )
     async def forward(request: Request, rest: str) -> Response:
         # Off the event loop: the check may read the users from the planner.
         who, denied = await asyncio.to_thread(signed_in, request)
@@ -982,8 +1023,8 @@ def create_app(
             background=BackgroundTask(response.aclose),
         )
 
-    @app.get("/privacy")
-    @app.get("/terms")
+    @app.get("/privacy", openapi_extra=_unspoken(NEEDS_SIGN_IN))
+    @app.get("/terms", openapi_extra=_unspoken(NEEDS_SIGN_IN))
     async def public_page(request: Request) -> Response:
         """The privacy policy or the terms of service, for anyone: Google's sign-in screen links to them, and a
         person reads them before they have an account. The planner holds the text and draws the page."""
@@ -1004,7 +1045,7 @@ def create_app(
             )
         return HTMLResponse(page, headers={"Cache-Control": "public, max-age=300"})
 
-    @app.get("/{path:path}")
+    @app.get("/{path:path}", openapi_extra=_unspoken(PASSES_ON))
     def console(path: str) -> Response:
         asset = (app_dir / path).resolve()
         if path and asset.is_file() and app_dir.resolve() in asset.parents:

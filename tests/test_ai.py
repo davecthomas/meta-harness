@@ -1,16 +1,25 @@
 """The one way Muxxy's services call an AI model (meta_harness.ai), its spend limits (meta_harness.spend), and
 the ratchet that keeps every caller on it."""
 
+import ast
+import contextlib
+import dataclasses
 import json
 import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
+import psycopg
 import pytest
+from psycopg.rows import dict_row
 
-from meta_harness import ai, db, errors, migrations, outside, prompts, spend
+import goal_rows
+from meta_harness import ai, db, errors, migrations, outside, prompts, retrying, spend
+from meta_harness.call_provenance import CallProvenance
+from meta_harness.tasks import store as tasks
 from meta_harness.work import Work
 
 pytestmark = pytest.mark.db
@@ -22,6 +31,27 @@ SCHEMA = {"type": "object", "properties": {"name": {"type": "string"}}}
 MINE = Work.for_deployment("a test")
 # Files that still call the gateway's structured route themselves. The list only shrinks: each moves to ai.ask.
 NOT_MOVED: set[str] = set()
+# Every read of a cost by the gateway's own name for it, outside ai.py: the file, and what it reads it from. Each is
+# Muxxy's own record of a cost, under the same name, but for the last.
+COST_READS = {
+    ("costs/model_source.py", "payload"),
+    ("costs/model_source.py", "passed"),
+    ("planner/overview.py", "passed"),
+    ("planner/overview.py", "report"),
+    ("tasks/spend.py", "payload"),
+    # The gateway's answer to the router's classifier call, which ai.py does not make: `task_routed` counts it.
+    ("run_service/owner_route.py", "found"),
+}
+# An answer each kind of call can read.
+ANSWERED = {
+    "finish_reason": "complete",
+    "data": {"name": "x"},
+    "vectors": [{"index": 0, "embedding": [0.5]}],
+    "text": "hi",
+    "engine": "openai",
+}
+# What each kind of call's row says it was for and names as its model.
+ROWS = {"ask": ("report", "openai:gpt-test"), "embed": ("embed", "openai:e"), "hear": ("speech", "openai")}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -54,6 +84,16 @@ async def _ask(transport, work: Work = MINE, job: str = "report", model: str = "
     return await ai.ask(work, job, model, "system", "prompt", SCHEMA, max_tokens=50, transport=transport)
 
 
+async def _call(kind: str, transport: httpx.MockTransport) -> None:
+    """One call of a kind in ROWS."""
+    if kind == "ask":
+        await _ask(transport)
+    elif kind == "embed":
+        await ai.embed(MINE, "embed", "openai:e", ["a"], transport=transport)
+    else:
+        await ai.hear(MINE, b"x", "audio/webm", transport=transport)
+
+
 async def test_a_call_is_signed_sent_once_and_its_cost_recorded():
     seen: list[httpx.Request] = []
     done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.0125"}
@@ -67,18 +107,235 @@ async def test_a_call_is_signed_sent_once_and_its_cost_recorded():
     )
 
 
-async def test_a_call_sends_a_prompts_text_and_its_cost_record_names_the_prompt(conn):
+@pytest.mark.parametrize("status", [200, 502])
+async def test_a_call_sends_a_prompts_text_and_its_cost_record_names_the_prompt(
+    conn: psycopg.Connection, status: int
+) -> None:
     seen: list[httpx.Request] = []
-    done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.01"}
     told = prompts.render("hello-v1")
+    transport = _answers({**ANSWERED, "usd_total": "0.01"}, seen, status)
 
-    await ai.ask(
-        MINE, "report", "openai:gpt-test", "system", told, SCHEMA, max_tokens=50, transport=_answers(done, seen)
-    )
+    with contextlib.nullcontext() if status == 200 else pytest.raises(ai.AiError):
+        await ai.ask(MINE, "report", "openai:gpt-test", "system", told, SCHEMA, max_tokens=50, transport=transport)
 
     assert json.loads(seen[0].content)["prompt"] == told.text
     (row,) = conn.execute("SELECT prompts FROM planner.model_spend").fetchall()
     assert row == ([f"hello-v1@{told.digest}"],)
+
+
+@pytest.mark.parametrize("status", [200, 400])
+@pytest.mark.parametrize("kind", ROWS)
+async def test_what_a_call_cost_counts_against_the_spend_limits_whether_it_answered_or_was_refused(
+    monkeypatch: pytest.MonkeyPatch, conn: psycopg.Connection, kind: str, status: int
+) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    with contextlib.nullcontext() if status == 200 else pytest.raises(ai.AiError, match="answered 400"):
+        await _call(kind, _answers({**ANSWERED, "usd_total": "1.00"}, status=status))
+    assert conn.execute("SELECT purpose, model FROM planner.model_spend").fetchall() == [ROWS[kind]]
+    seen: list[httpx.Request] = []
+    with pytest.raises(spend.OverLimit):
+        await _call(kind, _answers(ANSWERED, seen))
+    assert not seen
+
+
+@pytest.mark.parametrize("cost", [{}, {"usd_total": None}, {"usd_total": "0"}])
+@pytest.mark.parametrize("kind", ROWS)
+async def test_a_refused_call_that_cost_nothing_is_a_failed_call_at_no_cost(
+    conn: psycopg.Connection, kind: str, cost: dict
+) -> None:
+    with pytest.raises(ai.AiError, match="answered 400"):
+        await _call(kind, _answers({"error": "bad_request", "detail": "bad schema", **cost}, status=400))
+    assert conn.execute("SELECT status, usd FROM planner.model_spend").fetchall() == [(spend.FAILED, 0)]
+
+
+# What Gateway 3.7.0 says of a call beside its answer, and what a row and an answer's `call` keep of it.
+GATEWAYS_ID = "f" * 32
+SERVED = {
+    "request_id": GATEWAYS_ID,
+    "engine": "openai",
+    "model": "gpt-fallback",
+    "provider": "openai",
+    "provider_reported_model": "gpt-fallback-2026-11-02",
+    "provider_response_id": "resp_1",
+    "served_by_fallback": True,
+}
+KEPT = {
+    "request_id": GATEWAYS_ID,
+    "provider": "openai",
+    "model_version": "gpt-fallback-2026-11-02",
+    "served_by": "openai:gpt-fallback",
+    "response_id": "resp_1",
+    "fell_back": True,
+}
+NOT_KNOWN = dict.fromkeys(KEPT)
+
+
+def _kept(conn: psycopg.Connection) -> list[dict]:
+    """The rows the calls left, in the order they ended, without what every row has had from the start."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute("SELECT * FROM planner.model_spend ORDER BY at").fetchall()
+    return [{k: v for k, v in row.items() if k not in ("id", "at", "payer", "prompts")} for row in rows]
+
+
+def _in_turn(*answers: httpx.Response | Exception, sent: list[str] | None = None) -> httpx.MockTransport:
+    """A gateway that gives these answers one after another. sent: the id each request came under, read as it comes,
+    since each try of a call is the same request."""
+    left = iter(answers)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if sent is not None:
+            sent.append(request.headers[ai.REQUEST_ID])
+        answer = next(left)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call is tried again with no wait."""
+
+    async def no_wait(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(retrying, "_async_sleep", no_wait)
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "usd", "kept"),
+    [
+        (httpx.Response(200, json={**ANSWERED, **SERVED, "usd_total": "0.02"}), spend.ANSWERED, "0.02", KEPT),
+        # The answer came. What the feature makes of it is the feature's.
+        (httpx.Response(200, json={**SERVED, "finish_reason": "length"}), spend.ANSWERED, "0", KEPT),
+        # An older gateway names nothing of the call, so the id Muxxy sent stands.
+        (
+            httpx.Response(200, json={"finish_reason": "complete", "data": {}}),
+            spend.ANSWERED,
+            "0",
+            {"fell_back": False},
+        ),
+        (
+            httpx.Response(502, json={"error": "provider_error", "request_id": GATEWAYS_ID, "usd_total": "0.01"}),
+            spend.FAILED,
+            "0.01",
+            {"request_id": GATEWAYS_ID},
+        ),
+        # A failure whose body says nothing still has the id in its header.
+        (
+            httpx.Response(500, text="oops", headers={"X-Request-Id": GATEWAYS_ID}),
+            spend.FAILED,
+            "0",
+            {"request_id": GATEWAYS_ID},
+        ),
+        (httpx.ReadError("gone"), spend.LOST, "0", {}),
+    ],
+    ids=["answered", "answered-unfinished", "answered-older-gateway", "failed", "failed-header-only", "lost"],
+)
+async def test_a_call_keeps_which_call_it_was_what_became_of_it_and_what_it_was_about(
+    conn: psycopg.Connection, answer: httpx.Response | Exception, status: str, usd: str, kept: dict
+) -> None:
+    sent: list[str] = []
+    with contextlib.suppress(ai.AiError), spend.recorded_on("goal_update_written"):
+        done = await _ask(_in_turn(answer, sent=sent), work=MINE.on("g-1", "t-1").about("acme/web"))
+        assert done.call.request_id == {**{"request_id": sent[0]}, **kept}["request_id"]
+    assert _kept(conn) == [
+        {
+            **NOT_KNOWN,
+            "request_id": sent[0],
+            **kept,
+            "purpose": "report",
+            "model": "openai:gpt-test",
+            "usd": Decimal(usd),
+            "status": status,
+            "event": "goal_update_written",
+            "goal_id": "g-1",
+            "task_id": "t-1",
+            "repo": "acme/web",
+        }
+    ]
+
+
+@pytest.mark.parametrize("kind", ROWS)
+async def test_every_try_goes_under_its_own_id_and_leaves_its_own_row(
+    conn: psycopg.Connection, at_once: None, kind: str
+) -> None:
+    sent: list[str] = []
+    tried = [httpx.Response(503, json={"error": "provider_error", "usd_total": usd}) for usd in ("0.01", "0.02")]
+    await _call(kind, _in_turn(*tried, httpx.Response(200, json={**ANSWERED, "usd_total": "0.04"}), sent=sent))
+    await _call(kind, _in_turn(httpx.Response(200, json=ANSWERED), sent=sent))
+    assert len(set(sent)) == 4 and all(re.fullmatch(r"[0-9a-f]{32}", one) for one in sent)
+    rows = _kept(conn)
+    assert [row["request_id"] for row in rows] == sent
+    assert [row["status"] for row in rows] == [spend.FAILED, spend.FAILED, spend.ANSWERED, spend.ANSWERED]
+    assert sum(row["usd"] for row in rows) == Decimal("0.07")
+
+
+async def test_an_answer_names_the_try_that_gave_it_and_its_cost_alone(at_once: None) -> None:
+    refused = httpx.Response(503, json={"error": "provider_error", "request_id": "e" * 32, "usd_total": "0.01"})
+    answer = await _ask(_in_turn(refused, httpx.Response(200, json={**ANSWERED, **SERVED, "usd_total": "0.02"})))
+    assert answer.usd == "0.02"
+    assert {k: v for k, v in dataclasses.asdict(answer.call).items() if k != "at"} == KEPT
+
+
+@pytest.mark.parametrize("kind", ROWS)
+async def test_a_call_that_never_left_leaves_no_row(conn: psycopg.Connection, at_once: None, kind: str) -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no", request=request)
+
+    with pytest.raises(ai.AiError):
+        await _call(kind, httpx.MockTransport(down))
+    assert _kept(conn) == []
+
+
+async def test_a_row_holds_nothing_a_call_said(conn: psycopg.Connection) -> None:
+    """The prompt, the answer, a failure's text and the names of what a call is about stay out of its record, in every
+    field a gateway could put them in."""
+    secret = "Pelican budget is 40 million"
+    said = {"request_id": secret, "provider": secret, "provider_reported_model": secret, "provider_response_id": secret}
+    answered = {**ANSWERED, **said, "data": {"name": secret}, "engine": secret, "model": secret}
+    calls: list[CallProvenance] = []
+    for given in (
+        httpx.Response(200, json=answered),
+        httpx.Response(500, json={**said, "error": secret, "detail": secret}, headers={"X-Request-Id": secret}),
+        httpx.Response(500, text=secret),
+        httpx.ReadError(secret),
+    ):
+        work = MINE.on(secret, secret).about(secret)
+        with contextlib.suppress(ai.AiError), spend.recorded_on(secret):
+            done = await ai.ask(
+                work, "report", "openai:gpt-test", secret, secret, SCHEMA, max_tokens=50, transport=_in_turn(given)
+            )
+            assert done.data == {"name": secret}
+            calls.append(done.call)
+    # A transcription's row takes its model from the engine the gateway names, so that must read as a name too.
+    for given in (httpx.Response(200, json=answered), httpx.Response(500, json={**said, "engine": secret})):
+        with contextlib.suppress(ai.AiError):
+            await ai.hear(MINE, b"x", "audio/webm", transport=_in_turn(given))
+    rows = conn.execute("SELECT to_jsonb(m)::text FROM planner.model_spend m").fetchall()
+    assert len(rows) == 6 and len(calls) == 1
+    assert not [text for text in [*map(str, rows), *map(str, calls)] if "elican" in text]
+
+
+@pytest.mark.parametrize(
+    ("total", "answering", "counted"),
+    [
+        # Every provider call the request made, a failed one before the fallback answered included.
+        ("0.05", "0.02", "0.05"),
+        # One of them has no known price, so there is no total: the answering call alone.
+        (None, "0.02", "0.02"),
+        (None, None, "0"),
+        # A total of nothing is a total.
+        ("0", "0.02", "0"),
+    ],
+)
+async def test_an_answer_costs_every_provider_call_its_request_made(
+    conn: psycopg.Connection, total: str | None, answering: str | None, counted: str
+) -> None:
+    answer = await _ask(_answers({**ANSWERED, "usd_total": total, "usd_cost": answering}))
+    assert answer.usd == counted
+    assert conn.execute("SELECT usd FROM planner.model_spend").fetchall() == [(Decimal(counted),)]
 
 
 async def test_work_that_named_nobody_to_pay_makes_no_call():
@@ -100,6 +357,29 @@ async def test_a_call_over_a_spend_limit_is_not_made_and_says_how_to_raise_it(mo
     assert "A sysadmin can raise Cap on Muxxy's model calls in 24 hours" in str(raised.value)
     # Muxxy Health's button and the console's link open the field (spend.Limit fix_at, fix_field).
     assert (raised.value.fix_at, raised.value.fix_field) == ("config:advanced", "model_calls_day_usd")
+
+
+@pytest.mark.parametrize("kind", ROWS)
+async def test_a_failed_try_that_reaches_a_spend_limit_is_not_sent_again(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch, at_once: None, kind: str
+) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    sent: list[str] = []
+    failed = httpx.Response(503, json={"error": "provider_error", "usd_total": "1.00"})
+    with pytest.raises(spend.OverLimit):
+        await _call(kind, _in_turn(failed, httpx.Response(200, json=ANSWERED), sent=sent))
+    assert len(sent) == 1
+    assert [(row["status"], row["usd"]) for row in _kept(conn)] == [(spend.FAILED, Decimal("1.00"))]
+
+
+async def test_texts_embedded_in_batches_stop_at_a_spend_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    monkeypatch.setattr(ai, "EMBED_MOST", 1)
+    sent: list[str] = []
+    paid = httpx.Response(200, json={**ANSWERED, "usd_total": "1.00"})
+    with pytest.raises(spend.OverLimit):
+        await ai.embed(MINE, "embed", "openai:e", ["a", "b"], transport=_in_turn(paid, paid, sent=sent))
+    assert len(sent) == 1
 
 
 async def test_a_limit_covers_only_its_own_purposes(monkeypatch):
@@ -153,6 +433,46 @@ def test_personal_limits_count_one_payer_but_the_deployment_still_counts_everyon
     assert spend.over(bo, "draft").limit.name == "model calls"
 
 
+def test_a_shared_limit_counts_a_goal_its_reader_may_not_see(
+    monkeypatch: pytest.MonkeyPatch, conn: psycopg.Connection
+) -> None:
+    """The row rules hide Bo's goal from Ana's work. What it spent still counts when her request asks for a call."""
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    goal_id = goal_rows.insert(conn, "bo@example.com")
+    spend.record(Work.as_user("bo@example.com").on(goal_id), "report", "1.00")
+    ana = Work.from_request("ana@example.com", "user")
+    with ana.run(), pytest.raises(spend.OverLimit):
+        spend.allow(ana, "report")
+
+
+def test_a_user_reads_no_call_made_for_another_users_goal(conn: psycopg.Connection) -> None:
+    goals = {who: goal_rows.insert(conn, who) for who in ("ana@example.com", "bo@example.com")}
+    for who, goal_id in goals.items():
+        spend.record(Work.as_user(who).on(goal_id), "report", "0.01")
+
+    def read(work: Work) -> set[str]:
+        with db.session(work, autocommit=True) as held:
+            return {goal_id for (goal_id,) in held.execute("SELECT goal_id FROM planner.model_spend")}
+
+    assert read(Work.from_request("ana@example.com", "user")) == {goals["ana@example.com"]}
+    assert read(MINE) == set(goals.values())
+
+
+def test_a_call_for_a_task_is_a_call_for_its_goal(conn: psycopg.Connection) -> None:
+    """The row rules go by the goal, so a row that named the task alone would be every user's to read."""
+    goal_id = goal_rows.insert(conn, "bo@example.com")
+    new = tasks.NewTask(f"test:{uuid4().hex}", "acme/web", "bug", 0, "Save", "", ["make test"])
+    mine, _ = tasks.create(conn, "test", dataclasses.replace(new, goal_id=goal_id), internal=True)
+    alone, _ = tasks.create(conn, "test", dataclasses.replace(new, external_ref=f"{new.external_ref}-b"), internal=True)
+    for task_id in (mine["id"], alone["id"], "t-gone"):
+        spend.record(MINE.on(task_id=task_id), "report", "0.01")
+    assert conn.execute("SELECT task_id, goal_id FROM planner.model_spend ORDER BY at").fetchall() == [
+        (mine["id"], goal_id),
+        (alone["id"], None),
+        ("t-gone", None),
+    ]
+
+
 @pytest.mark.parametrize(
     ("system", "prompt", "schema"), [("長" * 400, "", {}), ("", "a" * 1000, {}), ("", "", {"description": "a" * 1000})]
 )
@@ -181,6 +501,15 @@ async def test_a_job_with_no_model_and_a_service_with_no_gateway_say_what_to_set
     monkeypatch.delenv("GATEWAY_URL")
     with pytest.raises(ai.NoModel, match="GATEWAY_URL"):
         await _ask(_answers({}))
+
+
+@pytest.mark.parametrize("missing", ["GATEWAY_URL", "GATEWAY_API_KEY"])
+def test_a_service_can_tell_whether_its_gateway_is_set_up_without_a_call(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    assert ai.gateway_configured()
+    monkeypatch.delenv(missing)
+    assert not ai.gateway_configured()
 
 
 async def test_a_refusal_and_an_unfinished_answer_are_one_error_and_a_paid_call_is_still_recorded():
@@ -229,6 +558,33 @@ def test_only_ai_calls_the_gateways_structured_route():
     added = sorted(found - NOT_MOVED)
     assert not added, f"ask the model through meta_harness.ai.ask: {added}"
     assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"
+
+
+def _cost_reads(tree: ast.AST) -> set[str]:
+    """What the code reads the gateway's `usd_cost` or `usd_total` from, by key or with `get`."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+            read, key = node.value, node.slice
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+            read, key = node.func.value, node.args[0] if node.args else None
+        else:
+            continue
+        if isinstance(key, ast.Constant) and key.value in ("usd_cost", "usd_total"):
+            found.add(ast.unparse(read))
+    return found
+
+
+def test_only_ai_reads_the_cost_from_a_models_raw_answer() -> None:
+    found = {
+        (str(path.relative_to(SRC)), read)
+        for path in SRC.rglob("*.py")
+        if path.name != "ai.py"
+        for read in _cost_reads(ast.parse(path.read_text(encoding="utf-8")))
+    }
+    added = sorted(found - COST_READS)
+    assert not added, f"take what a model call cost from ai.Answer.usd: {added}"
+    assert not sorted(COST_READS - found), "take what no longer reads a cost out of COST_READS"
 
 
 async def test_a_call_names_its_job_or_the_event_that_records_its_cost_as_its_workflow():

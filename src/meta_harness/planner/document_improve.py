@@ -17,6 +17,10 @@ the issue, and its one path is the document's file. By that kind the scheduler a
 reviewing, the Task Manager treats it as an active goal's, and the run service merges it only when it changes that
 path alone.
 
+The fix writes into the document each finding with a fix and each question that has an answer (`applies`): its owner's,
+or on a YOLO goal Muxxy's own, which it records as the fix is filed (document_questions.py). The run chooses nothing.
+A question with no answer is in its prompt all the same, for it to leave as it is.
+
 The goal's autonomy decides who merges the pull request, as for any task. At every level, Muxxy merges no improve
 pull request that changes another file (run_service/activities.py merge_pr): it waits on its owner.
 
@@ -44,7 +48,6 @@ it plans once it has a fix (service.review_turn, service.plan_turn).
 
 import asyncio
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -60,6 +63,7 @@ from meta_harness.planner import (
     closing,
     document_fix,
     document_lives,
+    document_questions,
     document_review,
     goal_types,
     issue_builder,
@@ -77,7 +81,7 @@ from meta_harness.planner.tracker import task_text
 from meta_harness.planner.yolo import YOLO
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.tasks import kinds
-from meta_harness.tasks.client import TaskApiError
+from meta_harness.tasks.client import StartRefused, TaskApiError
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
@@ -91,11 +95,6 @@ SIZE = "medium"
 # How long after its fix merged (landed_at) a document that cannot be read is read again at each pass, before the goal
 # goes back to review with why: a read right after a merge can fail and pass at the next one.
 READ_AGAIN_SECONDS = 600
-# A line of the fix run's summary that names the answer it chose for a question, in the form its prompt asks
-# (config/prompts/document-improve-v1.txt): the finding's id as the review gives it, d<round>-<n>
-# (document_review.Document.parse), after a list mark if any, then a colon and "chose". Any other line is no choice, such as
-# one that starts with the id and says the question was left for the author.
-_CHOSE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(d\d+-\d+)[ \t]*:[ \t]*chose\b", re.MULTILINE | re.IGNORECASE)
 
 
 def check_settings() -> None:
@@ -104,6 +103,7 @@ def check_settings() -> None:
     shipped_skills.check_locked([SKILL])
     finding = {"id": "d1-1", "severity": "blocking", "says": "s", "change": "c", "asks": False, "line": 3}
     question = {**finding, "id": "d1-2", "asks": True, "line": None}
+    answered = {**question, "id": "d1-3", "answer": {"option": None, "words": "w"}}
     try:
         for lands in (document_lives.Lands("o/r", "p.md", False), document_lives.Lands("o/r", "docs/p.md", True)):
             for autonomy in ("standard", YOLO):
@@ -111,7 +111,7 @@ def check_settings() -> None:
                     {"title": "t", "statement": "s", "autonomy": autonomy},
                     {"source": specs.ISSUE, "ref": "github:o/r#1"},
                     lands,
-                    [finding, question],
+                    [finding, question, answered],
                     "skill",
                 )
     except prompts.PromptError as err:
@@ -162,38 +162,33 @@ def was_read(goal: dict[str, Any], version: str | None, events: Any) -> None:
         return
     found = document_review.rows(goal["id"])
     changed = version is not None and version != fix.version
-    if changed and found and int(found[-1]["round"]) == fix.round and not _revise(goal, fix, events):
-        # The findings stay open, and the next read revises them.
-        return
+    if changed and found and int(found[-1]["round"]) == fix.round:
+        _revise(goal["id"], fix)
     document_fix.move(fix, document_fix.LANDED, read_at=datetime.now(UTC))
 
 
-def fixes(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The open findings that end with a fix: new text for the lines they name."""
-    return [f for f in found if f["status"] == review_run.OPEN and f.get("change") and not f.get("asks")]
-
-
-def questions(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The open findings that end with a question for the document's author."""
-    return [f for f in found if f["status"] == review_run.OPEN and f.get("change") and f.get("asks")]
-
-
 def is_yolo(goal: dict[str, Any]) -> bool:
-    """Whether the goal is YOLO: its fix answers each question that is not about scope."""
+    """Whether the goal is YOLO: Muxxy answers the questions of its document that it can (document_questions.itself)."""
     return goal.get("autonomy") == YOLO
 
 
-def leaves_a_fix(goal: dict[str, Any], found: list[dict[str, Any]], tried_ids: set[str] | None = None) -> bool:
-    """Whether the open findings leave something for a fix to do: a fix to apply, or on a YOLO goal a question no fix
-    was given yet (tried_ids: the ids earlier fixes were given), since a question a fix left open is about scope.
-    Questions alone on any other goal wait for the author."""
-    asked = [f for f in questions(found) if f["id"] not in (tried_ids or set())]
-    return bool(fixes(found)) or (is_yolo(goal) and bool(asked))
-
-
 def settles(found: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The findings a fix is given: every open one that ends with a fix or a question, in order."""
-    return [f for f in found if f["status"] == review_run.OPEN and f.get("change")]
+    """The findings a fix is given: every open one that ends with a fix or a question, in order. A question with no
+    answer is given too, so the run knows it is open and leaves it as it is."""
+    return [f for f in found if f["status"] == review_run.OPEN and (f.get("change") or review_run.answer_of(f))]
+
+
+def applies(goal: dict[str, Any], found: list[dict[str, Any]], tried_ids: set[str]) -> list[dict[str, Any]]:
+    """Of the findings a fix is given (`settles`), those it writes into the document: each with a fix, each question
+    with an answer, and on a YOLO goal each question Muxxy answers itself as the fix is filed (tried_ids: the ids
+    earlier fixes were given)."""
+    own = [f["id"] for f in document_questions.itself(goal, found, tried_ids)]
+    return [f for f in settles(found) if not f.get("asks") or review_run.answer_of(f) or f["id"] in own]
+
+
+def applied_by_a_fix(goal: dict[str, Any]) -> list[dict[str, Any]]:
+    """What a fix of the goal's document filed now would write into it (`applies`)."""
+    return applies(goal, _open_findings(goal["id"]), document_fix.tried(goal["id"]))
 
 
 def prompt(
@@ -208,6 +203,8 @@ def prompt(
     the caller has read it."""
 
     def change(f: dict[str, Any]) -> prompts.Prompt:
+        if answer := review_run.answer_of(f):
+            return prompts.render("improve-document-answer", text=f["change"], answer=answer)
         if f.get("asks"):
             return prompts.render("improve-document-question", text=f["change"])
         return prompts.render("improve-document-fix", text=f["change"])
@@ -270,7 +267,8 @@ async def _lands(goal: dict[str, Any], spec: dict[str, Any], tracker: Any) -> do
 
 
 async def file_fix(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, who: str) -> document_fix.Fix | None:
-    """Files the fix issue for the goal's newest review and makes its task: once for that review, whoever calls.
+    """Files the fix issue for the goal's newest review and makes its task: once for that review, whoever calls. On a
+    YOLO goal Muxxy first records its answer to each question it answers itself (document_questions.answer_itself).
     Returns the fix, or None when the goal has no review or no document. A filing that fails is kept as a fix that
     ended, with why, so the goal waits on its owner with Improve again. tracker: the goal's tracker."""
     reviewed = await asyncio.to_thread(_reviewed, goal["id"])
@@ -281,6 +279,7 @@ async def file_fix(goal: dict[str, Any], tracker: Any, tasks: Any, events: Any, 
     fix = await asyncio.to_thread(document_fix.of_round, goal["id"], round_no)
     if fix is None:
         lands = await _lands(goal, spec, tracker)
+        await asyncio.to_thread(document_questions.answer_itself, goal, events)
         given = [f["id"] for f in settles(await asyncio.to_thread(_open_findings, goal["id"]))]
         person = who if who != review_run.PLANNER else ""
         seed = spec["text"] if lands.new else None
@@ -319,7 +318,7 @@ class Filing:
 
 def _given(goal_id: str, fix: document_fix.Fix) -> list[dict[str, Any]]:
     """The open findings the fix was given, in the order the review wrote them."""
-    return [f for f in settles(_open_findings(goal_id)) if f["id"] in fix.finding_ids]
+    return [f for f in settles(_open_findings(goal_id)) if review_run.ids_of(f) & set(fix.finding_ids)]
 
 
 async def _file(filing: Filing, tracker: Any, tasks: Any, events: Any) -> document_fix.Fix | None:
@@ -392,6 +391,7 @@ async def _task(filing: Filing, ref: str, given: list[dict[str, Any]], tasks: An
         acceptance_checks=said.fix_checks(lands.path),
         paths=[lands.path],
         complexity=sizing.COMPLEXITY_FOR_SIZE[SIZE],
+        renews="plan",
         **spend,
         **seed,
     )
@@ -431,30 +431,39 @@ def _ended(events: Any, fix: document_fix.Fix, state: str, why: str, who: str) -
 
 def fixable(goal: dict[str, Any]) -> bool:
     """Whether running the goal's improve stage now leaves Muxxy something to fix (`start`): the newest review's fix
-    is to be filed or to run again, or that review leaves a fix (`leaves_a_fix`). False when it ends the stage at
-    once: no review ran, or what is left only the document's author can answer."""
+    is to be filed or to run again, or that review leaves something for a fix to write into the document (`applies`).
+    False when it ends the stage at once: no review ran, or what is left waits for its owner's answers."""
     reviewed = _reviewed(goal["id"])
     if reviewed is None:
         return False
     fix = document_fix.of_round(goal["id"], reviewed[1])
     if fix is not None:
         return fix.state in (document_fix.FILING, document_fix.ENDED, document_fix.LEFT)
-    return leaves_a_fix(goal, _open_findings(goal["id"]), document_fix.tried(goal["id"]))
+    return bool(applied_by_a_fix(goal))
 
 
 def due(goal: dict[str, Any], blocks: bool) -> bool:
-    """Whether the goal's review that just ended moves it to improve, when it stops after a stage past review: a
-    finding blocks, or it stops after Improve and no fix of it has landed yet, and the review leaves a fix that was
-    not filed before (document_flow.review_ended)."""
+    """Whether the goal's review that just ended moves it to improve (document_flow.review_ended), as its review leaves
+    something for a fix to write into the document (`applies`): when the goal stops after a stage past review and a
+    finding blocks, or when it stops after Improve and no fix of it has landed yet. A person's answer to a question of
+    the review moves it whatever its stop, as Improve the document does, and runs a fix that ended without landing
+    again. Never once the document changed since its reviews: the planner's turn waits for that version's review, and
+    the goal asks its owner past the round limit (document_review.asks)."""
+    answered = bool(document_questions.answerer(goal["id"]))
     stop = goal_types.stop_of(goal)
-    if stop == goal_types.REVIEW or not (blocks or stop == goal_types.IMPROVE):
+    if not answered and (stop == goal_types.REVIEW or not (blocks or stop == goal_types.IMPROVE)):
+        return False
+    if document_review.changed_since(goal["id"], document_review.rows(goal["id"])):
         return False
     reviewed = _reviewed(goal["id"])
-    if reviewed is None or document_fix.of_round(goal["id"], reviewed[1]) is not None:
+    if reviewed is None:
         return False
-    if not blocks and document_fix.landed(goal["id"]):
+    fix = document_fix.of_round(goal["id"], reviewed[1])
+    if fix is not None and not (answered and fix.state in (document_fix.ENDED, document_fix.LEFT)):
         return False
-    return leaves_a_fix(goal, _open_findings(goal["id"]), document_fix.tried(goal["id"]))
+    if not blocks and not answered and document_fix.landed(goal["id"]):
+        return False
+    return bool(applied_by_a_fix(goal))
 
 
 def improvable(goal: dict[str, Any]) -> bool:
@@ -498,6 +507,8 @@ async def again(
         return await file_fix(goal, tracker, tasks, events, who)
     try:
         await asyncio.to_thread(tasks.retry, fix.task_id, None, who)
+    except StartRefused:
+        raise
     except TaskApiError as err:
         raise errors.NotNow(said.fix_not_rerun(err)) from err
     # Its pull request and the marks of its comments stay: a run that opens another clears them when the next pass
@@ -554,23 +565,13 @@ async def _let_go(
         )
 
 
-def _summary(events: Any, task_id: str) -> str:
-    """What the fix run said in its final message, which its pull request's description holds."""
-    page = events.read(0, 500, task_id=task_id, event_type="pull_request_summary")
-    first = [e for e in page.get("events") or [] if not (e.get("payload") or {}).get("fix_round")]
-    return str(((first[-1] if first else {}).get("payload") or {}).get("text") or "")
-
-
-async def _tell(
-    goal: dict[str, Any], fix: document_fix.Fix, task: dict[str, Any], tracker: Any, events: Any
-) -> document_fix.Fix:
-    """Once the fix's pull request is open: one comment on it with the questions left for the author, each with its
-    line, and one comment that links it where the document lives, when that place takes one (Place.link). Each is
+async def _tell(goal: dict[str, Any], fix: document_fix.Fix, task: dict[str, Any], tracker: Any) -> document_fix.Fix:
+    """Once the fix's pull request is open: one comment on it with the questions still open, each with its line, and one comment that links it where the document lives, when that place takes one (Place.link). Each is
     marked once it is posted (told_at, linked_at), and the marks stay while the pull request is the same one, so
     neither is posted twice. A comment that fails is logged, and the next pass tries that one again. Returns the fix as
     it is now, which another pass may have moved first: then the link waits for the next pass."""
     state = fix.state
-    if not fix.told_at and await _ask_on_pull(goal, fix, task, events):
+    if not fix.told_at and await _ask_on_pull(goal, fix, task):
         fix = await asyncio.to_thread(document_fix.move_or_read, fix, state, told_at=datetime.now(UTC))
     if fix.state == state and not fix.linked_at and await _link(goal, fix, task, tracker):
         fix = await asyncio.to_thread(document_fix.move_or_read, fix, state, linked_at=datetime.now(UTC))
@@ -600,15 +601,12 @@ def _not_posted(goal: dict[str, Any], task: dict[str, Any], err: Exception) -> b
     return False
 
 
-async def _ask_on_pull(goal: dict[str, Any], fix: document_fix.Fix, task: dict[str, Any], events: Any) -> bool:
-    """Posts the questions left for the author on the fix's pull request, in one comment, each with its line. On a
-    YOLO goal a question its run chose an answer for, which its final message names by id, is not left. Returns
-    whether nothing is left to post: True once posted, or when no question is left."""
+async def _ask_on_pull(goal: dict[str, Any], fix: document_fix.Fix, task: dict[str, Any]) -> bool:
+    """Posts the questions the fix leaves open on its pull request, in one comment, each with its line. The goal's page
+    asks them (document_questions.py). Returns whether nothing is left to post: True once posted, or when every
+    question has an answer."""
     try:
-        asked = questions(await asyncio.to_thread(_given, goal["id"], fix))
-        if asked and is_yolo(goal):
-            chose = set(_CHOSE.findall(await asyncio.to_thread(_summary, events, task["id"])))
-            asked = [f for f in asked if f["id"] not in chose]
+        asked = review_run.asked(await asyncio.to_thread(_given, goal["id"], fix))
         if not asked:
             return True
         lines = [said.question_left(f["id"], f.get("line"), f["change"]) for f in asked]
@@ -647,31 +645,15 @@ def _reads_again(fix: document_fix.Fix) -> bool:
     return (datetime.now(UTC) - landed_at).total_seconds() < READ_AGAIN_SECONDS
 
 
-def _revise(goal: dict[str, Any], fix: document_fix.Fix, events: Any) -> bool:
+def _revise(goal_id: str, fix: document_fix.Fix) -> None:
     """The findings the merged fix applied that are still open read as revised (review_run.REVISED): they block
     nothing, no plan lists them and Accept counts none of them, and the next review still gets them to mark fixed or
-    open. It applied each one given it that ends with a fix, and on a YOLO goal each question its run's summary names as
-    answered (`_CHOSE`, as `_ask_on_pull` reads it). Every other question stays open: no fix answered it. Returns False
-    when the event service could not give a YOLO run's summary: every finding stays open, and the caller reads again
-    later."""
-    given = set(fix.finding_ids)
-    try:
-        chose = set(_CHOSE.findall(_summary(events, fix.task_id))) if is_yolo(goal) and fix.task_id else set()
-    except (remote.Unreachable, remote.Refused) as err:
-        log.warning(
-            "goal %s: could not read its document fix's summary, so the findings it applied stay open until the next "
-            "read: %s",
-            goal["id"],
-            err,
-            extra={"problem": "outside"},
-        )
-        return False
-    applied = [
-        f["id"] for f in _open_findings(goal["id"]) if f["id"] in given and (not f.get("asks") or f["id"] in chose)
-    ]
+    open. It applied each one given it that has a fix or a recorded answer (review_run.answer_of), the one thing that
+    settles a question. Every other question stays open for its owner, whatever the run wrote or said: so does each
+    question a run from before answers were recorded was given."""
+    applied = [f["id"] for f in _given(goal_id, fix) if not f.get("asks") or review_run.answer_of(f)]
     if applied:
-        review_run.settle(document_review.DOCUMENT, goal["id"], applied, review_run.REVISED)
-    return True
+        review_run.settle(document_review.DOCUMENT, goal_id, applied, review_run.REVISED)
 
 
 async def _landed(
@@ -775,7 +757,7 @@ async def turn(
             document_fix.move_or_read, fix, fix.state, pr_url=task["pr_url"], told_at=None, linked_at=None
         )
     if task.get("pr_url") and not (fix.told_at and fix.linked_at):
-        fix = await _tell(goal, fix, task, tracker, events)
+        fix = await _tell(goal, fix, task, tracker)
     if fix.state != document_fix.RUNNING:
         # Another pass moved the fix first: the next pass goes on from where that pass left it.
         return False

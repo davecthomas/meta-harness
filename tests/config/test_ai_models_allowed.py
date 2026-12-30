@@ -46,6 +46,7 @@ def test_a_model_shared_by_text_and_classification_keeps_both_kinds_available() 
     ("engine", "model"),
     [("openai-compatible", "local/name"), ("openai", "gpt-6-sol"), ("anthropic", "deepseek.v3.2")],
 )
+@pytest.mark.usefixtures("extra_model_providers")
 def test_a_typed_classifier_or_hidden_alias_can_classify_but_cannot_plan(engine: str, model: str) -> None:
     document = made()
     name = f"{engine}:{model}"
@@ -55,6 +56,83 @@ def test_a_typed_classifier_or_hidden_alias_can_classify_but_cannot_plan(engine:
     document["jobs"]["plan"]["models"] = [name]
     [reason] = ai_models.check(document, OTHERS)
     assert reason.startswith("Plan a goal") and "text model" in reason
+
+
+@pytest.mark.parametrize(
+    ("engine", "model", "provider"),
+    [
+        ("bedrock", "deepseek.v3.2", "bedrock"),
+        ("anthropic", "deepseek.v3.2", "bedrock"),
+        ("openai-compatible", "local/name", "openai-compatible"),
+    ],
+)
+def test_a_classifier_needs_its_gateways_provider_even_for_an_alias_or_typed_name(
+    engine: str, model: str, provider: str
+) -> None:
+    document = made()
+    name = f"{engine}:{model}"
+    document["allowed"].append(name)
+    document["router"]["classifier"] = {"engine": engine, "model": model}
+
+    allowed, assigned = ai_models.check(document, OTHERS)
+    assert allowed.startswith("Allowed models:") and f"no key for {provider}" in allowed
+    assert assigned.startswith(f"the classifiers use {name}") and f"no key for {provider}" in assigned
+
+
+def test_an_allowed_model_without_a_key_cannot_take_new_work(
+    model_catalog: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = made()
+    before = ai_models.Snapshot(deepcopy(document), model_catalog)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    name = "claude:claude-haiku-4-5"
+    document["jobs"]["plan"]["models"] = [name]
+    document["router"]["classifier"] = {"engine": "claude", "model": "claude-haiku-4-5"}
+    document["router"]["tiers"][0]["models"].append(f"harness:pi-lean/{name}")
+
+    reasons = ai_models.check(document, OTHERS, before)
+    assert len(reasons) == 3
+    assert all(f"{name}, but this deployment has no key for anthropic" in reason for reason in reasons)
+
+
+def test_a_classifier_fallback_without_a_key_cannot_become_the_first_try(
+    model_catalog: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = made()
+    before = ai_models.Snapshot(deepcopy(document), model_catalog)
+    monkeypatch.setenv("TYPESAFE_API_KEY", " ")
+    document["router"]["classifier"] = {
+        "engine": "jev",
+        "model": "jev-latest",
+        "fallbacks": [{"engine": "openai-decisions"}],
+    }
+
+    [reason] = ai_models.check(document, OTHERS, before)
+    assert reason.startswith("the classifiers use jev:jev-latest") and "no key for typesafe" in reason
+
+
+@pytest.mark.parametrize("name", ["claude:claude-opus-4-1", "claude:unlisted"])
+def test_the_key_check_leaves_an_existing_use_on_a_configured_provider_alone(
+    name: str, model_catalog: catalog.Catalog
+) -> None:
+    document = made()
+    document["allowed"].append(name)
+    document["jobs"]["report"]["models"].append(name)
+    before = ai_models.Snapshot(deepcopy(document), model_catalog)
+    document["jobs"]["report"]["models"].reverse()
+    assert ai_models.check(document, OTHERS, before) == []
+
+
+def test_unconfigured_providers_do_not_count_toward_the_last_usable_model(
+    model_catalog: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY")
+    left = {"openai:text-embedding-3-small", "openai-compatible:local/name", "anthropic:deepseek.v3.2"}
+    before = left | {"google-gemini:gemini-embedding-2", "jev"}
+    assert ai_models.check_list(model_catalog, left, before) == [
+        "Muxxy needs at least one embedding model. Leave one on.",
+        "Muxxy needs at least one classifier. Leave one on.",
+    ]
 
 
 def test_a_classifier_engine_without_a_default_needs_a_model() -> None:
@@ -80,7 +158,7 @@ def test_an_engine_only_the_gateway_knows_is_refused_by_the_worker(model_catalog
     document = made()
     document["router"]["classifier"] = {"engine": "future"}
     document["allowed"].append("future")
-    model_catalog.models["future"] = catalog.Model("future", "future", "future", "", ("classification",))
+    model_catalog.models["future"] = catalog.Model("future", "openai", "future", "", ("classification",))
     [reason] = ai_models.check(document, OTHERS)
     assert "Unsupported classification engine: 'future'" in reason
 
@@ -231,31 +309,41 @@ def test_a_new_text_model_needs_its_own_limit_only_for_coding(model_catalog: cat
     ]
 
 
-def test_chatroom_accepts_ordered_fallbacks_or_none_but_not_duplicates_or_unlisted_models() -> None:
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_an_unfinished_fallback_names_the_job_and_position_once(blank: str) -> None:
+    document = made()
+    document["jobs"]["plan"]["models"] = ["claude:claude-opus-5-5", "openai-responses:gpt-6-luna", blank]
+    assert ai_models.check(document, OTHERS) == ["Plan a goal: model 3 is blank. Pick a model or remove that entry."]
+
+
+def test_an_optional_job_accepts_ordered_fallbacks_or_none_but_not_duplicates_or_unlisted_models() -> None:
     document = made()
     allowed = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
-    job = document["jobs"]["chatroom"] = {"models": []}
+    job, name = {"models": []}, "Summarize System health problems"
+    document["jobs"]["health_issue"] = job
     assert ai_models.check(document, OTHERS) == []
     job["models"] = allowed
     assert ai_models.check(document, OTHERS) == []
     job["models"] = [allowed[0], allowed[0]]
-    assert any(r.startswith("Agent Chat names a model twice") for r in ai_models.check(document, OTHERS))
+    assert any(r.startswith(f"{name} names a model twice") for r in ai_models.check(document, OTHERS))
     job["models"] = [allowed[0], "claude:claude-opus-5-6"]
-    assert any("Agent Chat uses" in r and "not an allowed model" in r for r in ai_models.check(document, OTHERS))
+    assert any(f"{name} uses" in r and "not an allowed model" in r for r in ai_models.check(document, OTHERS))
 
 
 @pytest.mark.parametrize("job", [None, {}, {"allowed": []}])
-def test_an_incomplete_chatroom_job_cannot_stand_in_for_an_older_document(job: dict | None) -> None:
+def test_an_incomplete_added_job_cannot_stand_in_for_an_older_document(job: dict | None) -> None:
     document = made()
-    document["jobs"]["chatroom"] = job
-    assert any(r.startswith("Agent Chat has no models list") for r in ai_models.check(document, OTHERS))
+    document["jobs"]["health_issue"] = job
+    assert any(
+        r.startswith("Summarize System health problems has no models list") for r in ai_models.check(document, OTHERS)
+    )
 
 
 def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
     document = made()
     document["jobs"]["similar_goals"]["models"] = ["claude:claude-haiku-4-5"]
 
-    assert any("Find similar goals" in r for r in ai_models.check(document, OTHERS))
+    assert any("Search goals" in r for r in ai_models.check(document, OTHERS))
 
 
 def test_talking_takes_one_speech_model_and_no_other_kind():
@@ -284,7 +372,7 @@ def test_the_page_tells_which_models_fit_each_job(model_catalog: catalog.Catalog
     assert "openai:text-embedding-3-small" in jobs["similar_goals"]
     assert "openai:text-embedding-3-small" not in jobs["plan"]
     assert "claude:claude-opus-5-5" in jobs["plan"]
-    assert jobs["chatroom"] == jobs["plan"]
+    assert jobs["health_issue"] == jobs["plan"]
     assert jobs["talk"] and not jobs["talk"] & (jobs["plan"] | jobs["similar_goals"])
 
 

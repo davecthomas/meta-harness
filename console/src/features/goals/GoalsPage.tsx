@@ -16,10 +16,12 @@ import { useRowKeys } from "../../components/rowKeys";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
 import { budgetLine, costOf, spendHidden, totals, usedPercent } from "./goalCost";
-import type { GoalSort } from "./api";
+import { SEARCH_MOST, type GoalSort, type GoalsShown } from "./api";
+import { readNow } from "../../data";
+import { SearchField } from "../../components/SearchField";
 import { ColumnTable, type Column } from "../../components/ColumnTable";
 import { useSort, type Direction } from "../../components/sort";
-import { dateTimeWithZone, money } from "../../display";
+import { counted, dateTimeWithZone, money, share } from "../../display";
 import { may } from "./moves";
 import { Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, usePageTitle } from "../../components/ui";
 import { OnlyMine, useOnlyMine } from "../../components/OnlyMine";
@@ -95,8 +97,8 @@ function goalCells(g: Goal) {
 export function GoalsPage({ system = false }: { system?: boolean }) {
   usePageTitle(system ? "System Health Goals" : "Goals");
   const [params, setParams] = useSearchParams();
-  const asked = params.get("show");
-  const show = FILTERS[asked ?? "open"] ? (asked ?? "open") : "open";
+  const words = (params.get("q") ?? "").trim().slice(0, SEARCH_MOST);
+  const searching = words !== "";
   // The list holds the goals of others whom the person reads (the access table's others_goal and team_goal areas),
   // with whose each is, unless they pick Only mine, which the address keeps: a sysadmin's holds every user's, and a
   // Muxxy dev's the goals the devs share. Anyone else's holds their own goals, as the planner serves them. System
@@ -106,16 +108,33 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const others = !system && (access.reads("others_goal") || access.reads("team_goal"));
   const onlyMine = useOnlyMine();
   const mine = system ? access.changes("system_goal") : !others || onlyMine;
+  // With no filter picked, a search looks through every goal, and the list shows the open ones. With nothing open, the
+  // list shows the goals that were met, so it shows something useful. ended: the goals found with none open.
+  const whose = `${system}:${mine}`;
+  const [ended, setEnded] = useState<string | null>(null);
+  const picking = params.get("show") ?? "";
+  const show = FILTERS[picking] ? picking : searching ? "all" : ended === whose ? "met" : "open";
   const keys = COLUMNS.filter((c) => others || c.key !== "user");
   const sort = useSort(keys.map((c) => c.key), NEWEST);
   const order = { sort: COLUMNS.find((c) => c.key === sort.column)!.sort, descending: sort.direction === -1 };
   const choose = (name: string, value: string | null) => setParams((was) => withParam(was, name, value));
-  // Read through the store: a goal that changes shows in place, and one that leaves the filter leaves the list.
-  const goals = useReadPages((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit, mine, order), 50, `goals:${show}:${mine}:${order.sort}:${order.descending}`, PAGE);
-  // With nothing open, the page opens on the goals that were met, so it shows something useful.
+  // Read through the store: a goal that changes shows in place, and one that leaves the filter leaves the list. A search
+  // is read in the list's place, so the goals shown stay until the closest ones land, and the list comes back as it was.
+  const search = searching ? api.searchGoals(words, FILTERS[show].statuses, mine, system) : null;
+  const goals = useReadPages<Goal, GoalsShown>(
+    (offset, limit) => search ?? api.goals(FILTERS[show].statuses, offset, limit, mine, order),
+    50, search ? `search:${search.path}` : `goals:${show}:${mine}:${order.sort}:${order.descending}`, PAGE,
+  );
+  // How close each goal shown is to the search, or undefined while the goals shown are the list's.
+  const similarity = goals.page?.similarity;
+  // The goals shown may still be another filter's or a search's, until the open ones land.
+  const noneOpen = show === "open" && picking !== "open" && goals.total === 0 && !goals.refreshing && !goals.error;
   useEffect(() => {
-    if (!asked && goals.total === 0) setParams((was) => withParam(was, "show", "met"), { replace: true });
-  }, [asked, goals.total, setParams]);
+    if (noneOpen) setEnded(whose);
+  }, [noneOpen, whose]);
+  // The first search and clearing it are steps Back undoes; changing its text replaces that step.
+  const searchFor = (text: string) => setParams((was) => withParam(was, "q", text || null), { replace: searching && text !== "" });
+  const again = () => search && void readNow(search);
 
   // j and k move through the goals, Enter opens the one picked.
   const navigate = useNavigate();
@@ -137,7 +156,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   // The cells are drawn once for the table and the phone's cards. The server sorts, so a column's value is only a
   // mark that it sorts.
   const cells = (g: Goal) => goalCells(g);
-  const table: Column<Goal>[] = keys.map((c) => ({
+  const columns: Column<Goal>[] = keys.map((c) => ({
     key: c.key,
     label: c.label,
     info: COLUMN_TIPS[c.label],
@@ -146,6 +165,10 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
     first: c.first,
     name: c.key === "name",
   }));
+  // During a search the closest goal is first, so no heading sorts, and each goal says how close it is.
+  const table = similarity
+    ? [columns[0], { key: "similarity", label: "Similarity", cell: (g: Goal) => <Text size="sm" ff="monospace">{share(similarity[g.id] ?? 0)}</Text> }, ...columns.slice(1)]
+    : columns;
 
   return (
     <>
@@ -154,11 +177,22 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
         actions={system ? undefined : <Button component={Link} to="/goals/new" leftSection={<IconPlus size={16} />}>New goal</Button>}
       />
       <Group mb="md" justify="space-between">
-        <SegmentedControl
-          value={show}
-          onChange={(value) => choose("show", value)}
-          data={Object.entries(FILTERS).map(([value, f]) => ({ value, label: f.label }))}
-        />
+        <Group gap="sm" style={{ flex: "1 1 auto" }}>
+          <SegmentedControl
+            value={show}
+            onChange={(value) => choose("show", value)}
+            data={Object.entries(FILTERS).map(([value, f]) => ({ value, label: f.label }))}
+          />
+          <SearchField
+            label="Search goals"
+            placeholder="Search goals by meaning"
+            value={words}
+            onSearch={searchFor}
+            again={again}
+            maxLength={SEARCH_MOST}
+            style={{ flex: "1 1 240px", maxWidth: 360 }}
+          />
+        </Group>
         <Group gap="sm">
           {others && <OnlyMine />}
           {pickable && (
@@ -169,35 +203,41 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
               onChange={(e) => setChecked(e.currentTarget.checked ? deletable.map((g) => g.id) : [])}
             />
           )}
-          {deleting && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => setChecked([])} />}
+          {deleting && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => { setChecked([]); again(); }} />}
           <Refreshing on={goals.refreshing} />
-          {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
+          {similarity
+            ? <Text size="sm" c="dimmed">{counted(shown.length, "closest goal")}</Text>
+            : goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
         </Group>
       </Group>
-      <ErrorAlert error={goals.error} />
+      <ErrorAlert error={goals.error} next={searching ? "To search again, press Enter in the search box." : undefined} retry={!searching} />
       {goals.items.length ? (
         <>
         <ColumnTable
           rows={shown}
           columns={table}
           rowKey={(g) => g.id}
-          sort={sort}
+          sort={searching ? undefined : sort}
           picked={picked ?? undefined}
           lead={pickable ? pick : undefined}
           cardActions={pickable ? pick : undefined}
           rowProps={(g, i) => ({ "data-testid": `goal-${g.id}`, "data-picked": picked === i || undefined, bg: picked === i ? "var(--mantine-color-default-hover)" : undefined })}
         />
         <Text size="sm" mt="xs" data-testid="goal-totals">
-          {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {money(sum.cost)} spent
+          {similarity ? counted(shown.length, "closest goal") : `${counted(shown.length, "goal")} listed`}: {money(sum.cost)} spent
           {sum.budget !== null ? ` of ${money(sum.budget)} budgeted` : ""}.
           {sum.unknown ? ` The cost of ${sum.unknown} could not be read. Reload to try again.` : ""}
           {sum.hidden === 1 ? " This leaves out a teammate's goal, whose spend only its owner sees." : sum.hidden ? ` This leaves out ${sum.hidden} teammates' goals, whose spend only their owners see.` : ""}
         </Text>
         </>
       ) : (
-        goals.total !== null && (
+        goals.total !== null && searching === !!similarity && (
           <Empty>
-            {show === "open" || show === "all"
+            {searching && show !== "all"
+              ? `No ${FILTERS[show].label.toLowerCase()} goal to search. Choose All to search every goal.`
+              : searching && others && onlyMine
+              ? "You have no goal to search. Turn off Only mine to search every goal you can see."
+              : show === "open" || show === "all"
               ? <>No {show === "open" ? "open " : ""}goal yet. Start one from issues that already exist, or from a document. <Anchor component={Link} to="/goals/new">New goal</Anchor></>
               : `No goal is ${FILTERS[show].label.toLowerCase()} yet. A goal is met when every issue in it is done, and ended when it is met or canceled.`}
           </Empty>

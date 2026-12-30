@@ -1,7 +1,9 @@
 import { type ReactNode, useState } from "react";
-import { ActionIcon, Alert, Anchor, Badge, Button, Code, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Alert, Anchor, Badge, Button, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconDownload, IconLock, IconTrash } from "@tabler/icons-react";
 import { api, type SkillEntry } from "../../api";
+import { CodeBlock } from "../../code/Code";
+import { languageOfPath } from "../../code/languages";
 import { ActionButton } from "../../components/ActionButton";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { DataTable, Empty } from "../../components/ui";
@@ -34,7 +36,7 @@ function SkillFiles({ skill }: { skill: SkillEntry }) {
         <div key={path}>
           <Text ff="monospace" size="sm" fw={600} mb={4}>{path}</Text>
           <ScrollArea.Autosize mah="45vh" type="auto">
-            <Code block>{skill.files[path]}</Code>
+            <CodeBlock language={languageOfPath(path)} text={skill.files[path]} />
           </ScrollArea.Autosize>
         </div>
       ))}
@@ -207,11 +209,8 @@ export const USED_BY_MUXXY: Record<string, string> = {
   "document-improve": "A goal's fix task follows it when it fixes the goal's document",
   "speak-simply": "Muxxy follows it when it writes each Muxxy Health summary",
   "talk-with-muxxy": "Muxxy follows it when you talk with it",
-  "chat-skeptic": "The Skeptic in Agent Chat checks failure cases",
-  "chat-enthusiast": "The Enthusiast in Agent Chat explains what a change enables",
-  "chat-historian": "The Historian in Agent Chat checks earlier decisions",
-  "chat-minimalist": "The Minimalist in Agent Chat looks for a simpler design",
   "review-core": "Every review Muxxy runs follows it first: of a plan, a document or a pull request",
+  "plain-finding": "Every review Muxxy runs follows it to say each finding in plain words first",
   "pull-request-review": "Every review of a pull request follows it",
 };
 

@@ -61,6 +61,15 @@ test("a held review says it waits, and a finding is dismissed with a reason", as
   expect(asked[0]).toEqual({ url: "/v1/tasks/t-1/reviews/1/findings/1/dismiss", body: { reason: "AGENTS.md requires the bump." } });
 });
 
+test("the dialog names a finding by its problem in plain words", async () => {
+  const plain = { ...ROUND, findings: [{ ...ROUND.findings[0], purpose: "A file.", problem: "The change sets a version.", fix: "Leave it.", plain_ok: true }] };
+  render(<MantineProvider theme={theme}><MemoryRouter><Reviews task={asServed(TASK)} rounds={[plain]} /></MemoryRouter></MantineProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss finding 1" }));
+  const dialog = await screen.findByRole("dialog", { name: "Dismiss finding 1" });
+  expect(dialog.textContent).toContain("The change sets a version.");
+  expect(dialog.textContent).not.toContain("Revert the version bump.");
+});
+
 test("Send to fix now ends the wait", async () => {
   const { asked } = show(TASK);
   fireEvent.click(screen.getByRole("button", { name: "Send to fix now" }));

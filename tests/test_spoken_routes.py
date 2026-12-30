@@ -13,10 +13,12 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from meta_harness import spoken
@@ -28,8 +30,9 @@ from meta_harness.tasks.service import create_app as tasks_app
 
 WAITING = Path(__file__).parent / "spoken_waiting"
 PLANNER_SERVICE, PLANNER_PARTS = "planner_service", "planner_parts"
-PLANNER_ADMIN, OTHERS = "planner_admin", "tasks_and_others"
-LISTS = (PLANNER_SERVICE, PLANNER_PARTS, PLANNER_ADMIN, OTHERS)
+OTHERS = "tasks_and_others"
+# The planner's own routes have no list: the route test checks them directly.
+LISTS = (PLANNER_PARTS,)
 
 # The modules `docs/specs/voice-routes-planner-parts.md` and `voice-routes-planner-admin.md` name. Every other
 # planner module, and `costs/by_hand.py`, is in the planner's own list.
@@ -38,7 +41,7 @@ PARTS_MODULES = frozenset(
     for name in (
         "acts_as_api aside_api base_fix budget_api cancel_issues close_removed enrich fix_issue goal_changes "
         "goal_cleanup issue_finder narratives needs next_steps overview plan_api ready_api restart_checks_api "
-        "similar_goals sizing_api spec_draft spec_files specs undo_split unstick_api watch"
+        "sizing_api spec_draft spec_files specs undo_split unstick_api watch"
     ).split()
 )
 ADMIN_MODULES = frozenset(
@@ -51,6 +54,9 @@ ADMIN_MODULES = frozenset(
             ).split()
         ),
         *(f"meta_harness.costs.{name}" for name in ("api", "compare", "restart", "scale")),
+        # Added with `include_router`, which `spoken.api_routes` reads.
+        "meta_harness.config.api",
+        "meta_harness.planner.pickup_api",
     ]
 )
 
@@ -62,12 +68,16 @@ class _NoEvents:
         return "e"
 
 
+class _NoTasks:
+    """A task client that is never called: the planner adds the routes that need one only when it has one."""
+
+
 @functools.cache
 def apps() -> dict[str, FastAPI]:
     """Each service's app, built as its own tests build it."""
     return {
         "planner": planner_app(
-            _NoEvents(), None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0
+            _NoEvents(), None, _NoTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0
         ),  # type: ignore[arg-type]
         "tasks": tasks_app(_NoEvents(), caller_keys={"key": "ops"}, service_keys={}),  # type: ignore[arg-type]
         "scheduler": scheduler_app(None, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={}),  # type: ignore[arg-type]
@@ -77,7 +87,7 @@ def apps() -> dict[str, FastAPI]:
 
 
 def api_routes(app: FastAPI) -> list[APIRoute]:
-    return [one for one in app.routes if isinstance(one, APIRoute)]
+    return spoken.api_routes(app)
 
 
 def methods(route: APIRoute) -> list[str]:
@@ -101,8 +111,6 @@ def group_of(service: str, route: APIRoute) -> str:
     module = route.endpoint.__module__
     if module in PARTS_MODULES:
         return PLANNER_PARTS
-    if module in ADMIN_MODULES:
-        return PLANNER_ADMIN
     return PLANNER_SERVICE
 
 
@@ -169,13 +177,27 @@ def known_names(route: APIRoute) -> set[str]:
     for one in route.dependant.body_params:
         names.add(one.name)
         model = getattr(one, "type_", None) or one.field_info.annotation
-        if isinstance(model, type) and issubclass(model, BaseModel):
-            names.update(model.model_fields)
+        for each in get_args(model) or (model,):
+            if isinstance(each, type) and issubclass(each, BaseModel):
+                names.update(each.model_fields)
     return names
 
 
+# The input kind that fills each path parameter, by the parameter's name. `owner` and `name` come together from one
+# `repo` input.
+FILLERS = {
+    "goal_id": "goal",
+    "task_id": "task",
+    "signature": "words",
+    "round_no": "number",
+    "finding": "number",
+    "email": "words",
+    "scheme": "choice",
+}
+
+
 def input_mismatches(found: Iterable[Route]) -> list[str]:
-    """Inputs that name nothing the route reads, and goal or task path parameters no input names."""
+    """Inputs that name nothing the route reads, and path parameters no input of the right kind fills."""
     out = []
     for _, route, entry in spoken_routes(found):
         where = ", ".join(lines(route))
@@ -186,7 +208,11 @@ def input_mismatches(found: Iterable[Route]) -> list[str]:
             if name.split(".")[0] not in known:
                 out.append(f"{where}: the input {name!r} is not something the route reads")
         for param in path_names(route):
-            if any(word in param for word in ("goal", "task")) and param not in entry.takes:
+            if param in ("owner", "name"):
+                filled = "repo" in entry.takes and entry.takes["repo"].kind == "repo"
+            else:
+                filled = param in FILLERS and param in entry.takes and entry.takes[param].kind == FILLERS[param]
+            if not filled:
                 out.append(f"{where}: the path parameter {param!r} has no input")
     return out
 
@@ -205,6 +231,17 @@ def test_the_waiting_lists_name_real_routes() -> None:
         for name in LISTS
     }
     assert {name: sorted(waiting(name) - real[name]) for name in LISTS} == {name: [] for name in LISTS}
+
+
+@pytest.mark.parametrize(
+    "line", ["POST /v1/goals/similar", "POST /v1/goals/similar/answer", "GET /v1/goals/similar/shown"]
+)
+def test_the_similar_goals_routes_are_gone_and_no_one_can_ask_for_one(line: str) -> None:
+    client = TestClient(apps()["planner"])
+    method, path = line.split()
+    assert client.request(method, path, headers={"Authorization": "Bearer op-key"}).status_code in (404, 405)
+    assert line not in {each for _, route in every_route() for each in lines(route)}
+    assert line not in {entry["id"] for entry in client.get("/v1/spoken").json()["entries"]}
 
 
 def test_every_entry_follows_the_phrase_rules() -> None:
@@ -340,3 +377,47 @@ def test_a_repo_input_covers_owner_and_name_in_the_path() -> None:
 def test_a_repo_input_on_a_route_without_owner_and_name_fails() -> None:
     found = _service(("GET", "/v1/repos/{owner}/x", _words(takes={"repo": spoken.Input.repo()})))
     assert len(input_mismatches(found)) == 1
+
+
+def test_a_path_parameter_no_input_fills_fails() -> None:
+    found = _service(("GET", "/v1/things/{thing_id}", _words(takes={"note": spoken.Input.words()})))
+    assert input_mismatches(found) == ["GET /v1/things/{thing_id}: the path parameter 'thing_id' has no input"]
+
+
+@pytest.mark.parametrize(
+    ("path", "takes"),
+    [
+        ("/v1/health/{signature}/x", {"signature": spoken.Input.words()}),
+        (
+            "/v1/rounds/{round_no}/findings/{finding}",
+            {"round_no": spoken.Input.number(), "finding": spoken.Input.number()},
+        ),
+        ("/v1/users/{email}/x", {"email": spoken.Input.words()}),
+    ],
+)
+def test_a_parameter_filled_by_an_input_of_its_kind_passes(path: str, takes: dict[str, spoken.Input]) -> None:
+    assert input_mismatches(_service(("POST", path, _words(takes=takes)))) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "takes"),
+    [
+        ("/v1/health/{signature}/x", {"signature": spoken.Input.number()}),
+        ("/v1/rounds/{round_no}", {"round_no": spoken.Input.words()}),
+        ("/v1/repos/{owner}/{name}/x", {"repo": spoken.Input.words()}),
+        ("/v1/goals/{goal_id}/x", {"goal_id": spoken.Input.words()}),
+    ],
+)
+def test_a_parameter_filled_by_an_input_of_another_kind_fails(path: str, takes: dict[str, spoken.Input]) -> None:
+    assert len(input_mismatches(_service(("POST", path, _words(takes=takes))))) >= 1
+
+
+def test_a_route_included_with_words_is_read() -> None:
+    from fastapi import APIRouter
+
+    router = APIRouter()
+    router.add_api_route("/v1/inc", lambda: {}, methods=["GET"], openapi_extra=spoken.route(_words()))
+    app = FastAPI()
+    app.include_router(router)
+    assert [line for one in api_routes(app) for line in lines(one)] == ["GET /v1/inc"]
+    assert len(spoken_routes(("planner", one) for one in api_routes(app))) == 1

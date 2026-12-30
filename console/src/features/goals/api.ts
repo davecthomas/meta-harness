@@ -7,10 +7,11 @@ import { sourceQuery, type IssueSource } from "../trackers/api";
 import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
 import { OPEN_GOAL_STATUSES, type Diagnosis, type Goal, type GoalShown, type IssueLink, type MhEvent, type Page, type Stage } from "../../api";
+import type { PlainLines } from "../../plainLines";
 import type { Served } from "../../said";
+import type { CallProvenance } from "../../toolCalls";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
-import type { SimilarAnswer, SimilarGoal } from "./SimilarGoals";
 import { decimal } from "../../display";
 
 export interface LabelCount {
@@ -134,22 +135,28 @@ export interface PlanAsk {
   settle_all?: string;
 }
 
-// One question a plan asks its owner, with the buttons that settle it, the recommended one first. The service decides
-// them (planner/plan_questions.py): a page draws them.
+// One question a goal asks its owner, with the buttons that settle it, the recommended one first. The service decides
+// them (planner/plan_questions.py, and planner/document_questions.py for a document's): a page draws them.
 export interface PlanQuestion {
   key: string;
-  // A gap the planner wrote, or an issue in no goal that the plan's tasks wait on.
-  kind: "gap" | "wait";
+  // A gap the planner wrote, an issue in no goal that the plan's tasks wait on, or a question of the review of the
+  // goal's document.
+  kind: "gap" | "wait" | "document";
   says: string;
   // For a gap: its text, as every send about it names it.
   gap?: string;
   // For a wait: the issue.
   ref?: string;
+  // For a document's question: its finding, which every answer to it names.
+  finding?: string;
   // The issues the sentence names, each by the name it has there.
   links?: { ref: string; name: string }[];
   // settle_gap: the plan stands on this point. answer_gap: the planner plans again with `answer`. write_answer: opens a
   // field for an answer. add_waited: the issue joins the goal. start_without: the tasks start without the issue.
-  buttons: { action: "settle_gap" | "answer_gap" | "write_answer" | "add_waited" | "start_without"; label: string; answer?: string }[];
+  // choose_answer: answers a document's question with `option`, its number among the finding's options. changes: what
+  // the answer changes, in one sentence, for any button that has one to say. recommended: the review recommends this
+  // answer, and why says so in one plain sentence. No answer that Muxxy wrote itself is recommended.
+  buttons: { action: "settle_gap" | "answer_gap" | "write_answer" | "add_waited" | "start_without" | "choose_answer"; label: string; answer?: string; option?: number; changes?: string; recommended?: boolean; why?: string }[];
   // The label of the button that sends a written answer, with what it may spend.
   send?: string;
   note?: string;
@@ -218,8 +225,12 @@ export interface PlanGlance {
 
 // One thing a review of a goal's plan or its document found (planner/review_run.py): its kind, what is wrong, the
 // change that would settle it, what it is about (a plan's tasks, or the document's path), and its status. A document's
-// finding also says whether its change is a question for the author (asks), and its first line.
-export interface Finding {
+// finding also says whether its change is a question for the author (asks), and its first line. It opens with its plain
+// lines (PlainLines), and says and change are the reviewer's evidence as written. options: the answers a question
+// offers, each with what it changes and whether it keeps all the document promises; recommended names one, from 1, and
+// recommended_why says why.
+// answered: the answer a question was given and by whom, in the planner's words, until a fix writes it in.
+export interface Finding extends PlainLines {
   id: string;
   kind: string;
   severity: "blocking" | "advice";
@@ -228,6 +239,10 @@ export interface Finding {
   tasks: string[];
   status: "open" | "fixed" | "revised" | "dismissed";
   asks?: boolean;
+  options?: { answer: string; changes: string; keeps: boolean }[];
+  recommended?: number;
+  recommended_why?: string;
+  answered?: string;
   line?: number | null;
   // A document's finding: the passage it is about, from the version reviewed, and for a file in a repo a link to that
   // line at the reviewed commit (planner/document_review.py current).
@@ -293,7 +308,7 @@ export interface OpenPull {
   why_not: string;
 }
 
-export interface PlanVersion { version: number; source: string; created_by: string; created_at: string; note: string | null; stopped_at: string | null; tasks: number; problems: number }
+export interface PlanVersion { version: number; source: string; created_by: string; created_by_app?: string | null; created_at: string; note: string | null; stopped_at: string | null; tasks: number; problems: number }
 
 // A goal's plan as the planner shows it: its newest version, or none while the first is drafted.
 export interface GoalPlan {
@@ -310,6 +325,8 @@ export interface GoalPlan {
   approved_at: string | null;
   // Who approved the version (Muxxy for its own approval) and which version it was; null when not known.
   approved_by?: string | null;
+  // The connected app they approved through; null when they did it in Muxxy.
+  approved_by_app?: string | null;
   approved_version?: number | null;
   // An approval is creating the plan's tasks now (plan.created grows as each exists), and why the last one
   // stopped when it did not finish.
@@ -362,7 +379,11 @@ export interface GoalPlan {
     note: string | null;
     created: Record<string, string>;
     created_by: string;
+    // The connected app they made it through; null when they did it in Muxxy.
+    created_by_app?: string | null;
     created_at: string;
+    // The model call that wrote this version; null when it is not known, and for a version a person edited.
+    provenance?: CallProvenance | null;
   } | null;
 }
 
@@ -596,7 +617,7 @@ export interface EnrichRequest {
   issues?: { ref: string; title?: string; body?: string }[];
 }
 
-// A more detailed statement a model proposes, what it added and why, and questions only the operator can answer.
+// The statement as a model rewrote it, what it added and why, and the few questions the planner cannot settle.
 export interface GoalProposal {
   goal_id: string | null;
   statement: string;
@@ -721,6 +742,14 @@ export interface NextStepsRead {
 // The columns `GET /v1/goals` sorts by (`sort`, with `descending`).
 export type GoalSort = "title" | "user" | "status" | "cost" | "budget" | "source" | "label" | "repos" | "created";
 export interface GoalOrder { sort: GoalSort; descending: boolean }
+// A list of goals, or what a search found: the closest goals, the closest first, with how close each is to the search,
+// from 0 to 1, by its id. It is kept beside the rows, which every list holding a goal shares.
+export interface GoalsShown extends Page<Goal> { similarity?: Record<string, number> }
+// The longest search the planner takes (planner/goal_search.py SEARCH_CHARS).
+export const SEARCH_MOST = 200;
+
+// Whether a goal is one these filters of the goal list keep.
+const inFilters = (statuses: string[], mine: boolean) => (goal: Goal) => (!statuses.length || statuses.includes(goal.status)) && (!mine || goal.mine !== false);
 
 export const goalsApi = {
   // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent. mine: only the
@@ -736,12 +765,37 @@ export const goalsApi = {
           kind: "goal",
           // A list the server sorts by a column other than the newest is read again when a goal changes, so the goal
           // moves to its new place.
-          holds: order && !(order.sort === "created" && order.descending) ? undefined : (goal: Goal) => (!statuses.length || statuses.includes(goal.status)) && (!mine || goal.mine !== false),
+          holds: order && !(order.sort === "created" && order.descending) ? undefined : inFilters(statuses, mine),
           of: (page) => page.items,
           put: pageWith,
         },
       },
       (r: { goals: Goal[]; total: number }) => ({ items: listed<Goal>(r, "goals"), total: r.total }),
+    ),
+  // The goals closest in meaning to the search, of those the same filters would list (planner/goal_search.py). system:
+  // only the goals System health started, or none of them, so the closest are picked from the goals the page shows. Each
+  // search is a paid model call, so it is read `once`: a goal that changes is read alone.
+  searchGoals: (q: string, statuses: string[], mine: boolean, system: boolean): Read<GoalsShown> =>
+    read<GoalsShown>(
+      "/v1/goals" + query({ q, status: statuses.join(","), mine: mine ? "true" : undefined, system_health: String(system) }),
+      {
+        on: GOAL_ROW,
+        once: true,
+        rows: {
+          kind: "goal",
+          holds: inFilters(statuses, mine),
+          of: (page) => page.items,
+          put: (page, items) => ({ ...page, ...pageWith(page, items) }),
+        },
+      },
+      (r: { goals: (Goal & { similarity: number })[]; total: number }) => {
+        const found = listed<Goal & { similarity: number }>(r, "goals");
+        return {
+          items: found.map(({ similarity: _similarity, ...goal }) => goal as Goal),
+          total: r.total,
+          similarity: Object.fromEntries(found.map((goal) => [goal.id, goal.similarity])),
+        };
+      },
     ),
   // The goals that have not ended: one read for every part that shows them, each picking its own. page: which
   // page of the most one read serves. A part that must see every open goal reads them all (openGoals.ts).
@@ -819,12 +873,6 @@ export const goalsApi = {
     read<DescriptionsFound>("/v1/trackers/issues/search" + query({ q: text.slice(0, 200), ...pickFrom(repos, source) }), { on: ["issue"] }),
   issuesByKey: (keys: string[], repos: string[], source?: IssueSource) =>
     read<{ found: FoundKey[] }>("/v1/trackers/issues/find" + query({ keys: keys.join(","), ...pickFrom(repos, source) }), { on: ["issue"] }),
-  // The open goals a new goal's description is close to, sent as the person types; and what they said of one shown.
-  // Each records what was shown or said: the cut-off is set from those records.
-  similarGoals: (description: string) =>
-    send<{ goals: SimilarGoal[]; checked: boolean }>("/v1/goals/similar", { method: "POST", body: JSON.stringify({ description }) }, {}),
-  answerSimilar: (goal: SimilarGoal, answer: SimilarAnswer, newGoalId = "") =>
-    send<{ recorded: string }>("/v1/goals/similar/answer", { method: "POST", body: JSON.stringify({ goal_id: goal.goal_id, score: goal.score, answer, new_goal_id: newGoalId }) }, {}),
   // The title a goal with this description would get, saved nowhere: the New goal page shows it as its title.
   goalTitle: (statement: string) => send<{ title: string }>("/v1/goals/title", { method: "POST", body: JSON.stringify({ statement }), headers: SAVES_NOTHING }, {}),
   // The GitHub permission the goal's issues need before it starts, from their Paths: Need objects, none when it is there.
@@ -895,6 +943,13 @@ export const goalsApi = {
   reviewDocument: (id: string) =>
     send<{ review: ReviewShown | null }>(`/v1/goals/${id}/document-review`, { method: "POST" }, {
       shows: shows(goalsApi.documentReview(id), (answer: { review: ReviewShown | null }) => answer),
+      changes: [{ kinds: ["goal", "needs"], goal: id }],
+    }),
+  // The answer to a question the document's review asks, by the finding it is about: one of its options, by its number,
+  // or the owner's own words. It answers the review as its read does, and the document's fix starts after it.
+  answerDocument: (id: string, finding: string, answer: { option: number } | { words: string }) =>
+    send<{ review: ReviewShown | null; story?: DocumentStory | null }>(`/v1/goals/${id}/document-review/answers`, { method: "POST", body: JSON.stringify({ finding, ...answer }) }, {
+      shows: shows(goalsApi.documentReview(id), (answered: { review: ReviewShown | null; story?: DocumentStory | null }) => answered),
       changes: [{ kinds: ["goal", "needs"], goal: id }],
     }),
   acceptDocument: (id: string) =>

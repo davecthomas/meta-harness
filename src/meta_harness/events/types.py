@@ -281,6 +281,59 @@ REGISTRY: list[EventType] = [
             ["run_id", "base", "files", "left_out", "cut"],
         ),
     ),
+    # What Muxxy asked a coding run to write into the repo's root rules file: the rules it learned there, each with the
+    # tasks it came from, and its standard rules. missing: the repo had no such file, so the run is asked to add one.
+    # Nothing records one, v1 or v2: both stay for those already recorded.
+    EventType(
+        "guidance_write_asked",
+        1,
+        _object(
+            {
+                "run_id": {"type": "string"},
+                "file": {"type": "string"},
+                "missing": {"type": "boolean"},
+                "learned": {
+                    "type": "array",
+                    "items": _object(
+                        {"text": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}},
+                        ["text", "tasks"],
+                    ),
+                },
+                "standard": {"type": "array", "items": {"type": "string"}},
+            },
+            ["run_id", "file", "missing", "learned", "standard"],
+        ),
+    ),
+    # v2 also holds the rules people decided, each with its decision.
+    EventType(
+        "guidance_write_asked",
+        2,
+        _object(
+            {
+                "run_id": {"type": "string"},
+                "file": {"type": "string"},
+                "missing": {"type": "boolean"},
+                "learned": {
+                    "type": "array",
+                    "items": _object(
+                        {"text": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}},
+                        ["text", "tasks"],
+                    ),
+                },
+                "standard": {"type": "array", "items": {"type": "string"}},
+                "decisions": {
+                    "type": "array",
+                    "items": _object(
+                        {"id": {"type": "string"}, "title": {"type": "string"}, "text": {"type": "string"}},
+                        ["id", "title", "text"],
+                    ),
+                },
+            },
+            ["run_id", "file", "missing", "learned", "standard", "decisions"],
+        ),
+    ),
+    # A person decided something about a repo. Nothing records one: the type stays for those already recorded.
+    EventType("repo_decision_changed", 1, _object({"repo": {"type": "string"}}, ["repo"])),
     # A run was stopped because a service it was given had stopped: its database, or the egress proxy.
     EventType("run_service_lost", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Where a run came from, as the control plane knows it (run_service/run_provenance.py), before the run starts.
@@ -523,6 +576,23 @@ REGISTRY: list[EventType] = [
         _object(
             {"round": {"type": "integer"}, "finding": {"type": "integer"}, "reason": {"type": "string"}},
             ["round", "finding", "reason"],
+        ),
+    ),
+    # The plain lines of a finding the writer wrote in place of the reviewer's, which were missing or broke a rule
+    # (outbound/findings.py): what the change is for, the problem and the fix, as the pull request shows them. round
+    # and finding name it, as finding_resolved's do. Its evidence stays in review_submitted.
+    EventType(
+        "finding_worded",
+        1,
+        _object(
+            {
+                "round": {"type": "integer"},
+                "finding": {"type": "integer"},
+                "purpose": {"type": "string"},
+                "problem": {"type": "string"},
+                "fix": {"type": "string"},
+            },
+            ["round", "finding", "purpose", "problem", "fix"],
         ),
     ),
     # A finding's outcome as the next round's reviewer judged it: fixed or not. round and finding name it (its
@@ -1517,7 +1587,7 @@ REGISTRY: list[EventType] = [
             ["owner", "kind", "key"],
         ),
     ),
-    # Only the owner hears that the room changed. No entry or source belongs in the event.
+    # A person's own conversations changed. Nothing records one: the type stays for those already recorded.
     EventType(
         "chatroom_changed",
         1,
@@ -2219,9 +2289,16 @@ REGISTRY: list[EventType] = [
         _object({"login": {"type": "string"}, "scopes": {"type": "string"}}, ["login"]),
     ),
     EventType("github_disconnected", 1, _object({})),
-    # New goal showed an operator an open goal like the one they were writing, or the operator said what it is
-    # (planner/similar_goals.py). answer: shown, opened, not_duplicate, same_work, different. The cut-off is
-    # set from these. The new goal's description is never recorded.
+    # A person connected an AI app, such as Claude Code, to Muxxy, or disconnected it (planner/connections_api.py).
+    # The actor is the person. app: the name the app gave itself. Never a token.
+    *(
+        EventType(
+            name, 1, _object({"app": {"type": "string"}, "connection": {"type": "string"}}, ["app", "connection"])
+        )
+        for name in ("app_connected", "app_disconnected")
+    ),
+    # New goal showed a person an open goal like the one they were writing, or the person said what it is. answer:
+    # shown, opened, not_duplicate, same_work, different. No service writes it now, and the recorded ones stay readable.
     EventType(
         "goal_similarity_judged",
         1,
@@ -2314,6 +2391,22 @@ REGISTRY: list[EventType] = [
         "document_review_accepted",
         1,
         _object({"goal_id": {"type": "string"}, "open": {"type": "integer"}}, ["goal_id", "open"]),
+    ),
+    # A question of a goal's document review was answered (planner/document_questions.py): by a person, or by Muxxy on a
+    # YOLO goal. option: which of the answers it offered, from 1, or null for the person's own words, which the review's
+    # row keeps.
+    EventType(
+        "document_question_answered",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "finding_id": {"type": "string"},
+                "option": {"type": ["integer", "null"]},
+                "answered_by": {"type": "string", "enum": ["person", "muxxy"]},
+            },
+            ["goal_id", "finding_id", "option", "answered_by"],
+        ),
     ),
     # The fix issue Muxxy filed for a review of a goal's document that left a fix, and its task
     # (planner/document_improve.py), and how that fix ended: landed (its pull request merged) or ended (its pull
@@ -2530,7 +2623,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "budget_hold": ("task", "needs"),
     # Whichever of the three the row found is: a goal, one of its issues, or a task.
     "change_found": ("goal", "task", "issue", "needs"),
-    "chatroom_changed": ("chatroom",),
+    "chatroom_changed": (),
     "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
@@ -2541,12 +2634,15 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "file_changed": (),
     "finding_dismissed": ("task",),
     "finding_resolved": ("task",),
+    "finding_worded": ("task",),
     # Each names the goal whose findings the follow-up holds, and a goal's follow-ups are part of what its page
     # shows (docs/technical-design.md, "What's left"). A sweep marks a goal met before it files its last pull
     # request's follow-ups, so one can arrive after the page last read the goal.
     "filed_issue_pickup": ("issue", "needs"),
     "follow_ups_added": ("goal",),
     "follow_ups_filed": ("goal",),
+    "app_connected": ("account",),
+    "app_disconnected": ("account",),
     "github_connected": ("account", "needs"),
     "github_disconnected": ("account", "needs"),
     # Whose GitHub connection a goal acts as decides whether it asks for a missing permission (actions.for_scopes).
@@ -2619,6 +2715,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "document_review_started": ("goal", "needs"),
     "document_review_finished": ("goal", "needs"),
     "document_review_accepted": ("goal", "needs"),
+    "document_question_answered": ("goal", "needs"),
     "goal_stage_moved": ("goal", "needs"),
     # The fix of a goal's document: its issue's card shows on the goal's board, and a fix that ended is a need.
     "document_fix_filed": ("goal", "task", "needs"),
@@ -2643,11 +2740,13 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "pull_request_reviewed": ("task",),
     "pull_request_summary": ("task", "issue"),
     "remedy_applied": ("task", "needs"),
+    "repo_decision_changed": (),
     "review_hold": ("task", "needs"),
     "review_proceeded": ("task", "needs"),
     "review_submitted": ("task",),
     "run_finished": ("spend",),
     "run_guidance": (),
+    "guidance_write_asked": (),
     # A run's start: the task's row carries its run times (tasks/run_times.py).
     "run_prompt": ("task",),
     "run_moved": ("task",),
@@ -2745,8 +2844,6 @@ CHANGED = (
     "health",
     # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
     "notices",
-    # The signed-in person's private room.
-    "chatroom",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).

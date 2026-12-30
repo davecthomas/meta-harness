@@ -292,6 +292,34 @@
     ],
     "additionalProperties": true
   },
+  "finding_worded v1": {
+    "type": "object",
+    "properties": {
+      "round": {
+        "type": "integer"
+      },
+      "finding": {
+        "type": "integer"
+      },
+      "purpose": {
+        "type": "string"
+      },
+      "problem": {
+        "type": "string"
+      },
+      "fix": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "round",
+      "finding",
+      "purpose",
+      "problem",
+      "fix"
+    ],
+    "additionalProperties": true
+  },
   "goal_budget_reached v1": {
     "additionalProperties": true,
     "properties": {
@@ -4977,6 +5005,37 @@
     ],
     "additionalProperties": true
   },
+  "document_question_answered v1": {
+    "additionalProperties": true,
+    "properties": {
+      "answered_by": {
+        "enum": [
+          "person",
+          "muxxy"
+        ],
+        "type": "string"
+      },
+      "finding_id": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "option": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "goal_id",
+      "finding_id",
+      "option",
+      "answered_by"
+    ],
+    "type": "object"
+  },
   "document_fix_filed v1": {
     "additionalProperties": true,
     "properties": {
@@ -5500,5 +5559,173 @@
       "used_by"
     ],
     "type": "object"
+  },
+  "guidance_write_asked v1": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "file": {
+        "type": "string"
+      },
+      "missing": {
+        "type": "boolean"
+      },
+      "learned": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "tasks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "text",
+            "tasks"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "standard": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "run_id",
+      "file",
+      "missing",
+      "learned",
+      "standard"
+    ],
+    "additionalProperties": true
+  },
+  "guidance_write_asked v2": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "file": {
+        "type": "string"
+      },
+      "missing": {
+        "type": "boolean"
+      },
+      "learned": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "tasks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "text",
+            "tasks"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "standard": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "decisions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title",
+            "text"
+          ],
+          "additionalProperties": true
+        }
+      }
+    },
+    "required": [
+      "run_id",
+      "file",
+      "missing",
+      "learned",
+      "standard",
+      "decisions"
+    ],
+    "additionalProperties": true
+  },
+  "repo_decision_changed v1": {
+    "type": "object",
+    "properties": {
+      "repo": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "repo"
+    ],
+    "additionalProperties": true
+  },
+  "app_connected v1": {
+    "type": "object",
+    "properties": {
+      "app": {
+        "type": "string"
+      },
+      "connection": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "app",
+      "connection"
+    ],
+    "additionalProperties": true
+  },
+  "app_disconnected v1": {
+    "type": "object",
+    "properties": {
+      "app": {
+        "type": "string"
+      },
+      "connection": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "app",
+      "connection"
+    ],
+    "additionalProperties": true
   }
 }

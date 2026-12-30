@@ -2,8 +2,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useDebouncedValue } from "@mantine/hooks";
 import { readNow, shown, useData } from "../../data";
 import { useSearchParams } from "react-router-dom";
-import { Badge, Box, Button, Code, Group, Modal, ScrollArea, Select, Switch, Table, Text, TextInput } from "@mantine/core";
+import { Badge, Box, Button, Group, Modal, ScrollArea, Select, Switch, Table, Text, TextInput } from "@mantine/core";
 import { api, type LogEntry, type LogPage } from "../../api";
+import { CodeBlock } from "../../code/Code";
+import { JSON_CODE } from "../../code/languages";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Said } from "../../components/Said";
 import { Refreshing } from "../../components/Refreshing";
@@ -274,7 +276,7 @@ export function LogsPage() {
       )}
       <Modal opened={open !== null} onClose={() => setOpen(null)} title="Log entry" size="xl">
         <ScrollArea.Autosize mah="70vh">
-          <Code block>{JSON.stringify(open?.entry, null, 2)}</Code>
+          <CodeBlock language={JSON_CODE} text={JSON.stringify(open?.entry, null, 2)} />
         </ScrollArea.Autosize>
       </Modal>
     </>

@@ -14,7 +14,9 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 
+from meta_harness import spoken
 from meta_harness.planner import ready
+from meta_harness.trackers import registry
 
 
 def router(operator: Callable[..., str], bound: Callable[[str | None, list[str], dict | None], Any]) -> APIRouter:
@@ -22,7 +24,24 @@ def router(operator: Callable[..., str], bound: Callable[[str | None, list[str],
     that cannot be used."""
     api = APIRouter()
 
-    @api.get("/v1/trackers/{scheme}/pickup")
+    @api.get(
+        "/v1/trackers/{scheme}/pickup",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says which status an issue needs for Muxxy to pick it up in a tracker project.",
+                (
+                    "what status does Muxxy pick up",
+                    "which status gets an issue picked up",
+                    "is the pickup status set for the project",
+                    "check the pickup status",
+                ),
+                takes={
+                    "scheme": spoken.Input.choice(*(spoken.Choice((scheme,), scheme) for scheme in registry.SUPPORTED)),
+                    "project": spoken.Input.words(),
+                },
+            )
+        ),
+    )
     async def tracker_pickup(scheme: str, project: str = "", who: str = Depends(operator)) -> dict[str, str]:
         """The pick-up state of the project: `state` (no_status, unset or chosen), the `status` an issue needs
         and, for unset, what `said` of it. 422 when the tracker is not set up or the project cannot be used,

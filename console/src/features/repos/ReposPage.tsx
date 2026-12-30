@@ -4,7 +4,7 @@ import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table,
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, goalLabel, goalStatus, type RepoHealth } from "../../api";
-import { ErrorAlert, PageHeader, StatusBadge, usePageTitle } from "../../components/ui";
+import { ErrorAlert, PageHeader, PartTitle, StatusBadge, usePageTitle } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
 import { issueUrl } from "../trackers/refs";
 import { Activity } from "./Activity";
@@ -18,10 +18,6 @@ import { dateTimeWithZone, duration } from "../../display";
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
 // the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
 // the unit of work, and this page starts none. The code host shows the code, and every repo's name links there.
-
-const Label = ({ children }: { children: string }) => (
-  <Text size="xs" fw={600} c="dimmed" tt="uppercase">{children}</Text>
-);
 
 // What a repo with no result says. A result is kept for the base branch's newest commit, so a repo has none
 // each time its base moves, until a task starts there. Nothing is asked of the user, except to name the
@@ -113,16 +109,16 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
         </Group>
         <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="md">
           <Stack gap={2}>
-            <Label>Checks on the default branch</Label>
+            <PartTitle>Checks on the default branch</PartTitle>
             <Base repo={repo} />
           </Stack>
           <Stack gap={2}>
-            <Label>How long the checks take</Label>
+            <PartTitle>How long the checks take</PartTitle>
             <Text size="sm">{repo.usual_seconds ? `Usually ${duration(repo.usual_seconds * 1000)}` : "Not known yet"}</Text>
             {!held && repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check} was run again {count(r.times, "time", "times")} this week</Text>)}
           </Stack>
           <Stack gap={2}>
-            <Label>Last deploy</Label>
+            <PartTitle>Last deploy</PartTitle>
             {repo.deployed ? (
               // The newest commit on the default branch and how its deploy job ended, whoever merged it.
               <>
@@ -155,7 +151,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
         {!idle && (
         <Stack gap={4} data-testid={`repo-goals-${repo.repo}`}>
           <Group justify="space-between" gap="xs">
-            <Label>Open goals in this repo</Label>
+            <PartTitle>Open goals in this repo</PartTitle>
             <Text size="xs" c="dimmed">{count(repo.tasks, "task", "tasks")} running, {count(repo.pulls, "open pull request", "open pull requests")}</Text>
           </Group>
             <Table withTableBorder={false} verticalSpacing={6} highlightOnHover>

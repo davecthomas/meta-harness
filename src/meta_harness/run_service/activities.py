@@ -56,12 +56,12 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import spend
-from meta_harness import charter, db, display, outbound, outside, said
+from meta_harness import call_provenance, charter, db, display, outbound, outside, said
 from meta_harness.said import capped
+from meta_harness.outbound import findings as plain_lines
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     change_gate,
-    chatroom,
     disk_watch,
     earlier_rounds,
     owner_route,
@@ -468,10 +468,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
     await _end_stopped(tag, request, ref, progress)
     if progress.get("finished"):
         return await _go_on_from_end(tag, request, ref, image, progress)
-    checking = None
     if request.repo:
-        fresh = info.attempt == 1 and not progress.get("started") and not progress["last_event_id"]
-        checking = chatroom.check(request) if fresh else None
         # A conflict fix's clean merge is a commit the meta-harness makes, so it says where it came from.
         signed = provenance.Provenance(
             provenance.COMMIT, task=request.task_id, run=run_id, model=request.candidate.label
@@ -561,14 +558,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             keep = _keep_start if box.created else partial(_keep_start, same_server=True)
             await _beating(progress, keep(tag, request, ref, int(progress["disk_limit_gb"])))
         async with harness_client.client(box) as client:
-            # The tool list freezes at POST /run, not when the checkout finishes.
-            offer = chatroom.ready(checking) if box.created else None
-            reattached = await _start_or_reattach(
-                client, tag, request, grant_key, progress, box.url, told, allow_chat_note=offer is not None
-            )
-            if reattached:
-                offer = None
-            elif reattached is False and (progress.get("started") or not box.created):
+            reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
+            if reattached is False and (progress.get("started") or not box.created):
                 await _go_again(tag, request, ref, progress)
             progress["started"] = True
             activity.heartbeat(progress)
@@ -598,15 +589,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             )
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
-                    if event["type"] == "chat_note" and (
-                        type(event.get("id")) is not int or event["id"] <= progress["last_event_id"]
-                    ):
-                        continue
                     progress["last_event_id"] = event["id"]
-                    if event["type"] == "chat_note":
-                        if offer and chatroom.send(offer, event):
-                            offer = None
-                    elif event["run_id"] == run_id:
+                    if event["run_id"] == run_id:
                         _record(progress, event)
                         if request.task_id:
                             _forward(request.task_id, event)
@@ -1004,7 +988,8 @@ async def publish(request: PublishRequest) -> PublishResult:
 
     # The commit's subject is the pull request's title as posted: the same words, and nothing in it that
     # closes an issue or names a person by itself.
-    title = await _sealed(request.title, outbound.TITLE)
+    titled = run_provenance.titled(request.title, request.provenance, request.repo, request.ticket)
+    title = await _sealed(titled, outbound.TITLE)
     message = _commit_message(request, str(title))
     try:
         published = await code_hosts.of().publish(
@@ -1161,47 +1146,60 @@ def _signed(request: PublishRequest) -> provenance.Provenance:
 WITHHELD = "Muxxy left this text out: a check before posting stopped it. The service's log says which check and why."
 
 
-async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra: Any) -> list[outbound.Checked]:
-    """The texts of one post after the outbound pipeline, in order: redacted, and each one's rewrite where the
-    writing pass kept it. What the pass found and changed is recorded on the task as `writing_checked`, once
-    for the same texts however often the activity is retried. repo: the post's, which the pass's model calls
+async def _paid_for(task_id: str, repo: str) -> work.Work:
+    """Who the model calls over a post's texts are for: the keys of the task's goal's owner pay for them. With nobody
+    named they were paid for with the deployment's keys, whoever the work was for. repo: the post's, which the calls
     name to the gateway."""
-    where = outbound.Context(
-        outbound.GITHUB, outbound.COMMENT if kind == "comment" else outbound.BODY, outbound.GENERATED
-    )
-    # The writing pass may call a model to rewrite a text: the keys of the task's goal's owner pay for it. With
-    # nobody named it was paid for with the deployment's keys, whoever the work was for.
     from meta_harness import user_keys
 
     pays = await _who_pays(task_id)
     owner = str((pays or {}).get("owner") or "")
     if owner:
         user_keys.told(owner, (pays or {}).get("profile_id"), (pays or {}).get("job_profiles"))
+    return work.current().paid_by(owner or None).about(repo).on(task_id=task_id)
 
-    @spend.records("writing_checked")
-    async def one(text: str) -> outbound.Checked:
-        # A text a stage stops (outbound.Blocked) is left out. The post goes on with a sentence saying so: a
-        # withheld review summary once stopped the review loop, and 26 tasks ended unresolved for it in a week
-        # (2026-12-04).
-        try:
-            return await outbound.prepare(text, where)
-        except outbound.Blocked as err:
-            activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
-            return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
 
-    with work.current().paid_by(owner or None).about(repo).run():
-        checked = list(await asyncio.gather(*(one(text) for text in texts)))
-    payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
-    if payload and task_id:
-        if redacted := outbound.redactions(checked):
-            payload["redacted"] = redacted
-        key = hashlib.sha256("\x00".join(texts).encode()).hexdigest()[:16]
-        events.emit(
-            "writing_checked",
-            payload,
-            task_id=task_id,
-            event_id=events.stable_id(task_id, "writing_checked", kind, key),
-        )
+async def _ready(kind: str, text: str, where: outbound.Context) -> outbound.Checked:
+    """One text of a post of this kind after the outbound pipeline. One a stage stops (outbound.Blocked) is left out,
+    and the post goes on with a sentence saying so: a withheld review summary once stopped the review loop, and 26
+    tasks ended unresolved for it in a week (2026-12-04)."""
+    try:
+        return await outbound.prepare(text, where)
+    except outbound.Blocked as err:
+        activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
+        return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
+
+
+def _record_pass(
+    kind: str,
+    task_id: str,
+    texts: list[str],
+    checked: list[outbound.Checked],
+    outcomes: list[writing.Outcome | None],
+    **extra: Any,
+) -> None:
+    """Records on the task, as `writing_checked`, what the writing pass found and changed in a post's texts, once for
+    the same texts however often the activity is retried. texts: as they were written. checked: as they are posted."""
+    payload = writing.record(kind, outcomes, **extra)
+    if not payload or not task_id:
+        return
+    if redacted := outbound.redactions(checked):
+        payload["redacted"] = redacted
+    key = hashlib.sha256("\x00".join(texts).encode()).hexdigest()[:16]
+    events.emit(
+        "writing_checked", payload, task_id=task_id, event_id=events.stable_id(task_id, "writing_checked", kind, key)
+    )
+
+
+async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra: Any) -> list[outbound.Checked]:
+    """The texts of one post after the outbound pipeline, in order: redacted, and each one's rewrite where the
+    writing pass kept it, which is recorded on the task (_record_pass)."""
+    where = outbound.Context(
+        outbound.GITHUB, outbound.COMMENT if kind == "comment" else outbound.BODY, outbound.GENERATED
+    )
+    with (await _paid_for(task_id, repo)).run(), spend.recorded_on("writing_checked"):
+        checked = list(await asyncio.gather(*(_ready(kind, text, where) for text in texts)))
+    _record_pass(kind, task_id, texts, checked, outbound.writing_outcomes(checked), **extra)
     return checked
 
 
@@ -1384,10 +1382,11 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
     except Exception as err:  # noqa: BLE001 - the run goes on without it
         activity.logger.warning("%s could not read the repository's guidance: %s", tag, err, extra={"problem": "work"})
         return ""
-    asked = await _ask_to_write(tag, request, found)
+    asked = await guidance.ask_to_write(tag, request, found)
+    given = "\n\n".join(part for part in (found.text, asked) if part)
     if not found.files:
         print(f"{tag} the repository has no AGENTS.md or CLAUDE.md at {found.base[:12]}", flush=True)
-        return asked
+        return given
     print(
         f"{tag} the run follows {', '.join(f['path'] for f in found.files)} at {found.base[:12]}"
         + (f", leaving out {', '.join(found.left_out)}" if found.left_out else "")
@@ -1406,86 +1405,7 @@ async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
             )
         except Exception as err:  # noqa: BLE001 - the run's guidance is still sent; only its record is missing
             activity.logger.warning("%s could not record the run's guidance: %s", tag, err, extra={"problem": "work"})
-    return f"{found.text}\n\n{asked}" if asked else found.text
-
-
-async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
-    """What a coding run is asked to write into AGENTS.md, when its task holds the repo's claim: the file itself
-    when the repo has none, Muxxy's standard rules, and the rules the planner learned there (planner/lessons.py)."""
-    from meta_harness.run_service import guidance
-
-    if not request.adds_guidance or not request.task_id:
-        return ""
-    waiting = await _waiting_rules(tag, request.repo, found.root_blob, found.root_text, request.task_id)
-    # The rules go into the root file the run read, AGENTS.md or CLAUDE.md, so a repo's own file keeps speaking
-    # for it; a repo with neither gets an AGENTS.md.
-    missing = not found.root_path
-    if not missing and not waiting:
-        return ""
-    try:
-        claimed = await asyncio.to_thread(guidance.claim, request.repo, request.task_id, request.run_id, _ended)
-    except Exception as err:  # noqa: BLE001 - a later coding run asks again
-        activity.logger.warning(
-            "%s could not claim adding %s's AGENTS.md: %s", tag, request.repo, err, extra={"problem": "work"}
-        )
-        return ""
-    if not claimed:
-        print(f"{tag} another task is writing {request.repo}'s AGENTS.md", flush=True)
-        return ""
-    rules: list[str] = []
-    standard: list[str] = []
-    if waiting:
-        try:
-            taken = await asyncio.to_thread(
-                lambda: clients.planner().repo_guidance_take(request.repo, request.task_id, [r["id"] for r in waiting])
-            )
-            standard = [r["text"] for r in taken if r.get("origin") == "standard"]
-            rules = [
-                f"{r['text']} (from {', '.join(r.get('tasks') or [])})" for r in taken if r.get("origin") != "standard"
-            ]
-        except Exception as err:  # noqa: BLE001 - a later coding run is given them
-            activity.logger.warning(
-                "%s could not take %s's waiting rules: %s", tag, request.repo, err, extra={"problem": "work"}
-            )
-    if not missing and not rules and not standard:
-        return ""
-    adding = [
-        f"{len(listed)} {kind} rule{'s' if len(listed) != 1 else ''}"
-        for kind, listed in (("standard", standard), ("learned", rules))
-        if listed
-    ]
-    print(
-        f"{tag} the run writes {request.repo}'s {found.root_path or 'AGENTS.md'}"
-        + (f", adding {' and '.join(adding)}" if adding else ""),
-        flush=True,
-    )
-    return guidance.write_ask(missing, rules, standard, found.root_path or "AGENTS.md")
-
-
-def _ended(task_id: str) -> bool:
-    """Whether a task has ended, merged or not, so its claim on a repo's AGENTS.md passes on. A task that cannot be
-    read keeps it."""
-    from meta_harness.tasks.store import TERMINAL
-
-    try:
-        return str(clients.tasks().get(task_id).get("status") or "") in TERMINAL
-    except Exception:  # noqa: BLE001 - asked again on the next coding run
-        return False
-
-
-async def _waiting_rules(tag: str, repo: str, blob: str, text: str, task_id: str) -> list[dict]:
-    """Tells the planner the repo's AGENTS.md as this coding run read it, and returns the rules waiting to go in,
-    with the ones already proposed with the run's task. None when no planner is set, as in a run service on its
-    own, or it cannot be reached."""
-    if not clients.has_key():
-        return []
-    try:
-        return await asyncio.to_thread(lambda: clients.planner().repo_guidance_seen(repo, blob, text, task_id))
-    except Exception as err:  # noqa: BLE001 - the run goes on; the next coding run tells it again
-        activity.logger.warning(
-            "%s could not tell the planner %s's AGENTS.md: %s", tag, repo, err, extra={"problem": "work"}
-        )
-        return []
+    return given
 
 
 async def _clone(
@@ -2027,9 +1947,7 @@ async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | Non
         return None
 
 
-def run_body(
-    request: HarnessRequest, grant_key: str, guidance: str = "", *, allow_chat_note: bool = False
-) -> dict[str, Any]:
+def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dict[str, Any]:
     """The POST /run body: the prompt, the harness profile's run limits and bash allowlist, the thinking level,
     the skills the profile names, the repository's guidance for the system prompt, and whether the run is offered
     the needs_work tool: only a coding task's run and a fix run of its review loop are, since the workflow reads that
@@ -2067,8 +1985,6 @@ def run_body(
         body["guidance"] = guidance
     if request.needs_work:
         body["needs_work"] = True
-    if allow_chat_note:
-        body["allow_chat_note"] = True
     return body
 
 
@@ -2096,11 +2012,9 @@ async def _start_or_reattach(
     progress: dict[str, Any],
     harness_url: str,
     guidance: str = "",
-    *,
-    allow_chat_note: bool = False,
 ) -> bool:
     """POST /run. Returns True when the run already existed, so this attempt re-attached to it."""
-    body = run_body(request, grant_key, guidance, allow_chat_note=allow_chat_note)
+    body = run_body(request, grant_key, guidance)
     try:
         status, answer = await client.answered("POST", "/run", json=body)
     except remote.Unreachable as err:
@@ -2220,12 +2134,13 @@ def _service_lost(task_id: str, run_id: str, reason: str) -> None:
 
 
 def _forward(task_id: str, event: dict[str, Any]) -> None:
-    """Appends one harness server Run API event to the event service. Its event id makes a re-read a no-op."""
+    """Appends one harness server Run API event to the event service, with its model call's provenance checked, since
+    a sandbox sent it. Its event id makes a re-read a no-op."""
     if event["type"] not in HARNESS_EVENT_TYPES:
         return
     events.emit(
         event["type"],
-        event["data"] if isinstance(event.get("data"), dict) else {},
+        call_provenance.checked(event["type"], event["data"] if isinstance(event.get("data"), dict) else {}),
         task_id=task_id,
         run_id=event["run_id"],
         seq=event["id"],
@@ -3789,12 +3704,37 @@ async def post_review(request: PostReviewRequest) -> str:
     follow = set(request.follow_ups)
     # A round whose findings are all follow-ups lets the pull request merge: that is its verdict.
     verdict = "clean" if findings and follow >= set(range(len(findings))) else review["verdict"]
-    # The review's own words go through the writing pass before they are posted: its summary and each
-    # finding. The pull request gets the checked text; the fix run still gets the review as the run wrote it.
-    texts = [review.get("summary") or "", *(str(f.get("body") or "") for f in findings)]
-    summary, *bodies = await _written("review", texts, request.task_id, request.repo, round=request.round_no)
-    for n, (finding, text) in enumerate(zip(findings, bodies, strict=True)):
-        finding["body"] = f"Follow-up, not blocking: {text}" if n in follow else text
+    # The review's summary goes through the writing pass before it is posted, while each finding's plain lines are
+    # checked and written where they must be (plain_lines.worded). The finding itself goes out as the reviewer wrote
+    # it, under those lines. The fix run still gets the review as the run wrote it.
+    wrote, evidence = str(review.get("summary") or ""), [str(f.get("body") or "") for f in findings]
+    paid = await _paid_for(request.task_id, request.repo)
+    with paid.run(), spend.recorded_on("writing_checked"):
+        summary, worded = await asyncio.gather(
+            _ready("review", wrote, outbound.Context(outbound.GITHUB, outbound.BODY, outbound.GENERATED)),
+            plain_lines.worded(
+                [plain_lines.Finding(f, text) for f, text in zip(findings, evidence, strict=True)],
+                "change",
+                f"task {request.task_id or request.repo}'s review, round {request.round_no}",
+                paid,
+            ),
+        )
+    placed = [bool(f.get("path") and f.get("line")) for f in findings]
+    for n, (finding, one, text) in enumerate(zip(findings, worded, evidence, strict=True)):
+        drawn = plain_lines.drawn(one.lines, text, purpose="What the change is for")
+        if n in follow:
+            drawn = "Follow-up, not blocking:" + ("\n\n" if one.lines else " ") + drawn
+        # One GitHub shows on its line is a comment of its own; the rest are listed in the review's body.
+        goes = outbound.Context(outbound.GITHUB, outbound.COMMENT if placed[n] else outbound.BODY, outbound.AS_WRITTEN)
+        finding["body"] = await _ready("review", drawn, goes)
+    _record_pass(
+        "review",
+        request.task_id,
+        [wrote, *evidence],
+        [summary, *(f["body"] for f in findings)],
+        [*outbound.writing_outcomes([summary]), *(one.outcome for one in worded)],
+        round=request.round_no,
+    )
     body = "\n".join(
         [
             f"**Muxxy review, round {request.round_no}**: `{verdict}`, by `{request.reviewer}`",
@@ -3811,28 +3751,31 @@ async def post_review(request: PostReviewRequest) -> str:
             else []
         )
         + (
-            [""] + [f"- {_finding_line(f)}" for f in findings if not (f.get("path") and f.get("line"))]
+            [""]
+            + [
+                outbound.listed(f"`{f['path']}`" if f.get("path") else "", f["body"])
+                for f, inline in zip(findings, placed, strict=True)
+                if not inline
+            ]
             if findings
             else []
         )
     )
     comments = [
         {"path": f["path"], "line": f["line"], "side": "RIGHT", "body": f["body"]}
-        for f in findings
-        if f.get("path") and f.get("line")
+        for f, inline in zip(findings, placed, strict=True)
+        if inline
     ]
     signed = provenance.Provenance(
         provenance.REVIEW, task=request.task_id, model=request.reviewer, round=request.round_no
     )
-    # The review as composed here goes out through the pipeline as a whole: its body, and each placed comment.
+    # The body as composed here goes out through the pipeline as a whole.
     body = await _sealed(body)
-    for placed in comments:
-        placed["body"] = await _sealed(placed["body"], outbound.COMMENT)
     if code_hosts.is_local(request.repo):
         ref = ref_for(activity.info().workflow_id)
         path = sandbox.task_dir_for(ref) / f"review-{request.round_no}.md"
-        placed = "\n".join(f"- `{c['path']}` line {c['line']}: {c['body']}" for c in comments)
-        path.write_text(provenance.stamp(f"{body}\n\n{placed}", signed) + "\n", encoding="utf-8")
+        listed = "\n".join(outbound.listed(f"`{c['path']}` line {c['line']}", c["body"]) for c in comments)
+        path.write_text(provenance.stamp(f"{body}\n\n{listed}", signed) + "\n", encoding="utf-8")
         url = f"file://{path}"
     else:
         try:
@@ -3841,6 +3784,21 @@ async def post_review(request: PostReviewRequest) -> str:
         except code_hosts.CodeHostError as err:
             raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if request.task_id:
+        # Before the review itself, so a page that reads again when the review is recorded finds the lines too.
+        for n, one in enumerate(worded, start=1):
+            if one.by_writer:
+                events.emit(
+                    "finding_worded",
+                    {
+                        "round": request.round_no,
+                        "finding": n,
+                        "purpose": one.lines.purpose,
+                        "problem": one.lines.problem,
+                        "fix": one.lines.fix,
+                    },
+                    task_id=request.task_id,
+                    event_id=events.stable_id(request.task_id, "finding_worded", request.round_no, n),
+                )
         events.emit(
             "pull_request_reviewed",
             {
@@ -3928,11 +3886,6 @@ async def review_follow_ups(request: FollowUpsRequest) -> list[int]:
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     return follow_ups(request.findings, request.previous, changed)
-
-
-def _finding_line(finding: dict) -> str:
-    where = finding.get("path") or ""
-    return f"`{where}`: {finding['body']}" if where else finding["body"]
 
 
 async def _branch_of(ref: str, run_id: str) -> str:

@@ -6,6 +6,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -494,6 +495,37 @@ def test_the_active_tiers_move_off_the_openai_engine_once_and_keep_everything_el
         assert now["document"]["tiers"][1]["models"][1] == "harness:pi-careful/openai-responses:gpt-6-sol"
         assert now["document"]["tiers"][0] == old["tiers"][0]
         assert store.replace_engines(conn) == [], "a second start changes nothing"
+
+
+def test_a_deploy_takes_out_a_locked_skill_muxxy_no_longer_ships_and_no_other():
+    """The check refuses every save of a document that holds one, an import of another skill included."""
+    from meta_harness.config import skills
+
+    def of(name: str, source: dict) -> dict:
+        text = f"---\nname: {name}\ndescription: x\n---\n"
+        return {"description": "x", "source": source, "files": {"SKILL.md": text}}
+
+    locked = {"kind": "shipped", "locked": True}
+    renamed = next(iter(skills.renamed()))
+    with db.connect(autocommit=True) as conn:
+        store.sync_locked(conn)
+        held = copy.deepcopy(store.active(conn, "skills")["document"]["skills"])
+        held |= {"chat-skeptic": of("chat-skeptic", locked), "adr-review": of("adr-review", locked)}
+        held |= {"tidy-notes": of("tidy-notes", {"kind": "upload"}), renamed: of(renamed, locked)}
+        store._insert(conn, "skills", {"skills": held}, "op@example.com", "the release before", "edit", None)
+        with pytest.raises(store.ConfigError):
+            store.save(conn, "skills", {"skills": held}, "op@example.com", "any save")
+
+        [saved] = store.sync_locked(conn)
+
+        assert (saved["kind"], saved["origin"], saved["edited_by"]) == ("skills", "shipped", "meta-harness")
+        assert saved["note"] == "removed the locked skills Muxxy no longer ships: adr-review, chat-skeptic"
+        now = store.active(conn, "skills")["document"]["skills"]
+        assert now == {name: skill for name, skill in held.items() if name not in ("chat-skeptic", "adr-review")}, (
+            "an imported skill stays, and so does a renamed one, which rename_skills moves"
+        )
+        assert store.sync_locked(conn) == [], "a second start changes nothing"
+        store.save(conn, "skills", {"skills": now}, "op@example.com", "any save")
 
 
 def test_a_renamed_skill_moves_every_profile_to_its_new_name_once_and_then_goes():
@@ -1041,6 +1073,62 @@ VOICE = "openai-realtime:gpt-realtime-2.1"
 NEXT_VOICE = "openai-realtime:gpt-realtime-2"
 
 
+def test_the_catalog_shows_provider_setup_without_changing_gateway_models_or_exposing_keys(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", " \t")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "private-key-for-catalog-test")
+    response = client.get("/v1/config/catalog")
+    assert "private-key-for-catalog-test" not in response.text
+    served = response.json()
+    assert served["provider_setup"] == {
+        "anthropic": {"configured": False, "setting": "ANTHROPIC_API_KEY"},
+        "google": {"configured": False, "setting": "GOOGLE_GEMINI_API_KEY"},
+        "openai": {"configured": True, "setting": "OPENAI_API_KEY"},
+        "typesafe": {"configured": False, "setting": "TYPESAFE_API_KEY"},
+        "bedrock": {"configured": False, "setting": None},
+        "openai-compatible": {"configured": False, "setting": None},
+        "voyage": {"configured": False, "setting": None},
+    }
+    models = {m["name"]: m for m in served["models"]}
+    assert models["anthropic:deepseek.v3.2"]["provider"] == "bedrock"
+    assert models["bedrock:deepseek.v3.2"]["selectable"]
+    assert models["claude:claude-opus-5-5"]["selectable"]
+    assert models["google-gemini-decisions"]["selectable"]
+
+
+def test_provider_setup_is_known_before_the_gateway_answers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(catalog, "current", lambda: None)
+    served = client.get("/v1/config/catalog").json()
+    assert served["models"] == served["engines"] == []
+    assert served["provider_setup"] == {
+        "anthropic": {"configured": True, "setting": "ANTHROPIC_API_KEY"},
+        "google": {"configured": True, "setting": "GOOGLE_GEMINI_API_KEY"},
+        "openai": {"configured": True, "setting": "OPENAI_API_KEY"},
+        "typesafe": {"configured": True, "setting": "TYPESAFE_API_KEY"},
+    }
+
+
+def test_old_model_pickers_offer_only_configured_providers(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GOOGLE_GEMINI_API_KEY")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    page = client.get(PAGE).json()
+    assert "openai-decisions" in page["router_known"]["classifiers"]
+    assert "google-gemini-decisions" not in page["router_known"]["classifiers"]
+    assert "claude:claude-opus-5-5" not in page["router_known"]["tiers"]
+    assert "bedrock:deepseek.v3.2" not in page["known"]
+    assert "anthropic:deepseek.v3.2" not in page["known"]
+    assert "google-gemini:gemini-3.8-flash" not in next(job["known"] for job in page["jobs"] if job["key"] == "report")
+    classifiers = client.get("/v1/config/classifiers").json()["engines"]
+    assert {e["engine"] for e in classifiers} == {"openai", "openai-responses", "openai-decisions", "jev", "none"}
+    embeddings = client.get("/v1/config/embedding-models").json()["models"]
+    assert {m["name"] for m in embeddings} == {SEARCH, NEXT_SEARCH}
+
+
 def test_only_an_admin_can_preview_a_swap_and_it_stays_in_the_draft(as_planner: TestClient) -> None:
     active = as_planner.get(MODELS, headers=_as("admin")).json()
     old, new = "claude:claude-opus-5-5", "claude:claude-opus-5-6"
@@ -1122,7 +1210,7 @@ def test_only_a_sysadmin_can_apply_a_choice_from_the_panel(expiring, as_planner)
     assert as_planner.get("/v1/config/catalog", headers=_as("user")).json()["service_version"] == "3.3.0"
     rows = as_planner.get(PAGE, headers=_as("user")).json()["to_replace"]
     assert [row["model"]["name"] for row in rows] == [VOICE, SEARCH]
-    assert rows[1]["used_by"] == ["Find similar goals"]
+    assert rows[1]["used_by"] == ["Search goals", "Match what a person asks for"]
     assert rows[1]["choices"][0]["name"] == NEXT_SEARCH
     body = {"replacements": {SEARCH: NEXT_SEARCH}}
     assert as_planner.post(REPLACE, json=body, headers=_as("user")).status_code == 403
@@ -1178,6 +1266,7 @@ def test_a_swap_that_removes_the_only_other_reviewer_names_the_row_and_saves_not
     assert not client.events.events
 
 
+@pytest.mark.usefixtures("extra_model_providers")
 def test_the_provider_must_still_be_allowed_when_the_swap_saves(client, expiring):
     other = "voyage:voyage-4"
     before = client.get(MODELS).json()["document"]
@@ -1292,20 +1381,37 @@ def test_an_older_models_version_shows_each_added_jobs_default_and_an_admin_can_
     assert ai_models.call_models(job) == shipped["models"]
 
 
-def test_an_admin_can_remove_and_reorder_agent_chat_fallbacks(
+def test_an_admin_can_remove_and_reorder_a_jobs_fallbacks(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    path = "/v1/config/ai_models"
+    document = client.get(path).json()["document"]
+    job = document["jobs"]["report"]
+    first, second = job["models"]
+    job["models"] = [first]
+    assert client.put(path, json={"document": document}).status_code == 200
+    assert ai_models.call_models("report") == [first]
+    job["models"] = [second, first]
+    assert client.put(path, json={"document": document}).status_code == 200
+    assert ai_models.call_models("report") == [second, first]
+
+
+def test_a_version_saved_with_a_job_of_an_earlier_release_loads_and_an_admin_can_save_and_go_back_to_it(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(store.SOURCE_ENV, "db")
     path = "/v1/config/ai_models"
-    document = client.get(path).json()["document"]
-    job = document["jobs"]["chatroom"]
-    first, second = job["models"]
-    job["models"] = [first]
-    assert client.put(path, json={"document": document}).status_code == 200
-    assert ai_models.call_models("chatroom") == [first]
-    job["models"] = [second, first]
-    assert client.put(path, json={"document": document}).status_code == 200
-    assert ai_models.call_models("chatroom") == [second, first]
+    seeded = client.get(path).json()["document"]
+    gone = {"chatroom": {"models": ["claude:claude-haiku-4-5"]}, "decision": {"models": []}}
+    with db.connect(autocommit=True) as conn:
+        older = {**seeded, "jobs": {**seeded["jobs"], **gone}}
+        saved = store._insert(conn, "ai_models", older, "op@example.com", "with Agent Chat", "edit", None)
+
+    now = client.get(path).json()
+    assert now["version"] == saved["version"] and now["document"] == seeded
+    assert ai_models.call_models("report") == seeded["jobs"]["report"]["models"]
+    assert client.put(path, json={"document": now["document"]}).status_code == 200
+    back = client.post(f"{path}/rollback", json={"version": saved["version"]})
+    assert back.status_code == 200 and back.json()["document"] == seeded
 
 
 def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monkeypatch):
@@ -1349,6 +1455,10 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
             "the gateway does not list claude:no-such-model",
         ),
         (lambda d: d["jobs"]["plan"].update(models=[]), "Plan a goal has no model"),
+        (
+            lambda d: d["jobs"]["plan"].update(models=[*d["jobs"]["plan"]["models"][:1], ""]),
+            "Plan a goal: model 2 is blank",
+        ),
         (lambda d: d["jobs"]["plan"].update(profile="pi-review"), "lacks the create_issue tool"),
         (lambda d: d["jobs"]["pr_review"].update(profile="pi-gone"), "which does not exist"),
         (
@@ -1356,7 +1466,7 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
                 d["allowed"].append("openai:text-embedding-3-large"),
                 d["jobs"]["similar_goals"]["models"].append("openai:text-embedding-3-large"),
             ),
-            "Find similar goals takes one model",
+            "Search goals takes one model",
         ),
         (
             lambda d: d["allowed"].remove("claude:claude-opus-5-5"),
@@ -1374,7 +1484,7 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
             lambda d: d["jobs"]["plan"].update(models=["openai:text-embedding-3-small"]),
             "Plan a goal uses openai:text-embedding-3-small",
         ),
-        (lambda d: d["jobs"]["similar_goals"].update(models=[]), "Find similar goals has no model"),
+        (lambda d: d["jobs"]["similar_goals"].update(models=[]), "Search goals has no model"),
         (lambda d: d["allowed"].append("claude:claude-opus-4-1"), "its provider no longer runs"),
         (lambda d: d["jobs"].update(dance={"models": ["claude:claude-opus-5-5"]}), "jobs.dance is not a job"),
     ],
@@ -1449,6 +1559,22 @@ def test_save_and_make_active_cannot_lose_the_last_usable_model_of_any_kind(
     assert client.get(path).json()["version"] == 2
 
 
+def test_missing_keys_allow_unrelated_edits_and_moving_away_but_not_restoring_a_model(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = client.get(MODELS).json()["document"]
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    document["jobs"]["size"]["models"] = []
+    client.put(MODELS, json={"document": document}).raise_for_status()
+    document["jobs"]["report"]["models"] = ["openai-responses:gpt-6-luna"]
+    client.put(MODELS, json={"document": document}).raise_for_status()
+
+    refused = client.post(f"{MODELS}/rollback", json={"version": 2})
+    assert refused.status_code == 422
+    assert "Report on work uses" in refused.text and "no key for anthropic" in refused.text
+    assert client.get(MODELS).json()["version"] == 3
+
+
 def test_make_active_accepts_the_same_retired_use_but_cannot_restore_one_that_stopped(
     client: TestClient, model_catalog: catalog.Catalog
 ) -> None:
@@ -1499,7 +1625,9 @@ def test_only_replacement_and_make_active_can_switch_embeddings(
     edited["allowed"].append("openai:text-embedding-3-large")
     edited["jobs"]["similar_goals"]["models"] = ["openai:text-embedding-3-large"]
     refused = client.put(path, json={"document": edited})
-    assert refused.status_code == 422 and "Models to replace" in refused.text
+    assert refused.status_code == 422
+    # The console puts a reason that starts with a job's name on that job.
+    assert "Search goals uses a single embedding model. Change it under Models to replace." in refused.text
     read = Mock(return_value=model_catalog)
     monkeypatch.setattr(catalog, "current", read)
     update = Mock(return_value=(edited, "Replace the embedding model."))
@@ -1531,14 +1659,34 @@ def test_a_profile_a_job_runs_on_cannot_be_removed(client):
     assert any("plan still runs on the profile pi-plan" in r for r in refused.json()["detail"]["reasons"])
 
 
+@pytest.mark.parametrize("beside", [{}, {"enabled": True, "cutoff": 0.7, "most": 3}], ids=["alone", "with the rest"])
+def test_a_planning_configuration_saves_and_loads_with_the_embedding_model_alone_or_with_what_was_beside_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, beside: dict[str, Any]
+) -> None:
+    from meta_harness.planner import goal_search, planning
+
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    path = "/v1/config/planning"
+    document = client.get(path).json()["document"]
+    assert document["similar_goals"] == {"model": SEARCH}
+    document["similar_goals"] |= beside
+    saved = client.put(path, json={"document": document})
+    assert saved.status_code == 200, saved.text
+    assert client.get(path).json()["document"] == document
+    for module in (planning, goal_search):
+        module.check_settings()
+    assert goal_search.embedding_model() == SEARCH
+
+
 @pytest.mark.parametrize("inherited", [None, "openai:text-embedding-3-large"])
+@pytest.mark.usefixtures("extra_model_providers")
 def test_the_planner_and_page_use_the_same_inherited_embedding_model(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, inherited: str | None
 ) -> None:
     """Production's case: a planning configuration saved before the embedding setting uses the file's model.
     The models document made from it has none for that job, and must not blank the file's: the planner
     refused to start."""
-    from meta_harness.planner import completing, drafting, planning, similar_goals, sizing
+    from meta_harness.planner import completing, drafting, goal_search, planning, sizing
 
     monkeypatch.setenv(store.SOURCE_ENV, "db")
     saved = client.get("/v1/config/planning").json()["document"]
@@ -1562,9 +1710,9 @@ def test_the_planner_and_page_use_the_same_inherited_embedding_model(
         conn.execute("UPDATE config.config_version SET document = %s WHERE kind = 'ai_models'", (json.dumps(made),))
     store._cache.clear()
 
-    for module in (drafting, sizing, completing, planning, similar_goals):
+    for module in (drafting, sizing, completing, planning, goal_search):
         module.check_settings()
-    assert similar_goals.settings()["model"] == expected
+    assert goal_search.embedding_model() == expected
     path = "/v1/config/ai_models"
     document = client.get(path).json()["document"]
     assert document["jobs"]["similar_goals"]["models"] == [expected]
@@ -1572,10 +1720,10 @@ def test_the_planner_and_page_use_the_same_inherited_embedding_model(
     assert client.get(f"{path}/versions").json()["versions"][0]["document"] == document
     document["allowed"].append("voyage:voyage-4")
     assert client.put(path, json={"document": document}).status_code == 200
-    assert similar_goals.settings()["model"] == expected
+    assert goal_search.embedding_model() == expected
     document["allowed"].remove(expected)
     refused = client.put(path, json={"document": document})
-    assert refused.status_code == 422 and "Find similar goals uses" in refused.text
+    assert refused.status_code == 422 and "Search goals uses" in refused.text
     restored = client.post(f"{path}/rollback", json={"version": 1})
     assert restored.json()["document"]["jobs"]["similar_goals"]["models"] == [expected]
 

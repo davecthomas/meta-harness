@@ -15,7 +15,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, outbound
+from meta_harness import call_provenance, db, outbound, remote
 from meta_harness.trackers import TrackerError
 from meta_harness.trackers.base import NO_STATUS, Pickup, Ready
 from meta_harness.planner import issue_builder, split_issue, yolo
@@ -157,6 +157,42 @@ def test_the_planning_tasks_drafts_become_plan_version_1(world):
     # Asking again saves nothing more.
     again = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert again["plan"]["version"] == 1
+
+
+def test_a_plan_names_the_model_call_that_wrote_it_until_a_person_edits_it(world, monkeypatch):
+    client, events, _, tasks = world
+    goal = _feature(client)
+    [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
+    call = {
+        "model_version": "claude-haiku-4-5-20251001",
+        "served_by": "claude:claude-haiku-4-5",
+        "at": "2026-12-26T15:04:05Z",
+        "request_id": "1" * 32,
+        "response_id": "msg_1",
+    }
+    events.emit("plan_summarized", {"summary": "First.", "call": {**call, "request_id": "0" * 32}}, task_id=task["id"])
+    events.emit("plan_summarized", {"summary": "Store first.", "call": call}, task_id=task["id"])
+    # Another planning run's plan is not this one's.
+    events.emit("plan_summarized", {"summary": "Other.", "call": {**call, "request_id": "2" * 32}}, task_id="t-other")
+
+    shown = _planned(client, events, tasks, goal, [draft("store")])
+
+    assert shown["plan"]["provenance"] == call_provenance.shown(call)
+    assert shown["plan"]["provenance"]["request_id"] == "1" * 32 and "msg_1" not in str(shown)
+    url = f"/v1/goals/{goal['id']}/plan"
+    read = events.read
+
+    def down(*args, **filters):
+        if filters.get("event_type") == "plan_summarized":
+            raise remote.Unreachable("events", "GET /v1/events")
+        return read(*args, **filters)
+
+    monkeypatch.setattr(events, "read", down)
+    unread = client.get(url, headers=OPERATOR).json()
+    assert unread["plan"]["summary"] == "Store first." and unread["plan"]["provenance"] is None
+    monkeypatch.undo()
+    edited = client.put(url, json={"drafts": [draft("store", title="Keep it")]}, headers=OPERATOR).json()
+    assert edited["plan"]["source"] == "edited" and edited["plan"]["provenance"] is None
 
 
 def test_a_planning_task_that_failed_leaves_a_plan_that_says_why_and_can_be_replanned(world):
@@ -564,7 +600,9 @@ def test_a_goal_canceled_before_it_was_planned_is_planned_as_it_is_reopened(worl
 
 def test_a_fix_goal_needs_a_label_or_issues_and_waits_with_none_open(world, real_plans):
     client, _, _, tasks = world
-    bare = client.post("/v1/goals", json={"statement": "Fix bugs", "repos": [REPO]}, headers=OPERATOR)
+    bare = client.post(
+        "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "modality": "fix"}, headers=OPERATOR
+    )
     assert bare.status_code == 422
     fix = client.post(
         "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "label": "bug-x"}, headers=OPERATOR

@@ -603,24 +603,6 @@ def edge_serve(host: str, port: int) -> None:
     _run(create_app(), host, port, None)
 
 
-@main.group()
-def chatroom() -> None:
-    """Chatroom: each person's conversations and decisions."""
-
-
-@chatroom.command("serve")
-@click.option("--host", default="127.0.0.1", show_default=True)
-@click.option("--port", default=8305, show_default=True)
-@OWN
-def chatroom_serve(host: str, port: int, own: int | None) -> None:
-    """Run Chatroom. Both copies follow events, but only the lead runs agent turns."""
-    _check_event_key()
-    from meta_harness.chatroom.service import create_app
-
-    _serve_logs("chatroom")
-    _run(create_app(lead=True, follow=True), host, port, own)
-
-
 @main.group("sandbox-agent")
 def sandbox_agent() -> None:
     """The sandbox agent, on a server that holds only task sandboxes: starts and removes them for the main server."""
@@ -844,6 +826,63 @@ def stop_steps_compared() -> None:
     ):
         for line in compare.lines(compare.read(conn, events)):
             click.echo(line)
+
+
+def _talk_sources() -> dict[str, Any]:
+    """Each service's way to read its spoken entries, as the planner's catalog reads them."""
+    return {
+        "planner": clients.planner().spoken,
+        "tasks": clients.tasks().spoken,
+        "scheduler": clients.scheduler().spoken,
+        "events": clients.events("mh-cli").spoken,
+    }
+
+
+@main.group()
+def talk() -> None:
+    """Talk with Muxxy: checks to run by hand."""
+
+
+@talk.command("phrases")
+def talk_phrases() -> None:
+    """Embed every route phrase and print the phrases another entry matches better, what each key case finds,
+    and the cutoff in effect. It calls the talk_find embedding model, so run it by hand."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from meta_harness import ai, spend
+    from meta_harness.planner import talk_catalog, talk_phrases as checks
+    from meta_harness.work import Work
+
+    chosen = talk_catalog.model()
+    if not chosen:
+        raise click.ClickException(
+            f"The {talk_catalog.JOB} job has no embedding model. A sysadmin picks one under Configuration, AI models."
+        )
+    catalog = talk_catalog.Catalog(_talk_sources())
+    catalog.refresh()
+    entries = catalog.entries()
+    work = Work.for_deployment("mh talk phrases: embed the route phrases")
+
+    async def embed(texts: list[str]) -> list[list[float]]:
+        return await ai.embed(work, talk_catalog.JOB, chosen, texts)
+
+    started = datetime.now(UTC)
+    try:
+        report = asyncio.run(checks.check(entries, embed))
+    except Exception as err:  # noqa: BLE001 - a failed call is shown to the person at the command line
+        raise click.ClickException(f"The embedding calls failed, so nothing was checked: {err}") from err
+    click.echo(f"{len(entries)} entries, model {chosen}")
+    click.echo("Phrases that match another entry best:")
+    for each in report.crowded:
+        click.echo(f"  {display.number(each.score, 3)}  {each.phrase!r}  {each.entry}  ->  {each.other}")
+    if not report.crowded:
+        click.echo("  none")
+    click.echo("Key cases:")
+    for each in report.found:
+        click.echo(f"  {display.number(each.score, 3)}  {each.sentence!r}  ->  {each.entry or 'no entry'}")
+    click.echo(f"Cutoff in effect: {talk_catalog.settings().cutoff}")
+    click.echo(f"Cost of the embedding calls: {display.money_small(spend.spent((talk_catalog.JOB,), started))}")
 
 
 if __name__ == "__main__":

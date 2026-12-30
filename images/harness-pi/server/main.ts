@@ -76,9 +76,7 @@ const harness = await Harness.create({
 	log,
 });
 
-harness.events.subscribe((event) => {
-	if (event.type !== "chat_note") log(`#${event.id} ${event.run_id} ${event.type} ${summarize(event)}`);
-});
+harness.events.subscribe((event) => log(`#${event.id} ${event.run_id} ${event.type} ${summarize(event)}`));
 
 // A run's body carries its skills' files, each skill up to 2 MB (the control plane's limit), so it may be large.
 const MAX_BODY_BYTES = 8_000_000;
@@ -229,7 +227,6 @@ function parseRun(body: Record<string, unknown>): RunRequest {
 		skills: parseSkills(body.skills),
 		guidance: parseGuidance(body.guidance),
 		needs_work: parseNeedsWork(body.needs_work),
-		allow_chat_note: body.allow_chat_note === true,
 		step_up_turns: parseStepUpTurns(body.step_up_turns),
 	};
 }

@@ -2,11 +2,11 @@ import { expect, test } from "vitest";
 import { countChanges, describeChanges, getIn, isChanged, jobReasonTargets, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
 
 test("a refused save's reason that names a job lands on that job's row", () => {
-  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, chatroom: {} } };
+  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, size: {} } };
   expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
-  expect(reasonTarget("ai_models", doc, "Agent Chat names a model twice. Remove the repeat")).toBe("job:chatroom");
-  expect(reasonTarget("ai_models", doc, "Agent Chat uses claude:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:chatroom");
-  expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:similar_goals");
+  expect(reasonTarget("ai_models", doc, "Size an issue names a model twice. Remove the repeat")).toBe("job:size");
+  expect(reasonTarget("ai_models", doc, "Size an issue uses claude:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:size");
+  expect(reasonTarget("ai_models", doc, "Search goals uses openai:x, which is not an allowed model. Allow it, or pick another.")).toBe("job:similar_goals");
   expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
   expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
 });
@@ -118,6 +118,16 @@ test("a refused save's reason about a task policy switch or the modes lands on i
   expect(reasonTarget("task_policy", {}, "credential_redaction must be true or false. True replaces tokens")).toBe("credential_redaction");
   expect(reasonTarget("task_policy", {}, "review.hold_minutes must be a whole number of minutes, 0 or more")).toBe("hold_minutes");
   expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 task sandboxes the server can run")).toBe("max_parallel");
+});
+
+test("a pasted list cannot introduce blank allowed models, coding pairs or classifier fallbacks", () => {
+  expect(shapeProblems("ai_models", {
+    allowed: [" "], jobs: {}, router: { tiers: [{ name: "standard", models: ["harness:pi-lean/"] }], classifier: { fallbacks: [{}] } },
+  })).toEqual([
+    "Remove the blank name from Allowed models",
+    "router.classifier.fallbacks: pick an engine or remove the empty fallback",
+    "router.tiers[0].models: pick a coding model for standard or remove the empty entry",
+  ]);
 });
 
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {

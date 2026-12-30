@@ -22,6 +22,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote, unquote
 
 from fastapi import Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
 from starlette.requests import HTTPConnection
@@ -37,6 +38,16 @@ class UnknownKey(errors.YoursToFix):
 
 
 NotAllowed = auth.NotAllowed
+
+# The connected app a person asked through, by the name it gave itself. The edge alone sends it (edge/connect_tools.py):
+# it passes on no such header from a browser.
+FROM_APP = "X-MH-App"
+
+
+def app_header(app: str) -> dict[str, str]:
+    """The header that names the connected app a request came through. A name may hold any letter and a header may
+    not, so it is sent percent-encoded."""
+    return {FROM_APP: quote(app)}
 
 
 @dataclass(frozen=True)
@@ -84,9 +95,12 @@ def identify(
         for_admin: str | None = Header(default=None, alias=owners.FOR_ADMIN),
         for_reading: str | None = Header(default=None, alias=owners.FOR_READING),
         for_role: str | None = Header(default=None, alias=owners.FOR_ROLE),
+        from_app: str | None = Header(default=None, alias=FROM_APP),
     ) -> Caller:
+        # What the request's path names, for the record of the model calls it makes.
+        about = {name: connection.path_params.get(name) for name in ("goal_id", "task_id")}
         if own and (label := auth.label_for(key, own)):
-            Work.from_request(None).begin()
+            Work.from_request(None).on(**about).begin()
             return Caller(label, service=False, actor=label)
         if label := auth.label_for(key, services):
             auth.not_system(actor)
@@ -94,13 +108,18 @@ def identify(
             # or task, or lists every goal. A service's request reads so when the user's request it serves did
             # (for_reading), whatever it names.
             reads = reads_every_goal(connection) if role is not None else only_reads(connection)
+            # Only the edge's request comes from a connected app.
+            app = unquote(from_app or "") if role is not None else ""
             if always_a_user:
-                Work.from_request(actor, role if role is not None else "", reading=reads).begin()
+                said = role if role is not None else ""
+                Work.from_request(actor, said, reading=reads, app=app).on(**about).begin()
             else:
                 auth.not_system(for_user)
-                Work.from_request(
-                    actor, role, for_user, for_admin, reading=reads, for_reading=for_reading, for_role=for_role
-                ).begin()
+                request = Work.from_request(
+                    actor, role, for_user, for_admin, reading=reads, for_reading=for_reading, for_role=for_role,
+                    app=app,
+                )  # fmt: skip
+                request.on(**about).begin()
             return Caller(label, service=True, actor=actor or label, role=role)
         raise UnknownKey(unknown)
 

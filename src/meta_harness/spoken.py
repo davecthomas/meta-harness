@@ -24,7 +24,7 @@ from meta_harness.errors import Fault
 KEY = "x-spoken"
 MIN_PHRASES, MAX_PHRASES, MAX_PHRASE_LENGTH = 3, 6, 80
 # The dependencies that make a route one only services call. Each service defines its own, so they match by name.
-SERVICE_DEPENDENCIES = frozenset({"service_only", "service"})
+SERVICE_DEPENDENCIES = frozenset({"service_only", "service", "worker"})
 
 KINDS = ("goal", "task", "amount", "number", "words", "choice", "switch", "repo", "repos", "spec", "issues")
 
@@ -137,7 +137,8 @@ class Spoken:
     says: one sentence on what the route does or answers. phrases: three to six things a person would say for it.
     takes: what a person can give it, by the name the route reads it by (`spec.path` points inside the body).
     at_once: a change that runs as soon as it is said. admin: only a sysadmin may call it, checked in the route's own
-    code. question: a route that saves nothing though its method is not GET.
+    code. question: a route that saves nothing though its method is not GET. asks_first: an input name and the values
+    of it that ask first even when the entry is `at_once`, such as `end` for an action that ends a task.
     """
 
     says: str
@@ -146,6 +147,12 @@ class Spoken:
     at_once: bool = False
     admin: bool = False
     question: bool = False
+    asks_first: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for name in self.asks_first:
+            if name not in self.takes:
+                raise BadEntry(f"asks_first names {name!r}, which is not in takes.", "Name an input the entry takes.")
 
 
 @dataclass(frozen=True)
@@ -160,7 +167,7 @@ def route(entry: Spoken | Unspoken) -> dict[str, Any]:
     return {KEY: entry}
 
 
-def callable(route: APIRoute) -> bool:  # noqa: A001
+def callable(route: Any) -> bool:  # noqa: A001
     """Whether a person can call the route: it has neither service dependency. The rule is deliberately wide."""
     found: list[Any] = list(route.dependant.dependencies)
     while found:
@@ -171,7 +178,25 @@ def callable(route: APIRoute) -> bool:  # noqa: A001
     return True
 
 
-def _entry_of(route: APIRoute) -> Spoken | Unspoken | None:
+def api_routes(app: FastAPI) -> list[Any]:
+    """Every API route of an app, including those added with `include_router`.
+
+    FastAPI keeps an included router as one item of `app.routes` and resolves its routes, with the prefix and
+    dependencies of the inclusion, in `effective_route_contexts`. Such a context has the `path`, `methods`,
+    `endpoint`, `openapi_extra` and `dependant` of the route, so a caller reads both kinds the same way.
+    """
+    found: list[Any] = []
+    for one in app.routes:
+        if isinstance(one, APIRoute):
+            found.append(one)
+        else:
+            contexts = getattr(one, "effective_route_contexts", None)
+            if contexts is not None:
+                found.extend(each for each in contexts() if isinstance(each.original_route, APIRoute))
+    return found
+
+
+def _entry_of(route: Any) -> Spoken | Unspoken | None:
     """The entry a route declared, or None."""
     found = (route.openapi_extra or {}).get(KEY)
     return found if isinstance(found, Spoken | Unspoken) else None
@@ -192,18 +217,17 @@ def _sysadmins_only(method: str, path: str) -> bool:
 
 
 def entries(app: FastAPI, service: str) -> list[dict[str, Any]]:
-    """The spoken entries of an app's routes. An `Unspoken` route and a route with no words are left out."""
+    """The spoken entries of an app's routes, each with the method and path as its id. FastAPI lists the routes of an
+    included router in `app.routes`, so they are read here too. An `Unspoken` route and a route with no words are left out."""
     found: list[dict[str, Any]] = []
-    for one in app.routes:
-        if not isinstance(one, APIRoute):
-            continue
+    for one in api_routes(app):
         entry = _entry_of(one)
         if not isinstance(entry, Spoken):
             continue
         for method in sorted((one.methods or set()) - {"HEAD", "OPTIONS"}):
             found.append(
                 {
-                    "id": f"{service}.{one.endpoint.__name__}",
+                    "id": f"{method} {one.path}",
                     "method": method,
                     "path": one.path,
                     "says": entry.says,
@@ -211,6 +235,7 @@ def entries(app: FastAPI, service: str) -> list[dict[str, Any]]:
                     "takes": {name: kind.as_data() for name, kind in entry.takes.items()},
                     "at_once": entry.at_once,
                     "question": entry.question,
+                    "asks_first": {name: list(values) for name, values in entry.asks_first.items()},
                     "changes": method != "GET",
                     "admin": entry.admin or _sysadmins_only(method, one.path),
                 }

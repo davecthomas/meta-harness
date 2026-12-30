@@ -24,10 +24,12 @@ export interface Topic {
   blocks: Block[];
 }
 
-// The topics Help once had under another name, each with the topic that covers it now: an old link opens there.
+// The topics and sections Help once had under another name, each with the topic to open now: an old link opens there.
 export const MOVED: Record<string, string> = {
   "the-goal": "how-it-works",
   "who-is-talking": "how-it-works",
+  "agent-chat": "talk",
+  "talk-and-agent-chat": "talk",
 };
 
 export const TOPICS: Topic[] = [
@@ -234,8 +236,7 @@ export const TOPICS: Topic[] = [
         ],
       },
       { kind: "text", text: "When the goal takes only the issues assigned to Muxxy, Muxxy writes the description when you press Continue. The description says that the goal runs those issues." },
-      { kind: "text", text: "To change the title, press the pencil beside it at the top of the page. Improve with AI adds detail to the description. Undo brings back your earlier text." },
-      { kind: "text", text: "If similar goals are turned on, Muxxy may show open goals of yours that look like this one. If it asks whether one is the same work, choose an answer to continue." },
+      { kind: "text", text: "To change the title, press the pencil beside it at the top of the page. Improve with AI rewrites the description so it is clear. It asks a question only when the description could mean different work. Undo brings back your earlier text." },
       { kind: "heading", text: "A goal that watches a label" },
       { kind: "text", text: "A goal that watches a label takes in each open issue with that label, as it appears. It plans and fixes each one. Its autonomy level decides who approves each plan and whether each fix merges. The goal keeps a budget for each month. It ends when you stop watching and its work is done." },
       { kind: "heading", text: "Save the goal" },
@@ -370,7 +371,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Overview", "A report on your goals, the list of what needs you, and the number of goals and tasks under way. You can also see reviews in progress and today's spending. To ask about your goals and tasks, type a question and press Ask."],
-          ["Goals", "Your goals and their costs. On a goal that has not ended, Change goal opens its steps, filled in. Change its repos, issues, or description. Adjust how it runs and see what happens to work under way before you save. One save makes the whole change and plans the goal at most once. The goal's page lists each change and the plan version that took it in. Choose Open, Met, Canceled, Ended or All. With nothing open, it shows Met. Under Canceled, check the goals to delete, or check Select all and uncheck the ones to keep. The button shows how many you checked, such as Delete 18 goals. It removes them from your lists, and Undo brings back those it deleted."],
+          ["Goals", "Your goals and their costs. On a goal that has not ended, Change goal opens its steps, filled in. Change its repos, issues, or description. Adjust how it runs and see what happens to work under way before you save. One save makes the whole change and plans the goal at most once. The goal's page lists each change and the plan version that took it in. Choose Open, Met, Canceled, Ended or All. With nothing open, it shows Met. To find a goal by what it is about, type in Search goals by meaning. It shows the 10 closest goals, with how close each one is, even when they use other words. Under Canceled, check the goals to delete, or check Select all and uncheck the ones to keep. The button shows how many you checked, such as Delete 18 goals. It removes them from your lists, and Undo brings back those it deleted."],
           ["Tasks", "Your tasks. Choose List for a table. Auto and the numbered views, such as 4 up, show each task's output as it works."],
         ],
       },
@@ -496,12 +497,15 @@ export const TOPICS: Topic[] = [
     slug: "talk",
     title: "Talk with Muxxy",
     blocks: [
-      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone. Muxxy says what needs you first. Press again to end the conversation. Your own [model key](#set-up) pays for it." },
+      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone. Muxxy says what needs you first. Press again to end the conversation. The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
       {
         kind: "list",
         items: [
           "Ask about a goal, a plan or a task by its name. Say \"this goal\" for the one on the open page.",
-          "Say what to do, such as \"Pause it\" or \"Merge the task\". For a setting or a form, Muxxy can open its page, and you fill it in.",
+          "Ask for any page by name, such as \"Open the logs\". Muxxy opens it if you may.",
+          "Say what to do, such as \"Pause it\" or \"Merge the task\".",
+          "Say \"Make a new goal\". Muxxy opens New goal, asks for what it needs and fills in the form as you answer. You can also click and type. Muxxy saves the goal only after you say yes.",
+          "Muxxy can open the page of a setting or any other form, and you fill it in.",
           "Say \"Next\" to hear the next thing that needs you. The panel under the button shows more you can say, and you can press one in place of saying it.",
           "Talk over Muxxy at any time, and it stops to listen.",
         ],
@@ -543,7 +547,7 @@ export const TOPICS: Topic[] = [
       { kind: "heading", text: "Track spend only" },
       { kind: "text", text: "With this policy, Muxxy records spending and lets goals pass their budgets. Each new task, including planning, may spend up to the limit for one task. Running tasks keep their limits. Planner spending without asking still limits the runs the planner starts by itself." },
       { kind: "heading", text: "Whose keys pay" },
-      { kind: "text", text: "Your keys pay for your goals' planning, coding, review and fix runs. They also pay to write titles, descriptions and reports. They pay to choose the kind of coding model a task needs, and to turn what you say into text. The deployment's keys pay to compare similar goals." },
+      { kind: "text", text: "Your keys pay for your goals' planning, coding, review and fix runs. They also pay to write titles, descriptions and reports. They pay to choose the kind of coding model a task needs, and to turn what you say into text. The deployment's keys pay to search goals by meaning." },
       { kind: "text", text: "If a sysadmin has no key of their own, the deployment's keys pay for their work. If users' own keys are turned off, the deployment's keys pay for everyone." },
     ],
   },
@@ -829,17 +833,18 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Models to replace", "Check which jobs use a model before its provider stops running it. Pick an active model from a provider you already allow. If a coding tier uses the model, its replacement needs a verified output limit. Replace models saves only the rows you choose. It adds any new choices to Allowed models. You can remove an unused model without replacing it."],
+          ["Provider setup", "Open a gray provider to see why you can't select its models. A sysadmin can check deployment keys under Google Cloud, Model providers. A personal key won't enable a provider here."],
           ["Allowed models", "Jobs, coding tiers and classifiers share one list. Open a provider and check a model to turn it on. Select all includes every available model from that provider, even those a search hides. Muxxy asks before you select a deprecated model. Cancel leaves the whole selection unchanged. Turning the provider off or pressing Deselect all clears its models. Move their jobs first."],
           ["Replace everywhere", "Uncheck a model in use to see which jobs, tiers and classifiers need it. Pick a replacement and press Replace everywhere. Review and save applies the changes together. For search embeddings, use Models to replace."],
           ["Model descriptions", "Search by name or description. Choose More to read about a model without selecting it. If the gateway gives a link, Provider page opens it in a new tab."],
           ["Compare prices", "Press Input cost or Output cost to sort one provider's models. Press again to reverse the order. Each picker shows prices per million tokens. Voice uses audio tokens. Embeddings have only an input price."],
-          ["Models for each job", "Open a job to pick from the allowed models that can do its work. The arrows change the order. Close the job to see that order without losing your edits."],
+          ["Models for each job", "Open a job to pick from the allowed models that can do its work. Add a model shows only models the job doesn't use yet. Closing the picker without choosing a model leaves the list alone. The arrows change the order. Close the job to see that order without losing your edits."],
           ["Coding tiers and classifiers", "Classifiers decide which tier fits a task. A classifier default shows the model it uses today. An update can change that model. Each tier lists the models and harness profiles Muxxy tries for that work. Coding tiers need a verified output limit so Muxxy knows how long each reply can be. Other jobs and classifiers can still use models without one."],
         ],
       },
       { kind: "text", text: "Keep at least one usable text model, embedding model, voice model and classifier. Talk with Muxxy can be off, but you still need a voice model. Deprecated models count. Retired models don't." },
-      { kind: "text", text: "Allowing a model does not assign it to a job. Find similar goals uses one embedding model. Change it under Models to replace when it's going away. The next search rebuilds embeddings for the open goals it checks. This can cost more. Check the similarity cut-off under Planning." },
-      { kind: "text", text: "When a model can't run, Muxxy can try the next one. For Review a plan, it picks one model. If you change the models for Agent Chat, everyone who uses it must turn their agents on again." },
+      { kind: "text", text: "Allowing a model does not assign it to a job. Search goals uses one embedding model, which finds goals by meaning on the Goals page. Change it under Models to replace when it's going away. The next search rebuilds the embeddings of every goal it looks through. That search takes longer and costs more." },
+      { kind: "text", text: "When a model can't run, Muxxy can try the next one. For Review a plan, it picks one model." },
       { kind: "text", text: "For Review a pull request, list at least two models. Muxxy skips the one that wrote the change. For Review a plan, include a model from a different family than the planner's first model." },
       { kind: "text", text: "Each user who pays with their own keys needs keys for the providers you choose." },
     ],
@@ -854,7 +859,7 @@ export const TOPICS: Topic[] = [
           ["Harness profiles", "An agent's tools, skills, limits, computer resources, allowed commands and image. Database is On, Off or As the deployment, which follows Database beside every run on Advanced."],
           ["Issue trackers", "The trackers that goals can use, and the default for new goals. Each Jira project has its own issue type, status names and Pick-up status. With no Pick-up status, Muxxy works on [none of its issues](#issues)."],
           ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
-          ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates, suggested fixes and similar goals."],
+          ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates and suggested fixes."],
           ["Task policy", "Task sandboxes at once, the levels, the budget policy, and the most one goal or one task may spend. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
           ["Advanced", "Settings you tune, each with its default: spend limits and daily caps, planning limits, limits on runs, file headers and timing."],
           ["System health", "How Muxxy files its own defects. [Muxxy Health](#sysadmin-health) explains each setting."],
@@ -865,8 +870,9 @@ export const TOPICS: Topic[] = [
       {
         kind: "steps",
         items: [
-          "Edit the values.",
+          "Edit the values. Edit draft JSON opens the whole draft, including your unsaved changes. The active version stays in use until you save.",
           "Press Review and save.",
+          "Choose Show draft JSON to read the whole draft or Compare JSON to see what changed since the active version.",
           "Read the changes, then press Save as version, which shows the new version number.",
         ],
       },

@@ -58,7 +58,7 @@ def _by_id(found: list[dict]) -> dict[str, dict]:
 
 def test_spoken_route_is_listed_with_its_words() -> None:
     body = TestClient(_app()).get("/v1/spoken").json()
-    pause = _by_id(body["entries"])["planner.pause"]
+    pause = _by_id(body["entries"])["POST /v1/goals/{goal_id}/pause"]
     assert (pause["method"], pause["path"], pause["phrases"]) == ("POST", "/v1/goals/{goal_id}/pause", list(PHRASES))
     assert pause["takes"] == {"goal_id": {"kind": "goal"}}
     assert pause["changes"] is True
@@ -67,14 +67,14 @@ def test_spoken_route_is_listed_with_its_words() -> None:
 
 def test_unspoken_and_wordless_routes_are_left_out() -> None:
     ids = set(_by_id(spoken.entries(_app(), "planner")))
-    assert {"planner.signin", "planner.plain", "planner.spoken"}.isdisjoint(ids)
+    assert {"GET /v1/signin", "GET /v1/plain", "GET /v1/spoken"}.isdisjoint(ids)
 
 
 def test_sysadmin_mark() -> None:
     found = _by_id(spoken.entries(_app(), "planner"))
-    assert found["planner.flagged"]["admin"] is True
-    assert found["planner.table_admin"]["admin"] is True
-    assert found["planner.pause"]["admin"] is False
+    assert found["POST /v1/flagged"]["admin"] is True
+    assert found[f"GET {_admin_path()}"]["admin"] is True
+    assert found["POST /v1/goals/{goal_id}/pause"]["admin"] is False
 
 
 def test_hash_is_stable_and_follows_the_words() -> None:
@@ -132,3 +132,43 @@ def test_phrase_rules_refuse(change: dict) -> None:
 def test_phrase_rules_pass_a_valid_entry() -> None:
     assert spoken.problems(_entry()) == []
     assert spoken.problems(_entry(phrases=["x" * 80, "a", "b"])) == []
+
+
+def test_two_routes_with_one_function_name_have_different_ids() -> None:
+    app = FastAPI()
+    for path in ("/v1/a", "/v1/b"):
+
+        def read() -> dict:
+            return {}
+
+        app.add_api_route(path, read, methods=["GET"], openapi_extra=spoken.route(Spoken("Reads.", PHRASES)))
+    ids = [each["id"] for each in spoken.entries(app, "planner")]
+    assert sorted(ids) == ["GET /v1/a", "GET /v1/b"]
+    assert len(set(ids)) == len(ids)
+
+
+def test_a_route_of_an_included_router_is_listed() -> None:
+    from fastapi import APIRouter
+
+    router = APIRouter()
+    router.add_api_route("/v1/inc", lambda: {}, methods=["GET"], openapi_extra=spoken.route(Spoken("Reads.", PHRASES)))
+    app = FastAPI()
+    app.include_router(router)
+    assert [each["id"] for each in spoken.entries(app, "planner")] == ["GET /v1/inc"]
+
+
+def test_asks_first_is_served_and_part_of_the_hash() -> None:
+    def served(asks: dict) -> list[dict]:
+        app = FastAPI()
+        entry = Spoken("Ends it.", PHRASES, {"action": Input.words()}, at_once=True, asks_first=asks)
+        app.post("/v1/x", openapi_extra=spoken.route(entry))(lambda: {})
+        return spoken.entries(app, "planner")
+
+    found, plain = served({"action": ("end",)}), served({})
+    assert found[0]["asks_first"] == {"action": ["end"]} and plain[0]["asks_first"] == {}
+    assert spoken.hash_of(found) != spoken.hash_of(plain)
+
+
+def test_an_asks_first_name_that_is_not_taken_is_refused() -> None:
+    with pytest.raises(spoken.BadEntry):
+        Spoken("Ends it.", PHRASES, {"goal_id": Input.goal()}, asks_first={"action": ("end",)})

@@ -23,6 +23,7 @@ Registered by the planner service's create_app.
 """
 
 from meta_harness import errors
+from meta_harness import spoken
 from meta_harness import prompts
 from dataclasses import dataclass
 from typing import Any, Callable, Literal
@@ -60,11 +61,14 @@ class Lives:
 
 
 # A specification that is neither its text nor an issue's ref, or both.
-ONE_OF_TWO = "a specification is its text, with a name, or an issue's ref such as jira:PROJ-12: send one of the two"
+ONE_OF_TWO = (
+    "a specification is its text, with a name, an issue's ref such as jira:PROJ-12, or a file's repo and path: "
+    "send one of the three"
+)
 # A specification whose source does not match the rest of what was sent.
 SOURCE_MISMATCH = (
-    "The specification's source does not match the rest of it. Send file with the repo and the text, issue with the "
-    "ref, or upload with the text. Or leave out the source and the repo."
+    "The specification's source does not match the rest of it. Send file with the repo and the path, or with the repo "
+    "and the text, issue with the ref, or upload with the text. Or leave out the source and the repo."
 )
 
 
@@ -84,6 +88,8 @@ class SpecIn(BaseModel):
     source: Source | None = None
     # The repo that holds the file, for a file.
     repo: str | None = Field(default=None, min_length=1, max_length=200)
+    # The file's path in that repo, to have it read there: sent with source file and the repo, and with no text.
+    path: str | None = Field(default=None, min_length=1, max_length=500)
 
 
 def check(spec: SpecIn) -> None:
@@ -91,11 +97,15 @@ def check(spec: SpecIn) -> None:
     a file comes with its repo and its text, an issue with its ref, and an upload with its text. One sent with no
     source names no repo.
 
+    A file may also be sent by reference: source file, its repo and its path, with no text.
+
     Raises:
         YoursToFix: What is wrong with the specification, and what to send.
     """
-    if (spec.text is None) == (spec.ref is None):
+    if [spec.text, spec.ref, spec.path].count(None) != 2:
         raise errors.YoursToFix(ONE_OF_TWO)
+    if spec.path is not None and (spec.source != FILE or spec.repo is None):
+        raise errors.YoursToFix(SOURCE_MISMATCH)
     sent_as_issue = spec.source is not None and (spec.source == ISSUE) != (spec.ref is not None)
     if sent_as_issue or (spec.source == FILE) != (spec.repo is not None):
         raise errors.YoursToFix(SOURCE_MISMATCH)
@@ -110,6 +120,16 @@ def file_path(path: str) -> str | None:
     return path
 
 
+def by_path(spec: SpecIn) -> bool:
+    """Whether the specification names a file to be read in a repo, rather than carrying its text."""
+    return spec.path is not None
+
+
+def repo_named(repo: str | None, names: list[str]) -> str | None:
+    """The goal's repo a specification names, spelled as the goal spells it, or None when it names none of them."""
+    return next((name for name in names if name.lower() == str(repo).strip().lower()), None)
+
+
 def file_lives(spec: SpecIn, names: list[str]) -> Lives:
     """Where a specification sent as text lives: the file it was read from, in the repo as the goal names it, or an
     upload. A file whose repo the goal does not name, or whose path the read of a file would refuse (file_path), is
@@ -117,7 +137,7 @@ def file_lives(spec: SpecIn, names: list[str]) -> Lives:
     One sent with no source keeps none."""
     if spec.source != FILE:
         return Lives(spec.source)
-    repo = next((name for name in names if name.lower() == str(spec.repo).strip().lower()), None)
+    repo = repo_named(spec.repo, names)
     path = file_path(spec.name or "")
     if repo is None or path is None:
         return Lives(UPLOAD)
@@ -203,7 +223,14 @@ def prompt_block(spec: dict[str, Any], chars: int = PROMPT_CHARS) -> str:
 def register(app: FastAPI, operator: Callable[..., str], load: Callable[[str], dict]) -> None:
     """Adds the route. load(goal_id) reads the goal or answers 404."""
 
-    @app.get("/v1/goals/{goal_id}/spec")
+    @app.get(
+        "/v1/goals/{goal_id}/spec",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The route returns the specification's text, which can't be said. Open the spec on the goal's page."
+            )
+        ),
+    )
     def read_spec(goal_id: str, who: str = Depends(operator)) -> dict:
         """The specification the goal was created with: its name, its text and where it lives."""
         load(goal_id)

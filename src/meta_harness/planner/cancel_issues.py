@@ -26,6 +26,7 @@ An ended goal's next-steps read lists every issue it left open, created or not, 
 left-open (`left_issues`), and each says whether Close as not planned closes it (whats_left.py).
 """
 
+from meta_harness import spoken
 from meta_harness import errors
 import asyncio
 from functools import partial
@@ -250,6 +251,23 @@ async def close_created(
 LISTED = ("ref", "title", "why", "suggested")
 
 
+LEFT_OPEN_SPOKEN = spoken.Spoken(
+    "Lists the open issues the ended goal created, with why each was left.",
+    ("what issues did the goal leave open", "list the issues left open", "show the open issues the goal made"),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+CLOSE_LEFT_OPEN_SPOKEN = spoken.Spoken(
+    "Closes each open issue the ended goal created, as not planned.",
+    (
+        "close the goal's open issues",
+        "close the issues the goal left open",
+        "close the left open issues as not planned",
+    ),
+    takes={"goal_id": spoken.Input.goal()},
+)
+
+
 def register(
     app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any, tasks: Any, events: Events
 ) -> None:
@@ -257,7 +275,7 @@ def register(
     from meta_harness.planner.sweep import goal_tracker
     from meta_harness.tasks.client import TaskApiError
 
-    @app.get("/v1/goals/{goal_id}/left-open")
+    @app.get("/v1/goals/{goal_id}/left-open", openapi_extra=spoken.route(LEFT_OPEN_SPOKEN))
     async def left_open(goal_id: str, who: str = Depends(operator)) -> dict:
         """The open issues the goal created, each with its title, why the goal did not finish it and the
         choice that fits (left_why): what a cancel with `close_issues`, or close-left-open, would close. So an
@@ -272,7 +290,7 @@ def register(
         found = await left_issues(goal, goal_tracker(tracker, goal), kept)
         return {"issues": [{key: item[key] for key in LISTED} for item in found if item["closes"]]}
 
-    @app.post("/v1/goals/{goal_id}/close-left-open")
+    @app.post("/v1/goals/{goal_id}/close-left-open", openapi_extra=spoken.route(CLOSE_LEFT_OPEN_SPOKEN))
     async def close_left_open(goal_id: str, who: str = Depends(operator)) -> dict:
         """Close, as not planned, each open issue the ended goal created. Answers the refs `closed` and the
         `errors`, as a cancel with `close_issues` does, and keeps open the issue of each task whose pull

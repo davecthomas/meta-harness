@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Alert, Button, Code, Group, ScrollArea, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, ScrollArea, Stack, Text } from "@mantine/core";
 import { IconShieldCheck } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
+import { CodeBlock } from "../../code/Code";
+import { DIFF } from "../../code/languages";
 import { buttonLabel, described } from "../../commands";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
@@ -47,7 +49,7 @@ export function WorkflowApproval({ task }: { task: Task }) {
         <Text size="sm">GitHub runs this change with the repository's secrets as soon as Muxxy pushes it. Muxxy has not pushed it yet.</Text>
         {change && (
           <ScrollArea.Autosize mah="50vh" type="auto">
-            <Code block data-testid="workflow-diff">{change.diff}</Code>
+            <CodeBlock data-testid="workflow-diff" language={DIFF} text={change.diff} />
           </ScrollArea.Autosize>
         )}
         {error && <Text size="sm" c="red" role="alert">{error}</Text>}

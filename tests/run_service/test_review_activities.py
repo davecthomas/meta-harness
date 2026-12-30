@@ -11,13 +11,14 @@ import logging
 import subprocess
 import uuid
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import errors, outbound, prompts
-from meta_harness.run_service import activities, checks_again, routing, task_activities
+from meta_harness import errors, outbound, prompts, skill_chain
+from meta_harness.run_service import activities, checks_again, routing, task_activities, writing
 from meta_harness import code_hosts
 from meta_harness.code_hosts import (
     CANCELED,
@@ -336,10 +337,57 @@ async def test_a_review_posts_line_findings_inline_and_the_rest_in_its_body(monk
     assert "`changes`" in body["body"] and "Two things." in body["body"] and "- Docs." in body["body"]
 
 
+LINES = {
+    "purpose": "The change counts every item once.",
+    "problem": "The last item would be left out.",
+    "fix": "Count the last item too.",
+}
+OPENS = (
+    "**What the change is for:** The change counts every item once.\n"
+    "**The problem:** The last item would be left out.\n"
+    "**Suggested fix:** Count the last item too.\n\n"
+)
+
+
+async def test_a_finding_posts_its_reviewers_plain_lines_with_its_evidence_folded_whole(monkeypatch):
+    posted, emitted = [], []
+
+    async def github(repo, permissions, method, path, **kwargs):
+        posted.append(kwargs["json"])
+        if kwargs["json"]["comments"]:
+            raise CodeHostError("GitHub answered 422: line must be part of the diff", retryable=False, status=422)
+        return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-1"}
+
+    monkeypatch.setattr(code_hosts.GitHub, "_github", staticmethod(github))
+    monkeypatch.setattr(skill_chain, "ask", AsyncMock(side_effect=AssertionError("lines that pass ask for none")))
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: emitted.append(kind))
+    body = "`total` skips `items[-1]`, see @octocat:\n\n```python\nrange(n - 1)\n```\nThis fixes #12."
+    findings = [
+        {"path": "app.py", "line": 3, "body": body, **LINES},
+        {"path": None, "line": None, "body": "Docs.", **LINES},
+        {"path": "b.py", "line": 9, "body": "Docs.", "problem": "It breaks."},
+    ]
+    review = {"verdict": "changes", "summary": "Three.", "findings": findings}
+    request = dataclasses.replace(_review_request(review), task_id="t-1", follow_ups=[1])
+    monkeypatch.setattr(writing, "enabled", lambda: False)
+
+    await ActivityEnvironment().run(activities.post_review, request)
+
+    first, second = (comment["body"] for comment in posted[0]["comments"])
+    folded = body.replace("@octocat", "`@octocat`").replace("fixes #12", "fixes `#12`")
+    assert first.startswith(f"{OPENS}<details><summary>More detail</summary>\n\n{folded}\n\n</details>\n\nProvenance: ")
+    assert second.startswith("**The problem:** It breaks.\n\n<details open>"), "lines that fail hide no evidence"
+    listed = f"- Follow-up, not blocking:\n\n{OPENS}<details><summary>More detail</summary>\n\nDocs.\n\n</details>"
+    inside = "\n".join(f"  {line}" if line and n else line for n, line in enumerate(listed.split("\n")))
+    assert inside in posted[0]["body"], "a finding on no line is one item of the body's list"
+    moved = posted[1]["body"]
+    assert "- `app.py` line 3: **What the change is for:**" in moved and "\n  range(n - 1)\n  ```\n" in moved
+    assert "finding_worded" not in emitted, "the reviewer's own lines are in its review"
+
+
 async def test_a_later_reviews_judgments_of_earlier_findings_are_recorded_by_id(monkeypatch):
     """Nothing measured whether a reviewer's findings were right. The next round's reviewer now judges each by
     its id, and each judgment is a finding_resolved event. Ids are a model's words: a bad one is left out."""
-    from dataclasses import replace
 
     async def github(repo, permissions, method, path, **kwargs):
         return {"html_url": "https://github.com/owner/repo/pull/7#pullrequestreview-3"}
@@ -362,7 +410,9 @@ async def test_a_later_reviews_judgments_of_earlier_findings_are_recorded_by_id(
         ],
     }
 
-    await ActivityEnvironment().run(activities.post_review, replace(_review_request(review), task_id="t-1", round_no=3))
+    await ActivityEnvironment().run(
+        activities.post_review, dataclasses.replace(_review_request(review), task_id="t-1", round_no=3)
+    )
 
     judged = [(payload, fields["event_id"]) for kind, payload, fields in emitted if kind == "finding_resolved"]
     reviewer = "harness:pi-review/openai:gpt-6-sol"

@@ -6,14 +6,16 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from psycopg.types.json import Jsonb
 from fastapi.testclient import TestClient
 
-from meta_harness import db, kept, migrations, passes
+from meta_harness import db, kept, migrations, passes, work
 from meta_harness.planner import label_watch, membership
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue, depends_on
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.tasks.store import BRIEF
 from meta_harness.trackers.base import with_section
@@ -197,6 +199,14 @@ class FakeTasks:
         if reason is not None:
             # As the Task API does: the reason the status changed is kept as its status_reason.
             self.tasks[task_id]["status_reason"] = reason
+        return self.tasks[task_id]
+
+    def take_text(self, task_id, seen, own=False, **text):
+        # As the Task API does: a task that moved since it was read keeps the text it has.
+        if seen.moved(Seen.of(self.tasks[task_id])):
+            raise TaskApiError(409, "the task moved")
+        self.tasks[task_id].update(text)
+        self.texts = [*getattr(self, "texts", []), (task_id, own)]
         return self.tasks[task_id]
 
     def set_waits_on(self, task_id, refs):
@@ -845,7 +855,7 @@ def test_a_goal_is_drafted_from_the_chosen_issues_and_nothing_is_saved(parts):
 
     async def drafter(label_asked, issues):
         seen.append((label_asked, [i.ref for i in issues]))
-        return Draft(title="T", statement="S", theme="Th", modality="feature", model="claude:m", usd_cost="0.001")
+        return Draft("T", "S", "Th", "feature", model="claude:m", usd_cost="0.001", request_id="a" * 32)
 
     with _drafting_api(parts, drafter) as client:
         drafted = client.post(
@@ -866,7 +876,9 @@ def test_a_goal_is_drafted_from_the_chosen_issues_and_nothing_is_saved(parts):
         "issues": 1,
         "model": "claude:m",
         "usd_cost": "0.001",
+        "request_id": "a" * 32,
     }
+    assert "request_id" not in body, "the event's, and nothing the page shows"
 
 
 def test_a_goal_is_drafted_from_several_labels_issues_each_read_once(parts):
@@ -1028,15 +1040,18 @@ def test_a_draft_the_gateway_could_not_make_is_a_502_with_the_reason(parts):
 # --- A goal's title -----------------------------------------------------------------------------------
 
 
-def _titled_api(parts, titles: list[str]):
-    """The planner with a titler that names each goal from titles, in order, and records what it read."""
+def _titled_api(parts, titles: list[str], about: list[str] | None = None):
+    """The planner with a titler that names each goal from titles, in order, and records what it read. about: takes
+    the goal each title's call says it is for."""
     from meta_harness.planner.drafting import Title
 
     read: list[str] = []
 
     async def titler(statement: str) -> Title:
         read.append(statement)
-        return Title(title=titles.pop(0), model="claude:claude-haiku-4-5", usd_cost="0.0001")
+        if about is not None:
+            about.append(work.current().goal_id)
+        return Title(titles.pop(0), model="claude:claude-haiku-4-5", usd_cost="0.0001", request_id="a" * 32)
 
     events, tracker, tasks = parts
     app = create_app(
@@ -1071,7 +1086,8 @@ async def test_a_goal_created_with_a_title_keeps_it_and_no_model_names_it(parts)
 
 async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
     events, _, _ = parts
-    app, read = _titled_api(parts, ["Fix the save bugs"])
+    about: list[str] = []
+    app, read = _titled_api(parts, ["Fix the save bugs"], about)
     with TestClient(app) as client:
         goal = client.post(
             "/v1/goals",
@@ -1082,7 +1098,7 @@ async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
         await _until(lambda: [p for t, p in events.events if t == "goal_titled"])
         shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
 
-    assert read == ["Every save loses the last edit. Fix it."]
+    assert read == ["Every save loses the last edit. Fix it."] and about == [goal["id"]]
     assert shown["title"] == "Fix the save bugs"
     [titled] = [p for t, p in events.events if t == "goal_titled"]
     assert titled == {
@@ -1090,6 +1106,7 @@ async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
         "title": "Fix the save bugs",
         "model": "claude:claude-haiku-4-5",
         "usd_cost": "0.0001",
+        "request_id": "a" * 32,
     }
 
 
@@ -1162,7 +1179,8 @@ def test_a_goal_made_from_picked_issues_with_no_label_takes_in_only_those(api, p
 
 
 def test_a_goal_needs_a_label_or_picked_issues(api):
-    refused = api.post("/v1/goals", json={"statement": "Nothing.", "repos": [REPO]}, headers=OPERATOR)
+    over_issues = {"statement": "Nothing.", "repos": [REPO], "modality": "fix"}
+    refused = api.post("/v1/goals", json=over_issues, headers=OPERATOR)
     assert refused.status_code == 422 and "label" in refused.text
 
 
@@ -1732,6 +1750,27 @@ def test_a_user_reads_defaults_then_saves_and_reads_back_their_own_settings(part
         )
         assert bad.status_code == 422
         assert client.put("/v1/me/settings", json={**wanted, "colour": "red"}, headers=as_me).status_code == 422
+
+
+def test_settings_that_hold_a_retired_setting_are_read_and_saved_without_it(parts):
+    """A row saved before the setting went still holds it, and a page opened before then still sends it."""
+    events, tracker, tasks = parts
+    app = create_app(
+        events, tracker, tasks, operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0, titler=_no_title
+    )
+    me = f"user-{uuid.uuid4().hex[:6]}@example.com"
+    as_me = {"Authorization": "Bearer svc", "X-MH-Actor": me}
+    with TestClient(app) as client:
+        with client.app.state.pool.connection() as conn:
+            conn.execute(
+                "INSERT INTO planner.user_settings (identity, settings) VALUES (%s, %s)",
+                (me, Jsonb({"appearance": "dark", "apps_may_merge": True})),
+            )
+        shown = client.get("/v1/me/settings", headers=as_me)
+        assert shown.status_code == 200 and shown.json()["appearance"] == "dark"
+        assert "apps_may_merge" not in shown.json()
+        saved = client.put("/v1/me/settings", json={**shown.json(), "apps_may_merge": True}, headers=as_me)
+        assert saved.status_code == 200 and "apps_may_merge" not in saved.json()
 
 
 def test_an_operator_edits_a_goals_description_and_budget(api, parts):

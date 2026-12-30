@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { NAME, Splash, TAGLINE, NAME_AT, TAGLINE_AT } from "./Splash";
-import { nearBox } from "./alive";
+import { bringToLife, nearBox } from "./alive";
 import { armToward, createOctopus, energyAt, FLAIL_SECONDS, SETTLE_SECONDS, SPINES, SWIPE_BACK, SWIPE_HOLD, SWIPE_OUT, swipeAt } from "./octopus";
 import { EYES, lookAt, REACH, RESTS } from "./eyes";
 import symbol from "./octopus.svg?raw";
@@ -173,4 +173,40 @@ test("a click near the octopus swipes the arm nearest it, which reaches out and 
   const box = { left: 100, top: 100, width: 200, height: 200 };
   expect(nearBox(box, 50, 150)).toBe(true);
   expect(nearBox(box, 450, 150)).toBe(false);
+});
+
+test("a hidden tab and a scroll out of view each stop the drawing, which goes on from where its clock is", () => {
+  let frame: FrameRequestCallback | undefined;
+  let visible!: (entries: { isIntersecting: boolean }[]) => void;
+  let hidden = false;
+  const tab = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  motion(false);
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { frame = cb; return 1; });
+  vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(cb: typeof visible) { visible = cb; }
+    observe() {}
+    disconnect() {}
+  });
+  const tick = vi.fn();
+  const life = bringToLife(document.createElement("div"), { tick });
+  const now = performance.now();
+  frame!(now);
+  frame!(now + 1000);
+  const before = tick.mock.lastCall![0];
+  hidden = true;
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(frame).toBeUndefined();
+  visible([{ isIntersecting: false }]);
+  hidden = false;
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(frame).toBeUndefined();
+  visible([{ isIntersecting: true }]);
+  frame!(now + 50_000);
+  expect(tick.mock.lastCall![0]).toBe(before);
+  life.stop();
+  expect(frame).toBeUndefined();
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(frame).toBeUndefined();
+  tab.mockRestore();
 });

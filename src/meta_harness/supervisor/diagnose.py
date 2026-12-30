@@ -101,4 +101,4 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
     # The why is shown on the task's page, in what the supervisor did.
     why = str(data.get("why") or "").strip()
     [plain] = await outbound.plain([why]) if why else [why]
-    return data["kind"], str(plain).strip() or why, model, str(result.get("usd_cost") or "0")
+    return data["kind"], str(plain).strip() or why, model, answer.usd

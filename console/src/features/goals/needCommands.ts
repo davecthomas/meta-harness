@@ -69,6 +69,8 @@ export const NEED = {
   plan_document: forGoal("plan_document", GOAL.plan_document),
   improve_again: forNeed("improve_again", "Open the document's fix", "Opens the goal at its document's fix, where you run it again, review the document again or accept it as it is.", opens(atNeed("improve_again"))),
   review_document: forNeed("review_document", "Open the findings", "Opens the goal at its document's findings, where you review it again or accept it as it is.", opens(atNeed("review_document"))),
+  answer_document: asNeed("answer_document", GOAL.choose_answer, (given) => ({ goal: goal(given), finding: need(given).question?.finding, option: need(given).question?.buttons[0]?.option }), {}),
+  write_answer: forNeed("write_answer", "Answer the document's question", "Opens the goal at its document's question, where you type the answer.", opens(atNeed("answer_document"))),
   start_now: forGoal("start_now", GOAL.start, { label: "Start now", says: "Starts the goal now, without the goal it waits for." }),
   open_awaited: forNeed("open_awaited", "Open the goal it waits for", "Opens the goal this one waits for, which has stopped.", opens((given) => `/goals/${need(given).awaited_id || goal(given)}`)),
   answer_plan: forNeed("answer_plan", "Answer the plan's question", "Opens the plan, where its question and the answers are.", opens((given) => `/goals/${goal(given)}/plan`)),
@@ -137,6 +139,11 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.improve_again);
     case "review_document":
       return named(NEED.review_document);
+    // Its first button is the question's best answer. With no answer to pick, the button opens a field.
+    case "answer_document": {
+      const first = asked.question?.buttons[0];
+      return named(first?.action === "choose_answer" ? NEED.answer_document : NEED.write_answer, first?.label);
+    }
     case "resume":
       return named(NEED.start_now);
     case "awaited_stopped":

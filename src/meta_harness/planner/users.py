@@ -29,13 +29,13 @@ from typing import Any, Callable, Literal
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import owners
+from meta_harness import owners, spoken
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
 from meta_harness import errors
 from meta_harness import work
 from meta_harness.events.client import stable_event_id
-from meta_harness.planner import trust
+from meta_harness.planner import connections, trust
 
 ROLES = ("admin", "muxxy_dev", "user")
 Role = Literal["admin", "muxxy_dev", "user"]
@@ -294,7 +294,10 @@ def deprovision(conn: psycopg.Connection, email: str) -> dict:
             f"RETURNING {COLUMNS}",
             (email,),
         )
-        return _user(cur.fetchone())
+        user = _user(cur.fetchone())
+        # Their connected apps end with their access, so inviting them again brings none back.
+        connections.end_all(conn, email)
+        return user
 
 
 def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int:
@@ -353,7 +356,15 @@ def register(
             return errors.NotThere(f"{err.args[0]} is not a user. Reload the Users page to see who is")
         return errors.NotNow(str(err))
 
-    @app.get("/v1/admin/users")
+    @app.get(
+        "/v1/admin/users",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists every user with their role, sign-in state and trust level.",
+                ("who are the users", "list the users", "show me everyone with access", "who can sign in"),
+            )
+        ),
+    )
     def users(who: str = Depends(operator)) -> dict:
         """Every user, each Muxxy dev's with their trust level and share (trust_api.with_levels)."""
         from meta_harness.planner import trust_api
@@ -361,7 +372,24 @@ def register(
         with app.state.pool.connection() as conn:
             return {"users": trust_api.with_levels(conn, list_users(conn))}
 
-    @app.post("/v1/admin/users", status_code=201)
+    @app.post(
+        "/v1/admin/users",
+        status_code=201,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Invites a person by email with a role: user, Muxxy dev or admin.",
+                ("invite a user", "add a new user", "give someone access", "invite a person to Muxxy"),
+                takes={
+                    "email": spoken.Input.words(),
+                    "role": spoken.Input.choice(
+                        spoken.Choice(("user", "regular user"), "user"),
+                        spoken.Choice(("muxxy dev", "developer"), "muxxy_dev"),
+                        spoken.Choice(("admin", "sysadmin"), "admin"),
+                    ),
+                },
+            )
+        ),
+    )
     def invite_user(body: InviteIn, who: str = Depends(operator)) -> dict:
         try:
             with app.state.pool.connection() as conn:
@@ -372,7 +400,14 @@ def register(
         events.emit("user_invited", {"email": user["email"], "role": user["role"]}, actor=who, schema_version=2)
         return user
 
-    @app.post("/v1/admin/users/{email}/invite-sent")
+    @app.post(
+        "/v1/admin/users/{email}/invite-sent",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The console calls it after it opens the invite email draft. A person never calls it by hand."
+            )
+        ),
+    )
     def invite_was_sent(email: str, who: str = Depends(operator)) -> dict:
         """The console copied the invite email and opened a draft: record when."""
         try:
@@ -383,13 +418,30 @@ def register(
         events.emit("user_invite_sent", {"email": user["email"]}, actor=who)
         return user
 
-    @app.get("/v1/admin/invite-domains")
+    @app.get(
+        "/v1/admin/invite-domains",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the email domains a person may be invited from.",
+                ("which invite domains are allowed", "list the invite domains", "what domains can be invited"),
+            )
+        ),
+    )
     def invite_domains(who: str = Depends(operator)) -> dict:
         """The email domains a user may be invited from."""
         with app.state.pool.connection() as conn:
             return {"domains": domains(conn)}
 
-    @app.put("/v1/admin/invite-domains")
+    @app.put(
+        "/v1/admin/invite-domains",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Replaces the email domains a person may be invited from.",
+                ("set the invite domains", "change the allowed invite domains", "replace the invite domains"),
+                takes={"domains": spoken.Input.words()},
+            )
+        ),
+    )
     def set_invite_domains(body: DomainsIn, who: str = Depends(operator)) -> dict:
         """Replace the domains a user may be invited from. Users already invited keep their access."""
         with app.state.pool.connection() as conn:
@@ -399,13 +451,23 @@ def register(
             events.emit("invite_domains_changed", {"from": before, "to": now}, actor=who)
         return {"domains": now}
 
-    @app.post("/v1/admin/users/seed")
+    @app.post(
+        "/v1/admin/users/seed",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("The edge calls it with its own key to add the first users at startup.")
+        ),
+    )
     def seed_users(body: SeedIn, who: str = Depends(operator)) -> dict:
         with app.state.pool.connection() as conn:
             added = seed(conn, [(u.email, u.role) for u in body.users], who)
             return {"added": added, "users": list_users(conn)}
 
-    @app.post("/v1/admin/users/{email}/signed-in")
+    @app.post(
+        "/v1/admin/users/{email}/signed-in",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("The edge calls it after a person signs in. A person never calls it by hand.")
+        ),
+    )
     def user_signed_in(email: str, body: SignedInIn | None = None, who: str = Depends(operator)) -> dict:
         with app.state.pool.connection() as conn:
             first = signed_in(conn, email, body.first_name if body else None)
@@ -420,7 +482,23 @@ def register(
             )
         return {"email": email.lower()}
 
-    @app.patch("/v1/admin/users/{email}")
+    @app.patch(
+        "/v1/admin/users/{email}",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Changes a user's role to user, Muxxy dev or admin.",
+                ("change a user's role", "make someone an admin", "set a person's role", "make someone a muxxy dev"),
+                takes={
+                    "email": spoken.Input.words(),
+                    "role": spoken.Input.choice(
+                        spoken.Choice(("user", "regular user"), "user"),
+                        spoken.Choice(("muxxy dev", "developer"), "muxxy_dev"),
+                        spoken.Choice(("admin", "sysadmin"), "admin"),
+                    ),
+                },
+            )
+        ),
+    )
     async def change_role(email: str, body: RoleIn, who: str = Depends(operator)) -> dict:
         def change() -> tuple[dict, bool]:
             added = []
@@ -446,7 +524,16 @@ def register(
             role_ended(user["email"], who)
         return user
 
-    @app.delete("/v1/admin/users/{email}")
+    @app.delete(
+        "/v1/admin/users/{email}",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Ends a person's access and their work on Muxxy.",
+                ("remove a user", "end someone's access", "deprovision a user", "take away a person's access"),
+                takes={"email": spoken.Input.words()},
+            )
+        ),
+    )
     async def deprovision_user(email: str, who: str = Depends(operator)) -> dict:
         user = await asyncio.to_thread(end_account, email, who)
         role_ended(user["email"], who)
@@ -478,12 +565,3 @@ def register(
                 user["email"], type(err).__name__, err, extra={"problem": "outside"},
             )  # fmt: skip
         return user
-
-
-def active_among(conn: psycopg.Connection, emails: list[str]) -> list[str]:
-    """Those of these emails that belong to an active user: one who has signed in and still may. A person invited who
-    has not signed in is left out, and so is an email in another case than the user's own."""
-    rows = conn.execute(
-        "SELECT email FROM planner.console_user WHERE status = 'active' AND email = ANY(%s)", (emails,)
-    ).fetchall()
-    return [email for (email,) in rows]

@@ -25,8 +25,7 @@ import base64
 import hashlib
 import logging
 import re
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -106,8 +105,6 @@ JOB_HEADER = "X-MH-Job"
 # Set with _resolve by a service that can read the database: a payer's profile for one job, registered with
 # the gateway, or None when the job has no second model for them.
 _job_profile: Callable[[str, str], str | None] | None = None
-# Keep the checked order with this call. A settings edit must not change the profile under a turn.
-_chat_models: ContextVar[tuple[str, ...]] = ContextVar("mh_chat_models", default=())
 # Set the same way: the providers a payer has a key for, or None when the deployment's keys pay for them.
 _providers: Callable[[str], list[str] | None] | None = None
 
@@ -182,28 +179,12 @@ def can_pay(provider: str | None) -> bool:
     return mine is None or provider in mine
 
 
-@contextmanager
-def confirmed_chat_models(models: list[str]) -> Iterator[None]:
-    """Limit a turn to the approved models the owner has keys for, including on a retry."""
-    token = _chat_models.set(tuple(models))
-    try:
-        yield
-    finally:
-        _chat_models.reset(token)
-
-
-def chat_models() -> tuple[str, ...]:
-    """The exact order to register at the gateway, without a second settings read."""
-    return _chat_models.get()
-
-
 def stamp(request: httpx.Request) -> None:
     """Names the payer's model profile on a model call to the HTTP Gateway, so the gateway makes the call with
     that user's keys. Every HTTP client passes here (retrying.py), so no caller names the profile itself.
 
     Left alone: a call to anywhere else, a run's own call under its grant (the grant names the profile), a
-    call with nobody to pay for it, and a call for someone the deployment's keys pay for. Agent Chat requires
-    the owner's own keys, even for an admin, and only the fallbacks confirmed for this turn.
+    call with nobody to pay for it, and a call for someone the deployment's keys pay for.
 
     Raises:
         NoKeys: The payer has set no key, and their work is not the deployment's to pay for.
@@ -213,30 +194,9 @@ def stamp(request: httpx.Request) -> None:
     if job is not None:
         del request.headers[JOB_HEADER]
     gateway, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
-    signed = (
-        gateway
-        and key
-        and str(request.url).startswith(gateway)
-        and request.url.path in PROFILE_PATHS
-        and request.headers.get("Authorization") == f"Bearer {key}"
-    )
-    if job == "chatroom":
-        who = payer()
-        if (
-            not signed
-            or not who
-            or owners.is_system(who)
-            or owners.is_service_actor(who)
-            or not enabled()
-            or _resolve is None
-            or _resolve(who) != user_id(who)
-        ):
-            raise NoKeys("Agent Chat needs your own model key.", "Add one in Settings.")
-        profile_id = _job_profile(who, job) if _job_profile and len(chat_models()) > 1 else None
-        if profile_id and profile_id != job_id(who, job):
-            raise NoKeys("The Agent Chat model list changed. Try again.")
-        request.headers[PROFILE_HEADER] = profile_id or user_id(who)
-    if not signed:
+    if not gateway or not key or not str(request.url).startswith(gateway):
+        return
+    if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
         return
     _attribute(request)
     if _resolve is None or PROFILE_HEADER in request.headers:
@@ -278,8 +238,8 @@ def emails_by_id(emails: Iterable[str]) -> dict[str, str]:
 def _attribute(request: httpx.Request) -> None:
     """Names, on a model call under Muxxy's key (stamp decides which), the user and the repo the work in effect is
     for, so the gateway's cost record can be split by each. Only a call for one person's work, a call their keys
-    would pay for (PROFILE_PATHS): an embeddings call reads many goals at once, such as the similar-goals check,
-    and the deployment pays for it. A run's own calls never pass here: its grant names both. A header the caller
+    would pay for (PROFILE_PATHS): an embeddings call reads many goals at once, such as a search of goals, and
+    the deployment pays for it. A run's own calls never pass here: its grant names both. A header the caller
     set stays."""
     caller, repo = caller_id(payer()), _repo.get()
     if caller and CALLER_HEADER not in request.headers:
@@ -421,10 +381,7 @@ def remove(email: str, provider: str, transport: httpx.BaseTransport | None = No
 
 
 def job_id(email: str, job: str) -> str:
-    """Give each confirmed chat order its own id so a later turn cannot overwrite a live profile."""
-    if job == "chatroom":
-        order = hashlib.sha256("\0".join(chat_models()).encode()).hexdigest()[:16]
-        return f"{user_id(email)}.{job}.{order}"
+    """The id of a user's profile for one job."""
     return f"{user_id(email)}.{job}"
 
 

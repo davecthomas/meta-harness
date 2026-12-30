@@ -6,10 +6,12 @@ import asyncio
 import base64
 import dataclasses
 import logging
+from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 
-from meta_harness import code_hosts, db, outbound, remote, said
+from meta_harness import code_hosts, db, outbound, said
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
@@ -17,6 +19,7 @@ from meta_harness.planner import (
     document_improve,
     document_lives,
     document_review,
+    goal_types,
     membership,
     review_run,
     specs,
@@ -27,11 +30,13 @@ from meta_harness.planner import (
     wakes,
 )
 from meta_harness.run_service.shared import ALREADY_DONE_REASON, NEEDS_PERSON_REASON
+from meta_harness.stop_steps import checked
 from meta_harness.tasks import kinds
+from meta_harness.tasks.client import StartRefused
 from meta_harness.trackers.base import DONE, IN_REVIEW, TrackerError
 
 from . import document_reviews
-from .document_reviews import ASKS, BLOCKS, SPEC
+from .document_reviews import BLOCKS, SPEC
 from .document_reviews import goal as _goal
 from .document_reviews import needs as _needs
 from .document_reviews import read as _read
@@ -171,7 +176,7 @@ def test_stop_after_improve_files_one_fix_issue_whose_task_edits_only_the_docume
     assert (fix["external_ref"], fix["repo"], fix["paths"]) == (issue.ref, REPO, ["docs/exports.md"])
     assert fix["description"].startswith(document_improve.skill_text()), "the skill, never the issue"
     assert "Fix: Only the data's owner may export it." in fix["description"]
-    assert "Question: CSV?" in fix["description"] and "answer no question" in fix["description"]
+    assert "Question: CSV?" in fix["description"] and "leave a question that has no answer" in fix["description"]
     assert issue.body not in fix["description"]
     [row] = document_fix.rows(goal["id"])
     assert (row.state, row.ref, row.task_id, row.seed) == ("running", issue.ref, fix["id"], None)
@@ -660,39 +665,6 @@ def test_accept_after_the_read_gave_up_on_a_goal_that_stops_after_review_counts_
     )
 
 
-def test_accept_on_a_yolo_goal_goes_on_when_the_event_service_does_not_answer(
-    world,  # noqa: F811
-    host,
-    yolo_offered,
-    monkeypatch,
-    caplog,
-):
-    client, events, tracker, tasks = world
-    goal = _goal(client, autonomy="yolo")
-    _in_a_file(goal, host)
-    document_reviews.ends(client, events, tasks, goal, BLOCKS)
-    _merged_unread(client, tasks, host, goal)
-    host["files"]["docs/exports.md"] = FIXED
-    read = events.read
-
-    def down(*args, **kwargs):
-        if kwargs.get("event_type") == "pull_request_summary":
-            raise remote.Unreachable("events", "GET /v1/events")
-        return read(*args, **kwargs)
-
-    monkeypatch.setattr(events, "read", down)
-
-    with caplog.at_level(logging.WARNING, logger="meta_harness.planner"):
-        accepted = client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR)
-
-    assert accepted.status_code == 200, accepted.text
-    assert _statuses(goal) == {"d1-1": review_run.OPEN, "d1-2": review_run.OPEN}, "the next read revises them"
-    assert [r for r in caplog.records if "could not read its document fix's summary" in r.getMessage()]
-    monkeypatch.setattr(events, "read", read)
-    asyncio.run(document_lives.read(_read_goal(goal), tracker, "dave", events))
-    assert _statuses(goal)["d1-1"] == review_run.REVISED, "the next read revises what the fix applied"
-
-
 def test_accept_while_the_document_still_cannot_be_read_plans_the_old_text_with_its_findings(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
@@ -723,32 +695,86 @@ def test_a_merged_fix_leaves_a_blocking_question_it_did_not_answer_open(world, h
     assert "- d1-2 (blocking)" in str(document_review.plan_block(goal["id"]))
 
 
-@pytest.mark.parametrize(
-    ("summary", "revised"),
-    [
-        ("- d1-2: chose CSV", True),
-        ("d1-2: Chose JSON, since the export reads it", True),
-        ("I left d1-2 open: it is scope.", False),
-        ("- d1-2: left for the author, it changes scope", False),
+# Two questions that block, as the review of 2026-12-28 asked them: one the fix can answer, one outside its Paths.
+TWO_QUESTIONS = {
+    **BLOCKS,
+    "findings": [
+        {**BLOCKS["findings"][0], "body": "[completeness] It never says who may export. Question: Who may?"},
+        WITH_QUESTION["findings"][1],
     ],
-)
-def test_a_yolo_fix_revises_only_the_questions_its_summary_names_as_answered(
-    world,  # noqa: F811
-    host,
-    yolo_offered,
-    summary,
-    revised,
-):
+}
+
+
+def _as_stored_before(goal: dict, host: dict, events, reviewed: str) -> None:
+    """The goal's rows as the code of 2026-12-28 left them: a second review that recorded both questions again as
+    findings of its own, one with its checked question empty, and a fix of that review which merged and was read, whose
+    run named its choice in its summary, as runs did before answers were recorded."""
+    first = document_review.rows(goal["id"])[0]
+    asked = document_review.DOCUMENT.parse(TWO_QUESTIONS, 1)
+    review_run.write(document_review.DOCUMENT, goal["id"], first["version"], findings=asked)
+    again = [
+        {**f, "id": f"d2-{n}", "says": f"Still open from {f['id']}. {f['says']}", "shown_change": ""}
+        for n, f in enumerate(asked, start=1)
+    ]
+    review_run.write(document_review.DOCUMENT, goal["id"], reviewed, findings=again, state="done", summary="Two.")
+    ids = [f["id"] for f in (*asked, *again)]
+    fix = document_fix.add(goal["id"], 2, reviewed, document_fix.newest(goal["id"]).lands, ids, None, "planner")
+    fix = document_fix.move(fix, document_fix.RUNNING, task_id="t-second", pr_url=PR)
+    summary = "Named the format.\n\nd1-2 and d2-2: chose CSV as the format, since a second one would add scope\n"
+    summary += "Left for the author: d1-1 and d2-1, since those are outside Paths"
+    events.emit("pull_request_summary", {"pr_url": PR, "fix_round": 0, "text": summary}, task_id="t-second")
+    _in_a_file(goal, host, FIXED + "\nAs CSV.\n")
+    now = datetime.now(UTC)
+    document_fix.move(fix, document_fix.LANDED, landed_at=now, read_at=now)
+
+
+def test_an_open_question_is_counted_once_and_asked_past_the_round_limit(world, host, yolo_offered):  # noqa: F811
+    """2026-12-28: the goal's page said 4 problems still block, and its banner asked for a third review. A run's
+    summary answers nothing: each question it named is asked of the goal's owner."""
     client, events, tracker, tasks = world
     goal = _goal(client, autonomy="yolo")
     _in_a_file(goal, host)
     document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
-    fix = _fix_task(tasks, goal)
-    events.emit("pull_request_summary", {"pr_url": PR, "fix_round": 0, "text": summary}, task_id=fix["id"])
-
     _merged(client, tasks, host, goal)
+    second = document_reviews.task_of(tasks, goal)
+    second["status"] = "closed"
+    _as_stored_before(goal, host, events, document_review.rows(goal["id"])[1]["version"])
 
-    assert _statuses(goal) == {"d1-1": review_run.REVISED, "d1-2": review_run.REVISED if revised else review_run.OPEN}
+    document_reviews.turn(client)
+
+    assert _statuses(goal) == {"d1-1": review_run.OPEN, "d1-2": review_run.OPEN}
+    assert len(_reviews(tasks, goal)) == 2, "the round limit is reached, and the document changed since"
+    [need] = _needs(client, goal)
+    assert (need["action"], need["blocking"], need["questions"], need["limit"]) == ("answer_document", 2, True, 0)
+    assert need["what"].endswith("Who may? The review asks 1 more question."), "2 questions, each once"
+    page = client.get(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).json()
+    assert "2 problems still block." in page["story"]["says"]
+    blocks = page["review"]["groups"]["blocking"]
+    assert blocks == ["d1-1", "d1-2"] and page["review"]["findings"][0]["change"] == "Who may?"
+
+
+def test_a_document_that_changed_while_its_last_review_ran_still_asks_what_that_review_left(
+    world,  # noqa: F811
+    host,
+    yolo_offered,
+    monkeypatch,
+):
+    client, events, tracker, tasks = world
+    monkeypatch.setattr(goal_types, "round_limit", lambda: 1)
+    goal = _goal(client, autonomy="yolo")
+    _in_a_file(goal, host)
+    document_reviews.turn(client)
+    _in_a_file(goal, host, FIXED)
+
+    waiting = document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
+
+    assert waiting["stage"] == "review" and not tracker.created, "no fix runs from a review of an older version"
+    [need] = _needs(client, goal)
+    assert (need["action"], need["blocking"], need["questions"]) == ("answer_document", 2, False)
+    assert need["what"] == "Name the format. CSV or JSON?", "the one question, and not the finding with a fix"
+    # The limit of one review is this test's own. Once it is back, the goal is owed a review, and its fix would be filed
+    # in a later test's turn: a canceled goal does nothing there.
+    assert client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR).status_code == 200
 
 
 def test_a_merged_fix_that_left_the_document_as_it_was_keeps_its_findings_open(world, host):  # noqa: F811
@@ -1015,59 +1041,6 @@ def test_an_upload_lands_in_a_new_file_named_for_it_and_never_rewrites_one(world
     assert _fix_task(tasks, goal)["paths"] == [row.path]
 
 
-def test_only_questions_on_a_goal_that_is_not_yolo_file_no_fix(world, host):  # noqa: F811
-    client, events, tracker, tasks = world
-    goal = _goal(client)
-
-    waiting = document_reviews.ends(client, events, tasks, goal, ASKS)
-
-    assert (waiting["status"], waiting["stage"]) == ("reviewing", "review")
-    assert not tracker.created and not document_fix.rows(goal["id"])
-    [need] = _needs(client, goal)
-    assert (need["action"], need["questions"], need["improve"]) == ("review_document", True, False)
-    assert "only the document's author can answer it" in need["what"]
-    refused = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
-    assert refused.status_code == 409 and refused.json()["detail"] == said.NOTHING_TO_IMPROVE
-
-
-def test_a_yolo_fix_answers_the_questions_and_leaves_only_the_ones_it_did_not(world, host, yolo_offered):  # noqa: F811
-    client, events, tracker, tasks = world
-    goal = _goal(client, autonomy="yolo")
-    _in_a_file(goal, host)
-
-    document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
-
-    fix = _fix_task(tasks, goal)
-    assert "answer each question that is not about scope" in fix["description"]
-    events.emit(
-        "pull_request_summary",
-        {"pr_url": PR, "fix_round": 0, "text": "Wrote who may export.\n\n- d1-2: chose CSV, since the export reads it"},
-        task_id=fix["id"],
-    )
-    fix.update(pr_url=PR, status="running")
-    document_reviews.turn(client)
-    assert host["comments"] == [], "the one question was answered in the pull request, so none is left"
-
-
-def test_a_yolo_summary_that_names_a_question_it_left_open_leaves_it_for_the_author(world, host, yolo_offered):  # noqa: F811
-    client, events, tracker, tasks = world
-    goal = _goal(client, autonomy="yolo")
-    _in_a_file(goal, host)
-    document_reviews.ends(client, events, tasks, goal, WITH_QUESTION)
-    fix = _fix_task(tasks, goal)
-    events.emit(
-        "pull_request_summary",
-        {"pr_url": PR, "fix_round": 0, "text": "Wrote who may export. I left d1-2 open: the format is about scope."},
-        task_id=fix["id"],
-    )
-    fix.update(pr_url=PR, status="running")
-
-    document_reviews.turn(client)
-
-    [(_, number, body)] = host["comments"]
-    assert number == 7 and "- d1-2, line 1: CSV or JSON?" in body, "only a line that starts with its id is a choice"
-
-
 def test_a_question_left_for_the_author_goes_on_the_pull_request_with_its_line(world, host):  # noqa: F811
     client, events, tracker, tasks = world
     goal = _goal(client)
@@ -1174,28 +1147,6 @@ def test_a_tracker_comment_that_fails_is_tried_again_alone_and_the_questions_are
     assert client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR).status_code == 200
     document_reviews.turn(client)
     assert len(host["comments"]) == 1, "Improve again on the same open pull request posts nothing again"
-
-
-def test_a_yolo_question_a_fix_left_open_is_about_scope_and_files_no_second_fix(world, host, yolo_offered):  # noqa: F811
-    client, events, tracker, tasks = world
-    goal = _goal(client, autonomy="yolo")
-    _in_a_file(goal, host)
-    only_question = {**ASKS, "findings": [WITH_QUESTION["findings"][1]]}
-    document_reviews.ends(client, events, tasks, goal, only_question)
-    assert len(tracker.created) == 1, "a YOLO goal's fix answers a question"
-
-    _merged(client, tasks, host, goal)
-    still_open = {
-        "verdict": "changes",
-        "summary": "It still asks.",
-        "findings": [],
-        "previous": [{"id": "d1-1", "fixed": False}],
-    }
-    document_reviews.ends(client, events, tasks, goal, still_open)
-
-    assert len(tracker.created) == 1, "the question its fix left open is about scope: the author answers it"
-    [need] = _needs(client, goal)
-    assert need["action"] == "review_document" and need["questions"]
 
 
 def test_a_fix_that_ends_without_landing_waits_with_improve_again_review_again_and_accept(world, host):  # noqa: F811
@@ -1314,6 +1265,26 @@ def test_improve_again_runs_the_same_fix_issue_again(world, host):  # noqa: F811
     running = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
     assert running.status_code == 409 and running.json()["detail"] == said.FIX_RUNNING
     assert client.post(f"/v1/goals/{goal['id']}/document-review/accept", headers=OPERATOR).status_code == 409
+
+
+def test_improve_again_on_a_fix_whose_task_changed_says_so_and_names_its_steps_now(world, host, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _in_a_file(goal, host)
+    document_reviews.ends(client, events, tasks, goal, BLOCKS)
+    _failed(_fix_task(tasks, goal))
+    document_reviews.turn(client)
+    steps = [{"step": "retry", "label": "Retry", "by": "person", "about": "Runs it again"}]
+
+    def refuses(*_: Any, **__: Any) -> dict[str, Any]:
+        raise StartRefused(checked.CHANGED, steps)
+
+    monkeypatch.setattr(tasks, "retry", refuses)
+    refused = client.post(f"/v1/goals/{goal['id']}/document-improve", headers=OPERATOR)
+
+    assert refused.status_code == 409
+    assert (refused.json()["detail"], refused.json()["next"]) == (checked.CHANGED, steps)
+    assert document_fix.newest(goal["id"]).state == "ended", "it can be asked for again"
 
 
 def test_a_failed_fix_task_the_task_manager_retries_stays_under_way(world, host):  # noqa: F811
@@ -1461,7 +1432,7 @@ def test_the_loop_stops_at_the_round_limit(world, host):  # noqa: F811
     assert len(_reviews(tasks, goal)) == 2, "two reviews started unasked: no third until a person asks"
     [need] = _needs(client, goal)
     assert need["action"] == "review_document" and need["limit"] == 2
-    assert need["what"] == said.review_limit(2)
+    assert need["what"] == said.review_limit(2), "nothing else is asked: every finding the fixes applied is revised"
     assert client.post(f"/v1/goals/{goal['id']}/document-review", headers=OPERATOR).status_code == 200
     assert len(_reviews(tasks, goal)) == 3, "a person's Review again starts the count again"
 

@@ -64,7 +64,7 @@ BY_GOAL = (
 # The tables of what a goal spent or may spend, by their goal_id: a goal's rows go to those who see its spend, which
 # stays its owner's for a Muxxy dev reading a goal the devs share (access_levels.sees_spend). A row of no goal is
 # shown to every reader, as before.
-SPEND_BY_GOAL = ("costs.daily_cost", "costs.hourly_cost", "run_service.goal_grant")
+SPEND_BY_GOAL = ("costs.daily_cost", "costs.hourly_cost", "planner.model_spend", "run_service.goal_grant")
 # The tables whose rows belong to a task, by their task_id.
 BY_TASK = (
     "planner.ended_pull_request",
@@ -85,15 +85,8 @@ BY_TASK = (
     "tasks.workflow_change",
 )
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
-# Knowing a task, even as its operator, gives no access to its owner's room.
 BY_OWNER = (
-    "chatroom.chat_entry",
-    "chatroom.chat_note",
-    "chatroom.chat_pair",
-    "chatroom.chat_room",
-    "chatroom.chat_run",
-    "chatroom.chat_seat",
-    "chatroom.chat_turn",
+    "planner.app_connection",
     "planner.talk_line",
     "planner.user_notice",
 )

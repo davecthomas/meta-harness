@@ -203,8 +203,8 @@ def test_what_was_offered_is_worked_out_from_the_row_as_every_reader_of_a_task_h
     assert given == [before]
 
 
-def test_a_start_is_noted_on_the_stops_it_answered_and_on_no_other_requests(api, offers, monkeypatch):  # noqa: F811
-    """A service takes the issue in again with new words, and the task is canceled, while a retry waits for its turn."""
+def test_a_start_is_noted_on_the_stops_it_answered_and_on_no_other_requests(api, offers):  # noqa: F811
+    """A service takes the issue in again with new words, and the task is canceled, before a person's retry."""
     owner = person("user")
     with db.connect(autocommit=True) as conn:
         body = _task(words="a", goal_id=goal_rows.insert(conn, owner, label=None))
@@ -212,15 +212,8 @@ def test_a_start_is_noted_on_the_stops_it_answered_and_on_no_other_requests(api,
     _move(api, task_id, "running")
     _move(api, task_id, "failed", reason="it broke", reason_kind="sandbox_broke")
     offers(steps.RUN_AGAIN)
-    requeue = store.requeue
-
-    def waits(*args: Any, **kwargs: Any) -> Any:
-        monkeypatch.setattr(store, "requeue", requeue)
-        assert api.post("/v1/tasks", json=body | {"words": "b"}, headers=_as(SERVICE_KEY)).status_code == 200
-        _move(api, task_id, "canceled")
-        return requeue(*args, **kwargs)
-
-    monkeypatch.setattr(store, "requeue", waits)
+    assert api.post("/v1/tasks", json=body | {"words": "b"}, headers=_as(SERVICE_KEY)).status_code == 200
+    _move(api, task_id, "canceled")
     _send(api, task_id, "retry", _for(owner, "user"))
     assert [(stop.status, stop.was_offered) for stop in _stops(task_id)] == [("failed", None), ("canceled", True)]
 

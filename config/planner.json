@@ -48,9 +48,11 @@
     "engine": "openai-realtime",
     "model": "gpt-realtime-2.1"
   },
-  "chatroom": {
-    "engine": "claude",
-    "model": "claude-haiku-4-5"
+  "talk_find": {
+    "engine": "openai",
+    "model": "text-embedding-3-small",
+    "cutoff": 0.4,
+    "most": 5
   },
   "lessons": {
     "engine": "claude",
@@ -116,10 +118,7 @@
       }
     },
     "similar_goals": {
-      "enabled": true,
-      "model": "openai:text-embedding-3-small",
-      "cutoff": 0.7,
-      "most": 3
+      "model": "openai:text-embedding-3-small"
     }
   },
   "job_fallbacks": {
@@ -137,9 +136,6 @@
     ],
     "clean_up": [
       "openai-responses:gpt-6-luna"
-    ],
-    "chatroom": [
-      "claude:claude-haiku-5-5"
     ]
   }
 }

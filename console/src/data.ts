@@ -9,7 +9,9 @@ import { errorMore, errorText } from "./errorText";
 // of date, and `changed` reads again exactly the reads a change touches, for every part at once. A task or a
 // goal is one row: when one arrives, every list holding it shows it. A read that fails keeps what was shown and
 // gives the reason. A part whose range or filter is in the path keeps what it showed while the new read is out
-// (`keep`). No page writes its own effect, timer, loading flag or copy of an answer for this.
+// (`keep`). A read whose every answer is a paid model call (`once`) is read when a part starts to show it or a person
+// asks, and a change reads only the rows it holds. No page writes its own effect, timer, loading flag or copy of an
+// answer for this.
 
 export interface Data<T> {
   // What was last read, or null before the first read ends. A part that keeps (useData's `keep`) shows the read
@@ -157,7 +159,7 @@ function arrived(kind: RowKind, row: Row, at: number, from: Kept | null, told: S
       // A list whose rows only the service picks keeps the rows it has, and gains none.
       const belongs = about.rows.holds ? about.rows.holds(row) : at >= 0;
       if (at >= 0 && belongs && same(list[at], row)) continue;
-      if (at < 0 && !belongs) continue;
+      if (at < 0 && (!belongs || about.once)) continue;
       if (at < 0) {
         lacking?.add(other);
         continue;
@@ -212,6 +214,16 @@ function land(found: Kept, data: unknown, at: number): void {
   }
 }
 
+// Reads again all that `found` shows, for a change that names no row or for changes it may have missed. A read that
+// runs once keeps its answer, and each row it holds is read alone.
+function readAgain(found: Kept): Promise<void> {
+  const { once, rows: list } = found.read.about;
+  if (!once) return read(found, true);
+  const one = list && alone[list.kind];
+  if (!one || found.shown.data === null) return Promise.resolve();
+  return Promise.all(list.of(found.shown.data).map((row) => readNow(one(row.id)))).then(() => undefined);
+}
+
 // Reads `found` again after `ms`, while a part shows it: no change comes to say when.
 function readLater(found: Kept, ms: number): void {
   clearTimeout(found.again);
@@ -254,7 +266,7 @@ function read(found: Kept, changed = false): Promise<void> {
       if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${found.read.post ? "search failed" : String(err)}`);
       found.failure = err;
       found.shown = { ...found.shown, error: errorText(err), more: errorMore(err), status: err instanceof ApiError ? err.status : undefined, fixField: err instanceof ApiError ? err.fixField || undefined : undefined, loading: false, refreshing: false };
-      readLater(found, READ_AGAIN_MS);
+      if (!found.read.about.once) readLater(found, READ_AGAIN_MS);
       for (const tell of found.watching) tell();
       // A row read alone for the lists that hold it: those lists, which parts show, are read whole instead.
       if (!found.watching.size) for (const list of holding(found)) void read(list, true);
@@ -265,14 +277,14 @@ function read(found: Kept, changed = false): Promise<void> {
   return found.reading;
 }
 
-// The lists that parts show and that hold the row a read alone is for.
+// The lists that parts show, that hold the row a read alone is for and that may be read whole.
 function holding(found: Kept): Kept[] {
   const kind = found.read.about.row;
   const one = kind && alone[kind];
   if (!one) return [];
   return [...kept.values()].filter((list) => {
     const about = list.read.about;
-    if (about.rows?.kind !== kind || !list.watching.size || list.shown.data === null) return false;
+    if (about.once || about.rows?.kind !== kind || !list.watching.size || list.shown.data === null) return false;
     return about.rows.of(list.shown.data).some((row) => keyOf(one(row.id)) === keyOf(found.read));
   });
 }
@@ -283,7 +295,8 @@ function holding(found: Kept): Kept[] {
 // moves it into or out of each list (`arrived`). A row that changes because another did has an event of its
 // own: the scheduler records `task_held` for each task whose hold changes.
 // first: the read has no answer yet. A list on its first read may have left before the change, and a row read
-// alone would not put a row the list lacks into it, so the list is read again whole.
+// alone would not put a row the list lacks into it, so the list is read again whole. A read that runs once is never
+// read whole for a row a change names, and a change that names a task and no goal says nothing of its goals.
 function touches(about: About<any>, changes: readonly Change[], first = false): "read" | Set<string> | null {
   let ids: Set<string> | null = null;
   for (const change of changes) {
@@ -292,10 +305,21 @@ function touches(about: About<any>, changes: readonly Change[], first = false): 
     if (!change.kinds.some((kind) => about.on.includes(kind))) continue;
     const kind = about.rows?.kind;
     const id = kind === "task" ? change.task : kind === "goal" ? change.goal : null;
-    if (!kind || !id || !alone[kind] || !about.rows?.holds || first) return "read";
+    if (about.once && !id && (change.task || change.goal)) continue;
+    if (!kind || !id || !alone[kind] || (!about.once && (!about.rows?.holds || first))) return "read";
     (ids ??= new Set()).add(id);
   }
   return ids;
+}
+
+// Whether a change touches what the store holds for a read (`touches`). An answer that is read once gains no row, so
+// only the rows it holds count, or, while it is being read, every row that may be in it.
+function touched(found: Kept, changes: readonly Change[]): ReturnType<typeof touches> {
+  const { about } = found.read;
+  const how = touches(about, changes, found.shown.data === null);
+  if (!about.once || !(how instanceof Set) || found.reading) return how;
+  const ids = found.shown.data === null ? [] : about.rows!.of(found.shown.data).map((row) => row.id).filter((id) => how.has(id));
+  return ids.length ? new Set(ids) : null;
 }
 
 // What a tab out of view heard: read when it is looked at again. "all" when it heard too much to keep.
@@ -322,11 +346,11 @@ export function changed(what: Change | readonly Change[], except: string | null 
   const single = new Map<string, Read<any>>();
   for (const [path, found] of [...kept]) {
     if (path === except) continue;
-    const how = touches(found.read.about, changes, found.shown.data === null);
+    const how = touched(found, changes);
     if (!how) continue;
     if (!found.watching.size) drop(path, found);
     else if (away && !found.read.about.always) continue;
-    else if (how === "read") reads.push(read(found, true));
+    else if (how === "read") reads.push(readAgain(found));
     else for (const id of how) single.set(`${found.read.about.rows!.kind}:${id}`, alone[found.read.about.rows!.kind]!(id));
   }
   for (const described of single.values()) reads.push(readNow(described));
@@ -661,7 +685,7 @@ export function useFirst<T>(data: T | null, seed: (data: T) => void, key = ""): 
 // Reads everything on screen again, or notes that for a tab out of view.
 function readShown(): void {
   if (hidden()) noted = "all";
-  for (const found of kept.values()) if (found.watching.size && (!hidden() || found.read.about.always)) void read(found, true);
+  for (const found of [...kept.values()]) if (found.watching.size && (!hidden() || found.read.about.always)) void readAgain(found);
 }
 
 // Whether the stream of changes is open (changes.ts says): null before it has opened or failed once.
@@ -722,7 +746,7 @@ if (typeof document !== "undefined") {
       return tell(rowsNamed);
     }
     if (heard.length) void changed(heard);
-    for (const found of kept.values()) if (found.watching.size && (found.every > 0 || found.shown.error || renewing(found.shown.data))) void read(found, true);
+    for (const found of kept.values()) if (found.watching.size && !found.read.about.once && (found.every > 0 || found.shown.error || renewing(found.shown.data))) void read(found, true);
   });
 }
 

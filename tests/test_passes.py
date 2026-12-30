@@ -250,12 +250,13 @@ class Turns:
         everywhere: bool = False,
         beside_timer: bool = False,
         per_goal: bool = False,
+        apart: float | None = None,
     ) -> None:
         self.woken: list[passes.Woken] = []
         self.started: list[float] = []
         self.first = asyncio.Event()
         self.task = passes.every(
-            "woken", seconds, self.turn, everywhere, on=on, beside_timer=beside_timer, per_goal=per_goal
+            "woken", seconds, self.turn, everywhere, on=on, beside_timer=beside_timer, per_goal=per_goal, apart=apart
         )
 
     async def turn(self, woken: passes.Woken) -> None:
@@ -418,6 +419,23 @@ async def test_woken_turns_start_apart_and_the_timers_turn_answers_a_wake(monkey
         (frozenset({"o/r"}), frozenset()),
         (frozenset(), frozenset({"pat@example.com"})),
     }
+
+
+async def test_a_pass_may_wait_less_between_its_woken_turns_and_never_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 1800.0)
+    async with Turns("issue_closed", apart=0.1) as pass_:
+        for _ in range(2):
+            passes.hear(_event())
+            await passes.settled()
+    _, first, second = pass_.started
+    assert 0.095 <= second - first < 60, "its own wait, and none of the half hour every other pass keeps"
+
+    monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 0.1)
+    async with Turns("issue_closed", apart=1800.0) as pass_:
+        for _ in range(2):
+            passes.hear(_event())
+            await passes.settled()
+        assert len(pass_.woken) == 3, "a longer wait than every pass keeps is not taken"
 
 
 async def test_steady_events_do_not_delay_the_timers_turn():

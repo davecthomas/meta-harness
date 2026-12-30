@@ -109,6 +109,9 @@ The `submit_review` fields, for a pull request:
 - `findings`: one for each problem. For each:
   - `path` and `line`: where the problem is, when it is in one place.
   - `blocking`: true or false, by the test above.
+  - `purpose`: what this part of the change is for.
+  - `problem`: what a person would see go wrong with the pull request merged as it is.
+  - `fix`: the change that would settle it. When another change must ship first, say what that change does.
   - `body`: what is wrong and the evidence, then the change that would settle it.
 - `previous`: on a later round, as your prompt asks.
 

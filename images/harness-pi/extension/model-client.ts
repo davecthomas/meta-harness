@@ -31,7 +31,6 @@ import {
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { toGatewayMessages, type GatewayMessage } from "./gateway-messages.ts";
-import { offerChatNote } from "./owned-tools.ts";
 
 export const MODEL_CLIENT_PROVIDER = "ai-api-unified";
 export const MODEL_CLIENT_MODEL = "run-model";
@@ -40,7 +39,10 @@ export const MODEL_CLIENT_API = "ai-api-unified-conversation-turn";
 /** The HTTP Gateway's error code when a run has spent its grant's limit (HTTP 402). */
 export const SPEND_LIMIT_ERROR = "run_grant_spend_limit";
 
-/** What the HTTP Gateway returns from `/v1/conversations/turn` (ai-api-unified-http 1.19.0). */
+/**
+ * What the HTTP Gateway returns from `/v1/conversations/turn` (ai-api-unified-http 1.19.0). A field marked optional
+ * came in 3.6.0, and an older gateway leaves it out.
+ */
 export interface GatewayTurnResponse {
 	text: string | null;
 	tool_calls: { id: string; name: string; input: Record<string, unknown> }[];
@@ -61,6 +63,14 @@ export interface GatewayTurnResponse {
 	served_by_fallback: boolean;
 	/** The run's spend against its grant, this turn included. */
 	run_grant: { run_id: string; spent_usd: string; spend_limit_usd: string; expires_at: string } | null;
+	/** The gateway's id for the request. It also goes in the `X-Request-Id` header. */
+	request_id?: string | null;
+	/** The company whose model answered, such as `anthropic`. */
+	provider?: string | null;
+	/** The exact model the provider named in its answer, with its version. Null when it named none. */
+	provider_reported_model?: string | null;
+	/** The provider's own id for the answer. */
+	provider_response_id?: string | null;
 }
 
 /** What the model client needs from the run in progress. */
@@ -73,8 +83,6 @@ export interface RunContext {
 	thinking?: string;
 	/** The run's output limit, sent as `max_response_tokens` on every turn. */
 	maxOutputTokens: number;
-	/** The tools that take the run's note. Set only for an opted-in start. A follow-up gets its own context, without the offer. */
-	chatNoteTools?: ReadonlySet<string>;
 }
 
 /** One model call, as the model client saw it. */
@@ -85,15 +93,45 @@ export interface ModelCallRecord {
 	error?: string;
 	/** The HTTP Gateway's error code on a failed call, e.g. `run_grant_spend_limit`. */
 	errorCode?: string;
+	/** The gateway's id for the request, on an answer and on a failure. Absent when the gateway named none. */
+	requestId?: string;
 	aborted?: boolean;
+}
+
+/**
+ * Which model call this was, in the form Muxxy keeps everywhere (src/meta_harness/call_provenance.py). A text is ""
+ * when the gateway did not say it. It holds no prompt, answer or error message.
+ */
+export interface CallProvenance {
+	request_id: string;
+	provider: string;
+	/** The exact version the provider reported. */
+	model_version: string;
+	/** `engine:model` that answered. "" on a failed call: no model answered it. */
+	served_by: string;
+	response_id: string;
+	fell_back: boolean;
+	at: string;
+}
+
+/** The provenance of a call that has just ended. */
+export function provenanceOf(call: ModelCallRecord): CallProvenance {
+	const answer = call.response;
+	return {
+		request_id: call.requestId ?? "",
+		provider: answer?.provider ?? "",
+		model_version: answer?.provider_reported_model ?? "",
+		served_by: answer ? [answer.engine, answer.model].filter(Boolean).join(":") : "",
+		response_id: answer?.provider_response_id ?? "",
+		fell_back: answer?.served_by_fallback ?? false,
+		at: new Date().toISOString(),
+	};
 }
 
 export interface ModelClientOptions {
 	gatewayUrl: string;
 	currentRun: () => RunContext;
 	onModelCall?: (call: ModelCallRecord) => void;
-	/** Remove private fields and their replay token before pi sees the turn. */
-	onToolCalls?: (turn: GatewayTurnResponse) => void;
 	/** Total time to keep retrying a turn the gateway never answered. Default 12 minutes. */
 	retryBudgetMs?: number;
 	/** First backoff delay. Doubles each attempt. Default 1 second. */
@@ -129,6 +167,12 @@ function gatewayError(body: unknown): string | undefined {
 	return typeof error === "string" ? error : undefined;
 }
 
+/** The gateway's id for the request in an answer's or an error's body; undefined when it has none. */
+function gatewayRequestId(body: unknown): string | undefined {
+	const id = (body as { request_id?: unknown } | null | undefined)?.request_id;
+	return typeof id === "string" ? id : undefined;
+}
+
 /**
  * The gateway's 503 codes for a store of its own that is down. It turned the
  * turn away before it called any provider, so sending the turn again is
@@ -147,14 +191,16 @@ export const STORE_DOWN_ERRORS: ReadonlySet<string> = new Set(["run_grant_store_
  * after its fallback chain has run, so the turn fails now. Its 503s are its
  * own stores (STORE_DOWN_ERRORS), sent again, or its settings
  * (`secret_store_not_configured`, `provider_not_configured`), which waiting
- * will not fix, so the turn fails now.
+ * will not fix, so the turn fails now. `call` gets the request id the body
+ * names, since nothing else reads the body of an answer that is sent again.
  */
-async function sendAgain(response: Response): Promise<string | undefined> {
+async function sendAgain(response: Response, call: ModelCallRecord): Promise<string | undefined> {
 	if (response.status !== 502 && response.status !== 503) return undefined;
 	const body = await response
 		.clone()
 		.json()
 		.catch(() => undefined);
+	call.requestId = gatewayRequestId(body) ?? call.requestId;
 	const code = gatewayError(body);
 	if (code === undefined) return `HTTP ${response.status}`;
 	if (response.status === 503 && STORE_DOWN_ERRORS.has(code)) return `HTTP 503 ${code}`;
@@ -197,13 +243,14 @@ function fetchFailure(error: unknown): { reason: string; retry: boolean } {
  * not clear, so the run fails now and counts toward that system's outage
  * (src/meta_harness/outside.py). A gateway that stays unreachable or a store
  * that stays down fails the turn as "HTTP Gateway unavailable", which names the
- * gateway there.
+ * gateway there. `call` gets the request id of the last attempt.
  */
 async function fetchTurn(
 	clientOptions: ModelClientOptions,
 	url: string,
 	init: RequestInit,
 	signal: AbortSignal | undefined,
+	call: ModelCallRecord,
 ): Promise<Response> {
 	const budget = clientOptions.retryBudgetMs ?? RETRY_BUDGET_MS;
 	const base = clientOptions.retryBaseDelayMs ?? 1000;
@@ -212,9 +259,11 @@ async function fetchTurn(
 	const started = Date.now();
 	for (let attempt = 1; ; attempt++) {
 		let reason: string;
+		call.requestId = undefined;
 		try {
 			const response = await fetch(url, init);
-			const again = await sendAgain(response);
+			call.requestId = response.headers.get("x-request-id") ?? undefined;
+			const again = await sendAgain(response, call);
 			if (again === undefined) return response;
 			await response.body?.cancel().catch(() => {});
 			reason = again;
@@ -306,11 +355,12 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 				let body: unknown = {
 					system_prompt: systemPrompt,
 					messages,
-					tools: tools.map((tool) => {
-						const { name, description, parameters } = offerChatNote(tool, run.chatNoteTools);
+					tools: tools.map((tool) => ({
+						name: tool.name,
+						description: tool.description,
 						// pi tool parameters are JSON Schema; JSON encoding drops TypeBox's symbol keys.
-						return { name, description, input_schema: JSON.parse(JSON.stringify(parameters)) };
-					}),
+						input_schema: JSON.parse(JSON.stringify(tool.parameters)),
+					})),
 					max_response_tokens: run.maxOutputTokens,
 					prompt_cache: { retention: "extended", key: run.cacheKey },
 					...(run.thinking ? { thinking: run.thinking } : {}),
@@ -330,6 +380,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 						signal: options?.signal,
 					},
 					options?.signal,
+					call,
 				);
 				await options?.onResponse?.(
 					{ status: response.status, headers: Object.fromEntries(response.headers.entries()) },
@@ -337,6 +388,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 				);
 				const json = (await response.json()) as unknown;
 				call.latencyMs = Date.now() - startedAt;
+				call.requestId = gatewayRequestId(json) ?? call.requestId;
 				if (!response.ok) {
 					const failure = json as { detail?: unknown; error?: unknown };
 					call.errorCode = gatewayError(failure);
@@ -345,10 +397,9 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 					const code = call.errorCode === undefined ? "" : ` (${call.errorCode})`;
 					throw new Error(`HTTP Gateway answered ${response.status}${code}: ${JSON.stringify(detail ?? json)}`);
 				}
-				const result = json as GatewayTurnResponse;
-				clientOptions.onToolCalls?.(result);
 				// The gateway answers each turn with one JSON body, so this is the turn's only provider event.
 				await options?.onProviderStreamEvent?.(json, model);
+				const result = json as GatewayTurnResponse;
 				call.response = result;
 
 				stream.push({ type: "start", partial: output });

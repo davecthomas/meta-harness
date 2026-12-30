@@ -8,7 +8,7 @@ import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import prompts
-from meta_harness import said
+from meta_harness import said, skill_chain
 from meta_harness.config import skills
 from meta_harness.config import store as config_store
 from meta_harness.outbound import credentials
@@ -22,6 +22,18 @@ SLOPPY = (
     "This is a robust and seamless fix that weaves a rich tapestry around `save()`. "
     "It changed 3 files. See https://example.com/docs.\n"
 )
+# What the model writes in front of a finding whose reviewer wrote no plain lines.
+LINES = {
+    "purpose": "The change saves a file once.",
+    "problem": "It would skip the last file.",
+    "fix": "Save every file.",
+}
+OPENS = (
+    "**What the change is for:** The change saves a file once.\n"
+    "**The problem:** It would skip the last file.\n"
+    "**Suggested fix:** Save every file.\n\n"
+    "<details><summary>More detail</summary>\n\n"
+)
 PLAIN = "## Summary\n\nThe fix makes `save()` write the file once. It changed 3 files. See https://example.com/docs.\n"
 
 
@@ -33,8 +45,8 @@ def shipped_configuration(monkeypatch):
     monkeypatch.setenv("GATEWAY_API_KEY", "key")
 
 
-def _gateway(answer: str | None, status: int = 200, asked: list | None = None) -> httpx.MockTransport:
-    """A HTTP Gateway whose model rewrites every text as `answer`."""
+def _gateway(answer: str | dict | None, status: int = 200, asked: list | None = None) -> httpx.MockTransport:
+    """A HTTP Gateway whose model rewrites every text as `answer`, or answers with it when it is the whole answer."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         if asked is not None:
@@ -42,7 +54,8 @@ def _gateway(answer: str | None, status: int = 200, asked: list | None = None) -
         assert request.url.path == "/v1/structured" and request.headers["Authorization"] == "Bearer key"
         if status != 200:
             return httpx.Response(status, text="no")
-        return httpx.Response(200, json={"finish_reason": "complete", "data": {"text": answer}, "usd_cost": "0.002"})
+        data = answer if isinstance(answer, dict) else {"text": answer}
+        return httpx.Response(200, json={"finish_reason": "complete", "data": data, "usd_cost": "0.002"})
 
     return httpx.MockTransport(handler)
 
@@ -238,14 +251,22 @@ def passed(monkeypatch):
     async def with_gateway(texts, transport=None, **how):
         return await check_all(texts, _gateway(PLAIN))
 
+    ask = skill_chain.ask
+
+    async def lines_from_gateway(*args, **how):
+        return await ask(*args, **{**how, "transport": _gateway(LINES)})
+
     monkeypatch.setattr(writing, "check_all", with_gateway)
+    monkeypatch.setattr(skill_chain, "ask", lines_from_gateway)
     monkeypatch.setattr(
         activities.events, "emit", lambda kind, payload, **fields: emitted.append((kind, payload, fields))
     )
     return emitted
 
 
-async def test_a_posted_review_carries_the_checked_summary_and_findings_and_records_the_pass(monkeypatch, passed):
+async def test_a_posted_review_carries_the_checked_summary_and_each_finding_as_written_under_its_plain_lines(
+    monkeypatch, passed, spend_in_memory
+):
     posted = []
 
     async def github(repo, permissions, method, path, **kwargs):
@@ -273,12 +294,24 @@ async def test_a_posted_review_carries_the_checked_summary_and_findings_and_reco
 
     await ActivityEnvironment().run(activities.post_review, request)
 
-    assert "rich tapestry" not in posted[0]["body"] and PLAIN.strip() in posted[0]["body"]
-    assert posted[0]["comments"][0]["body"].startswith("Off by one.\n\nProvenance: meta-harness ")
-    assert review["summary"] == SLOPPY, "the fix run still gets the review as the run wrote it"
+    said_first, _, listed = posted[0]["body"].partition("\n- ")
+    assert PLAIN.strip() in said_first and "rich tapestry" not in said_first, "the summary goes through the pass"
+    assert listed.startswith(OPENS.replace("\n**", "\n  **").replace("\n<", "\n  <"))
+    assert "a rich tapestry around `save()`" in listed and "\n  </details>" in listed, "a finding shows as written"
+    assert posted[0]["comments"][0]["body"].startswith(f"{OPENS}Off by one.\n\n</details>\n\nProvenance: meta-harness ")
+    assert review["summary"] == SLOPPY and "problem" not in review["findings"][0], "the fix run gets it as it was"
     [(kind, payload, fields)] = [e for e in passed if e[0] == "writing_checked"]
-    assert (payload["kind"], payload["texts"], payload["kept"], payload["round"]) == ("review", 3, 2, 1)
+    assert (payload["kind"], payload["texts"], payload["kept"], payload["round"]) == ("review", 3, 3, 1)
+    assert payload["usd_cost"] == "0.006" and "plain-finding" in payload["skills"], "the lines' cost is the task's"
     assert fields["task_id"] == "t-1" and fields["event_id"]
+    worded = [(payload, fields) for kind, payload, fields in passed if kind == "finding_worded"]
+    assert [payload for payload, _ in worded] == [{"round": 1, "finding": n, **LINES} for n in (1, 2)]
+    assert all(fields["task_id"] == "t-1" for _, fields in worded)
+    assert len({fields["event_id"] for _, fields in worded}) == 2, "one stable id for each finding"
+    kinds = [kind for kind, *_ in passed]
+    assert kinds.index("finding_worded") < kinds.index("pull_request_reviewed"), "there when the round is shown"
+    calls = {(tried.status, tried.task_id, tried.event) for tried in spend_in_memory.tries}
+    assert calls == {("answered", "t-1", "writing_checked")}
 
 
 async def test_a_review_whose_summary_a_stage_stops_is_still_posted_and_says_so(monkeypatch, passed):
@@ -320,7 +353,7 @@ async def test_a_review_whose_summary_a_stage_stops_is_still_posted_and_says_so(
     await ActivityEnvironment().run(activities.post_review, request)
 
     assert activities.WITHHELD in posted[0]["body"] and "merge soon" not in posted[0]["body"]
-    assert posted[0]["comments"][0]["body"].startswith("Off by one.")
+    assert "Off by one." in posted[0]["comments"][0]["body"]
     assert not [e for e in passed if e[0] == "post_withheld"], "the writing pass withheld nothing"
 
 

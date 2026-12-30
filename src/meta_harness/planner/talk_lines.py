@@ -26,19 +26,36 @@ from psycopg.rows import dict_row
 
 from meta_harness import db, passes
 from meta_harness import said as plain_words
-from meta_harness.planner import talk_commands, talk_tools
+from meta_harness.planner import talk_actions, talk_tools
 from meta_harness.work import Work
 
-# How a line ended: a command ran or a page opened; a command came back as a question; the planner or the
+# How a line ended: a command ran, a page opened or a form was filled in; a command came back as a question; the planner or the
 # console refused it; a tool failed or the console said nothing in time; a tool answered, or Muxxy replied with
 # no tool call; the answer asked the person for more.
 RAN, ASKED, REFUSED, FAILED, ANSWERED, UNCLEAR = "ran", "asked", "refused", "failed", "answered", "unclear"
+# The tool a kept line may name that the planner no longer offers, and what a line says a command was given:
+# an amount or words.
+TOOL, AMOUNT, WORDS = "run", talk_actions.AMOUNT, talk_actions.WORDS
 # The tools a line names. A tool the model made up is named by none.
-TOOLS = (*(tool.name for tool in talk_tools.TOOLS), talk_commands.TOOL)
+TOOLS = (
+    *(tool.name for tool in talk_tools.TOOLS),
+    TOOL,
+    talk_actions.TOOL,
+    talk_actions.DO,
+    talk_actions.OPEN,
+    talk_actions.FORM,
+)
 # How many of a person's conversations the log serves, and the longest reason a line keeps.
 CONVERSATIONS, REASON_MOST = 50, 300
 # What a person asked about, by the tool that answered, and by the goal's or the task's title once it is known.
-TOPICS = {"needs": "what needs you", "goals": "your goals", "goal": "a goal", "plan": "a goal's plan", "task": "a task"}
+TOPICS = {
+    "needs": "what needs you",
+    "goals": "your goals",
+    "goal": "a goal",
+    "plan": "a goal's plan",
+    "task": "a task",
+    "find": "what Muxxy can do for you",
+}
 NAMED = {"goal": "the goal '{}'", "plan": "the plan for '{}'", "task": "the task '{}'"}
 # The end of a command's sentence, by how it ended.
 ENDS = {RAN: "Done.", ASKED: "Asked you first.", UNCLEAR: "Asked you for more."}
@@ -104,10 +121,10 @@ def ended(result: dict[str, Any], failed: bool, took: talk_tools.Took) -> str:
         return REFUSED
     if failed or took.failed:
         return FAILED
-    if result.get("ran") or result.get("opened"):
-        return RAN
     if result.get("ask"):
         return ASKED
+    if any(result.get(done) for done in ("ran", "opened", "filled", "pressed")):
+        return RAN
     if result.get("which") or result.get("tell"):
         return UNCLEAR
     return ANSWERED
@@ -123,7 +140,27 @@ def _says(line: Line) -> str:
     """The line in one sentence for the person: what Muxxy understood, and how it ended."""
     if not line.tool and line.ended == ANSWERED:
         return REPLIED
-    if line.tool == talk_commands.TOOL:
+    if line.tool == talk_actions.TOOL:
+        named = f", '{line.about_title}'" if line.about_title else ""
+        asked = f": {line.label.rstrip('.')}{named}" if line.label else ""
+        if line.ended == ANSWERED:
+            return f"Understood a question{asked}, and answered it."
+        what, refused = f"Understood a question{asked}.", "Not answered:"
+    elif line.tool == talk_actions.DO:
+        named = f", '{line.about_title}'" if line.about_title else ""
+        what = f"Understood: {line.label.rstrip('.')}{named}." if line.label else "Understood a change."
+        refused = "Not done:"
+    elif line.tool == talk_actions.OPEN:
+        named = f", '{line.about_title}'" if line.about_title else ""
+        what, refused = (
+            (f"Understood: {line.label.rstrip('.')}{named}." if line.label else "Understood a page."),
+            "Not opened:",
+        )
+    elif line.tool == talk_actions.FORM:
+        if line.ended == ANSWERED:
+            return f"Looked at {line.label}."
+        what, refused = f"Understood: {line.label}." if line.label else "Understood a form.", "Not done:"
+    elif line.tool == TOOL:
         named = f", '{line.about_title}'" if line.about_title else ""
         what, refused = (f"Understood: {line.label}{named}." if line.label else "Understood a command."), "Not run:"
     else:
@@ -157,8 +194,8 @@ def called(conversation: str, tool: str, result: dict[str, Any], failed: bool, t
             about_id=found.id if found else "",
             about_title=found.title if found else "",
             reason=plain_words.capped(took.refused or took.failed, REASON_MOST) if how in (REFUSED, FAILED) else "",
-            has_amount=talk_commands.AMOUNT in took.carried,
-            has_words=talk_commands.WORDS in took.carried,
+            has_amount=AMOUNT in took.carried,
+            has_words=WORDS in took.carried,
         )
     )
 

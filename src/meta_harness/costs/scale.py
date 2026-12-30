@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Callable
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import access_levels, capacity, db, inbound, owners
+from meta_harness import access_levels, capacity, db, inbound, owners, spoken
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
@@ -277,6 +277,20 @@ def answer(conn: psycopg.Connection, now: datetime, delivered: Callable[[date, d
     }
 
 
+SCALE_SPOKEN = spoken.Spoken(
+    "Tells what Muxxy would cost per month and per task with each number of added servers.",
+    ("how many servers do we need", "what would more servers cost", "show the scale model"),
+)
+SCALE_NOW_SPOKEN = spoken.Spoken(
+    "Tells what fills the main server right now.",
+    ("what is using the server now", "how busy is the server", "what fills the VM"),
+)
+SCALE_SERVERS_SPOKEN = spoken.Spoken(
+    "Lists each server, how it stands and how many of its task sandboxes are in use.",
+    ("list the servers", "how are the servers doing", "how many sandboxes are in use"),
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -287,7 +301,7 @@ def register(
     service's app: auth.held_to_table). delivered counts the merged tasks among those with costs in some days. tasks: the
     task service's client, which the tasks on the servers are read from."""
 
-    @app.get("/v1/costs/scale")
+    @app.get("/v1/costs/scale", openapi_extra=spoken.route(SCALE_SPOKEN))
     def scale(who: str = Depends(operator)) -> dict:
         """Each number of added servers the limit allows: how many runs they hold with the main server, and what Muxxy
         would cost per month and per task with them, from the last 7 days' costs. With them, how many servers the work
@@ -300,7 +314,7 @@ def register(
             found = answer(conn, datetime.now(UTC), delivered)
         return found if names_people else {**found, "resizes": resizes.unnamed(found["resizes"])}
 
-    @app.get("/v1/costs/scale/now")
+    @app.get("/v1/costs/scale/now", openapi_extra=spoken.route(SCALE_NOW_SPOKEN))
     def scale_now(who: str = Depends(operator)) -> dict:
         """What fills the VM now (vm_use.now), in totals alone. A drain names who set it, as the kill switch's banner
         already does for everyone (access_levels.KILL_SWITCH)."""
@@ -309,7 +323,7 @@ def register(
         with Work.for_deployment("what fills the VM now").run(), db.session(autocommit=True) as conn:
             return vm_use.now(conn)
 
-    @app.get("/v1/costs/scale/servers")
+    @app.get("/v1/costs/scale/servers", openapi_extra=spoken.route(SCALE_SERVERS_SPOKEN))
     @inbound.lists_every_goal
     def scale_servers(who: str = Depends(operator)) -> dict:
         """Each server, how it stands and how many of its task sandboxes are in use (server_use.servers). Which task is

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { changed } from "../../data";
@@ -278,4 +278,181 @@ test("on a phone the Sort by menu sets the same sort", async () => {
   fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "cost" } });
   await waitFor(() => expect(lastSort(asked)).toBe("cost:true"));
   expect(screen.queryByLabelText("Sort goals")).toBeNull();
+});
+
+// A search by meaning (planner/goal_search.py). The fake planner gives the goals the filters keep, last first, so the
+// page's own order would show; each is 10% less close than the one before. fails: what it answers a search instead,
+// while it is set. reads: every path asked for.
+function searchable(goals: ({ id: string } & Record<string, unknown>)[], at = "/goals", me: string[] | Served = ["admin"]) {
+  const world = { goals, reads: [] as string[], fails: "" };
+  const served: Served = Array.isArray(me) ? { roles: me } : me;
+  const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", (path: string) => {
+    world.reads.push(path);
+    const { pathname, searchParams: asked } = new URL(path, "http://x");
+    if (pathname !== "/v1/goals") return answer(world.goals.find((g) => pathname === `/v1/goals/${g.id}`) ?? { detail: "not here" });
+    const statuses = (asked.get("status") ?? "").split(",").filter(Boolean);
+    const health = asked.get("system_health");
+    const found = world.goals.filter((g) =>
+      (!statuses.length || statuses.includes(String(g.status))) && (asked.get("mine") !== "true" || g.mine) && (health === null || health === String(g.audience === "sysadmin")));
+    if (!asked.get("q")) return answer({ goals: found, total: found.length });
+    if (world.fails) return answer({ detail: world.fails }, 409);
+    return answer({ goals: [...found].reverse().slice(0, 10).map((g, i) => ({ ...g, similarity: 0.9 - i / 10 })), total: Math.min(found.length, 10) });
+  });
+  const Address = () => <><span data-testid="address">{useLocation().search}</span><button onClick={useBack()}>Back</button></>;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[at]}>
+        <Routes>
+          <Route path="/goals" element={<AccessProvider value={accessOf(served)}><GoalsPage /><Address /></AccessProvider>} />
+          <Route path="/system" element={<AccessProvider value={accessOf(served)}><GoalsPage system /><Address /></AccessProvider>} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  return world;
+}
+const useBack = () => {
+  const navigate = useNavigate();
+  return () => navigate(-1);
+};
+const box = () => screen.getByRole("textbox", { name: "Search goals" }) as HTMLInputElement;
+const address = () => Object.fromEntries(new URLSearchParams(screen.getByTestId("address").textContent ?? ""));
+const picked = () => (screen.getAllByRole("radio") as HTMLInputElement[]).find((r) => r.checked)?.value;
+// The goals the table shows, in its order.
+const listed = () => [...document.querySelectorAll<HTMLElement>('[data-testid="rows-table"] tr[data-testid^="goal-"]')].map((row) => row.dataset.testid!.slice(5));
+const searches = (reads: string[]) => reads.filter((path) => path.includes("q="));
+const headings = () => within(screen.getByTestId("rows-table")).getAllByRole("columnheader").map((h) => h.textContent);
+
+const OPEN_ONE = owned("g-1", "Fix the login", "active", "admin@example.com", "Admin", true, []);
+const OPEN_TWO = owned("g-2", "Sign people in", "active", "ana@example.com", "Ana", false, []);
+const MET = owned("g-3", "Export invoices", "met", "admin@example.com", "Admin", true, []);
+const GOALS = [OPEN_ONE, OPEN_TWO, MET];
+
+test("a search shows the closest of every goal in the planner's order, each with its similarity after its title, and clearing it brings the list back", async () => {
+  const world = searchable(GOALS, "/goals?sort=name&dir=asc");
+  await waitFor(() => expect(listed()).toEqual(["g-1", "g-2"]));
+  expect(headings()).not.toContain("Similarity");
+  fireEvent.change(box(), { target: { value: "  sign in  " } });
+  await waitFor(() => expect(listed()).toEqual(["g-3", "g-2", "g-1"]));
+
+  expect(searches(world.reads)).toEqual(["/v1/goals?q=sign+in&system_health=false"]);
+  expect(address()).toEqual({ sort: "name", dir: "asc", q: "sign in" });
+  expect(headings().slice(0, 3)).toEqual(["Goal", "Similarity", "User"]);
+  expect([cell("g-3", "Similarity").textContent, cell("g-1", "Similarity").textContent]).toEqual(["90%", "70%"]);
+  expect(within(screen.getByTestId("rows-table")).getByRole("link", { name: "Export invoices" }).getAttribute("href")).toBe("/goals/g-3");
+  // No heading sorts while the closest is first.
+  expect(within(screen.getByTestId("rows-table")).queryByRole("button", { name: /^Cost/ })).toBeNull();
+  expect(screen.queryByLabelText("Sort by")).toBeNull();
+  expect(picked()).toBe("all");
+  expect(screen.getByText("3 closest goals")).toBeTruthy();
+  expect(screen.getByTestId("goal-totals").textContent).toMatch(/^3 closest goals: \$0.00 spent/);
+
+  fireEvent.click(screen.getByLabelText("Clear search"));
+  await waitFor(() => expect(listed()).toEqual(["g-1", "g-2"]));
+  expect(address()).toEqual({ sort: "name", dir: "asc" });
+  expect([box().value, picked()]).toEqual(["", "open"]);
+  expect(heading("Goal")).toBeTruthy();
+  expect(headings()).not.toContain("Similarity");
+  expect(screen.getByText("2 of 2")).toBeTruthy();
+});
+
+test("a filter the person picks and Only mine narrow a search, and stay after it", async () => {
+  const world = searchable(GOALS, "/goals?q=login");
+  await waitFor(() => expect(listed()).toHaveLength(3));
+  fireEvent.click(screen.getByText("Open"));
+  await waitFor(() => expect(listed()).toEqual(["g-2", "g-1"]));
+  fireEvent.click(screen.getByLabelText("Only mine"));
+  await waitFor(() => expect(listed()).toEqual(["g-1"]));
+  const last = new URLSearchParams(searches(world.reads).at(-1)!.split("?")[1]);
+  expect([last.get("mine"), last.get("status")?.includes("active"), last.get("status")?.includes("met")]).toEqual(["true", true, false]);
+  expect(screen.getByText("1 closest goal")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Clear search"));
+  await waitFor(() => expect(address()).toEqual({ show: "open", mine: "1" }));
+});
+
+test("the search in the address opens the page on it, Back undoes a search in one step, and Enter searches at once", async () => {
+  const world = searchable(GOALS);
+  await waitFor(() => expect(listed()).toHaveLength(2));
+  fireEvent.change(box(), { target: { value: "log" } });
+  fireEvent.keyDown(box(), { key: "Enter" });
+  expect(address()).toEqual({ q: "log" });
+  fireEvent.change(box(), { target: { value: "login" } });
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await waitFor(() => expect(listed()).toHaveLength(3));
+  // Enter on the search already shown runs it once more.
+  const before = searches(world.reads).length;
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await waitFor(() => expect(searches(world.reads)).toHaveLength(before + 1));
+  fireEvent.click(screen.getByText("Back"));
+  await waitFor(() => expect(box().value).toBe(""));
+  await waitFor(() => expect(listed()).toEqual(["g-1", "g-2"]));
+  expect(address()).toEqual({});
+});
+
+test("a goal that changes shows in place in a search, keeps its similarity and starts no search", async () => {
+  const world = searchable(GOALS, "/goals?q=login");
+  await waitFor(() => expect(listed()).toHaveLength(3));
+  world.goals = [{ ...OPEN_ONE, title: "Fix the login page", status: "paused" }, OPEN_TWO, MET, owned("g-4", "Login by passkey", "active", "admin@example.com", "Admin", true, [])];
+  await act(() => changed([{ kinds: ["goal"], goal: "g-1" }, { kinds: ["goal"], goal: "g-4" }]));
+  await waitFor(() => expect(within(screen.getByTestId("rows-table")).getByText("Fix the login page")).toBeTruthy());
+  await act(() => changed({ kinds: ["spend"] }));
+  expect(listed()).toEqual(["g-3", "g-2", "g-1"]);
+  expect(cell("g-1", "Similarity").textContent).toBe("70%");
+  expect(searches(world.reads)).toHaveLength(1);
+});
+
+test("a search that fails keeps the goals shown, says why and how to search again", async () => {
+  const world = searchable(GOALS);
+  await waitFor(() => expect(listed()).toEqual(["g-1", "g-2"]));
+  world.fails = "The embed job has no model to turn text into numbers. A sysadmin picks one under Configuration, AI models.";
+  fireEvent.change(box(), { target: { value: "login" } });
+  const alert = within(await screen.findByTestId("error-alert"));
+  expect(alert.getByText(world.fails)).toBeTruthy();
+  expect(alert.getByText("To search again, press Enter in the search box.")).toBeTruthy();
+  expect(listed()).toEqual(["g-1", "g-2"]);
+  expect(headings()).not.toContain("Similarity");
+  world.fails = "";
+  fireEvent.keyDown(box(), { key: "Enter" });
+  await waitFor(() => expect(listed()).toEqual(["g-3", "g-2", "g-1"]));
+  expect(screen.queryByTestId("error-alert")).toBeNull();
+});
+
+test("a search with no goal to look through says which filter to change, and the list with nothing open still shows Met", async () => {
+  searchable([MET, { ...MET, id: "g-5", mine: false }], "/goals?q=login&show=canceled");
+  expect(await screen.findByText("No canceled goal to search. Choose All to search every goal.")).toBeTruthy();
+  // Clearing the filter's empty search must not read as a list with nothing open.
+  fireEvent.click(screen.getByText("All"));
+  await waitFor(() => expect(listed()).toEqual(["g-5", "g-3"]));
+});
+
+test("a search of only their own goals, with none, says to turn Only mine off", async () => {
+  searchable([OPEN_TWO], "/goals?q=login&mine=1");
+  expect(await screen.findByText("You have no goal to search. Turn off Only mine to search every goal you can see.")).toBeTruthy();
+});
+
+test("with nothing open and no filter picked, the list shows Met and a search still looks through every goal", async () => {
+  const canceled = owned("g-6", "Old login", "canceled", "admin@example.com", "Admin", true, []);
+  searchable([MET, canceled]);
+  await waitFor(() => expect(listed()).toEqual(["g-3"]));
+  expect(picked()).toBe("met");
+  fireEvent.change(box(), { target: { value: "login" } });
+  await waitFor(() => expect(listed()).toEqual(["g-6", "g-3"]));
+  fireEvent.click(screen.getByLabelText("Clear search"));
+  await waitFor(() => expect(listed()).toEqual(["g-3"]));
+});
+
+test("a list with nothing in it, shown until the next one lands, does not open the next one on Met", async () => {
+  searchable([OPEN_TWO, { ...MET, mine: false }], "/goals?mine=1");
+  expect(await screen.findByText(/^No goal is met yet/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Only mine"));
+  await waitFor(() => expect(listed()).toEqual(["g-2"]));
+  expect(picked()).toBe("open");
+});
+
+test("System Health Goals searches only its goals, and the Goals page none of them", async () => {
+  const system = { ...owned("g-7", "Fix the login crash", "active", "Muxxy", "Muxxy", false, []), audience: "sysadmin" };
+  const dev = searchable([...GOALS, system], "/system?q=login", DEV);
+  await waitFor(() => expect(listed()).toEqual(["g-7"]));
+  expect(searches(dev.reads)).toEqual(["/v1/goals?q=login&system_health=true"]);
 });

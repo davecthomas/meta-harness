@@ -66,8 +66,6 @@ function show(costs: Costs, path = "/performance", numbers: unknown = NUMBERS, a
     all.push(url);
     if (url.startsWith("/v1/performance")) return Promise.resolve(new Response(JSON.stringify(numbers), { status: 200, headers: { "Content-Type": "application/json" } }));
     if (url.startsWith("/v1/costs/goals")) return Promise.resolve(new Response(JSON.stringify(GOAL_COSTS), { status: 200, headers: { "Content-Type": "application/json" } }));
-    // The similar goals table reads its own list (SimilarShown.test.tsx); these tests are about costs.
-    if (url.startsWith("/v1/goals/similar")) return Promise.resolve(new Response(JSON.stringify({ shown: [], cutoff: 0.7, model: "m" }), { status: 200, headers: { "Content-Type": "application/json" } }));
     asked.push(url);
     return Promise.resolve(new Response(JSON.stringify(costs), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
@@ -249,7 +247,6 @@ test("a new range keeps the totals, the key numbers and the goal costs on screen
     if (url.includes(`from=${month}`)) await out;
     if (url.startsWith("/v1/performance")) return json(url.includes(`from=${month}`) ? { ...NUMBERS, tasks: 40 } : NUMBERS);
     if (url.startsWith("/v1/costs/goals")) return json(GOAL_COSTS);
-    if (url.startsWith("/v1/goals/similar")) return json({ shown: [], cutoff: 0.7, model: "m" });
     return json(url.includes(`from=${month}`) ? { ...COSTS, total: 30.5 } : COSTS);
   });
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={["/performance"]}><PerformancePage /></MemoryRouter></MantineProvider>);

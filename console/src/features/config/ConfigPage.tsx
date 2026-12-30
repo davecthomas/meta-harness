@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Alert, Badge, Button, Center, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
 import { atLeast, Holds, useAccess } from "../../access";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
+import { CodeBlock } from "../../code/Code";
+import { JSON_CODE } from "../../code/languages";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadOnlyNotice } from "../../components/ReadOnlyLabel";
 import { SideScroll } from "../../components/SideScroll";
@@ -29,7 +31,7 @@ import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 import { keepTab, keptTab } from "./keptTab";
-import { dateTimeWithZone } from "../../display";
+import { dateTimeWithZone, number } from "../../display";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 // What the first version of a kind is called. Muxxy writes it, from a file under config/ for some kinds and from
@@ -119,6 +121,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const [staged, setStaged] = useState<Record<string, any> | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
+  const [note, setNote] = useState("");
   // When the review was opened by the unsaved-changes prompt: answers it once the review saves or closes.
   const reviewDone = useRef<((saved: boolean) => void) | null>(null);
   // The error of the review's last save, when that save failed. Closing the review then answers the prompt with
@@ -148,7 +151,12 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const count = current ? countChanges(original, document) : 0;
 
   // Stages a whole document; one that matches the active version leaves nothing staged.
-  const replace = (next: Record<string, any>) => setStaged(countChanges(original, next) ? next : null);
+  const replace = (next: Record<string, any>) => {
+    if (!countChanges(original, next)) return discard();
+    // The refusal describes the document we sent, not the corrected draft.
+    if (reasons.length && countChanges(document, next)) setReasons([]);
+    setStaged(next);
+  };
 
   function changed(saved: ConfigVersion, verb: string) {
     notifications.show({ color: "teal", title: `${summary.title} ${verb}`, message: `Version ${saved.version} is active.` });
@@ -157,7 +165,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   // The checked save of every staged change, as one version, run by the review's Save button. A refusal with
   // reasons keeps the changes staged and the review open: the review lists the reasons, and each also shows
   // beside the value it is about. Any other failure shows beside the button, with what to do next.
-  async function save(run: Run, note: string): Promise<void> {
+  async function save(run: Run): Promise<void> {
     if (!current || !staged) return;
     setReasons([]);
     reviewFailed.current = null;
@@ -170,13 +178,14 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
       throw err;
     }
     unsaved.release();
-    setStaged(null);
+    discard();
     changed(saved, "saved");
     closeReview(true);
   }
 
   function discard() {
     setStaged(null);
+    setNote("");
     setReasons([]);
   }
 
@@ -244,19 +253,19 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         <Group justify="space-between" wrap="wrap" gap="md">
           <Stack gap={2} style={{ flex: "1 1 360px" }}>
             <Text size="sm" data-testid="config-version-line">
-              Version {current.version} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {dateTimeWithZone(current.created_at)}
+              Active: Version {number(current.version)} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {dateTimeWithZone(current.created_at)}
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
           <Group gap={4}>
-            {changes && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
+            {changes && !count && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
             {aiModels && <ModelHelp about="AI models">Allowed models sets the choices for everyone. Jobs and tiers decide what runs. A sysadmin can also edit the whole version as JSON. {SAVE_HELP}</ModelHelp>}
           </Group>
         </Group>
       </Paper>
 
       {changes && count > 0 && (
-        <StagedBar count={count} version={current.version} onDiscard={discard} onReview={() => setReviewing(true)}
+        <StagedBar count={count} version={current.version} onEdit={() => setEditingJson(true)} onDiscard={discard} onReview={() => setReviewing(true)}
           help={aiModels && <ModelHelp about="Review and save">{SAVE_HELP}</ModelHelp>} />
       )}
       {loose.length > 0 && (
@@ -327,13 +336,15 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
       </DataTable>
 
       <Modal opened={viewing !== null} onClose={() => setViewing(null)} size="xl" title={viewing ? `${summary.title}, version ${viewing.version}` : ""}>
-        {viewing && <Code block style={{ maxHeight: "70vh", overflow: "auto" }}>{JSON.stringify(viewing.document, null, 2)}</Code>}
+        {viewing && <CodeBlock style={{ maxHeight: "70vh", overflow: "auto" }} language={JSON_CODE} text={JSON.stringify(viewing.document, null, 2)} />}
       </Modal>
       {changes && reviewing && (
         <ReviewDialog
           version={current.version}
           before={original}
           after={document}
+          note={note}
+          onNote={setNote}
           onClose={() => closeReview(false)}
           reasons={reasons}
           onSave={save}
@@ -342,7 +353,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         />
       )}
       {changes && editingJson && (
-        <JsonDialog title={`${summary.title}: version ${current.version}${count ? ` with ${count} unsaved ${count === 1 ? "change" : "changes"}` : ""}`} document={document} check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
+        <JsonDialog title={count ? `${summary.title}: draft for version ${number(current.version + 1)}` : `${summary.title}: copy of active version ${number(current.version)}`} document={document}
+          check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
       )}
     </Holds>
   );

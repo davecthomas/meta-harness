@@ -5,10 +5,10 @@ import { useAction } from "../../action";
 import { api, type ModelCatalog } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
-import { modelLabelWithPrice } from "./catalog";
+import { configured, modelLabelWithPrice } from "./catalog";
 import type { Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
-import { CHAT_WARNING, ModelHelp } from "./ModelHelp";
+import { ModelHelp } from "./ModelHelp";
 import { ReplacementPicker } from "./ModelPicker";
 
 export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
@@ -29,7 +29,8 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
     });
     return () => { open.current = false; };
   }, [act, document, model]);
-  const available = catalog.models.filter((m) => choices?.includes(m.name) && m.selectable && m.standing === "active");
+  const available = catalog.models.filter((m) =>
+    choices?.includes(m.name) && configured(catalog, m.provider) && m.selectable && m.standing === "active");
   const next = available.find((m) => m.name === picked);
   const current = catalog.models.find((m) => m.name === model);
   const options = available.map((choice) => ({
@@ -43,7 +44,6 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
           <strong>{current ? modelLabelWithPrice(current) : model}</strong><br />Used by: {jobs.join(", ")}
           <ModelDescription model={current} compact />
         </Alert>
-        {jobs.includes("Agent Chat") && <Alert color="yellow">{CHAT_WARNING}</Alert>}
         {failed ? <Failed failure={failed} /> : !choices ? <Text role="status">Checking replacements…</Text> :
           !available.length ? <Text role="alert">No active model fits every use. Allow another provider or change the assignments separately.</Text> :
           <>

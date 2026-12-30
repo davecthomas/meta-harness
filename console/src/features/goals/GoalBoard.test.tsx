@@ -160,6 +160,22 @@ test("a held issue that is also set aside says its hold once, in its set-aside l
   expect(card.getByRole("button", { name: "Run as written: Held and set aside" })).toBeTruthy();
 });
 
+test("a task whose issue an outsider changed says so beside its buttons, and any other hold of it stays off its card", () => {
+  const said = "Someone without write access changed this issue after it was read.";
+  const held = (n: number, kind: string) => issue(n, {
+    column: "queued", size: "large", held_reason: "eve changed it", held_kind: kind,
+    held_said: { text: said, raw: "eve changed it", raw_by: "muxxy", kind: `held_${kind}`, wordings: { "casual.low": said } },
+  });
+  const canceled = { ...held(14, "reread"), column: "stopped" as const, set_aside: "Its task was canceled." };
+  renderIn(<GoalBoard issues={[held(12, "reread"), held(13, "copy"), canceled]} tasks={{}} spend={{}} />);
+  const [shown, ...others] = within(screen.getByTestId("column-queued")).getAllByTestId("held-reason");
+  expect(others).toEqual([]);
+  expect(shown.textContent).toContain(said);
+  expect(shown.textContent).not.toContain("too large");
+  // The line of a set-aside task says why the task stopped, and nothing of the edit.
+  expect(within(screen.getByTestId("column-stopped")).getByTestId("held-reason").textContent).toContain(said);
+});
+
 test("the dependency depth counts the longest chain to an issue, and a cycle does not loop", () => {
   const chain = [issue(1), issue(2, { depends_on: ["github:o/r#1"] }), issue(3, { depends_on: ["github:o/r#2", "github:o/r#1"] })];
   expect([...layout(chain).depth.values()]).toEqual([0, 1, 2]);

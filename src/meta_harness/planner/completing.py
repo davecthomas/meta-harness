@@ -254,7 +254,7 @@ async def draft_fix(
         raise FixError("The model drafted none of the parts.")
     if left := [part for part in parts if part not in drafts]:
         raise FixError(f"The model left {', '.join(left)} empty.")
-    return drafts, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0")
+    return drafts, f"{config['engine']}:{config['model']}", answer.usd
 
 
 async def complete(issue: Issue, parts: dict[str, str], goal_id: str, events: Any, actor: str) -> dict[str, str]:

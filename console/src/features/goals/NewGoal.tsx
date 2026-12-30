@@ -5,9 +5,14 @@ import { RunsStep } from "./steps/RunsStep";
 import { LabelIssues } from "./steps/LabelIssues";
 import { useGoalForm } from "./steps/useGoalForm";
 import { SelfHealingSet } from "./steps/SelfHealingSet";
-import { cardsFor, cardsOf, isSource, offers, type Source } from "./steps/sources";
+import { SpokenGoal } from "./steps/SpokenGoal";
+import { blocked, cardsFor, cardsOf, isSource, offers, type Source } from "./steps/sources";
 import { adminApi } from "../admin/api";
 import { speaking } from "../speech/SpeakButton";
+import type { Conversation } from "../speech/conversation";
+import type { WhyNot } from "../speech/form";
+import { talk } from "../speech/talk";
+import { useTalking } from "../speech/useSpokenForm";
 import { usePageTitle } from "../../components/ui";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -37,8 +42,7 @@ import { api, type IssueSource, type Tracker, type UserSettings } from "../../ap
 import { NeedButton, type Need } from "./needActions";
 import { startsWhen } from "./goalsToWaitFor";
 import { aiWriting } from "../../components/AiWriting";
-import { useSimilarGoals } from "./SimilarGoals";
-import { ImproveGoal } from "./ImproveGoal";
+import { ImproveGoal, useImprove } from "./ImproveGoal";
 import { useSpecDraft } from "./SpecDraft";
 import { ConnectButton } from "../github/GitHubConnect";
 import { AUTONOMY, approvesItself, mergesItself } from "./autonomy";
@@ -48,7 +52,7 @@ import { keysInText, withoutKeys } from "./findIssues";
 import { fresh, useData, useDataEach, useFirst } from "../../data";
 import { useLatestAction } from "./useLatestAction";
 import { useSent } from "./useSent";
-import { useAction, type Run } from "../../action";
+import { failureText, useAction, type Run } from "../../action";
 import { CeilingRefused } from "./budget";
 import { Failed } from "../../components/Failed";
 import { moneyShort } from "../../display";
@@ -57,7 +61,8 @@ import { useAccess } from "../../access";
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
 // its answer with a pencil to change it. The title is never asked for: it is written from what the goal is, and
-// shown as the page's title, with a pencil.
+// shown as the page's title, with a pencil. While a spoken conversation is on, Muxxy can fill the form in too
+// (steps/SpokenGoal.tsx).
 
 // New goal locks no field.
 const NONE_LOCKED: ReadonlySet<string> = new Set();
@@ -67,7 +72,8 @@ const DRAFT_PAUSE_MS = 400;
 
 export { LabelIssues };
 
-export function NewGoal() {
+// conversation: the console's one, unless a test holds another.
+export function NewGoal({ conversation = talk }: { conversation?: Conversation }) {
   usePageTitle("New goal");
   const navigate = useNavigate();
   // Which panel is open, and the source chosen, live in the address: Back steps back one panel.
@@ -77,7 +83,8 @@ export function NewGoal() {
   // system's, so for anyone else an address that names it names no start. The cards are step 1's, from the list of
   // goal types.
   const startsSystemGoals = useAccess().changes("system_goal");
-  const offered = cardsFor(cardsOf(useData(api.goalTypes()).data?.types), startsSystemGoals);
+  const types = useData(api.goalTypes());
+  const offered = cardsFor(cardsOf(types.data?.types), startsSystemGoals);
   const from = params.get("from");
   const source = isSource(from) && offered.some((card) => card.value === from) ? from : null;
   function go(next: number, from: Source | null = source) {
@@ -120,8 +127,6 @@ export function NewGoal() {
   const [draftError, setDraftError] = useState<string | null>(null);
   // Counts up to write the description again for the same issues.
   const [again, setAgain] = useState(0);
-  // Improve with AI, whose busy the description field shows inside it while the model rewrites the description.
-  const improver = useAction();
   const [picking, setPicking] = useState(false);
   // Until the trackers are read, what the goal's tracker asks of it is not known, so no issues are read for it.
   const trackersRead = listed.data !== null || listed.error !== null;
@@ -278,9 +283,10 @@ export function NewGoal() {
   const picksRepos = (source === "describe" || (source === "spec" && !(spec && "ref" in spec))) && !label.trim();
   // A pull request goal names the one repo its pull request is in, and asks for no tracker.
   const pulled = source === "pull_request";
+  const needsRepos = pulled || (!picksRepos && !watching);
   const whereReady = pulled
     ? chosen.length === 1
-    : (chosen.length > 0 || picksRepos || watching) && missing.length === 0 && ((source !== "issues" && !watching) || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
+    : (chosen.length > 0 || !needsRepos) && missing.length === 0 && ((source !== "issues" && !watching) || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
   const madeReady =
     watching
       ? Boolean(label.trim())
@@ -415,6 +421,25 @@ export function NewGoal() {
   }
   const keys = useDescriptionKeys({ repos: chosen, source: issueSource, viaLabel, onTaken: tookKeys });
 
+  const improve = useImprove({
+    statement,
+    context: {
+      ...(title.trim() ? { title: title.trim() } : {}),
+      repos: chosen,
+      ...(tracker ? { tracker } : {}),
+      ...(trackerSettings.project ? { project: trackerSettings.project } : {}),
+      ...(label.trim() ? { label: label.trim() } : {}),
+      issues: [
+        ...(labeled ?? []).filter((i) => !i.held_by).map((i) => ({ ref: i.ref, title: i.title })),
+        ...refs.filter((r) => !viaLabel.includes(r)).map((ref) => ({ ref })),
+      ].slice(0, 200),
+    },
+    onAccept: (next) => {
+      setStatement(next);
+      setStatementOwn(true);
+    },
+  });
+
   // On the way to the last panel: a description that is still missing, and a described goal's title.
   function describe() {
     if (source === "issues" && !statement.trim() && !drafting) {
@@ -447,6 +472,7 @@ export function NewGoal() {
       setDraftError(null);
       keyDrafts.current += 1;
       keys.clear();
+      improve.forget();
       if (!statementOwn) setStatement("");
       if (!titleOwn) setTitle("");
     }
@@ -462,28 +488,30 @@ export function NewGoal() {
     go(2, next);
   }
 
-  // What the goal still needs before it can be saved; null once it has what it needs.
-  const lacking: string | null = !source
-    ? "Choose what the goal starts from, in step 1."
-    : selfHealing && !canHeal
-      ? "Open the goal that step 1 links to."
-    : !selfHealing && !whereReady
-      ? pulled ? "Choose the pull request's repository in step 2." : "Choose the goal's repositories and tracker in step 2."
-      : !selfHealing && !madeReady
-        ? source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : pulled ? "Choose the pull request in step 3." : "Describe the goal in step 3."
-        : pulled
-          ? null
-        : watching
-          ? budget === "" || !(Number(budget) > 0)
-            ? `Set a budget per month in step ${runsAt}.`
-            : null
+  // What each step still needs, by its number in the address, null once it lacks nothing, and what the goal needs before
+  // it can be saved: the first of them.
+  const lacks: Record<number, string | null> = {
+    1: !source ? "Choose what the goal starts from, in step 1." : selfHealing && !canHeal ? "Open the goal that step 1 links to." : null,
+    2: selfHealing || whereReady ? null : pulled ? "Choose the pull request's repository in step 2." : "Choose the goal's repositories and tracker in step 2.",
+    3:
+      selfHealing || madeReady
+        ? null
+        : source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : pulled ? "Choose the pull request in step 3." : "Describe the goal in step 3.",
+    4: pulled
+      ? null
+      : watching
+        ? budget === "" || !(Number(budget) > 0)
+          ? `Set a budget per month in step ${runsAt}.`
+          : null
         : writing || specDraft.writing
           ? "Writing the description…"
           : !statement.trim()
             ? source === "describe" ? "Describe the goal in step 3." : "Muxxy is writing the description. If it does not appear, type one in step 4."
-            : null;
-
-  const similar = useSimilarGoals(statement);
+            : null,
+  };
+  const lacking = lacks[1] ?? lacks[2] ?? lacks[3] ?? lacks[4];
+  // Why Save cannot be pressed: what the goal lacks, or a wait, which only a start can hold.
+  const saveHeld = lacking ?? (waits ? SAVE_CANNOT_WAIT : null);
 
   // The GitHub permission the goal's issues need before it starts, asked of the server from their Paths, and why
   // it could not be asked. The person gives the permission in another tab, so the form stays. The store reads the
@@ -523,7 +551,7 @@ export function NewGoal() {
   // failed send throws, for whoever pressed Save to show with what to do next.
   async function create(started: boolean, run: Run): Promise<string | null> {
     // Save starts nothing, so it holds no wait: the note beside the button says so, and nothing is saved.
-    if (!started && waits) return null;
+    if (!started && !lacking && waits) return null;
     if (lacking) {
       setError(lacking);
       setFailedFor(sent);
@@ -602,22 +630,18 @@ export function NewGoal() {
     return goal.id;
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  // Saves the goal and opens its page: started for Save and start, else Save. Resolves why it was not saved, or null.
+  async function save(started: boolean): Promise<WhyNot> {
     // A press tries again, so the last failure no longer stands.
     setError(null);
-    // A similar open goal still showing is asked about once, before the goal is made.
-    if (!(await similar.beforeSave())) return;
-    const started = start.current;
     let id: string | null = null;
-    await saver.act(async (run) => {
+    const failed = await saver.outcome(async (run) => {
       id = await create(started, run);
     }, started ? "start" : "save");
-    if (id) {
-      similar.saved(id);
-      unsaved.release();
-      navigate(`/goals/${id}`);
-    }
+    if (!id) return failed ? failureText(failed) : started ? lacking : saveHeld;
+    unsaved.release();
+    navigate(`/goals/${id}`);
+    return null;
   }
 
   const dirty = Boolean(source || statementOwn || label.trim() || refs.length || spec);
@@ -653,6 +677,14 @@ export function NewGoal() {
   // its read says no open goal watches the label.
   const lastStep = reached >= 4 && !!source && (!selfHealing || canHeal);
 
+  // The description as a person wrote it: one they emptied is Muxxy's to write again.
+  function writeStatement(next: string) {
+    setStatement(next);
+    setStatementOwn(Boolean(next.trim()));
+  }
+  // Improve with AI, whose busy the description field shows inside it while the model rewrites the description.
+  const improving = improve.improving.busy;
+
   // The description with what belongs to it. A described goal asks for it in step 3, as its answer. For issues
   // or a spec Muxxy writes it, so it shows in step 4.
   const describing = (
@@ -671,13 +703,12 @@ export function NewGoal() {
                 minRows={source === "describe" ? 4 : 2}
                 value={statement}
                 onChange={(e) => {
-                  setStatement(e.currentTarget.value);
-                  setStatementOwn(Boolean(e.currentTarget.value.trim()));
+                  writeStatement(e.currentTarget.value);
                   keys.onChange(e.currentTarget.value);
                 }}
                 onPaste={keys.onPaste}
                 onBlur={(e) => keys.onBlur(e.currentTarget.value)}
-                {...aiWriting(specDraft.writing || writing || improver.busy, statement, improver.busy ? "AI is improving it" : "AI is writing")}
+                {...aiWriting(specDraft.writing || writing || improving, statement, improving ? "AI is improving it" : "AI is writing")}
                 {...speaking(statement, (next) => {
                   setStatement(next);
                   setStatementOwn(true);
@@ -698,27 +729,8 @@ export function NewGoal() {
                   <Anchor component="button" type="button" size="sm" onClick={() => (source === "issues" ? setAgain((n) => n + 1) : draftFromRefs(refs))}>Try again</Anchor>
                 </Text>
               )}
-              {similar.panel}
               {source === "spec" && specDraft.element}
-              <ImproveGoal
-                statement={statement}
-                action={improver}
-                context={{
-                  ...(title.trim() ? { title: title.trim() } : {}),
-                  repos: chosen,
-                  ...(tracker ? { tracker } : {}),
-                  ...(trackerSettings.project ? { project: trackerSettings.project } : {}),
-                  ...(label.trim() ? { label: label.trim() } : {}),
-                  issues: [
-                    ...(labeled ?? []).filter((i) => !i.held_by).map((i) => ({ ref: i.ref, title: i.title })),
-                    ...refs.filter((r) => !viaLabel.includes(r)).map((ref) => ({ ref })),
-                  ].slice(0, 200),
-                }}
-                onAccept={(next) => {
-                  setStatement(next);
-                  setStatementOwn(true);
-                }}
-              />
+              <ImproveGoal statement={statement} improve={improve} />
     </>
   );
 
@@ -732,16 +744,53 @@ export function NewGoal() {
       minRows={2}
       maxLength={4000}
       value={statement}
-      onChange={(e) => {
-        setStatement(e.currentTarget.value);
-        setStatementOwn(Boolean(e.currentTarget.value.trim()));
-      }}
+      onChange={(e) => writeStatement(e.currentTarget.value)}
       data-testid="pull-text"
     />
   );
 
+  // What the form starts from has been read, or could not be: only then is it given to a spoken conversation.
+  const formRead = [registered, listed, types, mySettings].every((read) => read.data !== null || read.error !== null) && (!follow || earlierAnswer !== null || earlierRead.error !== null);
+  // The label's issues are read a moment after it is chosen.
+  const readingLabel = Boolean(label.trim() && chosen.length && readable && labeledFor !== selection);
+  const talking = useTalking(conversation);
+
   return (
     <>
+      {talking && formRead && (
+        <SpokenGoal
+          conversation={conversation}
+          form={form}
+          step={!source || (selfHealing && !canHeal) ? 1 : Math.min(step, reached)}
+          runsAt={runsAt}
+          lacks={lacks}
+          cards={offered.filter((card) => !blocked(card.value, trackersRead, realTrackers.length > 0) && !(card.value === "self_healing" && running))}
+          repos={repos}
+          needsRepos={needsRepos}
+          trackers={source === "issues" || watching ? realTrackers : trackers}
+          issueSource={readable ? issueSource : null}
+          parentAsked={parentAsked}
+          asksEpic={asksEpic}
+          writing={writing || specDraft.writing || keys.reading || readingLabel}
+          onSource={chooseSource}
+          onTracker={chooseTracker}
+          onSettings={chooseSettings}
+          onStatement={(next) => {
+            writeStatement(next);
+            if (!pulled) keys.onBlur(next);
+          }}
+          onReviews={(on) => {
+            reviewTouched.current = true;
+            setReviews(on);
+          }}
+          onMore={() => setMore(true)}
+          onStep={go}
+          onContinue={answer}
+          improve={improve}
+          startLabel={startLabel}
+          save={lastStep ? { run: save, held: saveHeld, startHeld: lacking, busy: saver.busy || sender.busy } : null}
+        />
+      )}
       {/* The goal's title is the page's title: "New goal" until one is written from what the goal is. */}
       <Group gap="xs" mb="lg" wrap="nowrap" data-testid="goal-title">
         {editingTitle ? (
@@ -774,7 +823,12 @@ export function NewGoal() {
         )}
       </Group>
       {unsaved.element}
-      <form onSubmit={submit}>
+      <form
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          void save(start.current);
+        }}
+      >
         <Stack gap="sm">
           <SourceStep form={form} locked={NONE_LOCKED} open={open(1) || !source || (selfHealing && !canHeal)} onEdit={() => go(1)} onChoose={chooseSource} trackersRead={trackersRead} hasTracker={realTrackers.length > 0} startsSystemGoals={startsSystemGoals} running={running} />
 
@@ -866,7 +920,6 @@ export function NewGoal() {
                   Muxxy could not check which GitHub permissions these issues need: {permissionUnread}. You can still save. If one is missing, the goal's page shows a button to give it.
                 </Text>
               )}
-              {similar.question}
               {(saver.failed || shownError) && (
                 <Alert color="red" title={saver.failed && !saver.failed.answered ? "Muxxy may have saved the goal" : "The goal was not saved"} data-testid="goal-not-saved">
                   {/* A failed save says what to do next: after no answer, check before saving again. */}
@@ -882,7 +935,7 @@ export function NewGoal() {
               {waits && <Text size="sm" c="dimmed" ta="right" data-testid="save-cannot-wait">{SAVE_CANNOT_WAIT}</Text>}
               <Group justify="flex-end">
                 <Button variant="default" onClick={() => navigate(-1)}>Cancel</Button>
-                {!watching && <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saver.busy && saver.by === "save"} disabled={(saver.busy && saver.by !== "save") || sender.busy || !!lacking || waits} onClick={() => (start.current = false)}>
+                {!watching && <Button type="submit" variant="default" leftSection={<IconDeviceFloppy size={16} />} loading={saver.busy && saver.by === "save"} disabled={(saver.busy && saver.by !== "save") || sender.busy || !!saveHeld} onClick={() => (start.current = false)}>
                   Save
                 </Button>}
                 <Button type="submit" variant="filled" leftSection={<IconPlayerPlay size={16} />} loading={saver.busy && saver.by === "start"} disabled={(saver.busy && saver.by !== "start") || sender.busy || !!lacking} onClick={() => (start.current = true)}>

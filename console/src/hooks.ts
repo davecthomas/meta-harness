@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MhEvent } from "./api";
 import { api, tailUrl } from "./api";
+import { forbidden } from "./client";
 
 // One server-sent-event stream for a set of tasks. A new set of ids opens a new stream from `from`.
 //
@@ -44,8 +45,12 @@ export function useEventStream(taskIds: string[], from: number | null, onEvent: 
             }
           };
         },
-        () => {
+        (err) => {
           if (!live) return;
+          if (forbidden(err)) {
+            setState("idle");
+            return;
+          }
           setState("reconnecting");
           retry = setTimeout(open, 5000);
         },

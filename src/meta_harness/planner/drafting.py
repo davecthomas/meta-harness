@@ -73,6 +73,8 @@ class Title:
     title: str
     model: str
     usd_cost: str
+    # The model call that wrote it (ai.Answer.call), for the event that holds its cost.
+    request_id: str = ""
 
 
 @dataclass
@@ -83,6 +85,7 @@ class Draft:
     modality: str
     model: str
     usd_cost: str
+    request_id: str = ""
 
 
 @cache
@@ -172,8 +175,8 @@ def draft_prompt(label: str, issues: list[Issue], body_chars: int) -> prompts.Pr
 
 async def _structured(
     system_prompt: prompts.Prompt, prompt: prompts.Prompt, schema: dict, transport: httpx.AsyncBaseTransport | None
-) -> tuple[dict, dict]:
-    """One /v1/structured call on goal_drafting's model. Returns (the data, the whole result)."""
+) -> ai.Answer:
+    """One /v1/structured call on goal_drafting's model."""
     config = settings()
     try:
         answer = await ai.ask(
@@ -192,14 +195,23 @@ async def _structured(
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise DraftError(f"the model did not finish ({result.get('finish_reason')})")
-    return data, result
+    return answer
+
+
+# Who the writing pass cleans a goal's description for, wherever a model writes or rewrites one (here, enrich.py,
+# spec_draft.py). The form shows it, and then the planner and the coding agents work from it. So it is an engineer's
+# text: clean text stays as it is, and a rewrite keeps every sentence, each name of code and the words it was given.
+# As an operator's text it came back in the console's own voice, with other words for what the person had named, and
+# without each sentence that named code.
+STATEMENT_READER = outbound.ENGINEER
 
 
 async def cleaned(title: str, *texts: str) -> list[str]:
     """A model's title and texts for a goal after the writing pass, in order: the console shows them, and a
-    goal's title names its epic and its issues. A text the pass leaves nothing of stays as the model wrote it."""
+    goal's title names its epic and its issues. The texts are a goal's description and its theme, an engineer's
+    (STATEMENT_READER). A text the pass leaves nothing of stays as the model wrote it."""
     [made], bodies = await asyncio.gather(
-        outbound.plain([title], outbound.TITLE), outbound.plain(list(texts), outbound.BODY)
+        outbound.plain([title], outbound.TITLE), outbound.plain(list(texts), outbound.BODY, STATEMENT_READER)
     )
     return [str(new).strip() or old for new, old in zip([made, *bodies], [title, *texts], strict=True)]
 
@@ -208,17 +220,18 @@ async def title_goal(statement: str, transport: httpx.AsyncBaseTransport | None 
     """One model call that names a goal from its statement, for the lists that show it."""
     config = settings()
     text = statement.strip()[: int(config["body_chars"])]
-    data, result = await _structured(
+    answer = await _structured(
         prompts.render("name-goal"), prompts.render("name-goal-description", description=text), TITLE_SCHEMA, transport
     )
-    title = " ".join(str(data.get("title") or "").split()).rstrip(".")
+    title = " ".join(str(answer.data.get("title") or "").split()).rstrip(".")
     if not title:
         raise DraftError("the model wrote an empty title")
     [title] = await cleaned(title)
     return Title(
         title=title[:TITLE_CHARS],
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
+        request_id=answer.call.request_id,
     )
 
 
@@ -228,9 +241,10 @@ async def draft_goal(label: str, issues: list[Issue], transport: httpx.AsyncBase
         raise DraftError(f"no open issues carry the label {label!r}")
     config = settings()
     chosen = issues[: int(config["max_issues"])]
-    data, result = await _structured(
+    answer = await _structured(
         prompts.render("draft-goal"), draft_prompt(label, chosen, int(config["body_chars"])), DRAFT_SCHEMA, transport
     )
+    data = answer.data
     if data.get("modality") not in MODALITIES:
         raise DraftError(f"the model named modality {data.get('modality')!r}")
     title, statement, theme = await cleaned(str(data["title"]), str(data["statement"]), str(data["theme"]))
@@ -240,5 +254,6 @@ async def draft_goal(label: str, issues: list[Issue], transport: httpx.AsyncBase
         theme=theme,
         modality=str(data["modality"]),
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=str(result.get("usd_cost") or "0"),
+        usd_cost=answer.usd,
+        request_id=answer.call.request_id,
     )

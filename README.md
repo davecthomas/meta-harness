@@ -49,6 +49,7 @@ its own console.
 - [Architecture](#architecture)
 - [Domain model](#domain-model)
 - [Quick start](#quick-start)
+- [Connect an AI app (MCP)](#connect-an-ai-app-mcp)
 - [Configuration](#configuration)
 - [Command line](#command-line)
 - [Development](#development)
@@ -231,8 +232,10 @@ the plan or raising the budget.
 - **Speak instead of typing:** a microphone on a goal's description, a note for the planner
   and a message to a running agent writes what you say. Your own model key pays for it.
 - **Talk with Muxxy:** press the button in the header, or ⌘. (Ctrl+. on Windows and Linux), and Muxxy says what
-  needs you. Ask about a goal, a plan or a task, or say what to do, such as "Pause it". Before it
-  does most things that change something, such as merging, Muxxy asks and waits for a clear yes.
+  needs you. Ask about a goal, a plan or a task, or say what to do, such as "Pause it". Say
+  "Make a new goal", and Muxxy asks for what it needs and fills in the New goal form as you answer.
+  Before it does most things that change something, such as merging, Muxxy asks and waits for a
+  clear yes.
   Your own OpenAI key pays for it. Settings lists what Muxxy understood, with none of your words.
 - **Questions about a task:** between runs, the task's page takes a question, and Muxxy
   answers from the task's issue, pull request and recent runs.
@@ -479,6 +482,59 @@ To run real tasks you also need a GitHub App installed on your repos (`MH_GITHUB
 and the harness image built. The end-to-end check in `samples/temporal-run-task` builds the images and runs
 whole tasks against a fake gateway at no cost (`make e2e` there).
 
+## Connect an AI app (MCP)
+
+Muxxy is an MCP server, so you can create and follow goals from a chat in Claude Code or Claude.
+Its address is your console's address followed by `/mcp`. Settings shows it under
+**Connected apps**.
+
+**First:** save a budget for new goals in Settings. An app can't create a goal without one.
+
+**Claude Code:** run this, then type `/mcp` in Claude Code to sign in:
+
+```bash
+claude mcp add --transport http muxxy https://<your-muxxy-address>/mcp
+```
+
+Or put it in a project's `.mcp.json`, so everyone on the project has it:
+
+```json
+{
+  "mcpServers": {
+    "muxxy": {
+      "type": "http",
+      "url": "https://<your-muxxy-address>/mcp"
+    }
+  }
+}
+```
+
+**Claude on the web, desktop or phone:** add a custom connector in Claude's settings with the
+same address.
+
+Your browser opens Muxxy. Sign in with Google and press **Allow**. There is no key to copy.
+
+The server gives an app these eight tools:
+
+| Tool | What it does | Can it spend money? |
+|---|---|---|
+| `list_repos` | Lists the repos you can name in a goal | No |
+| `list_goals` | Lists your open goals, each with its status and a link | No |
+| `create_goal` | Creates a goal from issues, a document, a description, a watched label or a pull request | Yes, up to the goal's budget |
+| `get_plan` | Shows a goal's plan: its tasks, open questions and what it may cost | No |
+| `edit_plan` | Changes, adds or removes tasks in a plan | No |
+| `plan_again` | Has Muxxy plan the goal again, with a note on what to change | Yes, for the planning run |
+| `approve_plan` | Approves a plan, which starts the work | Yes, up to the goal's budget |
+| `get_progress` | Shows where each task stands, its pull request and why it stopped | No |
+
+An app can't spend more than your saved budget on a goal, and it creates at most 10 goals in
+24 hours. It works in the mode you saved for new goals in Settings: Chill, Standard, Assertive or
+YOLO. In Assertive and YOLO, Muxxy merges pull requests without asking you. The history names
+the app beside you for what it did. **Disconnect** in Settings ends its access at once.
+
+On your own machine the address is `http://127.0.0.1:8300/mcp`. It needs no sign-in, and only apps
+on that machine can reach it.
+
 ## Configuration
 
 Settings that change behavior are versioned configuration. An admin edits them on
@@ -595,8 +651,8 @@ Report a vulnerability privately through
 Pull requests never set a version. The deploy computes each commit's version from `main`'s history:
 a base in [`VERSION`](VERSION), with a minor bump for each feature and a patch bump for each fix since
 ([`versioning.py`](src/meta_harness/versioning.py)). A pull request's title names its kind
-(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`). Each successful deploy publishes a
-[release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
+(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`), after its ticket (`[VL-12]` or `[no ticket]`).
+Each successful deploy publishes a [release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
 
 ## Contributing
 

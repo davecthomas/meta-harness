@@ -24,6 +24,7 @@ function show(document: Record<string, any> = ROUTER, readOnly = false) {
         staging={{ document, original: ROUTER, stage: (path, value) => staged.push([path, value]), reasons: () => [], readOnly }}
         profiles={["pi-lean", "pi-careful"]}
         models={["claude:claude-sonnet-5"]}
+        classifiers={{ engines: [{ engine: "claude", models: ["claude-haiku-5"], allowDefault: false }], error: null }}
       />
     </MantineProvider>,
   );
@@ -106,11 +107,21 @@ test("a classifier is added last and one is removed; the only one left cannot be
   const staged = show({ ...ROUTER, classifier });
 
   fireEvent.click(screen.getByRole("button", { name: "Add a classifier" }));
+  expect(staged).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "claude:claude-haiku-5" }));
   fireEvent.click(screen.getByRole("button", { name: "Remove classifier 1" }));
 
-  expect(staged[0]).toEqual([["classifier"], { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }, {}] }]);
+  expect(staged[0]).toEqual([["classifier"], { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }, { engine: "claude", model: "claude-haiku-5" }] }]);
   // Removing the first makes the next one the classifier.
   expect(staged[1]).toEqual([["classifier"], { engine: "jev", model: "jev-latest" }]);
+});
+
+test("adding a coding model stages a complete profile and model pair only after selection", () => {
+  const staged = show();
+  fireEvent.click(screen.getByRole("button", { name: "Add a coding model to simple" }));
+  expect(staged).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "claude:claude-sonnet-5" }));
+  expect(staged).toEqual([[["tiers", 0, "models"], ["harness:pi-lean/claude:claude-haiku-5", "harness:pi-lean/claude:claude-sonnet-5"]]]);
 });
 
 test("with one classifier, it cannot be removed, and someone who only reads sees no controls", () => {

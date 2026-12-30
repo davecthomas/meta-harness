@@ -23,6 +23,7 @@ import { HeldActions, heldButtons } from "./sizing";
 import { changeLink } from "./changeLink";
 import { NEED_KEY_PARAM, NEED_PARAM, REPLACE_MODEL, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
+import { ButtonLines } from "../../components/ButtonLines";
 import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described } from "../../commands";
 import { GOAL } from "./goalCommands";
@@ -31,7 +32,7 @@ import type { Sends } from "../../commands";
 import { stopsOf } from "./needOwners";
 import { SELF_HEALING_START } from "./steps/sources";
 import { PLAN } from "./planCommands";
-import { WaitButtons } from "./WaitButtons";
+import { QuestionButtons } from "./QuestionButtons";
 import { useData } from "../../data";
 import { Offered } from "../../access";
 
@@ -250,7 +251,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "build_plan" | "finish_goal" | "improve_document" | "improve_again" | "plan_document" | "review_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
+  | "approve_plan" | "accept_fix" | "build_plan" | "finish_goal" | "improve_document" | "improve_again" | "plan_document" | "review_document" | "answer_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
   // An issue in no goal that a plan's tasks wait on (planner/plan_questions.py NEED).
   | "settle_wait"
@@ -300,8 +301,10 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // awaited_id: for awaited_stopped, the goal that stopped, which its button opens.
 // key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
 // by this key, so two needs with one action each open at their own card. None for a need read another way.
-// improve: a document review's need offers Improve the document too (planner/actions.py REVIEW_DOCUMENT).
-// question: for settle_wait, the plan's question with its buttons, as the Plan page draws it.
+// improve: a document review's need offers Improve the document too (planner/actions.py REVIEW_DOCUMENT). buttons: what
+// each button of the review does, a line each.
+// question: the question with its buttons: for settle_wait the plan's, as the Plan page draws it, and for
+// answer_document the document's.
 // fix_field: the Advanced setting a task's stop names (planner/actions.py STOP_FIELDS), such as Disk per run: a
 // sysadmin sees a link to its field beside the task's button.
 // add, server: for servers_due, how many servers its button adds, or the one it removes. limit, more, usd_per_month,
@@ -331,6 +334,32 @@ export { NEED_KEY_PARAM, NEED_PARAM, needLink };
 export function AwayNeedButton({ need, onDone }: { need: Need & { goal_id?: string; label?: string | null }; onDone: () => void }) {
   if (!need.action) return null;
   return <NeedButton need={need} planning={false} goalId={need.goal_id ?? ""} label={need.label || null} onDone={onDone} away />;
+}
+
+// What a person does about a document's review that blocks, each with a line that says what it does (said.py
+// review_buttons): Improve the document when there is something to fix, Review again, and Accept as it is. leads: the
+// first is the need's own step. Without it, another button is, such as the answers of a question, and these have the
+// default look.
+function ReviewButtons({ need, goalId, onDone, leads = false }: { need: Need; goalId: string; onDone: () => void; leads?: boolean }) {
+  const given = { goal: goalId };
+  const look = (first: boolean) => ({ size: "xs", ...(leads && first ? { color: "teal" } : { variant: "default" }) });
+  const says = need.buttons ?? {};
+  return (
+    <Stack gap="xs" align="flex-start">
+      <ButtonLines
+        lines={[
+          { label: buttonLabel(GOAL.fix_document), says: need.improve ? says.improve : undefined },
+          { label: buttonLabel(GOAL.review_document), says: says.review },
+          { label: buttonLabel(GOAL.accept_document), says: says.accept },
+        ]}
+      />
+      <Group gap="xs" wrap="wrap">
+        {need.improve && <CommandButton command={GOAL.fix_document} given={given} doing="Starting…" leftSection={<IconPlayerPlay size={14} />} onDone={onDone} {...look(true)} />}
+        <CommandButton command={GOAL.review_document} given={given} doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} {...look(!need.improve)} />
+        <CommandButton command={GOAL.accept_document} given={given} doing="Accepting…" leftSection={<IconCheck size={14} />} onDone={onDone} {...look(false)} />
+      </Group>
+    </Stack>
+  );
 }
 
 // The button that resolves one need, or takes the operator to where they do. Every place the planner asks or
@@ -412,12 +441,17 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     // them, where these two buttons are.
     case "review_document":
       if (away) return <Button size="xs" color="orange" onClick={openNeed("review_document")}>Open the findings</Button>;
+      return <ReviewButtons need={need} goalId={goalId} onDone={onDone} leads />;
+    // A question of the review blocks: its answers, here and away from the goal's page alike, with what else its owner
+    // may do beside them. On the goal's page it is as wide as the question above it, so the field for a typed answer
+    // is too. Away from it, it stays in the list's column of buttons.
+    case "answer_document":
+      if (!need.question) return <Button size="xs" color="orange" onClick={openNeed("answer_document")}>Answer the document's question</Button>;
       return (
-        <Group gap="xs" wrap="wrap">
-          {need.improve && <CommandButton command={GOAL.fix_document} given={{ goal: goalId }} size="xs" color="teal" doing="Starting…" leftSection={<IconPlayerPlay size={14} />} onDone={onDone} />}
-          <CommandButton command={GOAL.review_document} given={{ goal: goalId }} size="xs" color={need.improve ? undefined : "teal"} variant={need.improve ? "default" : undefined} doing="Starting…" leftSection={<IconRefresh size={14} />} onDone={onDone} />
-          <CommandButton command={GOAL.accept_document} given={{ goal: goalId }} size="xs" variant="default" doing="Accepting…" leftSection={<IconCheck size={14} />} onDone={onDone} />
-        </Group>
+        <Stack gap="xs" align="flex-start" w={away ? undefined : "100%"}>
+          <QuestionButtons key={need.question.key} goalId={goalId} question={need.question} onDone={onDone} />
+          <ReviewButtons need={need} goalId={goalId} onDone={onDone} />
+        </Stack>
       );
     // A goal that waits for a goal that stopped: its Start ends the wait.
     case "resume":
@@ -427,7 +461,7 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       return <Button size="xs" variant="default" component={Link} to={`/goals/${need.awaited_id || goalId}`}>Open the goal it waits for</Button>;
     case "settle_wait":
       // Its buttons settle it from here, as they do on the Plan tab.
-      if (need.question) return <WaitButtons goalId={goalId} question={need.question} onDone={onDone} />;
+      if (need.question) return <QuestionButtons goalId={goalId} question={need.question} onDone={onDone} />;
       return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;
     case "answer_plan":
       // The question and its answers are on the Plan tab: a planned task would loosen a check, a limit or a review.

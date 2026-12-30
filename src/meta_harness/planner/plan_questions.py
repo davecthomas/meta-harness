@@ -19,6 +19,8 @@ from meta_harness.planner import intake, plan_pass, plan_waits, plans
 SETTLE = "settle_gap"  # the plan stands as it is on this point: the gap leaves it
 ANSWER = "answer_gap"  # the planner writes the plan again with this answer
 WRITE = "write_answer"  # opens a field, whose words are sent as an answer
+# What that last button says after the answers a question offers, a document's question included (document_questions.py).
+ELSE = "Something else"
 ADD = "add_waited"  # the issue joins the goal, for the tasks that wait on it
 WITHOUT = "start_without"  # the tasks start without the issue
 # The need that asks about an issue a plan's tasks wait on.
@@ -164,7 +166,7 @@ def _of_gap(plan: dict, gap: str, again: str) -> dict[str, Any]:
         buttons.append({"action": SETTLE, "label": f"{offered[0]}, as planned" if offered else "Fine as planned"})
     buttons += [{"action": ANSWER, "label": answer, "answer": answer} for answer in offered[1:]]
     if not finding(gap):
-        buttons.append({"action": WRITE, "label": "Something else" if offered else "Change it"})
+        buttons.append({"action": WRITE, "label": ELSE if offered else "Change it"})
     note = ""
     if offered:
         pick = "any answer but the first" if fine else "an answer"

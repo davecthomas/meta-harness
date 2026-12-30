@@ -209,7 +209,7 @@ async def test_a_local_pull_request_keeps_every_runs_provenance_across_fix_runs_
 
     assert opened.created and not first_fix.created and not second_fix.created and not retried.created
     text = record.read_text(encoding="utf-8")
-    assert text.startswith("# Fix the bug\n")
+    assert text.startswith("# [owner/repo#7] Fix the bug\n")
     assert text.count("## Run\n") == 1 and "- Run: `t-1:run-1`" in text.split("## Run\n", 1)[1]
     for heading in ("## Run for fix round 1 (t-1:run-3)\n", "## Run for fix round 2 (t-1:run-5)\n"):
         assert text.count(heading) == 1

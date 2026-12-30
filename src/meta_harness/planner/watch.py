@@ -32,6 +32,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
+from meta_harness import spoken
 from meta_harness import access_levels, db, errors, owners, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import goal_moves, goal_types, store
@@ -97,6 +98,16 @@ def title(label: str) -> str:
 
 def statement(label: str) -> str:
     return f"Fix each open issue labeled {label} as it appears."
+
+
+def with_statement(data: Any) -> Any:
+    """A new goal's request with a watching goal's statement, when it watches a label and leaves the statement
+    out: its words come from its label, so a caller that is not New goal need not know them. Any other request
+    as it came."""
+    if not isinstance(data, dict) or "statement" in data or not data.get("watch"):
+        return data
+    label = data.get("label")
+    return {**data, "statement": statement(label)} if isinstance(label, str) and label else data
 
 
 def refuse_new(label: str | None, max_usd: Any, from_text: bool, stop: str) -> None:
@@ -243,6 +254,14 @@ def took_in(
     return {"last": last, "held": held(), "unread": unread}
 
 
+WATCH_SPOKEN = spoken.Spoken(
+    "Starts the goal's watch again, or stops it so it ends once its issues are done.",
+    ("watch the goal's label again", "stop watching the goal's label", "switch the goal's watch {on}"),
+    takes={"goal_id": spoken.Input.goal(), "on": spoken.Input.switch()},
+    at_once=True,
+)
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -254,7 +273,7 @@ def register(
     """look: looks at a watching goal's label now, behind the request (label_watch.look). served(goal_id): the
     goal as its own read serves it (service.py), which the route answers."""
 
-    @app.post("/v1/goals/{goal_id}/watch")
+    @app.post("/v1/goals/{goal_id}/watch", openapi_extra=spoken.route(WATCH_SPOKEN))
     async def set_watch(goal_id: str, body: WatchSet, who: str = Depends(operator)) -> dict:
         """Stops the goal's watch, or starts it again while the goal is open, and records goal_watch_set. A
         watch that starts again looks at its label at once. 409 for a goal that ended, or when another open

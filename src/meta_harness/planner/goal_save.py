@@ -4,10 +4,11 @@
 
     POST /v1/goals/{id}/change   the fields, the issues to add and a described change, saved together
 
-The route follows docs/specs/change-goal-save.md. `goal_edits.what_happens` decides what the change does, so the
-page and the save never differ. The issues and tasks left in a removed repo are closed or canceled here too.
+`goal_edits.what_happens` decides what the change does, so the page and the save never differ. The issues and
+tasks left in a removed repo are closed or canceled here too.
 """
 
+from meta_harness import spoken
 import asyncio
 import logging
 from contextlib import AbstractAsyncContextManager
@@ -249,7 +250,12 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
         for line in closed["errors"]:
             outside(goal["id"], "Muxxy could not close an issue", ValueError(line), done)
 
-    @app.post("/v1/goals/{goal_id}/change")
+    @app.post(
+        "/v1/goals/{goal_id}/change",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It saves the whole Edit goal form at once, and that page does it.")
+        ),
+    )
     async def save(goal_id: str, body: save_in, who: str = Depends(operator)) -> dict:  # type: ignore[valid-type]
         """Save the whole change under the goal's sweep lock, and plan the goal once when the change needs it.
         Refuses, and saves nothing, a change `what_happens` refuses. Answers the goal, `said` and `done`."""

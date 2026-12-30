@@ -47,7 +47,7 @@ def conn(saved: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> Iterator[psy
                 store.Cost(day=day, source="cloud", item="Compute Engine", usd=Decimal("50")),
                 store.Cost(day=day, source="cloud", item="Cloud Storage", usd=Decimal("2")),
             ]
-        store.record(conn, costs)
+        store.add(conn, "model", costs, 0)
         yield conn
         conn.execute("DELETE FROM costs.daily_cost")
 

@@ -26,8 +26,9 @@ export function useNearEnd(more: () => void, on: boolean, again: unknown) {
 // the end of the list comes within a screen of view, up to `most` rows, the most one read of the list may ask
 // for. The store reads it again when a row changes, so a status that moved shows in place and the reader keeps
 // their place. While a longer read is on its way, the rows already shown stay. key names the list: a new one
-// starts again at one page. described: the list's read, from the first row and how many.
-export function useReadPages<T>(described: (offset: number, limit: number) => Read<Page<T>>, pageSize: number, key: string, most: number) {
+// starts again at one page. described: the list's read, from the first row and how many. page: the whole answer shown,
+// for a list whose answer holds more than its rows.
+export function useReadPages<T, P extends Page<T> = Page<T>>(described: (offset: number, limit: number) => Read<P & Page<T>>, pageSize: number, key: string, most: number) {
   const [asked, setAsked] = useState({ key, rows: pageSize });
   const rows = asked.key === key ? Math.min(asked.rows, most) : pageSize;
   const now = useData(described(0, rows), { keep: true });
@@ -39,5 +40,5 @@ export function useReadPages<T>(described: (offset: number, limit: number) => Re
   const done = total !== null && (items.length >= total || rows >= most);
   const ready = now.data !== null && !now.refreshing;
   const sentinel = useNearEnd(() => setAsked({ key, rows: rows + pageSize }), ready && !done, `${key}:${rows}`);
-  return { items, total, error: now.error, refreshing: now.refreshing, sentinel, done };
+  return { page, items, total, error: now.error, refreshing: now.refreshing, sentinel, done };
 }

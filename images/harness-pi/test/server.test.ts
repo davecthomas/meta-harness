@@ -20,7 +20,7 @@ const SERVER_TOKEN = "test-server-token";
 
 // ---------------------------------------------------------------- fake gateway
 
-type TurnReply = { status?: number; delayMs?: number; body: Record<string, unknown> };
+type TurnReply = { status?: number; delayMs?: number; headers?: Record<string, string>; body: Record<string, unknown> };
 interface FakeGateway {
 	url: string;
 	requests: { authorization: string | undefined; body: Record<string, unknown> }[];
@@ -57,6 +57,38 @@ const WRITE_TURN = turn({
 const DONE_TURN = turn({ text: "Done.", finish_reason: "complete", token: "tok-2" });
 const LS_TURN = turn({ finish_reason: "tool_use", tool_calls: [{ id: "toolu_ls", name: "ls", input: {} }], token: "tok-ls" });
 
+/** The gateway's id for its nth request. */
+const requestId = (n: number) => String(n).repeat(32).slice(0, 32);
+
+/** The turn as a gateway that names each call answers it, on its nth request. */
+function named(n: number, body: Record<string, unknown>): Record<string, unknown> {
+	return {
+		...body,
+		request_id: requestId(n),
+		provider: "anthropic",
+		provider_reported_model: "claude-haiku-4-5-20251001",
+		provider_response_id: `msg_${n}`,
+		served_by_fallback: true,
+	};
+}
+
+/** What the events say of the call `named` answered. Its time is checked and left out. */
+const answeredBy = (n: number) => ({
+	request_id: requestId(n),
+	provider: "anthropic",
+	model_version: "claude-haiku-4-5-20251001",
+	served_by: "claude:claude-haiku-4-5",
+	response_id: `msg_${n}`,
+	fell_back: true,
+});
+const UNANSWERED = { request_id: "", provider: "", model_version: "", served_by: "", response_id: "", fell_back: false };
+
+/** The model call an event names, without its time, which must be a UTC time. */
+function callOf(data: Record<string, unknown>): Record<string, unknown> {
+	assert.match(String(data.at), /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+	return Object.fromEntries(Object.keys(UNANSWERED).map((key) => [key, data[key]]));
+}
+
 async function startGateway(reply: (callNumber: number) => TurnReply): Promise<FakeGateway> {
 	const requests: FakeGateway["requests"] = [];
 	const server: Server = createServer(async (request, response) => {
@@ -79,7 +111,7 @@ async function startGateway(reply: (callNumber: number) => TurnReply): Promise<F
 			});
 		}
 		if (response.destroyed) return;
-		response.writeHead(r.status ?? 200, { "content-type": "application/json" });
+		response.writeHead(r.status ?? 200, { "content-type": "application/json", ...r.headers });
 		response.end(JSON.stringify(r.body));
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -228,27 +260,6 @@ function runBody(overrides: Record<string, unknown> = {}): Record<string, unknow
 	};
 }
 
-function checkNoteOffer(request: FakeGateway["requests"][number], ...noteTools: string[]): void {
-	const tools = request.body.tools as {
-		name: string;
-		description: string;
-		input_schema: { properties: Record<string, unknown>; required?: string[] };
-	}[];
-	assert.deepEqual(tools.filter((t) => t.input_schema.properties?.chat_note).map((t) => t.name).sort(), noteTools.sort());
-	for (const tool of tools) {
-		if (!noteTools.includes(tool.name)) {
-			assert.doesNotMatch(tool.description, /chat note/);
-			continue;
-		}
-		assert.deepEqual(tool.input_schema.properties.chat_note, { type: "string", minLength: 1, maxLength: 300, description: "Plain text only." });
-		assert.ok(!tool.input_schema.required?.includes("chat_note"));
-		assert.ok(tool.description.endsWith(
-			"If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
-			"Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.",
-		));
-	}
-}
-
 // ---------------------------------------------------------------- tests
 
 test("with no token in its environment, the server takes one from the first POST /token and no other", async () => {
@@ -311,6 +322,9 @@ test("runs a task, streams typed events, re-attaches by run_id, and continues th
 		"event ids count up from 1",
 	);
 	assert.equal(events.find((e) => e.type === "file_changed")!.data.path, "hello.txt");
+	// This gateway is from before it named its calls: the event says what answered and leaves the rest blank.
+	const first = events.find((e) => e.type === "model_call")!;
+	assert.deepEqual(callOf(first.data), { ...UNANSWERED, served_by: "claude:claude-haiku-4-5" });
 	// The model's words come as its call returns, ahead of the turn's end, and the turn says they were shown.
 	const said = events.findIndex((e) => e.type === "model_text" && e.data.text === "Done.");
 	const ended = events.findIndex((e, i) => i > said && e.type === "turn_finished");
@@ -507,7 +521,7 @@ test("a turn checkpoint that is not a whole number of at least 1 is refused", as
 });
 
 test("a failed gateway call ends the run with ERROR model_error", async () => {
-	const gateway = await startGateway(() => ({ status: 500, body: { detail: "provider down" } }));
+	const gateway = await startGateway(() => ({ status: 500, headers: { "x-request-id": requestId(1) }, body: { detail: "provider down" } }));
 	const server = await startServer(gateway.url);
 	await api(server, "POST", "/run", runBody());
 	const events = await eventsUntilFinished(server, "task-1:0");
@@ -515,6 +529,8 @@ test("a failed gateway call ends the run with ERROR model_error", async () => {
 	assert.equal(finished.data.status, "ERROR");
 	assert.equal(finished.data.end_reason, "model_error");
 	assert.match(String(finished.data.error), /provider down/);
+	const failed = events.find((e) => e.type === "model_call")!;
+	assert.deepEqual(callOf(failed.data), { ...UNANSWERED, request_id: requestId(1) }, "the header names a failed call whose body does not");
 	assert.equal(gateway.requests.length, 1, "pi does not retry; the gateway's fallback chain is the only retry");
 	const usage = await api(server, "GET", "/usage");
 	assert.equal(usage.json.failed_calls, 1);
@@ -526,16 +542,20 @@ test("a grant at its spend limit ends the run with ERROR spend_limit", async () 
 	const limit = {
 		error: "run_grant_spend_limit",
 		detail: "Run 'task-1:0' has spent $0.002 of its $0.001 limit, so no further turns are allowed on this grant.",
+		request_id: requestId(2),
+		engine: "claude",
 	};
-	const gateway = await startGateway((n) => (n === 1 ? { body: LS_TURN } : { status: 402, body: limit }));
+	const gateway = await startGateway((n) => (n === 1 ? { body: named(1, LS_TURN) } : { status: 402, headers: { "x-request-id": requestId(9) }, body: limit }));
 	const server = await startServer(gateway.url);
 	await api(server, "POST", "/run", runBody({ profile: { name: "pi-lean", tools: ["ls"], max_turns: 10, max_minutes: 5 } }));
 	const events = await eventsUntilFinished(server, "task-1:0");
 	const finished = events.at(-1)!;
 	assert.equal(finished.data.status, "ERROR");
 	assert.equal(finished.data.end_reason, "spend_limit");
-	const refused = events.filter((e) => e.type === "model_call").at(-1)!;
+	const [answered, refused] = events.filter((e) => e.type === "model_call") as [SseEvent, SseEvent];
 	assert.equal(refused.data.error_code, "run_grant_spend_limit");
+	assert.deepEqual(callOf(answered.data), answeredBy(1));
+	assert.deepEqual(callOf(refused.data), { ...UNANSWERED, request_id: requestId(2) }, "a failed call names no model, though the body names an engine");
 	assert.equal(gateway.requests.length, 2);
 	await server.stop();
 	await gateway.close();
@@ -556,12 +576,12 @@ test("submit_review records the verdict and ends the review run", async () => {
 		findings: [{ path: "hello.txt", line: 1, body: "A comment would help.", blocking: false }],
 	};
 	const gateway = await startGateway((n) => ({
-		body: turn({
+		body: named(n, turn({
 			finish_reason: "tool_use",
 			// The first call breaks the rule that changes needs a blocking finding, so the tool refuses it and pi tries again.
 			tool_calls: [{ id: `toolu_review_${n}`, name: "submit_review", input: n === 1 ? empty : review }],
 			token: `tok-review-${n}`,
-		}),
+		})),
 	}));
 	const server = await startServer(gateway.url);
 	const profile = { name: "pi-review", tools: ["read", "ls", "submit_review"], max_turns: 10, max_minutes: 5 };
@@ -579,63 +599,62 @@ test("submit_review records the verdict and ends the review run", async () => {
 	const submitted = events.filter((e) => e.type === "review_submitted");
 	assert.equal(submitted.length, 1);
 	assert.equal(submitted[0]!.data.verdict, "changes");
+	assert.deepEqual(callOf(submitted[0]!.data.call as Record<string, unknown>), answeredBy(2), "the call whose answer was the review");
 	const refused = events.find((e) => e.type === "tool_result" && e.data.tool === "submit_review");
 	assert.equal(refused?.data.is_error, true);
 	// The accepted call ends the run: pi asks the gateway for no turn after it.
 	assert.equal(gateway.requests.length, 2);
-	checkNoteOffer(gateway.requests[0]!);
 	const status = await api(server, "GET", "/status");
 	assert.deepEqual(status.json.review, recorded);
 	await server.stop();
 	await gateway.close();
 });
 
-test("only a successful review can send a note, separately from its verdict and findings", async () => {
-	const review = {
-		verdict: "changes", summary: "Check the retry.",
-		findings: [{ path: "send.ts", line: 5, body: "Retry after a receipt.", blocking: true }],
-		previous: [{ id: "1.2", fixed: true }],
-	};
-	const gateway = await startGateway((n) => ({
-		body: turn({
-			finish_reason: "tool_use",
-			tool_calls: [{
-				id: "review", name: "submit_review",
-				input: n === 1 ? { ...review, findings: [], chat_note: "private-refused" } : { ...review, chat_note: "private-review" },
-			}],
-			token: `private-replay-${n}`,
-		}),
-	}));
-	const server = await startServer(gateway.url);
-	// The tools a worker's note goes on take none in a review.
-	const profile = { name: "review", tools: ["update_plan", "edit", "write", "submit_review"], max_turns: 4, max_minutes: 1 };
-	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
-	const events = await eventsUntilFinished(server, "task-1:0");
-	assert.equal(gateway.requests.length, 2);
-	for (const request of gateway.requests) checkNoteOffer(request, "submit_review");
-	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-review" }]);
-	assert.deepEqual(events.find((e) => e.type === "review_submitted")?.data, review);
-	assert.deepEqual(events.at(-1)!.data.review, review);
-	assert.doesNotMatch(JSON.stringify([events.filter((e) => e.type !== "chat_note"), gateway.requests, server.output()]), /private-/);
-	await server.stop();
-	await gateway.close();
-});
-
-test("a malformed note never invalidates a clean review or buys another turn", async () => {
-	const review = { verdict: "clean", summary: "All checks pass.", findings: [], previous: [] };
+test("a review's findings carry their plain lines and options, and one that is not usable is left out", async () => {
+	const lines = { purpose: "Checking a budget by voice.", problem: "Saying 'end the task' would end it.", fix: "Decide which part asks first." };
+	const option = (n: number) => ({ answer: `Answer ${n}`, changes: `What ${n} changes.`, keeps: n === 1 });
+	const two = [option(1), option(2)];
+	const padded = { answer: "  Answer 1 ", changes: " What 1 changes.\n", keeps: true };
+	const why = "Raising a budget stays one step.";
+	const long = "Raising a budget stays one step. ".repeat(12);
+	// What the reviewer gives beside a finding's body, and what the review records of it.
+	const rows: [given: Record<string, unknown>, recorded: Record<string, unknown>][] = [
+		[{ ...lines, options: two, recommended: 1 }, { ...lines, options: two, recommended: 1 }],
+		[{ purpose: ` ${lines.purpose}\n`, options: [padded, option(2)] }, { purpose: lines.purpose, options: two }],
+		[lines, lines],
+		[{ ...lines, problem: "  " }, { purpose: lines.purpose, fix: lines.fix }],
+		// A recommended that names no option goes, and the options stay.
+		[{ options: two, recommended: 3 }, { options: two }],
+		[{ options: two, recommended: 0 }, { options: two }],
+		[{ recommended: 1 }, {}],
+		// Why it is recommended is trimmed, kept to its limit at a whole word, and goes with the option it is about.
+		[{ options: two, recommended: 1, recommended_why: `  ${why}\n` }, { options: two, recommended: 1, recommended_why: why }],
+		[{ options: two, recommended: 1, recommended_why: " " }, { options: two, recommended: 1 }],
+		[{ options: two, recommended: 1, recommended_why: long }, { options: two, recommended: 1, recommended_why: `${why} `.repeat(9) + "…" }],
+		[{ options: two, recommended: 3, recommended_why: why }, { options: two }],
+		[{ options: two, recommended_why: why }, { options: two }],
+		[{ options: [option(1)], recommended: 1, recommended_why: why }, {}],
+		// One answer is no choice, and a fifth has no button.
+		[{ options: [option(1)], recommended: 1 }, {}],
+		[{ options: [1, 2, 3, 4, 5].map(option), recommended: 5 }, { options: [1, 2, 3, 4].map(option) }],
+	];
+	const finding = (n: number) => ({ path: "docs/spec.md", line: n + 1, body: `[risk] Evidence ${n}.\nQuestion: Which?`, blocking: true });
+	const review = { verdict: "changes", summary: "One choice is open.", previous: [] };
 	const gateway = await startGateway(() => ({
 		body: turn({
 			finish_reason: "tool_use", token: "tok",
-			tool_calls: [{ id: "review", name: "submit_review", input: { ...review, chat_note: { text: "private-review" } } }],
+			tool_calls: [{ id: "review", name: "submit_review", input: { ...review, findings: rows.map(([given], n) => ({ ...finding(n), ...given })) } }],
 		}),
 	}));
 	const server = await startServer(gateway.url);
 	const profile = { name: "review", tools: ["submit_review"], max_turns: 2, max_minutes: 1 };
-	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
+	await api(server, "POST", "/run", runBody({ profile }));
 	const events = await eventsUntilFinished(server, "task-1:0");
-	assert.equal(gateway.requests.length, 1);
-	assert.deepEqual(events.at(-1)!.data.review, review);
-	assert.doesNotMatch(JSON.stringify([events, server.output()]), /chat_note|private-review/);
+	assert.equal(gateway.requests.length, 1, "none of them costs the review another turn");
+	const recorded = { ...review, findings: rows.map(([, kept], n) => ({ ...finding(n), ...kept })) };
+	const { call: _call, ...submitted } = events.find((e) => e.type === "review_submitted")!.data;
+	assert.deepEqual(submitted, recorded);
+	assert.deepEqual(events.at(-1)!.data.review, recorded);
 	await server.stop();
 	await gateway.close();
 });
@@ -873,7 +892,7 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 			notes: [" Once it ships, open the Reports page. ", "Once it ships, open the Reports page.", " "],
 		}),
 	];
-	const gateway = await startGateway((n) => ({ body: steps[n - 1] ?? DONE_TURN }));
+	const gateway = await startGateway((n) => ({ body: named(n, steps[n - 1] ?? DONE_TURN) }));
 	const server = await startServer(gateway.url);
 	// The profile names create_issue alone: a deploy never rewrites a deployment's stored profiles.
 	const profile = { name: "pi-plan", tools: ["read", "create_issue"], max_turns: 10, max_minutes: 5 };
@@ -883,7 +902,6 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 	assert.equal(events.at(-1)!.data.status, "FINISHED");
 	const offered = (gateway.requests[0]!.body.tools as { name: string }[]).map((tool) => tool.name);
 	assert.equal(["create_issue", "plan_issue", "plan_summary"].every((name) => offered.includes(name)), true);
-	checkNoteOffer(gateway.requests[0]!);
 	assert.deepEqual(
 		events.filter((e) => e.type === "issue_planned").map((e) => e.data),
 		[
@@ -897,7 +915,10 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 	assert.deepEqual(results.map((r) => r.data.is_error), [false, true, false, false, true]);
 	assert.match(JSON.stringify(results[1]!.data), /names the drafts that replace jira:VL-2 in replaced_by/);
 	assert.match(JSON.stringify(results[4]!.data), /cannot depend on itself/);
-	assert.deepEqual(events.filter((e) => e.type === "plan_summarized").map((e) => e.data), [
+	const summarized = events.filter((e) => e.type === "plan_summarized").map((e) => e.data);
+	const by = summarized.map(({ call }) => callOf(call as Record<string, unknown>));
+	assert.deepEqual(by, [answeredBy(6)], "the call whose answer was the summary, not an earlier one");
+	assert.deepEqual(summarized.map(({ call, ...plan }) => plan), [
 		{
 			summary: "Store first, then the API.",
 			gaps: ["No task covers export.", "Scoring is capped at $1 a day."],
@@ -906,31 +927,6 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 		},
 	]);
 	assert.deepEqual(readdirSync(server.workspace), []);
-	await server.stop();
-	await gateway.close();
-});
-
-test("a planner can send one private note with its summary without changing the plan", async () => {
-	const plan = { summary: "Keep one receipt per order.", gaps: ["How long should receipts last?"] };
-	const gateway = await startGateway((n) => ({
-		body: n === 1 ? turn({
-			finish_reason: "tool_use",
-			tool_calls: [{ id: "summary", name: "plan_summary", input: { ...plan, chat_note: "private-retention" } }],
-			token: "private-token",
-		}) : DONE_TURN,
-	}));
-	const server = await startServer(gateway.url);
-	// The tools a worker's note goes on take none in planning.
-	const profile = { name: "pi-plan", tools: ["read", "update_plan", "edit", "write", "create_issue"], max_turns: 10, max_minutes: 5 };
-	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
-	const events = await eventsUntilFinished(server, "task-1:0");
-	assert.equal(gateway.requests.length, 2);
-	checkNoteOffer(gateway.requests[0]!, "plan_summary");
-	assert.deepEqual(events.filter((e) => e.type === "plan_summarized").map((e) => e.data), [{ ...plan, choices: [], notes: [] }]);
-	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-retention" }]);
-	const visible = events.filter((e) => e.type !== "chat_note");
-	const record = await api(server, "GET", "/record");
-	assert.doesNotMatch(JSON.stringify([visible, record, gateway.requests, server.output()]), /private-/);
 	await server.stop();
 	await gateway.close();
 });
@@ -1035,127 +1031,57 @@ test("update_plan comes with write and records the plan as a plan_updated event"
 	assert.deepEqual(plans[0]!.data.steps, steps);
 	const offered = (gateway.requests[0]!.body.tools as { name: string }[]).map((t) => t.name);
 	assert.ok(offered.includes("update_plan"), `update_plan is offered: ${offered.join(", ")}`);
-	checkNoteOffer(gateway.requests[0]!);
 	await server.stop();
 	await gateway.close();
 });
 
-test("the first valid plan note travels only in a private frame, even with shared call IDs and a failed plan", async () => {
-	const steps = [{ step: "Check the retry", status: "done" }];
-	const note = "private-\u0085\u2028\u2029" + "🦦".repeat(289);
-	const plan = (chat_note?: unknown, planSteps = steps) => ({ id: "plan", name: "update_plan", input: { steps: planSteps, chat_note } });
-	const calls = [
-		plan(), plan(null), plan(13), plan("  "), plan("\u0085"), plan({ text: "private-object" }), plan(note + "x"),
-		plan("private-null\0"), plan("private-unpaired\uD800"),
-		plan("private-invalid-plan", []), plan(note), plan("private-second"),
-	];
-	// The first two tokens would replay private arguments. The next call needs normal native replay.
-	const turns = [
-		turn({ finish_reason: "tool_use", token: "private-replay-1", tool_calls: calls }),
-		turn({ finish_reason: "tool_use", token: "private-replay-2", text: "One more check.", tool_calls: [plan("private-later")] }),
-		LS_TURN,
-	];
-	const gateway = await startGateway((n) => ({ body: turns[n - 1] ?? DONE_TURN }));
-	const sessions = mkdtempSync(join(tmpdir(), "harness-test-sessions-"));
-	const server = await startServer(gateway.url, { SESSION_DIR: sessions });
-	await api(server, "POST", "/run", runBody({ allow_chat_note: true }));
-	const events = await eventsUntilFinished(server, "task-1:0");
-	assert.equal(gateway.requests.length, 4);
-	for (const request of gateway.requests) checkNoteOffer(request, "update_plan", "edit", "write");
-	assert.equal(events.at(-1)!.data.status, "FINISHED");
-	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: note }]);
-	assert.equal(events.filter((e) => e.type === "tool_result" && e.data.is_error).length, 1, "only the empty plan fails");
-	assert.equal(events.filter((e) => e.type === "plan_updated").length, calls.length);
-	const record = await api(server, "GET", "/record");
-	assert.deepEqual(record.json.plan, steps);
-	const visible = events.filter((e) => e.type !== "chat_note");
-	assert.doesNotMatch(JSON.stringify([visible, record, await api(server, "GET", "/status"), server.output()]), /chat_note|private-/);
-	assert.doesNotMatch(JSON.stringify(gateway.requests), /private-/);
-	const history = gateway.requests[1]!.body.messages as { role: string; content: string }[];
-	assert.deepEqual(history.map((m) => m.role), ["user", "assistant", "user"]);
-	assert.equal(history[1]!.content, "[Tools called]");
-	assert.match(history[2]!.content, /Check the retry/);
-	assert.match(history[2]!.content, /Plan recorded/);
-	const resumed = gateway.requests[3]!.body.messages as Record<string, unknown>[];
-	assert.deepEqual(resumed[3], { role: "assistant", content: "One more check." });
-	assert.deepEqual(resumed[5], { role: "assistant", content: "tok-ls" });
-	assert.equal(resumed[6]!.type, "tool_result");
-	assert.equal(resumed[6]!.tool_call_id, "toolu_ls");
-	const saved = readdirSync(sessions, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl"));
-	assert.ok(saved.length > 0);
-	for (const file of saved) assert.doesNotMatch(readFileSync(join(sessions, file), "utf8"), /private-/);
-	await api(server, "POST", "/followup", { run_id: "next", prompt: "Go on.", grant_key: "another" });
-	await eventsUntilFinished(server, "next", events.at(-1)!.id);
-	checkNoteOffer(gateway.requests.at(-1)!);
-	assert.doesNotMatch(JSON.stringify(gateway.requests.at(-1)), /private-/);
-	await server.stop();
-	await gateway.close();
-});
-
-for (const { tool, refused, accepted } of [
-	{
-		tool: "edit",
-		refused: { path: "hello.txt", edits: [{ oldText: "absent", newText: "hi" }] },
-		accepted: { path: "hello.txt", edits: [{ oldText: "hello", newText: "hi" }] },
-	},
-	{ tool: "write", refused: { path: "hello.txt/inside", content: "hi there\n" }, accepted: { path: "hello.txt", content: "hi there\n" } },
-]) {
-	test(`a worker's note goes with its first ${tool} that succeeds, and pi never sees it`, async () => {
-		const steps = [{ step: "Greet", status: "done" }];
-		const call = (name: string, input: Record<string, unknown>, chat_note: string) =>
-			turn({ finish_reason: "tool_use", token: "private-replay", tool_calls: [{ id: name, name, input: { ...input, chat_note } }] });
-		const turns = [
-			call(tool, refused, "private-refused"),
-			call(tool, accepted, "private-accepted"),
-			call("update_plan", { steps }, "private-second"),
-		];
-		const gateway = await startGateway((n) => ({ body: turns[n - 1] ?? DONE_TURN }));
-		const sessions = mkdtempSync(join(tmpdir(), "harness-test-sessions-"));
-		const server = await startServer(gateway.url, { SESSION_DIR: sessions });
-		writeFileSync(join(server.workspace, "hello.txt"), "hello there\n");
-		await api(server, "POST", "/run", runBody({ allow_chat_note: true }));
+test("a run whose request still offers the retired chat note runs as any other, with no note", async () => {
+	// A deploy swaps the services one at a time, so the release before can start a run on this image.
+	const tools: unknown[] = [];
+	for (const offered of [{}, { allow_chat_note: true }]) {
+		const gateway = await startGateway((n) => ({ body: n === 1 ? WRITE_TURN : DONE_TURN }));
+		const server = await startServer(gateway.url);
+		assert.equal((await api(server, "POST", "/run", runBody(offered))).status, 202);
 		const events = await eventsUntilFinished(server, "task-1:0");
-
-		assert.equal(gateway.requests.length, 4);
-		for (const request of gateway.requests) checkNoteOffer(request, "update_plan", "edit", "write");
-		const declared = (gateway.requests[0]!.body.tools as { name: string; input_schema: Record<string, unknown> }[]).find((t) => t.name === tool)!;
-		assert.deepEqual(Object.keys(declared.input_schema.properties as object), [...Object.keys(accepted), "chat_note"], "pi's own fields stay");
-		assert.deepEqual(declared.input_schema.required, Object.keys(accepted));
-
-		assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-accepted" }]);
-		assert.deepEqual(events.filter((e) => e.type === "tool_call").map((e) => e.data.args), [refused, accepted, { steps }]);
-		assert.deepEqual(events.filter((e) => e.type === "tool_result").map((e) => e.data.is_error), [true, false, false]);
-		assert.deepEqual(events.filter((e) => e.type === "file_changed").map((e) => e.data), [{ path: "hello.txt", tool }]);
-		assert.equal(readFileSync(join(server.workspace, "hello.txt"), "utf8"), "hi there\n");
-
-		const visible = events.filter((e) => e.type !== "chat_note");
-		const saved = readdirSync(sessions, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl"));
-		assert.ok(saved.length > 0);
-		const kept = [
-			visible, await api(server, "GET", "/record"), await api(server, "GET", "/status"), gateway.requests, server.output(),
-			...saved.map((f) => readFileSync(join(sessions, f), "utf8")),
-		];
-		assert.doesNotMatch(JSON.stringify(kept), /private-/);
+		assert.equal(events.at(-1)!.data.status, "FINISHED");
+		assert.doesNotMatch(JSON.stringify([gateway.requests, events]), /chat.?note/i);
+		tools.push(gateway.requests[0]!.body.tools);
 		await server.stop();
 		await gateway.close();
-	});
-}
+	}
+	assert.deepEqual(tools[1], tools[0]);
+});
 
-test("an unsolicited note stays private and reattaching cannot opt a session in", async () => {
-	const input = { steps: [{ step: "Read the code", status: "done" }], chat_note: "private-off" };
-	const gateway = await startGateway((n) => ({
-		body: n % 2 === 0 ? DONE_TURN : turn({ finish_reason: "tool_use", token: `private-off-${n}`, tool_calls: [{ id: "plan", name: "update_plan", input }] }),
-	}));
+test("an event whose text holds a Unicode line break reaches a reader that splits lines on them", async () => {
+	const text = "One\u0085two\u2028three\u2029four.";
+	const gateway = await startGateway(() => ({ body: turn({ text, finish_reason: "complete", token: "tok" }) }));
 	const server = await startServer(gateway.url);
 	await api(server, "POST", "/run", runBody());
-	assert.equal((await api(server, "POST", "/run", runBody({ allow_chat_note: true }))).status, 200);
 	const events = await eventsUntilFinished(server, "task-1:0");
-	await api(server, "POST", "/followup", { run_id: "next", prompt: "Go on.", grant_key: "another", allow_chat_note: true });
-	const next = await eventsUntilFinished(server, "next", events.at(-1)!.id);
-	assert.equal(gateway.requests.length, 4);
-	for (const request of gateway.requests) checkNoteOffer(request);
-	for (const stream of [events, next]) assert.deepEqual(stream.find((e) => e.type === "plan_updated")?.data.steps, input.steps);
-	assert.doesNotMatch(JSON.stringify([events, next, server.output(), gateway.requests]), /chat_note|private-off/);
+	assert.equal(events.find((e) => e.type === "model_text")!.data.text, text);
+	await server.stop();
+	await gateway.close();
+});
+
+test("only an edit or a write that succeeds reports its file", async () => {
+	const calls: [string, Record<string, unknown>][] = [
+		["edit", { path: "hello.txt", edits: [{ oldText: "absent", newText: "hi" }] }],
+		["edit", { path: "hello.txt", edits: [{ oldText: "hello", newText: "hi" }] }],
+		["write", { path: "hello.txt/inside", content: "hi there\n" }],
+		["write", { path: "second.txt", content: "hi there\n" }],
+	];
+	const turns = calls.map(([name, input], n) => turn({ finish_reason: "tool_use", token: `tok-${n}`, tool_calls: [{ id: `toolu_${n}`, name, input }] }));
+	const gateway = await startGateway((n) => ({ body: turns[n - 1] ?? DONE_TURN }));
+	const server = await startServer(gateway.url);
+	writeFileSync(join(server.workspace, "hello.txt"), "hello there\n");
+	await api(server, "POST", "/run", runBody());
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.deepEqual(events.filter((e) => e.type === "tool_result").map((e) => e.data.is_error), [true, false, true, false]);
+	assert.deepEqual(events.filter((e) => e.type === "file_changed").map((e) => e.data), [
+		{ path: "hello.txt", tool: "edit" },
+		{ path: "second.txt", tool: "write" },
+	]);
+	assert.equal(readFileSync(join(server.workspace, "hello.txt"), "utf8"), "hi there\n");
 	await server.stop();
 	await gateway.close();
 });

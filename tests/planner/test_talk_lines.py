@@ -12,10 +12,9 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations, remote
-from meta_harness.planner import talk_commands, talk_lines, talk_tools
+from meta_harness.planner import talk_actions, talk_lines, talk_tools
 from meta_harness.work import Work
 from planner.test_talk import ANA, Gateway, _frame, _until_turn_end, served  # noqa: F401
-from planner.test_talk_commands import SENT, Screen
 from planner.test_talk_tools import GOALS, Tasks, _search, session  # noqa: F401
 
 ANA_EMAIL, BO_EMAIL = "ana@example.test", "bo@example.test"
@@ -27,7 +26,7 @@ WORDS, AMOUNT, NAME = "Skip the cache for the nightly job", 73.25, "the slow one
 
 class Saying:
     """The gateway's side of a conversation whose model answers each thing the person says (and Muxxy's own
-    opening words) with the calls listed for it, one after another, then speaks and ends its turn. Sound from the
+    opening words) with the calls listed for it, one after another (a call's input may be a function of this gateway), then speaks and ends its turn. Sound from the
     person is their speech: the gateway says it ended, then the model answers it."""
 
     def __init__(self, *turns: list[tuple[str, dict]]) -> None:
@@ -39,6 +38,7 @@ class Saying:
     def _next(self) -> list[str]:
         if self.calls:
             name, given = self.calls.pop(0)
+            given = given(self) if callable(given) else given
             return [_frame("tool_call", tool_call_id=f"c-{len(self.results)}", name=name, input=given)]
         return [_frame("transcript", role="assistant", text="Done.", final=True), _frame("turn_end")]
 
@@ -74,9 +74,45 @@ def _reads() -> talk_tools.Reads:
     )
 
 
+PAUSE = {
+    "id": "POST /v1/goals/{goal_id}/pause",
+    "method": "POST",
+    "path": "/v1/goals/{goal_id}/pause",
+    "says": "Pauses the goal.",
+    "takes": {"goal_id": {"kind": "goal"}},
+    "changes": True,
+    "at_once": True,
+}
+CANCEL = {**PAUSE, "id": "POST /v1/goals/{goal_id}/cancel", "path": "/v1/goals/{goal_id}/cancel",
+          "says": "Cancels the goal.", "at_once": False}  # fmt: skip
+CHANGE_ROUTE = {**PAUSE, "id": "POST /v1/goals/{goal_id}/change", "path": "/v1/goals/{goal_id}/change",
+                "says": "Plans the change.", "takes": {"goal_id": {"kind": "goal"}, "words": {"kind": "words"}}}  # fmt: skip
+RAISE_ROUTE = {**PAUSE, "id": "POST /v1/goals/{goal_id}/budget", "path": "/v1/goals/{goal_id}/budget",
+               "says": "Raises the budget.", "takes": {"goal_id": {"kind": "goal"}, "amount": {"kind": "amount"}}}  # fmt: skip
+ROUTES = {one["id"]: one for one in (PAUSE, CANCEL, CHANGE_ROUTE, RAISE_ROUTE)}
+
+
+class Planner:
+    """The planner's client: it answers each change with an empty answer."""
+
+    def call(self, work, method, path, query=None, body=None) -> dict:
+        return {}
+
+
+@pytest.fixture
+def routes(monkeypatch):
+    """The change routes above are the ones `find` returned in every conversation, called through a stand-in client."""
+    monkeypatch.setattr(talk_actions, "_entry_of", lambda _session, wanted: ROUTES.get(wanted))
+    monkeypatch.setattr(talk_tools.Session, "client", lambda self, service: Planner())
+
+
+def _yes(saying) -> dict:
+    """The input of the call that answers the question the last call came back with."""
+    return {"id": saying.results[-1]["result"]["ask"]["id"]}
+
+
 def _turn(ws, says: str | bytes | None = None) -> list:
-    """Sends what the person says, then takes each frame up to the end of Muxxy's turn. The console says each
-    command the planner has it run ran."""
+    """Sends what the person says, then takes each frame up to the end of Muxxy's turn."""
     if isinstance(says, bytes):
         ws.send_bytes(says)
     elif says is not None:
@@ -86,8 +122,6 @@ def _turn(ws, says: str | bytes | None = None) -> list:
         message = ws.receive()
         frame = message["bytes"] if message.get("bytes") is not None else json.loads(message["text"])
         got.append(frame)
-        if isinstance(frame, dict) and frame.get("type") == "run":
-            ws.send_json({"type": "ran", "id": frame["id"], "ok": True})
         if frame == {"type": "turn_end"}:
             return got
 
@@ -101,28 +135,26 @@ def _end(ws) -> dict:
     return ws.receive_json()
 
 
-def test_a_checked_call_writes_one_line_with_its_command_what_it_was_about_and_how_it_ended(
+def test_a_checked_call_writes_one_line_with_what_it_was_about_and_how_it_ended(
     served,  # noqa: F811
     talk_lines_in_memory,
+    routes,
 ):
-    pause = {"command": "goals.pause", "goal": "Export button"}
-    gateway = Saying([], [("run", pause), ("run", {"command": "pages.tasks"})])
+    pause = {"id": PAUSE["id"], "goal": "Export button"}
+    gateway = Saying([], [("do", pause), ("do", pause)])
     with served(gateway, tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.send_json(SENT)
         assert ws.receive_json()["type"] == "started"
-        frames = _turn(ws) + _turn(ws, "Pause the export button goal, then open the tasks.")
+        frames = _turn(ws) + _turn(ws, "Pause the export button goal, then pause it again.")
         assert _end(ws)["reason"] == "you"
     ran, refused = [line for _, line in talk_lines_in_memory]
-    assert (ran.tool, ran.command, ran.label, ran.ended) == ("run", "goals.pause", "Pause the goal", "ran")
+    assert (ran.tool, ran.label, ran.ended) == ("do", "Pauses the goal.", "ran")
     assert (ran.about_kind, ran.about_id, ran.about_title, ran.reason) == ("goal", "g-2", "Export button", "")
-    assert ran.says == "Understood: Pause the goal, 'Export button'. Done."
-    # A second command in the same turn did not run, and its line says why in words for the person.
-    assert (refused.command, refused.ended, refused.reason) == ("pages.tasks", "refused", talk_commands.WHY_NOT_ASKED)
-    assert refused.says == f"Understood: Tasks. Not run: {talk_commands.WHY_NOT_ASKED}"
+    assert ran.says == "Understood: Pauses the goal, 'Export button'. Done."
+    # A second change in the same turn did not run, and its line says why in words for the person.
+    assert (refused.ended, refused.reason) == ("refused", talk_actions.WHY_NOT_ASKED)
+    assert refused.says == f"Understood: Pauses the goal. Not done: {talk_actions.WHY_NOT_ASKED}"
     # The console was sent each line as it was written, and each is kept under the person who talked.
     assert _understood(frames) == [ran.frame("c-0"), refused.frame("c-1")]
-    # The frame of a command that ran names the same call as the frame that had the console run it.
-    assert [frame["id"] for frame in frames if isinstance(frame, dict) and frame["type"] == "run"] == ["c-0"]
     assert ran.frame()["conversation"] == refused.conversation and uuid.UUID(ran.conversation)
     assert [work.for_user for work, _ in talk_lines_in_memory] == [ANA_EMAIL, ANA_EMAIL]
 
@@ -130,7 +162,6 @@ def test_a_checked_call_writes_one_line_with_its_command_what_it_was_about_and_h
 def _with_words(ws) -> list:
     """The person asks for a change in their own words and says yes to it, then asks for more budget: two
     questions and one command run."""
-    ws.send_json(SENT)
     assert ws.receive_json()["type"] == "started"
     frames = _turn(ws)
     for says in ("Change the slow one: skip the cache for the nightly job.", "Yes.", "Give it $73.25 more."):
@@ -139,23 +170,22 @@ def _with_words(ws) -> list:
     return frames
 
 
-CHANGE = {"command": "goals.change", "goal": NAME, "words": WORDS}
-WITH_WORDS = ([], [("run", CHANGE)], [("run", CHANGE)], [("run", {"command": "goals.raise_budget", "goal": NAME,
-              "amount": AMOUNT})])  # fmt: skip
+CHANGE = {"id": CHANGE_ROUTE["id"], "goal": NAME, "words": WORDS}
+WITH_WORDS = ([], [("do", CHANGE)], [("do", _yes)], [("do", {"id": RAISE_ROUTE["id"], "goal": NAME, "amount": AMOUNT})])
 
 
-def test_a_command_with_words_or_an_amount_writes_a_line_that_holds_neither(served, talk_lines_in_memory):  # noqa: F811
+def test_a_change_with_words_or_an_amount_writes_a_line_that_holds_neither(served, talk_lines_in_memory, routes):  # noqa: F811
     with served(Saying(*WITH_WORDS), tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
         frames = _with_words(ws)
     asked, ran, raised = [line for _, line in talk_lines_in_memory]
-    assert [(line.command, line.ended, line.has_words, line.has_amount) for line in (asked, ran, raised)] == [
-        ("goals.change", "asked", True, False),
-        ("goals.change", "ran", True, False),
-        ("goals.raise_budget", "asked", False, True),
+    assert [(line.label, line.ended, line.has_words, line.has_amount) for line in (asked, ran, raised)] == [
+        ("Plans the change.", "asked", True, False),
+        ("Plans the change.", "ran", False, False),
+        ("Raises the budget.", "asked", False, True),
     ]
     # The goal is named by the title on its row, never by what the person called it.
     assert {line.about_title for line in (asked, ran, raised)} == {"Speed up the build"}
-    assert asked.says == "Understood: Change the goal, 'Speed up the build'. Asked you first."
+    assert asked.says == "Understood: Plans the change, 'Speed up the build'. Asked you first."
     kept = json.dumps([dataclasses.asdict(line) for line in (asked, ran, raised)], default=str)
     shown = json.dumps(_understood(frames))
     for value in (WORDS, str(AMOUNT), NAME):
@@ -179,11 +209,12 @@ def test_a_reply_with_no_tool_call_writes_a_line_that_names_no_command(served, t
     assert typed[-2:] == [lines[0].frame(), {"type": "turn_end"}]
 
 
-@pytest.mark.parametrize("calls", [[("run", CHANGE)], []], ids=["a command", "a reply with no tool call"])
+@pytest.mark.parametrize("calls", [[("do", CHANGE)], []], ids=["a change", "a reply with no tool call"])
 def test_a_line_the_person_saw_is_kept_when_they_end_the_conversation_at_once(
     served,  # noqa: F811
     talk_lines_in_memory,
     monkeypatch,
+    routes,
     calls: list[tuple[str, dict]],
 ) -> None:
     """The end of a conversation stops what is still under way, a line's write that has not begun included. The write
@@ -196,7 +227,6 @@ def test_a_line_the_person_saw_is_kept_when_they_end_the_conversation_at_once(
 
     monkeypatch.setattr(talk_lines, "keep", late)
     with served(Saying([], calls), tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.send_json(SENT)
         assert ws.receive_json()["type"] == "started"
         _turn(ws)
         ws.send_json({"type": "text", "text": "Change the slow one."})
@@ -225,58 +255,13 @@ def test_a_line_that_cannot_be_kept_leaves_the_conversation_running(served, monk
     assert caplog.text.count(f"the {talk_lines.KEEPING} pass failed") == 1
 
 
-async def test_each_way_a_call_ends_is_one_sentence_for_the_person(session, monkeypatch):  # noqa: F811
+async def test_each_way_a_question_ends_is_one_sentence_for_the_person(session):  # noqa: F811
     conversation = str(uuid.uuid4())
-
-    async def commanded(screen: Screen, given: dict, words: str = "Yes") -> talk_lines.Line:
-        took = talk_tools.Took()
-        screen.console.speaks()
-        screen.console.hears(words)
-        result, failed = await talk_commands.run(session, screen.console, "c-1", given, took)
-        return talk_lines.called(conversation, "run", result, failed, took)
 
     async def asked(name: str, given: dict) -> talk_lines.Line:
         took = talk_tools.Took()
         result, failed = await talk_tools.answer(session, name, given, took)
         return talk_lines.called(conversation, name, result, failed, took)
-
-    pause = {"command": "goals.pause", "goal": "Export button"}
-    refusing = Screen(ok=False, says="Two checks are still running. Wait for them, then merge.")
-    line = await commanded(refusing, pause)
-    assert (line.ended, line.reason) == ("refused", "Two checks are still running. Wait for them, then merge.")
-    assert line.says == "Understood: Pause the goal, 'Export button'. Not run: " + line.reason
-    # A console's reason that repeats the words or the amount the command had is left out of the line.
-    change = {"command": "goals.change", "goal": "Export button", "words": "Skip the cache"}
-    raised = {"command": "goals.raise_budget", "goal": "Export button", "amount": 73.25}
-    for given, says, reason in (
-        (change, "The goal already plans 'skip the cache' this week.", talk_commands.WHY_REFUSED),
-        (raised, "Raising it by $73.25 goes over your limit.", talk_commands.WHY_REFUSED),
-        (change, "The goal is paused. Resume it first.", "The goal is paused. Resume it first."),
-        (raised, "The budget is already $173.25.", "The budget is already $173.25."),
-    ):
-        screen = Screen(ok=False, says=says)
-        assert (await commanded(screen, given)).ended == "asked"
-        line = await commanded(screen, given)
-        assert (line.ended, line.reason) == ("refused", reason)
-    line = await commanded(Screen(), {"command": "goals.cancel", "goal": "Export button"})
-    assert (line.ended, line.says) == ("asked", "Understood: Cancel the goal, 'Export button'. Asked you first.")
-    # A no that the model took for a yes: nothing ran, and the line says why.
-    asking = Screen()
-    cancel = {"command": "goals.cancel", "goal": "Export button"}
-    assert (await commanded(asking, cancel)).ended == "asked"
-    line = await commanded(asking, cancel, "No, leave it.")
-    assert line.says == "Understood: Cancel the goal, 'Export button'. Not run: You said no."
-    line = await commanded(Screen(), {"command": "goals.pause", "goal": "Export"})
-    assert (line.ended, line.about_id, line.says) == ("unclear", "", "Understood: Pause the goal. Asked you for more.")
-    line = await commanded(Screen(), {"command": "goals.delete_everything"})
-    assert (line.ended, line.command, line.says) == (
-        "refused",
-        "",
-        f"Understood a command. Not run: {talk_commands.WHY_NO_COMMAND}",
-    )
-    monkeypatch.setattr(talk_commands, "RAN_WITHIN", 0.01)
-    line = await commanded(Screen(silent=True), {"command": "pages.tasks"})
-    assert (line.ended, line.says) == ("failed", f"Understood: Tasks. {talk_commands.WHY_NO_WORD}")
 
     line = await asked("goal", {"name": "Speed up the build"})
     assert (line.ended, line.about_kind, line.about_id) == ("answered", "goal", "g-1")
@@ -313,7 +298,7 @@ def table(conn, real_talk_lines):
 
 
 @pytest.mark.db
-def test_a_kept_line_holds_none_of_a_commands_words_or_its_amount(served, conn, table):  # noqa: F811
+def test_a_kept_line_holds_none_of_a_changes_words_or_its_amount(served, conn, table, routes):  # noqa: F811
     with served(Saying(*WITH_WORDS), tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
         _with_words(ws)
     rows = [row[0] for row in conn.execute("SELECT row_to_json(t)::text FROM planner.talk_line t WHERE owner = %s",
@@ -372,3 +357,54 @@ def test_the_log_serves_only_the_asking_persons_lines_by_conversation_newest_fir
                 "RETURNING id",
                 (BO_EMAIL, uuid.uuid4()),
             )
+
+
+@pytest.mark.parametrize(
+    ("result", "failed", "took", "says"),
+    [
+        (
+            {"a": 1},
+            False,
+            talk_tools.Took(label="Lists the goals."),
+            "Understood a question: Lists the goals, and answered it.",
+        ),
+        (
+            {"error": "x"},
+            True,
+            talk_tools.Took(label="Lists the goals.", refused="Only a sysadmin can read this."),
+            "Understood a question: Lists the goals. Not answered: Only a sysadmin can read this.",
+        ),
+    ],
+)
+def test_an_ask_line_says_what_the_route_does_and_holds_no_words(result, failed, took, says):
+    line = talk_lines.called(str(uuid.uuid4()), "ask", result, failed, took)
+    assert (line.tool, line.says) == ("ask", says)
+    assert (line.has_amount, line.has_words) == (False, False)
+
+
+@pytest.mark.parametrize(
+    ("result", "failed", "took", "says"),
+    [
+        (
+            {"ran": "Cancels the goal."},
+            False,
+            talk_tools.Took(label="Cancels the goal.", found=talk_tools.Found("goal", "g-1", "Export")),
+            "Understood: Cancels the goal, 'Export'. Done.",
+        ),
+        (
+            {"ask": {"does": "Cancels the goal."}},
+            False,
+            talk_tools.Took(label="Cancels the goal.", carried=("words",)),
+            "Understood: Cancels the goal. Asked you first.",
+        ),
+        (
+            {"error": "x"},
+            True,
+            talk_tools.Took(label="Cancels the goal.", refused="You said no."),
+            "Understood: Cancels the goal. Not done: You said no.",
+        ),
+    ],
+)
+def test_a_do_line_says_what_the_change_does_and_why_it_did_not_run(result, failed, took, says):
+    line = talk_lines.called(str(uuid.uuid4()), "do", result, failed, took)
+    assert (line.tool, line.says) == ("do", says)

@@ -10,26 +10,42 @@ from meta_harness.planner import document_review, specs
 
 
 def _buttons(
-    autonomy: str = "standard", source: str = "file", findings: int = 3, blocking: int = 3, stops: bool = True
+    autonomy: str = "standard",
+    source: str = "file",
+    findings: int = 3,
+    blocking: int = 3,
+    stops: bool = True,
+    answers: int = 0,
 ):
-    return said.review_buttons(findings, blocking, autonomy, source, True, stops)
+    return said.review_buttons(findings, blocking, autonomy, source, True, stops, answers)
 
 
 @pytest.mark.parametrize(
-    ("autonomy", "ends"),
+    ("autonomy", "answers", "ends"),
     [
-        ("ask", "It waits for you to merge the pull request, then reviews the document again."),
-        ("standard", "It waits for you to merge the pull request, then reviews the document again."),
-        ("full", "It merges the pull request without asking, then reviews the document again."),
+        ("ask", 0, "It waits for you to merge the pull request, then reviews the document again."),
+        ("standard", 0, "It waits for you to merge the pull request, then reviews the document again."),
+        ("full", 0, "It merges the pull request without asking, then reviews the document again."),
+        # Muxxy answers a question itself only on a YOLO goal (document_questions.itself), and the line says how many.
+        ("yolo", 0, "It merges the pull request without asking, then reviews the document again."),
         (
             "yolo",
-            "It answers the document's open questions itself, merges the pull request without asking, then "
-            "reviews the document again.",
+            1,
+            "It answers 1 open question itself, merges the pull request without asking, then reviews the document "
+            "again.",
+        ),
+        (
+            "yolo",
+            2,
+            "It answers 2 open questions itself, merges the pull request without asking, then reviews the document "
+            "again.",
         ),
     ],
 )
-def test_improve_says_who_merges_at_each_autonomy_level(autonomy: str, ends: str) -> None:
-    assert _buttons(autonomy)["improve"] == (
+def test_improve_says_who_merges_and_how_many_questions_muxxy_answers_itself(
+    autonomy: str, answers: int, ends: str
+) -> None:
+    assert _buttons(autonomy, answers=answers)["improve"] == (
         f"Muxxy edits the document in a pull request that applies all 3 findings, suggestions too. {ends}"
     )
 
@@ -81,9 +97,15 @@ def test_a_passage_runs_from_the_line_to_the_end_of_its_paragraph() -> None:
     assert document_review.passage_of(TEXT, 99) == ""
 
 
-def test_a_file_finding_links_to_the_reviewed_commit_at_its_line() -> None:
-    url = document_review.link_to(FILE, "o/r docs/exports.md at commit abc123def456", 3)
-    assert url == "https://github.com/o/r/blob/abc123def456/docs/exports.md#L3"
+def test_a_file_finding_links_to_the_reviewed_commit_at_its_passages_lines() -> None:
+    read_from, at = (
+        "o/r docs/exports.md at commit abc123def456",
+        "https://github.com/o/r/blob/abc123def456/docs/exports.md",
+    )
+    passage = document_review.passage_of(TEXT, 3)
+    assert document_review.link_to(FILE, read_from, 3, passage) == f"{at}?plain=1#L3-L4"
+    assert document_review.link_to(FILE, read_from, 3) == f"{at}?plain=1#L3", "no passage: the line alone"
+    assert document_review.link_to(FILE, read_from, None) == f"{at}?plain=1"
 
 
 def test_a_document_that_is_not_a_file_has_no_link() -> None:

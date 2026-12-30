@@ -7,7 +7,7 @@ import uuid
 
 import httpx
 
-from meta_harness import code_hosts
+from meta_harness import ai, code_hosts
 from meta_harness import retrying
 import pytest
 
@@ -143,11 +143,12 @@ def test_the_shipped_sizing_settings_pass_their_check():
 async def test_sizing_is_one_structured_call_with_the_configured_model(monkeypatch):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw-key")
-    seen = []
+    seen, ids = [], []
     answer = {"size": "large", "reasons": ["many files"], "missing": [], "split": ["One", "Two"]}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
+        ids.append(request.headers[ai.REQUEST_ID])
         return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.0003"})
 
     sized = await sizing.size_issue(
@@ -156,6 +157,8 @@ async def test_sizing_is_one_structured_call_with_the_configured_model(monkeypat
 
     config = sizing.settings()
     assert (sized.size, sized.split, sized.usd_cost) == ("large", ["One", "Two"], "0.0003")
+    assert sized.request_id == ids[0]
+    assert "request_id" not in sized.record(_issue("Do it all.")), "its event's, and not the issue link's"
     assert sized.model == f"{config['engine']}:{config['model']}"
     assert (seen[0]["engine"], seen[0]["model"]) == (config["engine"], config["model"])
     assert "--- issue ---" in seen[0]["prompt"] and "Do it all." in seen[0]["prompt"]
@@ -188,7 +191,8 @@ class FakeSizer:
         if self.off:
             return None
         answer = self.answers.get(issue.ref, {"size": "small", "reasons": [], "missing": [], "split": []})
-        return sizing.parse(answer, issue, "openai-decisions:gpt-6-luna", "0.0002")
+        sized = sizing.parse(answer, issue, "openai-decisions:gpt-6-luna", "0.0002")
+        return dataclasses.replace(sized, request_id="a" * 32)
 
 
 @pytest.fixture
@@ -279,11 +283,12 @@ def test_a_large_issue_muxxy_does_not_split_is_held_with_its_split_until_an_oper
 
     assert swept["held"] == [ref] and _task(tasks, ref) is None
     [sized] = _payloads(events, "issue_sized")
-    assert (sized["ref"], sized["size"], sized["split"], sized["model"]) == (
+    assert (sized["ref"], sized["size"], sized["split"], sized["model"], sized["request_id"]) == (
         ref,
         "large",
         ["Titles", "Labels"],
         "openai-decisions:gpt-6-luna",
+        "a" * 32,
     )
     card = _shown(client, goal)[ref]
     assert card["size"] == "large" and card["split"] == ["Titles", "Labels"] and card["paths"] == ["console"]
@@ -1414,3 +1419,24 @@ def test_the_sizing_pace_is_checked_at_startup(monkeypatch):
         sizing.check_settings()
     monkeypatch.setattr(sizing, "settings", lambda: {k: v for k, v in shipped.items() if k != "max_per_minute"})
     sizing.check_settings()
+
+
+def test_run_anyway_takes_words_that_name_the_issue_and_uses_ref_when_given_both(world, held_large, unplanned):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = held_large(goal)
+    _sweep(client, goal)
+    url = f"/v1/goals/{goal['id']}/issues/run-anyway"
+    number = ref.rsplit("#", 1)[-1]
+
+    neither = client.post(url, json={}, headers=OPERATOR)
+    nothing_fits = client.post(url, json={"words": "issue 7"}, headers=OPERATOR)
+    assert neither.status_code == nothing_fits.status_code == 422
+    assert _payloads(events, "issue_released") == []
+
+    both = client.post(url, json={"ref": ref, "words": "issue 7"}, headers=OPERATOR)
+    assert both.status_code == 200 and both.json()["ref"] == ref
+
+    again = client.post(url, json={"words": f"issue {number}"}, headers=OPERATOR)
+    assert again.status_code == 409, "the words found the issue, which is released already"
+    assert ref in again.json()["detail"]

@@ -40,7 +40,8 @@ from meta_harness import code_hosts
 from meta_harness.planner import trust
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, rules, standing
-from meta_harness.stop_steps import noted, stops
+from meta_harness.stop_steps import checked, noted, steps, stops
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import (
     approval_api,
@@ -48,6 +49,7 @@ from meta_harness.tasks import (
     leaderboard,
     performance,
     questions,
+    refreshing,
     reviewers,
     reviews,
     run_times,
@@ -62,6 +64,21 @@ from meta_harness.work import Work
 
 
 Caller = inbound.Caller
+
+
+class SeenIn(BaseModel):
+    """The task as a service read it before it acts on it (stop_steps/checked.py Seen)."""
+
+    status: str
+    status_changed_at: datetime
+    retries: int = Field(ge=0)
+    pr_url: str | None = Field(default=None, max_length=500)
+    reason_kind: str | None = None
+    status_reason: str | None = None
+
+
+def _seen(given: SeenIn | None) -> Seen | None:
+    return Seen.of(given.model_dump()) if given is not None else None
 
 
 class TaskIn(BaseModel):
@@ -93,6 +110,18 @@ class TaskIn(BaseModel):
     # The hash of its issue's title and body as the tracker returned them (planner/copies.py issue_words), from the
     # planner, which sends it whenever it sends the text.
     words: str | None = Field(default=None, max_length=64)
+    # Why a control-plane service submits an issue that has a task already, which starts that task again when it ended.
+    # retake: Muxxy takes up a canceled one of its goal, which is a start like any other (stop_steps/checked.py). The
+    # rest have a reason of their own: a plan or a document's review made it, another goal took the issue in, or a person
+    # added the issue back or undid its split. Left out by a service from before it, as during a deploy: as the rest.
+    renews: Literal["retake", "plan", "other_goal", "taken_back", "undo_split"] | None = None
+    # For a retake: the canceled task its sender decided on, so one that started again since is refused. Left out by a
+    # service from before it, which has the task as it is taken.
+    seen: SeenIn | None = None
+
+    def new(self) -> store.NewTask:
+        """The task to make, or to make one over from."""
+        return store.NewTask(**self.model_dump(exclude={"renews", "seen"}))
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.
@@ -141,6 +170,10 @@ class StatusIn(BaseModel):
     reason_facts: dict | None = None
     # The status the move is for: a task that has left it since is not moved (store.StatusChanged).
     only_from: str | None = None
+    # The task as its sender read it: one that moved since is not moved (store.StatusChanged).
+    seen: SeenIn | None = None
+    # The open issues a task that goes to blocked waits for.
+    waits_on: list[str] | None = Field(default=None, max_length=200)
     # What canceled it, for a move to canceled by a service that knows.
     ended_by: stops.EndedBy | None = None
     # Where its pull request stands, for its stop: the head, and the last commit that changed the work, which one that
@@ -156,6 +189,22 @@ class NameIn(BaseModel):
 class WaitsOnIn(BaseModel):
     # None: the task waits on no issue. Empty: every issue it waited for closed.
     refs: list[str] | None = Field(max_length=200)
+
+
+class TextIn(BaseModel):
+    """What a task's issue says now, as the planner builds the task's text from it (planner/issue_task.py)."""
+
+    title: str = Field(min_length=1, max_length=300)
+    description: str
+    acceptance_checks: list[str]
+    paths: list[str] | None = None
+    # Every issue the task waits for, whether or not it has closed.
+    depends_on: list[str] = Field(max_length=200)
+    words: str = Field(min_length=1, max_length=64)
+    # Whether the words are Muxxy's own edit of the issue (planner/own_edits.py).
+    own: bool = False
+    # The task as the planner read it.
+    seen: SeenIn
 
 
 class PullStandsIn(BaseModel):
@@ -235,6 +284,9 @@ class DriveIn(BaseModel):
     # True: a retry after the worker's own restart, which counts against the task's restart retries. False: any
     # other drive. Left out by a supervisor from before it, as during a deploy: every uncounted retry counts there.
     after_restart: bool | None = None
+    # The task as the supervisor read it when it decided. Left out by one from before it, as during a deploy: the task as
+    # it is when the request arrives.
+    seen: SeenIn | None = None
 
 
 class DismissIn(BaseModel):
@@ -430,19 +482,42 @@ def _manager_raise(task: dict) -> dict | None:
     )
 
 
+def _count(n: int, noun: str) -> str:
+    """A count with its noun, such as "1 attempt" or "2 attempts"."""
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
 def _choosable(task: dict, number: int) -> None:
-    """Refuses a pick among parallel attempts that the task does not wait on: a sent-back task also lists its
-    earlier attempts, and a pick of one of them would leave the task waiting.
+    """Refuses a pick of an attempt the task does not have, and of one it does not wait on: a sent-back task also
+    lists its earlier attempts, and a pick of one of them would leave the task waiting.
 
     Raises:
-        YoursToFix: The task waits on a pick and names its attempts, and number is not one of them.
+        YoursToFix: The task waits on a pick and names its attempts, and number is not one of them. With none named,
+            the number is below 1 or above the task's attempts.
     """
     facts = task.get("reason_facts") or {}
     waiting = facts.get("attempts") if task.get("reason_kind") == "attempts_to_pick" else None
-    if isinstance(waiting, list) and waiting and number not in waiting:
-        *rest, last = [str(n) for n in waiting]
-        listed = f"{', '.join(rest)} and {last}" if rest else last
-        raise errors.YoursToFix(f"the task waits on attempts {listed}. Pick one of those")
+    if isinstance(waiting, list) and waiting:
+        if number not in waiting:
+            *rest, last = [str(n) for n in waiting]
+            listed = f"{', '.join(rest)} and {last}" if rest else last
+            raise errors.YoursToFix(f"the task waits on attempts {listed}. Pick one of those")
+        return
+    have = task.get("attempts") or 1
+    if not 1 <= number <= have:
+        raise errors.YoursToFix(f"the task has {_count(have, 'attempt')}. Pick a number from 1 to {have}")
+
+
+def _has_round(task: dict, recorded: list[dict], round_no: int) -> None:
+    """Refuses a review round the task does not have: the rounds the task's reviews list shows.
+
+    Raises:
+        YoursToFix: round_no is not one of the task's review rounds.
+    """
+    rounds = [one["round"] for one in reviews.rounds(task, recorded)]
+    if round_no not in rounds:
+        has = "no review rounds yet" if not rounds else _count(len(rounds), "review round")
+        raise errors.YoursToFix(f"the task has {has}. Pick a round that the task's reviews list")
 
 
 # The moves that approve a change the task holds: its merge, a held review's verdict, and its workflow change's push.
@@ -626,7 +701,12 @@ def create_app(
                 schema_version=5,
             )
 
-    @app.get("/health")
+    @app.get(
+        "/health",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("Only probes call it, to see that the task service and its database answer.")
+        ),
+    )
     def health() -> dict[str, str]:
         with app.state.pool.connection() as conn:
             conn.execute("SELECT 1")
@@ -650,7 +730,15 @@ def create_app(
             if (other := where.setdefault(name.lower(), read)) != read:
                 raise errors.YoursToFix(f"{other} and {read} would be read in the same folder: name one of them")
 
-    @app.post("/v1/tasks", status_code=201)
+    @app.post(
+        "/v1/tasks",
+        status_code=201,
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A task takes a repo, a description and checks, more than anyone can say in a sentence. Muxxy makes tasks from a goal's issues."
+            )
+        ),
+    )
     async def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
         return await noted.started(events, lambda: take_in(body, response, who))
 
@@ -676,13 +764,18 @@ def create_app(
         renewed = None
         added: list[trust.Added] = []
         with app.state.pool.connection() as conn:
-            new = store.NewTask(**body.model_dump())
+            new = body.new()
             task, created = store.create(conn, who.label, new, internal=who.service)
             # The issue has a task already. One that ended with no pull request is made over from what
             # is submitted now, for a control-plane service (the planner taking the issue in again).
             if not created and who.service:
                 with conn.transaction():
-                    renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who))
+                    if body.renews == "retake":
+                        seen = _seen(body.seen) or Seen.of(task)
+                        start = checked.check(conn, task["id"], steps.RUN_FROM_START, who.actor, seen)
+                        renewed = store.renew(conn, start, new, person_asking(who))
+                    else:
+                        renewed = store.renew_decided(conn, task["id"], new, who.actor, person_asking(who))
                     if renewed:
                         added = approving.left(conn, task["id"], who.actor)
         if renewed:
@@ -728,7 +821,7 @@ def create_app(
         within_ceiling(body.max_usd)
         check_repos(body)
         with app.state.pool.connection() as conn, conn.transaction():
-            task, previous = store.reopen(conn, task_id, store.NewTask(**body.model_dump()), who.actor)
+            task, previous = store.reopen(conn, task_id, body.new(), who.actor)
             added = approving.left(conn, task_id, who.actor)
         trust.tell(events, added)
         emit_status(task, previous, who.actor)
@@ -822,7 +915,14 @@ def create_app(
         by_id = {task["id"]: task for task in found}
         return [by_id[i] for i in page if i in by_id], len(matched)
 
-    @app.get("/v1/tasks")
+    @app.get(
+        "/v1/tasks",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The Tasks page filters, sorts and pages this list. A spoken request reads one task at a time."
+            )
+        ),
+    )
     def find_or_list(
         external_ref: str | None = None,
         status: str | None = None,
@@ -906,7 +1006,20 @@ def create_app(
             found, taken = store.unnamed(conn, limit)
         return {"tasks": found, "taken": taken}
 
-    @app.get("/v1/tasks/{task_id}")
+    @app.get(
+        "/v1/tasks/{task_id}",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says a task's status, why it waits, its pull request and what it spent.",
+                (
+                    "how is the task doing",
+                    "what is the status of the task",
+                    "show the task",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def read(task_id: str, who: Caller = Depends(caller)) -> dict:
         """The task as every list shows it (rows), with `retry`, the retry Muxxy will make by itself."""
         with app.state.pool.connection() as conn:
@@ -914,7 +1027,12 @@ def create_app(
         [task] = rows([found])
         return task
 
-    @app.get("/v1/tasks/{task_id}/seed")
+    @app.get(
+        "/v1/tasks/{task_id}/seed",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It is the text a document fix starts with, too long to read aloud.")
+        ),
+    )
     def read_seed(task_id: str, who: Caller = Depends(caller)) -> dict:
         """The text a document fix's first commit adds (`seed`, None for any other task), read apart from the task's row,
         which every list of tasks carries."""
@@ -922,7 +1040,20 @@ def create_app(
             visible(store.get(conn, task_id), who)
             return {"seed": store.seed(conn, task_id)}
 
-    @app.post("/v1/tasks/{task_id}/cancel")
+    @app.post(
+        "/v1/tasks/{task_id}/cancel",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Cancels the task, so no more runs start for it. Its pull request stays open.",
+                (
+                    "cancel the task",
+                    "stop the task for good",
+                    "cancel this task and its runs",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def cancel(task_id: str, body: CancelIn | None = None, who: Caller = Depends(caller)) -> dict:
         asked = body or CancelIn()
         reason = asked.reason
@@ -945,7 +1076,20 @@ def create_app(
             events.emit("task_cancel_requested", {"reason": reason}, task_id=task_id, actor=who.actor)
         return row(task)
 
-    @app.post("/v1/tasks/{task_id}/attempts")
+    @app.post(
+        "/v1/tasks/{task_id}/attempts",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Runs a task that has not started as several attempts at once, for you to compare and pick one.",
+                (
+                    "run the task as three attempts",
+                    "try the task several times at once",
+                    "make two attempts of the task",
+                ),
+                takes={"task_id": spoken.Input.task(), "count": spoken.Input.number()},
+            )
+        ),
+    )
     def attempts(task_id: str, body: AttemptsIn, who: Caller = Depends(caller)) -> dict:
         """Run a task that has not started as several attempts at once, on its tier's candidates, for the operator
         to compare and pick one."""
@@ -954,7 +1098,34 @@ def create_app(
             task = store.set_attempts(conn, task_id, body.count)
         return row(task)
 
-    @app.post("/v1/tasks/{task_id}/messages", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/messages",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Sends the task's agent a message, or picks one of its attempts by number, or pauses, resumes or stops its run after this turn.",
+                (
+                    "tell the task's agent to add a test",
+                    "use the second attempt",
+                    "pick attempt three for the task",
+                    "pause the task's run",
+                    "stop the task's run after this turn",
+                ),
+                takes={
+                    "task_id": spoken.Input.task(),
+                    "text": spoken.Input.words(),
+                    "when": spoken.Input.choice(
+                        spoken.Choice(("now", "at its next turn", "tell it"), "next_turn"),
+                        spoken.Choice(("when it stops", "before it stops"), "after_stop"),
+                        spoken.Choice(("pick an attempt", "use an attempt", "choose an attempt"), "choose"),
+                        spoken.Choice(("pause",), "pause"),
+                        spoken.Choice(("resume",), "resume"),
+                        spoken.Choice(("stop after this turn",), "stop"),
+                    ),
+                },
+            )
+        ),
+    )
     def message(task_id: str, body: MessageIn, who: Caller = Depends(caller)) -> dict:
         """An operator's message to a running task, or stop after the current turn. The scheduler hands it to the
         task's RunTask workflow, which gives it to the run in progress."""
@@ -1007,6 +1178,8 @@ def create_app(
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is
         # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
         # which carries the spend over and leaves the security review in place.
+        from meta_harness.run_service import task_activities
+
         if who.service and owners.asking() is None:
             raise inbound.NotAllowed(
                 f"{action} is a person's move, and {who.actor!r} is a service. "
@@ -1018,10 +1191,16 @@ def create_app(
             found = visible(load(conn, task_id), who)
             if action in ("retry", "restart") and _fix_left(found):
                 raise errors.NotNow(said.FIX_TASK_LEFT)
-            added: list[trust.Added] = []
-            ended = ""
+        # Everything that reads another system or the settings comes before the lock.
+        limits = task_activities.limits() if action == steps.RETRY and max_usd is not None else None
+        waits = refreshing.ahead(found, action, person=True)
+        added: list[trust.Added] = []
+        ended = ""
+        with app.state.pool.connection() as conn:
             with conn.transaction():
-                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
+                seen = press.seen if press is not None else Seen.of(found)
+                start = checked.check(conn, task_id, action, who.actor, seen)
+                task, previous = store.requeue(conn, start, max_usd, complexity, limits, waits)
                 if press is not None:
                     press.keep(conn)
                 elif action == "restart":
@@ -1048,21 +1227,63 @@ def create_app(
 
         return await noted.started(events, start)
 
-    @app.post("/v1/tasks/{task_id}/restart", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/restart",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Closes the task's pull request and runs the task again from the latest code.",
+                (
+                    "start the task over",
+                    "restart the task from main",
+                    "run the task again from scratch",
+                ),
+                takes={"task_id": spoken.Input.task(), "max_usd": spoken.Input.amount()},
+            )
+        ),
+    )
     async def restart(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Start a task with a pull request over: back to the queue, where its workflow closes the pull request
         with a comment, deletes its branch and runs the task fresh from the current base. From ready,
         review_unresolved, failed or canceled. Its runs start from nothing spent, against max_usd when given."""
         return await sent_back(task_id, "restart", body or RetryIn(), who)
 
-    @app.post("/v1/tasks/{task_id}/retry", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/retry",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Sends the task back to the queue to run again.",
+                (
+                    "retry the task",
+                    "run the task again",
+                    "send the task back to the queue",
+                ),
+                takes={"task_id": spoken.Input.task(), "max_usd": spoken.Input.amount()},
+            )
+        ),
+    )
     async def retry(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Send a ready, review_unresolved, failed or canceled task back to the queue. With a pull request it resumes
         at the review loop (or closes, when the pull request has merged); without one it starts a new first run.
         Its runs start from nothing spent, against max_usd when given. complexity high: on a stronger model."""
         return await sent_back(task_id, "retry", body or RetryIn(), who)
 
-    @app.post("/v1/tasks/{task_id}/merge", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/merge",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Merges the task's pull request once its checks pass.",
+                (
+                    "merge the task",
+                    "merge the task's pull request",
+                    "land the task's change",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     async def merge(task_id: str, body: approval_api.PressIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Ask for a ready or review_unresolved task's pull request to be merged: through the merge queue, as an
         auto-merge would, whatever its goal's auto_merge says, then the wait for the merge commit's checks. A
@@ -1076,16 +1297,40 @@ def create_app(
 
     approval_api.register(app, events, caller, approving, row, emit_status)
 
-    def review_word(task_id: str, word: str, who: Caller) -> dict:
+    def review_word(task_id: str, word: str, who: Caller, round_no: int | None = None) -> dict:
         """A person's decision on the review a task holds for them: dismiss a finding, or send the change to its fix
         run now. A decision on the change its pull request holds, as its merge is, so whoever may approve the goal's
         changes may make it (store.get_to_approve)."""
         with app.state.pool.connection() as conn:
-            visible(store.get_to_approve(conn, task_id), who)
+            task = visible(store.get_to_approve(conn, task_id), who)
             approving.may_review(conn, task_id, who)
+        if round_no is not None and task["status"] == "running" and task["waiting_on"] == "review":
+            with inbound.reading("the task's events", "Reload to try again"):
+                recorded = pages.every(events.read, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES))
+            _has_round(task, recorded, round_no)
+        with app.state.pool.connection() as conn:
             return store.review_word(conn, task_id, word, who.actor)
 
-    @app.post("/v1/tasks/{task_id}/reviews/{round_no}/findings/{finding}/dismiss", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/reviews/{round_no}/findings/{finding}/dismiss",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Dismisses one finding of a review round the task holds for you, with a reason, so no fix run starts for it.",
+                (
+                    "dismiss finding two of round one",
+                    "drop the first finding of round two",
+                    "that finding in round one is wrong",
+                ),
+                takes={
+                    "task_id": spoken.Input.task(),
+                    "round_no": spoken.Input.number(),
+                    "finding": spoken.Input.number(),
+                    "reason": spoken.Input.words(),
+                },
+            )
+        ),
+    )
     def dismiss_finding(
         task_id: str, round_no: int, finding: int, body: DismissIn, who: Caller = Depends(caller)
     ) -> dict:
@@ -1094,7 +1339,7 @@ def create_app(
         if finding < 1:
             raise errors.YoursToFix("findings are numbered from 1")
         reason = " ".join(body.reason.split())
-        task = review_word(task_id, f"dismiss:{round_no}:{finding}:{reason}", who)
+        task = review_word(task_id, f"dismiss:{round_no}:{finding}:{reason}", who, round_no)
         dismissed = {"round": round_no, "finding": finding, "reason": reason}
         events.emit("finding_dismissed", dismissed, task_id=task_id, actor=who.actor)
         return row(task)
@@ -1113,7 +1358,21 @@ def create_app(
         events.emit(event, payload, task_id=task_id, actor=who.actor)
         return row(task)
 
-    @app.post("/v1/tasks/{task_id}/review/claim", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/review/claim",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Takes over the review of the task's pull request. The round then waits for your verdict.",
+                (
+                    "take over the task's review",
+                    "I will review the task's pull request",
+                    "claim the review of the task",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def claim_review(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Take the review of a running task's pull request over. The agent's review still finishes, and the
         round then waits for this operator's verdict. The first claim wins; another operator's is refused,
@@ -1122,7 +1381,21 @@ def create_app(
             task_id, who, lambda conn: store.claim_review(conn, task_id, who.actor), "operator_review_claimed", {}
         )
 
-    @app.post("/v1/tasks/{task_id}/review/release", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/review/release",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Gives a claimed review back, so the round goes by the agent's verdict.",
+                (
+                    "give the task's review back",
+                    "release my review of the task",
+                    "let the agent decide the review",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def release_review(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Give a claimed review back: the round decides on the agent's verdict."""
         return operator_review(
@@ -1133,7 +1406,15 @@ def create_app(
             {},
         )
 
-    @app.post("/v1/tasks/{task_id}/review/verdict", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/review/verdict",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "A verdict names the findings to keep and holds findings a person writes, so a person gives it on the task's page."
+            )
+        ),
+    )
     def review_verdict(task_id: str, body: VerdictIn, who: Caller = Depends(caller)) -> dict:
         """The verdict of the operator who holds the review, once the agent's review has finished: which of the
         agent's findings they keep (numbered from 1) and their own. With none of either the round is clean;
@@ -1156,15 +1437,52 @@ def create_app(
             submitted,
         )
 
-    @app.post("/v1/tasks/{task_id}/reviews/{round_no}/proceed", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/reviews/{round_no}/proceed",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Ends the review's wait for you, so the fix run starts on the findings left.",
+                (
+                    "send round two's findings to be fixed",
+                    "fix round one's findings now",
+                    "go on with round three's findings",
+                ),
+                takes={"task_id": spoken.Input.task(), "round_no": spoken.Input.number()},
+            )
+        ),
+    )
     def proceed_review(task_id: str, round_no: int, who: Caller = Depends(caller)) -> dict:
         """End the wait on a held review now: its fix run starts with the findings not dismissed, or, with
         none left, the round counts as clean."""
-        task = review_word(task_id, f"proceed:{round_no}", who)
+        task = review_word(task_id, f"proceed:{round_no}", who, round_no)
         events.emit("review_proceeded", {"round": round_no}, task_id=task_id, actor=who.actor)
         return row(task)
 
-    @app.post("/v1/tasks/{task_id}/budget", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/budget",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Checks a task held for budget again, and goes on if the budget allows. It can raise the limit to an amount, or end the task.",
+                (
+                    "check the task's budget again",
+                    "raise the task's spend limit",
+                    "end the task held for budget",
+                ),
+                takes={
+                    "task_id": spoken.Input.task(),
+                    "action": spoken.Input.choice(
+                        spoken.Choice(("raise", "carry on", "check again"), "raise"),
+                        spoken.Choice(("end", "stop"), "end"),
+                    ),
+                    "max_usd": spoken.Input.amount(),
+                },
+                at_once=True,
+                asks_first={"action": ("end",)},
+            )
+        ),
+    )
     def budget(task_id: str, body: BudgetIn, who: Caller = Depends(caller)) -> dict:
         """An operator's answer to a task held for budget: raise its spend limit (or carry on, when its goal's
         budget was raised) or end it. The scheduler hands the answer to the task's workflow."""
@@ -1176,7 +1494,14 @@ def create_app(
         events.emit("budget_decision", decided, task_id=task_id, actor=who.actor)
         return row(task)
 
-    @app.get("/v1/tasks/{task_id}/workflow-change")
+    @app.get(
+        "/v1/tasks/{task_id}/workflow-change",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "The task's page shows the workflow change with its files and digest, too long to read aloud."
+            )
+        ),
+    )
     def workflow_change(task_id: str, who: Caller = Depends(caller)) -> dict:
         """The change to the repo's workflow files that the task's push waits with: its digest, the files and
         the whole change. 404 when it waits with none."""
@@ -1187,7 +1512,13 @@ def create_app(
             raise errors.NotThere("the task has no workflow change waiting for approval. Reload the page")
         return change
 
-    @app.post("/v1/tasks/{task_id}/workflow-change/approve", status_code=202)
+    @app.post(
+        "/v1/tasks/{task_id}/workflow-change/approve",
+        status_code=202,
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A person approves the change on the task's page, where they see its files and digest.")
+        ),
+    )
     def approve_workflow_change(task_id: str, body: ApproveIn, who: Caller = Depends(caller)) -> dict:
         """A person approves the change they were shown, by its digest, and the task then pushes it. Only the
         person signed in to the console who can see the task: never an API key or a service's own work, since
@@ -1218,16 +1549,42 @@ def create_app(
             store.mark_delivered(conn, message_id)
         return {"message_id": message_id}
 
-    @app.get("/v1/tasks/{task_id}/reviews")
+    @app.get(
+        "/v1/tasks/{task_id}/reviews",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the task's review rounds, each with its verdict, its findings and what came next.",
+                (
+                    "what did the review of the task say",
+                    "show the task's review rounds",
+                    "how many review rounds has the task had",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def task_reviews(task_id: str, who: Caller = Depends(caller)) -> dict:
         """The task's review rounds on its pull request, oldest first, each with what came next."""
         with app.state.pool.connection() as conn:
             task = visible(store.get(conn, task_id), who)
         with inbound.reading("the task's events", "Reload to try again"):
             recorded = pages.every(events.read, task_id=task_id, event_type=",".join(reviews.SHOWN_EVENT_TYPES))
-        return {"task_id": task_id, "rounds": reviews.rounds(task, recorded)}
+        return {"task_id": task_id, "rounds": reviews.shown(task, recorded)}
 
-    @app.get("/v1/performance")
+    @app.get(
+        "/v1/performance",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says how tasks did over the last days: how long they ran, what they cost and how often they merged.",
+                (
+                    "how are tasks performing",
+                    "show the task performance",
+                    "how fast do tasks finish",
+                ),
+                takes={"days": spoken.Input.number()},
+            )
+        ),
+    )
     def performance_numbers(
         days: int = Query(30, ge=1, le=365),
         first: date | None = Query(default=None, alias="from"),
@@ -1268,7 +1625,12 @@ def create_app(
             "leaderboard": leaderboard.board(mine["average"], numbers["tasks"]),
         }
 
-    @app.get("/v1/performance/series")
+    @app.get(
+        "/v1/performance/series",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It feeds a chart of each figure over a range, which a spoken answer cannot show.")
+        ),
+    )
     def performance_series(
         first: date = Query(alias="from"),
         last: date = Query(alias="to"),
@@ -1292,7 +1654,20 @@ def create_app(
             goals, types = store.goals_of(conn, sorted(mine))
         return performance.series(recorded, goals, since, until, types, bucket)
 
-    @app.get("/v1/reviewers")
+    @app.get(
+        "/v1/reviewers",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists each reviewing model with the rounds it reviewed and how its findings held up.",
+                (
+                    "how are the reviewers doing",
+                    "which reviewer finds the most",
+                    "show the reviewers table",
+                ),
+                takes={"days": spoken.Input.number()},
+            )
+        ),
+    )
     def reviewers_table(days: int = Query(30, ge=1, le=365), who: Caller = Depends(caller)) -> dict:
         """How each reviewer's findings turned out over the last `days`: rounds, findings, fixed, not fixed,
         dismissed and never judged, and what its review runs cost (tasks/reviewers.py). Read from the events, and
@@ -1309,7 +1684,20 @@ def create_app(
             "reviewers": reviewers.table([e for e in recorded if e.get("task_id") in mine], since, until),
         }
 
-    @app.get("/v1/tasks/{task_id}/spend")
+    @app.get(
+        "/v1/tasks/{task_id}/spend",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Says where the task's money went: each run's cost, and the total against the task's spend limit.",
+                (
+                    "what did the task cost",
+                    "how much has the task spent",
+                    "show the spend of the task",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def task_spend(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Where the task's money went: each of its runs with its kind, turns, tokens and cost, oldest first,
         and their totals against the task's spend limit. Only for whoever sees its goal's spend (store.get_spend)."""
@@ -1325,7 +1713,20 @@ def create_app(
             "totals": spend.totals(rows, spend.writing(recorded)),
         }
 
-    @app.post("/v1/tasks/{task_id}/clear")
+    @app.post(
+        "/v1/tasks/{task_id}/clear",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Marks the task done if its pull request merged, and cancels it if not. The pull request stays on GitHub.",
+                (
+                    "clear the task",
+                    "take the task off the list",
+                    "clear this finished task",
+                ),
+                takes={"task_id": spoken.Input.task()},
+            )
+        ),
+    )
     def clear(task_id: str, who: Caller = Depends(caller)) -> dict:
         """Take a ready or review_unresolved task off the list: closed when its pull request merged, as the
         merge's recorded event shows, else canceled. The pull request on GitHub is left as it is. Only a merge of
@@ -1385,9 +1786,14 @@ def create_app(
         return await noted.started(events, lambda: driven(task_id, body, who))
 
     def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
+        with app.state.pool.connection() as conn:
+            found = store.get(conn, task_id)
+        seen = _seen(body.seen) or Seen.of(found)
+        waits = refreshing.ahead(found, body.action, person=False)
         with app.state.pool.connection() as conn, conn.transaction():
+            start = checked.check(conn, task_id, body.action, stops.MUXXY, seen)
             task, previous = store.drive(
-                conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
+                conn, start, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart, waits
             )
             # A start over is new work, which nobody has read. Its author asked for none of it, so nothing counts as
             # withdrawn.
@@ -1419,6 +1825,18 @@ def create_app(
             tell_stop(task_id, stop, "waits", who.actor)
         return task
 
+    @app.post("/v1/tasks/{task_id}/text")
+    def take_text(task_id: str, body: TextIn, who: Caller = Depends(service_only)) -> dict:
+        """Give a task that is not running its issue's text as it is now, for its next run (planner/refresh.py). 409 for
+        one that moved since the planner read it, and for one that runs or has closed."""
+        given = body.model_dump(exclude={"seen", "paths"})
+        with app.state.pool.connection() as conn:
+            text = store.IssueText(**given, paths=body.paths or [])
+            task, stop = store.take_text(conn, task_id, Seen.of(body.seen.model_dump()), text)
+        if stop is not None:
+            tell_stop(task_id, stop, "new_words", who.actor)
+        return task
+
     @app.post("/v1/tasks/{task_id}/pull_stands")
     def pull_stands(task_id: str, body: PullStandsIn, who: Caller = Depends(service_only)) -> dict:
         """Keep where a parked task's pull request stands, as the planner's sweep saw it. It tells nobody: only a later
@@ -1427,7 +1845,12 @@ def create_app(
             pull = stops.Commits(body.pull_head, body.work_sha)
             return {"kept": store.pull_stands(conn, task_id, body.pr_url, pull)}
 
-    @app.post("/v1/tasks/{task_id}/pressed")
+    @app.post(
+        "/v1/tasks/{task_id}/pressed",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("The console notes a step it just opened for a person. It is no request.")
+        ),
+    )
     def pressed(task_id: str, body: PressedIn, who: Caller = Depends(caller)) -> dict:
         """Note a step a person pressed that starts the task later, as the console opens the page it leads to. 409 for a
         task that is not stopped."""
@@ -1457,7 +1880,12 @@ def create_app(
         tell_stop(task_id, stop, "splitting" if body.action == "start" else "split_ended", who.actor)
         return {"stop": str(stop), "splitting_id": attempt}
 
-    @app.post("/v1/stops/fixed")
+    @app.post(
+        "/v1/stops/fixed",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin marks an error fixed on the System health page, which lists the error's key.")
+        ),
+    )
     def fixed(body: FixedIn, who: Caller = Depends(caller)) -> dict:
         """A sysadmin says that what caused an error is fixed, for every task it stopped, whoever's they are. Answers
         with those tasks."""
@@ -1473,7 +1901,7 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:
-        settable = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts"}
+        settable = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts", "waits_on"}
         fields = {k: v for k, v in body.model_dump().items() if k in settable and v is not None}
         with app.state.pool.connection() as conn:
             before = store.get(conn, task_id)
@@ -1481,7 +1909,7 @@ def create_app(
                 ended = stops.Ended(body.ended_by) if body.ended_by else None
                 pull = stops.Commits(body.pull_head, body.work_sha) if body.pull_head and body.work_sha else None
                 task, previous = store.set_status(
-                    conn, task_id, body.status, body.reason, body.only_from, ended, pull, **fields
+                    conn, task_id, body.status, body.reason, body.only_from, ended, pull, _seen(body.seen), **fields
                 )
                 task, waits = approving.parked(conn, task)
                 # Its pull request was closed on GitHub, or its cancel ended its run.

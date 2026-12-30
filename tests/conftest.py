@@ -128,12 +128,26 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 @pytest.fixture
 def model_catalog(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A subset of Gateway 3.3.0's offline export, without unrelated models or detailed pricing."""
+    """A subset of Gateway 3.3.0's offline export, with the deployment's providers set up."""
     from meta_harness.config import catalog
 
+    for setting in catalog.PROVIDER_KEYS.values():
+        monkeypatch.setenv(setting.name, "test-provider-key")
     kept = catalog.parse(json.loads((Path(__file__).parent / "config/gateway_catalog.json").read_text()))
     monkeypatch.setattr(catalog, "current", lambda conn=None: kept)
     return kept
+
+
+@pytest.fixture
+def extra_model_providers(monkeypatch: pytest.MonkeyPatch, model_catalog: Any) -> None:
+    """Simulate a deployment with extra providers to test their classifier and embedding rules."""
+    from meta_harness import environment
+    from meta_harness.config import catalog
+
+    for provider in ("bedrock", "openai-compatible", "voyage"):
+        monkeypatch.setitem(
+            catalog.PROVIDER_KEYS, provider, environment.Setting("TEST_PROVIDER_KEY", "test", secret=True)
+        )
 
 
 @pytest.fixture(autouse=True)
@@ -178,6 +192,19 @@ def no_goal_is_on_muxxys_own_repo(monkeypatch):
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: "")
     # A deployment that cannot name its repo holds every repo's merge once there is a Muxxy dev (muxxy_devs.is_own).
     monkeypatch.setattr(muxxy_devs, "any_dev", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def issues_let_tasks_start(monkeypatch):
+    """The planner lets every task start with the text it has, unless the test says what a task's issue says now: a
+    start in the Task API asks the planner, and no test calls another service (tasks/refreshing.py)."""
+    from meta_harness.tasks import refreshing
+
+    monkeypatch.setattr(refreshing, "ask", lambda task_id, anew, person: dict(GOES))
+
+
+# What the planner answers of a task whose issue holds nothing (planner/refresh.py Found).
+GOES = {"state": "go", "why": "", "waits": [], "written": False}
 
 
 @pytest.fixture(autouse=True)

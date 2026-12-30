@@ -127,8 +127,15 @@ const EMBEDDING = "openai:text-embedding-3-small";
 const VOICE = "openai-realtime:voice";
 const CATALOG = {
   read_at: NOW, service_version: "3.4.0", library_version: "4.24.0",
-  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions"].map((name) => ({
-    name, provider: name.startsWith("claude:") ? "anthropic" : "openai", engine: name.split(":")[0], model: name.split(":")[1] ?? "",
+  provider_setup: {
+    anthropic: { configured: true, setting: "ANTHROPIC_API_KEY" },
+    openai: { configured: true, setting: "OPENAI_API_KEY" },
+    google: { configured: false, setting: "GOOGLE_GEMINI_API_KEY" },
+    bedrock: { configured: false, setting: null },
+  },
+  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions", "gemini:example", "bedrock:example"].map((name) => ({
+    name, provider: name.startsWith("claude:") ? "anthropic" : name.startsWith("gemini:") ? "google" : name.startsWith("bedrock:") ? "bedrock" : "openai",
+    engine: name.split(":")[0], model: name.split(":")[1] ?? "",
     kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
     standing: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
     input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
@@ -159,10 +166,10 @@ const AI_MODELS = {
 };
 const AI_MODEL_JOBS = {
   jobs: [
-    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: false },
+    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: true },
     { key: "pr_review", name: "Review a pull request", does: "Reads a task's pull request and gives a verdict with findings.", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
-    { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },
+    { key: "similar_goals", name: "Search goals", does: "Turns a search and each goal's title and description into numbers, to find the goals closest in meaning", tool: "", fallback: false, optional: false, many: false },
   ].map((job) => ({ ...job, catalog: job.key === "similar_goals" ? "embedding" : "completions" })),
   to_replace: [{ model: CATALOG.models[2], used_by: ["Report on work", "the classifiers"], choices: [CATALOG.models[1], CATALOG.models[0]] }],
 };
@@ -444,7 +451,7 @@ const SCALE = {
   by_servers: { rows: [0, 1, 2].map(scaleCost), now: scaleCost(2), pick: 1, other_per_month: 188.48, unpriced: "" },
 };
 
-// The Performance page's key numbers, each goal's cost, and the goals New goal showed as similar.
+// The Performance page's key numbers and each goal's cost.
 function performance(q: URLSearchParams) {
   const both = (average: number, median: number, count: number) => ({ average, median, count });
   return {
@@ -460,7 +467,6 @@ const GOAL_COSTS = {
     { goal_id: "g-2", title: "Held stalled goal", status: "stalled", total: 12, parts: { planning: 2, task: 10 } },
   ],
 };
-const SIMILAR = { cutoff: 0.82, model: EMBEDDING, shown: [{ goal_id: "g-2", title: "Held stalled goal", score: 0.87, answer: "started anyway", new_goal_id: "g-1", by: "operator@example.com", at: NOW }] };
 
 // The goal types as the planner serves them, each with its card in New goal's step 1.
 const GOAL_TYPES = [
@@ -494,6 +500,9 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/me/keys") return { enabled: true, keys: [{ provider: "anthropic", name: "Anthropic", set: true, needed: true, hint: "", set_at: NOW }] };
   if (path === "/v1/github/connection") return { enabled: true, why_off: null, state: "connected", connected: true, login: "operator", scopes: "repo", workflows: true, connected_at: NOW, owners: [] };
   if (path === "/v1/repos/reachable") return { repos: [], owners: [], chosen: [], stale: false, why: null };
+  if (path === "/v1/me/connections") return { connections: [] };
+  // Settings shows the address an AI app connects at.
+  if (path === "/auth/config") return { google_client_id: null, mcp_address: "https://muxxy.example.com/mcp" };
   if (/^\/v1\/tasks\/t-\d\/spend$/.test(path)) return { task_id: "t-1", max_usd: "10.00", runs: [], totals: { usd: "0.00", by_kind: {}, runs: 0, turns: 0, input_tokens: 0, cached_input_tokens: 0, output_tokens: 0 } };
   if (path === "/v1/trackers") return { trackers: [] };
   // The locale every page writes numbers, money and dates in (components/DisplayLocale.tsx).
@@ -541,7 +550,6 @@ export function answer(world: World, url: URL): unknown {
     const running = gone.length ? [{ task_id: "t-2", title: "Held unresolved task", repo: "o/r", status: "review_unresolved", pr_url: "https://github.com/o/r/pull/8" }] : [];
     return { removed: gone, added: repos.filter((r) => r !== "o/r"), running, not_started: [], plan: "now", why: null, planning_usd: "5.00", refused: repos.length ? [] : ["a goal needs at least one repo: pick one"] };
   }
-  if (path === "/v1/goals/similar/shown") return SIMILAR;
   if (path === "/v1/performance") return performance(q);
   if (path === "/v1/costs") return costs(q);
   if (path === "/v1/costs/goals") return { from: q.get("from"), to: q.get("to"), ...GOAL_COSTS };
@@ -583,16 +591,6 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/goals/g-1/removed") return { goal_id: "g-1", issues: [] };
   if (path === "/v1/limits") return { max_parallel: 4, max_sandboxes: 8 };
   if (path === "/v1/repos/health") return repos(world);
-  if (path === "/v1/chatroom/room") return { revision: 1, categories: ["Performance"], agents_available: false, enabled: false, agents: [] };
-  if (path === "/v1/chatroom/entries") {
-    const post = {
-      id: "post", root_id: "post", parent_id: null, seq: 1, at: NOW, repo_id: "github:1", repo_name: "o/r",
-      subject: "Exporting large reports", topic: "Streaming", category: "Performance", kind: "proposal",
-      text: "Write each row as soon as it is ready.", alternative: "Collect the rows before writing the file.",
-      why: "A large report can use all the server's memory.", state: "open", verdict_choices: ["accept", "decline"],
-    };
-    return { entries: world === "empty" ? [] : [post], through: 1, before: null, newer_count: 0, thread_seq: 1, revision: 1 };
-  }
   if (path === "/v1/repos") return { repos: world === "empty" ? [] : [{ name: "o/r" }] };
   if (path === "/v1/activity") {
     return world === "empty"

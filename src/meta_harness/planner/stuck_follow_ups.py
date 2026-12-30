@@ -15,6 +15,7 @@ An issue in a project with no pick-up status is left out: it has no status to mo
 follow-up filing (planner.filing, key `follow-ups:`) can be moved or closed here.
 """
 
+from meta_harness import spoken
 import asyncio
 import logging
 from typing import Any, Callable
@@ -129,17 +130,43 @@ async def close(tracker: Any, ref: str) -> dict:
 def register(app: FastAPI, operator: Callable[..., str], tracker: Any) -> None:
     """Adds the routes."""
 
-    @app.get("/v1/trackers/stuck-follow-ups")
+    @app.get(
+        "/v1/trackers/stuck-follow-ups",
+        openapi_extra=spoken.route(
+            spoken.Spoken(
+                "Lists the open follow-up issues that sit outside their project's pick-up status.",
+                (
+                    "which follow-ups are stuck",
+                    "list the stuck follow-ups",
+                    "show stuck follow-up issues",
+                ),
+            )
+        ),
+    )
     async def stuck_follow_ups(who: str = Depends(operator)) -> dict:
         """The open follow-up issues outside their project's pick-up status."""
         return await stuck(tracker)
 
-    @app.post("/v1/trackers/stuck-follow-ups/{ref:path}/ready")
+    @app.post(
+        "/v1/trackers/stuck-follow-ups/{ref:path}/ready",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It takes an issue ref with a path in it, and the Tasks page's stuck follow-ups list has the button."
+            )
+        ),
+    )
     async def make_ready(ref: str, who: str = Depends(operator)) -> dict:
         """Moves one to its pick-up status. 502 with the tracker's reason when it refuses."""
         return await move(tracker, ref)
 
-    @app.post("/v1/trackers/stuck-follow-ups/{ref:path}/close")
+    @app.post(
+        "/v1/trackers/stuck-follow-ups/{ref:path}/close",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It takes an issue ref with a path in it, and the Tasks page's stuck follow-ups list has the button."
+            )
+        ),
+    )
     async def close_unplanned(ref: str, who: str = Depends(operator)) -> dict:
         """Closes one as work that will not be done. 502 with the tracker's reason when it refuses."""
         return await close(tracker, ref)

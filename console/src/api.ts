@@ -19,7 +19,7 @@ import { keysApi } from "./features/keys/api";
 import { speechApi } from "./features/speech/api";
 import { narrativesApi } from "./features/narratives/api";
 import { celebrateApi } from "./features/celebrate/api";
-import { chatroomApi } from "./features/chatroom/api";
+import { connectApi } from "./features/connect/api";
 
 // No page calls the service itself: it shows a described read with useData and runs a described send with
 // useAction (data.test.tsx), so `call` stays here.
@@ -156,6 +156,8 @@ export interface Goal {
   max_parallel?: number | null;
   priority: number;
   created_by: string;
+  // The connected app they created it through, by the name it gave itself; null when they did it in Muxxy.
+  created_by_app?: string | null;
   // Who owns the goal, by email, and by the name the Goals page's User column shows: their first name, else their
   // email, or Sysadmin for a goal no person owns.
   owner?: string;
@@ -245,8 +247,8 @@ export function goalTitle(goal: Pick<Goal, "title" | "statement">): string {
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
-// What a goal's status is shown from: a goal row, or a goal in a short list (search, similar goals, a repo's goals, a
-// goal started from What's left), which the planner serves with when it started, how it ended and the words for that.
+// What a goal's status is shown from: a goal row, or a goal in a short list (search, a repo's goals, a goal
+// started from What's left), which the planner serves with when it started, how it ended and the words for that.
 export type GoalShown = Pick<Goal, "status"> & Partial<Pick<Goal, "started_at" | "ending" | "ending_said">>;
 
 // The status a goal shows: one that stopped after a stage shows how it ended, as the planner serves it (`ending`), and
@@ -416,7 +418,7 @@ export interface TaskApproval {
 export interface TaskHold {
   reason: string;
   // system_parallel: every sandbox the task policy's max_parallel allows is in use (the name is older than the slots).
-  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "kill_switch" | "draining" | "start_failed";
+  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "issue" | "kill_switch" | "draining" | "start_failed";
   since: string;
   last_checked: string;
   detail: Record<string, unknown>;
@@ -592,7 +594,7 @@ export const api = {
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
   // Read before anyone is signed in, when no stream is open.
-  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null }>("/auth/config", { on: [] }),
+  authConfig: () => read<{ google_client_id: string | null; version?: string; commit?: string | null; mcp_address?: string | null }>("/auth/config", { on: [] }),
   signIn: (credential: string) =>
     send<{ identity: string }>("/auth/google", { method: "POST", body: JSON.stringify({ credential }) }, { changes: [{ kinds: ["account"] }] }),
   signOut: () => send<{ signed_out: boolean }>("/auth/logout", { method: "POST" }, {}),
@@ -664,7 +666,7 @@ export const api = {
   ...speechApi,
   ...narrativesApi,
   ...celebrateApi,
-  ...chatroomApi,
+  ...connectApi,
 };
 
 // One server-sent-event stream for many tasks: the event service's tail, filtered by task ids.

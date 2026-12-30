@@ -1,24 +1,29 @@
-import { useState, type ReactNode } from "react";
-import { Alert, Button, Code, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
+import { useMemo, useState, type ReactNode } from "react";
+import { Alert, Button, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { useAction, type Run } from "../../action";
+import { CodeBlock, DiffBlock } from "../../code/Code";
+import type { DiffLine } from "../../code/diff";
+import { JSON_CODE } from "../../code/languages";
 import { ActionButton } from "../../components/ActionButton";
+import { number } from "../../display";
 import { describeChanges, lineDiff } from "./staging";
 
 // The bar above a kind's view while changes are staged: how many, against which version, and the way to
 // drop them or to review and save them as the next version.
-export function StagedBar(props: { count: number; version: number; onDiscard: () => void; onReview: () => void; help?: ReactNode }) {
+export function StagedBar(props: { count: number; version: number; onEdit: () => void; onDiscard: () => void; onReview: () => void; help?: ReactNode }) {
   return (
     // Stays in view while the page scrolls, under the header: an edit far down the page is still plainly unsaved.
     <Paper withBorder p="sm" mb="md" data-testid="staged-bar" style={{ borderColor: "var(--mantine-color-yellow-5)", position: "sticky", top: 64, zIndex: 5, background: "var(--mantine-color-body)" }}>
       <Group justify="space-between" wrap="wrap" gap="sm">
         <Stack gap={0}>
           <Text size="sm" fw={600}>
-            {props.count} {props.count === 1 ? "change" : "changes"} not saved yet
+            {number(props.count)} {props.count === 1 ? "change" : "changes"} not saved yet
           </Text>
-          <Text size="sm" c="dimmed">Nothing changes until you press Review and save. These are changes to version {props.version}.</Text>
+          <Text size="sm" c="dimmed">Version {number(props.version)} stays active until you save this draft as version {number(props.version + 1)}.</Text>
         </Stack>
         <Group gap="xs">
+          <Button size="xs" variant="default" onClick={props.onEdit}>Edit draft JSON</Button>
           <Button size="xs" variant="default" leftSection={<IconTrash size={14} />} onClick={props.onDiscard}>Discard</Button>
           <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} onClick={props.onReview}>Review and save</Button>
           {props.help}
@@ -26,6 +31,20 @@ export function StagedBar(props: { count: number; version: number; onDiscard: ()
       </Group>
     </Paper>
   );
+}
+
+// The lines of two documents that differ, each with the two around it that do not. Lines with others left out between
+// them are in hunks of their own.
+function changedLines(before: string, after: string): DiffLine[] {
+  const all = lineDiff(before, after);
+  let hunk = 0;
+  return all.flatMap(({ sign, text }, i): DiffLine[] => {
+    if (sign === " " && all.slice(Math.max(0, i - 2), i + 3).every((line) => line.sign === " ")) {
+      hunk++;
+      return [];
+    }
+    return [{ kind: sign === "+" ? "add" : sign === "-" ? "del" : "ctx", mark: `${sign} `, text, language: JSON_CODE, hunk }];
+  });
 }
 
 // The review before a save: the staged changes as a diff against the active version, and the note the
@@ -36,19 +55,21 @@ export function ReviewDialog(props: {
   after: Record<string, any>;
   onClose: () => void;
   // Saves the changes with the note, its send through `run`. The page closes the review once it is saved.
-  onSave: (run: Run, note: string) => Promise<unknown>;
+  note: string;
+  onNote: (value: string) => void;
+  onSave: (run: Run) => Promise<unknown>;
   // Why the service refused the save, when it did: shown here, with the dialog still open on the changes.
   reasons?: string[];
   blocked?: string;
   help?: ReactNode;
 }) {
-  const [note, setNote] = useState("");
-  const [json, setJson] = useState(false);
+  const [json, setJson] = useState<"changes" | "draft" | null>(null);
   const saving = useAction();
   const changes = describeChanges(props.before, props.after);
-  const lines = lineDiff(JSON.stringify(props.before, null, 2), JSON.stringify(props.after, null, 2));
+  const draft = json ? JSON.stringify(props.after, null, 2) : "";
+  const lines = useMemo(() => (json === "changes" ? changedLines(JSON.stringify(props.before, null, 2), draft) : []), [json, props.before, draft]);
   return (
-    <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${props.version + 1}`} size="xl">
+    <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${number(props.version + 1)}`} size="xl">
       <Stack gap="md">
         {(props.reasons ?? []).length > 0 && (
           <Alert color="red" title="Not saved: Muxxy refused this version" data-testid="review-refused">
@@ -56,31 +77,35 @@ export function ReviewDialog(props: {
             <Text size="sm" mt="xs">Go back to editing, fix each problem listed above, and save again. Your changes are still here.</Text>
           </Alert>
         )}
-        <Text size="sm">Your changes to version {props.version}, the active version:</Text>
+        <Text size="sm">Changes in this draft compared with active version {number(props.version)}:</Text>
         <ScrollArea.Autosize mah="35vh">
           <List size="sm" spacing={4} data-testid="review-changes">
             {changes.map((c) => <List.Item key={c}>{c}</List.Item>)}
           </List>
         </ScrollArea.Autosize>
-        <div>
-          <Button size="compact-xs" variant="subtle" onClick={() => setJson(!json)}>{json ? "Hide the JSON" : "Show the JSON"}</Button>
-        </div>
+        <Group gap="xs">
+          <Button size="xs" variant="default" aria-expanded={json === "draft"} onClick={() => setJson(json === "draft" ? null : "draft")}>
+            {json === "draft" ? "Hide draft JSON" : "Show draft JSON"}
+          </Button>
+          <Button size="xs" variant="default" aria-expanded={json === "changes"} onClick={() => setJson(json === "changes" ? null : "changes")}>
+            {json === "changes" ? "Hide JSON changes" : "Compare JSON"}
+          </Button>
+        </Group>
         {json && (
-          <ScrollArea.Autosize mah="35vh">
-            <Code block>
-              {lines
-                .filter((l, i, all) => l.sign !== " " || all.slice(Math.max(0, i - 2), i + 3).some((x) => x.sign !== " "))
-                .map((l) => `${l.sign} ${l.text}`)
-                .join("\n")}
-            </Code>
-          </ScrollArea.Autosize>
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>{json === "draft" ? "Current draft: everything you're about to save." :
+              `Changes from version ${number(props.version)}: − removed from the saved version, + added to your draft. Unmarked lines are unchanged.`}</Text>
+            <ScrollArea.Autosize mah="35vh">
+              {json === "draft" ? <CodeBlock language={JSON_CODE} text={draft} /> : <DiffBlock lines={lines} />}
+            </ScrollArea.Autosize>
+          </Stack>
         )}
-        <TextInput label="Note" description="Shown in the version history." value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+        <TextInput label="Note" description="Shown in the version history." value={props.note} onChange={(e) => props.onNote(e.currentTarget.value)} />
         {props.blocked && <Alert color="yellow">{props.blocked}</Alert>}
         <Group justify="flex-end" align="flex-start">
           <Button variant="default" disabled={saving.busy} onClick={props.onClose}>Back to editing</Button>
-          <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={(run) => props.onSave(run, note)}>
-            Save as version {props.version + 1}
+          <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={props.onSave}>
+            Save as version {number(props.version + 1)}
           </ActionButton>
           {props.help}
         </Group>
@@ -125,7 +150,7 @@ export function JsonDialog(props: {
       <Stack gap="md">
         <JsonInput
           label="JSON"
-          description="Apply adds this JSON to your unsaved changes. Nothing changes until you press Review and save."
+          description="This is your current draft, including unsaved edits. Apply updates the draft. Review and save makes it active."
           value={text}
           onChange={(v) => {
             setText(v);

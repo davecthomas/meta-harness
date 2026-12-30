@@ -39,7 +39,7 @@ OWNER_EXCEPTIONS = {
 # for who may see a goal, and row_rules.py sets the same rule on the tables themselves.
 ALLOWED = {
     "owners.py": 8,
-    "row_rules.py": 56,
+    "row_rules.py": 51,
 }
 # The files that keep a table's name alone, outside a query, with how many.
 ALLOWED_NAMES = {

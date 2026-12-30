@@ -21,6 +21,7 @@ this one held. An issue_released event is sent for each hold that stays lifted, 
 """
 
 from collections.abc import Awaitable, Callable
+from meta_harness import spoken
 import asyncio
 import logging
 from typing import Any
@@ -118,7 +119,14 @@ def register(
         restored = await asyncio.to_thread(settle, goal_id, ref, lifted, who, bool(said))
         return ([*said, plan_holds.kept(ref)] if restored else said), restored
 
-    @app.post("/v1/goals/{goal_id}/issues/{ref:path}/plan-again")
+    @app.post(
+        "/v1/goals/{goal_id}/issues/{ref:path}/plan-again",
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "It takes an issue ref with a path in it, and the goal page's Plan again button on a held issue does it."
+            )
+        ),
+    )
     async def plan_issue_again(goal_id: str, ref: str, who: str = Depends(operator)) -> dict:
         """Lift the hold of an issue left for a person and plan the goal again. 404 for a goal or issue that is
         not there, 409 for an issue not held for a person in this goal, a goal that has ended, or one that
