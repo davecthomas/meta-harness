@@ -34,8 +34,9 @@ from decimal import Decimal
 from typing import Any
 
 import httpx
+import psycopg
 
-from meta_harness import ai, errors, inbound, owners, passes, prompts
+from meta_harness import access, ai, errors, inbound, owners, passes, prompts
 from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
 from meta_harness import talk_frames
 from meta_harness import work as works
@@ -76,11 +77,20 @@ COMMANDS_WITHIN = 2.0
 REOPENS = 1
 # How many of the last things said a reopened conversation goes on from.
 REMEMBERED = 40
+# How often an open conversation checks that the person still has the access and role it opened with, and how many
+# consecutive database errors end it.
+ACCESS_CHECK_SECONDS = 1.0
+ACCESS_CHECK_FAILURES = 3
+ACCESS_RETRY_SECONDS = 0.1
 # What the person reads for each way a conversation ends that needs no more words (talk_frames.py names them).
 SAYS = {
     YOU: "You ended the conversation.",
     TIME: "The conversation reached its time limit. Press Talk with Muxxy to start another.",
     QUIET: "The conversation ended after a long silence. Press Talk with Muxxy to start another.",
+}
+REVOKED_SAYS = {
+    access.Revoked.DEPROVISIONED: "Your access to Muxxy ended. Ask an admin if you still need it.",
+    access.Revoked.DEMOTED: "Your role changed. Reload the page and press Talk with Muxxy to start another.",
 }
 ENDED_BY_MODEL = "The model ended the conversation. Press Talk with Muxxy to start another."
 BROKE = "Muxxy could not go on with the conversation. Press Talk with Muxxy to start another."
@@ -146,10 +156,19 @@ class _Held:
     heard: bool = False
     # Which of the model's turns answers what the person last said, for the model's side open now.
     turns: talk_turns.Turns = field(default_factory=talk_turns.Turns)
+    # Database pool for checking that the person's access and role still hold; None in tests without a database.
+    pool: Any = None
+    guard: access.Guard = field(init=False)
+    revoked: access.Revoked | None = None
 
     def __post_init__(self) -> None:
         self.conversation = self.session.conversation
-        self.console = talk_actions.Console(functools.partial(_to, self.person))
+        self.console = talk_actions.Console(functools.partial(_to, self.person), allowed=self.allowed)
+        self.guard = access.Guard(self.work.for_user, self.work.role)
+
+    async def allowed(self) -> bool:
+        """Whether the person still has the access and role the conversation opened with, asked just before a change."""
+        return not await _check_revoked(self)
 
     def spoke(self, words: str | None = None) -> None:
         """Notes that the person has said something: a command may run, and what Muxxy does next has its line.
@@ -159,12 +178,103 @@ class _Held:
         self.turns.spoke()
 
 
+def _open_access(held: _Held) -> access.Revoked | None:
+    if held.pool is None or not held.guard.user:
+        return None
+    with held.pool.connection() as conn:
+        now = held.guard.open(conn)
+    if now is access.Standing.DEPROVISIONED:
+        return access.Revoked.DEPROVISIONED
+    if now is access.Standing.DEMOTED:
+        return access.Revoked.DEMOTED
+    return None
+
+
+def _revoked_now(held: _Held) -> access.Revoked | None:
+    if held.pool is None or not held.guard.user:
+        return None
+    with held.pool.connection() as conn:
+        return held.guard.revoked(conn)
+
+
+def _mark_revoked(held: _Held, revoked: access.Revoked) -> None:
+    held.revoked = revoked
+    held.reason, held.says = OFF, REVOKED_SAYS[revoked]
+
+
+def _access_error() -> errors.OutsideError:
+    return errors.OutsideError("Muxxy could not check your access.", "Press Talk with Muxxy again.")
+
+
+async def _run_access_check(held: _Held, fn: Callable[[_Held], access.Revoked | None]) -> access.Revoked | None:
+    """Runs one access check, retrying transient database errors before failing closed."""
+    for attempt in range(1, ACCESS_CHECK_FAILURES + 1):
+        try:
+            return await asyncio.to_thread(fn, held)
+        except psycopg.Error as err:
+            if attempt >= ACCESS_CHECK_FAILURES:
+                raise _access_error() from err
+            log.warning(
+                "talk: access check for %s failed (try %d of %d): %s",
+                held.guard.user,
+                attempt,
+                ACCESS_CHECK_FAILURES,
+                err,
+                extra={"problem": "outside"},
+            )
+            await asyncio.sleep(ACCESS_RETRY_SECONDS * attempt)
+    return None
+
+
+async def _check_revoked(held: _Held) -> bool:
+    """Checks whether this conversation's access was revoked; marks the ending when it was."""
+    if held.revoked is not None:
+        return True
+    if held.pool is None or not held.guard.user:
+        return False
+    revoked = await _run_access_check(held, _revoked_now)
+    if revoked is None:
+        return False
+    _mark_revoked(held, revoked)
+    return True
+
+
+async def _watch_access(held: _Held) -> None:
+    """Ends an open conversation promptly if the person is deprovisioned or demoted from admin."""
+    failures = 0
+    while True:
+        await asyncio.sleep(ACCESS_CHECK_SECONDS)
+        if held.revoked is not None:
+            return
+        try:
+            revoked = await asyncio.to_thread(_revoked_now, held)
+        except psycopg.Error as err:
+            failures += 1
+            log.warning(
+                "talk: access check for %s failed (%d of %d): %s",
+                held.guard.user,
+                failures,
+                ACCESS_CHECK_FAILURES,
+                err,
+                extra={"problem": "outside"},
+            )
+            if failures >= ACCESS_CHECK_FAILURES:
+                raise _access_error() from err
+            continue
+        failures = 0
+        if revoked is not None:
+            _mark_revoked(held, revoked)
+            return
+
+
 async def _to(person: inbound.Socket, kind: str, **fields: Any) -> None:
     await person.send(json.dumps({"type": kind, **fields}))
 
 
 async def _taken(held: _Held, frame: str | bytes) -> bool:
     """Takes one frame the person sent. False when it ends the conversation."""
+    if held.revoked is not None:
+        return False
     talk = held.talk
     try:
         if isinstance(frame, bytes):
@@ -184,8 +294,12 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
         elif kind == "form":
             held.console.shows(sent.get("form"))
         elif kind in ("opened", "filled"):
+            if await _check_revoked(held):
+                return False
             talk_actions.answered(held.console, sent)
         elif kind == "text" and talk is not None and str(sent.get("text") or "").strip():
+            if await _check_revoked(held):
+                return False
             # Words typed or a suggestion pressed, such as Yes: the person has spoken.
             held.spoke(str(sent["text"]))
             await talk.send({"type": "text", "text": str(sent["text"]).strip()[:MAX_TEXT]})
@@ -284,6 +398,9 @@ async def _runs(held: _Held, talk: ai.Conversation, call: dict[str, Any], name: 
     """Answers one call to a tool that runs beside the model's frames."""
     took = talk_tools.Took()
     result, failed = await tool(call.get("input"), took)
+    if held.revoked is not None:
+        # The conversation is ending: neither the model nor the page is told more.
+        return
     try:
         await _answered(held, talk, call, name, result, failed, took)
     except ai.AiError:
@@ -315,6 +432,8 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                 await talk.send({"type": "text", "text": OPENING})
                 held.greeted.set()
         elif kind == "tool_call":
+            if await _check_revoked(held):
+                return
             # What the person said led to a call, and the call's own line says what Muxxy understood.
             held.heard = False
             held.turns.call()
@@ -333,6 +452,8 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
             if kind == "user_speech_started":
                 held.turns.speaking()
             elif kind == "user_speech_ended":
+                if await _check_revoked(held):
+                    return
                 held.spoke()
             elif kind == "turn_end" and held.turns.ended():
                 # A question the person answered without a yes is over.
@@ -343,6 +464,8 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                     line = talk_lines.replied(held.conversation)
                     await _understood(held, line)
             if kind == "transcript" and frame.get("final") and frame.get("role") == "user":
+                if await _check_revoked(held):
+                    return
                 # An answer's words, which the planner reads for itself before a question's command runs.
                 held.console.hears(str(frame.get("text") or ""))
             if kind == "transcript" and frame.get("final") and str(frame.get("text") or "").strip():
@@ -357,6 +480,8 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
     if not here:
         held.reason = YOU
         return
+    if await _check_revoked(held):
+        return
     system, tools = instructions(), [*talk_tools.schemas(), talk_actions.OPEN_SCHEMA, talk_form.FORM_SCHEMA]
     mine = works.current()
     # What the person sends is read from the first opening to the end, across every opening after it.
@@ -370,26 +495,51 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
                     # This copy's own conversation: its frames run wherever the person's socket is.
                     up = up or passes.awaited("talk: what the person sends", _from_person(held, first), everywhere=True)
                     down = passes.awaited("talk: what the model sends", _from_model(held, talk), everywhere=True)
+                    watch = (
+                        passes.awaited("talk: check access", _watch_access(held), everywhere=True)
+                        if held.pool is not None and held.guard.user
+                        else None
+                    )
+                    active = {up, down} | ({watch} if watch is not None else set())
                     try:
-                        await asyncio.wait({up, down}, return_when=asyncio.FIRST_COMPLETED)
-                        if down.done():
+                        await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+                        if watch is not None and watch.done():
+                            watch.result()
+                        elif down.done():
                             down.result()
-                        else:
+                        elif not held.revoked:
+                            up.result()
                             # The person ended it or left. Leaving the block ends the model's side.
                             held.reason = YOU
                     finally:
+                        # Stop forwarding to the gateway before `talk.__aexit__` waits for its closing report.
+                        held.talk = None
                         # A call still under way has no model to answer: the console's word on it is dropped.
-                        await passes.ended(down, *held.runs)
+                        if held.revoked is not None:
+                            await passes.ended(up, down, watch, *held.runs)
+                        else:
+                            await passes.ended(down, watch, *held.runs)
             except ai.AiError as err:
+                if held.revoked is not None:
+                    return
                 # Lost with no word from the gateway: open it again before the person is told.
-                if err.status is None and held.opened and tries_left and up is not None and not up.done():
+                if (
+                    err.status is None
+                    and held.opened
+                    and tries_left
+                    and up is not None
+                    and not up.done()
+                    and not await _check_revoked(held)
+                ):
                     continue
+                if held.revoked is not None:
+                    return
                 raise
             finally:
                 # After the block, which reads the gateway's last report of what it cost.
                 held.talk = None
                 held.usd += talk.usd
-            if talk.stopped is not None:
+            if held.revoked is None and talk.stopped is not None:
                 held.reason, held.says = LIMIT, errors.told(talk.stopped, "WS", held.person.path)[1]
             return
     finally:
@@ -402,13 +552,17 @@ async def hold(
     model: str,
     can: dict[str, Any],
     transport: httpx.AsyncBaseTransport | None = None,
+    pool: Any = None,
 ) -> None:
     """Runs one conversation on a person's socket and closes it. model: the Talk with Muxxy job's, "" when it
     has none. can: whether the person may talk (`talk_api.standing`). Every way it ends is told to the person in
     one `ended` frame: why, in a sentence that says what to do, and what it cost."""
-    held = _Held(person, session)
+    held = _Held(person, session, pool=pool)
     try:
-        if model and not can.get("enabled"):
+        initial = await _run_access_check(held, _open_access) if held.pool is not None and held.guard.user else None
+        if initial is not None:
+            _mark_revoked(held, initial)
+        elif model and not can.get("enabled"):
             held.reason, held.says = OFF, needs_key(can)
         else:
             if session.catalog is not None:

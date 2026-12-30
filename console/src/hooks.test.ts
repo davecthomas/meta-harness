@@ -71,3 +71,22 @@ test("the stream opens on the edge's address with a ticket, and reopens from the
     "https://edge.run.app/v1/events/tail?task_id=t-1&from_position=12&ticket=ticket-2",
   );
 });
+
+test("useEventStream stops reconnecting when the stream ticket is refused with 403", async () => {
+  let tickets = 0;
+  vi.stubGlobal("EventSource", FakeEventSource);
+  vi.stubGlobal("fetch", () => {
+    tickets += 1;
+    return Promise.resolve(new Response(JSON.stringify({ detail: "not allowed" }), { status: 403 }));
+  });
+  vi.useFakeTimers();
+
+  const { result } = renderHook(() => useEventStream(["t-1"], 10, () => {}));
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(tickets).toBe(1);
+  expect(FakeEventSource.opened).toHaveLength(0);
+  expect(result.current).toBe("idle");
+});
