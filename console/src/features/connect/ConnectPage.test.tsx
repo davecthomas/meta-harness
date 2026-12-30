@@ -80,7 +80,10 @@ test.each([
   edge({ "/v1/me/settings": () => respond({ planner: { repos: [], auto_merge: false, autonomy } }) });
   show();
 
-  await waitFor(() => expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toContain(says));
+  const items = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+  await waitFor(() => expect(items()).toContain(says));
+  // An app may merge only for a person whose saved mode merges with nobody asked.
+  expect(items().includes("Merge a pull request that waits for you")).toBe(autonomy === "yolo" || autonomy === "full");
   // The saved mode is the one setting: the page has no switch of its own.
   expect(screen.queryByRole("switch")).toBeNull();
 });

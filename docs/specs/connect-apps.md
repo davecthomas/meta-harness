@@ -198,8 +198,8 @@ The console sends none and behaves as before.
 requests by itself at a level above the saved one. The tool refuses and links to the goal in Muxxy.
 
 **The limit we accept.** Muxxy cannot tell a person's yes from an app's own decision. An app with its prompts turned
-off can approve a plan by itself. The budget caps what it spends. A person still merges each pull request, unless they
-saved Assertive or YOLO.
+off can approve a plan by itself. The budget caps what it spends. A person still merges each pull request in Muxxy,
+unless they saved Assertive or YOLO.
 
 A task the app adds or rewrites with `edit_plan` raises no question about loosening a guard, since only a planning run
 asks those. The same is true of an edit on the Plan tab today. The review of the pull request and the person who merges
@@ -213,8 +213,18 @@ it are what catch it.
 
 It passes on what the goal's Board shows: the planner's `GET /v1/goals/{goal_id}/issues`, where `planner/board.py`
 decides each task's column and line. So a chat and the Board say the same. What needs the person comes first. The tool
-only reads. Muxxy cannot message a chat, so the person asks again or the app checks. To retry, answer or merge, the
-person opens the task's link in Muxxy.
+only reads. Muxxy cannot message a chat, so the person asks again or the app checks. To retry or answer, the person
+opens the task's link in Muxxy. Part 4 covers merging.
+
+## Part 4: merge a pull request
+
+| Tool | What it does |
+|---|---|
+| `merge_pull_request` | Presses Merge on one task's pull request |
+
+It works only for a person who saved Assertive or YOLO for new goals, and only where Needs you offers them that Merge
+now. Muxxy cannot check that the person said yes in the chat, so it relies on the mode they saved. A change to Muxxy's
+own repo that waits for an approval is read and approved in Muxxy. The press is sent once.
 
 ## Decisions for the builder to keep
 

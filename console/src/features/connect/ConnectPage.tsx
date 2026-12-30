@@ -67,6 +67,7 @@ export function ConnectPage() {
                 {mode && <>, <b>{AUTONOMY[mode].label}</b></>}
                 {mode && mergesItself(mode) && ", where Muxxy merges pull requests without asking you"}
               </List.Item>
+              {mode && mergesItself(mode) && <List.Item>Merge a pull request that waits for you</List.Item>}
             </List>
           </div>
           <Group gap="sm" align="flex-start" aria-busy={action.busy || undefined}>

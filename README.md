@@ -514,7 +514,7 @@ same address.
 
 Your browser opens Muxxy. Sign in with Google and press **Allow**. There is no key to copy.
 
-The server gives an app these eight tools:
+The server gives an app these nine tools:
 
 | Tool | What it does | Can it spend money? |
 |---|---|---|
@@ -526,6 +526,7 @@ The server gives an app these eight tools:
 | `plan_again` | Has Muxxy plan the goal again, with a note on what to change | Yes, for the planning run |
 | `approve_plan` | Approves a plan, which starts the work | Yes, up to the goal's budget |
 | `get_progress` | Shows where each task stands, its pull request and why it stopped | No |
+| `merge_pull_request` | Merges a task's pull request where Muxxy offers you a Merge. Works when your saved mode is Assertive or YOLO | No |
 
 An app can't spend more than your saved budget on a goal, and it creates at most 10 goals in
 24 hours. It works in the mode you saved for new goals in Settings: Chill, Standard, Assertive or
