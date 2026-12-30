@@ -11,7 +11,7 @@ from click.testing import CliRunner
 
 from meta_harness import ai, cli, spend
 from meta_harness.planner import talk_catalog, talk_phrases
-from meta_harness.planner.similar_goals import cosine
+from meta_harness.planner.goal_search import cosine
 
 WORDS = ["pause", "cost", "goal", "retry"]
 PAUSE = {"id": "POST /pause", "phrases": ["pause {goal}", "pause the goal"]}
