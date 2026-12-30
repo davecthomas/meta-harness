@@ -2,15 +2,15 @@
 
 ## What the operator sees
 
-Open **Needs attention** to see current problems that require a decision. Each card answers:
-What failed? How often? What still fails? Why do I need to act? What would remove this card?
+Open **Needs attention** to see current problems that require a decision.
+Use the existing card to say what failed, when it last happened and what the person needs to do.
 
 Suppose a page took five seconds to load once. Over the next six hours all 20 reads took less than 500 ms.
 Move the warning to **Expired** and say why. If nobody tried the page again, keep it in **Watching** for now.
 If slow reads continue and a sysadmin must act, explain the decision in **Needs attention**.
 
 This spec changes how Muxxy opens, ranks, expires and acts on System Health problems across all services.
-It proposes one decision service inside the planner. The thresholds below are starting values for a trial.
+One decision service inside the planner owns the rules. The new freshness rules need no sysadmin configuration.
 
 ## Why the current list grows
 
@@ -34,9 +34,9 @@ Only the planner turns observations into problems. A producer never tells an ope
 
 - `health/policy.py` owns the registry of signal types and the pure function
   `decide(evidence, previous, policy, as_of) -> Decision`. Each type supplies its measurements and rules there.
-  The function reads no clock, database, environment, model or network. Live decisions, replay and preview call it.
+  The function reads no clock, database, environment, model or network. Live decisions, replay and the existing priority preview call it.
 - `health/service.py` gathers facts, runs the policy, groups related decisions and commits the result.
-  It reassesses on new evidence, operator choices, config changes, repair changes and elapsed deadlines.
+  It reassesses on new evidence, operator choices, config changes, policy releases, repair changes and elapsed deadlines.
   Check due decisions at least once a minute even when no events arrive. Never wait on goals, trackers or models in that pass.
   Run remote checks separately. Give each decision a validity deadline: the next rule boundary or coverage deadline, whichever comes first.
 - `health/store.py` owns persistence. Save the decision, evidence position and pending change notification in one transaction.
@@ -183,7 +183,7 @@ Publish minute totals and the coverage boundary to the event service. Never use 
   Show one source problem, never an alert per quiet route. Reconcile delayed records and revise affected minutes.
   For long streams count the response start once. Match the platform record when the stream closes.
 - Check the probe and reconciliation deadlines separately. Expected delay at either stage does not mean missing data.
-  These deadlines replace the continuous-source lag rule for the edge. Show both boundaries on the card.
+  These deadlines replace the continuous-source lag rule for the edge. Record both boundaries for replay.
   Verify log volume, read cost, probe cost and late arrival rates in the trial. Do not switch if request matching is unreliable.
 
 ## Slow reads
@@ -207,7 +207,7 @@ weight = 2 ^ (-age / 120)
 slow share = sum(weight * slow reads) / sum(weight * total reads)
 ```
 
-An empty denominator gives no rate. Show raw counts alongside the weighted share.
+An empty denominator gives no rate. Keep raw counts and the weighted share in the decision record.
 Count distinct five-minute UTC intervals containing a slow read. Require five minutes between first and last slow reads within each test window.
 Include only completed minutes. Incomplete minutes cannot satisfy the test.
 
@@ -217,7 +217,7 @@ Include only completed minutes. Incomplete minutes cannot satisfy the test.
 - **Active, short test:** in the last 15 minutes, at least ten reads, at least 50% slow by count and two affected intervals.
   Either test suffices. This catches a sustained slowdown after hours of fast traffic.
 - **High:** the short test passes, or the six-hour test passes with at least ten reads, 25% weighted slow share and three affected intervals.
-  A single extreme duration stays visible in the details. It cannot prove persistence.
+  Keep a single extreme duration in the evidence. It cannot prove persistence.
 - **Demotion:** if no high rule holds, return to normal while Active. If no active rule holds, return to Watching.
   Decay alone cannot reduce a ratio when traffic stops. Only the weekly rule or direct impact can extend Active beyond one quiet hour.
 - **Expired:** six hours without a slow read or availability failure and at least ten eligible reads in that window means recovered.
@@ -291,14 +291,14 @@ Normal is the starting priority for an active problem. Use the highest matching 
   or confirms at least three independent units currently blocked by the same Muxxy fault.
   Confirmed unreconciled event loss is also critical. Notify a sysadmin immediately.
 - **High:** one confirmed blocked unit, a continuous coverage failure, two missed scheduled checks, a confirmed regression, the weekly repeat rule,
-  or the slow-read high rule. For active generic defects and shared patterns, also use the existing `high.*` settings:
-  20 independent failures or three affected units in 24 hours, or six hours of continuing failure.
+  or the slow-read high rule. For active generic defects and shared patterns, also use the existing `high.*` settings.
+  Their defaults are 20 independent failures or three affected units in 24 hours, or six hours of continuing failure.
   Measure the latest run from first to last qualifying failure with no gap over two hours. Silence cannot raise a defect's priority.
 - **Normal:** any other active problem. A setup action can need a person at normal priority.
 
 A direct block opens Active immediately at the matching level. A fresh owner check releases that override when the block ends.
 Recompute from remaining evidence. Remove the extra day at high priority. Never promote from an old count alone.
-Neither a severity change nor a config change grants permission to spend, merge, reopen or start a fix.
+A change in severity, configuration or policy grants no permission to spend, merge, reopen or start a fix.
 
 ## What needs a person
 
@@ -373,42 +373,22 @@ Count a confirmed regression once per deployment. Reopen only for a current regr
 For a weekly repeat alone, require a person's decision even when it qualifies as a regression.
 Keep the existing human hold before any new fix. A pre-deploy sample, a single watch signal and an old verdict cannot reopen an issue.
 
-## Configuration and explanations
+## Defaults for the new rules
 
-Extend the versioned `system_health` document and **Configuration > System health**. Keep the existing filing settings
-and `high.*` keys. One typed schema supplies shipped defaults, allowed ranges, units, descriptions and validation to all readers.
-The policy registry links each rule ID to its fields. No client keeps a second default.
+Keep **Configuration > System health** as it is, including the priority preview, suggestions, filing and tracker settings.
+Continue to honor saved `high.per_day`, `high.spread` and `high.hours` values. Keep their existing defaults, validation and edit history.
 
-- Expose the latency cutoff, both windows, half-life, recent interval, minimum reads, affected intervals, elapsed spread,
-  slow shares, recovery sample, quiet limits and grouping count. Seed the cutoff from the existing `MH_EDGE_SLOW_READ_SECONDS` value once.
-  A cutoff change starts a new measurement version. Never compare counts gathered under different cutoffs.
-- Expose recurrence, spread, duration, quiet limits and check deadlines by signal family.
-  Include the weekly window count, required windows, slow fraction, six-hour review period and verification duration.
-  Reuse the latency entry share and recovery sample for verification. Show probe cadence and settlement allowance.
-  The number of required windows cannot exceed the number retained.
-  Show fixed safety rules read-only with their reasons. No editable formula, raw query or model prompt.
-- Require finite positive durations, positive whole counts and percentages in `(0, 100]`.
-  Require the recent interval and half-life to fit the observation window. High thresholds cannot be lower than entry thresholds.
-  Recovery cannot precede the end of the recent interval. The idle limit cannot precede recovery.
-  Reject impossible interval counts, unknown keys and windows longer than retained evidence.
-- Validate on save and startup. Older documents inherit new defaults. Reject invalid edits with field-level reasons.
-  On unreadable policy, keep the last valid version visible, flag the setting and suspend new automated work.
-  Without a valid version, serve Unknown and the settings remedy. Never silently widen automation.
+Ship only the new rules' defaults in `health/policy.py`. Keep them out of the sysadmin settings, preview, API and voice commands.
+Reuse the same latency limits for detection and verification. Leave the edge's existing logging setting alone.
 
-Extend the current health preview to compare the saved and draft policies against the same frozen evidence and clock.
-Show which episodes would open, escalate, lose priority, expire or change their ask. Include before and after values,
-missing samples and the reason for each difference. If a changed cutoff cannot be replayed, say which measurements are missing.
-Preview saves nothing, calls no model and starts no work. A sysadmin can save or roll back through normal config history.
-Record who changed what and when. Reevaluate on activation. Require fresh qualifying evidence before a policy change starts automatic work.
+Change a new default through a pull request. Replay both versions against the same observations and clock without starting work or sending notices.
+Report which problems the change would miss, how quickly it detects confirmed blocks and how often expired problems return.
+Include the reason for the change and a regression test. If a new cutoff needs measurements the records lack, collect them before switching.
+Never combine counts from different measurement versions.
 
-Each card explains the winning rule, its inputs and the next condition that can change it. For example:
-
-> 12 of 30 reads exceeded 500 ms in six hours. Recent reads count more. The weighted share is 42%.
-> High starts at 25% with at least ten reads and three affected intervals. Four intervals had slow reads.
-> This route has no weekly repeat or blocked work. After an hour without a slow read, it moves to Watching.
-
-Show the policy version, last valid failure, latest check, coverage time, excluded observations and next evaluation.
-Link to the matching field for a sysadmin. Use shared display helpers. Keep raw messages, task details and settings behind current access rules.
+Store the rule version, inputs, reason and next deadline with each decision for replay.
+Reevaluate on release. Require fresh qualifying evidence before any newly eligible automatic work starts.
+An operator sees the result in plain language, for example: "The task list is slow again. Decide whether to file an issue."
 
 ## Replace the other decision paths
 
@@ -422,13 +402,12 @@ Link to the matching field for a sysadmin. Use shared display helpers. Keep raw 
   Keep historical notices as history. Suppress obsolete action buttons.
 - `health/filing.py`, `assess.py`, `summary.py`, `verifying.py`, `goals.py` and the planner's self-healing paths
   consume the service's permission for new work. They report outcomes. They never infer freshness from issue state.
-- `planner/health_api.py` serves the decision on existing reads. Add episode ID, revision, freshness, current and peak severity,
-  reason code, evidence summary, policy version, timestamps and permitted actions. Keep legacy fields as projections during rollout.
+- `planner/health_api.py` serves the decision on existing reads. Return episode ID, revision, freshness, current severity,
+  reason, observed facts, timestamps and permitted actions. Keep legacy fields as projections during rollout.
   `applies` means Active. Never map Unknown to a verified recovery.
-- `HealthPage`, `HealthFilters`, `healthQuery`, `HealthCard`, `HealthBrief`, `HealthEvents` and `SystemHealthView` render server answers.
-  Offer Needs attention, Active, Watching, Unknown, Expired, Dismissed and All. Preserve links and search.
-  Replace All open's current test for absence of dismissal. Expired includes time, reason, history and any later episode.
-  Remove stale priority badges. Keep repair progress and operator choices accessible after expiry.
+- Keep the existing Health page, search and links. Add only **Expired** to its existing view filter.
+  Exclude expired rows from All open. Keep the time and reason in history. Show missing evidence as Unknown on the existing card.
+  Health, Needs you and Inbox use the same server decision. Remove stale badges and actions. Keep repair history accessible.
 
 Register new event versions beside old ones. Publish changes to `health` and `needs` when a decision changes,
 including timer-only transitions. A raw observation never triggers a notification by itself.
@@ -523,7 +502,7 @@ A recurrence alone does not establish a missed incident.
 
 ### Move readers and commands during the trial
 
-Ship the policy preview and explanations, then the Health filters, shared actions and notification readers.
+Move existing Health, Needs you and notification readers to the shared decision. Keep the current priority controls and preview intact.
 Move command handlers in separate PRs for filing, tracker retries, scheduling and run starts.
 Keep all changes behind the same generation switch. Test each handler with stale commands and duplicate deliveries.
 Rehearse the cleanup and rollback against a frozen copy. Run an adversarial review before switching.
@@ -569,7 +548,9 @@ Cover exact boundaries and both sides, including:
   Lose the Temporal answer after acceptance. Recover the original attempt without starting a second one.
 - A normal suggestion with an old `unsure` verdict, a dismissed recurrence, a failed repair and an expired issue with a live tracker label.
   Verify that stale presses, retries, voice and automatic work cannot start a fix.
-- A policy preview and live evaluation at the same instant give identical decisions. Test rollback and invalid settings.
+- Offline replay and live evaluation at the same instant give identical decisions. Test a default change and rollback.
+  Verify that the existing priority preview and saved `high.*` overrides still work. Preserve all existing settings on save and restore.
+  Check that no sysadmin control exposes or overrides the new defaults.
   Verify timer-only updates in every view, history retention and an expired member beside an active member of the same cause.
 - Seed old alerts, a duplicate summary, a live setup fault, an unresolved repair, a permanent dismissal and unrelated Inbox entries.
   Interrupt cleanup, resume twice and rebuild caches. Introduce a new block and a user choice between preview and switch.
@@ -583,4 +564,4 @@ Paths: src/meta_harness/health, src/meta_harness/problems.py, src/meta_harness/e
 src/meta_harness/stop_steps, src/meta_harness/supervisor,
 src/meta_harness/planner, src/meta_harness/tasks, src/meta_harness/scheduler, src/meta_harness/run_service, src/meta_harness/clients.py,
 src/meta_harness/config, src/meta_harness/signals.py, src/meta_harness/row_rules.py, deploy,
-src/meta_harness/environment.py, config/system_health.json, console/src, tests, docs/technical-design.md
+src/meta_harness/environment.py, console/src, tests, docs/technical-design.md
