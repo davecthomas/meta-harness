@@ -9,8 +9,8 @@ ready, as it takes in any issue that joined after it. An issue a plan decided on
 and is only sized (`sized`).
 
 An issue the builder could not complete or size goes on as it reads, and waits for a plan like any other: the
-planning run decides on it and fills in what it lacks. The builder then leaves it alone until its text changes
-(issue_builder.take_in).
+planning run decides on it and fills in what it lacks. So does one whose tracker did not accept a section, or whose
+drafted text a check stopped. The builder then leaves it alone until its text changes (issue_builder.take_in).
 
 One too large whose split failed, or that Muxxy may not split, waits (`size`) for a person's Split or Run as one task.
 Muxxy splits an issue itself at most the task policy's `remedies.auto_split` tries (supervisor/too_large.py), each one
@@ -137,9 +137,9 @@ async def made_ready(
     result: Any,
 ) -> Issue | None:
     """Makes ready an issue no plan of the goal decided on, as the module says. Returns the issue as it reads now,
-    for the goal to go on with, also when it could not be completed or sized; None when it is held, split, or no
-    longer the goal's, and its turn ends here. RESULT (sweep.SweepResult) gets the issue among those held or split,
-    and an error that stopped it."""
+    for the goal to go on with, also when it could not be completed or sized; None when it is held, split, its split
+    was cut short, or it is no longer the goal's, and its turn ends here. RESULT (sweep.SweepResult) gets the issue
+    among those held or split, and an error that cut its split short."""
     link = link or {}
     known = link.get("sizing") if link.get("size") and not edited_since(link.get("sizing") or {}, issue) else None
     if known is not None and not await _split_due(link, issue):
@@ -175,23 +175,12 @@ async def made_ready(
     except issue_builder.Incomplete as err:
         # Its planning run fills in what it lacks, so it goes on to its plan as it reads.
         if err.paid:
-            log.warning(
-                "could not make %s ready as goal %s took it in: %s",
-                issue.ref,
-                goal["id"],
-                err.reason,
-                extra={"problem": "outside"},
-            )
+            _not_ready(goal, issue, err)
         return issue
     except (TrackerError, outbound.Blocked) as err:
+        # Its split was cut short: the next sweep goes on with it.
         await _let_go(goal, issue, claimed, created, events)
-        log.warning(
-            "could not make %s ready as goal %s took it in: %s",
-            issue.ref,
-            goal["id"],
-            err,
-            extra={"problem": "outside"},
-        )
+        _not_ready(goal, issue, err)
         result.errors.append(f"{issue.ref}: {err}")
         return None
     except BaseException:
@@ -206,9 +195,10 @@ async def made_ready(
         # A person split it as the builder made its parts: theirs stands.
         result.held.append(issue.ref)
         return None
-    if taken.added:
-        # What it says now: the sections it was given, as the tracker wrote them.
-        issue = await tracker.read(issue.ref)
+    if taken.unwritten is not None:
+        _not_ready(goal, issue, taken.unwritten)
+    # What it says now: the sections it was given, as the tracker wrote them.
+    issue = taken.now or issue
     saved = await _saved(goal, issue, taken, events)
     if saved is None:
         return None
@@ -235,17 +225,24 @@ async def finish(goal: dict, issue: Issue, link: dict, tracker: Any, events: Any
         taken = await issue_builder.take_in(_draft(goal, issue), tracker, events, filed_by, claim=held)
     except (TrackerError, outbound.Blocked) as err:
         told(events, goal["id"], issue.ref, created, BY)
-        log.warning(
-            "could not make %s ready as goal %s took it in: %s",
-            issue.ref,
-            goal["id"],
-            err,
-            extra={"problem": "outside"},
-        )
+        _not_ready(goal, issue, err)
         result.errors.append(f"{issue.ref}: {err}")
         return
     if taken.parts:
         await _split_done(goal, issue, created, tracker, events, result)
+
+
+def _not_ready(goal: dict, issue: Issue, err: TrackerError | outbound.Blocked) -> None:
+    """Logs why the builder did not make the issue ready. The record carries the error, so System health reads from it
+    whether another system failed, a setting is wrong or Muxxy is."""
+    log.warning(
+        "could not make %s ready as goal %s took it in: %s",
+        issue.ref,
+        goal["id"],
+        err.reason if isinstance(err, issue_builder.Incomplete) else err,
+        exc_info=err,
+        extra={"problem": "outside"},
+    )
 
 
 async def _split_due(link: dict, issue: Issue) -> bool:
@@ -269,13 +266,7 @@ async def _too_large(
     else:
         reason = f"it is too large for one run, and Muxxy could not split it: {unsplit.reason}. Press Split, or Run as one task"
     if unsplit is not None and unsplit.paid:
-        log.warning(
-            "could not make %s ready as goal %s took it in: %s",
-            issue.ref,
-            goal["id"],
-            unsplit.reason,
-            extra={"problem": "outside"},
-        )
+        _not_ready(goal, issue, unsplit)
         remedy = _remedy(goal, issue, await asyncio.to_thread(_tried, issue.ref))
         last = remedy["try"] >= remedy["of"]
         await too_large.recorded(

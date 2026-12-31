@@ -76,8 +76,8 @@ def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any])
         return None
     if not held:
         return None
-    # One that joined after the plan waits for Plan again, which Muxxy presses itself for a goal that asks nobody,
-    # and one the issue builder could not make ready yet waits for its next try (taking_in.py).
+    # One that joined after the plan waits for Plan again, which Muxxy presses itself for a goal that asks nobody. So
+    # does one an earlier release held as not made ready, from the next sweep on (taking_in.py).
     kept = ("access", "after_plan", "person", "gaps")
     return None if link.get("held_reason") and failures.hold_of(link) in kept else held
 

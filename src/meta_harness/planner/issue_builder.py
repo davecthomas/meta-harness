@@ -46,7 +46,8 @@ task (epics.without).
 `take_in` runs the same steps, in place, on an issue a person wrote that a goal takes in (taking_in.py): what it
 lacks is drafted as in (a) and written into the issue, it is sized as in (b), and one too large for one run is split
 as in (c) into parts filed as above, each recorded by the caller before its move. Once it could not be completed or
-sized, its goal's planning run fills in what it lacks, and `take_in` pays for no other try while its text is the same.
+sized, or a section could not be written into it, its goal's planning run fills in what it lacks, and `take_in` pays
+for no other try and writes nothing into it while its text is the same.
 `take_in` with `complete=False` only sizes it, for an issue whose plan decided on it.
 
 `write` raises only when no issue was made for the part it was at. Once the tracker has made one, nothing after raises
@@ -100,7 +101,7 @@ LARGE = "large"
 # each part's title, body and what was kept as it was made ready; `filing` once its parts are being filed.
 SPLIT = "split"
 # The steps of making a draft ready, as a filing's `not_completed` names the one that failed.
-COMPLETE, SIZE, SPLITTING = "complete", "size", "split"
+COMPLETE, SIZE, SPLITTING, WRITE = "complete", "size", "split", "write"
 
 
 class Incomplete(TrackerError):
@@ -457,8 +458,10 @@ class TakenIn:
     # The sizing paid for now, for the caller to record once the link keeps it (sizing.emit_sized); None when an
     # earlier try's was used.
     paid: sizing.Sized | None = None
-    # The parts written into the issue (completing.PARTS).
-    added: tuple[str, ...] = ()
+    # The issue as it reads after the builder wrote into it; None when it wrote nothing, or could not read it again.
+    now: Issue | None = None
+    # What kept a section from being written into it now: the tracker did not accept it, or a check stopped its text.
+    unwritten: TrackerError | outbound.Blocked | None = None
     # The issues it was split into, in order, when it was too large for one run.
     parts: tuple[Any, ...] = ()
     # Why an issue too large for one run was not split, when its split failed.
@@ -489,13 +492,16 @@ async def take_in(
     wrote into it what the plan added. What the builder paid for is kept on the draft's filing, so a later try pays
     for nothing twice.
 
+    Once a step failed, nothing more is paid for or written while the issue's text is the same: its goal's planning
+    run completes it, and reads the text the builder leaves alone. A section that could not be written is returned
+    (`unwritten`), with the sizing. The ones before it stay.
+
     Raises:
-        Incomplete: What the issue lacks could not be drafted, or it could not be sized, now or on an earlier try.
-            Nothing was written, and with COMPLETE nothing more is paid for while the issue's text is the same: its
-            goal's planning run completes it, and reads the text the builder leaves alone.
-        TrackerError: The tracker refused a section or a part. What was written stays, and the next try goes on
+        Incomplete: What the issue lacks could not be drafted, a check stopped the draft, or the issue could not be
+            sized, now or on an earlier try. Nothing was written.
+        TrackerError: The tracker refused a part of its split. The parts before it stay, and the next try goes on
             from there.
-        outbound.Blocked: A text could not be checked for credentials.
+        outbound.Blocked: A check stopped a text of its split.
     """
     permit = await _permit(draft)
     with authorization.working(permit) if permit else nullcontext():
@@ -536,8 +542,55 @@ async def _take_in(
                 parts = await _file_split(draft, kept.values["drafted"][SPLIT], kept, writer, events, filed)
                 return TakenIn(sized, done.paid, parts=parts)
             return TakenIn(sized, done.paid)
-    added = await write_sections(writer, draft.ref, _sections(draft.body, done.added), signed_in(draft.goal_id))
-    return TakenIn(sized, done.paid, added=tuple(added), unsplit=unsplit)
+    return await _completed_in_place(draft, done.added, TakenIn(sized, done.paid, unsplit=unsplit), kept, writer)
+
+
+async def _completed_in_place(draft: Draft, parts: dict[str, str], taken: TakenIn, kept: _Kept, writer: Any) -> TakenIn:
+    """TAKEN, once the PARTS drafted for the issue a goal took in are written into it as sections. After a section that
+    could not be written, none is written again while the issue's text is the same (`_waiting`), and its sizing says
+    it lacks the part. One whose split failed is held for its size and has no plan to come: that try is what its
+    filing keeps, so a section is tried again with it."""
+    sections = _sections(draft.body, parts)
+    if not sections:
+        return taken
+    planned = taken.unsplit is None
+    text, when = copies.text_hash(draft.title, draft.body), datetime.now(UTC)
+    if planned and _waiting(kept, WRITE, text, when, planned):
+        return replace(taken, sized=_lacking(taken.sized, sections, draft.body))
+    stopped = None
+    try:
+        await write_sections(writer, draft.ref, sections, signed_in(draft.goal_id))
+    except (TrackerError, outbound.Blocked) as err:
+        stopped = err
+    now = await _reads(writer, draft.ref)
+    if stopped is None:
+        return replace(taken, now=now)
+    # Kept for the text as it reads now: the tracker may have taken a section before the one that failed.
+    left = now or draft
+    if planned:
+        text = copies.text_hash(left.title, left.body)
+        await _failed(kept, WRITE, text, stopped.what, stopped.do, when)
+    return replace(taken, sized=_lacking(taken.sized, sections, left.body), now=now, unwritten=stopped)
+
+
+def _lacking(sized: dict[str, Any] | None, sections: list[tuple[str, str]], body: str) -> dict[str, Any] | None:
+    """A sizing of an issue with SECTIONS in it, as one of the issue whose BODY has not got them all: the part of each
+    it has not is among what it lacks."""
+    if sized is None:
+        return None
+    absent = {heading for heading, _ in sections if not has_section(body, heading)}
+    lacks = {part for part, headings in completing.HEADINGS.items() if absent & set(headings)} | set(sized["missing"])
+    return {**sized, "missing": [part for part in completing.PARTS if part in lacks]}
+
+
+async def _reads(writer: Any, ref: str) -> Issue | None:
+    """The issue as its tracker has it once the builder wrote into it. None when it cannot be read: its goal goes on
+    with the text it had, and the next sweep reads it."""
+    try:
+        return await writer.read(ref)
+    except TrackerError as err:
+        log.warning("could not read %s again after writing into it: %s", ref, err, extra={"problem": "outside"})
+        return None
 
 
 async def _filing(kept: _Kept) -> None:
@@ -646,14 +699,20 @@ async def _completed(
     False it is only sized.
 
     Raises:
-        Incomplete: What the draft lacks could not be drafted, or it could not be sized.
+        Incomplete: What the draft lacks could not be drafted, or it could not be sized. A sizing paid for before
+            that is recorded here, since no caller is given it.
     """
     lacks = issue_text.lacking(acceptance_checks(draft.body), issue_paths(draft.body)) if complete else []
     added = await _drafted(draft, draft.body, lacks, kept, where, events, name)
     body = _with(draft.body, added)
     sized, paid = await _sized(draft, body, kept, events, name, sizer, planned=complete and bool(draft.ref))
     if complete and sized is not None and OUTCOME in sized.get("missing", []):
-        outcome = await _drafted(draft, body, [OUTCOME], kept, where, events, name)
+        try:
+            outcome = await _drafted(draft, body, [OUTCOME], kept, where, events, name)
+        except BaseException:
+            if paid is not None:
+                sizing.emit_sized(events, draft.ref, draft.goal_id, paid)
+            raise
         body, added = _with(body, outcome), {**added, **outcome}
     return _Completed(body, None if sized is None else {**sized, filings.ADDED: list(added)}, added, paid)
 
@@ -665,7 +724,9 @@ async def _drafted(
     drafted gets the writing pass a model's words get.
 
     Raises:
-        Incomplete: The model could not draft them, now or on a failed try after which none is due (`_waiting`).
+        Incomplete: The model could not draft them, or a check stopped a part drafted for an issue a goal took in, now
+            or on a failed try after which none is due (`_waiting`).
+        outbound.Blocked: A check stopped a part drafted for any other draft.
     """
     have = kept.values["drafted"]
     parts = {part: have[part] for part in lacks if part in have}
@@ -697,12 +758,25 @@ async def _drafted(
                 extra={"problem": "outside"},
             )
         raise _not_filed(name, f"{because} {err.what}", err.do, failed["next_at"], now, err.what) from err
+    stopped = None
     for part, said in drafted.items():
         # A model's words get the writing pass. A draft of a model's words gets it as a whole when it is prepared.
         generated = draft.written == outbound.GENERATED
         if not generated:
             await authorization.before(draft.key)
-        parts[part] = said if generated else str(await checked(said, where, draft.goal_id, events))
+        try:
+            parts[part] = said if generated else str(await checked(said, where, draft.goal_id, events))
+        except outbound.Blocked as err:
+            if not draft.ref:
+                raise
+            stopped = err
+    if stopped is not None:
+        # The parts that passed are kept, since they were paid for. The words stopped may hold a credential.
+        passed = {**kept.values["drafted"], **parts}
+        failed = await _failed(kept, COMPLETE, text, stopped.what, stopped.do, now, drafted=passed)
+        raise _not_filed(
+            name, f"{because} {stopped.what}", stopped.do, failed["next_at"], now, stopped.what
+        ) from stopped
     await kept.keep(drafted={**kept.values["drafted"], **parts}, not_completed=None)
     return parts
 

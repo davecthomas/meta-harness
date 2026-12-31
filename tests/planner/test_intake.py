@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import ai, db, errors, work
 from meta_harness.config import store as config_store
+from meta_harness.outbound import credentials
 from meta_harness.planner import (
     actions,
     intake,
@@ -26,6 +27,7 @@ from meta_harness.planner import (
     watch,
 )
 from meta_harness.planner.service import create_app
+from meta_harness.trackers import TrackerError
 
 from .test_fix_issue import gateway  # noqa: F401
 from .test_goal_changes_waiting import OFF, python_clock_off
@@ -214,31 +216,53 @@ def test_an_issue_that_joins_starts_an_intake_with_no_press_and_the_goal_stays_a
         ("Do it.\n\n## Acceptance checks\n\n- make test", "completing", {"paths": ["src/card.py"]}),
         ("Do it.\n\nPaths: src/card.py", "completing", {"checks": ["make test"]}),
         ("Do it.\n\nPaths: src/card.py\n\n## Acceptance checks\n\n- make test", "sizing", {}),
+        ("Do it.\n\n## Acceptance checks\n\n- make test", "checking", {"paths": ["src/card.py"]}),
+        ("Do it.\n\n## Acceptance checks\n\n- make test", "writing", {"paths": ["src/card.py"]}),
     ],
-    ids=["no paths", "no checks", "not sized"],
+    ids=["no paths", "no checks", "not sized", "draft stopped", "section rejected"],
 )
 def test_an_issue_the_builder_could_not_make_ready_starts_an_intake_whose_plan_fills_in_what_it_lacks(
     client,
     parts,
     gateway,  # noqa: F811
+    monkeypatch,
     body,
     fails,
     adds,
 ):
-    """No step before planning may keep an issue from planning: here each model call the issue builder makes first
-    fails, the completing one with an empty draft, for which completing.draft_fix raises its FixError."""
+    """No step before planning may keep an issue from planning: here each step the issue builder takes first fails. The
+    completing one gets an empty draft, for which completing.draft_fix raises its FixError. Else the model drafts a
+    path, whose check for credentials fails, or whose section the tracker does not accept."""
     events, tracker, tasks = parts
     sizer = client.sizer
-    gateway["answer"] = {"acceptance_checks": [], "paths": [], "testable_outcome": ""}
+    drafted = "docs/guide.md"
+    paths = [drafted] if fails in ("checking", "writing") else []
+    gateway["answer"] = {"acceptance_checks": [], "paths": paths, "testable_outcome": ""}
     sizer.off, sizer.fail = False, fails == "sizing"
+    add_section, redact = tracker.add_section, credentials.redact
+
+    async def add(ref, heading, text):
+        if drafted in text:
+            raise TrackerError("403: Muxxy may not edit it", retryable=False, status=403)
+        await add_section(ref, heading, text)
+
+    def check(text):
+        if drafted in text:
+            raise RuntimeError("bad pattern")
+        return redact(text)
+
+    monkeypatch.setattr(tracker, "add_section", add)
+    if fails == "checking":
+        monkeypatch.setattr(credentials, "enabled", lambda: True)
+        monkeypatch.setattr(credentials, "redact", check)
     label = _label()
     goal = _made(client, label)
 
     ref = _joins(client, tracker, label, body=body)
 
     # A draft the builder cannot use is asked for again within the one call (ai.ASKS).
-    tried = (ai.ASKS, 0) if fails == "completing" else (0, 1)
-    assert (len(gateway["seen"]), len(sizer.calls)) == tried, "it was tried"
+    calls = {"completing": (ai.ASKS, 0), "sizing": (0, 1), "writing": (1, 1)}.get(fails, (1, 0))
+    assert (len(gateway["seen"]), len(sizer.calls)) == calls, "it was tried"
     [run] = _planning(tasks, goal)
     assert _plan_issues(goal) == [ref] and _goal(goal["id"])["plan_task_id"] == run["id"]
     assert (_link(ref)["held_kind"], _link(ref)["held_reason"]) == ("after_plan", intake.HELD)
@@ -246,7 +270,7 @@ def test_an_issue_the_builder_could_not_make_ready_starts_an_intake_whose_plan_f
 
     # A sweep while the run reads the issue pays for nothing more and writes nothing into it.
     _sweep(client, goal)
-    assert (len(gateway["seen"]), len(sizer.calls)) == tried and tracker.issues[ref].body == body
+    assert (len(gateway["seen"]), len(sizer.calls)) == calls and tracker.issues[ref].body == body
 
     _ends(events, run, [("issue_planned", {"ref": ref, "decision": "keep", "reason": "Ready.", **adds})])
     _turn_of_plan(client, goal)
