@@ -579,7 +579,7 @@ def test_a_queued_issue_with_no_task_opens_why_it_waits():
     opens = found["github:o/r#2"]["opens"]
     assert opens["kind"] == "waiting"
     # The panel says it whole, and what comes after; the card's line says only where to look in the graph.
-    assert opens["why"] == "This issue waits on another issue. It starts after that work is done."
+    assert opens["why"] == "This issue waits on another issue. It starts after that work finishes."
     assert found["github:o/r#2"]["says"] == "Waits on 1 issue to its left"
     assert opens["waits_for"] == ["github:o/r#1"]
     assert found["github:o/r#2"]["card"] is True
