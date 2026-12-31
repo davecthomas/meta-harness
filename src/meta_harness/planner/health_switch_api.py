@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import db, inbound, kept, owners, spoken
-from meta_harness.health import comparison, preview, switch
+from meta_harness.health import preview, switch
 from meta_harness.work import Work
 
 PATH = "/v1/sysadmin/health-switch"
@@ -55,12 +55,6 @@ def register(app: FastAPI, calling: Callable[..., Awaitable[inbound.Caller]], ev
             "sources": plan.sources,
             "refusal": plan.refusal,
         }
-
-    @app.get(PATH + "/report", openapi_extra=REVIEW)
-    def report(actor: str = Depends(admin)) -> dict:
-        with db.session(DEPLOYMENT, autocommit=True) as conn, conn.transaction():
-            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            return comparison.report(conn)
 
     @app.post(PATH + "/resolve", openapi_extra=REVIEW)
     def resolve(body: Resolution, actor: str = Depends(admin)) -> dict:

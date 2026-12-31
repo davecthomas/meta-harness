@@ -14,7 +14,6 @@ from pydantic_core import to_jsonable_python
 
 from meta_harness import db, passes
 from meta_harness.health import (
-    continuity,
     decision_store,
     decisions,
     delivery,
@@ -48,7 +47,6 @@ class Inputs:
     routes: dict[str, tuple[policy.RouteEvidence, policy.RouteEvidence]] = field(default_factory=dict)
     route_signatures: dict[str, str] = field(default_factory=dict)
     route_warnings: dict[str, datetime] = field(default_factory=dict)
-    source_spans: continuity.Sources = field(default_factory=continuity.Sources)
 
 
 def _signal(
@@ -175,7 +173,6 @@ def covered(inputs: Inputs, records: list[Record], now: datetime) -> bool:
     """Neither a replay nor a live pass can advance across a gap in the evidence."""
     return (
         inputs.complete
-        and inputs.source_spans.continuous
         and inputs.delivery_ok
         and inputs.reader_at is not None
         and now - timedelta(minutes=5) <= inputs.reader_at <= now
@@ -193,7 +190,7 @@ def commit(
     now: datetime,
 ) -> None:
     """Commit the whole comparison under the generation lock. Never advance past a missing owner or feed."""
-    from meta_harness.health import comparison, fix_feed, trial
+    from meta_harness.health import comparison, fix_feed
 
     records = evaluate(inputs, previous, lines, mode, now)
     for record in records:
@@ -211,11 +208,8 @@ def commit(
     complete = covered(inputs, records, now)
     fix_feed.observe(conn, inputs, records, now)
     if generation.live == "legacy":
-        continuity.save(conn, inputs.source_spans)
         comparison.observe(conn, inputs, records, previous, now, complete, mode=mode)
-    decision_store.finish(
-        conn, now, inputs.reader_at, inputs.delivery_ok, complete, trial_policy=trial.version(lines, mode)
-    )
+    decision_store.finish(conn, now, inputs.reader_at, inputs.delivery_ok, complete)
 
 
 def turn() -> None:

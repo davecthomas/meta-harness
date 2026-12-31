@@ -16,15 +16,15 @@ from meta_harness.health import (
     evidence,
     filing,
     notice_inventory,
+    policy,
     preview,
     problem_inventory,
     repair_inventory,
     service,
     settings,
     store,
-    trial,
 )
-from meta_harness.health.decisions import GENERATION, Record
+from meta_harness.health.decisions import GENERATION, STALL, Record
 
 
 @dataclass(frozen=True)
@@ -40,17 +40,21 @@ def _candidate(
 ) -> Candidate:
     """Rebuild all three inventories in one snapshot. The first Inbox page is never the cutoff."""
     mode = filing.mode(config)
-    version = trial.version(config.lines, mode)
     visible = store.listed(conn, now)
     rows = store.candidates(conn, now)
     previous = decision_store.load(conn)
     inputs = evidence.gather(conn, now, previous, rows)
     evaluated = service.evaluate(inputs, previous, config.lines, mode, now)
     records = {r.key: r for r in evaluated}
-    refusal = trial.refusal(conn, generation, version, now)
-    if not refusal and not service.covered(inputs, evaluated, now):
-        refusal = "Some reports are missing or out of date. Check System health before switching."
     rollback = generation.live == GENERATION
+    end = generation.completed_at
+    refusal = ""
+    if rollback and not generation.can_roll_back(now):
+        refusal = "You can switch back only during the first seven days."
+    elif not end or not now - STALL < end <= now or not generation.delivery_ok:
+        refusal = "Wait for System health to finish a check and confirm that events are arriving."
+    elif generation.live not in ("legacy", GENERATION) or not service.covered(inputs, evaluated, now):
+        refusal = "Some reports are missing or out of date. Check System health before switching."
     sources = {
         "problems": list(problem_inventory.inventory(conn, records, rows, visible, mode, now=now, rollback=rollback)),
         "repairs": list(repair_inventory.inventory(conn, records, now)),
@@ -58,13 +62,15 @@ def _candidate(
     }
     clocks, gap = cutoffs.check(conn, inputs, now)
     # A change of tracker or assignee invalidates approval even when the filing mode stays the same.
-    reviewed_policy = sha256(to_json((version, config))).hexdigest()
+    reviewed_policy = sha256(
+        to_json((GENERATION, policy.SignalPolicy(config.lines), policy.LatencyPolicy(), mode, config))
+    ).hexdigest()
     plan = preview.Preview(generation.run_id, rollback, reviewed_policy, clocks, sources, refusal or gap)
     return Candidate(plan, inputs, previous, records)
 
 
 def inspect(conn: psycopg.Connection, *, now: datetime | None = None) -> preview.Preview:
-    """A preview cannot change the trial clock, grant work, or consume an Inbox receipt."""
+    """A preview cannot grant work or consume an Inbox receipt."""
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         config = settings.snapshot(conn, lock=False)
@@ -113,7 +119,7 @@ def apply(conn: psycopg.Connection, run_id: UUID, actor: str, *, now: datetime |
             )
         conn.execute(
             "UPDATE planner.health_generation SET live=%s,run_id=%s,switched_at=%s,completed_at=%s,"
-            "reader_at=%s,delivery_ok=true,complete_since=NULL,trial_policy=NULL WHERE singleton",
+            "reader_at=%s,delivery_ok=true,complete_since=NULL WHERE singleton",
             ("legacy" if plan.rollback else GENERATION, run_id, at, at, candidate.inputs.reader_at),
         )
         applied = conn.execute(

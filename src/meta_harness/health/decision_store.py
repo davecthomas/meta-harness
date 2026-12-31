@@ -15,6 +15,7 @@ from meta_harness.health.decisions import GENERATION, STALL, Record
 
 _RECORD = TypeAdapter(Record)
 _SIGNAL = TypeAdapter(policy.SignalEvidence)
+ROLLBACK = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -26,11 +27,15 @@ class Generation:
     complete_since: datetime | None
     run_id: UUID | None = None
     switched_at: datetime | None = None
-    trial_policy: str | None = None
+
+    def can_roll_back(self, now: datetime) -> bool:
+        """Keep the old rules available for seven days after the switch."""
+        at = self.switched_at
+        return self.live == GENERATION and at is not None and at <= now < at + ROLLBACK
 
     @property
     def rolled_back(self) -> bool:
-        """The original legacy trial is silent. Only a reviewed rollback keeps safety decisions live."""
+        """Only a reviewed rollback keeps safety decisions live under the old rules."""
         return self.live == "legacy" and self.run_id is not None
 
 
@@ -38,7 +43,7 @@ def generation(conn: psycopg.Connection, *, lock: bool = False) -> Generation:
     """Hold the generation across the pass, or across a command that depends on it."""
     with conn.cursor(row_factory=class_row(Generation)) as cur:
         row = cur.execute(
-            "SELECT live, completed_at, reader_at, delivery_ok, complete_since, run_id, switched_at, trial_policy "
+            "SELECT live, completed_at, reader_at, delivery_ok, complete_since, run_id, switched_at "
             "FROM planner.health_generation "
             "WHERE singleton" + (" FOR UPDATE" if lock else "")
         ).fetchone()
@@ -193,21 +198,14 @@ def save(
 
 
 def finish(
-    conn: psycopg.Connection,
-    now: datetime,
-    reader_at: datetime | None,
-    delivery_ok: bool,
-    complete: bool,
-    *,
-    trial_policy: str | None = None,
+    conn: psycopg.Connection, now: datetime, reader_at: datetime | None, delivery_ok: bool, complete: bool
 ) -> None:
-    """Only uninterrupted, complete comparison time counts toward the rollout trial."""
+    """Record the latest pass and whether the Health brief has complete evidence."""
     conn.execute(
         "UPDATE planner.health_generation SET completed_at = %s, reader_at = %s, delivery_ok = %s, "
-        "complete_since = CASE WHEN NOT %s THEN NULL "
-        "WHEN completed_at > %s AND trial_policy IS NOT DISTINCT FROM %s THEN COALESCE(complete_since, %s) "
-        "ELSE %s END, trial_policy = %s WHERE singleton",
-        (now, reader_at, delivery_ok, complete, now - STALL, trial_policy, now, now, trial_policy),
+        "complete_since = CASE WHEN NOT %s THEN NULL WHEN completed_at > %s THEN COALESCE(complete_since, %s) "
+        "ELSE %s END WHERE singleton",
+        (now, reader_at, delivery_ok, complete, now - STALL, now, now),
     )
     keep = now - timedelta(days=30)
     conn.execute("DELETE FROM planner.health_switch WHERE COALESCE(applied_at, approved_at) < %s", (keep,))

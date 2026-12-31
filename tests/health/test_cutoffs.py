@@ -13,7 +13,6 @@ from meta_harness.edge import slow
 from meta_harness.events import following, problem, store as events
 from meta_harness.health import (
     comparison,
-    continuity,
     cutoffs,
     decision_store,
     decisions,
@@ -23,7 +22,6 @@ from meta_harness.health import (
     edge_minutes,
     event_checks,
     evidence,
-    filing,
     impact_feed,
     policy,
     preview,
@@ -31,10 +29,8 @@ from meta_harness.health import (
     report_feed,
     scheduled,
     service,
-    settings,
     store,
     switch,
-    trial,
 )
 from meta_harness.tasks import store as tasks
 
@@ -174,40 +170,29 @@ def _seed(conn: psycopg.Connection, *, legacy: bool = True) -> service.Inputs:
     events.append(
         conn, [_minute("/test"), events.NewEvent(uuid4(), "health_edge_coverage", 1, NOW, "planner", payload=boundary)]
     )
-    inputs = evidence.gather(conn, NOW, {}, {})
-    continuity.save(conn, inputs.source_spans)
-    return inputs
+    return evidence.gather(conn, NOW, {}, {})
 
 
 @pytest.fixture
 def reviewed(source: psycopg.Connection) -> Iterator[psycopg.Connection]:
-    """Four weeks of unchanged comparison facts followed by a real replay of the retained sources."""
+    """A fresh pass with no comparison history."""
     source.execute(
         "TRUNCATE planner.health_comparison, planner.health_decision, planner.health_switch, planner.health_transition, "
-        "planner.health_ask_audit, planner.health_ask_attempt, planner.health_followup, "
+        "planner.health_followup, "
         "planner.health_notice, planner.health_repair_issue, planner.health_repair_task, planner.health_tracker_step, "
         "planner.health_repair_review, planner.filing, planner.goal, tasks.task CASCADE"
     )
-    config = settings.snapshot(source, lock=False)
-    version = trial.version(config.lines, filing.mode(config))
-    first = NOW - trial.TRIAL
-    source.execute(
-        "INSERT INTO planner.health_comparison (generation, started_at, sampled_at, complete, facts) "
-        "SELECT %s, t, least(t+interval '23 hours 59 minutes 30 seconds', %s), true, %s "
-        "FROM generate_series(%s, %s, interval '24 hours') t",
-        (decisions.GENERATION, NOW, Jsonb({"current": [], "proposed": [], "blocks": {}, "requests": []}), first, NOW),
-    )
     source.execute(
         "UPDATE planner.health_generation SET live='legacy', run_id=NULL, switched_at=NULL, completed_at=%s, "
-        "delivery_ok=true, complete_since=%s, trial_policy=%s",
-        (NOW, first, version),
+        "delivery_ok=true, complete_since=NULL",
+        (NOW,),
     )
     try:
         yield source
     finally:
         source.execute(
             "UPDATE planner.health_generation SET live='legacy', run_id=NULL, switched_at=NULL, completed_at=NULL, "
-            "complete_since=NULL, trial_policy=NULL, trial_sources=NULL, delivery_ok=false"
+            "complete_since=NULL, delivery_ok=false"
         )
         source.execute(
             "TRUNCATE planner.health_comparison, planner.health_decision, planner.health_switch, "
@@ -330,6 +315,7 @@ def test_a_block_missing_from_the_snapshot_still_counts_as_missed(reviewed: psyc
 
 def test_a_block_released_between_samples_still_counts_as_missed(reviewed: psycopg.Connection) -> None:
     inputs = _seed(reviewed, legacy=False)
+    comparison.observe(reviewed, inputs, [], {}, NOW, True, mode="off")
     task = _block(reviewed)
     reviewed.execute("UPDATE tasks.task SET status='canceled' WHERE id=%s", (task,))
     reviewed.execute(

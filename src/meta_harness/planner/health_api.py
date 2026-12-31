@@ -32,7 +32,6 @@ from pydantic import ConfigDict, Field
 from meta_harness.work import Work
 from meta_harness import db, outbound, outside, spoken
 from meta_harness.health import (
-    ask_audit,
     authorization,
     brief,
     causes,
@@ -412,8 +411,6 @@ def register(
                         store.dismiss(conn, member, body.held_for, body.reason, who, selected=bool(body.selection))
                         for member in _card(conn, signature, body, "dismiss")
                     ]
-                    for change in moved:
-                        ask_audit.acted(conn, change.signature, "dismiss")
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
         _recorded(events, moved, "a sysadmin dismissed it")
@@ -431,8 +428,6 @@ def register(
                         store.undismiss(conn, member, _outage(), lines, suggestions)
                         for member in _card(conn, signature, body, "undismiss")
                     ]
-                    for change in moved:
-                        ask_audit.acted(conn, change.signature, "undismiss")
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
         _recorded(events, moved, "a sysadmin undid its dismissal")
@@ -450,8 +445,6 @@ def register(
                         store.choose_kind(conn, member, body.kind, who, _outage(), lines, suggestions)
                         for member in _card(conn, signature, body, "kind")
                     ]
-                    for change in moved:
-                        ask_audit.acted(conn, change.signature, "kind")
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
             except store.Refused as err:
@@ -500,10 +493,7 @@ def _sendable(signature: str) -> dict:
     """store.sendable, as the deployment."""
     with Work.for_deployment("the problems System health lists").run(), db.session() as conn:
         permit = authorization.active()
-        before = store.sendable(conn, signature, selected=bool(permit and permit.record))
-        # Taking the issue back can change the tracker before store.send runs.
-        ask_audit.acted(conn, signature, "send")
-        return before
+        return store.sendable(conn, signature, selected=bool(permit and permit.record))
 
 
 def _send(signature: str, command: selection.Command | None) -> tuple[store.Moved, dict]:

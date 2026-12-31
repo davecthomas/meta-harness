@@ -185,7 +185,7 @@ Publish minute totals and the coverage boundary to the event service. Never use 
   For long streams count the response start once. Match the platform record when the stream closes.
 - Check the probe and reconciliation deadlines separately. Expected delay at either stage does not mean missing data.
   These deadlines replace the continuous-source lag rule for the edge. Record both boundaries for replay.
-  Verify log volume, read cost, probe cost and late arrival rates in the trial. Do not switch if request matching is unreliable.
+  Check log volume, read cost, probe cost and late arrivals. Do not switch if request matching is unreliable.
 
 ## Slow reads
 
@@ -488,7 +488,7 @@ Expired holds the history. Nobody has to dismiss old warnings one at a time.
 
 ### Ship the attention fix first
 
-The first PR needs no new measurements or trial. Start `health/policy.py` with the shared human-action rule.
+The first PR needs no new measurements. Start `health/policy.py` with the shared human-action rule.
 Use today's `applies`, priority, dismissal, setup, filing and hold records. Have `health/store.attention` and
 `planner/actions.for_health` consume that result. Keep `planner/needs.py` as the source for Needs you.
 An optional File issue button or `unsure` verdict alone puts no suggestion on either list.
@@ -519,18 +519,12 @@ Before release, compare both lists on the same saved cases. Every removed ask mu
 
 Build the pure rules and replay tests against the contract while producers roll out.
 Then add the planner pass, durable decisions, notification receipts and verification clocks.
-Start the four-week comparison when each required source has complete inputs. Mark missing history Unknown.
+Check the proposed decisions against current evidence. Mark missing history Unknown. No waiting period applies.
 Only the live policy may notify, file or start work. The attention fix stays live throughout.
 
-Record disagreements by signal, service, reason and policy version. Compare daily attention counts, time waiting, duplicate asks and detection delay.
-Audit every Health request in Needs you. Count how many resolved before a person acted, how many needed authority only a person held,
-and how many Muxxy could have handled with its existing tools. For each avoidable request, add a replay before changing the rule.
-Track overdue recovery work and missed blockers alongside these counts. Hiding requests alone is not an improvement.
-Check missed blocks against task records and early expirations against actual requests and scheduled runs.
-Measure returns within one, six and 24 hours and at the next scheduled run. Count only cases with complete follow-up.
-A recurrence alone does not establish a missed incident.
+Check for missed blockers against task records and early expirations against actual requests and scheduled runs.
 
-### Move readers and commands during the trial
+### Move readers and commands
 
 Move existing Health, Needs you and notification readers to the shared decision. Keep the current priority controls and preview intact.
 Move command handlers in separate PRs for filing, tracker retries, scheduling and run starts.

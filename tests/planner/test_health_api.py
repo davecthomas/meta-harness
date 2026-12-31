@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, kept
-from meta_harness.health import ask_audit, decision_store, decisions, filing, policy, rules, store
+from meta_harness.health import decision_store, decisions, filing, policy, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.health.settings import Settings
 from meta_harness.planner.service import create_app
@@ -352,28 +352,6 @@ def test_a_dismissal_is_undone_and_a_kind_given_back_to_the_rules(client: TestCl
     rows = {p["signature"]: p for p in client.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]}
     assert rows["sig-err"]["state"] == rules.SUGGESTED
     assert (rows["sig-setup"]["kind"], rows["sig-setup"]["kind_chosen"]) == (rules.SETUP, False)
-
-
-def test_a_legacy_press_is_timed_even_if_undone_between_health_passes(client: TestClient) -> None:
-    episode = uuid.uuid4()
-    with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.health_ask_audit (generation,episode,signature_hash,scope_hash,version,asked_at) "
-            "VALUES (%s,%s,%s,'scope',1,now())",
-            (decisions.GENERATION, episode, ask_audit.digest("sig-err")),
-        )
-        try:
-            start = datetime.now(UTC)
-            url = "/v1/sysadmin/health/sig-err"
-            assert client.post(f"{url}/dismiss", json={"for": "week", "reason": "private"}, headers=ROOT).is_success
-            end = datetime.now(UTC)
-            assert client.post(f"{url}/undismiss", headers=ROOT).is_success
-            action, at = conn.execute(
-                "SELECT human_action,acted_at FROM planner.health_ask_audit WHERE episode=%s", (episode,)
-            ).fetchone()
-            assert action == "dismiss" and start <= at <= end
-        finally:
-            conn.execute("DELETE FROM planner.health_ask_audit WHERE episode=%s", (episode,))
 
 
 def test_a_high_problem_and_one_with_muxxys_own_database_are_a_sysadmins_needs_alone(client: TestClient) -> None:

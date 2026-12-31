@@ -24,7 +24,6 @@ from meta_harness.health import (
     settings,
     store,
     switch,
-    trial,
 )
 from meta_harness.planner import filings
 from meta_harness.trackers.base import Issue
@@ -57,9 +56,6 @@ def switched(ready: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Trac
     assert old["verdict"] == rules.BUG and not {"generation", "key", "episode"}.intersection(old)
     monkeypatch.setattr(settings, "current", lambda: AUTO)
     monkeypatch.setattr(settings, "snapshot", Mock(return_value=AUTO))
-    ready.execute(
-        "UPDATE planner.health_generation SET trial_policy=%s", (trial.version(AUTO.lines, filing.mode(AUTO)),)
-    )
     monkeypatch.setattr(evidence, "gather", Mock(return_value=_inputs(ready, NOW, FAILURES)))
     plan = switch.inspect(ready, now=NOW)
     run = uuid4()

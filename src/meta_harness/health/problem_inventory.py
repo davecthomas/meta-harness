@@ -73,19 +73,18 @@ def inventory(
 ) -> Iterator[dict[str, Any]]:
     """List each change in the direction the operator will apply it."""
     safety = presentation.safety_rows(records)
-    if rollback:
-        # Check the writer's rows too. A decision missing entirely cannot report its own absence.
-        for block in impact_feed.current(conn):
-            card = safety.get(block.key)
-            if not card or not card["applies"] or block.task_id not in card["blocked"]:
-                yield {
-                    "id": f"block:{block.task_id}",
-                    "key": block.key,
-                    "before": "blocked",
-                    "after": None,
-                    "reason": "missing_block",
-                    "blocked": True,
-                }
+    # Check the writer's rows in both directions. A missing decision cannot report its own absence.
+    for block in impact_feed.current(conn):
+        card = safety.get(block.key)
+        if not card or not card["applies"] or block.task_id not in card["blocked"]:
+            yield {
+                "id": f"block:{block.task_id}",
+                "key": block.key,
+                "before": "blocked",
+                "after": None,
+                "reason": "missing_block",
+                "blocked": True,
+            }
     visible_signatures = {row["signature"] for row in visible}
     scopes: dict[str, list[str]] = defaultdict(list)
     for key, record in sorted(records.items()):

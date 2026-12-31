@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import psycopg
 import pytest
-from psycopg.types.json import Jsonb
 
 from meta_harness import errors, migrations
 from meta_harness.events import store as events
@@ -17,6 +16,7 @@ from meta_harness.health import (
     decision_store,
     decisions,
     evidence,
+    impact_feed,
     notice_inventory,
     policy,
     preview,
@@ -24,13 +24,12 @@ from meta_harness.health import (
     service,
     settings,
     switch,
-    trial,
 )
 from meta_harness.planner import filings
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
-START = NOW - timedelta(weeks=4)
+START = NOW - policy.SignalPolicy().window
 CONFIG = settings.Settings(False, "ask", "jira", "VL", "Bug", "", "test/repo", rules.Lines())
 
 
@@ -43,18 +42,14 @@ def ready(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator
     conn.execute(
         "TRUNCATE planner.health_problem, planner.health_decision, planner.health_transition, planner.health_notice, "
         "planner.health_comparison, planner.health_filed_receipt, planner.health_repair_issue, planner.health_switch, "
-        "planner.health_ask_audit, planner.health_ask_attempt, planner.health_followup, "
+        "planner.health_followup, "
         "planner.health_repair_task, planner.health_tracker_step, planner.health_repair_review, "
         "planner.filing, planner.goal, tasks.task, events.event CASCADE"
     )
     conn.execute(
         "UPDATE planner.health_generation SET live='legacy', run_id=NULL, switched_at=NULL, completed_at=%s, "
-        "delivery_ok=true, complete_since=%s, trial_policy=%s",
-        (NOW, START, trial.version(CONFIG.lines, "off")),
-    )
-    conn.execute(
-        "INSERT INTO planner.health_comparison VALUES (%s,%s,%s,true,%s)",
-        (decisions.GENERATION, START, NOW, Jsonb({"current": [], "proposed": [], "blocks": {}})),
+        "delivery_ok=true, complete_since=NULL",
+        (NOW,),
     )
     conn.execute(
         "INSERT INTO planner.health_problem (signature,service,level,message,kind,first_seen,last_seen,issue_ref) "
@@ -86,7 +81,7 @@ def ready(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator
     finally:
         conn.execute(
             "UPDATE planner.health_generation SET live='legacy', run_id=NULL, switched_at=NULL, completed_at=NULL, "
-            "complete_since=NULL, trial_policy=NULL, delivery_ok=false"
+            "complete_since=NULL, delivery_ok=false"
         )
         conn.execute(
             "TRUNCATE planner.health_problem, planner.health_decision, planner.health_transition, planner.health_notice, "
@@ -96,7 +91,9 @@ def ready(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator
 
 
 def test_reviewed_repair_and_notice_share_an_episode_without_notifying(ready: psycopg.Connection) -> None:
+    assert not ready.execute("SELECT 1 FROM planner.health_comparison").fetchall()
     plan = switch.inspect(ready, now=NOW)
+    assert not plan.refusal
     run = uuid4()
     preview.prepare(ready, plan, run, plan.digest(), "pat", NOW)
     assert ready.execute("SELECT * FROM planner.health_filed_receipt").fetchall() == []
@@ -110,6 +107,17 @@ def test_reviewed_repair_and_notice_share_an_episode_without_notifying(ready: ps
     assert ready.execute("SELECT episode FROM planner.health_repair_issue").fetchall() == [(record.episode,)]
     assert ready.execute("SELECT suppressed_by FROM planner.health_notice").fetchall() == [(run,)]
     assert not ready.execute("SELECT 1 FROM planner.health_transition WHERE pending").fetchall()
+
+
+def test_a_current_block_missing_from_the_preview_stops_the_switch(
+    ready: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    block = impact_feed.Block(task_id="t-missing", revision=2, attempt=1, cause="failure", blocked_at=NOW)
+    monkeypatch.setattr(impact_feed, "current", Mock(return_value=[block]))
+    plan = switch.inspect(ready, now=NOW)
+    assert any(row["reason"] == "missing_block" for row in plan.sources["problems"])
+    with pytest.raises(errors.NotNow, match="records still need review"):
+        preview.prepare(ready, plan, uuid4(), plan.digest(), "pat", NOW)
 
 
 def test_a_late_notice_invalidates_the_review_before_the_switch(ready: psycopg.Connection) -> None:
@@ -217,7 +225,7 @@ def test_approval_on_day_six_cannot_extend_the_rollback_deadline(ready: psycopg.
     plan = switch.inspect(ready, now=day_six)
     run = uuid4()
     preview.prepare(ready, plan, run, plan.digest(), "pat", day_six)
-    deadline = NOW + trial.ROLLBACK
+    deadline = NOW + timedelta(days=7)
     ready.execute("UPDATE planner.health_generation SET completed_at=%s", (deadline,))
     with pytest.raises(errors.NotNow, match="seven days"):
         switch.apply(ready, run, "pat", now=deadline)

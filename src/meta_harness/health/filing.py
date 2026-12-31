@@ -67,7 +67,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, display, issue_text, outbound
 from meta_harness import problems, prompts
-from meta_harness.health import ask_audit, assess, authorization, decision_store, deploys, replay_guard, rules, store
+from meta_harness.health import assess, authorization, decision_store, deploys, replay_guard, rules, store
 from meta_harness.health.decisions import GENERATION, REASSESS, REGRESSION, Record
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
@@ -804,8 +804,6 @@ def _claim(
             ),
         ).fetchone()
         if held:
-            if permit.record is None and permit.run_id is None:
-                ask_audit.filing_claim(conn, signature, now, automatic=by == AUTOMATIC)
             return replace(permit, claimed=now)
         row = conn.execute(
             "SELECT state, applies, applies_reason, kind, issue_missing_at FROM planner.health_problem "
@@ -840,10 +838,6 @@ def _release(signature: str, claimed: datetime, failed: str | None, *, tried: bo
             "WHERE signature = %s AND filing_since = %s RETURNING state",
             (claimed if tried else None, failed, signature, claimed),
         ).fetchone()
-        if row:
-            ask_audit.filing_finished(
-                conn, signature, claimed, "failed" if failed else "no_issue" if tried else "withdrawn"
-            )
     return str(row[0]) if row else None
 
 
@@ -902,9 +896,7 @@ def _record(
                 original_issue,
             ),  # fmt: skip
         )
-        if updated.rowcount:
-            ask_audit.filing_finished(conn, signature, now, "filed")
-        elif guarded:
+        if guarded and not updated.rowcount:
             # The builder kept the receipt; another claim owns the problem now.
             raise authorization.Stale()
 

@@ -600,11 +600,11 @@ def refresh(
     The rows are locked while they are worked out, so a dismissal or a kind the Health page commits meanwhile
     waits for this pass and is never written over with what the pass read before it. The page's calls lock one
     row each and hold no other, so the two never wait on each other in a circle."""
-    from meta_harness.health import decision_store, setup_feed, trial
+    from meta_harness.health import decision_store, setup_feed
 
     now = now or datetime.now(UTC)
     before = decision_store.generation(conn)
-    evaluate = before.live == "legacy" or trial.fallback(before, now)
+    evaluate = before.live == "legacy" or before.can_roll_back(now)
     checks = _checks(conn, check) if evaluate and check else {}
     with conn.transaction():
         generation = decision_store.generation(conn, lock=True)

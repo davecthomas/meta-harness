@@ -5693,34 +5693,29 @@ both raises an error.
   The workflow gets the revision from each status write, including a budget hold or a new pull request.
   On a lost reply it checks for the same block at the expected revision before accepting the write.
 
-  **[Freshness trial](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
+  **[Freshness checks](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
   The planner runs `health/service.py` every 30 seconds. Separate passes collect reports, task blocks,
   permissions and request times. `health/evidence.py` joins those records with check results and deploy windows.
   `health/policy.py` decides whether each problem is active, worth watching, expired or unknown.
   `health/decisions.py` chooses the next step and who can take it. A high priority alone never asks a person.
   `health/decision_store.py` saves each decision and records changes in the same transaction.
   `health/comparison.py` compares those decisions with the live list. A missing check cannot prove recovery.
-  A gap in coverage interrupts the four-week trial. No timer switches policies.
-
-  `planner.health_generation.live` starts at `legacy`. During the trial the current policy below still controls
-  the console and all repairs. The trial cannot notify anyone, pay for a code check or start work.
+  `planner.health_generation.live` starts at `legacy`. Until the switch, the current policy below controls
+  the console and all repairs. Comparing the rules cannot notify anyone, pay for a code check or start work.
   Under the new policy, `health/presentation.py` supplies the same decisions to Health, Needs you and goal pages.
   `health/selection.py` checks the whole selection before a command. `health/authorization.py` checks each
   tracker step. `health/dispatch.py` checks the task and attempt again before a repair starts.
   `health/delivery.py` retries changes under the original event ID and gives each recipient a stable notice ID.
 
-  **Review and switch.** A signed-in sysadmin uses `GET /v1/sysadmin/health-switch/report` to check the trial.
-  `health/ask_audit.py` records the first action on each request, automatic attempts and their outcomes.
-  Only a matching check can prove recovery. A request leaving Needs you proves nothing by itself.
-
-  `GET /v1/sysadmin/health-switch` previews the change without writing anything. It lists problems, repairs and
+  **Review and switch.** A signed-in sysadmin previews the change with `GET /v1/sysadmin/health-switch`.
+  This read-only preview lists problems, repairs and
   notices, including older names, split issues and items beyond the first Inbox page. The response includes a
   `digest` of the rules, direction and decisions. The following calls use that same path with a suffix:
 
   - `POST /resolve` takes the `digest`, a repair row's `identity` (its `id`) and the problem's `key`.
     An explicit `null` key means the work is unrelated. Review the new preview after each choice.
   - `POST /approve` takes the `digest` and a new UUID as `run_id`. The same request resumes an interrupted
-    preparation. Approval needs four complete weeks under the same rules and no unresolved records.
+    preparation. Approval needs current evidence and no unresolved records. There is no waiting period.
   - `POST /apply` takes `run_id`. The same sysadmin must apply the change. Under the switch lock,
     `health/switch.py` checks the evidence and choices again. A change to the reviewed decisions requires another
     preview. The transaction saves repair links and notification receipts, changes the live rules and invalidates

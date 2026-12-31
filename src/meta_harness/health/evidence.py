@@ -10,7 +10,6 @@ import psycopg
 from meta_harness.edge import slow
 from meta_harness.events import following, problem
 from meta_harness.health import (
-    continuity,
     decision_store,
     deploys,
     event_checks,
@@ -365,5 +364,4 @@ def gather(
         routes,
         signatures,
         route_warnings=warnings,
-        source_spans=continuity.check(conn, {**spans, "console": console}, now),
     )

@@ -25,12 +25,9 @@ def served() -> Iterator[tuple[TestClient, Events]]:
 
 
 @pytest.mark.parametrize("role", ["user", "muxxy_dev"])
-@pytest.mark.parametrize("suffix", ["", "/report"])
-def test_a_health_reader_cannot_see_private_repair_history(
-    served: tuple[TestClient, Events], role: str, suffix: str
-) -> None:
+def test_a_health_reader_cannot_see_private_repair_history(served: tuple[TestClient, Events], role: str) -> None:
     client, _ = served
-    assert client.get(PATH + suffix, headers=_as("lee@example.com", role)).status_code == 403
+    assert client.get(PATH, headers=_as("lee@example.com", role)).status_code == 403
 
 
 def test_a_service_has_no_authority_to_switch(served: tuple[TestClient, Events]) -> None:
@@ -45,7 +42,6 @@ def test_a_preview_can_explain_a_refusal_without_saving_an_approval(served: tupl
     assert reply.status_code == 200, reply.text
     plan = reply.json()
     assert plan["refusal"] and plan["counts"]["problems"] >= 2
-    assert client.get(PATH + "/report", headers=ROOT).status_code == 200
     approval = {"run_id": str(uuid4()), "digest": plan["digest"]}
     assert client.post(PATH + "/approve", headers=ROOT, json=approval).status_code == 409
     assert events.events == []
