@@ -110,7 +110,9 @@ def check_settings() -> None:
             raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: repo_pick.{key} must be a positive whole number")
 
 
-def _only_listed(listed: set[str], named: Callable[[dict[str, Any]], list[str]]) -> ai.Check:
+def _only_listed(
+    listed: set[str], named: Callable[[dict[str, Any]], list[str]]
+) -> Callable[[dict[str, Any]], str | None]:
     """The check (ai.Check) of an answer that names repos: each must be one the model was offered. Without it, a
     misspelled name reads as "no repo fits". An answer that names none passes, since that is what it says, and so
     does a blank name. The model is told of a few names at most, each once and cut short.
