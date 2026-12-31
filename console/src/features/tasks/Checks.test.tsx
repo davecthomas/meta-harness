@@ -202,6 +202,43 @@ test("a check that stopped reads Stopped with the server's words for why, and on
   expect(screen.getByTestId("checks-summary").textContent).toContain("1 of 5 passed, failed: tests, stopped: console, deploy, e2e");
 });
 
+test("a workflow's jobs are drawn in the order they wait, a box opens its log, and one with no log shows its row", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  const flows = [{
+    name: "ci",
+    path: ".github/workflows/ci.yml",
+    jobs: [
+      { id: "test", needs: [], checks: ["tests"] },
+      { id: "after", needs: ["test"], checks: ["sandbox", "scan"] },
+    ],
+  }];
+  const data: PullChecks = {
+    ...CHECKS,
+    flows,
+    checks: [going("sandbox", 240), check("tests"), check("scan", { url: null, status: "queued", ended: null, started_at: null, completed_at: null, seconds: null })],
+  };
+  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /></MantineProvider>);
+
+  expect(screen.getByTestId("checks-running").textContent).toContain("so far");
+  expect(screen.getByTestId("flow-sandbox").querySelector(".mh-spin")).toBeTruthy();
+  expect(screen.getByTestId("flow-sandbox").textContent).toContain("so far");
+  expect(screen.getByRole("link", { name: /tests/ }).getAttribute("href")).toBe("https://github.com/o/r/runs/tests");
+  expect(screen.getByTestId("flow-scan").textContent).toContain("Waiting to start");
+  fireEvent.click(screen.getByTestId("flow-scan"));
+  expect(scroll).toHaveBeenCalled();
+
+  // A workflow whose checks have all passed starts closed, and opens when its box is clicked.
+  cleanup();
+  const done: PullChecks = { ...CHECKS, state: "passed", passed: 1, total: 1, flows: [{ name: "e2e", path: "e2e.yml", jobs: [{ id: "all", needs: [], checks: ["tests"] }] }], checks: [check("tests")] };
+  render(<MantineProvider theme={theme}><Checks checks={done} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  expect(screen.queryByTestId("flow-tests")).toBeNull();
+  fireEvent.click(screen.getByTestId("flow-closed-e2e.yml"));
+  expect(screen.getByTestId("flow-tests")).toBeTruthy();
+});
+
 test("the Checks tab's name says how the checks stand: how many passed while they run, then failed or stopped", () => {
   const done = { ...CHECKS, passed: 4, total: 4, checks: CHECKS.checks.map((c) => ({ ...c, status: "completed", ended: "passed" as const })) };
   expect(checksLabel(null)).toBe("Checks");

@@ -3,8 +3,8 @@
 import { useComputedColorScheme } from "@mantine/core";
 import { textColors } from "../theme";
 
-// The border of a box in a task's timeline and a goal's Board and Graph: one width and one neutral color for
-// all three. Each color meets 3:1 against the page and a card in its scheme, and against the ring a step
+// The border of a box in a task's timeline, the checks flow, and a goal's Board and Graph: one width and one
+// neutral color for all of them. Each color meets 3:1 against the page and a card in its scheme, and against the ring a step
 // that is going now wears (boxBorder.test.ts). Mantine's lighter shades (teal-6, yellow-6 and the theme's own
 // border) fall under that in the light scheme, so each scheme names its own.
 export const BOX_BORDER_WIDTH = 3;

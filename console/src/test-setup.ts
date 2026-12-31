@@ -1,5 +1,21 @@
 import { configure } from "@testing-library/dom";
 import { afterEach, vi } from "vitest";
+
+// Node 26 provides a localStorage that is missing until a file is named, and it hides jsdom's. Tests that
+// keep a choice in it (the task page's diagram) need one that stores.
+if (typeof localStorage === "undefined" || typeof localStorage.setItem !== "function") {
+  const store = new Map<string, string>();
+  const memory: Storage = {
+    getItem: (key) => store.get(key) ?? null,
+    setItem: (key, value) => { store.set(key, String(value)); },
+    removeItem: (key) => { store.delete(key); },
+    clear: () => { store.clear(); },
+    key: (index) => [...store.keys()][index] ?? null,
+    get length() { return store.size; },
+  };
+  Object.defineProperty(globalThis, "localStorage", { value: memory, configurable: true });
+  Object.defineProperty(window, "localStorage", { value: memory, configurable: true });
+}
 import { retries } from "./client";
 import { forget as forgetData } from "./data";
 

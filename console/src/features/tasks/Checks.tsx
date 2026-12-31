@@ -9,19 +9,8 @@ import { DataTable, Empty } from "../../components/ui";
 import { withBaseFailures } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
 import { duration } from "../../display";
-
-// How often the checks are read again while any is still going, and once they have all ended.
-
-const ended = (check: PullCheck) => check.status === "completed";
-// How a check that completed ended, as the server says it. One with an ending the server did not name did not
-// finish, as the server reads it (failures.of_check).
-const endedAs = (check: PullCheck): "passed" | "failed" | "stopped" => (check.ended === "passed" || check.ended === "failed" ? check.ended : "stopped");
-
-// How long a check has run, or ran: counted in the browser while it is going.
-export function ran(check: PullCheck, now: number): number | null {
-  if (check.seconds !== null) return check.seconds * 1000;
-  return check.started_at && !ended(check) ? Math.max(0, now - Date.parse(check.started_at)) : null;
-}
+import { CheckDiagram } from "./CheckFlow";
+import { ended, endedAs, ran, replacedNote } from "./checkState";
 
 // The checks in a line, for a step or a card: "4 of 6 passed, sandbox running 2m 10s, usually about 4m". The
 // checks that stopped before they finished are named apart from those that failed, and those that fail on the
@@ -104,6 +93,20 @@ function StateBadge({ check, held, onBase }: { check: PullCheck; held: boolean; 
   return how === "failed" ? <Badge variant="light" color="red" tt="none">Failed</Badge> : <Badge variant="light" color="gray" tt="none">Stopped</Badge>;
 }
 
+// The time of the check that will finish last, counted as the task's path counts a step that is still going.
+function RunningNow({ checks, now }: { checks: PullChecks; now: number }) {
+  const going = checks.checks.filter((check) => !ended(check) && check.status !== "queued");
+  const slowest = [...going].sort((a, b) => (b.usual_seconds ?? 0) - (a.usual_seconds ?? 0))[0];
+  const took = slowest ? ran(slowest, now) : null;
+  if (took === null) return null;
+  return (
+    <Text size="sm" c="dimmed" data-testid="checks-running">
+      <Text span fz={28} fw={700} lh={1.1} ff="monospace" c="blue" mr={4}>{duration(took)}</Text>
+      so far
+    </Text>
+  );
+}
+
 // A task's Checks tab: each of the code host's checks on the commit the task waits on, as it runs, from what
 // useChecks read. system: the outside system that holds the task, when one does.
 export function Checks({ checks, error, more, retries, system = null, onNewest }: ChecksRead & { system?: string | null; onNewest?: () => void }) {
@@ -133,22 +136,22 @@ export function Checks({ checks, error, more, retries, system = null, onNewest }
         {onBase.size > 0 && " A check that fails on the default branch too doesn't hold up the review. Fixing it is separate work."}
       </Text>
       {error && <Text size="xs" c="orange">The last read failed, so this may be out of date: {error}</Text>}
+      {going && <RunningNow checks={checks} now={now} />}
+      <CheckDiagram checks={checks} held={!!system} now={now} />
       {checks.total > 0 && (
         <DataTable head={["Check", "State", "Time", ["Usual time", TIPS.usualTime], ""]} minWidth={560}>
           {checks.checks.map((check) => {
             const took = ran(check, now);
             return (
-              <Table.Tr key={check.name} data-testid={`check-${check.name}`}>
+              <Table.Tr key={check.name} id={`check-${check.name}`} data-testid={`check-${check.name}`}>
                 <Table.Td>
                   <Text size="sm">{check.name}</Text>
                   {/* How it stopped, in the server's words. */}
                   {ended(check) && endedAs(check) === "stopped" && check.said && (
                     <Text size="sm" c="dimmed" data-testid="check-stopped">{check.said}</Text>
                   )}
-                  {check.replaced && (
-                    <Text size="sm" c="dimmed" data-testid="check-replaced">
-                      {check.replaced.ended === "failed" ? "Failed here." : check.replaced.said || "Stopped here."} The newer commit's run counts instead.
-                    </Text>
+                  {replacedNote(check) && (
+                    <Text size="sm" c="dimmed" data-testid="check-replaced">{replacedNote(check)}</Text>
                   )}
                 </Table.Td>
                 <Table.Td><StateBadge check={check} held={!!system} onBase={onBase.has(check.name)} /></Table.Td>
