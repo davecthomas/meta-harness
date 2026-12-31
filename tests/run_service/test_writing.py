@@ -272,6 +272,24 @@ async def test_a_spend_limit_reached_after_a_better_rewrite_keeps_that_rewrite_a
     assert outcome.kept and outcome.text == BETTER.strip() and outcome.usd_cost == "0.002"
 
 
+@pytest.mark.parametrize(
+    ("given", "reason"),
+    [("A rewrite that no check saw.", "the rewrite was not checked"), ("", "the model wrote nothing")],
+    ids=["a text", "nothing"],
+)
+async def test_a_rewrite_its_check_never_saw_is_not_kept(monkeypatch, given: str, reason: str) -> None:
+    """A stand-in for the model that ran no check once had its empty answer posted in place of the text."""
+
+    async def unchecked(*args, **kwargs) -> ai.Answer:
+        return ai.Answer(data={"text": given}, model="claude:m", usd="0", raw={})
+
+    monkeypatch.setattr(ai, "ask", unchecked)
+
+    outcome = await writing.check(SLOPPY)
+
+    assert outcome.text == SLOPPY and not outcome.kept and outcome.reason == reason
+
+
 async def test_a_rewrite_the_scanner_cannot_read_ends_the_call_and_the_text_goes_out_as_written(monkeypatch) -> None:
     def broken(text: str, source: str | None = None) -> list[dict]:
         raise writing.WritingError("the scanner did not run")

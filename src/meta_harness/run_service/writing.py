@@ -588,7 +588,10 @@ async def rewrite(
         raise WritingError(err.wrong) from err
     except errors.MuxxyError as err:
         raise WritingError(str(err)) from err
-    return _written(answer.data)
+    written = _written(answer.data)
+    if not written:
+        raise WritingError("the model wrote nothing")
+    return written
 
 
 def _written(data: dict[str, Any]) -> str:
@@ -695,12 +698,13 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, read
             outcome.reason = "the daily limit for rewrites is spent, so the text was not rewritten"
             return outcome
         outcome.model = f"{config['engine']}:{config['model']}"
-        # The best text so far with its findings, those of the last rewrite scanned, and whether the model has answered.
-        best, left, after, answered = text, hits, [], False
+        # The best text so far with its findings, those of the last rewrite scanned, whether the model has answered, and
+        # the rewrite the check last let through.
+        best, left, after, answered, passed = text, hits, [], False, None
 
         async def unusable(data: dict[str, Any]) -> str | None:
             """Why a rewrite is no use at all (ai.Check), or None. One with fewer findings is of use, clean or not."""
-            nonlocal after, answered
+            nonlocal after, answered, passed
             answered = True
             written = _written(data)
             if not written:
@@ -708,10 +712,12 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, read
             outcome.rewritten = True
             if reason := lost(text, written, reader):
                 return reason
-            if not checks:
-                return None
-            after = await asyncio.to_thread(findings, written, source)
-            return _still_has(after) if len(after) >= len(left) else None
+            if checks:
+                after = await asyncio.to_thread(findings, written, source)
+                if len(after) >= len(left):
+                    return _still_has(after)
+            passed = written
+            return None
 
         started = time.monotonic()
         with spend.counted() as tries:
@@ -720,7 +726,7 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, read
                 if within < 0:
                     break
                 try:
-                    best = await rewrite(
+                    written = await rewrite(
                         best,
                         left,
                         transport,
@@ -730,6 +736,10 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, read
                         reader=reader,
                         short=short,
                     )
+                    if written != passed:
+                        # Only a rewrite the check let through is kept. `ai.ask` runs the check on every answer.
+                        raise WritingError("the rewrite was not checked")
+                    best = written
                 except WritingError as err:
                     # A kept rewrite's reason says what that text still has, then what the later try did.
                     outcome.reason = f"{_still_has(left)}, and the next try failed: {err}" if best != text else str(err)
