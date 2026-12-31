@@ -22,7 +22,7 @@ import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions, heldButtons } from "./sizing";
 import { changeLink } from "./changeLink";
-import { NEED_KEY_PARAM, NEED_PARAM, REPLACE_MODEL, needLink } from "./needLink";
+import { NEED_KEY_PARAM, NEED_PARAM, REPLACE_MODEL, deploymentPage, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
 import { ButtonLines } from "../../components/ButtonLines";
 import { CommandButton } from "../../components/CommandButton";
@@ -559,7 +559,7 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       return <CommandButton command={GOAL.raise_check_limit} given={{ goal: goalId }} size="xs" color="teal" leftSection={<IconCheck size={14} />} doing="Starting the task…" onDone={onDone} />;
     // A service's setting that fell back to its default: the logs name it, the value and how to fix it.
     case "fix_setting":
-      return <Button size="xs" variant="default" component={Link} to="/sysadmin/logs">Open the logs</Button>;
+      return <Button size="xs" variant="default" component={Link} to={deploymentPage(need)}>Open the logs</Button>;
     // System health's high problems, or a problem with Muxxy's own systems: decided on the Health page.
     case "check_health":
       return <OpenHealthButton />;
@@ -571,23 +571,23 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       return <SendToSelfHealing need={need} onDone={onDone} />;
     // A project with no pick-up status: Issue trackers, where a sysadmin chooses one.
     case "choose_pickup":
-      return <Button size="xs" variant="default" component={Link} to="/config?kind=trackers">Open Issue trackers</Button>;
+      return <Button size="xs" variant="default" component={Link} to={deploymentPage(need)}>Open Issue trackers</Button>;
     // An issue Muxxy filed that did not reach its project's pick-up status: Issue trackers, where the pick-up
     // status is chosen, then the issue itself, whose workflow may lack the move.
     case "move_filed_issue": {
       const url = need.ref ? issueUrl(need.ref) : null;
       return (
         <Group gap="xs">
-          <Button size="xs" variant="default" component={Link} to="/config?kind=trackers">Open Issue trackers</Button>
+          <Button size="xs" variant="default" component={Link} to={deploymentPage(need)}>Open Issue trackers</Button>
           {url && <Button size="xs" variant="default" component="a" href={url} target="_blank" rel="noreferrer">Open the issue</Button>}
         </Group>
       );
     }
     // An invite with no recorded send: the Users page opens its email.
     case "send_invite":
-      return <Button size="xs" variant="default" component={Link} to={`/sysadmin/users?invite=${encodeURIComponent(need.email ?? "")}`}>Email invite</Button>;
+      return <Button size="xs" variant="default" component={Link} to={deploymentPage(need)}>Email invite</Button>;
     case "replace_model":
-      return <Button size="xs" variant="default" component={Link} to={REPLACE_MODEL.to}>{REPLACE_MODEL.label}</Button>;
+      return <Button size="xs" variant="default" component={Link} to={deploymentPage(need)}>{REPLACE_MODEL.label}</Button>;
     // Servers for task sandboxes to add, or one to remove.
     case "servers_due":
       return need.add ? (
@@ -612,7 +612,7 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     // that serves it is running.
     case "check_events":
     case "fix_problem":
-      return <Button size="xs" variant="default" component={Link} to={`/sysadmin/logs?minutes=1440${need.search ? `&q=${encodeURIComponent(need.search)}` : ""}`}>Open the logs</Button>;
+      return <Button size="xs" variant="default" component={Link} to={deploymentPage(need)}>Open the logs</Button>;
     default: {
       const url = need.ref ? issueUrl(need.ref) : null;
       const open = url ? (

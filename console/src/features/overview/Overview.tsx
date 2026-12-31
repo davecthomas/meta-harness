@@ -13,6 +13,7 @@ import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLi
 import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
 import { AwayNeedButton, StopWatching, raisesGoalBudget } from "../goals/needActions";
+import { buttonOpensItsPage } from "../goals/needCommands";
 import { needsYouNote, useNeedsYou, type NeedsYouItem } from "./needsYou";
 import { Activity } from "./Activity";
 import { ActiveUsers } from "./ActiveUsers";
@@ -191,7 +192,7 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
           {item.need.action === "raise_or_stop_watching" && <StopWatching goalId={item.need.goal_id} onDone={() => undefined} />}
           {/* The same action as in the Inbox. */}
           {!raisesGoal && <AwayNeedButton need={item.need} onDone={() => undefined} />}
-          <Button component={Link} to={item.to} size="xs" variant="default">Open</Button>
+          {!buttonOpensItsPage(item) && <Button component={Link} to={item.to} size="xs" variant="default">Open</Button>}
         </Group>
       </Group>
     </Paper>

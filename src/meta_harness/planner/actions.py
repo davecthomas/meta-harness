@@ -1994,12 +1994,13 @@ def _said_by_another(problem: dict, action: policy.Action, decisions: list[tuple
 
 
 def _problem_title(problem: dict) -> str:
-    """A need's title for a System health problem: the first sentence of its plain summary (health/summary.py),
-    else which service logged it. Its log line names addresses and exception classes, and a cut of it ends
-    mid-word: the need's sentence holds the line, which the page cleans and keeps whole under Details."""
+    """A need's title for a System health problem: the whole first sentence of its plain summary (health/summary.py),
+    which caps the summary, else which service logged it. Its log line names addresses and exception classes, and a
+    cut of it ends mid-word: the need's sentence holds the line, which the page cleans and keeps whole under
+    Details."""
     summary = str(problem.get("summary") or "").strip()
     if summary:
-        return plain_words.capped((plain_words.sentences(summary) or [summary])[0], 120).rstrip(".")
+        return (plain_words.sentences(summary) or [summary])[0].rstrip(".")
     return f"A problem the {problem.get('service') or 'a service'} logged"
 
 
@@ -2009,15 +2010,19 @@ def _summary(problem: dict) -> str:
     return summary if not summary or summary[-1] in ".?!" else f"{summary}."
 
 
+def _past_title(problem: dict) -> str:
+    """The problem's plain summary after its first sentence, which is the need's title (_problem_title): the need's
+    sentence goes on from there, so no row says the same thing twice."""
+    return " ".join(plain_words.sentences(_summary(problem))[1:])
+
+
 def _what_broke(problem: dict) -> str:
     """What a System health need says broke: the problem's plain summary, else which service logged it, how often
     and its log line, which the page keeps whole under Details. A problem quiet for a day is counted by the week:
     a high defect stays high for a day after it goes quiet (health/rules.py), and "0 times in the last day" beside
     an ask to act said nothing."""
-    if summary := _summary(problem):
-        # The need's title is the summary's first sentence (_problem_title): the sentence goes on from there, so
-        # no row says the same thing twice.
-        return " ".join(plain_words.sentences(summary)[1:])
+    if _summary(problem):
+        return _past_title(problem)
     counts = problem.get("counts") or {}
     day, week = int(counts.get("day") or 0), int(counts.get("week") or 0)
     n, span = (day, "day") if day or not week else (week, "week")
@@ -2061,19 +2066,19 @@ def send_need(problem: dict) -> dict:
     Its signature is the problem's, which the button sends."""
     message = str(problem.get("message") or "").strip().rstrip(".")
     service = problem.get("service") or "a service"
-    summary = _summary(problem)
+    summary, rest = _summary(problem), _past_title(problem)
     if problem.get("refiled") == "regressed":
         seen = int((problem.get("regressed") or {}).get("seen") or 0)
         again = "once" if seen == 1 else f"{seen} times"
         came_back = (
-            f"{summary} The {service} logged it {again} after its fix was deployed."
+            f"{rest} The {service} logged it {again} after its fix was deployed."
             if summary
             else f"The {service} logged this {again} after its fix was deployed: {message}."
         )
         what = f"{came_back} Its issue is open again, without System health's label."
     elif problem.get("refiled") == "stale":
         unshipped = (
-            f"{summary} Its fix merged, and its deploy did not pass within 7 days."
+            f"{rest} Its fix merged, and its deploy did not pass within 7 days."
             if summary
             else f"The fix for this problem merged, and its deploy did not pass within 7 days: {message}."
         )
