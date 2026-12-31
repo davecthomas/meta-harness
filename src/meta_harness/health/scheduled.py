@@ -115,7 +115,8 @@ class Check:
                 _COVERAGE + " WHERE service = %s AND name = %s FOR UPDATE",
                 (self.service, self.name),
             ).fetchone()
-            current = previous is not None and run >= previous.first_run and run > (previous.last_run or 0)
+            if previous is not None and (run < previous.first_run or run <= (previous.last_run or 0)):
+                previous = None  # This result belongs only in history.
             row = conn.execute(
                 "UPDATE planner.health_check_run SET ended_at = %s, received_at = clock_timestamp(), passed = %s, "
                 "deadline = %s, missed = %s WHERE id = %s AND service = %s AND name = %s AND ended_at IS NULL "
@@ -123,14 +124,14 @@ class Check:
                 (
                     at,
                     passed,
-                    previous.deadline if current else None,
-                    previous.missed(at) if current else None,
+                    previous.deadline if previous is not None else None,
+                    previous.missed(at) if previous is not None else None,
                     run,
                     self.service,
                     self.name,
                 ),
             ).fetchone()
-            if row is None or not current or previous is None:
+            if row is None or previous is None:
                 return
             started = row[0]
             expected = (started if from_start else at) + timedelta(seconds=self.seconds)

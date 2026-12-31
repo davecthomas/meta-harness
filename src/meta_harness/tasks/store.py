@@ -992,6 +992,7 @@ def set_status(
             [*params, task_id],
         )
         moved = cur.fetchone()
+        assert moved is not None  # The task is locked until the status and its impact commit together.
         stop_id = None
         if status == previous and status in stops.STOPPED:
             stop_id = stops.revise(conn, task_id)
@@ -1037,6 +1038,7 @@ def request_cancel(
             (ended.by, ended.who, goal_ended, task_id),
         )
         requested = cur.fetchone()
+        assert requested is not None
         impact.record(conn, requested)
         return _jsonable(requested), status
 
@@ -1242,6 +1244,7 @@ def requeue(
             (*_goes_to(waits), f"{actor} {what}", resume, max_usd, complexity, task_id),
         )
         sent = cur.fetchone()
+        assert sent is not None
         # Its own limit, or the one a task with none runs with.
         more = limits is not None and max_usd is not None and max_usd > Decimal(task_activities.limit_of(row, limits))
         impact.record(conn, sent)
@@ -1333,6 +1336,7 @@ def drive(
             ),
         )
         sent = cur.fetchone()
+        assert sent is not None
         impact.record(conn, sent)
         stops.answer(conn, task_id, _answers(resume, complexity), start.who, row)
         return _jsonable(sent), row["status"]
@@ -1389,6 +1393,7 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
             (status, reason, resume, recovered, recovered, spent_usd, task_id),
         )
         moved = cur.fetchone()
+        assert moved is not None
         # One that failed or was canceled: a task sent back to the queue has made no stop.
         stop_id = stops.record(conn, task_id, row["status_changed_at"])
         impact.record(conn, moved, stop_id)
