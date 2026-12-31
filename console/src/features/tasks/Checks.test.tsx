@@ -7,6 +7,7 @@ import { READS_AGAIN } from "../../data";
 import { describe as terminalLine } from "../../terminal";
 import { theme } from "../../theme";
 import { Checks, checksLabel, checksLine, useChecks } from "./Checks";
+import { CheckDiagram } from "./CheckFlow";
 import { NowLine } from "./TaskPath";
 import { timeWithSeconds } from "../../display";
 
@@ -220,9 +221,11 @@ test("a workflow's jobs are drawn in the order they wait, a box opens its log, a
     flows,
     checks: [going("sandbox", 240), check("tests"), check("scan", { url: null, status: "queued", ended: null, started_at: null, completed_at: null, seconds: null })],
   };
-  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /><CheckDiagram checks={data} held={false} now={NOW} /></MantineProvider>);
 
   expect(screen.getByTestId("checks-running").textContent).toContain("so far");
+  expect(screen.getByTestId("checks-together").textContent).toContain("None waits on another");
+  expect(screen.getByTestId("flow-open-.github/workflows/ci.yml")).toBeTruthy();
   expect(screen.getByTestId("flow-sandbox").querySelector(".mh-spin")).toBeTruthy();
   expect(screen.getByTestId("flow-sandbox").textContent).toContain("so far");
   expect(screen.getByRole("link", { name: /tests/ }).getAttribute("href")).toBe("https://github.com/o/r/runs/tests");
@@ -233,19 +236,47 @@ test("a workflow's jobs are drawn in the order they wait, a box opens its log, a
   // A workflow whose checks have all passed starts closed, and opens when its box is clicked.
   cleanup();
   const done: PullChecks = { ...CHECKS, state: "passed", passed: 1, total: 1, flows: [{ name: "e2e", path: "e2e.yml", jobs: [{ id: "all", needs: [], checks: ["tests"] }] }], checks: [check("tests")] };
-  render(<MantineProvider theme={theme}><Checks checks={done} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><CheckDiagram checks={done} held={false} now={NOW} /></MantineProvider>);
   expect(screen.queryByTestId("flow-tests")).toBeNull();
   fireEvent.click(screen.getByTestId("flow-closed-e2e.yml"));
   expect(screen.getByTestId("flow-tests")).toBeTruthy();
 
   // A closed box is only the one whose checks have passed. A later read that is running draws the jobs.
   cleanup();
-  const closed = render(<MantineProvider theme={theme}><Checks checks={done} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  const closed = render(<MantineProvider theme={theme}><CheckDiagram checks={done} held={false} now={NOW} /></MantineProvider>);
   expect(screen.getByTestId("flow-closed-e2e.yml")).toBeTruthy();
   const again: PullChecks = { ...done, checks: [check("tests", { status: "in_progress", ended: null, completed_at: null, seconds: null })] };
-  closed.rerender(<MantineProvider theme={theme}><Checks checks={again} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  closed.rerender(<MantineProvider theme={theme}><CheckDiagram checks={again} held={false} now={NOW} /></MantineProvider>);
   expect(screen.queryByTestId("flow-closed-e2e.yml")).toBeNull();
   expect(screen.getByTestId("flow-tests").textContent).toContain("so far");
+});
+
+test("a matrix job GitHub skipped before expanding is named without the unfilled variable", () => {
+  const name = "control plane tests part (${{ matrix.part }})";
+  const data: PullChecks = {
+    ...CHECKS,
+    checks: [check(name, { skipped: true, seconds: 0 })],
+    flows: [{ name: "control plane", path: "ci.yml", jobs: [{ id: "parts", needs: [], checks: [name] }] }],
+  };
+  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /><CheckDiagram checks={data} held={false} now={NOW} /></MantineProvider>);
+  // A workflow of only skipped jobs starts closed. The job's title is the words around the unfilled expression.
+  fireEvent.click(screen.getByTestId("flow-closed-ci.yml"));
+  expect(screen.getByTestId(`flow-${name}`).textContent).toContain("control plane tests part");
+  expect(screen.getByTestId(`flow-${name}`).textContent).not.toContain("${{");
+  expect(screen.getByTestId(`check-${name}`).textContent).not.toContain("${{");
+});
+
+test("on a narrow screen the jobs of one workflow run down the page", () => {
+  const data: PullChecks = {
+    ...CHECKS,
+    flows: [{ name: "ci", path: "ci.yml", jobs: [{ id: "test", needs: [], checks: ["tests"] }, { id: "after", needs: ["test"], checks: ["sandbox"] }] }],
+    checks: [going("sandbox", 240), check("tests")],
+  };
+  render(<MantineProvider theme={theme}><CheckDiagram checks={data} held={false} now={NOW} stacked /></MantineProvider>);
+  const flow = screen.getByRole("group", { name: /jobs in the order they run/ });
+  expect(flow.getAttribute("data-stacked")).toBe("true");
+  expect(flow.style.flexDirection).toBe("column");
+  expect(flow.style.overflowX).toBe("hidden");
 });
 
 test("the Checks tab's name says how the checks stand: how many passed while they run, then failed or stopped", () => {

@@ -9,8 +9,7 @@ import { DataTable, Empty } from "../../components/ui";
 import { withBaseFailures } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
 import { duration } from "../../display";
-import { CheckDiagram } from "./CheckFlow";
-import { ended, endedAs, ran, replacedNote } from "./checkState";
+import { ended, endedAs, jobName, ran, replacedNote } from "./checkState";
 
 // The checks in a line, for a step or a card: "4 of 6 passed, sandbox running 2m 10s, usually about 4m". The
 // checks that stopped before they finished are named apart from those that failed, and those that fail on the
@@ -109,9 +108,14 @@ function RunningNow({ checks, now }: { checks: PullChecks; now: number }) {
 
 // A task's Checks tab: each of the code host's checks on the commit the task waits on, as it runs, from what
 // useChecks read. system: the outside system that holds the task, when one does.
-export function Checks({ checks, error, more, retries, system = null, onNewest }: ChecksRead & { system?: string | null; onNewest?: () => void }) {
+export function Checks({ checks, error, more, retries, system = null, onNewest, showRow }: ChecksRead & { system?: string | null; onNewest?: () => void; showRow?: string | null }) {
   const going = !!checks && checks.checks.some((c) => !ended(c));
   const now = useNow(going);
+  // A job on the timeline with no log opens this tab and asks for its row. The row is here, not on the timeline.
+  useEffect(() => {
+    if (!showRow || !checks) return;
+    document.getElementById(`check-${showRow}`)?.scrollIntoView({ block: "center" });
+  }, [showRow, checks]);
   if (!checks) return error ? <ReadFailed what="this task's checks" error={error} more={more} retries={retries} /> : <Empty>Reading the checks…</Empty>;
   const older = !!checks.newest && checks.newest !== checks.sha;
   const where = checks.of === "merge" ? "the merge commit" : `pull request #${checks.number}'s ${older ? "earlier" : "newest"} commit`;
@@ -137,7 +141,6 @@ export function Checks({ checks, error, more, retries, system = null, onNewest }
       </Text>
       {error && <Text size="xs" c="orange">The last read failed, so this may be out of date: {error}</Text>}
       {going && <RunningNow checks={checks} now={now} />}
-      <CheckDiagram checks={checks} held={!!system} now={now} />
       {checks.total > 0 && (
         <DataTable head={["Check", "State", "Time", ["Usual time", TIPS.usualTime], ""]} minWidth={560}>
           {checks.checks.map((check) => {
@@ -145,7 +148,7 @@ export function Checks({ checks, error, more, retries, system = null, onNewest }
             return (
               <Table.Tr key={check.name} id={`check-${check.name}`} data-testid={`check-${check.name}`}>
                 <Table.Td>
-                  <Text size="sm">{check.name}</Text>
+                  <Text size="sm">{jobName(check.name)}</Text>
                   {/* How it stopped, in the server's words. */}
                   {ended(check) && endedAs(check) === "stopped" && check.said && (
                     <Text size="sm" c="dimmed" data-testid="check-stopped">{check.said}</Text>

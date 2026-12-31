@@ -254,3 +254,36 @@ test("a queued task its reader may not change offers no attempts to set", async 
   expect(screen.queryAllByLabelText("Attempts at once")).toHaveLength(0);
   expect(cancels()).toHaveLength(0);
 });
+
+test("a job with no log opens its row, and the page does not then scroll the tabs to the top", async () => {
+  const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+  localStorage.setItem("mh:task-steps-view", "diagram");
+  const at = (position: number, event_type: string, payload: object) => ({ position, event_id: `e${position}`, event_type, time_utc: "2026-11-26T09:00:00Z", source: "s", actor: null, run_id: "t:run-1", task_id: "t", payload });
+  const checks = {
+    repo: "o/r", number: 9, sha: "abc", of: "pull_request", state: "pending", passed: 0, failed: [], total: 2, usual_seconds: 20,
+    checks: [
+      { name: "tests", status: "in_progress", ended: null, started_at: "2026-11-26T09:00:00Z", completed_at: null, seconds: null, usual_seconds: 20, url: "https://github.com/o/r/runs/tests" },
+      { name: "scan", status: "queued", ended: null, started_at: null, completed_at: null, seconds: null, usual_seconds: 10, url: null },
+    ],
+    flows: [{ name: "ci", path: "ci.yml", jobs: [{ id: "tests", needs: [], checks: ["tests"] }, { id: "scan", needs: ["tests"], checks: ["scan"] }] }],
+  };
+  try {
+    open({ ...BASE, status: "running", pr_url: "https://github.com/o/r/pull/9", status_reason: "" }, [
+      at(1, "run_prompt", { kind: "task", prompt: "x" }),
+      at(2, "attempt_finished", { attempt: 1, decision: "finished", spent_usd: 0 }),
+      at(3, "pull_request_opened", { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
+    ], (url) => url.startsWith("/v1/pulls/t/checks")
+      ? Promise.resolve(new Response(JSON.stringify(checks), { status: 200, headers: { "Content-Type": "application/json" } }))
+      : null);
+    const job = await screen.findByTestId("flow-scan");
+    scroll.mockClear();
+    fireEvent.click(job);
+    await screen.findByTestId("check-scan");
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    const blocks = scroll.mock.calls.map((call) => (call[0] as { block?: string } | undefined)?.block);
+    expect(blocks).toContain("center");
+    expect(blocks).not.toContain("start");
+  } finally {
+    scroll.mockRestore();
+  }
+});
