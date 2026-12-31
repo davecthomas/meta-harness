@@ -889,10 +889,39 @@ Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board
 need (`need_ref`). The Graph and Table rows offer Undo split while none of its parts is at work ([Sizing and splitting
 issues](#sizing-and-splitting-issues)). The progress figure counts the parts and leaves the split issue out.
 
+**An issue with no task.** `issue_standing.of` (`planner/issue_standing.py`) says what moves an open issue with no task
+next, from the records alone. Its answer is a `Standing`: who or what moves the issue (`MOVERS`), the line its card and
+its Graph node show, and the sentence its panel shows. It also names what a page may link: the need, the outside
+system, the planning run, the issues it waits on, and when Muxxy tries again.
+
+| Mover | What moves the issue | Its column |
+|---|---|---|
+| `planning` | A planning run decides on it: the goal's own, or its intake, open or due. | Running |
+| `muxxy` | Muxxy tries again itself: to split it while a try is left, or to make it ready. | Running |
+| `person` | A person's answer to the need it names. | Needs attention once `GET /v1/needs` asks about it, else Queued |
+| `start` | The planner's next sweep gives it its task. | Queued |
+| `issues` | The issues it waits on. | Queued |
+| `outside` | A system outside Muxxy. | Queued |
+| `build` | Build this plan, in a goal that only planned. | Queued |
+| `goal` | Its goal, which is paused, stalled, out of budget or reviewing its document. | Queued |
+| `nobody` | Nothing in the records. The stuck check reports it. | Stopped |
+
+An issue being planned is in Running because its planning run's own card is there. Only an issue whose task waits to
+start reads "Queued: waiting for its turn". A closed issue has no standing, and neither has one its goal goes on
+without or one whose parts do its work (`issue_standing.open_work`). `issue_standing.read` reads what a goal's planning
+waits on and which run has which issues, and `with_tries` marks each held issue Muxxy tries again itself.
+`progress.issues_progress` puts the standing on the issue's row. `board.place` reads it for the column, the line, the
+status and the panel, and takes it off the row, so no page is served it. The needs (`actions.lifts_itself`), the stuck
+check (`actions.standing_still`), the goal's line (`goal_standing.of_goal`), a goal's updates (`updates.stage`) and the
+MCP's progress read the same answer. `tests/planner/test_issue_standing.py` checks that they agree for every kind of
+hold, and fails a new file that reads what holds an issue.
+
 **What an issue's box is.** One function in `planner/board.py` (`opens`) serves each issue two fields. `card` is false for
 a split issue whose parts run in its place (`split_in_place`), and true otherwise. `opens` says what its box opens: a
 `task` (`task_id`), the `parts` of a split issue (each with its `ref` and `task_id`), or `waiting` for any other issue
-with no task, with `why` (the card's own line) and `waits_for` (the open issues it depends on). The Board draws no card
+with no task. A `waiting` one has what its standing names: `said` (its sentence), `run` (the planning run that has the
+issue, never another run of the goal), `waits_for` (the open issues it waits on) and `need_key` (the need that moves
+it, whose shared button the panel draws). The Board draws no card
 for an issue whose `card` is false, so no column and no "N of M tasks done" counts it. Its parts keep their "Split from"
 line. The Graph draws it as a node marked split into its parts, in no column, and the Table lists it as split into its parts.
 
@@ -1238,6 +1267,10 @@ Each rule prevents a known way for work to stop or be wasted:
   (`completing.named_paths`). On 2026-12-31 a call for an issue's paths alone also held its checks and its outcome,
   each marked "Empty unless asked". The model left all three empty in 14 of 15 calls, and two issues that named their
   files in prose were never planned.
+- **Say what moves an issue next in one place.** `issue_standing.of` decides it, and every page reads the answer: the
+  Board, the card's panel, the goal's line, the needs and the stuck check. On 2026-12-31 a goal took in two issues Muxxy
+  could not make ready. For 25 minutes each card read "Queued: waiting for its turn" and offered no button, and the
+  goal's line said that nothing waited on its owner. Three places had each worked the answer out, and they disagreed.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 
@@ -2250,8 +2283,10 @@ does so at every autonomy level, and asks nobody. Starting sets `intake_at` (`st
 on, at most `max_issues`, oldest first, read through `issues_to_plan`, so an outsider's text is withheld. It works
 in the repos those issues name (`planning.intake_repos`). An issue that joins while the intake is open is left for
 the next one. Each such issue is held as `after_plan` with "Muxxy is planning it." (`intake.HELD`), and the hold
-lifts by itself (`actions.lifts_itself`), so only the plan asks. At Assertive and YOLO a goal that watches no label plans such an issue again by itself, so `lifts_itself` covers it too. The card follows the same rule: no Plan again button, and its sentence says Muxxy is planning the issue. `plan_pass.planning` is true while `intake_at` is
-set: the planner's turn collects, reviews and suggests fixes as for any plan, the goal serves `planning`, and the
+lifts by itself (`issue_standing.lifter`), so only the plan asks. At Assertive and YOLO a goal that watches no label
+plans such an issue again by itself, so `lifter` gives the same answer there, as it does while any goal is being
+planned. The card follows the same rule: no Plan again button, and its sentence says Muxxy is planning the issue. The
+goal's line counts the issue as moving. `plan_pass.planning` is true while `intake_at` is set: the planner's turn collects, reviews and suggests fixes as for any plan, the goal serves `planning`, and the
 scheduler still admits its tasks (`_goal_hold` holds only a goal whose status is `planning`). While its run
 drafts, the Plan page says new issues wait for its plan and the goal's other tasks keep running. Between setting
 `intake_at` and recording the planning task, the newest plan is the one approved before the intake
@@ -2755,7 +2790,7 @@ When the tracker refuses a section or a part, or a check stops its text (`outbou
 there, and the next sweep tries again.
 
 An earlier release held an issue it could not complete or size with the kind `gaps`. The next sweep replaces that hold
-with the one for a plan, and Muxxy asks nobody about it meanwhile (`actions.LIFTED_BY_MUXXY`).
+with the one for a plan, and Muxxy asks nobody about it meanwhile (`issue_standing.TRIED_AGAIN`).
 
 The planning run completed each issue its plan decided on, so the sweep only sizes one, with the builder's sizing
 step (`taking_in.sized`). A failed draft does not hold that sizing back. After a failed sizing the next one waits, as
@@ -3218,7 +3253,9 @@ choose its button. Every page reads its answer:
   and the `status_changed_at` of its current open tasks, or its `updated_at` when the tasks could not be read. The left
   pane lists open goals by it, latest first, and ties go to the goal created later. Other lists keep their order.
 - The goal's standing (`planner/goal_standing.py`, `of_goal`) waits on a person exactly when nothing in the goal moves
-  (`actions.moving`, the one rule for whether a task moves) and its needs ask for something. The banner shows that
+  (`actions.moving`, the one rule for whether a task moves, and `issue_standing.of` for an issue with no task) and its
+  needs ask for something. A goal whose issue a planning run decides on is moving: "Muxxy is planning 2 issues". The
+  banner shows that
   standing's one sentence, and the needs list below says what each thing is. A reviewing goal waits on a person
   whenever its needs ask for something: its review, its fix that did not land, or a need of one of its tasks, in that
   need's words, and the merge of the pull request that fixes its document in the stage's: "Muxxy's fix of the document
@@ -3245,7 +3282,7 @@ choose its button. Every page reads its answer:
 - `needs.asks_of` is the one rule for whether a goal asks at all: open, only planned, or waiting to start. A paused
   goal asks only for its Resume, so the header's count and the Board's Needs attention agree.
 - A held issue's card offers no button for a hold Muxxy lifts itself (`actions.lifts_itself`, the check the needs
-  use). A task set aside at Assertive or YOLO is no need: its page says the goal goes on without it, and its button
+  use, which asks `issue_standing.lifter`). A task set aside at Assertive or YOLO is no need: its page says the goal goes on without it, and its button
   brings it back. A goal update's needs pass the same YOLO filter (`needs.without_steps_muxxy_takes`), so no page
 asks for a step Muxxy is taking itself. A need's sentence comes from the task's facts, never its raw recorded reason.
 
@@ -3260,7 +3297,9 @@ Muxxy lifts itself, one a system outside Muxxy holds and one with a task stay ou
 
 An active goal can stand still. It has open issues, and no task of it runs or waits its turn. It asks a person nothing
 about them (a need that names an issue or a task takes that issue out of the stuck ones, and the goal's other needs no
-longer hide the rest, unless one names neither, such as a plan to approve), and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`). A wait for
+longer hide the rest, unless one names neither, such as a plan to approve), and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`).
+For an issue with no task, `issue_standing.of` says whether anything moves it. One whose next step is the planner's next
+sweep (`Standing.next_pass`) counts too, since a sweep takes that step well within the time below. A wait for
 a change a run needs counts only while the Task Manager still waits for it: once that wait goes stale, a person is
 asked or the task is set aside, and it no longer moves the goal (`actions.moving`). Muxxy has
 no next step for those issues, which is its own fault. Once the goal has stood still for `STUCK_AFTER` (15 minutes),
@@ -3316,7 +3355,8 @@ task's buttons offer first. For a change a failed task's run needs that has not 
 it. A review loop that stopped on such a change goes back to review with the retry waits, so its fix says to retry
 once the change is on the default branch. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
-and its line (`planner/board.py`). The plan serves its decision, with its blocking findings and Review again. A step
+and its line (`planner/board.py`). Each issue on `GET /v1/goals/{id}` serves the planning run that planned it
+(`planning_run`, from `plans.planned_by`), and its task's page links that run. The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
 file. It allows a rule on a record's raw fields only where the rule draws a served state, or reads another thing's
 status such as an HTTP answer.
@@ -7263,6 +7303,8 @@ name used more than once in the code has its module beside it.
 | `Filing` (`planner/document_improve.py`) | none (dataclass) | One filing of a document's fix issue: the goal, its document, the fix and who asked for it. |
 | `Fix` (`planner/document_fix.py`) | none (dataclass) | One fix of a goal's document as the planner keeps it: its review's round, its issue, task and pull request, where it stands and when its document was first read after it merged. Moved only by `document_fix.move`, as `FIX_MOVES` allows; `move_or_read` goes on from the row as another pass left it when that pass moved it first. A move the table does not list is a `FixMoveError`, a `Fault`. |
 | `GoalType` (`planner/goal_types.py`) | none (dataclass) | One kind of goal: its stages, the stages it may stop after, and who may start it. |
+| `Records` (`planner/issue_standing.py`) | none (dataclass) | What a goal's records say beside its row: its issues, what its planning waits on, and which run has which issues. |
+| `Standing` (`planner/issue_standing.py`) | none (dataclass) | What moves an open issue with no task next: the mover, the line and the sentence. It names the need, system, planning run, time or issues a page links. |
 | `OfStage` (`planner/goal_standing.py`) | none (dataclass) | What a goal working a stage of its document, or being planned, says of where it stands: its need's action, the sentences while it waits and while Muxxy works, the stage's name, and the sentences while a fix's pull request waits for its owner's merge. |
 | `Stopped` (`planner/goal_standing.py`) | none (dataclass) | What a goal that stopped after a stage says of where it stands: the stage it stopped after, how that stage ended and what comes next. |
 | `Known` | none (dataclass) | Gives the enrichment model what is known about a goal. |

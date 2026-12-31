@@ -4,8 +4,8 @@ A goal's status says what a person set it to, or what the planner found. It does
 getting anywhere. This reads that from three things, each decided in one place: whether any of its current tasks
 moves (`actions.moving`, the rule the goal's needs use too), what moves each of its issues with no task
 (issue_standing.py) and what it needs from a person (the needs list, planner/needs.py). So the goal's banner and its
-list of needs never disagree: the banner says the goal waits on
-you exactly when nothing moves and the list asks for something.
+list of needs never disagree: the banner says the goal waits on you exactly when nothing moves and the list asks for
+something.
 
 `of_goal` reads both for one goal. The goal's page and the planner's updates (updates.py) take the standing from it, so
 an update says no more than the banner beside it does.
