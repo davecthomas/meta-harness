@@ -2678,6 +2678,7 @@ def create_app(
                     repo,
                     sha[:7],
                     err,
+                    extra={"problem": "outside"},
                 )
                 return []
 

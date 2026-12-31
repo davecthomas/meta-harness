@@ -218,6 +218,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/goals/tabs/index.ts": DISPLAY + "the tab a goal opens on",
     "features/performance/GoalCosts.tsx": DISPLAY + "met goals' costs are summed apart",
     "features/tasks/Checks.tsx": OTHER + "a code host check's (queued, completed)",
+    "features/tasks/CheckFlow.tsx": OTHER + "a code host check's (queued), for which box a job of the diagram gets",
+    "features/tasks/checkState.ts": OTHER + "a code host check's (completed), shared by the Checks tab and its diagram",
     "features/tasks/Plan.tsx": OTHER + "a step of the agent's own plan",
     "features/tasks/SpendReport.tsx": OTHER + "how a run ended",
     "features/tasks/api.ts": DISPLAY

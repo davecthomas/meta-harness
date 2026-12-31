@@ -36,7 +36,11 @@ def _warn_once(repo: str, sha: str, err: CodeHostError) -> None:
         _warned.clear()
     _warned.add(key)
     log.warning(
-        "%s: the workflows at %s could not be read, so its checks are not drawn in order: %s", repo, sha[:7], err
+        "%s: the workflows at %s could not be read, so its checks are not drawn in order: %s",
+        repo,
+        sha[:7],
+        err,
+        extra={"problem": "outside"},
     )
 
 
@@ -165,7 +169,9 @@ def flows_from(files: Iterable[tuple[str, str]], names: Iterable[str]) -> list[d
         try:
             loaded = yaml.safe_load(text)
         except yaml.YAMLError as err:
-            log.warning("%s is not a workflow that can be drawn: %s", path, err)
+            # The file is the repo's, and the checks are still listed. It is not a failure of Muxxy or of the
+            # code host, so it is not a warning System health would have to judge.
+            log.info("%s is not a workflow that can be drawn: %s", path, err)
             continue
         jobs = _jobs(loaded, path)
         if jobs:
