@@ -1109,6 +1109,18 @@ test("a cause's card says what is wrong and what to do, and lists every line tha
   expect(within(places[1]).getByTestId("health-open-logs").getAttribute("href")).toContain(encodeURIComponent("the log of a failed check could not be read"));
 });
 
+test("a check without a matching log does not borrow another service's log link", async () => {
+  const logged = CAUSE.places![0];
+  const checked = { ...logged, service: "tasks", message: "Problem reported by tasks", search: "" };
+  serve([], () => ({ ...LIST, problems: [{ ...CAUSE, places: [logged, checked] }] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  fireEvent.click(within(card).getByRole("button", { name: "Technical details: logged in 2 places" }));
+  const [worker, tasks] = within(card).getAllByTestId("health-place");
+  expect(within(worker).getByRole("link", { name: "Open logs" })).toBeTruthy();
+  expect(within(tasks).queryByRole("link", { name: "Open logs" })).toBeNull();
+});
+
 test("dismissing a cause's card is one press, and says it covers every place that logged it", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   serve(sent, () => ({ ...LIST, problems: [CAUSE] }));

@@ -7,7 +7,7 @@ import psycopg
 from pydantic_core import to_jsonable_python
 
 from meta_harness.events import problem
-from meta_harness.health import checks, decision_store, decisions, policy, rules, selection, store
+from meta_harness.health import checks, decision_store, decisions, destination, policy, rules, selection, store
 from meta_harness.health.decisions import GENERATION, LEVELS, Record
 
 _REASONS = {
@@ -37,6 +37,12 @@ _REASONS = {
 
 
 def _description(item: Record) -> str:
+    if (
+        item.kind == rules.SETUP
+        and item.fix_at
+        and item.fix_at.startswith((destination.CONFIG, destination.ENVIRONMENT))
+    ):
+        return f"Setting: {item.fix_at.partition(':')[2]}"
     if item.kind == "latency":
         return f"Slow reads on {item.key}"
     if item.kind == "impact":
@@ -93,7 +99,18 @@ def _standalone(item: Record) -> dict[str, Any]:
 def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> dict[str, Any]:
     answer = item.decision
     reason = _REASONS.get(answer.reason, answer.reason.replace("_", " "))
-    shown = dict(row) if row else _standalone(item)
+    # A shared log call keeps only its latest message. Choices apply to the signature,
+    # but that message and its log search belong to one service and setting.
+    log = row
+    if (
+        row
+        and item.kind == rules.SETUP
+        and (problem.source_id(row.get("service") or "") != item.source or row.get("fix_at") != item.fix_at)
+    ):
+        log = None
+    shown = dict(log) if log else _standalone(item)
+    if row and not log:
+        shown.update({k: row[k] for k in ("kind_chosen", "state", "dismissed", "buttons") if k in row})
     if item.kind in rules.KINDS:
         shown["kind"] = item.kind
     if item.fix_at:
@@ -103,7 +120,7 @@ def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> di
         if len(group) == len(item.members) and all(m.decision.status == "active" for m in group):
             shown["slowdown"] = item.members[0]
         group = [item]
-    buttons = ["open_logs"] if row else []
+    buttons = ["open_logs"] if log else []
     for action in ("file", "send", "dismiss", "undismiss"):
         button = "file_issue" if action == "file" else action
         if button in (shown.get("buttons") or ()) and all(selection.allows(m, action) for m in group):

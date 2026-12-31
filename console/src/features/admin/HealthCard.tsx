@@ -503,7 +503,7 @@ function Problem(props: CardProps) {
         )}
         {(!said || detail) &&
           places.map((place) => (
-            <Place key={place.signature} place={place} list={list} commit={commit} logs={readsLogs && problem.buttons.includes("open_logs")} dimmed={said} counted={places.length > 1} />
+            <Place key={JSON.stringify([place.signature, place.service])} place={place} list={list} commit={commit} logs={readsLogs && !!place.search && problem.buttons.includes("open_logs")} dimmed={said} counted={places.length > 1} />
           ))}
         {problem.trend && <HealthTrend trend={problem.trend} />}
         <Seen problem={problem} />

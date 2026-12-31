@@ -175,7 +175,15 @@ async def test_a_passing_check_only_clears_its_own_setting_and_service(conn: psy
         ),
         report_feed.Report(ENV.key, setup_feed.FALLBACK, "worker", rules.SETUP, NOW, None, ENV.place),
     ]
-    rows = {setup_feed.FALLBACK: {"service": "run service", "fix_at": ENV.place, "kind": rules.SETUP}}
+    latest = {
+        "signature": setup_feed.FALLBACK,
+        "service": "run service",
+        "fix_at": ENV.place,
+        "kind": rules.SETUP,
+        "message": "The worker defaulted MH_WAIT.",
+        "search": "MH_WAIT",
+    }
+    rows = {setup_feed.FALLBACK: latest}
     signals = evidence._reports(reports, {}, setup_feed.read(conn, NOW, reports), (), NOW, {}, rows)
     inputs = service.Inputs(signals, rows, None, False, False)
     prior = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "off", NOW)}
@@ -199,6 +207,14 @@ async def test_a_passing_check_only_clears_its_own_setting_and_service(conn: psy
     assert results["worker:environment:MH_FIRST"].step.action == "settings"
     assert results["worker:environment:MH_MIDDLE"].step.action == "settings"
     assert results["tasks:environment:MH_WAIT"].step.action == "settings"
+    middle = results["worker:environment:MH_MIDDLE"]
+    other = results["tasks:environment:MH_WAIT"]
+    worker_card = presentation.project(middle, [middle], latest)
+    task_card = presentation.project(other, [other], latest)
+    assert worker_card["message"] == "Setting: MH_MIDDLE"
+    assert worker_card["search"] == "" and "open_logs" not in worker_card["buttons"]
+    assert task_card["service"] == "tasks" and task_card["message"] == "Setting: MH_WAIT"
+    assert presentation.project(results[ENV.key], [results[ENV.key]], latest)["message"] == latest["message"]
 
     later = NOW + timedelta(days=8)
     clock.now.return_value = later
@@ -210,6 +226,8 @@ async def test_a_passing_check_only_clears_its_own_setting_and_service(conn: psy
     assert final["worker:environment:MH_FIRST"].step.action == "settings"
     assert final["worker:environment:MH_MIDDLE"].decision.reason == "recovered"
     assert final["tasks:environment:MH_WAIT"].decision.reason == "recovered"
+    first = final["worker:environment:MH_FIRST"]
+    assert presentation.project(first, [first], None)["message"] == "Setting: MH_FIRST"
 
 
 async def test_a_config_check_matches_the_report_place_even_if_the_legacy_row_moved(conn: psycopg.Connection) -> None:
