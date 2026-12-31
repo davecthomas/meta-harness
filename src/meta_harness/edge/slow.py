@@ -46,6 +46,11 @@ OTHER = "/v1/{other}"
 _ID = re.compile(r"(?!v\d+$)[^/]*\d[^/]*")
 
 
+def hourly(logger: str) -> bool:
+    """Recognize slow-read summaries, including the old logger shared by all pages."""
+    return logger in (MANY, PAGES) or logger.startswith(PAGES + ".")
+
+
 def page_log(key: str) -> logging.Logger:
     """The logger a page's warning goes under: one for each page (`page_of`), so each is a System health problem of
     its own."""

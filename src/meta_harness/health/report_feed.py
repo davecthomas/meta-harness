@@ -49,7 +49,7 @@ class Coverage:
 def _eligible(payload: dict[str, Any]) -> bool:
     """Apply the writer's filter on replay too. Edge latency has its own measurements."""
     logger = payload["logger"]
-    if logger == slow.MANY or logger == slow.PAGES or logger.startswith(slow.PAGES + "."):
+    if slow.hourly(logger):
         return False
     level = logging.getLevelNamesMapping().get(payload["level"], 0)
     record = logging.LogRecord(logger, level, payload["path"], payload["line"], payload["message"], (), None)

@@ -11,6 +11,7 @@ import jsonschema
 import pytest
 
 from meta_harness import cli, fallback, outside, passes, problems, remote
+from meta_harness.edge import slow
 from meta_harness.events import problem, store, types
 
 
@@ -171,23 +172,33 @@ def test_one_log_call_keeps_separate_batches_for_two_dependencies() -> None:
     assert [p["message"] for p in sent] == [api.getMessage(), actions.getMessage()]
 
 
-def test_a_restarted_reporter_holds_a_problem_its_service_sent_within_the_hour():
+@pytest.mark.parametrize(
+    ("service", "logger", "level"),
+    [
+        ("planner", "meta_harness.planner", logging.ERROR),
+        ("console", slow.MANY, logging.WARNING),
+        ("console", slow.PAGES, logging.WARNING),
+    ],
+)
+def test_a_restarted_reporter_holds_a_problem_its_service_sent_within_the_hour(
+    service: str, logger: str, level: int
+) -> None:
     """The hold lived in the process's memory, so the first repeat after each deploy's restart was sent at once:
     restarts added sightings of a problem that happened no more often."""
     clock, wall = [0.0], [1_000_000.0]
     log = Log(wall)
-    _restarted(log, clock, wall).emit(_record(logging.ERROR, "could not read %s", "g-1"))
+    _restarted(log, clock, wall, service).emit(_record(level, "could not read %s", "g-1", name=logger))
     assert len(log.events) == 1
 
     # Ten minutes on, a deploy restarts the service: a new process, whose clock starts again.
     clock[0], wall[0] = 0.0, 1_000_600.0
-    after = _restarted(log, clock, wall)
-    after.emit(_record(logging.ERROR, "could not read %s", "g-2"))
+    after = _restarted(log, clock, wall, service)
+    after.emit(_record(level, "could not read %s", "g-2", name=logger))
     assert len(log.events) == 1, "held: the service sent this problem ten minutes ago"
 
     # The hour counts from the send before the restart.
     clock[0], wall[0] = 3000.0, 1_003_600.0
-    after.emit(_record(logging.ERROR, "could not read %s", "g-3"))
+    after.emit(_record(level, "could not read %s", "g-3", name=logger))
     assert len(log.events) == 2 and log.sent()[1]["count"] == 2, "the one held across the restart, and this one"
 
 

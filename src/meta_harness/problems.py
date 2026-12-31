@@ -49,6 +49,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from meta_harness import errors, fallback, outside
+from meta_harness.edge import slow
 from meta_harness.events import problem
 
 log = logging.getLogger("meta_harness.problems")
@@ -447,8 +448,9 @@ class Reporter(logging.Handler):
             with self._lock:
                 now = self._clock()
                 hour = self._seen.get(key)
-                # The edge has no timer. The next matching request flushes its minute.
-                hold = REPORT_SECONDS if self.service == "console" else HOLD_SECONDS
+                # The edge has no timer. Flush request errors on the next matching request, but
+                # keep slow-read summaries on their original hourly schedule across restarts.
+                hold = REPORT_SECONDS if self.service == "console" and not slow.hourly(record.name) else HOLD_SECONDS
                 send = hour is None or now - hour.sent >= hold
                 batch = hour or _Hour(now)
                 batch.first = min(batch.first, at) if batch.held else at
