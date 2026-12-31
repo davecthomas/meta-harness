@@ -4,13 +4,19 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { changed, forget } from "../../data";
 import { theme } from "../../theme";
-import { Celebrate, CONFETTI } from "./Celebrate";
+import { wear } from "../../brand/skin";
+import { roundSeconds } from "../../brand/skinClock";
+import { Celebrate, CONFETTI, LANDS_SECONDS, SKIN, STAYS_SECONDS } from "./Celebrate";
 import type { Notice } from "./api";
 
 // A milestone due is celebrated once: the octopus comes down and throws confetti over one line that links to it,
 // and a send marks it seen, so no page shows it again.
 
+// jsdom draws no skin: these see that it is asked for.
+vi.mock("../../brand/skin", () => ({ wear: vi.fn(() => Promise.resolve(null)) }));
+
 afterEach(() => {
+  vi.mocked(wear).mockClear();
   vi.unstubAllGlobals();
   forget();
 });
@@ -97,6 +103,19 @@ test("a due milestone is celebrated with the octopus, confetti and a line that l
   expect(screen.queryByTestId("celebrate")).toBeNull();
 });
 
+test("the octopus goes through one whole round of its camouflage between landing and leaving", async () => {
+  motion(false);
+  planner([merged]);
+  page();
+  const octopus = within(await screen.findByTestId("celebrate")).getByRole("img", { name: "Muxxy octopus" });
+  await waitFor(() => expect(wear).toHaveBeenCalledTimes(1));
+  const asked = vi.mocked(wear).mock.calls[0][0];
+  expect(octopus.contains(asked.host)).toBe(true);
+  expect(asked).toMatchObject(SKIN);
+  expect(SKIN.pace.first).toBe(LANDS_SECONDS);
+  expect(roundSeconds(SKIN.pace)).toBeLessThanOrEqual(STAYS_SECONDS);
+});
+
 test("a Muxxy dev's first time at Trusted is celebrated once, with a link to their level", async () => {
   motion(false);
   const trusted: Notice = { ...merged, key: "trusted", kind: "trusted", says: "You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.", label: "Your trust level", link: "/settings#trust" };
@@ -168,6 +187,7 @@ test("with reduced motion the octopus and the line show still, with no confetti"
   expect(screen.queryByTestId("celebrate-confetti")).toBeNull();
   expect(shown.querySelector(".celebrate-piece")).toBeNull();
   expect(within(shown).getByRole("img", { name: "Muxxy octopus" }).querySelector("svg path")).toBeTruthy();
+  expect(wear, "its skin holds still too").not.toHaveBeenCalled();
   expect(within(shown).getByRole("link", { name: "Add the CSV export" })).toBeTruthy();
   expect(frames).not.toHaveBeenCalled();
   // It fades out when it leaves.

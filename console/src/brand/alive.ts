@@ -3,7 +3,7 @@ import { createEyes } from "./eyes";
 import { ink, onBox, siphon } from "./ink";
 import { reducedMotion } from "./motion";
 import { createOctopus, energyAt } from "./octopus";
-import type { Worn } from "./skin";
+import type { Wear, Worn } from "./skin";
 
 // The living octopus, one for every screen that shows it: the splash's (Splash.tsx) and a celebration's
 // (features/celebrate). Its arms flail, then settle into a slow sway; its eyes follow the pointer.
@@ -42,8 +42,9 @@ export interface LifeOptions {
   still?: boolean;
   // Whether a click beside it makes the nearest arm reach out for it once, and a click right on it makes it ink (ink.ts).
   pokes?: boolean;
-  // Whether it wears the living skin (skin.ts): a charge runs through it, and it changes its camouflage.
-  skin?: boolean;
+  // Whether it wears the living skin (skin.ts): a charge runs through it, and it changes its camouflage. One shown small
+  // or for a short time gives its own grain and pace.
+  skin?: boolean | Partial<Pick<Wear, "grain" | "pace">>;
   // Called on each frame it draws, with the seconds it has been moving.
   tick?: (seconds: number) => void;
 }
@@ -96,7 +97,7 @@ export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life 
   let worn: Worn | null = null;
   if (options.skin) {
     void import("./skin")
-      .then(({ wear }) => wear({ host: body, art: symbol, width: body.offsetWidth, enters: CROWN, grain: 1, reach: REACH, sheet: octopus.sheet }))
+      .then(({ wear }) => wear({ host: body, art: symbol, width: body.offsetWidth, enters: CROWN, grain: 1, reach: REACH, sheet: octopus.sheet, ...(options.skin === true ? {} : options.skin) }))
       .then((on) => {
         if (stopped) on?.stop();
         else worn = on;

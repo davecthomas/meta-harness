@@ -2827,10 +2827,11 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "writing_checked": ("spend",),
 }
 
-# The events that are a win: a goal met, and a pull request merged. The event service says so on each line it sends to
-# a stream of what changed (store.changed), and the console's logo changes its camouflage at each
-# (console/src/components/Logo.tsx).
-WINS = frozenset({"goal_met", "pull_request_merged"})
+# The events that are a win: a goal met, a pull request merged, and a merged change live, once its repo's deploy job has
+# passed. Each has the field of its payload that must be true for it to be one, or "" when it always is. The event
+# service says so on each line it sends to a stream of what changed (store.changed), and the console's logo changes its
+# camouflage at each (console/src/components/Logo.tsx).
+WINS = {"goal_met": "", "pull_request_merged": "", "merge_checks": "live"}
 # The things a declaration may name: what a page's read shows.
 CHANGED = (
     # The work: a task, a goal's issue, a goal, its plan, and what needs the operator.

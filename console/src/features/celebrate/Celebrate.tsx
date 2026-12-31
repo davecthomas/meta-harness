@@ -18,6 +18,9 @@ export const LANDS_SECONDS = 0.9;
 // How long it stays once it has landed, in seconds, before it flies back up with its line. The confetti is gone by
 // then. While the pointer is over the line or the keyboard is in it, it waits (celebrate.css).
 export const STAYS_SECONDS = 8;
+// How his skin changes (brand/skin.ts): from the moment he lands, one whole round of his camouflage, over before he
+// leaves. He is drawn small, so the pattern is coarse.
+export const SKIN = { grain: 0.5, pace: { first: LANDS_SECONDS, every: 0.95, run: 0.8, read: 0 } };
 // The animations that end a celebration: flying back up, or fading out with reduced motion (celebrate.css).
 const LEAVES = new Set(["celebrate-leave", "celebrate-fade"]);
 
@@ -80,11 +83,12 @@ export function Celebration({ notice, busy = false, close }: { notice: Notice; b
   const [still] = useState(reducedMotion);
   const host = useRef<HTMLDivElement>(null);
 
-  // Its arms flail as it comes down and throws, then settle into the splash's slow sway (brand/alive.ts).
+  // Its arms flail as it comes down and throws, then settle into the splash's slow sway, and its skin goes through its
+  // camouflage (brand/alive.ts).
   useEffect(() => {
     const node = host.current;
     if (!node) return;
-    return bringToLife(node, { still }).stop;
+    return bringToLife(node, { still, skin: SKIN }).stop;
   }, [still]);
 
   useEffect(() => {

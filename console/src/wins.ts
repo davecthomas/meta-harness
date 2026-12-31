@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 
-// Wins, as they happen: a goal met, or a pull request merged. The event service marks each on the console's one stream
-// of changes (WINS in src/meta_harness/events/types.py), and changes.ts tells of it here. This keeps no list of event
-// types and asks the service nothing.
+// Wins, as they happen. WINS in src/meta_harness/events/types.py is the one list of them: the event service marks each
+// on the console's one stream of changes, and changes.ts tells of it here. This keeps no list of event types and asks
+// the service nothing, so a new win is a line in WINS. A part that plays at wins calls useWins.
 
 const hearing = new Set<() => void>();
 

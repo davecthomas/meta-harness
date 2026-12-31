@@ -37,6 +37,12 @@ GOAL_ID = (
 # and the goal it is about. No payload, tags or actor: the reader acts on the kinds alone, so it may be told of
 # events it could not read.
 CHANGED_COLUMNS = f"position, event_id, event_type, time_utc, task_id, {GOAL_ID}"
+# Whether an event is a win (types.WINS), which for some is a field of the payload the reader is not sent.
+_WON = " OR ".join(
+    f"(event_type = '{name}'{f" AND payload->>'{field}' = 'true'" if field else ''})"
+    for name, field in types.WINS.items()
+)
+WIN = f"COALESCE({_WON}, false) AS win"
 
 
 class RejectedEvent(errors.YoursToFix, ValueError):
@@ -211,18 +217,11 @@ def changed(conn: psycopg.Connection, filters: dict[str, str], from_position: in
     # Fixed text: _where builds its clauses from fixed text and the columns FILTER_COLUMNS allows.
     query = cast(
         LiteralString,
-        f"SELECT {CHANGED_COLUMNS} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
+        f"SELECT {CHANGED_COLUMNS}, {WIN} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
     )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(query, [from_position, *params, limit])
-        return [
-            {
-                **_jsonable(row),
-                "changes": list(types.CHANGES[row["event_type"]]),
-                "win": row["event_type"] in types.WINS,
-            }
-            for row in cur.fetchall()
-        ]
+        return [{**_jsonable(row), "changes": list(types.CHANGES[row["event_type"]])} for row in cur.fetchall()]
 
 
 def read(

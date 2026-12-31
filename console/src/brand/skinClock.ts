@@ -46,6 +46,8 @@ export interface Skin {
 }
 
 export interface Pace {
+  // When the first change starts, counted from the first draw.
+  first?: number;
   // How far behind the octopus this part is, in seconds: the name changes once the charge has left the arm tips.
   behind?: number;
   // How long a change takes to cross it.
@@ -59,15 +61,15 @@ export interface Pace {
 
 // What the skin is doing, t seconds after the drawing came to life.
 export function skinAt(t: number, pace: Pace = {}): Skin {
-  const { behind = 0, run = RUN, ready = 0, every = EVERY } = pace;
+  const { first = FIRST, behind = 0, run = RUN, ready = 0, every = EVERY } = pace;
   const pass = (from: number, power: number): [number, number] => (t >= from && t <= from + run ? [(t - from) / run, power] : [0, 0]);
   const charged = (from: number) => ({ charge: pass(from, 1), second: pass(from + AFTER, AFTER_POWER) });
   const looks = LOOKS.length;
   const changes = startsOf(pace);
   const round = changes[looks - 1] + every + REST;
   // When change n starts, counted over every round.
-  const starts = (n: number) => Math.max(FIRST + Math.floor(n / looks) * round + changes[n % looks] + behind, ready);
-  let n = Math.floor((t - FIRST - behind) / round) * looks + looks;
+  const starts = (n: number) => Math.max(first + Math.floor(n / looks) * round + changes[n % looks] + behind, ready);
+  let n = Math.floor((t - first - behind) / round) * looks + looks;
   while (n >= 0 && starts(n) > t) n--;
   if (n < 0) return { ...(behind ? { charge: [0, 0], second: [0, 0] } : charged(SPARK)), front: 0, was: 0, next: 0, scroll: [0, 0] };
   const from = starts(n);

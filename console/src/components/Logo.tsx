@@ -5,9 +5,9 @@ import symbol from "../brand/muxxy-symbol.svg";
 import { reducedMotion } from "../brand/motion";
 import { useWins } from "../wins";
 
-// The header's logo: the octopus with the name, and the octopus alone at phone width. At each win, a goal met or a
-// pull request merged, a charge runs through it and its camouflage changes, for one round (brand/camo.ts). A win during
-// a round asks for one more after it, however many came. With the system's reduced-motion setting on, it stays still.
+// The header's logo: the octopus with the name, and the octopus alone at phone width. At each win (wins.ts), a charge
+// runs through it and its camouflage changes, for one round (brand/camo.ts). A win during a round asks for one more
+// after it, however many came. With the system's reduced-motion setting on, it stays still.
 export function Logo({ height }: { height: number }) {
   const wide = useRef<HTMLSpanElement>(null);
   const phone = useRef<HTMLSpanElement>(null);
