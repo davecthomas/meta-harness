@@ -88,6 +88,8 @@ class Rollback:
             return bool(self.issue) and row["state"] in (rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED)
         if self.state != row["state"]:
             return False
+        if action in ("wait", "verify"):
+            return bool(self.issue) and self.state == rules.FIX_MERGED
         if action == "send":
             if self.sent == row["sent_at"]:
                 return self.member == current and "send" in store.buttons(row)

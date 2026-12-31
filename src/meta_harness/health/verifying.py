@@ -662,19 +662,34 @@ async def _refile(
         record(events, signature, rules.FILED, state, why, goal)
 
 
+def _quiet(deployed: datetime, now: datetime, through: datetime | None) -> bool:
+    """Count the quiet day only when the reader has caught up with it."""
+    return now - deployed >= QUIET_FOR and through is not None and through >= deployed + QUIET_FOR
+
+
 def _permission(problem: dict[str, Any], now: datetime) -> authorization.Permit | None:
     """A merged change can await deployment. Only a fresh verification result can move its issue."""
     with db.session() as conn, conn.transaction():
         action = fix_feed.gate(conn, problem, now)
-        if action == "legacy":
-            return authorization.claim(conn, problem["signature"], action)
         generation = decision_store.generation(conn)
+        if action == "legacy":
+            if problem["state"] == rules.FIX_MERGED and not replay_guard.legacy(conn, problem["signature"], generation):
+                # Finish the existing repair without granting the legacy sweep permission to refile it.
+                deployed = problem.get("deployed_at")
+                if deployed and not _quiet(deployed, now, health_store.read_through(conn)):
+                    return None
+                return authorization.claim(
+                    conn, problem["signature"], "verify" if deployed else "wait", verification=problem
+                )
+            return authorization.claim(conn, problem["signature"], action)
         if action == "wait" and (
             not generation.switched_at or problem["state"] != rules.FIX_MERGED or problem.get("deployed_at")
         ):
             return None
         candidates = [r for r in decision_store.load(conn).values() if r.signature == problem["signature"]]
-        if len(candidates) != 1 or not replay_guard.fresh(candidates[0], generation):
+        if len(candidates) != 1:
+            raise authorization.Stale()
+        if action in ("assess", "regress") and not replay_guard.fresh(candidates[0], generation):
             raise authorization.Stale()
         if action == "assess":
             config = settings.current()
@@ -768,14 +783,18 @@ async def _one(
         await _refile(problem, tracker, events, now, state, regressed_text(problem, seen, first, last), goal)
         return
     # Verified only once the sightings are read through its quiet day, so one not yet read is never missed.
-    quiet = legacy and now - deployed >= QUIET_FOR and through is not None and through >= deployed + QUIET_FOR
+    quiet = legacy and _quiet(deployed, now, through)
     if state == rules.FIX_MERGED and (quiet or permit.action == "verify"):
         said = await _close(filing._by_ref(tracker, str(problem["issue_ref"])), problem)
         if await asyncio.to_thread(
             _update, signature, state, "state = %s, verified_at = %s, fix_tries = 0, fix_error = %s",
             (rules.VERIFIED, now, said or None),
         ):  # fmt: skip
-            why = "24 quiet hours after its fix was deployed" if legacy else "the deployed fix passed its checks"
+            why = (
+                "24 quiet hours after its fix was deployed"
+                if not permit.record
+                else "the deployed fix passed its checks"
+            )
             record(events, signature, rules.VERIFIED, state, why, goal)
 
 

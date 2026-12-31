@@ -20,6 +20,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, errors
 from meta_harness.health import decision_store, decisions, replay_guard, rules, selection, settings
 from meta_harness.health.decisions import GENERATION, Record
+from meta_harness.trackers.base import DONE
 
 PREFIX = "system-health:"
 _selected = ContextVar[selection.Command | None]("health_selection", default=None)
@@ -54,6 +55,11 @@ class Permit:
     manual: bool = False
     legacy_link: Record | None = None
     rollback: selection.Rollback | None = None
+
+    @property
+    def finishing(self) -> bool:
+        """Finding a deployment and confirming success do not require the problem to recur."""
+        return self.verification is not None and self.action in ("wait", "verify")
 
     @property
     def filing_key(self) -> str:
@@ -99,7 +105,7 @@ class Permit:
             ):
                 raise Stale()
             return
-        if not self.manual and not replay_guard.legacy(conn, self.signature, generation):
+        if not self.manual and not self.finishing and not replay_guard.legacy(conn, self.signature, generation):
             raise Stale()
         now = datetime.now(UTC)
         rows = [initial] if initial else store.locked_problems(conn, [self.signature], now)
@@ -112,6 +118,16 @@ class Permit:
             return
         if not self.rollback or not self.rollback.allows(self.run_id, row, self.action):
             raise Stale()
+        if self.action in ("wait", "verify"):
+            from meta_harness.health import fix_feed
+
+            if not self.verification or not fix_feed.same_fix(row, self.verification):
+                raise Stale()
+            deployed = row["deployed_at"]
+            if (self.action == "verify") != bool(deployed) or (
+                deployed and store.seen_after(conn, self.signature, deployed)
+            ):
+                raise Stale()
         if self.action == "file":
             if initial is None and (not self.claimed or row["filing_since"] != self.claimed):
                 raise Stale()
@@ -145,7 +161,7 @@ class Permit:
             raise Stale()
         now = datetime.now(UTC)
         current = found[0].current(now, generation.completed_at)
-        if not self.manual and not replay_guard.fresh(current, generation):
+        if not self.manual and not self.finishing and not replay_guard.fresh(current, generation):
             raise Stale()
         if current.ambiguous or not decision_store.covers_signatures(conn, [current.signature], [current.key]):
             raise Stale()
@@ -156,6 +172,7 @@ class Permit:
                 self.action not in ("verify", "regress", "assess", "wait")
                 or self.verification.get("signature") != current.signature
                 or self.verification.get("issue_ref") != current.issue
+                or (self.action == "wait" and not fix_feed.current_fix(conn, self.verification))
                 or fix_feed.gate(conn, self.verification, now, claimed=self.claimed) != self.action
             ):
                 raise Stale()
@@ -266,6 +283,7 @@ def claim(
     manual: bool = False,
     config: settings.Settings | None = None,
     expected: Record | None = None,
+    verification: dict[str, Any] | None = None,
 ) -> Permit:
     """Lock the exact manual selection or an unambiguous service decision. Never resolve an alias."""
     generation = decision_store.generation(conn, lock=True)
@@ -293,6 +311,7 @@ def claim(
             config,
             run_id=generation.run_id,
             manual=manual,
+            verification=verification,
             rollback=selection.Rollback.of(generation.run_id, rows[0]),
         )
         permit._rollback(conn, generation, initial=rows[0])
@@ -582,7 +601,9 @@ def _rollback_step(conn: psycopg.Connection, permit: Permit, target: str, step: 
 def _reserve(permit: Permit, target: str, step: str, marker: str = "") -> bool:
     from meta_harness.health import store
 
-    if permit.action == "wait":
+    if permit.action == "wait" or (
+        permit.action == "verify" and step != f"verification:{DONE}" and not step.startswith("comment:")
+    ):
         raise Stale()
     with db.session() as conn:
         permit.require(conn)

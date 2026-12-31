@@ -165,38 +165,89 @@ def test_a_switch_back_to_the_same_policy_invalidates_an_outstanding_permit(
     authorization.obtain(SIG, "summary").require(conn)
 
 
-def test_replay_cannot_close_a_repair_even_with_a_passing_clock(conn: psycopg.Connection, merged: Lost) -> None:
+def test_a_passing_clock_finishes_a_pending_fix_without_a_new_failure(conn: psycopg.Connection, merged: Lost) -> None:
     _switch(conn, decisions.GENERATION)
     asyncio.run(verifying.advance(merged, Emitted(), Mock(), NOW))
-    assert merged.issues[REF].state == "open" and not merged.comments
-    assert _row(conn)["state"] == rules.FIX_MERGED
+    # The tracker accepted the comment but lost the reply. The next pass confirms it.
+    asyncio.run(verifying.advance(merged, Emitted(), Mock(), NOW))
+    assert merged.issues[REF].state == "closed" and len(merged.comments) == 1
+    assert _row(conn)["state"] == rules.VERIFIED
 
 
-def test_rollback_cannot_close_a_replayed_quiet_repair(conn: psycopg.Connection) -> None:
+@pytest.mark.parametrize("action", ["assess", "regress"])
+def test_a_replayed_failure_cannot_pay_for_a_check_or_reopen_a_fix(
+    conn: psycopg.Connection, merged: Lost, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    _switch(conn, decisions.GENERATION)
+    monkeypatch.setattr(fix_feed, "gate", Mock(return_value=action))
+    with pytest.raises(authorization.Stale):
+        verifying._permission(_row(conn), NOW)
+    assert _row(conn)["filing_since"] is None
+
+
+def test_rollback_keeps_pending_verification_through_the_last_quiet_hour(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "current", lambda: HEALTH)
     fixes._merged(conn, deployed_at=NOW - timedelta(hours=25))
-    conn.execute("UPDATE planner.health_cursor SET read_through=%s", (NOW,))
+    conn.execute("UPDATE planner.health_cursor SET read_through=%s", (NOW - timedelta(hours=2),))
     _switch(conn, "legacy")
     tracker = fixes.Tracker(state="open")
+    fixes._advance(tracker, fixes.Events(), fixes.Host())
+    assert not tracker.moves and not tracker.comments
+    conn.execute("UPDATE planner.health_cursor SET read_through=%s", (NOW,))
+    fixes._advance(tracker, fixes.Events(), fixes.Host())
+    assert tracker.moves == [(fixes.REF, fixes.DONE)]
+    assert fixes._row(conn)["state"] == rules.VERIFIED
+
+
+def test_a_failure_before_rollback_neither_verifies_nor_reopens_the_fix(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "current", lambda: HEALTH)
+    fixes._merged(conn, deployed_at=NOW - timedelta(hours=25))
+    fixes._sighting(conn, CUTOFF)
+    conn.execute("UPDATE planner.health_cursor SET read_through=%s", (NOW,))
+    _switch(conn, "legacy")
+    tracker = fixes.Tracker()
     fixes._advance(tracker, fixes.Events(), fixes.Host())
     assert not tracker.moves and not tracker.comments
     assert fixes._row(conn)["state"] == rules.FIX_MERGED
 
 
-def test_a_deploy_lookup_cannot_update_verification_after_rollback(
-    conn: psycopg.Connection, merged: Lost, live: decisions.Record, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("policy", [decisions.GENERATION, "legacy"])
+def test_a_pending_deploy_can_be_found_without_refiling_an_old_merge(
+    conn: psycopg.Connection, merged: Lost, monkeypatch: pytest.MonkeyPatch, policy: str
+) -> None:
+    _switch(conn, policy)
+    conn.execute(
+        "UPDATE planner.health_problem SET deployed_at=NULL, fix_merged_at=%s WHERE signature=%s",
+        (NOW - verifying.STALE, SIG),
+    )
+    monkeypatch.setattr(fix_feed, "gate", Mock(return_value="legacy" if policy == "legacy" else "wait"))
+    monkeypatch.setattr(verifying, "deploy", AsyncMock(return_value=verifying.Deploy(NOW, "Deploy", "")))
+    asyncio.run(verifying.advance(merged, Emitted(), Mock(), NOW))
+    row = _row(conn)
+    assert (row["state"], row["deployed_at"]) == (rules.FIX_MERGED, NOW)
+    assert not merged.reopened and not merged.comments
+
+
+@pytest.mark.parametrize("change", ["rollback", "replacement"])
+def test_a_deploy_lookup_cannot_update_verification_after_a_change(
+    conn: psycopg.Connection, merged: Lost, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     _switch(conn, decisions.GENERATION)
-    item = decision_store.load(conn)[live.key]
-    fresh = replace(item, decision=replace(item.decision, last_failure=NOW))
-    decision_store.save(conn, fresh, {}, item, live=True)
     conn.execute("UPDATE planner.health_problem SET deployed_at=NULL WHERE signature=%s", (SIG,))
     monkeypatch.setattr(fix_feed, "gate", Mock(return_value="wait"))
 
-    def rollback(*args: object) -> verifying.Deploy:
-        _switch(conn, "legacy")
+    def changed(*args: object) -> verifying.Deploy:
+        if change == "rollback":
+            _switch(conn, "legacy")
+        else:
+            conn.execute("UPDATE planner.health_problem SET fix_sha='another' WHERE signature=%s", (SIG,))
         return verifying.Deploy(NOW, "Deploy", "")
 
-    deploy = AsyncMock(side_effect=rollback)
+    deploy = AsyncMock(side_effect=changed)
     monkeypatch.setattr(verifying, "deploy", deploy)
     asyncio.run(verifying.advance(merged, Emitted(), Mock(), NOW))
     deploy.assert_awaited_once()
