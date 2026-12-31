@@ -4,7 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph, layout } from "./GoalBoard";
+import { GoalBoard } from "./GoalBoard";
 import { leftUnfinished } from "./GoalFailures";
 import { HeldActions } from "./sizing";
 import { originals } from "./splits";
@@ -114,29 +114,6 @@ test("Enter on a link or Why in a card stays on the goal's page", () => {
   // The card's own issue link, as well as those in its note.
   for (const link of screen.getAllByRole("link", { name: "o/r#1" })) fireEvent.keyDown(link, { key: "Enter" });
   expect(screen.queryByText("task page")).toBeNull();
-});
-
-test("the graph draws each split as a dashed arrow, and an issue with two originals once", () => {
-  const all = [FIRST, SECOND, part(11, "queued"), part(12, "queued"), part(13, "queued"), issue(5)];
-  renderIn(<GoalGraph issues={all} tasks={{}} />);
-  expect(screen.getAllByTestId(`node-${ref(12)}`)).toHaveLength(1);
-  for (const [from, to] of [[1, 11], [1, 12], [2, 12], [2, 13]]) {
-    expect(screen.getByTestId(`split-${ref(from)}-${ref(to)}`).getAttribute("stroke-dasharray")).toBeTruthy();
-  }
-  expect(screen.getByTestId(`node-${ref(1)}`).textContent).toContain("Split into 2: open");
-  expect(screen.getByTestId(`node-${ref(1)}`).textContent).toContain("It holds two separate changes");
-  expect(screen.getByTestId(`node-${ref(12)}`).textContent).toContain("Split from o/r#1 and o/r#2");
-  expect(screen.getByTestId(`node-${ref(5)}`)).toBeTruthy();
-  // With no issue waiting on another, the legend names only the dashed arrow.
-  expect(screen.getByTestId("graph-legend").textContent).toContain("split into");
-  expect(screen.getByTestId("graph-legend").textContent).not.toContain("waits on it.");
-});
-
-test("the graph puts a new issue to the right of its originals at every level, and a cycle does not loop", () => {
-  const middle = issue(11, { split_into: [ref(21)], ...SPLIT });
-  const { depth } = layout([part(21, "queued"), middle, FIRST, part(12, "queued", { depends_on: [ref(21)] })]);
-  expect([ref(1), ref(11), ref(21), ref(12)].map((r) => depth.get(r))).toEqual([0, 1, 2, 3]);
-  expect(layout([issue(1, { ...SPLIT, split_into: [ref(2)] }), issue(2, { ...SPLIT, split_into: [ref(1)] })]).depth.size).toBe(2);
 });
 
 test("a split issue draws no card, and Done counts only the tasks", () => {

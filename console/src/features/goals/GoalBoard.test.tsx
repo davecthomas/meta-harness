@@ -5,7 +5,7 @@ import { expect, test } from "vitest";
 import { refLabel, type IssueProgress, type Task } from "../../api";
 import { theme } from "../../theme";
 import { COLUMN_CARD_LIMIT } from "./boardLimit";
-import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, servedNeed, standing, type Column } from "./GoalBoard";
+import { GoalBoard, GoalProgress, columnOf, servedNeed } from "./GoalBoard";
 import { needsOfGoal, needsYouItems, type ServerNeed } from "../overview/needsYou";
 import { hold } from "../tasks/holdFixture";
 import { HeldActions } from "./sizing";
@@ -117,7 +117,7 @@ test("a stopped task with nothing asked is in Stopped, which shows only when it 
   expect(within(screen.getByTestId("column-attention")).queryAllByTestId("issue-card")).toHaveLength(0);
 });
 
-test("a canceled issue is in Canceled, apart from Stopped, and the Graph draws it as Canceled", () => {
+test("a canceled issue is in Canceled, apart from Stopped", () => {
   const canceled = issue(9, { task_status: "canceled", column: "canceled", says: "Canceled" });
   const failed = issue(10, { task_status: "failed", column: "stopped", says: "Failed" });
   const { unmount } = renderIn(<GoalBoard issues={[canceled, failed]} tasks={{}} spend={{}} />);
@@ -127,10 +127,6 @@ test("a canceled issue is in Canceled, apart from Stopped, and the Graph draws i
   unmount();
   renderIn(<GoalBoard issues={[failed]} tasks={{}} spend={{}} />);
   expect(screen.queryByTestId("column-canceled")).toBeNull();
-  cleanup();
-  renderIn(<GoalGraph issues={[canceled, issue(11, { depends_on: [canceled.ref], column: "queued" })]} tasks={{}} />);
-  expect(screen.getByTestId(`node-${canceled.ref}`).getAttribute("data-column")).toBe("canceled");
-  expect(screen.getByTestId(`node-${canceled.ref}`).textContent).toContain("Canceled");
 });
 
 test("a set-aside issue is in Stopped with why and its button", () => {
@@ -192,13 +188,6 @@ test("a task whose issue an outsider changed says so beside its buttons, and any
   expect(within(screen.getByTestId("column-stopped")).getByTestId("held-reason").textContent).toContain(said);
 });
 
-test("the dependency depth counts the longest chain to an issue, and a cycle does not loop", () => {
-  const chain = [issue(1), issue(2, { depends_on: ["github:o/r#1"] }), issue(3, { depends_on: ["github:o/r#2", "github:o/r#1"] })];
-  expect([...layout(chain).depth.values()]).toEqual([0, 1, 2]);
-  const cycle = [issue(1, { depends_on: ["github:o/r#2"] }), issue(2, { depends_on: ["github:o/r#1"] })];
-  expect(layout(cycle).depth.size).toBe(2);
-});
-
 function renderIn(element: React.ReactElement, scheme: "light" | "dark" = "light") {
   return render(
     <MantineProvider theme={theme} forceColorScheme={scheme}>
@@ -225,21 +214,10 @@ test("the board shows each card in its column with its task, cost and pull reque
   expect(await screen.findByText("task page")).toBeTruthy();
 });
 
-test("the graph draws the order of work, says each issue's standing in words, and explains itself", () => {
-  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />);
-  expect(screen.getByTestId("node-github:o/r#4").getAttribute("data-column")).toBe("done");
-  expect(screen.getByTestId("node-github:o/r#5").getAttribute("data-column")).toBe("attention");
-  expect(screen.getByTestId("node-github:o/r#6").getAttribute("data-column")).toBe("queued");
-  // The graph has a button for each issue that needs attention.
-  expect(within(screen.getByTestId("graph-needs")).getAllByRole("button").length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByTestId("graph-legend").textContent).toContain("An arrow points from an issue to one that waits on it.");
-  expect(screen.getByTestId("node-github:o/r#4").textContent).toContain("Done");
-});
-
 for (const scheme of ["light", "dark"] as const) {
-  test(`${scheme}: every card and node has the shared border, colored only for done and needs-you work, at 3:1 or more`, () => {
+  test(`${scheme}: every card has the shared border, colored only for done and needs-you work, at 3:1 or more`, () => {
     const colors = boxBorderColors[scheme];
-    const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />, scheme);
+    renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />, scheme);
     const cards = screen.getAllByTestId("issue-card");
     expect(cards).toHaveLength(ISSUES.length);
     for (const card of cards) {
@@ -248,25 +226,6 @@ for (const scheme of ["light", "dark"] as const) {
       expect(card.style.borderColor).toBe(rgb(colors.neutral));
       for (const bg of boxBackgrounds[scheme]) expect(contrast(card.style.borderColor, bg)).toBeGreaterThanOrEqual(3);
     }
-    unmount();
-
-    renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />, scheme);
-    // The graph colors done work and work that needs the owner; the rest is neutral.
-    const expected: Record<Column, keyof typeof colors> = { queued: "neutral", running: "neutral", review: "neutral", done: "teal", attention: "red", stopped: "neutral", canceled: "neutral" };
-    const seen = new Set<string>();
-    for (const i of ISSUES) {
-      const node = screen.getByTestId(`node-${i.ref}`);
-      const column = node.getAttribute("data-column") as Column;
-      seen.add(column);
-      const rect = node.querySelector("rect")!;
-      expect(rect.getAttribute("stroke-width")).toBe(String(BOX_BORDER_WIDTH));
-      expect(rect.getAttribute("stroke")).toBe(colors[expected[column]]);
-      for (const bg of boxBackgrounds[scheme]) expect(contrast(rect.getAttribute("stroke")!, bg)).toBeGreaterThanOrEqual(3);
-      // The stroke is drawn inside the node, so no edge of the picture cuts it off.
-      expect(Number(rect.getAttribute("x"))).toBe(BOX_BORDER_WIDTH / 2);
-      expect(Number(rect.getAttribute("y"))).toBe(BOX_BORDER_WIDTH / 2);
-    }
-    expect(seen).toEqual(new Set(["queued", "running", "review", "done", "attention"]));
   });
 }
 
@@ -281,71 +240,6 @@ test("a card that opens its task has the strong border while the pointer is on i
   expect(card.style.borderWidth).toBe(`${BOX_BORDER_WIDTH}px`);
   fireEvent.mouseLeave(title);
   expect(card.style.borderColor).toBe(rgb(boxBorderColors.light.neutral));
-});
-
-// A node's border and its fill.
-const face = (node: HTMLElement) => node.querySelector("rect")!;
-
-test("a node with a task is a link to it that takes the keyboard, and a node with none is no link", async () => {
-  renderIn(<GoalGraph issues={ISSUES} tasks={{ "t-3": task(3, "Fix the crash") }} needs={NEEDS} />);
-  // The whole drawing is a named group: an image's parts would be hidden from a screen reader.
-  expect(screen.getByRole("group", { name: /order they can be worked/ }).tagName.toLowerCase()).toBe("svg");
-  const node = screen.getByTestId("node-github:o/r#3");
-  const link = within(node).getByRole("link", { name: "Open task Fix the crash" });
-  expect(link.getAttribute("href")).toBe("/tasks/t-3");
-  expect(link.getAttribute("class")).toBe("mh-graph-node");
-  expect(link.querySelector(".mh-graph-ring")).not.toBeNull();
-  (link as unknown as HTMLElement).focus();
-  expect(document.activeElement).toBe(link);
-  // #8 has no task: its box opens the panel in Muxxy (IssueOpens.test.tsx), so it is no link to a task.
-  const untasked = screen.getByTestId("node-github:o/r#8");
-  expect(untasked.querySelector("a")).toBeNull();
-  expect(within(untasked).getByRole("button").getAttribute("tabindex")).toBe("0");
-  // A plain click goes through the router, as the Board card's link does.
-  fireEvent.click(link);
-  expect(await screen.findByText("task page")).toBeTruthy();
-});
-
-test("under the pointer or the keyboard a node fills lightly: done and needs-you keep their border, a neutral one turns strong", () => {
-  const colors = boxBorderColors.light;
-  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />);
-  const cases: [string, string][] = [["github:o/r#1", colors.strong], ["github:o/r#4", colors.teal], ["github:o/r#5", colors.red]];
-  for (const [ref, stroke] of cases) {
-    const node = screen.getByTestId(`node-${ref}`);
-    const link = within(node).getByRole("link");
-    const resting = face(node).getAttribute("stroke");
-    expect(face(node).getAttribute("fill")).toBe("var(--mantine-color-body)");
-    for (const [on, off] of [[fireEvent.mouseEnter, fireEvent.mouseLeave], [fireEvent.focus, fireEvent.blur]] as const) {
-      on(link);
-      expect(face(node).getAttribute("fill")).toBe("var(--mantine-color-default-hover)");
-      expect(face(node).getAttribute("stroke")).toBe(stroke);
-      expect(face(node).getAttribute("stroke-width")).toBe(String(BOX_BORDER_WIDTH));
-      off(link);
-      expect(face(node).getAttribute("fill")).toBe("var(--mantine-color-body)");
-      expect(face(node).getAttribute("stroke")).toBe(resting);
-    }
-  }
-});
-
-// jsdom draws no styles: the ring's rule is read from the stylesheet, and the browser test tabs through the nodes.
-const nodeProcess = (globalThis as unknown as { process: { getBuiltinModule: (id: string) => { readFileSync: (path: string, enc: string) => string } } }).process;
-const styles = nodeProcess.getBuiltinModule("node:fs").readFileSync("src/styles.css", "utf8");
-test("a node's focus ring shows only while the keyboard is on it", () => {
-  expect(styles).toMatch(/\.mh-graph-node \.mh-graph-ring \{ visibility: hidden; \}/);
-  expect(styles).toMatch(/\.mh-graph-node:focus-visible \.mh-graph-ring \{ visibility: visible; \}/);
-});
-
-test("a goal whose issues do not depend on each other says there is no order to draw", () => {
-  const independent = ISSUES.map((i) => ({ ...i, depends_on: [] }));
-  renderIn(<GoalGraph issues={independent} tasks={{}} />);
-  expect(screen.getByTestId("graph-no-order").textContent).toContain("No issue here waits on another or was split into others");
-  expect(screen.queryByTestId("graph-legend")).toBeNull();
-});
-
-test("an issue's standing is the planner's words, or the outside system it waits on", () => {
-  expect(standing(ISSUES[4])).toBe("Needs you: Retry it");
-  expect(standing(ISSUES[2])).toBe("In review: pull request #30");
-  expect(standing(ISSUES[4], "Waits on GitHub Actions")).toBe("Waits on GitHub Actions");
 });
 
 test("progress counts done issues and spend against the budget", () => {
@@ -414,17 +308,13 @@ test("a card offers the need whose key the planner serves on it, and nothing whe
   expect(servedNeed([stuck, grant])(issue(3, { task_id: null, task_status: null, need_key: "retry:t-3" }))).toBeUndefined();
 });
 
-test("a card and the graph's line for a need carry the need's key, so a link to the need lands on it", () => {
-  const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
+test("a card for a need carries the need's key, so a link to the need lands on it", () => {
+  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
   const keyed = () => Array.from(document.querySelectorAll<HTMLElement>("[data-need-key]")).map((el) => el.dataset.needKey);
   expect(keyed()).toEqual(["need-t-5", "need-github:o/r#8"]);
   expect(within(screen.getByTestId("column-attention")).getAllByTestId("issue-card").map((card) => card.dataset.needKey)).toEqual(["need-t-5", "need-github:o/r#8"]);
   // A card no need asks about carries no key.
   expect(within(screen.getByTestId("column-queued")).getAllByTestId("issue-card").every((card) => card.dataset.needKey === undefined)).toBe(true);
-  unmount();
-
-  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />);
-  expect(keyed()).toEqual(["need-t-5", "need-github:o/r#8"]);
 });
 
 test("a card whose task an outside system holds shows no need, and carries no key", () => {
@@ -493,8 +383,8 @@ test("a held task's card says why it waits once, in its wait line, cut at three 
 // The x button: shown for a box the planner serves as removable, and hidden for one it does not.
 const removable = (node: HTMLElement) => within(node).queryByRole("button", { name: /from the goal/ });
 
-test("a card and a node show the Remove from goal button for a box marked removable, and not for one that is not", async () => {
-  const { unmount } = renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} goalId="g-1" />);
+test("a card shows the Remove from goal button for a box marked removable, and not for one that is not", async () => {
+  renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} goalId="g-1" />);
   const card = (ref: string) => screen.getAllByTestId("issue-card").find((c) => within(c).queryAllByText(refLabel(ref)).length > 0)!;
   expect(removable(card("github:o/r#1"))).toBeTruthy();
   expect(removable(card("github:o/r#5"))).toBeTruthy();
@@ -504,27 +394,17 @@ test("a card and a node show the Remove from goal button for a box marked remova
   expect(removable(card("github:o/r#4"))).toBeNull();
   fireEvent.mouseEnter(removable(card("github:o/r#1"))!);
   expect(await screen.findByText("Remove from goal")).toBeTruthy();
-  unmount();
-
-  renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} goalId="g-1" />);
-  expect(removable(screen.getByTestId("node-github:o/r#1"))).toBeTruthy();
-  expect(removable(screen.getByTestId("node-github:o/r#5"))).toBeTruthy();
-  expect(removable(screen.getByTestId("node-github:o/r#2"))).toBeTruthy();
-  expect(removable(screen.getByTestId("node-github:o/r#4"))).toBeNull();
 });
 
-test("without a goal to act on, no card or node has the button", () => {
+test("without a goal to act on, no card has the button", () => {
   renderIn(<GoalBoard issues={ISSUES} tasks={{}} spend={{}} needs={NEEDS} />);
   expect(screen.queryAllByRole("button", { name: /from the goal/ })).toHaveLength(0);
 });
 
-test("a queued own task has no Remove from goal button on its card or node, since it has no issue to remove", () => {
+test("a queued own task has no Remove from goal button on its card, since it has no issue to remove", () => {
   const own = issue(9, { ref: "task:t-9", task_id: "t-9", task_status: "queued", column: "queued", says: "Queued", stage: "Plan" } as Partial<IssueProgress>);
-  const { unmount } = renderIn(<GoalBoard issues={[own]} tasks={{}} spend={{}} needs={[]} goalId="g-1" />);
+  renderIn(<GoalBoard issues={[own]} tasks={{}} spend={{}} needs={[]} goalId="g-1" />);
   expect(removable(screen.getAllByTestId("issue-card")[0])).toBeNull();
-  unmount();
-  renderIn(<GoalGraph issues={[own]} tasks={{}} needs={[]} goalId="g-1" />);
-  expect(removable(screen.getByTestId("node-task:t-9"))).toBeNull();
 });
 
 test("a column lists its cards newest first, each saying when it changed", () => {

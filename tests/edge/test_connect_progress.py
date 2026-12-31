@@ -58,7 +58,7 @@ def test_it_gives_each_tasks_status_pull_request_and_wait_with_what_needs_the_pe
         [
             row(1, "done", "Done", shown="closed", state="closed", pr_url="https://github.com/acme/web/pull/39"),
             row(2, "running", "Checks failed. Muxxy is fixing them", says_shown=True),
-            row(3, "queued", "Waits on 1 issue to its left", depends_on=["github:acme/web#1", "github:acme/web#2"]),
+            row(3, "queued", "Waits on 1 issue", depends_on=["github:acme/web#1", "github:acme/web#2"]),
             row(4, "attention", "Needs you: Merge the pull request", shown="needs_you", pr_url=pull),
         ],
         [row(9, "done", "Done", ref="task:t-9", title="Plan the goal", shown="closed", state="closed")],

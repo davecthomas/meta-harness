@@ -43,7 +43,6 @@ vi.mock("../PlannerUpdates", async (original) => ({
 vi.mock("../GoalBoard", async (original) => ({
   ...(await original<typeof import("../GoalBoard")>()),
   GoalBoard: () => <div data-testid="part-GoalBoard" />,
-  GoalGraph: () => <div data-testid="part-GoalGraph" />,
   GoalProgress: () => <div data-testid="part-GoalProgress" />,
 }));
 vi.mock("../budget", async (original) => ({
@@ -302,10 +301,10 @@ test("the chosen view survives a switch away and back", async () => {
   renderPage(goal("paused"));
   await screen.findByRole("tab", { name: "Overview" });
   fireEvent.click(screen.getByRole("tab", { name: "Work" }));
-  fireEvent.click(await screen.findByText("Graph"));
+  fireEvent.click(await screen.findByText("Board"));
   fireEvent.click(screen.getByRole("tab", { name: "Settings" }));
   fireEvent.click(screen.getByRole("tab", { name: "Work" }));
-  expect((within(screen.getByRole("tabpanel")).getByRole("radio", { name: "Graph" }) as HTMLInputElement).checked).toBe(true);
+  expect((within(screen.getByRole("tabpanel")).getByRole("radio", { name: "Board" }) as HTMLInputElement).checked).toBe(true);
 });
 
 test("Narrative and WhatsLeft mount, and so fetch, once across several tab changes", async () => {

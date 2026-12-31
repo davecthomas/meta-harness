@@ -8,7 +8,7 @@ import { Failed } from "../../components/Failed";
 import { IssueLink } from "../../components/ui";
 import { useAction } from "../../action";
 
-// Undo split on an open split issue's card, row or Graph line: the issue takes back its parts that are not done and
+// Undo split on an open split issue's card or row: the issue takes back its parts that are not done and
 // runs as one task (planner/undo_split.py). Whether it is offered, and the confirm's sentence or why it waits, is
 // the planner's to say (splits.undo_offer); this draws it.
 export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue: IssueProgress; onChanged: () => void }) {
@@ -71,21 +71,5 @@ export function UndoSplit({ goalId, issue, onChanged }: { goalId: string; issue:
         </Stack>
       </Modal>
     </span>
-  );
-}
-
-// Below the Graph, which draws no buttons in its boxes: each split issue that offers Undo split, or says why it waits.
-export function UndoSplits({ goalId, issues, onChanged }: { goalId: string; issues: IssueProgress[]; onChanged: () => void }) {
-  const offered = issues.filter((i) => i.undo_split);
-  if (!offered.length) return null;
-  return (
-    <Stack gap="xs" mb="lg" data-testid="graph-undo-splits">
-      {offered.map((i) => (
-        <Group key={i.ref} gap="sm" wrap="nowrap">
-          <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}</Text>
-          <UndoSplit goalId={goalId} issue={i} onChanged={onChanged} />
-        </Group>
-      ))}
-    </Stack>
   );
 }

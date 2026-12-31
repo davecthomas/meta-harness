@@ -21,8 +21,8 @@ const ROUTES = [
   "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/scale", "/sysadmin/reviewers", "/github/connected", "/connect",
 ];
 // Views a route shows only once a control on it is picked: the route, and the label of the control to pick.
-// The goal's Graph draws each issue with a task as a link, so its tab walk and contrast cover the nodes.
-const PICKED = [{ route: "/goals/g-1?tab=work", pick: "Graph" }];
+// An active goal opens on the Board, so the Table is picked to cover it too.
+const PICKED = [{ route: "/goals/g-1?tab=work", pick: "Table" }];
 const THEMES = ["light", "dark"] as const;
 const MAX_TABS = 400;
 // A small phone held upright. A page as wide as this screen shows at full size, with no sideways scroll.
@@ -219,18 +219,6 @@ for (const { route, pick } of [...ROUTES.map((route) => ({ route, pick: undefine
     }
   });
 }
-
-test("a node on the goal's Graph takes the keyboard, shows its focus ring, and Enter opens its task", async ({ page }) => {
-  await open(page, "/goals/g-1?tab=work", "light", false, "Graph");
-  const node = page.getByTestId("node-github:o/r#1").getByRole("link");
-  const ring = node.locator(".mh-graph-ring");
-  await expect(ring).toBeHidden();
-  for (let n = 0; n < MAX_TABS && !(await node.evaluate((el) => el === document.activeElement)); n++) await page.keyboard.press("Tab");
-  await expect(node).toBeFocused();
-  await expect(ring).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/tasks\/t-1$/);
-});
 
 test("keeps focus in view inside the command palette dialog", async ({ page }) => {
   await open(page, "/", "light");

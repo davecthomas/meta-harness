@@ -877,11 +877,11 @@ the goal's status and plan, in place of the stored column. `GET /v1/goals` and `
 and a goal read alone reads only its own open tasks for its standing. `tests/tasks/test_task_rows.py` and
 `tests/planner/test_goal_rows.py` fail a field one route serves and the other lacks.
 
-**When an issue is Done.** A goal's Board, Graph, progress bar, count of finished issues and split issues all use one
+**When an issue is Done.** A goal's Board, progress bar, count of finished issues and split issues all use one
 rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task
 has ended as done. After its pull request merges, the task stays In review while it waits for the merge commit's checks
 or fixes them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its ref or its task. Its card
-and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed, or an issue the goal set aside, with no need,
+shows that need's button (`needOf` in `GoalBoard.tsx`). A task that failed, or an issue the goal set aside, with no need,
 is in Stopped. A task someone canceled, the goal's Cancel included, is in Canceled, the seventh column after Stopped.
 A task canceled because its issue closed elsewhere stays in Done. Stopped and Canceled show only when they have a
 card, so the Board fits its columns in one row on a laptop. An issue with no task is Done when it is closed or its pull request
@@ -898,7 +898,7 @@ Running while a part runs, In review while a part is in review, and Queued while
 paused with the goal, and a task that holds for the pause is Queued, never Running. A paused goal's Board names its
 Running column Paused: it holds only runs finishing their step. Every unfinished card in a paused goal is labeled
 Paused, or Pausing while its run finishes its step (`shown_of` in `planner/board.py`). The Board draws no card for it, and its parts' cards name what needs you and offer that part's
-need (`need_ref`). The Graph and Table rows offer Undo split while none of its parts is at work ([Sizing and splitting
+need (`need_ref`). The Table rows offer Undo split while none of its parts is at work ([Sizing and splitting
 issues](#sizing-and-splitting-issues)). The progress figure counts the parts and leaves the split issue out.
 
 **An issue with no task.** `issue_standing.of` (`planner/issue_standing.py`) says what moves an open issue with no task
@@ -935,13 +935,13 @@ with no task. A `waiting` one has what its standing names: `said` (its sentence)
 issue, never another run of the goal), `waits_for` (the open issues it waits on) and `need_key` (the need that moves
 it, whose shared button the panel draws). The Board draws no card
 for an issue whose `card` is false, so no column and no "N of M tasks done" counts it. Its parts keep their "Split from"
-line. The Graph draws it as a node marked split into its parts, in no column, and the Table lists it as split into its parts.
+line. The Table lists it as split into its parts.
 
 **The goal's own tasks.** A task of the goal that no issue holds (a document's review, a planning run, a plan's review)
 has no issue, so it would have no card. `GET /v1/goals/{id}/issues` serves these beside the issues as `own_tasks`: the
 goal's tasks, less those an issue's card shows and those whose issue left the goal (`membership.current`). Each is
 placed by the same rules as an issue (`board.own_link`, then `place`), with `ref` `task:<id>` and a `stage`: Review,
-Improve or Plan (`board.own_stage`). The Work tab draws each on the Board, the Graph and the Table, opening its task. It
+Improve or Plan (`board.own_stage`). The Work tab draws each on the Board and the Table, opening its task. It
 lists the same tasks as the Spend tab, less those whose issue left, and says "No issues yet" only when the goal has no task of any kind.
 
 **Issues another goal took.** An issue has one `planner.issue_link` row, so a new goal that takes an ended goal's issue
@@ -2886,7 +2886,7 @@ by the rule admission locks by, unless it stands alone (`splits.order`). The dra
 which the operator can edit. The split files each part with that line naming the issues the earlier parts became
 (`split_issue`). The tracker reads it, and the sweep holds the part until they close.
 
-A person can take a split back with Undo split on the split issue in Board, Graph or Table (`planner/undo_split.py`,
+A person can take a split back with Undo split on the split issue in Board or Table (`planner/undo_split.py`,
 `POST /v1/goals/{id}/issues/undo-split`). Parts already done stay done. Each part not done is closed in its tracker as
 won't do (`close_unplanned`) after a comment "Taken back into <original>". Its waiting task is canceled, and it leaves
 the goal. The original loses its split and gets a comment naming the parts it took back. It runs as one task whatever

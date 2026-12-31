@@ -275,7 +275,7 @@ def test_columns_follow_the_work_running_review_done_and_queued():
     assert [found[r["ref"]]["column"] for r in rows] == ["running", "review", "done", "queued", "done"]
     assert found["github:o/r#1"]["at_work"] and found["github:o/r#1"]["says"] == "Running now"
     assert found["github:o/r#2"]["says"] == "In review: pull request #7"
-    assert found["github:o/r#4"]["says"] == "Waits on 1 issue to its left"
+    assert found["github:o/r#4"]["says"] == "Waits on 1 issue"
 
 
 def test_an_ended_goal_says_what_each_issue_was_left_as():
@@ -596,7 +596,7 @@ def test_a_queued_issue_with_no_task_opens_why_it_waits():
     assert opens["kind"] == "waiting"
     # The panel says it whole, and what comes after; the card's line says only where to look in the graph.
     assert opens["why"] == "This issue waits on another issue. It starts after that work finishes."
-    assert found["github:o/r#2"]["says"] == "Waits on 1 issue to its left"
+    assert found["github:o/r#2"]["says"] == "Waits on 1 issue"
     assert opens["waits_for"] == ["github:o/r#1"]
     assert found["github:o/r#2"]["card"] is True
 

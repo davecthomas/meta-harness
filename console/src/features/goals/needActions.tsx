@@ -373,7 +373,7 @@ function ReviewButtons({ need, goalId, onDone, leads = false }: { need: Need; go
 // place (its plan's approval, its Plan again, its budget, its issues) is then a link there that opens it.
 // heldShown: the page draws the buttons the planner serves for the need's issue beside this one (the Board's card),
 // so this draws only the rest.
-// onIssue: the button is drawn on one of the need's own issues (the Board's card, the graph's list of issues that
+// onIssue: the button is drawn on one of the need's own issues (the Board's card, the list of issues that
 // need attention). The place already names that issue, so the need lists none of the issues it holds.
 // The server lists a need only for one who may answer it (planner/needs.py), so its button is drawn on a goal or task
 // whose other controls the viewer is not drawn (access.ts Offered).

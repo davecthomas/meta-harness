@@ -46,7 +46,7 @@ function goal(world: World, id = "g-1", status = "active") {
   };
 }
 
-// The second issue waits on the first, so the goal's Graph has an order to draw.
+// The second issue waits on the first, so the Table has an order to show.
 function issues(world: World) {
   const all = tasks(world);
   return all.map((t, n) => ({

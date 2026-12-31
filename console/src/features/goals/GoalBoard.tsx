@@ -8,7 +8,7 @@ import { refLabel, type Goal, type IssueProgress, type MhEvent, type Task } from
 import { budgetColor, budgetOf, spentOf } from "./budget";
 import { budgetUnit, perMonth } from "./watch";
 import { LabelTip, PrLink, StatusBadge, IssueLink } from "../../components/ui";
-import { BOX_BORDER_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
+import { BOX_BORDER_WIDTH, useBoxBorder } from "../../components/boxBorder";
 import { projection } from "../tasks/Spend";
 import { NowLine } from "../tasks/TaskPath";
 import { checksTitle, withBaseFailures } from "../tasks/path";
@@ -20,7 +20,7 @@ import { SplitNote } from "./SplitNote";
 import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
-import { heldBy, systemName, useHolding, waitsWords, WaitsOnOutside } from "../../components/Outside";
+import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
@@ -29,7 +29,7 @@ import { IssueOpensProvider, opensPanel, opensTask, useIssueOpens } from "./Issu
 import { spendHidden } from "./goalCost";
 import { COLUMN_CARD_LIMIT } from "./boardLimit";
 
-// The board's columns, in order, each with its color in the board and the graph.
+// The board's columns, in order, each with its color in the board.
 export const COLUMNS = [
   { key: "queued", label: "Queued", color: "gray" },
   { key: "running", label: "Running", color: "blue" },
@@ -71,31 +71,16 @@ export function hasCard(issue: Pick<IssueProgress, "card">): boolean {
 }
 
 // The issues the goal's needs ask about, each with its card: what the goal's page counts as needing the person, and
-// what the Board and the Graph offer a button for. A split issue carries the need key of its part (need_key), but
+// what the Board offers a button for. A split issue carries the need key of its part (need_key), but
 // its part has the card and the button, so only the part is counted.
 export function asked(issues: IssueProgress[], need: NeedOf): IssueProgress[] {
   return issues.filter((i) => hasCard(i) && need(i));
 }
 
-// Each issue's column, and how far right the graph draws it: past every issue it waits on and every issue it
-// was split from. 0 for an issue with none of either among those shown.
-export function layout(issues: IssueProgress[]): { column: Map<string, Column>; depth: Map<string, number> } {
-  const byRef = new Map(issues.map((i) => [i.ref, i]));
+// Each issue's column.
+export function layout(issues: IssueProgress[]): { column: Map<string, Column> } {
   const column = new Map(issues.map((i) => [i.ref, columnOf(i)]));
-  const from = originals(issues);
-  const depth = new Map<string, number>();
-  const visit = (ref: string, path: Set<string>): number => {
-    if (depth.has(ref)) return depth.get(ref)!;
-    if (path.has(ref)) return 0; // A cycle: the planner refuses those, so stop rather than loop.
-    path.add(ref);
-    const deps = [...(byRef.get(ref)?.depends_on ?? []), ...(from.get(ref) ?? [])].filter((d) => byRef.has(d));
-    const d = deps.length ? 1 + Math.max(...deps.map((dep) => visit(dep, path))) : 0;
-    path.delete(ref);
-    depth.set(ref, d);
-    return d;
-  };
-  issues.forEach((i) => visit(i.ref, new Set()));
-  return { column, depth };
+  return { column };
 }
 
 
@@ -173,7 +158,7 @@ function IssueCard(props: {
       data-testid="issue-card"
       // The key of the need the card shows, so a link to that need opens at this card (tabs/needMarks.tsx).
       data-need-key={props.system ? undefined : props.need?.key}
-      // The border the timeline and the graph use. A card that opens its task has the strong one while the pointer
+      // The border the timeline uses. A card that opens its task has the strong one while the pointer
       // is on its title link's area, where a click opens the task, and not on a control above it.
       style={{
         borderStyle: "solid",
@@ -426,228 +411,5 @@ export function GoalBoard(props: {
       </SimpleGrid>
     </SplitWindows>
     </IssueOpensProvider>
-  );
-}
-
-const NODE_W = 260;
-const NODE_H = 58;
-const GAP_X = 72;
-const GAP_Y = 16;
-// The graph uses color for two things only: work that is done, and work that needs the operator. Everything
-// else is neutral and says its state in words, so the picture reads as an order of work and not as a palette.
-// Every node's border has the one width the board and the timeline use.
-const NODE_COLORS: Record<Column, BoxColor> = {
-  queued: "neutral",
-  running: "neutral",
-  review: "neutral",
-  done: "teal",
-  attention: "red",
-  stopped: "neutral",
-  canceled: "neutral",
-};
-// SVG centers a stroke on the rectangle's edge: the rectangle is drawn this far inside its node, so the
-// whole border shows inside the node's box and no edge of the picture cuts it.
-const INSET = BOX_BORDER_WIDTH / 2;
-// Where a node's focus ring is drawn: just inside its border, so no edge of the picture cuts it either.
-const RING = BOX_BORDER_WIDTH + 2;
-
-// How a split's arrow is dashed, in the graph and its legend.
-const DASHES = "5 4";
-
-// A short line drawn as the graph draws its arrows, for the legend.
-function ArrowSample({ dashed = false }: { dashed?: boolean }) {
-  return (
-    <svg width={28} height={10} style={{ flexShrink: 0 }} aria-hidden="true">
-      <line x1={0} y1={5} x2={28} y2={5} stroke="var(--mantine-color-dimmed)" strokeWidth={1.5} strokeDasharray={dashed ? DASHES : undefined} />
-    </svg>
-  );
-}
-
-// A node's second line, and a card's: where the issue stands, in the planner's words (planner/board.py). An
-// issue an outside system holds says only which system it waits on, which fits in a node.
-export function standing(issue: IssueProgress, waits = ""): string {
-  return waits || issue.says || "";
-}
-
-// The goal's issues in the order they can be worked, and what was split into what. An issue sits to the right
-// of every issue it waits on, with a solid arrow from each, and of every issue it was split from, with a dashed
-// one. An issue with several originals is drawn once. A goal with neither has nothing to draw, and says so.
-type GraphProps = { issues: IssueProgress[]; all?: IssueProgress[]; tasks: Record<string, Task>; ended?: boolean; needs?: readonly ServerNeed[]; onNeedDone?: () => void; goalId?: string; onRemoved?: () => void };
-export function GoalGraph(props: GraphProps) {
-  return (
-    <IssueOpensProvider issues={props.all ?? props.issues}>
-      <Graph {...props} />
-    </IssueOpensProvider>
-  );
-}
-
-function Graph(props: GraphProps) {
-  const need = servedNeed(props.needs ?? []);
-  const holding = useHolding();
-  const held: HeldOf = (issue) => heldBy(issue, props.tasks);
-  const waitsOn = (issue: IssueProgress) => (held(issue) ? waitsWords(systemName(held(issue)!, holding)) : "");
-  const { column, depth } = layout(props.issues);
-  const byRef = new Map(props.issues.map((i) => [i.ref, i]));
-  const waits = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));
-  const splits = props.issues.some((i) => (i.split_into ?? []).some((part) => byRef.has(part)));
-  const from = originals(props.all ?? props.issues);
-  const colors = useBoxBorder();
-  // The node under the pointer or holding the keyboard.
-  const [lit, setLit] = useState<string | null>(null);
-  const opener = useIssueOpens();
-  // The goal's own tasks (issue.stage) have no order to draw, yet the graph shows them with the rest.
-  if (!waits && !splits && !props.issues.some((i) => i.stage)) {
-    return (
-      <Paper withBorder p="md" mb="lg" data-testid="graph-no-order">
-        <Text size="sm" fw={600}>No issue here waits on another or was split into others</Text>
-        <Text size="sm" c="dimmed">
-          The graph draws which issue must finish before another can start, and what each split issue became.
-          The Board shows where each issue stands. To make one wait on another, add a line "Depends on: #12" to
-          its issue.
-        </Text>
-      </Paper>
-    );
-  }
-  const levels: IssueProgress[][] = [];
-  props.issues.forEach((i) => (levels[depth.get(i.ref)!] ??= []).push(i));
-  const at = new Map<string, { x: number; y: number }>();
-  levels.forEach((level, x) => level.forEach((i, y) => at.set(i.ref, { x: x * (NODE_W + GAP_X), y: y * (NODE_H + GAP_Y) })));
-  const width = Math.max(levels.length, 1) * (NODE_W + GAP_X) - GAP_X;
-  const height = Math.max(...levels.map((l) => l.length), 1) * (NODE_H + GAP_Y) - GAP_Y;
-  return (
-    <Stack gap="xs" mb="lg">
-      <Group gap="lg" data-testid="graph-legend">
-        {waits && (
-          <Group gap={6} wrap="nowrap">
-            <ArrowSample />
-            <Text size="sm" c="dimmed">An arrow points from an issue to one that waits on it.</Text>
-          </Group>
-        )}
-        {splits && (
-          <Group gap={6} wrap="nowrap">
-            <ArrowSample dashed />
-            <Text size="sm" c="dimmed">A dashed arrow points from an issue to one it was split into.</Text>
-          </Group>
-        )}
-        <Group gap={6}><Badge size="xs" color="red" variant="outline">red</Badge><Text size="xs" c="dimmed">needs attention: its button is below the graph</Text></Group>
-        <Group gap={6}><Badge size="xs" color="teal" variant="outline">green</Badge><Text size="xs" c="dimmed">done</Text></Group>
-      </Group>
-      <div style={{ overflowX: "auto" }}>
-        {/* A group, not an image: an image's parts are hidden from a screen reader, and each node with a task is a link. */}
-        <svg width={width} height={height} role="group" aria-label="The goal's issues in the order they can be worked, and what each split issue became">
-          <defs>
-            <marker id="goal-graph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--mantine-color-dimmed)" />
-            </marker>
-          </defs>
-          {props.issues.flatMap((i) =>
-            i.depends_on
-              .filter((d) => at.has(d))
-              .map((d) => {
-                const from = at.get(d)!;
-                const to = at.get(i.ref)!;
-                return (
-                  <line key={`${d}->${i.ref}`} x1={from.x + NODE_W} y1={from.y + NODE_H / 2} x2={to.x - 2} y2={to.y + NODE_H / 2}
-                    stroke="var(--mantine-color-dimmed)" strokeWidth={1.5} markerEnd="url(#goal-graph-arrow)" />
-                );
-              }),
-          )}
-          {props.issues.flatMap((i) =>
-            (i.split_into ?? [])
-              .filter((part) => at.has(part) && part !== i.ref)
-              .map((part) => {
-                const start = at.get(i.ref)!;
-                const end = at.get(part)!;
-                return (
-                  <line key={`${i.ref}=>${part}`} data-testid={`split-${i.ref}-${part}`} x1={start.x + NODE_W} y1={start.y + NODE_H / 2} x2={end.x - 2} y2={end.y + NODE_H / 2}
-                    stroke="var(--mantine-color-dimmed)" strokeWidth={1.5} strokeDasharray={DASHES} markerEnd="url(#goal-graph-arrow)" />
-                );
-              }),
-          )}
-          {props.issues.map((i) => {
-            const p = at.get(i.ref)!;
-            const came = (from.get(i.ref) ?? []).map(refLabel).join(" and ");
-            const why = i.was_split ? i.split_why || (i.split_into?.length ? null : i.held_reason) : null;
-            const task = i.task_id ? props.tasks[i.task_id] : undefined;
-            // A split issue is drawn as split into its parts, in no column: its parts hold its work.
-            const split = !hasCard(i);
-            const where = column.get(i.ref)!;
-            const title = task?.name || task?.title || i.title || refLabel(i.ref);
-            // Under the pointer or holding the keyboard: a light fill, and a neutral node's border turns strong.
-            const on = lit === i.ref;
-            const task_path = opensTask(i);
-            const panel = opensPanel(i);
-            const face = (
-              <>
-                <title>{`${title} (${i.stage ?? refLabel(i.ref)}): ${standing(i, waitsOn(i))}${why ? `. ${why}` : ""}${came ? `. Split from ${came}` : ""}`}</title>
-                {/* Done and needs-you keep their border's color and width under the pointer and the keyboard. */}
-                <rect x={INSET} y={INSET} width={NODE_W - BOX_BORDER_WIDTH} height={NODE_H - BOX_BORDER_WIDTH} rx={6}
-                  fill={on ? "var(--mantine-color-default-hover)" : "var(--mantine-color-body)"}
-                  stroke={split || (on && NODE_COLORS[where] === "neutral") ? colors.strong : colors[NODE_COLORS[where]]} strokeWidth={BOX_BORDER_WIDTH} />
-                {/* The focus ring, inside the border, shown only while the keyboard is on the node (styles.css). */}
-                {(task_path || panel) && (
-                  <rect className="mh-graph-ring" x={RING} y={RING} width={NODE_W - 2 * RING} height={NODE_H - 2 * RING} rx={4}
-                    fill="none" stroke="var(--mantine-primary-color-filled)" strokeWidth={2} />
-                )}
-                {/* A long title ends in "…" well before the node's right border. */}
-                <text x={10} y={19} fontSize={12} fontWeight={600} fill="var(--mantine-color-text)">{title.length > 30 ? `${title.slice(0, 29)}…` : title}</text>
-                {/* A split node's line is never red: the part that needs you is, with its button below. */}
-                <text x={10} y={35} fontSize={11} fill={!split && where === "attention" ? "var(--mantine-color-red-5)" : "var(--mantine-color-text)"}>{standing(i, waitsOn(i))}</text>
-                <text x={10} y={50} fontSize={10} fill="var(--mantine-color-dimmed)">{i.stage ?? refLabel(i.ref).split("/").pop()}</text>
-              </>
-            );
-            return (
-              <g key={i.ref} transform={`translate(${p.x},${p.y})`} data-testid={`node-${i.ref}`} data-column={split ? "split" : where}>
-                {/* A node with a task is a link to it, as a Board card's title is: Enter or a click opens the task, and
-                    Cmd-click or a middle click opens it in a new tab. */}
-                {task_path ? (
-                  <Link to={task_path} className="mh-graph-node" aria-label={`Open task ${title}`}
-                    onMouseEnter={() => setLit(i.ref)} onMouseLeave={() => setLit(null)} onFocus={() => setLit(i.ref)} onBlur={() => setLit(null)}>
-                    {face}
-                  </Link>
-                ) : panel ? (
-                  // A node with no task opens the panel in Muxxy: a click or Enter, as a link does.
-                  <g role="button" tabIndex={0} className="mh-graph-node" aria-label={`${i.opens?.kind === "parts" ? "Show the parts of" : "Show why there is no task for"} ${title}`}
-                    onClick={() => opener.show(i.ref)} onKeyDown={(e) => { if (e.key === "Enter") opener.show(i.ref); }}
-                    onMouseEnter={() => setLit(i.ref)} onMouseLeave={() => setLit(null)} onFocus={() => setLit(i.ref)} onBlur={() => setLit(null)}>
-                    {face}
-                  </g>
-                ) : (
-                  face
-                )}
-                {/* Beside the link, not in it: a button inside a link is not allowed. */}
-                {props.goalId && !split && !i.stage && i.removable && (
-                  <foreignObject x={NODE_W - 28} y={4} width={24} height={24}>
-                    <RemoveIssue goalId={props.goalId} issueRef={i.ref} effect={i.remove_effect} onRemoved={props.onRemoved ?? (() => undefined)} />
-                  </foreignObject>
-                )}
-              </g>
-            );
-          })}
-        </svg>
-      </div>
-      <NeedButtons issues={asked(props.issues, need)} need={need} onDone={props.onNeedDone} />
-    </Stack>
-  );
-}
-
-// Each issue the goal's needs ask about (asked), with what it asks and the need's own button: the graph draws no
-// buttons in its boxes. Each line carries its need's key, as a Board card does, so a link to the need opens at it.
-function NeedButtons({ issues, need, onDone }: { issues: IssueProgress[]; need: NeedOf; onDone?: () => void }) {
-  if (!issues.length) return null;
-  return (
-    <Stack gap="xs" data-testid="graph-needs">
-      {issues.map((i) => {
-        // Each issue here has its need (asked): this only lets the code name it.
-        const ask = need(i);
-        if (!ask) return null;
-        return (
-          <Group key={i.ref} gap="sm" wrap="nowrap" data-need-key={ask.key}>
-            <Text size="sm" style={{ flex: 1 }}>{i.title || <IssueLink issueRef={i.ref} />}: {ask.asks || ask.what}</Text>
-            <NeedButton need={ask} planning={false} goalId={ask.goal_id} label={ask.label} onDone={onDone ?? (() => undefined)} onIssue />
-          </Group>
-        );
-      })}
-    </Stack>
   );
 }
