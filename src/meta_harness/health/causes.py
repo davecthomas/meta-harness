@@ -252,8 +252,10 @@ def _merged(found: list[dict[str, Any]]) -> dict[str, Any]:
         # The lead's own moves, and a dismissal or its undoing when any line offers one: the press acts on all.
         "buttons": [
             move
-            for move in ("open_fix", "dismiss", "undismiss", "open_logs")
-            if move in offered and (move != "open_fix" or lead.get("open_fix"))
+            for move in ("open_fix", "dismiss", "undismiss", "open_logs", "kind")
+            if move in offered
+            and (move != "open_fix" or lead.get("open_fix"))
+            and (move != "kind" or all(move in p["buttons"] for p in found))
         ],
         # Code wrote what it is and what to do: no summary beside them, and no dismissal filled as the first move.
         "summary": "",

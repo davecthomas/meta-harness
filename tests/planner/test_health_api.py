@@ -111,7 +111,7 @@ def comparison(client: TestClient) -> Iterator[TestClient]:
         try:
             yield client
         finally:
-            conn.execute("UPDATE planner.health_generation SET live='legacy', completed_at=NULL")
+            conn.execute("UPDATE planner.health_generation SET live='legacy', completed_at=NULL, complete_since=NULL")
             conn.execute("TRUNCATE planner.health_decision, planner.health_transition")
             _limit_passed()
 
@@ -126,6 +126,30 @@ def test_the_current_selection_works_once_and_an_old_client_cannot_choose_for_it
     body = {**dismissal, "selection": card["selection"]}
     assert comparison.post(url, headers=ROOT, json=body).status_code == 200
     assert comparison.post(url, headers=ROOT, json=body).status_code == 409
+
+
+def test_change_kind_uses_the_decision_the_operator_saw(comparison: TestClient) -> None:
+    [card] = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    assert "kind" in card["buttons"]
+    url = "/v1/sysadmin/health/sig-err/kind"
+    body = {"kind": "setup", "selection": card["selection"]}
+    assert comparison.put(url, headers=ROOT, json=body).status_code == 200
+    assert comparison.put(url, headers=ROOT, json=body).status_code == 409
+
+
+def test_an_empty_brief_reports_missing_coverage_without_naming_a_problem(comparison: TestClient) -> None:
+    url = "/v1/sysadmin/health-brief"
+    user = _as("pat@example.com", "user")
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.health_generation SET completed_at=now()-interval '2 minutes', complete_since=now()"
+        )
+        assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": True}
+        conn.execute("TRUNCATE planner.health_decision")
+        conn.execute("UPDATE planner.health_generation SET completed_at=now(), complete_since=NULL")
+        assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": True}
+        conn.execute("UPDATE planner.health_generation SET complete_since=now()")
+        assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": False}
 
 
 def test_a_stalled_pass_removes_actions_even_without_an_event(comparison: TestClient) -> None:

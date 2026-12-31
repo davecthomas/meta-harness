@@ -314,7 +314,7 @@ def register(
         which state. It holds no line that was logged and names no goal, task, repo or person."""
         # Read as the deployment, past each user's row rules: only what brief.lines keeps of a problem is served.
         with Work.for_deployment("the brief of Muxxy's problems").run(), app.state.pool.connection() as conn:
-            return {"lines": brief.lines(presentation.listed(conn, store.listed(conn)))}
+            return brief.read(conn)
 
     @app.get("/v1/sysadmin/health/events", openapi_extra=spoken.route(EVENTS_SPOKEN))
     def events_part(who: str = Depends(operator)) -> dict:

@@ -104,6 +104,8 @@ def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> di
         if button in (shown.get("buttons") or ()) and all(selection.allows(m, action) for m in group):
             if len(group) == 1 or action in ("dismiss", "undismiss"):
                 buttons.insert(0, button)
+    if row and all(selection.allows(m, "kind") for m in group):
+        buttons.append("kind")
     shown.update(
         freshness=answer.status,
         freshness_reason=reason,

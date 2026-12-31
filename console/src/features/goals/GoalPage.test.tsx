@@ -98,6 +98,25 @@ test("a goal that stands still in partial trouble says that it waits, and never 
   expect(screen.queryByText(/some checks may be late/)).toBeNull();
 });
 
+test("a health change alone refreshes the problem on a goal without a second initial request", async () => {
+  const problem = { service: "planner", kind: "defect", message: "A write failed.", week_count: 3, last_seen: SAVED.created_at };
+  const reads = vi.fn()
+    .mockReturnValueOnce({ ...problem, freshness: "active", priority: "high" })
+    .mockReturnValue({ ...problem, freshness: "expired", priority: null });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/goals/g-1") return respond(servedGoal({ ...SAVED, status: "active", started_at: SAVED.created_at, issues: [], health_problem: reads() }));
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  const card = await screen.findByTestId("goal-health-problem");
+  expect(card.textContent).toContain("High priority defect");
+  expect(reads).toHaveBeenCalledTimes(1);
+  await act(() => changed({ kinds: ["health"] }));
+  expect(card.textContent).toContain("Expired");
+  expect(reads).toHaveBeenCalledTimes(2);
+});
+
 test("a saved goal shows Not started with its label's open issues, and Start resumes it", async () => {
   const posted: string[] = [];
   let goal: Record<string, unknown> = SAVED;

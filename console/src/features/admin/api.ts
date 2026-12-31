@@ -264,6 +264,7 @@ export interface HealthLine {
 }
 export interface HealthBrief {
   lines: HealthLine[];
+  incomplete?: boolean;
 }
 
 export interface HealthList {

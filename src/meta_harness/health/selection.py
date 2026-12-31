@@ -7,7 +7,7 @@ import psycopg
 from pydantic import BaseModel, ConfigDict, Field
 
 from meta_harness import errors
-from meta_harness.health import decision_store
+from meta_harness.health import decision_store, rules
 from meta_harness.health.decisions import GENERATION, Record
 
 CHANGED = "This problem changed. Reload System health and check the current action."
@@ -43,7 +43,9 @@ def allows(record: Record, action: str) -> bool:
         return record.dismissed
     if record.decision.status != "active" or record.dismissed:
         return False
-    return action in ("dismiss", "kind") or (
+    if action == "kind":
+        return record.kind in rules.KINDS
+    return action == "dismiss" or (
         record.step.owner == "person" and record.step.action == action and action in ("file", "send")
     )
 

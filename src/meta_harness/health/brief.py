@@ -11,12 +11,24 @@ on that work, and another system's outage, which every page's notice says while 
 
 from typing import Any
 
-from meta_harness.health import causes, rules, store
+import psycopg
+
+from meta_harness.health import causes, decision_store, presentation, rules, store
 
 # The kinds a line counts: Muxxy's own code is wrong, or something Muxxy is set up with is.
 KINDS = (rules.DEFECT, rules.SETUP)
 # The states that need nothing more.
 OVER = (rules.DISMISSED, rules.VERIFIED)
+
+
+def read(conn: psycopg.Connection) -> dict[str, Any]:
+    """Distinguish an empty list from missing reports without disclosing any problem details."""
+    generation = decision_store.generation(conn)
+    problems = presentation.listed(conn, store.listed(conn), generation=generation)
+    if generation.live == "legacy":
+        return {"lines": lines(problems)}
+    incomplete = generation.complete_since is None or any(p["freshness"] == "unknown" for p in problems)
+    return {"lines": lines(problems), "incomplete": incomplete}
 
 
 def _counts(problem: dict[str, Any]) -> bool:

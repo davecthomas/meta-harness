@@ -37,7 +37,8 @@ function HealthBrief() {
       <PageHeader title="Muxxy Health" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} more={more} next={brief && "The list may be out of date."} />
       <Text size="sm" mb="md">Problems in Muxxy itself in the last week. A problem with your own task shows on that task.</Text>
-      {brief && !error && brief.lines.length === 0 && <Empty>Nothing in Muxxy needs a fix now.</Empty>}
+      {brief?.incomplete && <Text role="status" size="sm" mb="md">Some health reports are missing. Muxxy may have more problems than this list shows.</Text>}
+      {brief && !error && !brief.incomplete && brief.lines.length === 0 && <Empty>Nothing in Muxxy needs a fix now.</Empty>}
       {brief && brief.lines.length > 0 && (
         <DataTable head={["Problem", "Where", "Fix", "Last seen"]} minWidth={560}>
           {brief.lines.map((line) => {
