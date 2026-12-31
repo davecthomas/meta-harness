@@ -66,11 +66,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import psycopg
 
 from meta_harness import ai, errors, issue_text, logins, outbound, retrying, spend
 from meta_harness.health import authorization, settings as health_settings
@@ -107,7 +109,27 @@ SPLIT = "split"
 COMPLETE, SIZE, SPLITTING, WRITE = "complete", "size", "split", "write"
 # The filing keys of the issues whose parts this process files now, so a sweep that finds a split half filed does not
 # file it a second time beside the work that is at it (`cut_short`).
-_filing_now: set[str] = set()
+_filing_now: dict[str, int] = {}
+
+
+@contextmanager
+def filing_here(key: str) -> Iterator[None]:
+    """While this process claims and files the split on the filing KEY names, no sweep of its own takes it for one a
+    planner that stopped left (`cut_short`). Counted, so one answer that loses the claim does not end another's."""
+    _filing_now[key] = _filing_now.get(key, 0) + 1
+    try:
+        yield
+    finally:
+        _filing_now[key] -= 1
+        if not _filing_now[key]:
+            del _filing_now[key]
+
+
+def begun(conn: psycopg.Connection, key: str) -> None:
+    """Keeps that the split on the filing KEY names is being filed, on the connection that claims its issue: with the
+    claim, or not at all. A planner that stops right after the claim so leaves a split the next sweep finishes
+    (`cut_short`), never an issue that reads as split with parts missing and nothing to press."""
+    filings.keep_with(conn, key, SPLIT, "filing", True)
 
 
 class Incomplete(TrackerError):
@@ -532,9 +554,10 @@ async def _take_in(
         try:
             await _split(draft, done.body, done.sized, kept, where, events, sizer)
             await authorization.before(draft.key)
-            if not await claim():
-                return taken
-            return replace(taken, parts=await _file_split(draft, kept, writer, events, filed))
+            with filing_here(draft.key):
+                if not await claim():
+                    return taken
+                return replace(taken, parts=await _file_split(draft, kept, writer, events, filed))
         except (TrackerError, outbound.Blocked) as err:
             taken = replace(taken, unsplit=await _split_failed(draft, kept, err))
     return await _completed_in_place(draft, done.added, taken, kept, writer)
@@ -588,7 +611,8 @@ async def change_unfiled(key: str, done: int, parts: list[tuple[str, str]]) -> N
         made.get((title, body)) or {"title": title, "body": body, "ready": {"body": body, "sizing": None}}
         for title, body in parts
     ]
-    split = {**split, "parts": [*split["parts"][:done], *rest], "filing": False}
+    # Its caller claimed the issue, which kept the split as being filed (`begun`): that stays.
+    split = {**split, "parts": [*split["parts"][:done], *rest]}
     await kept.keep(drafted={**kept.values["drafted"], SPLIT: split})
 
 
@@ -649,8 +673,7 @@ async def _filing(kept: _Kept) -> None:
 async def _file_split(draft: Draft, kept: _Kept, writer: Any, events: Any, filed: Filed) -> tuple[Any, ...]:
     """Files the parts of the issue a goal took in, as `write` files a split's, and keeps that they all were. While it
     does, the split is kept as being filed, so one a restart cuts short is found (`cut_short`)."""
-    _filing_now.add(draft.key)
-    try:
+    with filing_here(draft.key):
         await _filing(kept)
         split = kept.values["drafted"][SPLIT]
         if draft.labels:
@@ -660,8 +683,6 @@ async def _file_split(draft: Draft, kept: _Kept, writer: Any, events: Any, filed
         written = await _write_parts(draft, made, writer, events, filed)
         await kept.keep(drafted={**kept.values["drafted"], SPLIT: {**split, "filed": True}})
         return written.issues
-    finally:
-        _filing_now.discard(draft.key)
 
 
 async def _split_failed(draft: Draft, kept: _Kept, err: TrackerError | outbound.Blocked) -> Incomplete:

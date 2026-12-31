@@ -860,6 +860,77 @@ def test_a_changed_text_that_fits_one_run_goes_on_to_its_plan(world, large):  # 
     assert _sweep(client, goal)["unplanned"] == [ref] and _link(ref)["held_kind"] == "after_plan"
 
 
+@pytest.mark.parametrize("filed_before", [0, 1])
+def test_a_planner_that_stops_right_after_it_claims_a_split_leaves_it_to_the_next_sweep(
+    world,  # noqa: F811
+    large,
+    monkeypatch,
+    filed_before,
+):
+    """The claim keeps, in the same step, that the split's parts are being filed. Kept a step later, an issue whose
+    planner stopped between the two read as split for good, with parts missing and nothing to press."""
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    _tries(monkeypatch, 2)
+    if filed_before:
+        large["rejected"].add("Two")
+        _sweep(client, goal)
+        assert _link(ref)["held_kind"] == "size" and len(_link(ref)["split_into"]) == 1
+        large["rejected"].clear()
+
+    async def stop(kept) -> None:
+        raise RuntimeError("the planner stopped")
+
+    async def nothing(*args, **kwargs) -> None:
+        """A planner that is killed lets no claim go."""
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(issue_builder, "_filing", stop)
+        stopped.setattr(taking_in, "_let_go", nothing)
+        with pytest.raises(RuntimeError):
+            client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    link = _link(ref)
+    assert link["split_into"] is not None and len(link["split_into"]) == filed_before, "claimed, with no part more"
+    assert not splits.unfinished(link), "claimed, it reads as split: only the kept split says parts are missing"
+
+    assert ref in _sweep(client, goal)["split"]
+
+    assert [issue.title for issue in tracker.created] == PARTS and len(large["drafted"]) == 1
+    link = _link(ref)
+    assert link["split_into"] == [issue.ref for issue in tracker.created] and link["held_kind"] == "split"
+    _sweep(client, goal)
+    assert len(tracker.created) == len(PARTS), "nothing is filed twice"
+
+
+def test_a_persons_split_a_stopped_planner_cut_short_is_finished_by_the_next_sweep_as_they_left_it(
+    world,  # noqa: F811
+    large,
+    monkeypatch,
+):
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    large["rejected"].add("Two")
+    _sweep(client, goal)
+    large["rejected"].clear()
+    at = f"/v1/goals/{goal['id']}/issues"
+    drafts = client.post(f"{at}/split-drafts", json={"ref": ref}, headers=OPERATOR).json()["drafts"]
+    drafts[0]["title"] = "Another name"
+
+    async def stop(kept) -> None:
+        raise RuntimeError("the planner stopped")
+
+    with monkeypatch.context() as stopped:
+        stopped.setattr(issue_builder, "_filing", stop)
+        with pytest.raises(RuntimeError):
+            client.post(f"{at}/split", json={"ref": ref, "issues": drafts}, headers=OPERATOR)
+    assert _link(ref)["held_kind"] == "split" and len(_link(ref)["split_into"]) == 1
+
+    assert ref in _sweep(client, goal)["split"]
+
+    assert [issue.title for issue in tracker.created] == [PARTS[0], "Another name", *PARTS[2:]]
+    assert _link(ref)["split_into"] == [issue.ref for issue in tracker.created]
+
+
 def test_a_split_a_restart_cut_short_is_finished_by_the_next_sweep_and_by_no_other_work_at_once(world, large):  # noqa: F811
     client, events, tracker, tasks, sizer = world
     goal, ref = large["goal"], large["ref"]

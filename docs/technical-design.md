@@ -2800,8 +2800,10 @@ autonomy level and with no button to press (`taking_in.made_ready`, `planner/tak
 
 The builder keeps what it paid for on a filing of its own, keyed `taken-in:`, the goal and the issue's ref
 (`filings.begin`), so a later sweep pays for nothing twice while the words are the same. The next sweep finishes a
-split that a restart cut short (`taking_in.finish`, `issue_builder.cut_short`). Then the goal goes on as with any issue
-that joined after its plan: it waits for a plan, held as `after_plan`.
+split that a restart cut short (`taking_in.finish`, `issue_builder.cut_short`). The step that claims an issue for its
+split keeps, in the same transaction, that its parts are being filed (`issue_builder.begun`). So a planner that stops
+right after the claim leaves a split the next sweep finishes, never an issue that reads as split with parts missing.
+Then the goal goes on as with any issue that joined after its plan: it waits for a plan, held as `after_plan`.
 
 An issue the model could not complete or size waits for its plan in the same way, as it reads. Muxxy logs each paid
 try that failed as a warning. The planning run then fills in what the issue lacks. The planning prompt asks for the

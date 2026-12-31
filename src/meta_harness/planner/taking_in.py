@@ -224,13 +224,15 @@ async def finish(goal: dict, issue: Issue, link: dict, tracker: Any, events: Any
     and one a part of which could not be filed, while Muxxy has a try left on it (`_split_due`). Any other split is
     done, or waits for a person. The parts are filed as they were made, whatever the issue says now: with one filed,
     its split stands, as a finished one does when its issue is edited."""
-    if splits.unfinished(link):
-        due = await _split_due(link, issue) and await asyncio.to_thread(_claim_rest, goal["id"], link, events)
-    else:
-        due = await issue_builder.cut_short(key(goal["id"], issue.ref))
-    if not due:
+    mine, unfinished = key(goal["id"], issue.ref), splits.unfinished(link)
+    if not unfinished and not await issue_builder.cut_short(mine):
         return
-    created, unsplit = await _file_rest(goal, issue, link, tracker, events, BY)
+    with issue_builder.filing_here(mine):
+        if unfinished and not (
+            await _split_due(link, issue) and await asyncio.to_thread(_claim_rest, goal["id"], link, events)
+        ):
+            return
+        created, unsplit = await _file_rest(goal, issue, link, tracker, events, BY)
     if unsplit is not None:
         await _too_large(goal, issue, unsplit, created, events)
         return
@@ -263,12 +265,14 @@ async def split_on(
     check_complete(parts)
     issue = replace(issue, repo=link["repo"])
     before = list(link.get("split_into") or [])
+    mine = key(goal["id"], issue.ref)
     async with remedy_permission.remedy(issue.ref, goal):
-        if not await asyncio.to_thread(_claim_rest, goal["id"], link, events):
-            raise SplitRefused(409, f"{issue.ref} was split already. Reload the page to see its parts")
-        own = [(title.strip(), splits.with_origin(body, issue.ref)) for title, body in parts]
-        await issue_builder.change_unfiled(key(goal["id"], issue.ref), len(before), own)
-        created, unsplit = await _file_rest(goal, issue, link, tracker, events, who)
+        with issue_builder.filing_here(mine):
+            if not await asyncio.to_thread(_claim_rest, goal["id"], link, events):
+                raise SplitRefused(409, f"{issue.ref} was split already. Reload the page to see its parts")
+            own = [(title.strip(), splits.with_origin(body, issue.ref)) for title, body in parts]
+            await issue_builder.change_unfiled(mine, len(before), own)
+            created, unsplit = await _file_rest(goal, issue, link, tracker, events, who)
         if unsplit is not None:
             await asyncio.to_thread(_hold_size, issue.ref, _why_unsplit(unsplit, created), False, created, events)
             raise SplitRefused(
@@ -436,17 +440,25 @@ def _link_to(goal: dict, issue: Issue, events: Any) -> None:
 
 
 def _claim(goal_id: str, ref: str) -> bool:
-    with db.session(autocommit=True) as conn:
-        return store.claim_split(conn, goal_id, ref, taken_in=True)
+    """Claims the issue for the builder's split of it. The same step keeps that its parts are being filed
+    (issue_builder.begun): a planner that stops right after it leaves a split the next sweep finishes (`finish`)."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        claimed = store.claim_split(conn, goal_id, ref, taken_in=True)
+        if claimed:
+            issue_builder.begun(conn, key(goal_id, ref))
+    return claimed
 
 
 def _claim_rest(goal_id: str, link: dict, events: Any) -> bool:
-    """Claims the issue for the parts of its split that are missing: all of them, or the rest of an unfinished one."""
+    """Claims the issue for the parts of its split that are missing: all of them, or the rest of an unfinished one.
+    Claimed, it reads as split, so the same step keeps that the rest is being filed, as `_claim` does."""
     if not splits.unfinished(link):
         return _claim(goal_id, link["ref"])
     changed: list[link_changes.Change] = []
-    with db.session(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn, conn.transaction():
         claimed = store.claim_rest(conn, goal_id, link["ref"], splits.reason(link["split_into"]), changed)
+        if claimed:
+            issue_builder.begun(conn, key(goal_id, link["ref"]))
     link_changes.record(events, changed, BY)
     return claimed
 

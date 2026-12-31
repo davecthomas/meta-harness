@@ -43,6 +43,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import Any
 
+import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
@@ -577,6 +578,15 @@ def keep(key: str, **values: Any) -> None:
             sql.SQL("UPDATE planner.filing SET {} WHERE key = %s").format(columns),
             (*[None if value is None else Jsonb(value) for value in values.values()], key),
         )
+
+
+def keep_with(conn: psycopg.Connection, key: str, part: str, name: str, value: Any) -> None:
+    """Keeps one value (NAME) of one drafted PART on the filing KEY names, on the caller's connection: it is kept with
+    what the caller writes there, or not at all. A filing with no such part keeps nothing."""
+    conn.execute(
+        "UPDATE planner.filing SET drafted = jsonb_set(drafted, %s, %s) WHERE key = %s AND drafted ? %s",
+        ([part, name], Jsonb(value), key, part),
+    )
 
 
 # The sizing kept on a filing names no goal, or another goal than the one that takes the issue in: read as the
