@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { flowOf } from "./flow";
-import { asMask, boxOf, wear } from "./skin";
+import { asMask, boxOf, sideReach, wear } from "./skin";
 import { EVERY, FIRST, LOOKS, ROUND_SECONDS, RUN, skinAt, SPARK } from "./skinClock";
 import { createOctopus } from "./octopus";
 import { placed } from "./camo";
@@ -146,6 +146,17 @@ test("the header's skin lies on the drawing, also where a narrow header squeezes
   expect(phone.width).toBeCloseTo(100, 5);
   expect(phone.height).toBeCloseTo((100 * 44 * (1268.34 / 1279.39)) / 53, 1);
   expect(phone.top).toBeCloseTo((100 - phone.height) / 2, 5);
+});
+
+test("the skin reaches past the octopus as far as its arms do, and never past the page's edge", () => {
+  // In the middle of a wide page there is room for all of it.
+  expect(sideReach(420, 1418, { left: 500, right: 800, width: 300 }, 1300)).toBe(420);
+  // On a phone it stops short of the screen's edge, so the page is no wider than the screen.
+  const phone = sideReach(420, 1418, { left: 54, right: 306, width: 252 }, 360);
+  expect(phone).toBeGreaterThan(0);
+  expect((phone * 252) / 1418).toBeLessThan(54);
+  expect(sideReach(420, 1418, { left: 0, right: 360, width: 360 }, 360)).toBe(0);
+  expect(sideReach(420, 1418, { left: 0, right: 0, width: 0 }, 360)).toBe(0);
 });
 
 test("a browser that cannot draw the skin keeps the flat drawing", async () => {

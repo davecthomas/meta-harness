@@ -25,6 +25,8 @@ const HALO = 256;
 const CELL = 10;
 // How far the blur that gives a drawing its shape reaches, as a share of the mask's longer side.
 const BLUR = 0.016;
+// How far from the page's edge the skin stops, in pixels: the octopus swells a little as it breathes.
+const EDGE = 8;
 // The most pixels the skin is drawn with on a side: past this a sharper screen shows no more.
 const MOST = 2048;
 
@@ -69,6 +71,13 @@ export interface Worn {
 export function boxOf(art: string): Box {
   const [x, y, width, height] = (/\bviewBox="([^"]+)"/.exec(art)?.[1] ?? "0 0 1 1").split(/[ ,]+/).map(Number);
   return { x, y, width, height };
+}
+
+// How far past its sides a drawing's skin may reach, in the drawing's units: as far as it asks, and never past the
+// page's edge. On a phone the page would otherwise be wider than the screen, and scroll sideways.
+export function sideReach(reach: number, units: number, host: { left: number; right: number; width: number }, page: number): number {
+  const room = Math.min(host.left, page - host.right) - EDGE;
+  return host.width ? Math.max(0, Math.min(reach, (room * units) / host.width)) : 0;
 }
 
 // The drawing with its purple in red and its cyan in green, so one picture of it holds both masks and what covers what.
@@ -219,23 +228,34 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
   const moving = sheet?.(xs, ys) ?? { now: rest, move: () => undefined };
   await aFrame();
 
-  // The canvases cover the drawing's box and what it may reach past it.
-  const frame: Box = { x: box.x - reach, y: box.y - reach, width: box.width + 2 * reach, height: box.height + 2 * reach };
-  for (const layer of [halo, canvas]) {
-    layer.setAttribute("aria-hidden", "true");
-    Object.assign(layer.style, {
-      position: "absolute",
-      left: cssPercent((-100 * reach) / box.width),
-      top: cssPercent((-100 * reach) / box.height),
-      width: cssPercent((100 * frame.width) / box.width),
-      height: cssPercent((100 * frame.height) / box.height),
-      pointerEvents: "none",
-    });
-  }
+  // The canvases cover the drawing's box and what it may reach past it, worked out again when the window changes.
+  const frame: Box = { x: box.x, y: box.y - reach, width: box.width, height: box.height + 2 * reach };
+  let fitted = false;
+  const refit = () => (fitted = false);
+  const fit = () => {
+    fitted = true;
+    const side = sideReach(reach, box.width, host.getBoundingClientRect(), document.documentElement.clientWidth);
+    frame.x = box.x - side;
+    frame.width = box.width + 2 * side;
+    for (const layer of [halo, canvas]) {
+      Object.assign(layer.style, {
+        position: "absolute",
+        left: cssPercent((-100 * side) / box.width),
+        top: cssPercent((-100 * reach) / box.height),
+        width: cssPercent((100 * frame.width) / box.width),
+        height: cssPercent((100 * frame.height) / box.height),
+        pointerEvents: "none",
+      });
+    }
+    halo.width = HALO;
+    halo.height = Math.round((HALO * frame.height) / frame.width);
+    // The next draw sizes the skin's own pixels again.
+    canvas.width = 1;
+  };
+  for (const layer of [halo, canvas]) layer.setAttribute("aria-hidden", "true");
   canvas.className = "living-skin";
   halo.className = "living-halo";
-  halo.width = HALO;
-  halo.height = Math.round((HALO * frame.height) / frame.width);
+  fit();
 
   const program = programOf(gl);
   gl.useProgram(program);
@@ -272,9 +292,8 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
   const at = (name: string) => gl.getUniformLocation(program, name);
   ["mask", "flow", "was", "next"].forEach((name, unit) => gl.uniform1i(at(name), unit));
   gl.uniform4f(at("view"), box.x, box.y, box.width, box.height);
-  gl.uniform4f(at("frame"), frame.x, frame.y, frame.width, frame.height);
   gl.uniform1f(at("grain"), grain);
-  const [charges, wears, front, time, glow] = ["charges", "wears", "front", "time", "glow"].map(at);
+  const [framed, charges, wears, front, time, glow] = ["frame", "charges", "wears", "front", "time", "glow"].map(at);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.clearColor(0, 0, 0, 0);
@@ -286,9 +305,11 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
   // A browser short of memory may take the drawing's context back: the flat artwork is under it.
   canvas.addEventListener("webglcontextlost", off);
   host.append(halo, canvas);
+  window.addEventListener("resize", refit);
 
   const draw = (t: number): void => {
     if (gl.isContextLost()) return;
+    if (!fitted) fit();
     const across = Math.min(MOST, Math.round(canvas.offsetWidth * (window.devicePixelRatio || 1)));
     if (!across) return;
     if (canvas.width !== across) {
@@ -304,6 +325,7 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
       gl.activeTexture(gl.TEXTURE2 + i);
       gl.bindTexture(gl.TEXTURE_2D, worn[Math.max(0, look - 1)]);
     });
+    gl.uniform4f(framed, frame.x, frame.y, frame.width, frame.height);
     gl.uniform4f(charges, ...skin.charge, ...skin.second);
     gl.uniform2f(wears, skin.was ? 1 : 0, skin.next ? 1 : 0);
     gl.uniform1f(front, skin.front);
@@ -323,6 +345,7 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
   };
   const stop = (): void => {
     canvas.removeEventListener("webglcontextlost", off);
+    window.removeEventListener("resize", refit);
     off();
     // Browsers hold a few contexts at once: this gives its own back now, and not when it is collected.
     gl.getExtension("WEBGL_lose_context")?.loseContext();
