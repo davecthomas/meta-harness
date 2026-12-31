@@ -43,8 +43,10 @@ class Model:
         # One answer serves both questions: the repos a goal needs, and the one repo an issue's work is done in.
         answer = ai.Answer(data={"repos": self.answer, **self.placed}, model=model, usd="0", raw={})
         # An answer the caller's check rejects each time ends as `ai.ask` ends it.
-        if (check := more.get("check")) and (wrong := check(answer.data)):
-            raise ai.UnusableAnswer(wrong, answer)
+        if check := more.get("check"):
+            wrong = check(answer.data)
+            if wrong := await wrong if isinstance(wrong, Awaitable) else wrong:
+                raise ai.UnusableAnswer(wrong, answer)
         return answer
 
 

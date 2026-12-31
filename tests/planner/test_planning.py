@@ -879,8 +879,8 @@ def test_a_decision_saved_before_decisions_had_a_kind_is_read_with_the_kind_its_
     assert not plans.left_for_person({**old[0], "kind": ""})
 
 
-async def _as_asked(text: str) -> tuple[str, str]:
-    return text, "0"
+async def _as_asked(text: str) -> str:
+    return text
 
 
 # --- A goal that uses no issue tracker ------------------------------------------------------------------

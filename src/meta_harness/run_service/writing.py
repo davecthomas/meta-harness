@@ -72,7 +72,7 @@ PASS_SECONDS = 70
 # How many rounds the pass gives one text, and how many seconds after its first ask another may still start: a later one
 # could not finish inside the post's own limit.
 TRIES = 2
-SECOND_TRY_BY = 30
+SECOND_TRY_BY = PASS_SECONDS - REWRITE_SECONDS
 # Who reads a text, which decides the skill that cleans it.
 ENGINEER, OPERATOR = "engineer", "operator"
 
@@ -731,7 +731,8 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, read
                         short=short,
                     )
                 except WritingError as err:
-                    outcome.reason = str(err)
+                    # A kept rewrite's reason says what that text still has, then what the later try did.
+                    outcome.reason = f"{_still_has(left)}, and the next try failed: {err}" if best != text else str(err)
                     if answered:
                         # `ai.ask` did the asking again. Only a call that failed before any answer is made again.
                         break

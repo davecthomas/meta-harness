@@ -270,13 +270,14 @@ async def ask(
                     if not problem:
                         return answer
                     log.info("the %s job's answer from %s was not usable: %s", job, model, problem)
-                    late = again_within is not None and time.monotonic() - began > again_within
-                    if late or asks == ASKS:
+                    if again_within is not None and time.monotonic() - began > again_within:
                         raise UnusableAnswer(problem, answer, asks)
                     if tries.call.cache_hit and not cache:
                         # An earlier call was given this answer too. The same request, sent past the cache, replaces it.
                         cache = BYPASS
                         continue
+                    if asks == ASKS:
+                        raise UnusableAnswer(problem, answer, asks)
                     asks += 1
                     # Every problem so far, so that an answer which puts one right does not bring back another.
                     wrong = list(dict.fromkeys([*wrong, problem]))

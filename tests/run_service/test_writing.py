@@ -225,8 +225,7 @@ async def test_a_rewrite_the_pass_cannot_use_is_asked_for_again_past_the_cache_w
 @pytest.mark.parametrize(
     ("answers", "text", "reason", "usd"),
     [
-        # Two rounds that each cleared something.
-        ((BETTER, BEST), BEST.strip(), "still has 1", "0.004"),
+        # Two rounds that each cleared something, the first after a rewrite of no use.
         ((LOST, BETTER, BEST), BEST.strip(), "still has 1", "0.006"),
         # A round that gives no rewrite of use is the last, and the text it began with stays.
         ((LOST, "", LOST), SLOPPY, "lost a code span", "0.006"),
@@ -234,6 +233,7 @@ async def test_a_rewrite_the_pass_cannot_use_is_asked_for_again_past_the_cache_w
         ((SLOPPY, SLOPPY, SLOPPY), SLOPPY, "still has 3", "0.006"),
         ((BETTER, LOST, "", LOST), BETTER.strip(), "lost a code span", "0.008"),
         ((BETTER, SLOPPY, SLOPPY, BETTER), BETTER.strip(), "still has 2", "0.008"),
+        ((BETTER, SLOPPY, SLOPPY, SLOPPY), BETTER.strip(), "the next try failed: the rewrite still has 3", "0.008"),
         # A later request that fails by itself takes neither the rewrite before it nor its cost: the next round's
         # first one, and a repeat inside a round.
         ((BETTER, 502), BETTER.strip(), "answered 502", "0.002"),
@@ -253,6 +253,8 @@ async def test_the_best_rewrite_that_lost_nothing_is_posted_however_the_rounds_e
     assert outcome.kept == (text != SLOPPY) and outcome.before == (SLOPPY if outcome.kept else "")
     assert outcome.rewritten == any(isinstance(answer, str) and answer for answer in answers)
     assert outcome.findings_after == (len(writing.findings(text)) if outcome.rewritten else None), "of the text kept"
+    if outcome.kept:
+        assert outcome.reason.startswith(writing._still_has(writing.findings(text))), "what the kept text still has"
 
 
 async def test_a_spend_limit_reached_after_a_better_rewrite_keeps_that_rewrite_and_its_cost(monkeypatch) -> None:

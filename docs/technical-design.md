@@ -4667,7 +4667,7 @@ closes the task. Closing it without a merge cancels the task.
   and has fewer findings becomes the best text. The second round gets it with the findings it still has. In a round,
   `ai.ask`'s check rejects a rewrite that is no use at all: it is empty, lost a fact or, for no-ai-slop2, has no fewer
   findings than the text the round began with. `ai.ask` then asks again with what was wrong, past the cache. A round that
-  gives no rewrite of use is the last. No ask starts once 30 seconds have passed (`writing.SECOND_TRY_BY`). The pass
+  gives no rewrite of use is the last. No ask starts once 25 seconds have passed (`writing.SECOND_TRY_BY`), so each can finish inside the post's own limit. The pass
   posts the best text, even when a later request fails. A call that fails before the model answers is made once more, in
   place of the second round. Daily cap on the writing pass, on Configuration's Advanced tab (`writing_pass_day_usd`),
   caps a day's rewrites. Its default is `writing_pass.daily_max_usd` in `config/planner.json`.
