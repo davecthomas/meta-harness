@@ -13,6 +13,7 @@ import { type BoxColor } from "../../components/boxBorder";
 import { DiagramCard } from "../../diagram/Card";
 import { LINE, LINE_WIDTH } from "../../diagram/line";
 import { checksLine } from "./Checks";
+import { ended } from "./checkState";
 import { CheckDiagram, pictureWidth } from "./CheckFlow";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
@@ -82,7 +83,7 @@ export function About({ step }: { step: Step }) {
 // a blue edge while the checks are still going, the time so far, and the summary line. A job with no log asks
 // the page to open the Checks tab at that row.
 function ChecksStep({ step, now, checks, stacked, onShowRow }: { step: Step; now: number; checks: PullChecks; stacked: boolean; onShowRow?: (name: string) => void }) {
-  const going = checks.state === "pending" || checks.state === "none" || checks.checks.some((check) => check.status !== "completed");
+  const going = checks.state === "pending" || checks.state === "none" || checks.checks.some((check) => !ended(check));
   const edge: BoxColor = !going && checks.state === "failed" ? "red" : !going && checks.state === "passed" ? "teal" : !going && checks.state === "stopped" ? "neutral" : "blue";
   const Icon = boxIcon(step);
   return (
