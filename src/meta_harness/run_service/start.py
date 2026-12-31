@@ -37,7 +37,8 @@ EXECUTION_TIMEOUT = timedelta(hours=72)
 
 
 class AlreadyStarted(errors.NotNow, RuntimeError):
-    pass
+    def __init__(self, task_id: str) -> None:
+        super().__init__(f"task {task_id} already has a RunTask workflow")
 
 
 class Unconfirmed(errors.OutsideError):
@@ -54,7 +55,10 @@ async def start(task_id: str, again: bool = False) -> str:
     again: the task was sent back to the queue by an operator, so its earlier workflow has ended and a new one
     with the same id may follow it. Never two at once: one that is still running is refused either way.
     """
-    if not await asyncio.to_thread(dispatch.legacy_start, task_id):
+    state = await asyncio.to_thread(dispatch.legacy_start, task_id)
+    if state == "running":
+        raise AlreadyStarted(task_id)
+    if state == "check":
         task = await asyncio.to_thread(clients.tasks().get, task_id)
         result = await asyncio.to_thread(clients.planner().health_start, task, "direct")
         if result["state"] != "ordinary":
@@ -107,7 +111,7 @@ async def _start(temporal: Client, task_id: str, again: bool, attempt: int | Non
             memo=memo if attempt is None else {**memo, "health_attempt": attempt},
         )
     except WorkflowAlreadyStartedError as err:
-        raise AlreadyStarted(f"task {task_id} already has a RunTask workflow") from err
+        raise AlreadyStarted(task_id) from err
     return handle.id
 
 

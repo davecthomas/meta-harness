@@ -14,7 +14,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, errors
+from meta_harness import db, errors, shown
 from meta_harness.health import authorization, decision_store, goals, replay_guard, selection, settings
 from meta_harness.health import store as health_store
 from meta_harness.health.decisions import GENERATION, Record
@@ -39,14 +39,16 @@ def live(conn: psycopg.Connection | None = None) -> bool:
         return live(session)
 
 
-def legacy_start(task_id: str) -> bool:
-    """Record the queued attempt under the switch lock before calling Temporal."""
+def legacy_start(task_id: str) -> Literal["check", "sending", "running"]:
+    """Record a queued start or recognize a workflow the scheduler already started."""
     with db.session() as conn, conn.transaction():
         if not replay_guard.unguarded(decision_store.generation(conn, lock=True)):
-            return False
-        if not repair_history.sending(conn, task_id):
-            raise errors.NotNow(CHANGED)
-        return True
+            return "check"
+        if repair_history.sending(conn, task_id):
+            return "sending"
+        if tasks.hold(conn, task_id)["status"] in shown.LIVE:
+            return "running"
+        raise errors.NotNow(CHANGED)
 
 
 def attach_issue(conn: psycopg.Connection, record: Record, ref: str) -> None:

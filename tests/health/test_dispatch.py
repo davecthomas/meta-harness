@@ -11,12 +11,13 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from click.testing import CliRunner
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 from temporalio.service import RPCError, RPCStatusCode
 
-from meta_harness import clients, errors, inbound, said
+from meta_harness import cli, clients, errors, inbound, said
 from meta_harness.health import authorization, decision_store, decisions, dispatch, repair_inventory, settings
 from meta_harness.planner import health_dispatch_api
 from meta_harness.planner.client import GoalsClient
@@ -128,6 +129,48 @@ def test_only_a_service_can_claim_or_reconcile(routes: TestClient) -> None:
     assert routes.get("/v1/health-start", headers=_as("operator")).status_code == 403
     browser = _as("key") | {"X-MH-Role": "admin", "X-MH-Actor": "user@example.org"}
     assert routes.get("/v1/health-start", headers=browser).status_code == 403
+
+
+def test_a_second_start_can_wait_when_the_scheduler_already_started_the_task(
+    conn: psycopg.Connection, linked: dict, temporal: Mock
+) -> None:
+    task_id = linked["id"]
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    temporal.start_workflow.side_effect = None
+    temporal.start_workflow.return_value.id = task_id
+    assert asyncio.run(start.start(task_id)) == task_id
+    store.set_status(conn, task_id, "running")
+    with pytest.raises(start.AlreadyStarted):
+        asyncio.run(start.start(task_id))
+    temporal.start_workflow.assert_awaited_once()
+
+
+def test_run_start_wait_joins_a_running_workflow_without_starting_another(
+    conn: psycopg.Connection, linked: dict, temporal: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = linked["id"]
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    store.set_status(conn, task_id, "running")
+    wait = AsyncMock(return_value=(Mock(attempts=[], spent_usd="0"), "completed"))
+    monkeypatch.setattr(start, "wait", wait)
+    tasks = Mock()
+    tasks.get.return_value = {"status": "ready", "pr_url": None}
+    monkeypatch.setattr(clients, "tasks", Mock(return_value=tasks))
+    result = CliRunner().invoke(cli.main, ["run", "start", task_id, "--wait"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert f"task {task_id} is ready" in result.output
+    wait.assert_awaited_once_with(task_id)
+    temporal.start_workflow.assert_not_awaited()
+
+
+def test_a_canceled_queue_entry_is_not_an_existing_workflow(
+    conn: psycopg.Connection, linked: dict, temporal: Mock
+) -> None:
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    conn.execute("UPDATE tasks.task SET cancel_requested=true WHERE id=%s", (linked["id"],))
+    with pytest.raises(errors.NotNow, match="repair changed"):
+        asyncio.run(start.start(linked["id"]))
+    temporal.start_workflow.assert_not_awaited()
 
 
 def test_a_lost_legacy_reply_holds_the_switch_until_the_repair_leaves_the_queue(
