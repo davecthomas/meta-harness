@@ -6046,6 +6046,8 @@ both raises an error.
   (`planner/take_back.py`, which Add back, `POST /v1/goals/{goal_id}/issues`, uses too), so it is no longer under
   Removed, and records the move (`verifying.record`). Not a bug leaves the issue out, and the Health card says why
   with the check's reason. Unsure changes nothing and keeps the verdict. The limits on failed checks hold.
+  When an answer has no known verdict, or leaves a part empty that its verdict needs, `ai.ask` asks again at once. The
+  check fails only when the last answer is no better, and its problem is then checked again a day later.
   Summaries (`health/summary.py`): each sweep, the `health_issue` job writes two or three plain sentences on every
   undismissed problem, of any kind (`store.summarized`): what broke and what it affects. Summaries
   go on while filing or System health is off, and a problem that stops qualifying loses its summary. What happens
@@ -6053,12 +6055,14 @@ both raises an error.
   draft, with bare host names taken out. The text goes through `outbound.prepare` and is cut at a sentence to 600
   characters. A pass writes at most 5, with at most 100 calls a day, while the job has a model and the month's spend
   has room under `monthly_budget` (`summary.budget_holds`). A call that answered is recorded in
-  `planner.health_spend` at its cost, and a sent call that failed counts $0.05. While summaries wait, the Health page
-  says why. A summary is rewritten when the priority rose, the kind changed, the problem came back after a fix,
-  its newest message's template changed, or the plain-language rules changed. A sysadmin has all of them rewritten
-  with `POST /v1/sysadmin/health/summaries/rewrite`. A failed one waits a day, or until that is asked. A filed issue's body opens with the summary and
-  a fixed next step. A summary the issue was not given rides on the next comment, at most one a day; when no comment
-  is due, the planner posts it by itself (`summary_told`). A refused comment holds that issue's comments for a day.
+  `planner.health_spend` at its cost, and a sent call that failed counts as one call at no cost. While summaries wait,
+  the Health page says why. A summary is rewritten when the priority rose, the kind changed, the problem came back
+  after a fix, its newest message's template changed, or the plain-language rules changed. A sysadmin has all of them
+  rewritten with `POST /v1/sysadmin/health/summaries/rewrite`. `ai.ask` asks again at once for a summary that came
+  back empty, and the day's limit counts all of that as one call. A summary that failed is tried again an hour later.
+  A filed issue's body opens with the summary and a fixed next step. A summary the issue was not given rides on the
+  next comment, at most one a day; when no comment is due, the planner posts it by itself (`summary_told`). A refused
+  comment holds that issue's comments for a day.
   A card's buttons come in one fixed order on every card (`health/moves.py`): File and fix it (Fix it once the issue
   is filed), File issue, Dismiss. File issue and Fix it are a defect's alone (`store._buttons`): a filed problem
   the sweep now calls an outage, a setup problem or a task's own keeps its issue and offers neither, and a press

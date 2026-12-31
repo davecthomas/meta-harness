@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from meta_harness import ai, problems
 from meta_harness.health import assess, filing, moves, rules, store, verifying
 from meta_harness.planner import actions
 from meta_harness.trackers.base import CLOSED_DONE
@@ -142,6 +143,48 @@ def test_with_no_model_for_the_check_nothing_is_filed_asked_for_or_counted_as_fa
 
     assert not raised.value.sent and model.asked == [] and tracker.created == []
     assert _row(conn)["check_failed_at"] is None, "a check nobody asked for is no failure"
+
+
+NO_VERDICT = "Its verdict is 'maybe', which is not one of bug, not_a_bug, unsure."
+
+
+@pytest.mark.parametrize(
+    ("said", "wrong"),
+    [
+        ({"verdict": "maybe"}, NO_VERDICT),
+        ({"verdict": rules.UNSURE, "reason": " "}, "It left these parts empty: reason."),
+        ({"problem": "", "tests": "\n"}, "It left these parts empty: problem, tests."),
+    ],
+)
+def test_an_answer_the_check_cannot_use_is_asked_for_again_with_what_was_wrong(conn, said: dict, wrong: str) -> None:
+    _seed(conn)
+    tracker, events, model = Tracker(), Emitted(), Model(first=(said,))
+
+    assert _due(tracker, events, model) == ["jira:VL-100"]
+
+    first, second = model.asked
+    assert second["prompt"].startswith(first["prompt"]) and f"- {wrong}" in second["prompt"]
+    assert wrong not in first["prompt"] and second["cache"] == "bypass"
+    row = _row(conn)
+    assert row["assessment"]["verdict"] == rules.BUG and row["check_failed_at"] is None
+    assert row["assessment"]["usd_cost"] == "0.0080", "what both asks cost"
+
+
+def test_a_check_whose_every_answer_is_no_use_fails_once_and_waits_a_day(conn, caplog) -> None:
+    _seed(conn)
+    tracker, events, model = Tracker(), Emitted(), Model(verdict="maybe")
+
+    assert _due(tracker, events, model) == []
+
+    assert len(model.asked) == ai.ASKS and tracker.created == []
+    row = _row(conn)
+    assert row["assessment"] is None and row["check_failed_at"] == NOW
+    assert row["filing_error"] == (
+        f"Muxxy could not use the model's answer after 3 tries. {NO_VERDICT} Muxxy checks it again in a day"
+    )
+    [failed] = [r for r in caplog.records if "could not file problem" in r.getMessage()]
+    assert problems.mark(failed) == "defect", "no other system failed"
+    assert _due(tracker, events, model, hours=2) == [] and len(model.asked) == ai.ASKS
 
 
 def test_an_inconclusive_automatic_check_leaves_filing_optional_but_approval_mode_still_asks(conn) -> None:
@@ -295,7 +338,7 @@ def test_a_verified_fix_whose_problem_came_back_waits_for_a_person_only_when_the
 ) -> None:
     asked: list[Any] = []
 
-    async def answered(system, shown, schema, transport, again, job=filing.JOB, config=None):
+    async def answered(system, shown, schema, transport, again, job=filing.JOB, config=None, check=None):
         asked.append(shown)
         data = {"verdict": verdict, "reports": REPORTS, "reason": REASON, "cites": [], "title": "",
                 "problem": "", "fix": "", "tests": ""}  # fmt: skip

@@ -163,12 +163,14 @@ REASON = "The cap check in updates.py logs an error each sweep instead of stoppi
 
 class Model:
     """The health_check job behind a fake gateway: what it was asked, and an answer for each ask. verdict: what it
-    answers, which a test may change between asks."""
+    answers, which a test may change between asks. first: what its first answers say in place of that, one for each
+    ask."""
 
-    def __init__(self, fail: bool = False, verdict: str = rules.BUG) -> None:
+    def __init__(self, fail: bool = False, verdict: str = rules.BUG, first: tuple[dict, ...] = ()) -> None:
         self.asked: list[dict] = []
         self.fail = fail
         self.verdict = verdict
+        self.first = list(first)
 
     def transport(self) -> httpx.MockTransport:
         def answer(request: httpx.Request) -> httpx.Response:
@@ -185,7 +187,7 @@ class Model:
                 "problem": "A goal at its update cap logs an error each sweep." if bug else "",
                 "fix": "Stop writing updates once the cap is reached, and say so once." if bug else "",
                 "tests": "A goal at its cap sweeps twice and logs nothing." if bug else "",
-            }
+            } | (self.first.pop(0) if self.first else {})
             return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_cost": "0.0040"})
 
         return httpx.MockTransport(answer)
