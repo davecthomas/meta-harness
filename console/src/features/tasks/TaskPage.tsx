@@ -151,6 +151,8 @@ export function TaskPage() {
   // The task's goal's name, for the link back to it. Null until read, or when the task has no goal.
   const goal = useData(task?.goal_id ? api.goal(task.goal_id) : null).data;
   const goalName = goal ? goalTitle(goal) : null;
+  // The planning run that planned its issue, as the planner's records say (planner/plans.py planned_by).
+  const plannedBy = goal?.issues?.find((issue) => issue.task_id === taskId)?.planning_run;
   // What the task's runs have spent, as the Task API's spend report counts it: the one figure the header, the
   // Spend tab and the path show. A report that says no total leaves the live sum of the model calls on show.
   const report = useData(api.taskSpend(taskId)).data;
@@ -402,6 +404,7 @@ export function TaskPage() {
             // request goal's task (tasks/kinds.py pull_request and pull_request_review), whose work is its pull request.
             ...(planner || task.kind === "pull_request" || task.kind === "pull_request_review" ? [] : [["Issue", <IssueLink issueRef={task.external_ref} />] as [string, React.ReactNode]]),
             ...(task.goal_id ? [["Goal", <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>] as [string, React.ReactNode]] : []),
+            ...(plannedBy ? [["Planned by", <Anchor component={Link} to={`/tasks/${plannedBy}`} size="sm">Its planning run</Anchor>] as [string, React.ReactNode]] : []),
             ["Pull request", task.pr_url ? <Group gap="xs"><PrLink url={task.pr_url} /><OpeningSummaryBadge events={events} /></Group> : <Text size="sm" c="dimmed">None yet</Text>],
             ...provenanceFacts(events),
             ["Acceptance checks", <Stack gap={2}>{task.acceptance_checks.map((c) => <Code key={c}>{c}</Code>)}</Stack>, TIPS.acceptanceChecks],

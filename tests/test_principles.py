@@ -607,8 +607,13 @@ def _board_texts():
     row = {"ref": "o/r#7", "state": "open", "pr_url": "https://github.com/o/r/pull/9", "depends_on": ["o/r#8"]}
     others = {"o/r#8": {"state": "open"}}
     yield "review", board.says(row, "review", {}, None, None, False, None, set())
-    yield "queued", board.says(row, "queued", others, None, None, False, None, set())
-    yield "queued", board.says(row, "queued", others, None, None, False, None, {"o/r#8"})
+    queued = {**row, "task_id": "t-1", "task_status": "queued"}
+    yield "queued", board.says(queued, "queued", others, None, None, False, None, set())
+    yield "queued", board.says(queued, "queued", others, None, None, False, None, {"o/r#8"})
+    # An issue with no task: what moves it next, as its card's line and its panel say it (planner/issue_standing.py).
+    for words in said.ISSUE_NEXT:
+        for text in said.issue_next(words, {"issues": "2 other issues", "status": "stalled"}):
+            yield f"next {words}", text
     yield "need", board.says(row, "queued", {}, {"asks": "Merge"}, None, False, None, set())
     yield "refused", board.says({**row, "refused_reason": "too vague"}, "stopped", {}, None, None, False, None, set())
     yield (

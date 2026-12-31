@@ -101,7 +101,9 @@ def progress_of(about: dict[str, Any], standing: str, tasks: list[dict[str, Any]
     for group, count in counts.items():
         lines += ["", f"{HEADINGS.get(group, group)} ({count}):"]
         for each in (task for task in tasks if task["group"] == group):
-            parts = [_named(each), each["says"], each["why"]]
+            # A task that has not started may say its line as the start of why: it is written once.
+            says = "" if each["says"] and each["why"].startswith(each["says"]) else each["says"]
+            parts = [_named(each), says, each["why"]]
             lines.append(" ".join([*(_sentence(part) for part in parts if part), each["pull_request"] or ""]).strip())
     return Said("\n".join(lines), facts, ended=f"read {len(tasks)} tasks of {about['id']}")
 

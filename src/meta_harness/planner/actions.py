@@ -32,6 +32,7 @@ from meta_harness.planner import (
     goal_types,
     intake,
     issue_repo,
+    issue_standing,
     person_steps,
     plan_holds,
     plan_view,
@@ -149,7 +150,7 @@ STATE_ACTIONS = (
 LIFTS = {
     # Split it, or run it as one: the issue builder did not split it as its goal took it in (taking_in.py).
     "size": "split_or_run",
-    # Muxxy tries again to make it ready itself (LIFTED_BY_MUXXY); its author may edit it meanwhile.
+    # Muxxy tries again to make it ready itself (issue_standing.TRIED_AGAIN); its author may edit it meanwhile.
     "gaps": "edit_issue",
     "access": "grant_github",
     "outside": "",
@@ -197,9 +198,6 @@ HOLD_BUTTONS = {"plan_problem": ("plan_again_issue", "open_issue")}
 # What an issue's card offers when its failed task stopped larger than one run and Muxxy no longer splits it itself
 # (auto_split.offers_split): a person's Split, whose parts run in the task's place.
 OUTGROWN_BUTTONS = ("split",)
-# The holds Muxxy lifts itself at every level, so none is a person's need: an issue the issue builder could not
-# make ready as its goal took it in is tried again at the builder's next paid try (taking_in.py).
-LIFTED_BY_MUXXY = ("gaps",)
 
 
 def self_filed(link: dict | None) -> bool:
@@ -341,14 +339,9 @@ def to_sysadmin(need: dict, task: dict, page: str) -> dict:
 
 
 def lifts_itself(goal: dict, link: dict | None) -> bool:
-    """Whether Muxxy lifts what holds this issue by itself at the goal's autonomy, so no button offers it. A
-    watching goal's issue that waits for a plan is planned by an intake at every level (intake.py): the
-    intake's plan is what asks its owner. At Assertive and YOLO any goal plans it again by itself (sweep.py). One
-    the issue builder could not make ready is tried again at every level (LIFTED_BY_MUXXY)."""
-    hold = failures.hold_of(link or {})
-    if link and hold == "after_plan" and (goal_types.takes_in(goal) or aside.asks_nobody(goal)):
-        return True
-    return bool(link) and hold in LIFTED_BY_MUXXY
+    """Whether Muxxy lifts what holds this issue by itself (issue_standing.lifter), so no button offers it: a planning
+    run decides on it, or Muxxy tries it again."""
+    return bool(link) and issue_standing.lifter(goal, link or {}) in (issue_standing.PLANNING, issue_standing.MUXXY)
 
 
 def person_only_hold(goal: dict, link: dict, task: dict | None, shared: Collection[str] | None = None) -> bool:
@@ -779,7 +772,7 @@ def _decision(
             # The Plan page draws the goal's own button for this (choose_issues) beside the sentence.
             return {
                 "state": "choosing",
-                "says": "Some issues aren't ready. Planning starts after you choose which of them to include.",
+                "says": plain_words.issue_next("choice")[1],
                 "buttons": [],
             }
         if plan_pass.planning(goal) and not goal.get("plan_task_id"):
@@ -1238,8 +1231,7 @@ def standing_still(
     """The goal's open issues when nothing in it moves, from its records alone; empty while anything does. found:
     the goal's needs, any of which is a person's step. An issue a need names is already asked about, so it is not
     stuck, and a need that names none of the goal's issues or tasks (a plan to approve) is what the goal waits on.
-    An issue the goal goes on without (aside.py, ready.py) or whose parts do its work (splits.py) is not open
-    work, and one a system outside Muxxy holds is waited on."""
+    What moves an issue with no task, and which issues are open work, is issue_standing.py's to say."""
     if not goal.get("id") or goal.get("status") != "active":
         return []
     if any(not need.get("ref") and not need.get("task_id") for need in found):
@@ -1248,21 +1240,19 @@ def standing_still(
     asked_tasks = {need["task_id"] for need in found if need.get("task_id")}
     if goal.get("plan_task_id") or intake.starting(goal, plan) or any(moving(task) for task in tasks):
         return []
-    by_id = {task["id"]: task for task in tasks}
+    records = issue_standing.Records({link["ref"]: link for link in links})
     still = []
     for link in links:
-        if link.get("state") != "open" or link["ref"] in asked_refs or link.get("task_id") in asked_tasks:
+        if link["ref"] in asked_refs or link.get("task_id") in asked_tasks:
             continue
-        if link.get("set_aside") or ready.set_aside(link, goal):
+        if not issue_standing.open_work(goal, link):
             continue
-        if splits.is_replaced(link):
-            continue
-        if not by_id.get(link.get("task_id") or ""):
-            if failures.system_of(link):
-                return []
-            if splits.was_split(link):
-                continue
-        still.append(link)
+        standing = issue_standing.of(goal, link, records)
+        if standing is not None and standing.moves:
+            return []
+        # One with a task has no standing here: its task was found to move nothing.
+        if standing is None or standing.still:
+            still.append(link)
     return still
 
 

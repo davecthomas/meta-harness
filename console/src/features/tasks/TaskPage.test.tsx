@@ -8,7 +8,11 @@ import { theme } from "../../theme";
 import { changed } from "../../data";
 import { TaskPage } from "./TaskPage";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  // The page keeps whether its details are open, for the next task a person opens.
+  window.localStorage.clear();
+});
 
 const REASON = "deploy failed on the merge commit";
 const BASE = {
@@ -177,6 +181,13 @@ test("a running task the Task Manager has not looked at yet reads as going on it
   open({ ...BASE, status: "running", status_reason: "", standing: null, ended: false }, [of("t:run-1")(1, "run_prompt", { kind: "task", run_id: "t:run-1", prompt: "x" })]);
   const totals = await screen.findByTestId("path-totals");
   expect(totals.textContent).toContain("from start to now");
+});
+
+test("the details link the planning run that planned the task's issue, from the goal's records", async () => {
+  const goal = { id: "g-1", title: "The goal", status: "active", issues: [{ ref: "github:o/r#6", task_id: "t-6", planning_run: "t-plan-2" }, { ref: "github:o/r#7", task_id: "t", planning_run: "t-plan-1" }] };
+  open({ ...BASE, goal_id: "g-1" }, [], (url) => (url === "/v1/goals/g-1" ? Promise.resolve(new Response(JSON.stringify(goal), { status: 200, headers: { "Content-Type": "application/json" } })) : null));
+  fireEvent.click(await screen.findByText("Show details"));
+  expect((await screen.findByRole("link", { name: "Its planning run" })).getAttribute("href")).toBe("/tasks/t-plan-1");
 });
 
 test("a change to the task reads it again, and the page shows it", async () => {

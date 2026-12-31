@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from meta_harness import shown
-from meta_harness.planner import board, needs
+from meta_harness.planner import board, issue_standing, needs
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 
@@ -45,6 +45,9 @@ def _task(task_id: str, status: str, owner: str = "workflow", **fields) -> dict:
 
 def _place(rows, tasks=(), needs=(), status="active", autonomy="standard") -> dict[str, dict]:
     goal = {"id": "g-1", "status": status, "autonomy": autonomy}
+    # Each row carries what moves it next, as progress.issues_progress gives it.
+    records = issue_standing.Records({row["ref"]: row for row in rows})
+    rows = [{**row, "standing": issue_standing.of(goal, row, records)} for row in rows]
     return {row["ref"]: row for row in board.place(goal, list(rows), list(tasks), list(needs))}
 
 
@@ -488,7 +491,9 @@ def test_a_paused_goals_cards_say_whether_each_task_holds_or_is_pausing():
     working = {"ref": "o/r#2", "task_status": "running"}
     assert said(working, "running", True) == "Pausing: its run stops after this step and keeps its work"
     assert said(working, "running", False) == "Running now"
-    assert said({"ref": "o/r#3"}, "queued", True) == "Paused with its goal"
+    not_started = _row("o/r#3")
+    standing = issue_standing.of({"id": "g-1", "status": "paused"}, not_started)
+    assert said({**not_started, "standing": standing}, "queued", True) == "Paused with its goal"
 
 
 def test_each_row_serves_the_one_status_its_card_node_and_table_row_show():
@@ -573,7 +578,9 @@ def test_a_queued_issue_with_no_task_opens_why_it_waits():
     found = _place([first, second])
     opens = found["github:o/r#2"]["opens"]
     assert opens["kind"] == "waiting"
-    assert opens["why"] == found["github:o/r#2"]["says"] != ""
+    # The panel says it whole, and what comes after; the card's line says only where to look in the graph.
+    assert opens["why"] == "This issue waits on another issue. It starts after that work finishes."
+    assert found["github:o/r#2"]["says"] == "Waits on 1 issue to its left"
     assert opens["waits_for"] == ["github:o/r#1"]
     assert found["github:o/r#2"]["card"] is True
 
