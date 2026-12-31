@@ -7,7 +7,8 @@ the goal needs, and gives each with a reason. `plan_one` (service.py) saves them
 `repo_reasons`, then plans as it does for any goal: every reader of a goal's repos finds them there.
 
 The repos offered are those `reach.offered` lists for the goal's owner with write access, most recently pushed
-first, at most `max_repos`. The model's names are checked against that list, so a repo it made up is dropped.
+first, at most `max_repos`. A model that names a repo outside that list is asked again with what was wrong
+(`_only_listed`). When the asks run out, the listed repos of every answer are kept and the rest dropped.
 Its reasons go through the writing pass as the plan's summary does. A saved goal also keeps the repos its picked
 issues are in, first, whatever the model names: the store lets go of a picked issue outside the goal's repos. An
 answer with no repo is `{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is
@@ -28,6 +29,7 @@ Settings: config/planner.json's repo_pick (engine, model, max_response_tokens, m
 
 import asyncio
 import json
+from collections.abc import Callable
 from functools import cache
 from typing import Any
 
@@ -73,6 +75,8 @@ PLACE_SCHEMA = {
 MOST_TEXT = 6000
 # What the model reads beside a repo that one goal cannot hold with another it is offered.
 ALONE = "A goal that works in this repo works in no other. Name it alone, or leave it out."
+# How many names that are not listed the model is told of in one ask, and how much of each.
+MOST_NAMED, NAME_CHARS = 3, 100
 # Why a goal keeps a repo the model did not name: the person picked issues there.
 HOLDS_PICKED = "The goal's picked issues are in this repo."
 
@@ -104,6 +108,25 @@ def check_settings() -> None:
         value = config.get(key)
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: repo_pick.{key} must be a positive whole number")
+
+
+def _only_listed(listed: set[str], named: Callable[[dict[str, Any]], list[str]]) -> ai.Check:
+    """The check (ai.Check) of an answer that names repos: each must be one the model was offered. Without it, a
+    misspelled name reads as "no repo fits". An answer that names none passes, since that is what it says, and so
+    does a blank name. The model is told of a few names at most, each once and cut short.
+
+    listed: the names offered. named: reads the names an answer gives."""
+
+    def unusable(data: dict[str, Any]) -> str | None:
+        odd = list(dict.fromkeys(f'"{name[:NAME_CHARS]}"' for name in named(data) if name and name not in listed))
+        if not odd:
+            return None
+        return (
+            f"The list has no repo named {' or '.join(odd[:MOST_NAMED])}. "
+            "Name a repo exactly as listed, or name none when none fits."
+        )
+
+    return unusable
 
 
 async def _offered(goal: dict[str, Any], most: int, held: list[str]) -> list[dict[str, Any]]:
@@ -170,6 +193,16 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
         for r in repos
     ]
     block = f"--- specification ---\n{spec}\n--- end of specification ---\n" if spec else ""
+    # Every answer the check read: when the asks run out, a listed repo that any of them named still counts.
+    answers: list[dict[str, Any]] = []
+    only_listed = _only_listed(
+        listed, lambda data: [str(item.get("name") or "").strip() for item in data.get("repos") or []]
+    )
+
+    def usable(data: dict[str, Any]) -> str | None:
+        answers.append(data)
+        return only_listed(data)
+
     try:
         answer = await ai.ask(
             request or work.Work.for_goal(goal),
@@ -185,11 +218,17 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
             ),
             SCHEMA,
             max_tokens=int(config["max_response_tokens"]),
+            check=usable,
         )
+        given = list(answer.data.get("repos") or [])
+    except ai.UnusableAnswer:
+        # Each answer named a repo that is not listed. The listed ones of every answer still count, so a repo the
+        # first answer named is kept, as it was when the model was asked once.
+        given = [item for data in answers for item in data.get("repos") or []]
     except errors.MuxxyError as err:
         raise planning.PlanError(f"the repos for {named} could not be picked: {err}") from err
     chosen: dict[str, str] = {}
-    for item in answer.data.get("repos") or []:
+    for item in given:
         name = str(item.get("name") or "").strip()
         if name in listed and name not in chosen:
             chosen[name] = str(item.get("reason") or "").strip()
@@ -248,8 +287,8 @@ def _earlier(goal: dict[str, Any], ref: str, listed: set[str]) -> list[dict[str,
 
 async def place(goal: dict[str, Any], issue: Issue, repos: list[dict[str, Any]]) -> tuple[str, str] | None:
     """The one repo of `repos` the issue's work is done in, with a reason; None when the model named none of
-    them. `repos` are the ones the goal's owner can push to, as the code host lists them; the most recently
-    pushed `max_repos` are offered.
+    them, or still names another when its asks run out. `repos` are the ones the goal's owner can push to, as the
+    code host lists them; the most recently pushed `max_repos` are offered.
 
     Raises:
         planning.PlanError: The model call failed.
@@ -286,7 +325,10 @@ async def place(goal: dict[str, Any], issue: Issue, repos: list[dict[str, Any]])
             ),
             PLACE_SCHEMA,
             max_tokens=int(config["max_response_tokens"]),
+            check=_only_listed(listed, lambda data: [name] if (name := str(data.get("repo") or "").strip()) else []),
         )
+    except ai.UnusableAnswer:
+        return None
     except errors.MuxxyError as err:
         raise planning.PlanError(
             f"the repo for {issue.ref} could not be picked: {err}. The watch picks it again at its next look"

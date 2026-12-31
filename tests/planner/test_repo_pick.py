@@ -4,11 +4,12 @@
 the owner's repos. No model, no GitHub and no run is called."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 
 import pytest
 
-from meta_harness import db, errors, github_user
+from meta_harness import ai, db, errors, github_user
 from meta_harness.planner import actions, plan_pass, planning, reach, repo_pick, store
 from meta_harness.planner.tracker import Issue
 
@@ -17,6 +18,7 @@ from .test_plan_pass import _only_this_tests_goals  # noqa: F401
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import REPO, _feature
 from .test_planning import world  # noqa: F401
+from .test_unusable_answers import gateway  # noqa: F401
 
 OTHER = "davecthomas/ai-api-unified"
 
@@ -39,7 +41,11 @@ class Model:
         if self.fail:
             raise self.fail
         # One answer serves both questions: the repos a goal needs, and the one repo an issue's work is done in.
-        return SimpleNamespace(data={"repos": self.answer, **self.placed}, model=model, usd="0", raw={})
+        answer = ai.Answer(data={"repos": self.answer, **self.placed}, model=model, usd="0", raw={})
+        # An answer the caller's check rejects each time ends as `ai.ask` ends it.
+        if (check := more.get("check")) and (wrong := check(answer.data)):
+            raise ai.UnusableAnswer(wrong, answer)
+        return answer
 
 
 @pytest.fixture
@@ -92,6 +98,104 @@ def test_pick_keeps_only_the_repos_it_was_offered(model, offered):
     assert list(picked) == [OTHER] and picked[OTHER]
     who, job, prompt = model.calls[0]
     assert job == "write" and prompt.index(OTHER) < prompt.index(REPO), "the most recent push is listed first"
+
+
+UNLISTED, ALSO_UNLISTED = "someone/else", "davecthomas/ai-api-unifed"
+GOAL = {"id": "g-1", "title": "t", "statement": "s", "owner": "dave"}
+Ask = Callable[[list[dict]], Awaitable[list[str]]]
+
+
+def _names(*names: str) -> dict:
+    """An answer that names these repos for a goal, and the first of them for an issue."""
+    picked = [{"name": name, "reason": "It holds the library."} for name in names]
+    return {"repos": picked, "repo": names[0] if names else "", "reason": "It holds the library."}
+
+
+async def _picked(repos: list[dict]) -> list[str]:
+    return list(await repo_pick.pick(GOAL))
+
+
+async def _placed(repos: list[dict]) -> list[str]:
+    placed = await repo_pick.place(GOAL, _issue("jira:AGAIN-1"), repos)
+    return [placed[0]] if placed else []
+
+
+@pytest.mark.parametrize(
+    ("ask", "first", "wrong"),
+    [
+        (_picked, _names(UNLISTED), f'The list has no repo named "{UNLISTED}".'),
+        (
+            _picked,
+            _names(UNLISTED, REPO, ALSO_UNLISTED, UNLISTED),
+            f'The list has no repo named "{UNLISTED}" or "{ALSO_UNLISTED}".',
+        ),
+        (_placed, _names(UNLISTED), f'The list has no repo named "{UNLISTED}".'),
+    ],
+    ids=["pick", "pick, some listed", "place"],
+)
+def test_a_model_that_names_a_repo_not_listed_is_asked_again_with_that_name(
+    gateway: Callable,  # noqa: F811
+    offered: SimpleNamespace,
+    ask: Ask,
+    first: dict,
+    wrong: str,
+) -> None:
+    asked, _ = gateway(first, _names(OTHER))
+
+    assert asyncio.run(ask(offered.repos)) == [OTHER]
+
+    assert len(asked) == 2 and wrong not in asked[0]["prompt"]
+    assert f"- {wrong} Name a repo exactly as listed, or name none when none fits." in asked[1]["prompt"]
+
+
+@pytest.mark.parametrize(
+    ("ask", "answers", "kept"),
+    [
+        (_picked, [*[_names(UNLISTED, REPO)] * (ai.ASKS - 1), _names(UNLISTED, OTHER)], [REPO, OTHER]),
+        # What one ask gave before the model was asked again: the listed repo of its first answer.
+        (_picked, [_names(REPO, UNLISTED), *[_names(ALSO_UNLISTED)] * (ai.ASKS - 1)], [REPO]),
+        (_placed, [*[_names(UNLISTED, REPO)] * (ai.ASKS - 1), _names(UNLISTED, OTHER)], []),
+    ],
+    ids=["pick", "pick, listed only in the first answer", "place"],
+)
+def test_when_the_asks_run_out_the_listed_repos_of_every_answer_count_for_a_goal_and_none_for_an_issue(
+    gateway: Callable,  # noqa: F811
+    offered: SimpleNamespace,
+    ask: Ask,
+    answers: list[dict],
+    kept: list[str],
+) -> None:
+    asked, _ = gateway(*answers)
+
+    assert asyncio.run(ask(offered.repos)) == kept and len(asked) == ai.ASKS
+
+
+# An answer that says no repo fits: no item, or one item with a blank name.
+NONE_FITS = [_names(), {"repos": [{"name": " ", "reason": "No listed repo fits."}], "repo": " ", "reason": "None."}]
+
+
+@pytest.mark.parametrize("ask", [_picked, _placed], ids=["pick", "place"])
+@pytest.mark.parametrize("answer", NONE_FITS, ids=["no item", "a blank name"])
+def test_an_answer_that_no_repo_fits_is_taken_at_once(
+    gateway: Callable,  # noqa: F811
+    offered: SimpleNamespace,
+    ask: Ask,
+    answer: dict,
+) -> None:
+    asked, _ = gateway(answer)
+
+    assert asyncio.run(ask(offered.repos)) == [] and len(asked) == 1
+
+
+def test_the_model_is_told_of_a_few_unlisted_names_each_once_and_cut_short() -> None:
+    check = repo_pick._only_listed({REPO}, lambda data: data["names"])
+    long = "x" * (repo_pick.NAME_CHARS + 50)
+
+    same = check({"names": [f"{long}{n}" for n in range(60)]})
+    many = check({"names": [REPO, "a/1", "a/2", "a/3", "a/4", "a/1"]})
+
+    assert same is not None and same.count('"') == 2 and long[: repo_pick.NAME_CHARS] in same and long not in same
+    assert many is not None and many.startswith('The list has no repo named "a/1" or "a/2" or "a/3".')
 
 
 def test_pick_offers_only_writable_repos(model, offered):
