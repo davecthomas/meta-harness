@@ -6,6 +6,8 @@ A merge asks for nothing. It writes no code, and a reviewed pull request does no
 
 from typing import Any
 
+import psycopg
+
 from meta_harness import clients, errors
 from meta_harness.health import dispatch
 from meta_harness.stop_steps import steps
@@ -19,9 +21,9 @@ class IssueUnread(errors.OutsideError):
     """What the task's issue says now is not known, since the planner or the issue's tracker did not answer."""
 
 
-def require_start(task: dict, operation: str = "retry") -> None:
+def require_start(conn: psycopg.Connection, task: dict, operation: str = "retry") -> None:
     """Check before any tracker work or new attempt, including starts that need no issue refresh."""
-    if not dispatch.live():
+    if not dispatch.live(conn):
         return
     with READS.run():
         result = clients.planner().health_start(task, operation)
@@ -40,7 +42,6 @@ def ahead(task: dict[str, Any], step: str, person: bool) -> list[str]:
     """
     from meta_harness.tasks import store
 
-    require_start(task)
     if not task.get("goal_id") or step == steps.MERGE or task["status"] not in store.RETRYABLE:
         return []
     try:

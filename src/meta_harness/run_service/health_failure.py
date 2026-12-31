@@ -3,9 +3,11 @@
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from temporalio.exceptions import ActivityError
+from temporalio.exceptions import ActivityError, TimeoutError
 
 from meta_harness.events.client import stable_event_id
+
+UNKNOWN = "ActivityError"
 
 
 @dataclass(frozen=True)
@@ -28,7 +30,7 @@ class Failure:
 
 def from_activity(run_id: str, err: ActivityError) -> dict[str, Any]:
     """Use Temporal's operation IDs even for a timeout or an older worker without structured details."""
-    cause = getattr(err.cause, "type", None) or type(err.cause or err).__name__
+    cause = "TimeoutError" if isinstance(err.cause, TimeoutError) else getattr(err.cause, "type", None) or UNKNOWN
     expected = asdict(Failure.of(run_id, err.activity_id, err.activity_type, cause))
     details = next(iter(getattr(err.cause, "details", ()) or ()), None)
     link = details.get("health_failure") if isinstance(details, dict) else None

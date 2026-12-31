@@ -20,6 +20,9 @@ def _advance(
             last_known=previous.last_known if previous.status == "unknown" else previous,
         )
     if now < evidence.valid_until:
+        if previous and previous.status == "unknown" and previous.pending is None:
+            # An unknown boundary never counted the minutes that arrived while the feed was missing.
+            previous = previous.last_known
         ends = sorted(
             minute.start + MINUTE
             for minute in evidence.minutes
@@ -42,6 +45,9 @@ def evaluate(
     limits: policy.LatencyPolicy = policy.LatencyPolicy(),
 ) -> tuple[policy.Decision | None, policy.Decision | None, bool]:
     """Provisional evidence can veto a recovery but never prove one. Both clocks must support a repair."""
+    if not prior and not any(m.slow for m in recent.minutes) and not any(m.slow for m in settled.minutes):
+        # A missing feed has its own warning. Do not create an unknown episode for every fast route.
+        return None, None, False
     confirmed = _advance(settled, prior.settled if prior else None, limits, now)
     previous = prior.decision if prior else None
     if confirmed and confirmed.status == "expired":

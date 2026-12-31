@@ -266,7 +266,12 @@ def gather(
     edge_ok = edge_collection.coverage(conn, now)
     if edge_ok is not None or "monitor:edge" in previous:
         signals["monitor:edge"] = _monitor("edge", now, edge_ok is True)
-    routes = edge_collection.read(conn, now)
+    retained = tuple(
+        key.partition("GET ")[2]
+        for key, item in previous.items()
+        if key.startswith(("GET /", "availability:GET /")) and item.decision.status != "expired"
+    )
+    routes = edge_collection.read(conn, now, retained=retained)
     unavailable = edge_collection.availability(conn, now)
     for route, (recent, _) in routes.items():
         key = f"availability:GET {route}"

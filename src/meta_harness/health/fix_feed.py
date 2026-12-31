@@ -63,7 +63,7 @@ def _deployment(facts: dict[str, Any], now: datetime) -> tuple[str, datetime] | 
         or not merged <= deployed <= now
     ):
         return None
-    return f"{facts['sha']}:{deployed.isoformat()}", deployed
+    return ":".join((facts["sha"], deployed.isoformat())), deployed
 
 
 def _changed(conn: psycopg.Connection, sha: str, deployed: datetime, now: datetime) -> bool:

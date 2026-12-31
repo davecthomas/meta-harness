@@ -157,6 +157,10 @@ def _deliver(events: Any) -> None:
             raise errors.OutsideError("The event service did not confirm every edge record.")
         with db.session() as conn:
             conn.execute("DELETE FROM planner.health_edge_pending WHERE id = ANY(%s)", ([i for i, _ in batch],))
+            conn.execute(
+                "UPDATE planner.health_edge_cursor SET failed_at = NULL WHERE failed_at < checked "
+                "AND NOT EXISTS (SELECT FROM planner.health_edge_pending)"
+            )
 
 
 async def collect(events: Any) -> None:
@@ -190,10 +194,11 @@ def _state(conn: psycopg.Connection, now: datetime) -> tuple[dict[str, Any], lis
     started, checked, failed, boundary, windows, pending = row
     if not boundary:
         return {}, [], False if failed or now >= started + ALLOWANCE else None
+    # The decision pass can run between saving a complete measurement and its first acknowledgement.
+    # A delivery still in progress is not a gap. After a failed delivery, wait for the queue to drain.
     invalid = (
         checked > now
-        or (failed and failed >= checked)
-        or pending
+        or (failed and (failed >= checked or pending))
         or now >= datetime.fromisoformat(boundary["valid_until"])
         or windows != edge_minutes.windows(conn, checked - WEEK)
     )
@@ -224,7 +229,9 @@ def availability(conn: psycopg.Connection, now: datetime) -> dict[str, tuple[pol
     return {route: tuple(items) for route, items in failures.items()}
 
 
-def read(conn: psycopg.Connection, now: datetime) -> dict[str, tuple[policy.RouteEvidence, policy.RouteEvidence]]:
+def read(
+    conn: psycopg.Connection, now: datetime, *, retained: tuple[str, ...] = ()
+) -> dict[str, tuple[policy.RouteEvidence, policy.RouteEvidence]]:
     """Give each clock its own seven days. Never credit missing coverage or pooled overflow to a route."""
     boundary, windows, complete = _state(conn, now)
     if not boundary:
@@ -236,7 +243,8 @@ def read(conn: psycopg.Connection, now: datetime) -> dict[str, tuple[policy.Rout
         "SELECT minute, route, totals FROM planner.health_edge_minute WHERE route <> %s ORDER BY minute",
         (slow.OTHER,),
     )
-    groups: dict[str, list[latency.Minute]] = defaultdict(list)
+    # A route can lose its last raw minute during an outage. Keep evaluating it on covered idle time.
+    groups: dict[str, list[latency.Minute]] = defaultdict(list, {route: [] for route in retained})
     for minute, route, totals in rows:
         groups[route].append(edge_minutes.minute(minute, route, totals))
     result = {}

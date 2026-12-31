@@ -62,6 +62,7 @@ def filed_without_a_database(monkeypatch) -> dict[str, dict]:
         return {"drafted": {}, "sizing": None, "not_completed": None, **kept.get(key, {})}
 
     monkeypatch.setattr(filings, "once", lambda key, writer, repo, create, *a, **k: create())
+    monkeypatch.setattr(filings, "permit_for", lambda ref, *, health=False: None)
     monkeypatch.setattr(filings, "kept", kept_of)
     monkeypatch.setattr(filings, "keep", lambda key, **values: kept.setdefault(key, {}).update(values))
 

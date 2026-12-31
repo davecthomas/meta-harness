@@ -143,11 +143,14 @@ async def records(started: datetime, checked: datetime, now: datetime) -> list[d
     bucket = f"projects/{project}/locations/global/buckets/_Default"
     since = max(started, now - WEEK)
     overlap = checked - ALLOWANCE
+    start, end = since.isoformat(), now.isoformat()
+    received = overlap.isoformat()
+    settle_from, settle_to = (overlap - RECONCILE).isoformat(), (now - RECONCILE).isoformat()
     query = (
         'resource.type="cloud_run_revision" AND resource.labels.service_name="mh-edge" '
-        f'AND timestamp>="{since.isoformat()}" AND timestamp<"{now.isoformat()}" '
-        f'AND (timestamp>="{overlap.isoformat()}" OR receiveTimestamp>="{overlap.isoformat()}" '
-        f'OR (timestamp>="{(overlap - RECONCILE).isoformat()}" AND timestamp<"{(now - RECONCILE).isoformat()}"))'
+        f'AND timestamp>="{start}" AND timestamp<"{end}" '
+        f'AND (timestamp>="{received}" OR receiveTimestamp>="{received}" '
+        f'OR (timestamp>="{settle_from}" AND timestamp<"{settle_to}"))'
     )
     found = []
     async with remote.connect("google cloud", repeat=retrying.always) as cloud:

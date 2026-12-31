@@ -335,6 +335,16 @@ async def test_a_late_deploy_excludes_only_the_affected_requests(conn: psycopg.C
     assert edge.availability(conn, Clock.at) == {}
 
 
+async def test_a_read_during_delivery_does_not_break_the_trial(
+    conn: psycopg.Connection, history: Feeds, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(edge, "_deliver", lambda events: None)
+    await edge.collect(history)
+    assert conn.execute("SELECT count(*) FROM planner.health_edge_pending").fetchone() == (1,)
+    assert edge.coverage(conn, END) is True
+    assert edge.coverage(conn, END + 2 * MINUTE) is False
+
+
 async def test_lost_ack_retries_the_exact_event_before_new_boundaries(conn: psycopg.Connection, history: Feeds) -> None:
     history.add(pair(100, START + MINUTE))
     history.lost = True

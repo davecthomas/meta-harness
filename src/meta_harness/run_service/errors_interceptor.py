@@ -43,17 +43,14 @@ def as_activity(err: errors.MuxxyError, failure: dict[str, Any] | None = None) -
     return ApplicationError(str(err), *details, type=err.code(), non_retryable=err.retried is False)
 
 
-def _never_retried(leaving: BaseException, info: activity.Info) -> bool:
-    """Whether the error that leaves the activity stops the SDK from trying again: marked non-retryable, or of a
-    type the retry policy names as one not to retry. Both are read from the failure the SDK's own converter makes of
-    it, so this judges the type and flag the server sees."""
+def _failure(leaving: BaseException, info: activity.Info) -> tuple[str, bool]:
+    """Use the same error code for task links and retry decisions that Temporal sends to the workflow."""
     failure = Failure()
     DefaultFailureConverter().to_failure(leaving, PayloadConverter.default, failure)
     sent = failure.application_failure_info
-    if sent.non_retryable:
-        return True
     policy = info.retry_policy
-    return bool(policy and sent.type and sent.type in (policy.non_retryable_error_types or ()))
+    never = sent.non_retryable or bool(policy and sent.type and sent.type in (policy.non_retryable_error_types or ()))
+    return sent.type or health_failure.UNKNOWN, never
 
 
 def _report(err: Exception, leaving: BaseException, info: activity.Info) -> dict[str, Any] | None:
@@ -62,7 +59,8 @@ def _report(err: Exception, leaving: BaseException, info: activity.Info) -> dict
     most = info.retry_policy.maximum_attempts if info.retry_policy else 0
     tries = f"{info.attempt} of {most}" if most > 0 else str(info.attempt)
     task = info.workflow_id or "no workflow"
-    if _never_retried(leaving, info):
+    cause, never = _failure(leaving, info)
+    if never:
         reason = NOT_RETRIED
     elif most > 0 and info.attempt >= most:
         reason = NO_TRIES_LEFT
@@ -75,7 +73,6 @@ def _report(err: Exception, leaving: BaseException, info: activity.Info) -> dict
         return None
     failure = None
     if info.workflow_run_id and info.activity_id and not isinstance(errors.deciding(err), errors.YoursToFix):
-        cause = getattr(leaving, "type", None) or type(leaving).__name__
         link = health_failure.Failure.of(info.workflow_run_id, info.activity_id, info.activity_type, cause)
         failure = {**asdict(link), "final_attempt": info.attempt}
     if isinstance(err, errors.MuxxyError):

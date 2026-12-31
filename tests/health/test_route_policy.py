@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import errors
-from meta_harness.health import deploys, latency, policy, rules
+from meta_harness.health import decisions, deploys, latency, policy, route_decisions, rules
 
 END = datetime(2026, 12, 24, 12, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)
@@ -41,6 +41,20 @@ def test_sustained_reads_start_normal_but_seconds_across_a_bucket_boundary_do_no
     after = replace(SLOW, start=edge, first_slow=edge, last_slow=edge)
     route = replace(ROUTE, minutes=(before, after), end=edge + MINUTE)
     assert policy.decide(route, None, DEFAULTS, END).status == "watching"
+
+
+def test_edge_gap_warns_once_and_replays_slow_minutes_received_during_the_gap() -> None:
+    gap = replace(ROUTE, minutes=(FAST,), valid_until=END, available=None)
+    assert route_decisions.evaluate(gap, gap, None, END) == (None, None, False)
+    delayed = replace(gap, minutes=(replace(EARLIER, reads=4), SLOW))
+    unknown, settled, _ = route_decisions.evaluate(delayed, delayed, None, END)
+    assert unknown is not None and unknown.status == "unknown"
+    prior = decisions.result(
+        "GET /v1/needs", "edge", "latency", unknown, None, END, END, row={}, filing="off", settled=settled
+    )
+    recovered = replace(delayed, end=END + MINUTE, valid_until=END + 2 * MINUTE, available=True)
+    active, _, _ = route_decisions.evaluate(recovered, recovered, prior, END + MINUTE)
+    assert active is not None and active.status == "active" and active.priority == rules.NORMAL
 
 
 def test_ten_percent_is_inclusive_and_aging_fast_reads_cannot_promote() -> None:

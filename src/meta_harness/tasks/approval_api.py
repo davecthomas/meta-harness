@@ -536,6 +536,7 @@ def register(
     def queue(task_id: str, press: Press, who: inbound.Caller, yolo: bool) -> dict[str, Any]:
         with app.state.pool.connection() as conn:
             found = store.get_to_approve(conn, task_id)
+            refreshing.require_start(conn, found)
         refreshing.ahead(found, steps.REVIEW, person=True)
         with app.state.pool.connection() as conn, conn.transaction():
             # The task's row first, as every press takes it: a press that landed while this one read GitHub has moved

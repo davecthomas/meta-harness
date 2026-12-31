@@ -191,7 +191,9 @@ def result(
         last = last.last_known
     new = last is not None and last.status == "expired" and answer.status in ("watching", "active")
     opened = now if new or not prior else prior.opened_at
-    episode = uuid5(NAMESPACE_URL, f"{GENERATION}:{key}:{opened.isoformat()}") if new or not prior else prior.episode
+    episode = (
+        uuid5(NAMESPACE_URL, ":".join((GENERATION, key, opened.isoformat()))) if new or not prior else prior.episode
+    )
     peak = max(answer.priority, prior.peak if prior and not new else None, key=LEVELS.index)
     dismissed = _dismissed(row, prior, answer.priority, now)
     dismissal_at = reading.at({"time_utc": (row.get("dismissed") or {}).get("at")})

@@ -28,10 +28,12 @@ PENDING = "Muxxy is checking whether Temporal started this repair."
 DUPLICATE = "Temporal already started this repair attempt."
 
 
-def live() -> bool:
+def live(conn: psycopg.Connection | None = None) -> bool:
     """Keep the legacy services independent of the new planner routes throughout comparison."""
-    with db.session(autocommit=True) as conn:
-        return decision_store.generation(conn).live == GENERATION
+    if conn is not None:
+        return decision_store.generation(conn).live != "legacy"
+    with db.session(autocommit=True) as session:
+        return decision_store.generation(session).live != "legacy"
 
 
 def attach_issue(conn: psycopg.Connection, record: Record, ref: str) -> None:
@@ -112,7 +114,9 @@ def _current(
 def permitted(conn: psycopg.Connection, ref: str, *, now: datetime | None = None) -> bool:
     """Check a self-healing intake before doing work. A label by itself grants nothing."""
     generation = decision_store.generation(conn, lock=True)
-    return generation.live != GENERATION or not _current(conn, [ref], generation, now)[0]
+    return generation.live == "legacy" or (
+        generation.live == GENERATION and not _current(conn, [ref], generation, now)[0]
+    )
 
 
 def _repair(conn: psycopg.Connection, task: dict) -> bool:
@@ -144,7 +148,9 @@ def check(
     """Authorize this exact task version. Only consume may grant a caller permission to contact Temporal."""
     generation = decision_store.generation(conn, lock=True)
     if generation.live != GENERATION:
-        return {"state": "ordinary"} if operation != "consume" else {"state": "held", "reason": CHANGED}
+        if generation.live == "legacy" and operation != "consume":
+            return {"state": "ordinary"}
+        return {"state": "held", "reason": CHANGED}
     tasks.hold(conn, task_id)
     task = tasks.get(conn, task_id)
     refs = _refs(conn, task_id)
