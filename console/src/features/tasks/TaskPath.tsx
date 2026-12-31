@@ -13,6 +13,7 @@ import { type BoxColor } from "../../components/boxBorder";
 import { DiagramCard } from "../../diagram/Card";
 import { LINE, LINE_WIDTH } from "../../diagram/line";
 import { checksLine } from "./Checks";
+import { CheckDiagram, pictureWidth } from "./CheckFlow";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { taskLive } from "./shownStatus";
@@ -23,7 +24,18 @@ import { COLUMNS, candidateName, linkLabel, over, rows, steps, took, totals, wit
 const WIDE = 184;
 const GAP = 16;
 const BACK = 34;
-const middle = (column: number) => column * (WIDE + GAP) + WIDE / 2;
+
+// The center of each stage, in pixels. One stage is wider when it holds the checks picture, so the line
+// through a row follows the stages as they are drawn, not an even grid.
+function centers(widths: number[]): number[] {
+  const at: number[] = [];
+  let x = 0;
+  for (const width of widths) {
+    at.push(x + width / 2);
+    x += width + GAP;
+  }
+  return at;
+}
 
 // How a step went, shown on the box's left edge. The icon's color is the box's kind, never one of these.
 export const COLORS: Record<Tone, string> = { ok: "teal", bad: "red", warn: "yellow", plain: "gray" };
@@ -66,7 +78,29 @@ export function About({ step }: { step: Step }) {
 }
 
 // checks: how the code host's checks stand, shown on the step that waits for them.
-function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: boolean; step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null }) {
+// The open checks step, with the commit's workflows drawn inside it. The card stays the checks step: its mark,
+// a blue edge while the checks are still going, the time so far, and the summary line. A job with no log asks
+// the page to open the Checks tab at that row.
+function ChecksStep({ step, now, checks, stacked, onShowRow }: { step: Step; now: number; checks: PullChecks; stacked: boolean; onShowRow?: (name: string) => void }) {
+  const going = checks.state === "pending" || checks.state === "none" || checks.checks.some((check) => check.status !== "completed");
+  const edge: BoxColor = !going && checks.state === "failed" ? "red" : !going && checks.state === "passed" ? "teal" : !going && checks.state === "stopped" ? "neutral" : "blue";
+  const Icon = boxIcon(step);
+  return (
+    <DiagramCard
+      edge={edge}
+      icon={<Icon size={15} color={KIND_COLORS.checks} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind="checks" />}
+      title={<Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>}
+      testId={`step-${step.key}`}
+    >
+      <Text size="xs" ff="monospace" c={edge === "blue" ? "blue" : undefined} fw={edge === "blue" ? 600 : undefined}>{`${duration(took(step, now))} so far`}</Text>
+      <Text size="xs" c="dimmed" data-testid="step-checks">{checksLine(checks, now)}</Text>
+      <CheckDiagram checks={checks} held={false} now={now} stacked={stacked} onRow={onShowRow} />
+    </DiagramCard>
+  );
+}
+
+function StepCard({ step, now, picked, onPick, checks, planner, stacked, onShowRow }: { planner?: boolean; step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null; stacked: boolean; onShowRow?: (name: string) => void }) {
+  if (waitsForChecks(step) && checks?.flows?.length) return <ChecksStep step={step} now={now} checks={checks} stacked={stacked} onShowRow={onShowRow} />;
   const kind = boxKind(step, planner);
   const Icon = boxIcon(step, planner);
   return (
@@ -178,7 +212,7 @@ function readView(): "list" | "diagram" {
 // waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
 // system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
 // failed there is drawn as any other) and the summary says what it waits on.
-export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes", sha?: string) => void }) {
+export function TaskPath(props: { waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes", sha?: string) => void; onShowRow?: (name: string) => void }) {
   const drawn = withWait(steps(props.events), props.waits);
   const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
   // A link that names a run opens on that run's step.
@@ -226,7 +260,12 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
     setPicked(picked === s.key ? null : s.key);
     if (s.runId && picked !== s.key) props.onPickRun?.(s.runId);
   };
-  const width = COLUMNS.length * WIDE + (COLUMNS.length - 1) * GAP;
+  // The stage that holds the open checks step is as wide as its jobs. The others stay one card wide.
+  const waiting = !props.system && props.checks?.flows?.length ? path.find((step) => waitsForChecks(step)) : undefined;
+  const colWidths = COLUMNS.map((_, index) => (waiting && waiting.column === index ? Math.max(WIDE, pictureWidth(props.checks!)) : WIDE));
+  const center = centers(colWidths);
+  const width = colWidths.reduce((sum, w) => sum + w, 0) + GAP * (colWidths.length - 1);
+  const shownChecks = props.system ? null : props.checks;
   return (
     <div data-testid="task-path">
       {/* The time from start is the page's pulse: large, and counted by the second while the task goes on. */}
@@ -264,7 +303,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
                   <Stack key={c} gap={6} data-testid={`path-stage-${r}-${column}`}>
                     <Text size="xs" fw={700} c="dimmed" tt="uppercase">{c}</Text>
                     {here.map((s) => (
-                      <StepCard key={s.key} step={s} planner={props.planner} now={now} checks={props.system ? null : props.checks} picked={picked === s.key} onPick={() => pick(s)} />
+                      <StepCard key={s.key} step={s} planner={props.planner} now={now} checks={shownChecks} stacked picked={picked === s.key} onPick={() => pick(s)} onShowRow={props.onShowRow} />
                     ))}
                   </Stack>
                 );
@@ -275,7 +314,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
       ) : (
       <div style={{ overflowX: "auto", paddingBottom: 8 }}>
         <div style={{ width, minWidth: width }}>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, marginBottom: 8 }}>
+          <div data-testid="path-columns" style={{ display: "grid", gridTemplateColumns: colWidths.map((w) => `${w}px`).join(" "), columnGap: GAP, marginBottom: 8 }}>
             {COLUMNS.map((c) => <Text key={c} size="xs" fw={700} c="dimmed" tt="uppercase" ta="center">{c}</Text>)}
           </div>
           {all.map((row, r) => {
@@ -283,13 +322,13 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
             const last = row.steps.at(-1)!.column;
             return (
               <div key={row.steps[0].key} data-testid={`path-row-${r}`}>
-                {r > 0 && <Back from={all[r - 1].steps.at(-1)!.column} to={first} label={row.back} />}
+                {r > 0 && <Back fromX={center[all[r - 1].steps.at(-1)!.column]} toX={center[first]} label={row.back} />}
                 <div style={{ position: "relative" }}>
                   {/* The line the row's steps sit on, from its first stage to its last. */}
-                  <div style={{ position: "absolute", top: 18, left: middle(first), width: middle(last) - middle(first), borderTop: `${LINE_WIDTH}px solid ${LINE}` }} />
+                  <div style={{ position: "absolute", top: 18, left: center[first], width: center[last] - center[first], borderTop: `${LINE_WIDTH}px solid ${LINE}` }} />
                   {/* And down from its last step to the return below it, when the task came back again. */}
-                  {r < all.length - 1 && <div data-testid={`path-drop-${r}`} style={{ position: "absolute", top: 18, bottom: 0, left: middle(last) - LINE_WIDTH, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
-                  <div style={{ display: "grid", gridTemplateColumns: `repeat(${COLUMNS.length}, ${WIDE}px)`, columnGap: GAP, position: "relative", alignItems: "start" }}>
+                  {r < all.length - 1 && <div data-testid={`path-drop-${r}`} style={{ position: "absolute", top: 18, bottom: 0, left: center[last] - LINE_WIDTH, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />}
+                  <div style={{ display: "grid", gridTemplateColumns: colWidths.map((w) => `${w}px`).join(" "), columnGap: GAP, position: "relative", alignItems: "start" }}>
                     {COLUMNS.map((_, column) => (
                       <Stack key={column} gap={6}>
                         {row.steps.filter((s) => s.column === column).map((s) => (
@@ -298,7 +337,9 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
                             step={s}
                             planner={props.planner}
                             now={now}
-                            checks={props.system ? null : props.checks}
+                            checks={shownChecks}
+                            stacked={false}
+                            onShowRow={props.onShowRow}
                             picked={picked === s.key}
                             onPick={() => pick(s)}
                           />
@@ -321,13 +362,13 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
 }
 
 // The return from one row's last stage to the next row's first: down, back to the left, and down again.
-function Back({ from, to, label }: { from: number; to: number; label: string }) {
+function Back({ fromX, toX, label }: { fromX: number; toX: number; label: string }) {
   const half = BACK / 2;
   return (
     <Box style={{ position: "relative", height: BACK }} data-testid="path-back">
-      <div data-testid="path-back-right" style={{ position: "absolute", top: 0, left: middle(to), width: middle(from) - middle(to), height: half, borderRight: `${LINE_WIDTH}px solid ${LINE}`, borderBottom: `${LINE_WIDTH}px solid ${LINE}` }} />
-      <div style={{ position: "absolute", top: half, left: middle(to), height: half, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />
-      <Group gap={4} wrap="nowrap" style={{ position: "absolute", top: half - 11, left: middle(to) + 14, background: "var(--mantine-color-body)", padding: "0 6px" }}>
+      <div data-testid="path-back-right" style={{ position: "absolute", top: 0, left: toX, width: fromX - toX, height: half, borderRight: `${LINE_WIDTH}px solid ${LINE}`, borderBottom: `${LINE_WIDTH}px solid ${LINE}` }} />
+      <div style={{ position: "absolute", top: half, left: toX, height: half, borderLeft: `${LINE_WIDTH}px solid ${LINE}` }} />
+      <Group gap={4} wrap="nowrap" style={{ position: "absolute", top: half - 11, left: toX + 14, background: "var(--mantine-color-body)", padding: "0 6px" }}>
         <IconArrowBackUp size={13} color="var(--mantine-color-dimmed)" />
         <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>{label}</Text>
       </Group>

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { MhEvent } from "../../api";
+import type { MhEvent, PullChecks } from "../../api";
 import { theme } from "../../theme";
 import { About, EDGES, TaskPath } from "./TaskPath";
 import { steps } from "./path";
@@ -266,4 +266,38 @@ test("a failed checks box opens the Checks tab on the commit its event names", (
   expect(onOpenTab).toHaveBeenLastCalledWith("checks", "41f6d3f2aaaa");
   fireEvent.click(screen.getByText("Checks passed"));
   expect(onOpenTab).toHaveBeenLastCalledWith("checks", "8cc573e5bbbb");
+});
+
+test("the open checks step draws each workflow inside its card, and that stage is wider than the others", () => {
+  const checks: PullChecks = {
+    repo: "o/r", number: 12, sha: "abc", of: "pull_request", state: "pending", passed: 1, failed: [], total: 2, usual_seconds: 10,
+    checks: [
+      { name: "tests", status: "completed", ended: "passed", started_at: "2026-11-11T18:00:00Z", completed_at: "2026-11-11T18:01:00Z", seconds: 8, usual_seconds: 8, url: "https://github.com/o/r/runs/tests" },
+      { name: "browser", status: "in_progress", ended: null, started_at: "2026-11-11T18:01:00Z", completed_at: null, seconds: null, usual_seconds: 20, url: "https://github.com/o/r/runs/browser" },
+    ],
+    flows: [{ name: "control plane", path: "ci.yml", jobs: [{ id: "tests", needs: [], checks: ["tests"] }, { id: "browser", needs: ["tests"], checks: ["browser"] }] }],
+  };
+  const onShowRow = vi.fn();
+  show({
+    onShowRow,
+    checks,
+    events: [
+      ev("task_created", 0, { status: "queued" }),
+      ev("task_admitted", 1),
+      ev("run_prompt", 1, { kind: "task" }, "t:wait"),
+      ev("attempt_finished", 4, { attempt: 1, decision: "finished", spent_usd: "1" }, "t:wait"),
+      ev("pull_request_opened", 4, { pr_url: "https://github.com/o/r/pull/12", files: ["a"] }),
+    ],
+  });
+  expect(screen.getByText("Waiting for the pull request's checks")).toBeTruthy();
+  expect(screen.getByTestId("checks-together").textContent).toContain("The review starts when every one has passed.");
+  expect(screen.getByTestId("flow-open-ci.yml").textContent).toContain("control plane");
+  expect(screen.getByTestId("flow-browser").querySelector(".mh-spin")).toBeTruthy();
+  expect(screen.getByTestId("flow-tests").textContent).not.toContain("Passed");
+  const columns = screen.getByTestId("path-columns").style.gridTemplateColumns.split(" ");
+  expect(Number.parseInt(columns[2], 10)).toBeGreaterThan(184);
+  expect(Number.parseInt(columns[0], 10)).toBe(184);
+  expect(Number.parseInt(columns[3], 10)).toBe(184);
+  fireEvent.click(screen.getByTestId("flow-tests"));
+  expect(onShowRow).not.toHaveBeenCalled();
 });

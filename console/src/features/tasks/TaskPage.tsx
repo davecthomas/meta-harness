@@ -120,6 +120,8 @@ export function TaskPage() {
   // The tab is in the URL (?tab=), so a link can name it and Back returns to the one before. A link to one run
   // (?run=) with no tab opens the Terminal on that run, which is what "Sent to fix run 3" means to show.
   const tab = tabOf(params);
+  // A job on the timeline with no log names the row this tab should scroll to once it is showing.
+  const [showRow, setShowRow] = useState<string | null>(null);
   // A link that names a tab brings that tab's content into view; choosing a tab on the control itself does not.
   const location = useLocation();
   const tabsTop = useRef<HTMLDivElement>(null);
@@ -451,7 +453,7 @@ export function TaskPage() {
           />
         ) : <Center h={120}><Loader /></Center>
       ) : tab === "checks" && task.pr_url ? (
-        <Checks {...checksRead} system={system} onNewest={() => setParams({ tab: "checks" })} />
+        <Checks {...checksRead} system={system} showRow={showRow} onNewest={() => setParams({ tab: "checks" })} />
       ) : tab === "spend" ? (
         <SpendReport taskId={task.id} />
       ) : tab === "attempts" ? (
@@ -474,7 +476,8 @@ export function TaskPage() {
           system={system}
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
-          onOpenTab={(tab, sha) => setParams(sha ? { tab, sha } : { tab })}
+          onOpenTab={(next, sha) => setParams(sha ? { tab: next, sha } : { tab: next })}
+          onShowRow={(name) => { setShowRow(name); setParams({ tab: "checks" }); }}
           onPickRun={(run) => void fresh(api.runEvents(run)).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
         />
       ) : (

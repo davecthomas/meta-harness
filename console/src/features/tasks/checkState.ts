@@ -1,5 +1,12 @@
 import type { PullCheck } from "../../api";
 
+// GitHub leaves `${{ }}` in the name of a matrix job it skipped before the matrix was filled in. That is not a
+// part's name. The words around it are the job.
+export function jobName(name: string): string {
+  const shown = name.replace(/\s*\(\s*\$\{\{.*?\}\}\s*\)/g, "").replace(/\$\{\{.*?\}\}/g, "").replace(/\s{2,}/g, " ").trim();
+  return shown || name;
+}
+
 // A check GitHub has finished with, however it ended. One still queued or running has not.
 export const ended = (check: PullCheck) => check.status === "completed";
 
