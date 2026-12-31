@@ -9,7 +9,8 @@ import { Link } from "react-router-dom";
 import { Anchor, Badge, Button, Group, Loader, SegmentedControl, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
-import { GoalBoard, GoalGraph, GoalProgress, hasCard, servedNeed } from "../GoalBoard";
+import { GoalBoard, GoalGraph, GoalProgress, boardHides, hasCard, servedNeed } from "../GoalBoard";
+import { showAllCards, useAllCards } from "../boardLimit";
 import { heldBy, useOutside } from "../../../components/Outside";
 import { HolderLink } from "../HolderLink";
 import { GoalFailures } from "../GoalFailures";
@@ -45,8 +46,8 @@ function Refreshed({ at, error }: { at: number | null; error: string | null }) {
 
 // The goal's issues in a box that scrolls and folds once there are some; an empty goal's one line needs no box.
 // split: how many of them were split into tasks, which the progress above counts in their place.
-function ListBox({ count, split, children }: { count: number; split: number; children: ReactNode }) {
-  return <ScrollFold count={count} what={`the ${count} issues${split ? ` (${split} split into tasks)` : ""}`}>{children}</ScrollFold>;
+function ListBox({ count, split, also, children }: { count: number; split: number; also?: ReactNode; children: ReactNode }) {
+  return <ScrollFold count={count} also={also} what={`the ${count} issues${split ? ` (${split} split into tasks)` : ""}`}>{children}</ScrollFold>;
 }
 
 // The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
@@ -79,6 +80,8 @@ export function WorkTab(props: GoalTabProps) {
   const drawn = issues.length + own.length;
   // The Board and the Graph are drawn from the issues' progress, which comes after the goal. Until it does, the page
   // says so: the Table drawn in their place looked like another tab. If that read fails, the Table shows what is known.
+  const allCards = useAllCards(goal.id);
+  const hiding = shownView === "board" && !allCards && boardHides(onBoard);
   const awaited = shownView !== "table" && !progress && !refreshError;
   // The table keeps only the row order; each row is read live from issues or own by key, so it never shows stale text.
   const issueByKey = useMemo(() => new Map(issues.map((i) => [i.ref, i])), [issues]);
@@ -147,12 +150,16 @@ export function WorkTab(props: GoalTabProps) {
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
       {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} moved={moved.length} onSpend={() => showSpend()} />}
-      <ListBox count={drawn} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
+      <ListBox
+        count={drawn}
+        also={hiding ? <Anchor component="button" type="button" size="sm" onClick={() => showAllCards(goal.id)}>Show all</Anchor> : undefined}
+        split={(progress ?? []).filter((i) => !hasCard(i)).length}>
       {drawn > 0 && awaited ? (
         <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the issues.</Text></Group>
       ) : drawn > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={onBoard}
+          showAll={allCards}
           all={progress}
           setAsideGoalId={changes ? goal.id : undefined}
           tasks={tasks}

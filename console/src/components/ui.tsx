@@ -95,14 +95,24 @@ export function FoldSection(props: { id: string; title: ReactNode; right?: React
 // A list of FOLD_FROM items or fewer is short enough to show as it is, with no box round it.
 export const FOLD_FROM = 4;
 
-export function ScrollFold({ what, count, children }: { what: string; count: number; children: ReactNode }) {
+// also: a second link beside the Hide link, drawn only while the list is shown.
+export function ScrollFold({ what, count, also, children }: { what: string; count: number; also?: ReactNode; children: ReactNode }) {
   const [folded, setFolded] = useState(false);
   if (count < FOLD_FROM) return <>{children}</>;
   return (
     <div data-testid="scroll-fold">
-      <Anchor component="button" type="button" size="sm" mb={6} onClick={() => setFolded((now) => !now)} aria-expanded={!folded}>
-        {folded ? `Show ${what}` : `Hide ${what}`}
-      </Anchor>
+      {also && !folded ? (
+        <Group gap="md" mb={6}>
+          <Anchor component="button" type="button" size="sm" onClick={() => setFolded((now) => !now)} aria-expanded={!folded}>
+            {`Hide ${what}`}
+          </Anchor>
+          {also}
+        </Group>
+      ) : (
+        <Anchor component="button" type="button" size="sm" mb={6} onClick={() => setFolded((now) => !now)} aria-expanded={!folded}>
+          {folded ? `Show ${what}` : `Hide ${what}`}
+        </Anchor>
+      )}
       <Collapse expanded={!folded}>
         <div className="mh-scroll" role="region" aria-label={what} tabIndex={0}>{children}</div>
       </Collapse>

@@ -35,3 +35,16 @@ test("the scroll box has no pixel cap on its height, so zooming out shows more",
   expect(rule).toMatch(/max-height: 62vh/);
   expect(rule).not.toMatch(/max-height:[^;]*px/);
 });
+
+test("a second link shows beside Hide, and goes while the list is folded", () => {
+  render(<MantineProvider theme={theme}><ScrollFold what="the 12 tasks" count={12} also={<button type="button">Extra</button>}><p>Task one</p></ScrollFold></MantineProvider>);
+  expect(screen.getByRole("button", { name: "Extra" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Hide the 12 tasks" }));
+  expect(screen.queryByRole("button", { name: "Extra" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Show the 12 tasks" })).toBeTruthy();
+});
+
+test("with no second link, the fold shows only its own", () => {
+  render(<MantineProvider theme={theme}><ScrollFold what="the 12 tasks" count={12}><p>Task one</p></ScrollFold></MantineProvider>);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+});

@@ -27,6 +27,7 @@ import { SetAsideButton } from "./SetAsideButton";
 import { day, money } from "../../display";
 import { IssueOpensProvider, opensPanel, opensTask, useIssueOpens } from "./IssueOpens";
 import { spendHidden } from "./goalCost";
+import { COLUMN_CARD_LIMIT } from "./boardLimit";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -324,6 +325,20 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
   );
 }
 
+// The issues of each column, newest first, as the Board draws them. Stopped and Canceled show only while they hold a card.
+function columnsOf(issues: IssueProgress[]) {
+  const withCards = issues.filter(hasCard);
+  const { column } = layout(withCards);
+  return COLUMNS.map((c) => ({ c, cards: withCards.filter((i) => column.get(i.ref) === c.key).sort(newestFirst) })).filter(
+    ({ c, cards }) => cards.length > 0 || !HIDDEN_WHEN_EMPTY.includes(c.key),
+  );
+}
+
+// Whether the Board hides cards: some column holds more than COLUMN_CARD_LIMIT.
+export function boardHides(issues: IssueProgress[]): boolean {
+  return columnsOf(issues).some(({ cards }) => cards.length > COLUMN_CARD_LIMIT);
+}
+
 // actions: what a card offers beyond opening its task, such as Run anyway and Split on an issue the planner held.
 export function GoalBoard(props: {
   issues: IssueProgress[];
@@ -348,17 +363,14 @@ export function GoalBoard(props: {
   goalPaused?: boolean;
   // The goal whose set-aside issues offer their button on a card in Stopped; left out, the cards offer none.
   setAsideGoalId?: string;
+  // Show every card of every column; left out, each column shows its COLUMN_CARD_LIMIT newest.
+  showAll?: boolean;
 }) {
   const need = servedNeed(props.needs ?? []);
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
-  const withCards = props.issues.filter(hasCard);
-  const { column } = layout(withCards);
   const from = originals(props.all ?? props.issues);
   const goalId = props.goalId;
-  // Stopped and Canceled show only while they hold a card, so the others fit one row on a laptop.
-  const shownColumns = COLUMNS.map((c) => ({ c, cards: withCards.filter((i) => column.get(i.ref) === c.key).sort(newestFirst) })).filter(
-    ({ c, cards }) => cards.length > 0 || !HIDDEN_WHEN_EMPTY.includes(c.key),
-  );
+  const shownColumns = columnsOf(props.issues);
   return (
     // Split windows live above the columns: a card that changes column keeps its open window and drafts.
     <IssueOpensProvider issues={props.all ?? props.issues}>
@@ -377,7 +389,7 @@ export function GoalBoard(props: {
                 {c.key === "canceled" && <LabelTip label="" info={TIPS.canceled} named="What Canceled is" />}
                 <Text size="xs" c="dimmed">{cards.length}</Text>
               </Group>
-              {cards.map((i) => (
+              {(props.showAll ? cards : cards.slice(0, COLUMN_CARD_LIMIT)).map((i) => (
                 <IssueCard
                   key={i.ref}
                   issue={i}

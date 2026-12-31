@@ -1,12 +1,15 @@
 // Created by the meta-harness in run t-e507d448f926:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { WorkTab } from "./WorkTab";
 import type { GoalTabProps } from "./types";
 import { theme } from "../../../theme";
+import { resetCards } from "../boardLimit";
+import { OPEN_NEED } from "../needActions";
+import { useTabNeeds } from "./needMarks";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -346,4 +349,87 @@ test("the Table shows a canceled issue as Canceled, as the Board's column does",
   fireEvent.click(await screen.findByText("Table"));
   const table = within(await screen.findByTestId("rows-table"));
   expect(table.getByText("Canceled")).toBeTruthy();
+});
+
+// A Work tab with n queued issues, #1 the oldest. The goal is active, so it opens on the Board.
+function boardOf(n: number, tasks = {}) {
+  const progress = Array.from({ length: n }, (_, k) => ({
+    ref: `github:o/r#${k + 1}`, task_id: null, state: "open", depends_on: [], refused_reason: null, repo: "o/r", card: true, column: "queued",
+    changed_at: new Date(2024, 0, k + 1).toISOString(), opens: { kind: "waiting", why: "Not started", waits_for: [] },
+  }));
+  return {
+    goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: progress },
+    tasks, open: true, changes: true, followUp: true, status: "active", progress, spend: {}, taskSteps: {}, waiting: null, states: null,
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+}
+function drawWork(props: GoalTabProps) {
+  const empty = JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 });
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(empty, { status: 200, headers: { "Content-Type": "application/json" } })));
+  return render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+const showAll = () => screen.queryByRole("button", { name: "Show all" });
+
+test("a Board column of 26 shows 25 cards and Show all; pressing it shows 26 and the link goes", async () => {
+  resetCards("g-1");
+  drawWork(boardOf(26));
+  expect(await screen.findAllByTestId("issue-card")).toHaveLength(25);
+  expect(within(screen.getByTestId("column-queued")).getByText("26")).toBeTruthy();
+  fireEvent.click(showAll()!);
+  expect(screen.getAllByTestId("issue-card")).toHaveLength(26);
+  expect(showAll()).toBeNull();
+  resetCards("g-1");
+});
+
+test("with 25 cards in every column there is no Show all", async () => {
+  resetCards("g-1");
+  drawWork(boardOf(25));
+  expect(await screen.findAllByTestId("issue-card")).toHaveLength(25);
+  expect(showAll()).toBeNull();
+});
+
+test("Show all is not offered in Graph or Table, or while the issues are folded away", async () => {
+  resetCards("g-1");
+  drawWork(boardOf(26));
+  await screen.findAllByTestId("issue-card");
+  expect(showAll()).toBeTruthy();
+  fireEvent.click(screen.getByText("Graph"));
+  expect(showAll()).toBeNull();
+  fireEvent.click(screen.getByText("Table"));
+  expect(showAll()).toBeNull();
+  fireEvent.click(screen.getByText("Board"));
+  expect(showAll()).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: /^Hide the 26 issues/ }));
+  expect(showAll()).toBeNull();
+});
+
+test("a link to a card past the first 25 shows every card and scrolls to it", async () => {
+  resetCards("g-1");
+  const props = boardOf(26);
+  // The oldest card, #1, is the one left out. A need names it.
+  (props.progress as unknown as { need_key?: string }[])[0].need_key = "need-1";
+  const need = { key: "need-1", what: "Retry it", ref: "github:o/r#1", action: "retry", asks: "Retry it", title: "", since: "", goal_id: "g-1", goal: "", label: "Retry" };
+  const scrolled: (string | undefined)[] = [];
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+    scrolled.push((this as HTMLElement).dataset.needKey);
+  });
+  function Page() {
+    useTabNeeds("g-1", () => undefined, true);
+    return <WorkTab {...props} />;
+  }
+  const empty = JSON.stringify({ needs: [need], waiting: [], informs: [], tasks: [], goals: [], total: 0 });
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(empty, { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<MantineProvider theme={theme}><MemoryRouter><Page /></MemoryRouter></MantineProvider>);
+  expect(await screen.findAllByTestId("issue-card")).toHaveLength(25);
+  window.dispatchEvent(new CustomEvent(OPEN_NEED, { detail: { goalId: "g-1", action: "retry", key: "need-1" } }));
+  await waitFor(() => expect(scrolled).toContain("need-1"));
+  expect(screen.getAllByTestId("issue-card")).toHaveLength(26);
+  spy.mockRestore();
+  resetCards("g-1");
 });
