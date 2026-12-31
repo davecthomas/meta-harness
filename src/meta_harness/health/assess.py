@@ -17,6 +17,9 @@ Self-healing system goal left the problem's issue out since (store.plan_left_out
 A problem that is logged again after a plan left its issue out is checked again whatever its kept verdict, once for
 each leave-out (filing.back_from_left_out): a bug has its issue written again and taken back into the goal.
 
+Once decisions are live, only Muxxy's assessment can pay for a check. An inconclusive check waits for new
+evidence. A confirmed return after deployment needs its own check. Filing and reopening cannot buy one.
+
 What the call reads is built by code, each part fenced and labeled as untrusted data: the facts and the newest
 messages scrubbed (filing.scrub) but not masked, the week's messages folded into shapes with their counts
 (store.shapes), the whole file that logged it, numbered and cut around the line, the code that calls the function
@@ -49,7 +52,7 @@ import httpx
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outbound, prompts
-from meta_harness.health import filing, rules, store
+from meta_harness.health import authorization, decisions, filing, model_permission, rules, store
 from meta_harness.run_service.paths import REPO_ROOT
 
 JOB = "health_check"
@@ -310,6 +313,12 @@ def evidence(
     missing = prompts.render(EMPTY)
     row, path, line = problem["row"], str(problem["path"] or ""), problem["line"]
     facts = filing.facts(problem)
+    permit = authorization.active()
+    if permit and permit.verification and permit.record:
+        facts.append(
+            f"- {permit.record.key} failed again after task {row['fix_task_id']}'s fix "
+            f"{row['fix_sha']} deployed at {filing.when(row['deployed_at'])}"
+        )
     if closed is not None:
         facts.append(
             f"- Its issue {row.get('issue_ref')} was closed as {row.get('issue_closed_as') or 'done'} at "
@@ -406,9 +415,20 @@ def waits(row: dict[str, Any], week: int) -> bool:
     return kept is not None and not kept.bug and not due_again(kept, row, week)
 
 
-def _set_failed(signature: str, now: datetime) -> None:
-    with db.session(autocommit=True) as conn:
-        conn.execute("UPDATE planner.health_problem SET check_failed_at = %s WHERE signature = %s", (now, signature))
+def recheck(record: decisions.Record, row: dict[str, Any], week: int) -> bool:
+    """A recheck can spend only on a material change to its own inconclusive answer."""
+    answer = store.checked(row)
+    permit = authorization.Permit(record.signature, "assess", record)
+    kept = Check.of(answer) if model_permission.matches(permit, answer) else None
+    return kept is not None and due_again(kept, row, week)
+
+
+def _set_failed(permit: authorization.Permit, now: datetime) -> None:
+    with db.session() as conn:
+        model_permission.require(conn, permit)
+        conn.execute(
+            "UPDATE planner.health_problem SET check_failed_at = %s WHERE signature = %s", (now, permit.signature)
+        )
 
 
 def _failed_today(now: datetime) -> int:
@@ -419,13 +439,18 @@ def _failed_today(now: datetime) -> int:
     return int(row[0]) if row else 0
 
 
-def _keep(signature: str, found: Check) -> None:
-    with db.session(autocommit=True) as conn:
+def _keep(permit: authorization.Permit, found: Check) -> dict[str, Any]:
+    assessment = {**asdict(found), **model_permission.identity(permit)}
+    if permit.verification:
+        assessment["deployed_at"] = permit.verification["deployed_at"].isoformat()
+    with db.session() as conn:
+        model_permission.require(conn, permit)
         conn.execute(
             "UPDATE planner.health_problem SET assessment = %s, check_failed_at = NULL, updated_at = now() "
             "WHERE signature = %s",
-            (Jsonb(asdict(found)), signature),
+            (Jsonb(assessment), permit.signature),
         )
+    return assessment
 
 
 async def checked(
@@ -444,14 +469,36 @@ async def checked(
     its row.
 
     Raises:
+        authorization.Stale: The caller's selection no longer permits this check or its answer.
         filing.FilingError: A check of the problem failed in the last day, too many failed in the last day, or this
             one failed.
     """
     now = now or datetime.now(UTC)
     row, signature = problem["row"], str(problem["signature"])
-    kept = Check.of(store.checked(row, closed, any_close=closed is None))
+    # An unversioned caller can only be a legacy caller. Never look up today's episode on its behalf.
+    permit = authorization.active() or authorization.Permit(signature, "assess", None)
+    if permit.signature != signature or row["signature"] != signature:
+        raise authorization.Stale()
+    await asyncio.to_thread(model_permission.check, permit)
+    answer = store.checked(row, closed, any_close=closed is None)
+    kept = Check.of(answer) if model_permission.matches(permit, answer) else None
+    if permit.record:
+        if permit.action == "file" and permit.record.step.action == "file" and kept and kept.bug:
+            return kept, False
+        if permit.action != "assess" or (permit.record.step.owner, permit.record.step.claim) != ("muxxy", "assess"):
+            raise authorization.Stale()
+        if permit.record.step == decisions.REASSESS and (not kept or kept.bug):
+            raise authorization.Stale()
+        if (
+            permit.verification
+            and kept
+            and (kept.bug or (answer or {}).get("deployed_at") != permit.verification["deployed_at"].isoformat())
+        ):
+            # The verification gate already ruled out a usable bug. Do not reuse the original filing's answer.
+            kept = None
     if kept is not None and not (left_out and left_out_since(kept, row)):
         if not await asyncio.to_thread(due_again, kept, row, int(problem["counts"]["week"])):
+            await asyncio.to_thread(model_permission.check, permit)
             return kept, False
     if await asyncio.to_thread(off):
         # Not a failure: nothing was asked, so nothing counts toward the day's failures.
@@ -472,21 +519,17 @@ async def checked(
     config = settings()
     try:
         parts = await asyncio.to_thread(evidence, problem, named, int(config["evidence_chars"]), now, closed)
-        data, model, usd = await filing.structured(
-            prompts.render(SYSTEM),
-            filing.within(INPUT, int(config["evidence_chars"]), **parts),
-            SCHEMA,
-            transport,
-            AGAIN,
-            job=JOB,
-            config=config,
-        )
+        system = prompts.render(SYSTEM)
+        shown = filing.within(INPUT, int(config["evidence_chars"]), **parts)
+        await asyncio.to_thread(model_permission.check, permit)
+        data, model, usd = await filing.structured(system, shown, SCHEMA, transport, AGAIN, job=JOB, config=config)
+        # The writing pass over a response can itself spend money.
+        await asyncio.to_thread(model_permission.check, permit)
         found = await _answer(problem, named, data, model, usd, now, closed)
     except filing.FilingError:
-        await asyncio.to_thread(_set_failed, signature, now)
+        await asyncio.to_thread(_set_failed, permit, now)
         raise
-    await asyncio.to_thread(_keep, signature, found)
-    row["assessment"] = asdict(found)
+    row["assessment"] = await asyncio.to_thread(_keep, permit, found)
     if events is not None:
         events.emit(
             CHECKED,

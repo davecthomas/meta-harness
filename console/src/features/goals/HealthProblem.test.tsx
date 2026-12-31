@@ -44,3 +44,13 @@ test("a goal with no problem shows nothing, and one logged once says once", () =
   expect(panel.textContent).toContain("Normal priority defect");
   expect(panel.textContent).toContain("It is filed as an issue.");
 });
+
+test("the goal shows Unknown and the peak without claiming a fix or a current priority", () => {
+  shown({ ...PROBLEM, state: "verified", freshness: "unknown", freshness_reason: "Reports stopped.", peak_priority: "critical", priority: null });
+  const panel = screen.getByTestId("goal-health-problem");
+  expect(panel.textContent).toContain("Unknown");
+  expect(panel.textContent).toContain("Reports stopped.");
+  expect(panel.textContent).toContain("Peak priority: critical");
+  expect(panel.textContent).not.toContain("Normal priority");
+  expect(panel.textContent).not.toContain("verified as fixed");
+});

@@ -75,7 +75,9 @@ def test_the_registered_schemas_hold_version_4_beside_the_older_ones():
     newest = next(t for t in types.REGISTRY if t.name == "service_problem" and t.schema_version == 6)
     assert {"fix_at", "frames"} <= set(newest.json_schema["properties"])
     assert "outside" in newest.json_schema["properties"]["mark"]["enum"]
-    assert problems.VERSION == 6
+    observation = types.by_key()[(problems.EVENT, 7)]
+    assert {"first_at", "last_at", "source_id", "observation_id"} <= set(observation.json_schema["required"])
+    assert problems.VERSION == 7
 
 
 def test_the_github_app_button_opens_the_page_of_the_app_the_problem_is_about():

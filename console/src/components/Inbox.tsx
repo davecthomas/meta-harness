@@ -9,7 +9,7 @@ import { api, goalTitle, type Task } from "../api";
 import { useAction } from "../action";
 import { goalsApi } from "../features/goals/api";
 import { mayNotify, newlyMet, showNotice } from "./browserNotice";
-import { needsYouNote, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
+import { needsYouNote, newNeeds, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
 import { ActionButton } from "./ActionButton";
 import { Failed } from "./Failed";
 import { ReadFailed } from "./ReadFailed";
@@ -74,7 +74,7 @@ export function Inbox() {
   useEffect(() => {
     if (!items) return;
     if (seen.current && mayNotify(notify.current)) {
-      for (const item of items) if (!seen.current.has(item.key)) showNotice(`${item.action}: ${item.title}`, item.key, open, item.to);
+      for (const item of newNeeds(items, seen.current)) showNotice(`${item.action}: ${item.title}`, item.key, open, item.to);
     }
     seen.current = new Set(items.map((i) => i.key));
   }, [items]);
@@ -83,17 +83,22 @@ export function Inbox() {
   // `notify` also shows on the page, whether or not browser notifications are on.
   useEffect(() => {
     if (items === null) return;
-    for (const item of told.current ? informs : []) {
-      if (told.current?.has(item.key)) continue;
-      if (mayNotify(notify.current)) showNotice(item.title, item.key, open, item.href || item.to);
+    const current = new Set<string>();
+    for (const item of informs) {
+      // The planner names each health notification. A list key is only for displaying and marking its row.
+      const notice = item.kind === "health" ? item.notification_id : item.key;
+      if (!notice || current.has(notice)) continue;
+      current.add(notice);
+      if (!told.current || told.current.has(notice)) continue;
+      if (mayNotify(notify.current)) showNotice(item.title, notice, open, item.href || item.to);
       if (item.notify) {
-        const id = `inform-${item.key}`;
+        const id = `inform-${notice}`;
         notifications.show({ id, autoClose: false, message: <Inform item={item} open={openLatest} opened={() => notifications.hide(id)} /> });
       }
     }
-    told.current = new Set([...(told.current ?? []), ...informs.map((i) => i.key)]);
+    told.current = new Set([...(told.current ?? []), ...current]);
     // One opened in the Inbox, or on another device, leaves the page too.
-    for (const key of told.current) if (!informs.some((i) => i.key === key)) notifications.hide(`inform-${key}`);
+    for (const notice of told.current) if (!current.has(notice)) notifications.hide(`inform-${notice}`);
   }, [items, informs]);
 
   const count = items?.length ?? 0;
@@ -102,9 +107,9 @@ export function Inbox() {
     {telling.map((id) => <MetNotice key={id} id={id} open={openLatest} done={toldMet} />)}
     <Popover position="bottom-end" width={440} shadow="md">
       <Popover.Target>
-        <Tooltip label={count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : error || !items ? "Needs you" : needsYouNote(items)}>
+        <Tooltip label={error ? "Could not read what needs you." : count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : items ? needsYouNote(items) : "Needs you"}>
           <Indicator label={count} size={16} disabled={!count} color="red" offset={4}>
-            <ActionIcon variant="default" size="lg" className="header-touch" aria-label={`Needs you, ${count} items`}>
+            <ActionIcon variant="default" size="lg" className="header-touch" aria-label={error ? "Needs you, list may be out of date" : `Needs you, ${count} items`}>
               <IconInbox size={18} />
             </ActionIcon>
           </Indicator>

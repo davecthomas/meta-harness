@@ -59,10 +59,18 @@ variable "operators" {
 }
 
 variable "admins" {
-  description = "Who of the operators may change configuration, use the kill switch and open the Admin menu. Empty: every operator. Sensitive, as operators is: a plan in the public Actions log must not print anyone's address."
+  description = "Operators who may administer Muxxy and receive System health alerts. Keep their addresses out of public plans."
   type        = list(string)
-  default     = []
   sensitive   = true
+  nullable    = false
+
+  validation {
+    condition = length(var.admins) > 0 && alltrue([
+      for address in var.admins :
+      can(regex("^[^@,\\s]+@[^@,\\s]+\\.[^@,\\s]+$", address)) && contains(var.operators, address)
+    ])
+    error_message = "Set MH_ADMINS to a nonempty list of sysadmin email addresses from MH_OPERATORS. Cloud Monitoring needs someone to notify."
+  }
 }
 
 variable "secrets" {

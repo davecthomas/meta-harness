@@ -5,7 +5,7 @@ import { VisuallyHidden } from "@mantine/core";
 import { api, goalTitle, type Goal, type Task } from "../api";
 import { fresh, held, shown, useNamed, type Heard } from "../data";
 import { useOpenGoals } from "../features/goals/openGoals";
-import { useNeedsYou } from "../features/overview/needsYou";
+import { newNeeds, useNeedsYou } from "../features/overview/needsYou";
 import { statusOf } from "../features/tasks/shownStatus";
 import { statusLabel } from "./status";
 
@@ -49,7 +49,7 @@ export function Announcer() {
     if (items === null) return;
     const before = needs.current;
     needs.current = new Set(items.map((i) => i.key));
-    if (before) for (const i of items) if (!before.has(i.key)) say(`New need: ${i.need.what || i.title}`);
+    if (before) for (const i of newNeeds(items, before)) say(`New need: ${i.need.what || i.title}`);
   }, [items, say]);
 
   useEffect(() => {

@@ -172,6 +172,15 @@ class OwnTracker:
     async def ensure_label(self, repo: str, label: str) -> None:
         return None
 
+    async def label_ready(self, repo: str, label: str) -> bool:
+        return True
+
+    async def has_comment(self, ref: str, marker: str) -> bool:
+        rows = await asyncio.to_thread(
+            self._all, "SELECT comments FROM planner.own_issue WHERE id = %s", (parse_ref(ref),)
+        )
+        return any(marker in note["body"].splitlines() for row in rows for note in row["comments"])
+
     async def create_issue(
         self, repo: str, title: str, body: str, labels: list[str], parent: str | None = None
     ) -> Issue:

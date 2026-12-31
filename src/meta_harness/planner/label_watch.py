@@ -40,7 +40,8 @@ from typing import Any
 
 from meta_harness import db, github_user, goal_repos, owners, passes, said, work
 from meta_harness.events.client import Events
-from meta_harness.planner import epics, link_changes, muxxy_devs, planning, reach, repo_pick, store, watch
+from meta_harness.health import dispatch
+from meta_harness.planner import epics, goal_types, link_changes, muxxy_devs, planning, reach, repo_pick, store, watch
 from meta_harness.planner import repos as registered
 from meta_harness.planner.sweep import SweepResult, goal_tracker
 from meta_harness.planner.tracker import Issue, Tracker
@@ -249,6 +250,8 @@ def _how(goal: dict, issue: Issue) -> str:
     """What the issue's link says to do with it, for this goal."""
     goal_id, ref = goal["id"], issue.ref
     with db.session(autocommit=True) as conn:
+        if goal_types.is_self_healing(goal) and not dispatch.permitted(conn, ref):
+            return LEAVE
         found = store.link(conn, ref)
         if found is None:
             return JOIN
@@ -275,7 +278,9 @@ def _placed_again(link: dict[str, Any], issue: Issue, goal: dict) -> bool:
 
 def _reopen(events: Any, goal_id: str, ref: str) -> bool:
     changed: list[link_changes.Change] = []
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn, conn.transaction():
+        if goal_types.is_self_healing(store.get(conn, goal_id)) and not dispatch.permitted(conn, ref):
+            return False
         reopened = store.reopen_link(conn, goal_id, ref, changed)
     link_changes.record(events, changed, "planner")
     return reopened
@@ -284,7 +289,9 @@ def _reopen(events: Any, goal_id: str, ref: str) -> bool:
 def _add(events: Any, goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
     """Take the issue in, held when it has no repo. Returns whether the goal holds it now and did not before."""
     changed: list[link_changes.Change] = []
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn, conn.transaction():
+        if goal_types.is_self_healing(store.get(conn, goal_id)) and not dispatch.permitted(conn, ref):
+            return False
         added = store.add_refs(conn, goal_id, [(ref, repo)], picked=False, changed=changed)
         if added and placed.reason:
             store.set_link_repo_reason(conn, ref, placed.reason)
@@ -299,7 +306,9 @@ def _place_again(events: Any, goal_id: str, ref: str, repo: str, placed: Placed)
     still has none keeps its hold, with why, and loses the pick that was not used. Returns whether it has a
     repo now."""
     changed: list[link_changes.Change] = []
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn, conn.transaction():
+        if goal_types.is_self_healing(store.get(conn, goal_id)) and not dispatch.permitted(conn, ref):
+            return False
         if placed.held:
             store.set_link_repo_reason(conn, ref, None)
             store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart, changed=changed)

@@ -5,7 +5,7 @@ import type { Served } from "./said";
 
 import { ApiError, call, listed, query, read, send, shows, type Kind } from "./client";
 import type { Level } from "./access";
-import { adminApi } from "./features/admin/api";
+import { adminApi, type HealthProblem as HealthRow } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
 import { trackersApi } from "./features/trackers/api";
 import { stuckFollowUpsApi } from "./features/trackers/stuckFollowUps/api";
@@ -184,13 +184,12 @@ export interface Goal {
 
 // A problem Muxxy logged, kept by system health (planner.health_problem), with how many times it was logged in
 // the last week.
-export interface HealthProblem {
+export interface HealthProblem extends Pick<HealthRow, "priority" | "freshness" | "freshness_reason" | "peak_priority"> {
   signature: string;
   service: string;
   level: string;
   message: string;
   kind: string;
-  priority: string;
   state: string;
   first_seen: string;
   last_seen: string;

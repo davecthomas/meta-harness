@@ -60,6 +60,17 @@ def coverage(conn: psycopg.Connection) -> list[Coverage]:
         return cur.execute(_COVERAGE + " ORDER BY service, name").fetchall()
 
 
+def retired(conn: psycopg.Connection) -> dict[str, datetime]:
+    """Only a recorded withdrawal can expire a missing schedule and its missed-deadline warning."""
+    return {
+        f"check:{service}:{name}": at
+        for service, name, at in conn.execute(
+            "SELECT service, name, retired_at FROM planner.health_retired_check r "
+            "WHERE NOT EXISTS (SELECT 1 FROM planner.health_check c WHERE (c.service,c.name)=(r.service,r.name))"
+        )
+    }
+
+
 @dataclass
 class Result:
     """A check that handles its own failure marks it here. None means it took no measurement."""
@@ -88,9 +99,10 @@ class Check:
             ).fetchone()
             assert row is not None
             conn.execute(
-                "INSERT INTO planner.health_check "
+                "WITH added AS (INSERT INTO planner.health_check "
                 "(service, name, interval_seconds, timeout_seconds, expected_at, first_run) "
-                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING service, name) "
+                "DELETE FROM planner.health_retired_check r USING added WHERE (r.service,r.name)=(added.service,added.name)",
                 (*values, row[0]),
             )
             return row[0]
@@ -101,7 +113,10 @@ class Check:
             with db.session() as conn:
                 conn.execute(_LIMIT)
                 conn.execute(
-                    "DELETE FROM planner.health_check WHERE service = %s AND name = %s",
+                    "WITH removed AS (DELETE FROM planner.health_check WHERE service = %s AND name = %s "
+                    "RETURNING service, name) "
+                    "INSERT INTO planner.health_retired_check (service, name) SELECT service, name FROM removed "
+                    "ON CONFLICT (service, name) DO UPDATE SET retired_at = excluded.retired_at",
                     (self.service, self.name),
                 )
         except Exception:  # noqa: BLE001 - the next configuration check tries again

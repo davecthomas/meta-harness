@@ -70,7 +70,7 @@ def test_append_is_idempotent_on_event_id(run_id):
         assert len(stored) == 1
 
 
-def test_the_reader_rollout_keeps_the_old_writer_and_refuses_future_reports(run_id: str) -> None:
+def test_the_event_log_accepts_both_problem_writers_and_rejects_a_bad_interval(run_id: str) -> None:
     reports: list[dict] = []
 
     def emit(kind: str, payload: dict, **fields: Any) -> None:
@@ -79,11 +79,36 @@ def test_the_reader_rollout_keeps_the_old_writer_and_refuses_future_reports(run_
     reporter = problems.Reporter("run service", emit)
     reporter.emit(logging.LogRecord("worker", logging.WARNING, "p", 1, "failed", (), None))
     [report] = reports
-    assert report["schema_version"] == 6
+    old = new_event(
+        problems.EVENT,
+        "worker",
+        {
+            "service": "run service",
+            "level": "WARNING",
+            "signature": "sig",
+            "template_signature": "tmpl",
+            "message": "failed",
+            "logger": "worker",
+            "path": "p",
+            "line": 1,
+            "count": 1,
+            "named": [],
+        },
+        schema_version=6,
+        run_id=run_id,
+    )
     with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
-        future = {**report, "time_utc": "2099-12-31T00:00:00Z"}
-        assert http.post("/v1/events", json={"events": [future]}).status_code == 422
-        assert http.post("/v1/events", json={"events": [report]}).status_code == 200
+        response = http.post("/v1/events", json={"events": [old, report, report]})
+        first, second, retry = response.json()["positions"]
+        assert first < second == retry
+        stored = http.get("/v1/events", params={"run_id": run_id}).json()["events"]
+        assert [e["schema_version"] for e in stored] == [6, 7]
+        assert stored[1]["event_id"] == report["payload"]["observation_id"]
+        future = "9999-12-31T00:00:00Z"
+        assert http.post("/v1/events", json={"events": [{**old, "time_utc": future}]}).status_code == 422
+        assert http.post("/v1/events", json={"events": [{**report, "time_utc": future}]}).status_code == 422
+        report["payload"]["last_at"] = "9999-12-31T00:00:00Z"
+        assert http.post("/v1/events", json={"events": [report]}).status_code == 422
 
 
 def test_an_unknown_type_or_bad_payload_is_rejected_whole(run_id):

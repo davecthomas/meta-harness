@@ -49,6 +49,7 @@ export interface InformItem {
   to: string;
   href: string;
   notify?: boolean;
+  notification_id?: string;
   at: string;
 }
 
@@ -111,6 +112,11 @@ export function needsYouItems(needs: ServerNeed[], tasks: Task[] = [], goals: Go
   const byTask = new Map(tasks.map((t) => [t.id, t]));
   const byGoal = new Map(goals.map((g) => [g.id, g]));
   return needs.map((need) => item(need, byTask, byGoal));
+}
+
+// Regrouping a health decision can change its list key. Only the server can announce that decision.
+export function newNeeds(items: NeedsYouItem[], seen: Set<string>): NeedsYouItem[] {
+  return items.filter((item) => !item.need.selection && !seen.has(item.key));
 }
 
 // The line under the count: what it is made of, by what each asks for, so it is never a bare number.

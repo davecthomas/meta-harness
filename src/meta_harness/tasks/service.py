@@ -773,6 +773,8 @@ def create_app(
             # The issue has a task already. One that ended with no pull request is made over from what
             # is submitted now, for a control-plane service (the planner taking the issue in again).
             if not created and who.service:
+                if task["status"] in store.RENEWABLE:
+                    refreshing.require_start(conn, task)
                 with conn.transaction():
                     if body.renews == "retake":
                         seen = _seen(body.seen) or Seen.of(task)
@@ -824,6 +826,8 @@ def create_app(
         issue is opened again. The task keeps its id and external ref. 409 for a task that is not closed."""
         within_ceiling(body.max_usd)
         check_repos(body)
+        with app.state.pool.connection() as conn:
+            refreshing.require_start(conn, store.get(conn, task_id))
         with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.reopen(conn, task_id, body.new(), who.actor)
             added = approving.left(conn, task_id, who.actor)
@@ -1200,6 +1204,7 @@ def create_app(
             found = visible(load(conn, task_id), who)
             if action in ("retry", "restart") and _fix_left(found):
                 raise errors.NotNow(said.FIX_TASK_LEFT)
+            refreshing.require_start(conn, found)
         # Everything that reads another system or the settings comes before the lock.
         limits = task_activities.limits() if action == steps.RETRY and max_usd is not None else None
         waits = refreshing.ahead(found, action, person=True)
@@ -1770,6 +1775,7 @@ def create_app(
         to the queue for a new workflow, canceled when it was asked to cancel, or failed once it has been
         recovered too often. 409 for a task in any other status."""
         with app.state.pool.connection() as conn:
+            refreshing.require_start(conn, store.get(conn, task_id))
             task, previous = store.recover(conn, task_id, body.why, body.spent_usd)
         emit_status(task, previous, who.actor)
         events.emit(
@@ -1797,6 +1803,7 @@ def create_app(
     def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
         with app.state.pool.connection() as conn:
             found = store.get(conn, task_id)
+            refreshing.require_start(conn, found)
         seen = _seen(body.seen) or Seen.of(found)
         waits = refreshing.ahead(found, body.action, person=False)
         with app.state.pool.connection() as conn, conn.transaction():
@@ -1914,6 +1921,10 @@ def create_app(
         fields = {k: v for k, v in body.model_dump().items() if k in settable and v is not None}
         with app.state.pool.connection() as conn:
             before = store.get(conn, task_id)
+            if body.status == "running" and before["status"] == "queued":
+                refreshing.require_start(conn, before, "running")
+            elif body.status == "queued" and before["status"] != "queued":
+                refreshing.require_start(conn, before)
             with conn.transaction():
                 ended = stops.Ended(body.ended_by) if body.ended_by else None
                 pull = stops.Commits(body.pull_head, body.work_sha) if body.pull_head and body.work_sha else None

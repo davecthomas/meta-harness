@@ -106,9 +106,16 @@ export interface HealthPlace {
   last_seen: string;
 }
 
+// The planner identifies every member of the group the person saw, in the order it served them.
+export type HealthSelection = { generation: string; key: string; episode: string; revision: number }[];
+
 // One problem the services logged, as the Health page shows it (GET /v1/sysadmin/health).
 export interface HealthProblem {
   signature: string;
+  selection?: HealthSelection;
+  // A slowdown has one heading. Only its individual routes have commands.
+  routes?: HealthProblem[];
+  evidence?: { reads: number; slow: number } | null;
   service: string;
   logger: string;
   level: string;
@@ -118,10 +125,14 @@ export interface HealthProblem {
   kind: string;
   // Whether a sysadmin chose its kind, which every sweep keeps over the rules'.
   kind_chosen: boolean;
-  priority: "high" | "normal";
+  priority: "critical" | "high" | "normal" | null;
+  peak_priority?: string | null;
+  freshness?: "active" | "watching" | "expired" | "unknown";
+  freshness_reason?: string;
+  last_known?: { status: string; end: string; priority: string | null } | null;
+  observed_through?: string;
   state: string;
-  // Whether it still applies, as the planner's last sweep decided it, and why it does not: "Not seen since
-  // December 5", or "The GitHub App has the permission now". One that does not has no buttons (health/rules.py).
+  // Before freshness, applies=false meant the problem had ended. With freshness it means only "not active".
   applies?: boolean;
   applies_reason?: string;
   first_seen: string;
@@ -152,7 +163,7 @@ export interface HealthProblem {
   attention: boolean;
   // The buttons its row offers, best first, as the planner ranks them (health/moves.py). send: Send to the
   // self-healing goal, on a filed problem that waits for a sysadmin.
-  buttons: ("open_fix" | "send" | "file_issue" | "dismiss" | "undismiss" | "open_logs")[];
+  buttons: ("open_fix" | "send" | "file_issue" | "dismiss" | "undismiss" | "kind" | "open_logs")[];
   // Where a setup problem is fixed, as its log call named it, and the button for it: `to` is a console path,
   // `href` a page outside Muxxy (health/destination.py). Absent while none is named.
   fix_at?: string | null;
@@ -256,6 +267,7 @@ export interface HealthLine {
 }
 export interface HealthBrief {
   lines: HealthLine[];
+  incomplete?: boolean;
 }
 
 export interface HealthList {
@@ -647,6 +659,11 @@ const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: num
 // agree. It is how often the scheduler looks at each server (scheduler/servers.py LOOK_SECONDS).
 const SANDBOXES_PACE = { ms: 15_000, why: "no event says that a server stopped, or that another user's task got a task sandbox" };
 
+export const HEALTH_PACE = { ms: 60_000, why: "a stalled health check or event stream may send no change" };
+
+// The old endpoints for File, Send and Undo took no body.
+const selectionBody = (selection?: HealthSelection): string | undefined => selection === undefined ? undefined : JSON.stringify({ selection });
+
 // A Muxxy dev's trust record, and the sends that change it. Each answers the whole record, which shows at once.
 const trustRecord = (email: string) => read<TrustRecordAnswer>(`/v1/admin/users/${encodeURIComponent(email)}/trust`, { on: ["users"] });
 const changesTrust = (email: string, path: string, method: "POST" | "DELETE"): [string, RequestInit, SendAbout] => [
@@ -737,11 +754,11 @@ export const adminApi = {
   previewPublicPage: (name: string, body: string) =>
     send<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }), headers: SAVES_NOTHING }, {}),
   // The page says how issues are filed and why System health is off, which a save of its settings changes.
-  health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
+  health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"], every: HEALTH_PACE }),
   // What is wrong with Muxxy and how far its fix is, for someone who does not read the problems.
   healthBrief: () =>
     read<HealthBrief>("/v1/sysadmin/health-brief", {
-      on: [],
+      on: ["health"],
       every: { ms: 60_000, why: "a problem's change is told only to those who read the problems" },
     }),
   // How Muxxy's own events are doing, for the page's Events part. A check that finds something wrong logs a problem,
@@ -763,22 +780,22 @@ export const adminApi = {
   // Who System health's issues go to: the account picked, or the sysadmin's own, matched by email.
   healthAssignee: () => read<{ account: string; matched: boolean }>("/v1/sysadmin/health-assignee", { on: ["config"] }),
   // A change to a problem can change what needs the sysadmin, so each send names the needs too.
-  dismissProblem: (signature: string, holdFor: string, reason: string) =>
-    send<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason }) }, { changes: [{ kinds: ["health", "needs"] }] }),
-  undismissProblem: (signature: string) =>
-    send<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST" }, { changes: [{ kinds: ["health", "needs"] }] }),
+  dismissProblem: (signature: string, holdFor: string, reason: string, selection?: HealthSelection) =>
+    send<{ signature: string; state: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/dismiss`, { method: "POST", body: JSON.stringify({ for: holdFor, reason, selection }) }, { changes: [{ kinds: ["health", "needs"] }] }),
+  undismissProblem: (signature: string, selection?: HealthSelection) =>
+    send<{ signature: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/undismiss`, { method: "POST", body: selectionBody(selection) }, { changes: [{ kinds: ["health", "needs"] }] }),
   // Files the problem as an issue, or links it to the open issue that already holds its signature. This settles
   // the need that asked for it.
-  fileProblem: (signature: string) =>
-    send<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST" }, { changes: [{ kinds: ["health", "needs"] }] }),
+  fileProblem: (signature: string, selection?: HealthSelection) =>
+    send<{ signature: string; state: string; ref: string; url: string; linked: boolean }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/file`, { method: "POST", body: selectionBody(selection) }, { changes: [{ kinds: ["health", "needs"] }] }),
   // Sends a filed problem that waits for a sysadmin to the self-healing goal: its issue gets System health's label,
   // and that goal's ended task on it goes back to work. This settles the need that asked for it. goal_id: the goal
   // that watches the label, empty when none does, so the page opens New goal with the Self-healing system card.
-  sendProblem: (signature: string) =>
-    send<{ signature: string; state: string; goal_id: string; retried: string[] }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/send`, { method: "POST" }, { changes: [{ kinds: ["health", "task", "needs"] }] }),
+  sendProblem: (signature: string, selection?: HealthSelection) =>
+    send<{ signature: string; state: string; goal_id: string; retried: string[] }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/send`, { method: "POST", body: selectionBody(selection) }, { changes: [{ kinds: ["health", "task", "needs"] }] }),
   // kind null gives the problem's kind back to the rules.
-  setProblemKind: (signature: string, kind: string | null) =>
-    send<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind }) }, { changes: [{ kinds: ["health", "needs"] }] }),
+  setProblemKind: (signature: string, kind: string | null, selection?: HealthSelection) =>
+    send<{ signature: string; kind: string }>(`/v1/sysadmin/health/${encodeURIComponent(signature)}/kind`, { method: "PUT", body: JSON.stringify({ kind, selection }) }, { changes: [{ kinds: ["health", "needs"] }] }),
   reviewers: (days: number) => read<{ since: string; until: string; reviewers: ReviewerRow[] }>("/v1/reviewers" + query({ days }), { on: ["task"] }),
   // The names of the checks on the newest commit of a repo's default branch: what its deploy check is picked from.
   repoChecks: (repo: string) => read<{ repo: string; checks: string[] }>(`/v1/repos/${repo}/checks`, { on: ["repo"] }),

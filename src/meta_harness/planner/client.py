@@ -58,6 +58,25 @@ class GoalsClient:
         """Whose keys pay for a task's runs: `{owner, profile_id}`. 409 when the goal's owner has set no key."""
         return self._call("GET", "/v1/payer", params={"task_id": task_id})
 
+    def health_start(self, task: dict, operation: str, claim: str | None = None) -> dict:
+        """Check the task and attempt the caller actually read. Only a consumed claim permits dispatch."""
+        body = {
+            "task_id": task["id"],
+            "attempt": task["retries"],
+            "revision": task["status_revision"],
+            "operation": operation,
+            "claim": claim,
+        }
+        return self._call("POST", "/v1/health-start", json=body)
+
+    def health_pending(self) -> list[dict]:
+        """Starts to reconcile before the scheduler releases any reservations."""
+        return self._call("GET", "/v1/health-start")["starts"]
+
+    def health_outcome(self, claim: str, accepted: bool) -> None:
+        """Confirm the result of this dispatch alone."""
+        self._call("POST", "/v1/health-start/outcome", json={"claim": claim, "accepted": accepted})
+
     def change_standing(self, task_id: str) -> dict:
         """Whose change the task's pull request is and who must approve it, worked out afresh for a merge
         (planner/change_authors.py Standing). For a service's own work: a person's request is refused."""

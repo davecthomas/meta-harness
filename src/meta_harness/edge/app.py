@@ -74,7 +74,7 @@ from starlette.background import BackgroundTask
 
 from meta_harness import access_levels, auth, console_links, fallback, said, spoken
 from meta_harness import __version__, remote, retrying
-from meta_harness.edge import added_servers
+from meta_harness.edge import added_servers, log_coverage, measurements
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.slow import SlowReads
 from meta_harness.edge.logs import (
@@ -512,10 +512,7 @@ def create_app(
 
     @app.middleware("http")
     async def log_refusals(request: Request, call_next: Callable[[Request], Any]) -> Response:
-        started = time.monotonic()
-        response = await call_next(request)
-        if request.method == "GET" and request.url.path.startswith("/v1/"):
-            slow_reads.saw(request.url.path, time.monotonic() - started, response.status_code)
+        response = await measurements.measure(request, call_next, slow_reads)
         if response.status_code in REFUSALS:
             level, meaning = REFUSALS[response.status_code]
             log.log(
@@ -714,8 +711,9 @@ def create_app(
     @app.get(
         "/health", openapi_extra=spoken.route(spoken.Unspoken("Only probes call it, to see that the edge answers."))
     )
-    def health() -> dict:
-        return {"status": "ok"}
+    async def health(request: Request) -> dict:
+        complete = await log_coverage.check(request.headers.get(log_coverage.HEADER, ""), key, logs_transport)
+        return {"status": "ok"} if complete is None else {"status": "ok", "logs_complete": complete}
 
     @app.get("/v1/me", openapi_extra=_unspoken(NO_EDGE_CLIENT))
     def me(request: Request) -> Response:
@@ -960,7 +958,11 @@ def create_app(
                 # A request that never arrived can always go again; one that may have, only if that is harmless.
                 never_arrived = isinstance(err, retrying.NOT_SENT)
                 cut_short = request.headers.get(REPEATABLE) == "1" and not isinstance(err, httpx.TimeoutException)
-                if not never_arrived and not cut_short and request.method not in retrying.SAFE_METHODS:
+                unsafe = not never_arrived and not cut_short and request.method not in retrying.SAFE_METHODS
+                exhausted = waited >= restart_wait_seconds
+                if unsafe or exhausted:
+                    request.state.upstream_timeout = isinstance(err, httpx.TimeoutException)
+                if unsafe:
                     log.error(
                         "%s %s failed and is not safe to repeat: %s: %s",
                         request.method,
@@ -976,7 +978,7 @@ def create_app(
                         },
                         status_code=502,
                     )
-                if waited >= restart_wait_seconds:
+                if exhausted:
                     log.error(
                         "%s %s gave up after %.1fs: %s: %s",
                         request.method,

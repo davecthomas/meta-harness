@@ -7,11 +7,13 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
+import psycopg
 import pytest
 
-from meta_harness import db
-from meta_harness.health import rules, store, verifying
+from meta_harness import code_hosts, db
+from meta_harness.health import decisions, fix_feed, rules, store, verifying
 from meta_harness.health.settings import LABEL
 from meta_harness.planner import actions, repos
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun
@@ -158,6 +160,31 @@ def _advance(tracker: Tracker, events: Events, host: Host, now: datetime = NOW) 
     asyncio.run(verifying.advance(tracker, events, host, now))
 
 
+@pytest.mark.parametrize(("contains", "paused"), [(True, False), (False, True)])
+def test_only_a_confirmed_descendant_resumes_verification_after_a_release(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch, contains: bool, paused: bool
+) -> None:
+    deployed = NOW - timedelta(days=1)
+    signature = _merged(conn, deployed_at=deployed, deploy_check="Deploy")
+    conn.execute(
+        "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at, outcome) "
+        "VALUES ('next', %s, %s, %s, 'updated')",
+        (NEWEST, NOW - timedelta(hours=3), NOW - timedelta(hours=2)),
+    )
+    compare = AsyncMock(side_effect=[code_hosts.CodeHostError("unavailable"), contains])
+    monkeypatch.setattr(code_hosts.GitHub, "contains", compare)
+    with pytest.raises(code_hosts.CodeHostError):
+        asyncio.run(fix_feed.check_releases(NOW))
+    assert fix_feed._changed(conn, signature, SHA, deployed, NOW)
+    asyncio.run(fix_feed.check_releases(NOW))
+    assert fix_feed._changed(conn, signature, SHA, deployed, NOW) is paused
+    asyncio.run(fix_feed.check_releases(NOW))
+    assert compare.await_count == 2
+    compare.assert_awaited_with(REPO, NEWEST, SHA)
+    conn.execute("UPDATE planner.health_deploy SET outcome='rolled_back'")
+    assert fix_feed._changed(conn, signature, SHA, deployed, NOW)
+
+
 def test_a_merge_waits_for_its_deploy_check_to_succeed_on_a_commit_that_holds_it(conn, monkeypatch) -> None:
     _named(monkeypatch)
     _merged(conn, merged_hours_ago=1)
@@ -215,6 +242,23 @@ def test_a_deploy_muxxy_cannot_see_stands_at_the_merge_after_3_hours(conn) -> No
     assert _row(conn)["deployed_at"] is None
     row = _row(conn, "sig-b")
     assert row["deploy_assumed"] is True and "cannot read the deploys" in row["deploy_note"]
+
+
+@pytest.mark.parametrize("age", [timedelta(hours=26), timedelta(minutes=2)])
+def test_after_the_switch_neither_a_raw_log_nor_a_quiet_day_moves_an_unlinked_fix(conn, age: timedelta) -> None:
+    _merged(conn, deployed_at=NOW - timedelta(hours=25), deploy_check="Deploy")
+    _sighting(conn, NOW - age)
+    conn.execute("UPDATE planner.health_cursor SET read_through = %s", (NOW,))
+    tracker, events = Tracker(state="open"), Events()
+    conn.execute(
+        "UPDATE planner.health_generation SET live=%s, completed_at=%s, delivery_ok=true", (decisions.GENERATION, NOW)
+    )
+    try:
+        _advance(tracker, events, Host())
+        assert _row(conn)["state"] == rules.FIX_MERGED
+        assert tracker.moves == [] and tracker.comments == []
+    finally:
+        conn.execute("UPDATE planner.health_generation SET live='legacy', completed_at=NULL, delivery_ok=false")
 
 
 def test_24_quiet_hours_read_verify_the_fix_moving_the_issue_to_done_then_saying_so_once(conn) -> None:
@@ -392,12 +436,32 @@ def test_a_fix_under_way_outlives_its_problems_quiet_week(conn) -> None:
 
 
 def test_the_ingest_says_how_far_the_sightings_are_read(conn) -> None:
+    from meta_harness import problems
     from .test_store import Events as Reported
     from .test_store import problem
 
     conn.execute("UPDATE planner.health_cursor SET read_through = NULL")
     store.ingest(conn, Reported([problem(1, 3)]), NOW)
-    assert store.read_through(conn) == NOW - store.SETTLED
+    assert store.read_through(conn) == NOW - store.SETTLED - timedelta(seconds=problems.REPORT_SECONDS)
+
+
+def test_a_failure_in_the_last_batch_cannot_let_verification_close_the_issue(conn) -> None:
+    from .test_store import Events as Reported
+    from .test_store import batch
+
+    deadline = NOW - timedelta(seconds=65)
+    deployed = deadline - timedelta(days=1)
+    _merged(conn, "a" * 24, deployed_at=deployed, deploy_check="Deploy")
+    occurred = deadline - timedelta(seconds=5)
+    report = batch(1, 1, occurred, occurred)
+    report["time_utc"] = (deadline + timedelta(seconds=30)).isoformat()
+    conn.execute("UPDATE planner.health_cursor SET position = 0, read_through = NULL")
+    tracker = Tracker(state="open")
+    assert store.ingest(conn, Reported([report]), NOW) == 0
+    _advance(tracker, Events(), Host())
+    assert _row(conn, "a" * 24)["state"] == rules.FIX_MERGED and tracker.moves == []
+    assert store.ingest(conn, Reported([report]), NOW + timedelta(minutes=1)) == 1
+    assert store.seen_after(conn, "a" * 24, deployed)[0].at == occurred
 
 
 def test_the_state_rules_leave_a_fixs_states_to_verification() -> None:

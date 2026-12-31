@@ -75,6 +75,8 @@ async def test_done_closes_the_issue_and_its_progress_is_kept_with_it():
     assert (await own.read(made.ref)).state == "open"
     await own.link_pull_request(made.ref, "https://github.com/o/r/pull/9", "The store")
     assert await own.comment(made.ref, "A pull request is open.") == ""
+    assert await own.has_comment(made.ref, "A pull request is open.")
+    assert not await own.has_comment(made.ref, "A pull request")
     await own.mark(made.ref)
     assert await own.set_status(made.ref, DONE)
 

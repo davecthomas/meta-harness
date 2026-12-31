@@ -44,6 +44,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, errors, goal_repos, outbound, said, shown
 from meta_harness.config import skills as shipped_skills
 from meta_harness.config import store as config_store
+from meta_harness.health import dispatch as health_dispatch
 from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import planning_spend
 from meta_harness.work import Work
@@ -654,7 +655,10 @@ async def start(
         if skill not in description:
             raise ReviewError(f"its prompt leaves out the {subject.skill} skill. Report this to your Muxxy admin")
         repo, reads = goal_repos.run_repos(goal["repos"])
-        return tasks.create(
+        repairs = [issue["ref"] for issue in item.get("issues") or []] if health_dispatch.repair_goal(goal) else None
+        if repairs is not None:
+            health_dispatch.guard_task(repairs)
+        task = tasks.create(
             external_ref=ref_of(subject, goal["id"], version, person, round_no if decided.again else None, row),
             repo=repo,
             reads=reads,
@@ -669,6 +673,9 @@ async def start(
             pin=",".join(decided.reviewers),
             max_usd=str(decided.limit),
         )
+        if repairs is not None:
+            health_dispatch.guard_task(repairs, task["id"])
+        return task
 
     try:
         task = await asyncio.to_thread(made)

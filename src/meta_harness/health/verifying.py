@@ -54,7 +54,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from meta_harness import db, outbound, outside, owners, shown, work
-from meta_harness.health import filing, rules
+from meta_harness.health import assess, authorization, decision_store, filing, fix_feed, rules, settings
 from meta_harness.health import store as health_store
 from meta_harness import code_hosts
 from meta_harness.planner import own_edits
@@ -497,7 +497,8 @@ def _due() -> tuple[list[dict[str, Any]], datetime | None]:
                 "SELECT * FROM planner.health_problem WHERE state = ANY(%s) AND fix_sha IS NOT NULL ORDER BY signature",
                 ([rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED],),
             ).fetchall()
-    return due, through
+        waiting = authorization.waiting(conn)
+    return [row for row in due if row["issue_ref"] not in waiting], through
 
 
 def _update(signature: str, was: str, sets: LiteralString, values: tuple[Any, ...]) -> bool:
@@ -505,7 +506,9 @@ def _update(signature: str, was: str, sets: LiteralString, values: tuple[Any, ..
     assignments, never text from elsewhere."""
     query = sql.SQL("UPDATE planner.health_problem SET {}, updated_at = now() WHERE signature = %s AND state = %s "
                     "RETURNING signature").format(sql.SQL(sets))  # fmt: skip
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn, conn.transaction():
+        if permit := authorization.active():
+            permit.require(conn)
         row = conn.execute(query, (*values, signature, was)).fetchone()
     return row is not None
 
@@ -546,6 +549,21 @@ def _gave_up(problem: dict[str, Any]) -> str:
     return str(problem.get("fix_error") or "the tracker refused it")
 
 
+async def _move(writer: Any, ref: str, status: str) -> None:
+    """Do not send the same move twice if the comment or saving the result failed."""
+    step = f"verification:{status}"
+    if not await authorization.start(ref, step):
+        # The issue no longer has the state we set. Never undo a later edit or claim our change still holds.
+        raise authorization.Stale()
+    try:
+        await own_edits.move(writer, ref, status)
+    except TrackerError as err:
+        if not err.retryable:
+            await authorization.finish(ref, step, done=False)
+        raise
+    await authorization.finish(ref, step)
+
+
 async def _close(writer: Any, problem: dict[str, Any]) -> str:
     """Moves the issue to done, then tells it the fix is verified, once. Returns what the row says of the close: ""
     when it went as it should.
@@ -562,7 +580,7 @@ async def _close(writer: Any, problem: dict[str, Any]) -> str:
     if issue.state != "open" and issue.closed_as == CLOSED_WONT_DO:
         return f"a person closed {ref} as won't do, so it was left as it is"
     if issue.state == "open":
-        await own_edits.move(writer, ref, DONE)
+        await _move(writer, ref, DONE)
     if not problem.get("verified_commented"):
         await filing._comment(writer, ref, verified_text(problem))
         await asyncio.to_thread(_update, signature, rules.FIX_MERGED, "verified_commented = true", ())
@@ -601,7 +619,7 @@ async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
     await filing._label(writer, ref, False, issue)
     await asyncio.to_thread(filing._set, signature, issue_labeled=False)
     if issue.state != "open":
-        await own_edits.move(writer, ref, TODO)
+        await _move(writer, ref, TODO)
     await filing._comment(writer, ref, text)
     return Refiled()
 
@@ -627,13 +645,53 @@ async def _refile(
         record(events, signature, rules.FILED, state, why, goal)
 
 
+def _permission(problem: dict[str, Any], now: datetime) -> authorization.Permit | None:
+    """A merged change can await deployment. Only a fresh verification result can move its issue."""
+    with db.session() as conn, conn.transaction():
+        action = fix_feed.gate(conn, problem, now)
+        if action == "legacy":
+            return authorization.Permit(problem["signature"], action, None)
+        if action == "wait":
+            return None
+        candidates = [r for r in decision_store.load(conn).values() if r.signature == problem["signature"]]
+        if len(candidates) != 1:
+            return None
+        if action == "assess":
+            config = settings.current()
+            if filing.refusal(config):
+                return None
+            # Share the filing hold across overlapping sweeps. No tracker step can use this claim.
+            if not conn.execute(
+                "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
+                "AND (filing_since IS NULL OR filing_since < %s) RETURNING signature",
+                (now, problem["signature"], now - filing.FILING_HOLDS),
+            ).fetchone():
+                return None
+            return authorization.Permit(problem["signature"], action, candidates[0], config, now, problem)
+        return authorization.Permit(problem["signature"], action, candidates[0], verification=problem)
+
+
 async def _one(
     problem: dict[str, Any], tracker: Any, events: Any, host: code_hosts.CodeHost, now: datetime, through: Any
 ) -> None:
     signature, state = str(problem["signature"]), str(problem["state"])
     goal = str(problem.get("goal_id") or problem.get("goal_ended_id") or "") or None
+    permit = authorization.active()
+    legacy = permit is not None and permit.action == "legacy"
+    if permit and permit.action == "assess":
+        # A later pass must claim reopening separately, against the then-current clock and verdict.
+        try:
+            shown = await asyncio.to_thread(_shown, signature, now)
+            named = await asyncio.to_thread(filing.titles, [*shown["tasks"], *shown["goals"]])
+            await assess.checked(shown, named, events, now=now, closed=problem.get("verified_at"))
+        except filing.FilingError as err:
+            if err.sent:
+                raise
+        finally:
+            await asyncio.to_thread(filing._release, signature, now, None, tried=False)
+        return
     if state == rules.FIX_MERGED and problem.get("deployed_at") is None:
-        if now - problem["fix_merged_at"] >= STALE:
+        if legacy and now - problem["fix_merged_at"] >= STALE:
             await _refile(problem, tracker, events, now, state, stale_text(problem), goal)
             return
         try:
@@ -657,10 +715,17 @@ async def _one(
             deploy_assumed=found.assumed, fix_tries=0, fix_error=None,
         )  # fmt: skip
     deployed = problem.get("deployed_at")
-    if deployed is None:
+    if deployed is None or not permit:
         return
-    seen, first, last = await asyncio.to_thread(_after, signature, deployed)
-    if state in (rules.FIX_MERGED, rules.VERIFIED) and seen:
+    seen, first, last = (0, None, None)
+    if legacy:
+        seen, first, last = await asyncio.to_thread(_after, signature, deployed)
+    elif permit.action == "regress" and permit.record:
+        decision = permit.record.decision
+        seen = decision.sample.slow if decision.sample else 1
+        first = decision.sample.first_slow if decision.sample else decision.last_failure
+        last = decision.sample.last_slow if decision.sample else decision.last_failure
+    if state in (rules.FIX_MERGED, rules.VERIFIED) and (seen or permit.action == "regress"):
         # It came back after the deploy: a regression, which reopens the issue below. After an assumed deploy the fix
         # may not have been live, so the return is reported and not counted against it.
         counted = 0 if problem.get("deploy_assumed") else 1
@@ -671,26 +736,23 @@ async def _one(
             return
         record(events, signature, rules.REGRESSED, state, f"logged {seen} times after its fix was deployed", goal)
         state = rules.REGRESSED
-        problem.update(fix_tries=0, fix_error=None)
+        problem.update(state=state, fix_tries=0, fix_error=None)
     if state == rules.REGRESSED:
-        if problem.get("verified_at") is not None and not await _checked_back(problem, events, now, goal):
+        if legacy and problem.get("verified_at") is not None and not await _checked_back(problem, events, now, goal):
             # Its issue was closed when the fix was verified, and its check did not call the return a bug.
             return
         await _refile(problem, tracker, events, now, state, regressed_text(problem, seen, first, last), goal)
         return
     # Verified only once the sightings are read through its quiet day, so one not yet read is never missed.
-    if (
-        state == rules.FIX_MERGED
-        and now - deployed >= QUIET_FOR
-        and through is not None
-        and through >= deployed + QUIET_FOR
-    ):
+    quiet = legacy and now - deployed >= QUIET_FOR and through is not None and through >= deployed + QUIET_FOR
+    if state == rules.FIX_MERGED and (quiet or permit.action == "verify"):
         said = await _close(filing._by_ref(tracker, str(problem["issue_ref"])), problem)
         if await asyncio.to_thread(
             _update, signature, state, "state = %s, verified_at = %s, fix_tries = 0, fix_error = %s",
             (rules.VERIFIED, now, said or None),
         ):  # fmt: skip
-            record(events, signature, rules.VERIFIED, state, "24 quiet hours after its fix was deployed", goal)
+            why = "24 quiet hours after its fix was deployed" if legacy else "the deployed fix passed its checks"
+            record(events, signature, rules.VERIFIED, state, why, goal)
 
 
 def _shown(signature: str, now: datetime) -> dict[str, Any]:
@@ -723,6 +785,8 @@ def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:
     said once, not at every pass."""
     said = str(err) or "the tracker or the code host refused it"
     with db.session(autocommit=True) as conn:
+        if problem.get("issue_ref") in authorization.waiting(conn):
+            return
         conn.execute(
             "UPDATE planner.health_problem SET fix_tries = fix_tries + 1, fix_error = %s WHERE signature = %s",
             (said, signature),
@@ -743,11 +807,19 @@ async def advance(
     tried at the next pass."""
     now = now or datetime.now(UTC)
     found_host: code_hosts.CodeHost = host or code_hosts.of()
+    await filing.reconcile(tracker)
     due, through = await asyncio.to_thread(_due)
     for problem in due:
         signature = str(problem["signature"])
         try:
-            await _one(problem, tracker, events, found_host, now, through)
+            permit = await asyncio.to_thread(_permission, problem, now)
+            if permit:
+                with authorization.working(permit):
+                    await _one(problem, tracker, events, found_host, now, through)
+            elif problem["state"] == rules.FIX_MERGED and not problem.get("deployed_at"):
+                await _one(problem, tracker, events, found_host, now, through)
+        except authorization.Stale:
+            continue
         except (TrackerError, ValueError, outbound.Blocked, code_hosts.CodeHostError) as err:
             system = outside.classify(err)
             if system is None:

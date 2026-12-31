@@ -69,6 +69,12 @@ class WithOwn:
     async def ensure_label(self, repo: str, label: str) -> None:
         await self.primary.ensure_label(repo, label)
 
+    async def label_ready(self, repo: str, label: str) -> bool:
+        return await self.primary.label_ready(repo, label)
+
+    async def has_comment(self, ref: str, marker: str) -> bool:
+        return await self._of(ref).has_comment(ref, marker)
+
     async def create_issue(
         self, repo: str, title: str, body: str, labels: list[str], parent: str | None = None
     ) -> Issue:
@@ -241,6 +247,12 @@ class Trackers:
 
     async def ensure_label(self, repo: str, label: str) -> None:
         await self.for_repo(repo).ensure_label(repo, label)
+
+    async def label_ready(self, repo: str, label: str) -> bool:
+        return await self.for_repo(repo).label_ready(repo, label)
+
+    async def has_comment(self, ref: str, marker: str) -> bool:
+        return await self.for_ref(ref).has_comment(ref, marker)
 
     async def create_issue(
         self, repo: str, title: str, body: str, labels: list[str], parent: str | None = None

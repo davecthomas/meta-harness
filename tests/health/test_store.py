@@ -1,5 +1,6 @@
 """Each logged problem kept for a week, read from its events once each (VL-15200)."""
 
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -218,15 +219,21 @@ def test_an_old_writer_s_held_batch_proves_no_occurrence_at_delivery(conn, count
 def test_a_shutdown_three_days_later_and_a_retry_add_no_occurrence(conn) -> None:
     first, last = NOW - timedelta(days=3, minutes=1), NOW - timedelta(days=3)
     delivered = NOW - timedelta(minutes=5)
-    held = batch(1, 2, first, last)
-    held["time_utc"] = delivered.isoformat()
-    held["payload"].update(
-        held_since=first.isoformat(),
-        named=["t-111111111111", "t-222222222222"],
-        earlier_named=["t-111111111111"],
-        last_named=["t-222222222222"],
-    )
-    events = Events([held])
+    wall = [first.timestamp()]
+    sent: list[dict] = []
+
+    def emit(kind: str, payload: dict, **fields: object) -> None:
+        sent.append({"payload": payload, "source": "planner", "time_utc": delivered.isoformat(), **fields})
+
+    reporter = problems.Reporter("planner", emit, clock=lambda: 0, wall=lambda: wall[0])
+    reporter.emit(logging.LogRecord("logger", logging.WARNING, "p", 1, "lost %s", ("initial",), None))
+    reporter.emit(logging.LogRecord("logger", logging.WARNING, "p", 1, "lost %s", ("t-111111111111",), None))
+    wall[0] = last.timestamp()
+    reporter.emit(logging.LogRecord("logger", logging.WARNING, "p", 1, "lost %s", ("t-222222222222",), None))
+    wall[0] = delivered.timestamp()
+    reporter.close()
+    held = sent[1]
+    events = Events([{**held, "position": 1}])
     assert store.ingest(conn, events, now=NOW) == 1
     events.events.append({**held, "position": 2, "event_id": str(uuid.uuid4())})
     assert store.ingest(conn, events, now=NOW) == 1

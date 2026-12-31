@@ -2,13 +2,14 @@
 
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, kept
-from meta_harness.health import filing, rules, store
+from meta_harness.health import decision_store, decisions, filing, policy, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.health.settings import Settings
 from meta_harness.planner.service import create_app
@@ -85,6 +86,138 @@ def _moves(events: Events) -> list[dict]:
     return [payload for kind, payload in events.events if kind == "health_problem_changed"]
 
 
+@pytest.fixture
+def comparison(client: TestClient) -> Iterator[TestClient]:
+    now = datetime.now(UTC)
+    answer = policy.Decision(1, "active", "block", now, "high")
+    record = decisions.result(
+        "worker:build",
+        "worker",
+        "defect",
+        answer,
+        None,
+        now,
+        now + timedelta(minutes=1),
+        row={},
+        signature="sig-err",
+        filing="off",
+        blocked=("t-111111111111",),
+    )
+    [grouped] = decisions.grouped({record.key: record}, {})
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE planner.health_decision, planner.health_transition")
+        decision_store.save(conn, grouped, {}, None, live=False)
+        conn.execute("UPDATE planner.health_generation SET live=%s, completed_at=%s", (decisions.GENERATION, now))
+        _limit_passed()
+        try:
+            yield client
+        finally:
+            conn.execute("UPDATE planner.health_generation SET live='legacy', completed_at=NULL, complete_since=NULL")
+            conn.execute("TRUNCATE planner.health_decision, planner.health_transition")
+            _limit_passed()
+
+
+def test_the_current_selection_works_once_and_an_old_client_cannot_choose_for_it(comparison: TestClient) -> None:
+    [card] = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    assert card["freshness"] == "active" and card["attention"] is False
+    assert card["blocked"] == ["t-111111111111"]
+    url = "/v1/sysadmin/health/sig-err/dismiss"
+    dismissal = {"for": "day", "reason": "The team is checking it."}
+    assert comparison.post(url, headers=ROOT, json=dismissal).status_code == 409
+    body = {**dismissal, "selection": card["selection"]}
+    assert comparison.post(url, headers=ROOT, json=body).status_code == 200
+    assert comparison.post(url, headers=ROOT, json=body).status_code == 409
+
+
+def test_change_kind_uses_the_decision_the_operator_saw(comparison: TestClient) -> None:
+    [card] = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    assert "kind" in card["buttons"]
+    url = "/v1/sysadmin/health/sig-err/kind"
+    body = {"kind": "setup", "selection": card["selection"]}
+    assert comparison.put(url, headers=ROOT, json=body).status_code == 200
+    assert comparison.put(url, headers=ROOT, json=body).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("method", "action", "fields"),
+    [
+        ("POST", "dismiss", {"for": "day", "reason": "Checking the worker."}),
+        ("POST", "undismiss", {}),
+        ("PUT", "kind", {"kind": "setup"}),
+    ],
+)
+def test_a_signature_shared_with_an_unselected_service_cannot_change_either_problem(
+    comparison: TestClient, method: str, action: str, fields: dict[str, str]
+) -> None:
+    path = "/v1/sysadmin/health"
+    with db.connect(autocommit=True) as conn:
+        worker = decision_store.load(conn)["worker:build"]
+        if action == "undismiss":
+            store.dismiss(conn, worker.signature, "good", "Known issue", "root@example.com")
+            worker = replace(worker, dismissed=True)
+            decision_store.save(conn, worker, {}, None, live=False)
+        [card] = comparison.get(path, headers=ROOT).json()["problems"]
+        assert action in card["buttons"]
+        planner = replace(
+            worker, key="planner:build", source="planner", episode=uuid.uuid4(), members=("planner:build",)
+        )
+        decision_store.save(conn, planner, {}, None, live=False)
+        before = store._row(conn, worker.signature)
+        response = comparison.request(
+            method, f"{path}/sig-err/{action}", headers=ROOT, json={**fields, "selection": card["selection"]}
+        )
+        assert response.status_code == 409
+        assert store._row(conn, worker.signature) == before
+        assert decision_store.load(conn) == {worker.key: worker, planner.key: planner}
+
+
+def test_a_scoped_choice_cannot_follow_a_legacy_alias(comparison: TestClient) -> None:
+    path = "/v1/sysadmin/health"
+    [card] = comparison.get(path, headers=ROOT).json()["problems"]
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.health_sighting WHERE signature='sig-err'")
+        conn.execute(
+            "UPDATE planner.health_problem SET signature='replacement', split_from='sig-err' WHERE signature='sig-err'"
+        )
+        response = comparison.put(
+            f"{path}/sig-err/kind", headers=ROOT, json={"kind": "setup", "selection": card["selection"]}
+        )
+        assert response.status_code == 404
+        assert store._row(conn, "replacement")["kind_chosen"] is None
+
+
+def test_an_empty_brief_reports_missing_coverage_without_naming_a_problem(comparison: TestClient) -> None:
+    url = "/v1/sysadmin/health-brief"
+    user = _as("pat@example.com", "user")
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.health_generation SET completed_at=now()-interval '2 minutes', complete_since=now()"
+        )
+        assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": True}
+        conn.execute("TRUNCATE planner.health_decision")
+        conn.execute("UPDATE planner.health_generation SET completed_at=now(), complete_since=NULL")
+        assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": True}
+        conn.execute("UPDATE planner.health_generation SET complete_since=now()")
+        assert comparison.get(url, headers=user).json() == {"lines": [], "incomplete": False}
+
+
+def test_a_stalled_pass_removes_actions_even_without_an_event(comparison: TestClient) -> None:
+    [before] = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.health_generation SET completed_at=now()-interval '2 minutes'")
+    cards = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    assert [p["freshness"] for p in cards] == ["unknown", "unknown"]
+    after = next(p for p in cards if p["signature"] == "sig-err")
+    assert after["last_known"]["priority"] == "high" and not after["attention"]
+    assert after["buttons"] == ["open_logs"]
+    assert (
+        comparison.post(
+            "/v1/sysadmin/health/sig-err/dismiss", headers=ROOT, json={"for": "day", "selection": before["selection"]}
+        ).status_code
+        == 409
+    )
+
+
 def test_only_a_sysadmin_reads_or_changes_the_problems(client: TestClient) -> None:
     ana = _as("ana@example.com")
     assert client.get("/v1/sysadmin/health", headers=ana).status_code == 403
@@ -135,6 +268,30 @@ def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_a
     assert err["message"] == "could not write the update" and found["titles"] == {}
     # Why summaries wait, as the last sweep recorded it: nothing here.
     assert found["summaries_wait"] == {"why": "", "config": ""}
+
+
+def test_the_health_page_and_preview_ignore_deploy_noise_for_priority_but_keep_history(client: TestClient) -> None:
+    # The seeded problem spans two hours ago through one hour ago. Only the last record is outside the restart.
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at) "
+            "SELECT 'mixed', 'abc', first_seen, first_seen + interval '1 minute' "
+            "FROM planner.health_problem WHERE signature = 'sig-err'"
+        )
+        conn.execute("UPDATE planner.health_sighting SET count = 1 WHERE signature = 'sig-err'")
+        conn.execute(
+            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count) "
+            "SELECT signature, -1, first_seen, service, level, 19 FROM planner.health_problem WHERE signature = 'sig-err'"
+        )
+        store.refresh(conn)
+
+    page = client.get("/v1/sysadmin/health", headers=ROOT).json()
+    row = next(p for p in page["problems"] if p["signature"] == "sig-err")
+    assert (row["priority"], row["counts"]["day"]) == (rules.NORMAL, 20)
+    preview = "/v1/sysadmin/health-preview?spread=3&hours=6&per_day="
+    assert client.get(preview + "2", headers=ROOT).json()["high"] == []
+    [high] = client.get(preview + "1", headers=ROOT).json()["high"]
+    assert (high["signature"], high["high_now"]) == ("sig-err", False)
 
 
 def test_the_page_finds_a_problem_by_the_titles_of_what_it_names(client: TestClient) -> None:

@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { streamIs } from "../../data";
+import { changed, streamIs } from "../../data";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
@@ -15,6 +16,10 @@ import { timeOrDay } from "../../display";
 afterEach(() => vi.unstubAllGlobals());
 
 const NOW = "2026-12-04T10:00:00Z";
+const selection = [
+  { generation: "trial", key: "worker:write", episode: "b", revision: 7 },
+  { generation: "trial", key: "planner:write", episode: "a", revision: 2 },
+];
 const problem = (more: Partial<HealthProblem>): HealthProblem => ({
   signature: "sig-a", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-073fb2a27c1c reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested",
@@ -43,7 +48,8 @@ const LIST: HealthList = {
 const FINE = { good: true, at: NOW, says: "", signature: "" };
 const EVENTS: HealthEvents = { arrival: { ...FINE, seconds: 0.3 }, loss: FINE, changes: FINE, passes: [] };
 
-function serve(sent: { url: string; method: string; body: unknown }[], list: () => HealthList, refuse = false, watching = "g-1") {
+type Sent = { url: string; method: string; body: unknown };
+function serve(sent: Sent[], list: () => HealthList, refuse = false, watching = "g-1") {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     if (method !== "GET") sent.push({ url, method, body: JSON.parse(String(init?.body ?? "null")) });
@@ -145,6 +151,44 @@ test("a refused dismissal says why in the dialog, and nothing on the page change
   expect((await within(dialog).findByTestId("confirm-failed")).textContent).toContain("a dismissal needs a reason");
 });
 
+test("dismissal sends the entire group as shown, in the planner's order", async () => {
+  const sent: Sent[] = [];
+  serve(sent, () => ({ ...LIST, problems: [problem({ freshness: "active", buttons: ["dismiss"], selection })] }));
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Why"), { target: { value: "Waiting on a fix" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Dismiss" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/dismiss", method: "POST", body: { for: "week", reason: "Waiting on a fix", selection } }]));
+});
+
+test("an open dismissal never switches to a new selection on refresh", async () => {
+  const sent: Sent[] = [];
+  let members = selection;
+  serve(sent, () => ({ ...LIST, problems: [problem({ freshness: "active", buttons: ["dismiss"], selection: members })] }));
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+  await screen.findByRole("dialog");
+  members = selection.slice(1);
+  await act(() => changed({ kinds: ["health"] }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  expect(sent).toEqual([]);
+});
+
+test.each([
+  ["file_issue", "File issue", "file"],
+  ["send", "Send to the self-healing goal", "send"],
+  ["undismiss", "Undo dismissal", "undismiss"],
+] as const)("%s sends the decision the card shows", async (button, label, path) => {
+  const sent: Sent[] = [];
+  const single = selection.slice(1);
+  serve(sent, () => ({ ...LIST, problems: [problem({ freshness: "active", buttons: [button], selection: single })] }));
+  draw();
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  await waitFor(() => expect(sent).toEqual([{ url: `/v1/sysadmin/health/sig-a/${path}`, method: "POST", body: { selection: single } }]));
+});
+
 // Opens a card's "..." menu and returns its kind items: that menu's own, since another card's may still be closing.
 async function kindItems(card: HTMLElement): Promise<HTMLElement[]> {
   const more = within(card).getByRole("button", { name: /^More for the / });
@@ -186,6 +230,14 @@ test("picking the rules' own kind pins it, and a chosen kind is given back to th
   const work = within(screen.getByTestId("health-work")).getByTestId("health-problem");
   await pick(work, "As the rules decide");
   await waitFor(() => expect(sent.at(-1)).toEqual({ url: "/v1/sysadmin/health/sig-work/kind", method: "PUT", body: { kind: null } }));
+});
+
+test("the planner offers Change kind explicitly on decision rows and gets the exact selection", async () => {
+  const sent: Sent[] = [];
+  serve(sent, () => ({ ...LIST, problems: [problem({ freshness: "active", buttons: ["kind"], selection })] }));
+  draw();
+  await pick(await screen.findByTestId("health-problem"), "Setup");
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/kind", method: "PUT", body: { kind: "setup", selection } }]));
 });
 
 test("a dismissal can be undone and older problems can be shown and hidden", async () => {
@@ -622,6 +674,64 @@ test("an expired problem alone leaves nothing open without claiming it was dismi
   expect(screen.getByRole("radio", { name: "Expired 1" })).toBeTruthy();
 });
 
+test("Unknown and Watching stay open without an active priority, while Expired keeps the planner's reason", async () => {
+  const idle = { applies: false, priority: null, buttons: [], peak_priority: "high" };
+  serve([], () => ({ ...LIST, problems: [
+    problem({ ...idle, signature: "lost", freshness: "unknown", freshness_reason: "Reports stopped.", last_known: { status: "active", priority: "normal", end: NOW } }),
+    problem({ ...idle, signature: "watch", freshness: "watching" }),
+    problem({ ...idle, signature: "old", freshness: "expired", freshness_reason: "The latest checks passed." }),
+    problem({ signature: "block", freshness: "active", priority: "critical", pattern: true, buttons: [], selection }),
+  ] }));
+  draw("/sysadmin/health");
+  expect((await screen.findByTestId("health-calm")).textContent).not.toContain("Nothing needs attention");
+  fireEvent.click(screen.getByRole("radio", { name: "All open 3" }));
+  expect(signatures()).toEqual(["lost", "watch", "block"]);
+  const [lost, watch, block] = screen.getAllByTestId("health-problem");
+  expect(lost.textContent).toContain("Unknown");
+  expect(lost.textContent).toContain("Reports stopped.");
+  expect(lost.textContent).toContain("Last known status: active (normal priority)");
+  expect(lost.textContent).toContain("Peak priority: high");
+  expect(lost.textContent).not.toContain("No longer applies");
+  expect(watch.textContent).toContain("Watching");
+  expect(block.textContent).toContain("Critical priority");
+  expect(block.textContent).not.toContain("Press File issue");
+  expect(within(block).queryByRole("button", { name: /More for/ })).toBeNull();
+  expect(screen.getByRole("radio", { name: "High 1" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Expired 1" }));
+  expect(signatures()).toEqual(["old"]);
+  expect(screen.getByText("The latest checks passed.")).toBeTruthy();
+  expect(screen.getByText("Peak priority: high")).toBeTruthy();
+});
+
+test("a silent stall replaces old actions and attention without waiting for an event", async () => {
+  fakeTime();
+  let row = problem({ freshness: "active", attention: true, selection });
+  serve([], () => ({ ...LIST, problems: [row] }));
+  act(() => streamIs(true));
+  draw();
+  await pass(10);
+  expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+  row = problem({ freshness: "unknown", freshness_reason: "The last check is overdue.", applies: false, buttons: [], selection });
+  await pass(60_000);
+  expect(screen.getByText("Unknown")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Needs attention 0" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  expect(screen.queryByText("High priority")).toBeNull();
+});
+
+test("a failed refresh labels the last list as out of date, not an all-clear", async () => {
+  serve([], () => LIST);
+  draw("/sysadmin/health");
+  await screen.findByTestId("health-calm");
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "The read failed." }), { status: 409 })));
+  await act(() => changed({ kinds: ["health"] }));
+  expect(screen.getByText("The list may be out of date.")).toBeTruthy();
+  expect(screen.queryByTestId("health-calm")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "All open 3" }));
+  expect(signatures()).toEqual(["sig-a", "sig-setup", "sig-work"]);
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
 test("with every problem dismissed the page says so, and offers no empty view", async () => {
   serve([], () => ({ ...MIXED, problems: [MIXED.problems[3]] }));
   draw("/sysadmin/health");
@@ -650,6 +760,19 @@ test("the search and filters narrow the quiet problems too", async () => {
   fireEvent.change(screen.getByRole("textbox", { name: "Search problems" }), { target: { value: "webhook" } });
   fireEvent.click(await within(fold).findByRole("button", { name: "Show 1 older problem" }));
   expect(signatures()).toEqual(["sig-q2"]);
+});
+
+test("older expired decisions count in Expired and stay folded outside All open", async () => {
+  const old = problem({ signature: "old", freshness: "expired", freshness_reason: "No further traffic.", buttons: [] });
+  serve([], () => ({ ...LIST, quiet: [old] }));
+  draw("/sysadmin/health?view=open");
+  await screen.findByRole("radio", { name: "All open 3" });
+  expect(screen.queryByTestId("health-quiet")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Expired 1" }));
+  expect(screen.queryByTestId("health-no-match")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show 1 older problem" }));
+  expect(signatures()).toEqual(["old"]);
+  expect(screen.getByText("No further traffic.")).toBeTruthy();
 });
 
 test("a view is a step Back undoes, the search's first keystroke another, and its typing no more", async () => {
@@ -984,6 +1107,18 @@ test("a cause's card says what is wrong and what to do, and lists every line tha
   expect(places[1].textContent).toContain("3 in the last week");
   // Each line opens its own logs.
   expect(within(places[1]).getByTestId("health-open-logs").getAttribute("href")).toContain(encodeURIComponent("the log of a failed check could not be read"));
+});
+
+test("a check without a matching log does not borrow another service's log link", async () => {
+  const logged = CAUSE.places![0];
+  const checked = { ...logged, service: "tasks", message: "Problem reported by tasks", search: "" };
+  serve([], () => ({ ...LIST, problems: [{ ...CAUSE, places: [logged, checked] }] }));
+  draw();
+  const card = await screen.findByTestId("health-problem");
+  fireEvent.click(within(card).getByRole("button", { name: "Technical details: logged in 2 places" }));
+  const [worker, tasks] = within(card).getAllByTestId("health-place");
+  expect(within(worker).getByRole("link", { name: "Open logs" })).toBeTruthy();
+  expect(within(tasks).queryByRole("link", { name: "Open logs" })).toBeNull();
 });
 
 test("dismissing a cause's card is one press, and says it covers every place that logged it", async () => {

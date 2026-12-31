@@ -453,6 +453,57 @@ test("a click on a Needs you notification opens the item's link", async () => {
   await waitFor(() => expect(screen.getByTestId("where").textContent).toBe("/tasks/t-2"));
 });
 
+test("a regrouped health decision changes the Inbox without notifying, while a new merge still notifies", async () => {
+  Shown.all = [];
+  vi.stubGlobal("Notification", Shown);
+  const selection = [{ generation: "trial", key: "worker:failure", episode: "a", revision: 7 }];
+  const problem = { ...need, key: "check_health:one", task_id: "", action: "check_health", asks: "Check", title: "Health", selection };
+  let needs: unknown[] = [problem];
+  serve((url) => {
+    if (url === "/v1/needs") return respond({ needs });
+    if (url === "/v1/me/settings") return respond({ notifications: true });
+  });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Needs you, 1 items" }));
+  needs = [{ ...problem, key: "check_health:group" }, need];
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(screen.getByTestId("inbox-check_health:group")).toBeTruthy();
+  expect(Shown.all.map((n) => n.options.body)).toEqual(["Merge: CSV export"]);
+});
+
+test("only a new health notification ID notifies, even if the list key changes or the item returns", async () => {
+  Shown.all = [];
+  vi.stubGlobal("Notification", Shown);
+  const health = { ...started, kind: "health", key: "group", notify: true, notification_id: "first" };
+  let informs: unknown[] = [];
+  serve((url) => {
+    if (url === "/v1/needs") return respond({ needs: [need], informs });
+    if (url === "/v1/me/settings") return respond({ notifications: true });
+  });
+  render(<MantineProvider theme={theme} env="test"><Notifications /><MemoryRouter><Inbox /></MemoryRouter></MantineProvider>);
+  await screen.findByRole("button", { name: "Needs you, 1 items" });
+  informs = [{ ...health, notification_id: undefined }];
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(Shown.all).toHaveLength(0);
+  expect(screen.queryByTestId("notice-informs-group")).toBeNull();
+  informs = [health];
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(Shown.all).toHaveLength(1);
+  expect(await screen.findByTestId("notice-informs-group")).toBeTruthy();
+  informs = [{ ...health, key: "regrouped" }];
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(Shown.all).toHaveLength(1);
+  informs = [];
+  await act(() => changed({ kinds: ["needs"] }));
+  await waitFor(() => expect(screen.queryByTestId("notice-informs-group")).toBeNull());
+  informs = [health];
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(Shown.all).toHaveLength(1);
+  informs = [{ ...health, notification_id: "escalated" }];
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(Shown.all).toHaveLength(2);
+});
+
 test("with the switch off or no permission, a met goal shows nothing", async () => {
   for (const [on, permission] of [[false, "granted"], [true, "denied"]] as const) {
     Shown.all = [];

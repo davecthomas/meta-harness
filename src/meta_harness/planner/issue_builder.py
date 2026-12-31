@@ -62,13 +62,26 @@ import asyncio
 import logging
 import math
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from meta_harness import ai, errors, issue_text, logins, outbound, retrying, spend
+from meta_harness.health import authorization, settings as health_settings
 from meta_harness.outbound import credentials
-from meta_harness.planner import assignees, completing, copies, filings, muxxy_devs, own_edits, ready, sizing, splits
+from meta_harness.planner import (
+    assignees,
+    completing,
+    copies,
+    filings,
+    goal_types,
+    muxxy_devs,
+    own_edits,
+    ready,
+    sizing,
+    splits,
+)
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service import provenance, writing
 from meta_harness.trackers.base import TrackerError, has_section, with_section
@@ -189,6 +202,17 @@ def part_key(key: str, place: int) -> str:
     return f"{key}:part {place + 1}"
 
 
+async def _permit(draft: Draft) -> authorization.Permit | None:
+    """Carry the original issue's authorization through intake and any further split."""
+    parent = draft.split_from or draft.ref
+    health = health_settings.LABEL in draft.labels or goal_types.is_self_healing(draft.goal or {})
+    if parent:
+        return await asyncio.to_thread(filings.permit_for, parent, health=health)
+    if health and not authorization.active() and not await asyncio.to_thread(authorization.legacy):
+        raise authorization.Stale()
+    return authorization.active()
+
+
 async def write(draft: Draft, writer: Any, events: Any, filed: Filed | None = None) -> Written:
     """Files the draft's issue in WRITER's tracker, once for its key, complete, sized and ready to pick up: one
     issue, or the parts the draft was split into when it was too large for one run. FILED: what the creator records
@@ -207,8 +231,11 @@ async def write(draft: Draft, writer: Any, events: Any, filed: Filed | None = No
         Exception: Whatever FILED raises.
     """
     # Before anything is made or paid for. GitHub and Muxxy's own tracker have no statuses: an open issue is ready.
-    await ready.chosen(writer)
-    return await _write(draft, writer, events, filed)
+    permit = await _permit(draft)
+    with authorization.working(permit) if permit else nullcontext():
+        await authorization.before(draft.key)
+        await ready.chosen(writer)
+        return await _write(draft, writer, events, filed)
 
 
 @dataclass(frozen=True)
@@ -248,9 +275,11 @@ async def _write(
         if ready.parts:
             split.append(ready)
             return None
+        await authorization.before(draft.key)
         body = await outbound.prepare(
             ready.body, outbound.Context(where, outbound.BODY, draft.written, signed, redact=draft.redact)
         )
+        await authorization.before(draft.key)
         title = await outbound.prepare(
             draft.title, outbound.Context(where, outbound.TITLE, draft.title_written, redact=draft.redact)
         )
@@ -258,14 +287,24 @@ async def _write(
             # What the sweep compares the issue with once a goal takes it in: the words as the tracker has them.
             words = [str(title), str(body)]
             if where == outbound.GITHUB:
+                await authorization.before(draft.key)
                 words = await logins.on_repo(draft.repo, words)
             written = {**ready.sized, filings.WRITTEN_WORDS: copies.words_hash(*words)}
             await asyncio.to_thread(filings.keep, draft.key, sizing=written)
-        if draft.epic:
-            issue = await writer.create_epic(draft.repo, title, body, labels)
-        else:
-            under = {"parent": draft.parent} if draft.parent else {}
-            issue = await writer.create_issue(draft.repo, title, body, labels, **under)
+        await authorization.before(draft.key)
+        if not await authorization.start(draft.key, "create"):
+            raise authorization.Stale()
+        try:
+            if draft.epic:
+                issue = await writer.create_epic(draft.repo, title, body, labels)
+            else:
+                under = {"parent": draft.parent} if draft.parent else {}
+                issue = await writer.create_issue(draft.repo, title, body, labels, **under)
+        except TrackerError as err:
+            # A lost answer stays pending until filings.once finds the issue by its mark.
+            if not err.retryable:
+                await authorization.finish(draft.key, "create", done=False)
+            raise
         new = True
         return issue
 
@@ -283,17 +322,28 @@ async def _write(
     )
     if issue is None:
         return await _write_parts(draft, split[0], writer, events, filed)
+    try:
+        await authorization.before(draft.key)
+    except authorization.Stale:
+        # The filing and its lineage are durable. Keep the result without starting another step.
+        return Written((issue,), (filings.Settled(),))
     if new or await asyncio.to_thread(muxxy_devs.kept, issue.ref) is None:
         # Before any goal is told of it: who wrote the words it holds decides who approves the change that comes of it.
+        await authorization.before(draft.key)
         await muxxy_devs.keep_filed(issue.ref, draft.goal_id, draft.split_from or draft.ref, writer)
     if filed is not None:
+        await authorization.before(draft.key)
         await filed(issue, part)
-    if draft.epic or getattr(issue, "state", "open") != "open":
+    permit = authorization.active()
+    if draft.epic or getattr(issue, "state", "open") != "open" or (permit and permit.record and issue.in_progress):
         return Written((issue,), (filings.Settled(),))
     settled = await filings.settle(writer, issue.ref, "" if draft.goal is not None else draft.assignee, found=not new)
     _said(issue.ref, settled)
     if draft.goal is not None:
-        await assignees.assign_new(draft.goal, writer, issue.ref, events, draft.by or "planner")
+        await authorization.before(draft.key)
+        if await authorization.start(issue.ref, "goal-assign"):
+            assigned = await assignees.assign_new(draft.goal, writer, issue.ref, events, draft.by or "planner")
+            await authorization.finish(issue.ref, "goal-assign", done=assigned)
     return Written((issue,), (settled,))
 
 
@@ -306,6 +356,7 @@ async def _write_parts(draft: Draft, made: _Made, writer: Any, events: Any, file
     issues: list[Any] = []
     settled: list[filings.Settled] = []
     for place, one in enumerate(made.parts):
+        await authorization.before(draft.key)
         refs = [issue.ref for issue in issues]
         own, named = splits.take_depends(one["body"])
         if place == len(made.parts) - 1:
@@ -429,11 +480,27 @@ async def take_in(
             from there.
         outbound.Blocked: A text could not be checked for credentials.
     """
+    permit = await _permit(draft)
+    with authorization.working(permit) if permit else nullcontext():
+        return await _take_in(draft, writer, events, filed, sizer, claim, complete)
+
+
+async def _take_in(
+    draft: Draft,
+    writer: Any,
+    events: Any,
+    filed: Filed,
+    sizer: sizing.Sizer | None,
+    claim: Callable[[], Awaitable[bool]] | None,
+    complete: bool,
+) -> TakenIn:
+    await authorization.before(draft.key)
     await asyncio.to_thread(filings.begin, draft.key, draft.repo, draft.goal_id)
     kept = await _kept(draft.key)
     where = outbound.destination_of(getattr(writer, "scheme", "") or draft.where or "github")
     if (split := kept.values["drafted"].get(SPLIT)) and split.get("filing") and not split.get("filed"):
         # Its parts began to be filed: the rest are filed as they were made.
+        await authorization.before(draft.key)
         if claim is None or not await claim():
             return TakenIn()
         return TakenIn(parts=await _file_split(draft, split, kept, writer, events, filed))
@@ -446,6 +513,7 @@ async def take_in(
         except Incomplete as err:
             unsplit = err
         else:
+            await authorization.before(draft.key)
             if await claim():
                 await _filing(kept)
                 parts = await _file_split(draft, kept.values["drafted"][SPLIT], kept, writer, events, filed)
@@ -526,9 +594,12 @@ async def write_sections(
     async with own_edits.edit(writer, ref, source) as issue:
         for heading, text in sections:
             title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
+            await authorization.before()
             said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)
+            await authorization.before()
             await issue.add_section(title, said)
             added.append(heading)
+    await authorization.before()
     await writer.mark(ref)
     return added
 
@@ -598,6 +669,7 @@ async def _drafted(
             failed["reason"],
             False,
         )
+    await authorization.before(draft.key)
     try:
         with spend.recorded_on("issue_fix_drafted"):
             drafted = await completing.complete(
@@ -617,6 +689,8 @@ async def _drafted(
     for part, said in drafted.items():
         # A model's words get the writing pass. A draft of a model's words gets it as a whole when it is prepared.
         generated = draft.written == outbound.GENERATED
+        if not generated:
+            await authorization.before(draft.key)
         parts[part] = said if generated else str(await checked(said, where, draft.goal_id, events))
     await kept.keep(drafted={**kept.values["drafted"], **parts}, not_completed=None)
     return parts
@@ -646,6 +720,7 @@ async def _sized(
             raise _not_filed(
                 name, _unsized(failed["reason"]), failed["do"], failed["next_at"], now, SIZE, failed["reason"], False
             )
+        await authorization.before(draft.key)
         try:
             sized = await (sizer or sizing.size_issue)(issue)
         except Exception as err:  # noqa: BLE001 - the draft is not filed, and its creator tries again later
@@ -736,6 +811,7 @@ async def _drafted_split(draft: Draft, body: str, sized: dict[str, Any], kept: _
     issue = _for_model(draft, splits.take_depends(body)[0])
     # A part names the issue it was split from; a draft never filed has no ref, so its part names its title.
     origin = splits.origin_of(draft.ref) if draft.ref else splits.origin_line(draft.title)
+    await authorization.before(draft.key)
     try:
         with spend.recorded_on("split_drafted"):
             drafts, model, cost = await splits.draft(issue, list(sized.get("split") or []), origin=origin)

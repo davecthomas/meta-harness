@@ -41,6 +41,7 @@ from meta_harness.run_service.shared import (
     RouteRequest,
     RouteResult,
     RunTaskInput,
+    StatusReceipt,
     TaskSpec,
     TaskStatusRequest,
 )
@@ -175,9 +176,9 @@ class Script:
             )
 
         @activity.defn(name="set_task_status")
-        async def set_task_status(request: TaskStatusRequest) -> str:
+        async def set_task_status(request: TaskStatusRequest) -> StatusReceipt:
             self.statuses.append(request)
-            return request.status
+            return StatusReceipt(0, 40 + len(self.statuses))
 
         @activity.defn(name="record_route")
         async def record_route(record: RouteRecord) -> None:
@@ -315,6 +316,12 @@ async def test_a_stop_says_which_permission_the_github_app_lacked(env, step, kin
     end = script.statuses[-1]
     assert (end.status, end.reason_kind, end.reason_facts["cause"]) == ("failed", kind, "GrantMissing")
     assert end.reason_facts["permissions"] == {"workflows": "write"}
+    assert "_health_failure" not in end.reason_facts
+    assert end.attempt == 0 and end.status_revision == 39 + len(script.statuses)
+    assert end.health_failure["cause"] == "GrantMissing"
+    assert end.health_failure["final_attempt"] == 1
+    assert end.health_failure["scoped_key"].startswith("worker:")
+    assert uuid.UUID(end.health_failure["failure_id"])
 
 
 async def test_a_used_up_tier_escalates_once_with_the_higher_tier_thinking_and_timeout(env):

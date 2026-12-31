@@ -1086,10 +1086,13 @@ class JiraTracker:
                 break
         return found
 
+    async def label_ready(self, repo: str, label: str) -> bool:
+        return bool(label and not re.search(r"\s", label))
+
     async def ensure_label(self, repo: str, label: str) -> None:
         """Jira makes a label when an issue first carries it, so there is nothing to create; a label Jira could
         not hold is refused here, before any issue is made."""
-        if not label or re.search(r"\s", label):
+        if not await self.label_ready(repo, label):
             raise TrackerSettingError(
                 f"a Jira label has no spaces, and the goal's label is {label!r}: change the goal's label to one "
                 "without spaces"
@@ -1180,6 +1183,17 @@ class JiraTracker:
                 extra={"problem": "outside"},
             )
             return self._issue({"key": key, "fields": fields})
+
+    async def has_comment(self, ref: str, marker: str) -> bool:
+        key, start = parse_ref(ref), 0
+        while True:
+            page = await self._call("GET", f"/issue/{key}/comment", params={"startAt": start, "maxResults": PAGE})
+            batch = page["comments"]
+            if any(marker in (item.get("body") or "").splitlines() for item in batch):
+                return True
+            start += len(batch)
+            if not batch or start >= page["total"]:
+                return False
 
     async def comment(self, ref: str, body: str) -> str:
         outbound.require(body, "a comment on an issue", outbound.JIRA)

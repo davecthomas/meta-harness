@@ -425,12 +425,12 @@ HEALTH_KEPT_SECONDS = 60.0
 
 def _health_needs() -> list[dict]:
     """System health's needs, read from its rows and settings. The caller keeps them."""
-    from meta_harness.health import filing as health_filing
+    from meta_harness.health import filing as health_filing, presentation
     from meta_harness.health import settings as health_settings
     from meta_harness.health import store as health_store
 
     with db.session(autocommit=True) as conn:
-        rows = health_store.listed(conn)
+        rows = presentation.listed(conn, health_store.listed(conn))
     try:
         how = health_filing.mode(health_settings.current())
     except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off
@@ -441,6 +441,17 @@ def _health_needs() -> list[dict]:
         )
         how = health_filing.OFF
     return actions.for_health(rows, how)
+
+
+def _health_seconds(needs: list[dict]) -> float:
+    """Do not let a cached ask outlive its decision when an event goes missing."""
+    now = datetime.now(UTC)
+    remaining = [
+        (datetime.fromisoformat(item["valid_until"]) - now).total_seconds()
+        for item in needs
+        if item.get("selection") and item.get("valid_until")
+    ]
+    return max(0.0, min([HEALTH_KEPT_SECONDS, *remaining]))
 
 
 def health_part() -> list[dict]:
@@ -455,7 +466,7 @@ def health_part() -> list[dict]:
                 kept.audience(access_levels.ADMIN, ""),
                 lambda: (_health_needs(), True),
                 kinds=HEALTH_KINDS,
-                seconds=HEALTH_KEPT_SECONDS,
+                seconds=_health_seconds,
             )
         ]
     except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
@@ -571,7 +582,13 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             found += [{**need, "goal": ""} for need in actions.for_task(task)]
     if events is not None:
         try:
-            found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
+            reports = settings_reports(events)
+            if any(r.get("defaulted") for r in reports) and owners.changes_area(access_levels.HEALTH):
+                from meta_harness.health import presentation
+
+                with db.session() as conn:
+                    reports = presentation.unrelated_settings(conn, reports)
+            found += [{**need, "goal": ""} for need in actions.for_settings(reports)]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
             _missed("settings reports")
             log.warning("could not read the services' settings reports: %s", err, extra={"problem": "outside"})
@@ -810,19 +827,22 @@ def informing(events: Any, who: str) -> list[dict]:
     where a warning would be reported, and the sysadmin's needs already say it cannot be read (check_events)."""
     if events is None or owners.asking() is None or not owners.reads_area(access_levels.INFORMS):
         return []
+    recipient = who.strip().lower()
     try:
-        found = [
-            {**item, "said": plain_words.stated(item["what"])} for item in informs.gather(events, who.strip().lower())
-        ]
+        found = informs.gather(events, recipient)
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         if not _informs_down.is_set():
             _informs_down.set()
             log.info("what informs a sysadmin could not be read, and is read again: %s: %s", type(err).__name__, err)
-        return []
-    if _informs_down.is_set():
-        _informs_down.clear()
-        log.info("what informs a sysadmin is read again")
-    return found
+        try:
+            found = informs.health(recipient)
+        except Exception:  # noqa: BLE001 - the needs must still be served when storage fails too
+            return []
+    else:
+        if _informs_down.is_set():
+            _informs_down.clear()
+            log.info("what informs a sysadmin is read again")
+    return [{**item, "said": plain_words.stated(item["what"])} for item in found]
 
 
 # The list as each person was last served it (served). Every open tab reads the list again after a change, so the
@@ -841,12 +861,15 @@ def served(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
     who = owners.asking() or ""
     # The window of WATCH_SECONDS the read falls in: an answer built in an earlier one is never served.
     window = int(time.monotonic() // WATCH_SECONDS)
-    return _served_answers.answer(
+    answer = _served_answers.answer(
         ("needs", who, window),
         kept.audience(owners.asking_role(), who),
         functools.partial(_built, tasks, events),
         kinds=SERVED_KINDS,
     )
+    if _health_seconds(answer[0]) <= 0:
+        return gather_both(tasks, events)
+    return answer
 
 
 def _built(tasks: Any, events: Any) -> tuple[tuple[list[dict], list[dict]], bool]:

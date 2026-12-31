@@ -23,7 +23,7 @@ import { useData } from "../../data";
 export function HealthPage() {
   usePageTitle("Muxxy Health");
   const access = useAccess();
-  const { data: list, error, refreshing } = useData(api.health());
+  const { data: list, error, more, refreshing } = useData(api.health());
   // The deployed commit, for a link to the line that logged a problem.
   const commit = useData(api.version()).data?.commit ?? null;
   const [showQuiet, setShowQuiet] = useState(false);
@@ -40,9 +40,9 @@ export function HealthPage() {
   const problems = list?.problems ?? [];
   const quiet = list?.quiet ?? [];
   const showing = shown(problems, filters, titles);
-  // Quiet problems are folded apart from the views, and the search and filters narrow them too.
+  // The planner can put older expired decisions in the fold. They still count in their views.
   const quietShowing = quietShown(quiet, filters, titles);
-  const counted = counts(problems, filters, titles);
+  const counted = counts([...problems, ...quiet.filter((p) => p.freshness)], filters, titles);
   const services = [...new Set([...problems, ...quiet].flatMap(servicesOf))].sort();
   // A search's first keystroke is a step Back undoes, and the rest of its typing replaces that step; every other
   // choice is a step of its own.
@@ -58,13 +58,17 @@ export function HealthPage() {
   const groups = kinds.map((kind) => ({ kind, rows: showing.filter((p) => p.kind === kind) })).filter((g) => g.rows.length);
   // Nothing needs attention, with nothing else narrowing the list: what is open is one press away, when any is.
   const calm = filters.view === "attention" && isDefault({ ...filters, view: DEFAULTS.view }) && !showing.length;
-  const card = (problem: HealthProblem) => <HealthCard key={problem.signature} problem={problem} list={list!} commit={commit} />;
+  const unknown = problems.some((p) => p.freshness === "unknown");
+  // An open dismissal or kind menu must not transfer to a different decision on refresh.
+  const card = (problem: HealthProblem) => (
+    <HealthCard key={JSON.stringify([problem.signature, problem.selection])} problem={problem} list={list!} commit={commit} stale={!!error} />
+  );
 
   // A Muxxy dev reads every problem, and the cards draw none of the buttons that change one (access.ts Holds).
   return (
     <Holds area="health">
       <PageHeader title="Muxxy Health" actions={<Refreshing on={refreshing} />} />
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error} more={more} next={list && "The list may be out of date."} />
       <NoticesFor all="any" />
       {list && !list.suggestions && (
         <Group gap="sm" mb="sm" data-testid="health-suggestions-off">
@@ -89,15 +93,17 @@ export function HealthPage() {
         </Group>
       )}
       <HealthEvents />
-      {list && list.problems.length === 0 && list.quiet.length === 0 && <Empty>No problems in the last week.</Empty>}
+      {list && !error && list.problems.length === 0 && list.quiet.length === 0 && <Empty>No problems in the last week.</Empty>}
       {list && problems.length + quiet.length > 0 && (
         <HealthFilters key={cleared} filters={filters} counts={counted} kinds={kinds} services={services} onChange={choose} onClear={clear} />
       )}
-      {list && problems.length > 0 && !showing.length && (
+      {list && !error && problems.length > 0 && counted.views[filters.view] === 0 && (
         calm ? (
           <Group gap="sm" py="md" data-testid="health-calm">
             <Text size="sm">
-              {counted.views.dismissed === counted.views.all
+              {unknown
+                ? "Muxxy cannot tell whether some problems still apply."
+                : counted.views.dismissed === counted.views.all
                 ? "Nothing needs attention, and every problem this week is dismissed."
                 : "Nothing needs attention."}
             </Text>

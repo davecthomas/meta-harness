@@ -751,6 +751,22 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   read with its token and the filter and start of the first read. When Google returns a token and no entries, one
   request reads up to five pages. When the limit is reached, the edge answers 409, which the console does not repeat.
 
+**Request measurements.** `edge/measurements.py` writes one JSON line to stdout when an HTTP answer starts or an
+error prevents it. A stream counts once, when it opens. The `mh_measurement=edge_request` label lets Cloud Logging
+show these records without exposing other stdout lines. The hourly warnings still use the same timer and setting.
+`edge/read_routes.py` gives each `GET /v1/` read a route template for both logs. Unknown reads and reads past the route limit
+share `/v1/{other}` (`overflow=true`). They count only for diagnostics.
+
+For the [System Health trial](specs/system-health-freshness.md#edge-coverage), match `edge_request` version 1
+to Cloud Run by revision, `request_id` (the Cloud Trace ID) and `span_id` where available. A missing or ambiguous
+match leaves a gap. Use `observation_id` to remove duplicates and `source_sequence` to order ties within one
+`source_id`. `occurred_at` gives the UTC time of the response start or failure. `duration_ns` gives the elapsed time
+on a monotonic clock. A failed request without a response has a null status. Only the planner knows which
+`X-MH-Observation-ID` it received from `GET /health`. A public request to that path cannot prove coverage.
+The optional `errors` field lists defect signatures for this request, without log messages.
+The edge uses the same ID for the measurement and the operation in the problem event.
+If both arrive, the planner counts the failure once.
+
 **Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
 
 **When they fail.** The edge waits about 20 seconds for a restarting service. It tries again if the request never
@@ -5558,7 +5574,8 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. The user activity pass looks again. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
-| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. The health check looks again. The permission check looks again. | Nobody. |
+| A service reports the settings it uses | `settings_checked` | The permission check checks which settings still need a change. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
 | A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
@@ -5567,13 +5584,16 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
-| Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
+| Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
+| A deploy starts or ends | `deploy_window` | The health release check confirms which fixes the release still contains. | Nobody. |
+| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. | Nobody. |
+| A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check asks the task service which tasks are still blocked. | Nobody. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, model catalog, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5619,8 +5639,20 @@ both raises an error.
 
 ### Errors and costs
 
-- **Errors:** every error says what to do. `problems.py` reports the same error, or the same warning that isn't a
-  retry, at most once an hour. It leaves out the event client's own lines, since a client that cannot send cannot
+- **Errors:** `problems.py` sends the first error or non-retry warning immediately. It batches repeats from requests and background passes.
+  The `health_operation` tag identifies a single request or pass. For a batch, `health_operations` records each occurrence time
+  and its operation ID when known. Retries and nested steps share an ID. A final worker failure has its own ID.
+  A batch without an operation ID tells the planner when a problem occurred, not how many operations failed.
+  Each copy of the planner, task service, scheduler and worker sends pending
+  batches every minute. A full batch also goes out at once. On a clean stop, `problems.reporting` sends held
+  records after the worker or app finishes and waits up to five seconds for delivery. The app does this before
+  Uvicorn re-raises SIGTERM (`cli._served`). The edge sends repeats on the next matching request after a minute.
+  It has no timer. A final send from the edge
+  can miss records and proves nothing about coverage.
+  Each continuous reporter sends `service_problem_interval` at startup, every minute and on a clean stop.
+  It names the process, the interval and the reports the planner should have received. A quiet interval
+  lists no reports. Missing reports, a gap between intervals or an incomplete list cannot prove quiet.
+  The reporter leaves out the event client's own lines, since a client that cannot send cannot
   report that. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the Health page.
 - **Error kinds** (`errors.py`): every error class derives from a kind, by who can fix it. `YoursToFix` (the person
   changes the request) answers 422, or 404 for `NotThere` and 409 for `NotNow`, and is never retried. `YoursToFix` marks
@@ -5641,20 +5673,40 @@ both raises an error.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Version 5 lets that mark say `outside`.
-  The event service and planner accept version 7 before services start sending it. Reporters still send
-  version 6 during this release. If the next release rolls back, this planner can read any remaining
-  version 7 reports without moving a failure to its delivery time or mixing up the tasks it affected.
-  Version 7 names the source, observation ID and first and last occurrence times. The planner records
-  each ID once in `planner.health_observation`. It keeps the last record's task and goal IDs separate
-  from earlier ones. Older held batches only prove when the first record occurred.
+  Version 7 gives each batch a stable `source_id`, a unique `observation_id` and the first and last UTC
+  occurrence times. The event client retries with that same ID. The planner records delivery and receipt
+  separately in `planner.health_observation` and counts each batch once. It counts earlier records at the
+  first occurrence and keeps their task and goal IDs separate from the last record's. A shutdown adds no
+  occurrence. Older held batches prove only their `held_since` time, so the planner counts them there.
+  A final activity failure gets its own report. Its ID comes from the workflow execution and activity ID.
+  The workflow uses the same ID if it logs that failure again. A restart gets a new execution ID.
+  The reporter keeps the final attempt number separate from the ID. A task ID in a message alone cannot
+  establish that the operation blocked that task.
   `health/scheduled.py` records each check's deadline, result and failure count outside the event stream.
   It covers event delivery, missing announcements, tracker sign-ins and security alerts. A missed check
   supplies no result. Removing a tracker ends its schedule without erasing past runs.
   `tasks/health_impact.py` records when a fault blocks a task and when work can resume. Only services can
   read `GET /v1/tasks/health-impact`. The read includes blocked tasks even when no report identifies the fault.
   The task service checks the attempt and status revision before it accepts a link to a failed operation.
-  The worker can read `StatusReceipt` results before workflows start requesting them, so rollback can replay
-  either result format. These records do not change priorities or ask anyone to act.
+  The workflow gets the revision from each status write, including a budget hold or a new pull request.
+  On a lost reply it checks for the same block at the expected revision before accepting the write.
+
+  **[Freshness trial](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
+  The planner runs `health/service.py` every 30 seconds. Separate passes collect reports, task blocks,
+  permissions and request times. `health/evidence.py` joins those records with check results and deploy windows.
+  `health/policy.py` decides whether each problem is active, worth watching, expired or unknown.
+  `health/decisions.py` chooses the next step and who can take it. A high priority alone never asks a person.
+  `health/decision_store.py` saves each decision and records changes in the same transaction.
+  `health/comparison.py` compares those decisions with the live list. A missing check cannot prove recovery.
+  A gap in coverage interrupts the four-week trial. No timer switches policies.
+
+  `planner.health_generation.live` starts at `legacy`. During the trial the current policy below still controls
+  the console and all repairs. The trial cannot notify anyone, pay for a code check or start work.
+  Under the new policy, `health/presentation.py` supplies the same decisions to Health, Needs you and goal pages.
+  `health/selection.py` checks the whole selection before a command. `health/authorization.py` checks each
+  tracker step. `health/dispatch.py` checks the task and attempt again before a repair starts.
+  `health/delivery.py` retries changes under the original event ID and gives each recipient a stable notice ID.
+
   Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
   signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
   ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version
@@ -5677,8 +5729,10 @@ both raises an error.
   restart cannot cause it and a person fixes it, so its sightings inside a window count as any other and it shows in
   Needs attention while it applies (`own_repo` and `fallback.py` log only as a service starts). The sweep judges a problem also seen outside every window by those
   sightings: the ones inside count nothing, but keep their time, so a problem that goes on for hours still goes on
-  across a deploy (`deploys.bridged`). Judge the last record at its own time. If several earlier records
-  share an interval that overlaps a restart, exclude their counts and IDs from priority and verification.
+  across a deploy (`deploys.bridged`). A held batch ends at the last occurrence, not when the reporter sent it.
+  Judge the last record at its own time. If there is just one earlier record, its time is known too. When
+  several earlier records share an interval that overlaps a restart, keep them in history but exclude their
+  count and IDs from priority, the settings preview and verification.
   A fix's 24 quiet hours and a closed issue's follow-up leave the windows out too (`store.seen_after`). A sysadmin's
   chosen kind wins, and the kinds a sysadmin picks from leave out `deploy`.
   The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,

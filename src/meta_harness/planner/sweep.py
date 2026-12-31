@@ -115,7 +115,7 @@ from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers import jira
 from meta_harness.trackers.base import TODO, TrackerError, read_each
-from meta_harness.health import store as health_store
+from meta_harness.health import dispatch as health_dispatch, store as health_store
 from meta_harness.planner import (
     person_steps,
     aside,
@@ -1021,6 +1021,14 @@ class Unplanned(errors.Fault):
     active. No such task is made (docs/technical-design.md, "Creating a goal")."""
 
 
+def _repair(ref: str, task_id: str | None = None) -> None:
+    """Only a verified filing may enter the queue. A task cannot start until its link is durable."""
+    try:
+        health_dispatch.guard_task([ref], task_id)
+    except errors.NotNow as err:
+        raise Unplanned(str(err)) from err
+
+
 async def new_task(
     tasks: TaskClient, goal: dict, ref: str, ran_before: bool = False, kind: str = "", **fields: Any
 ) -> dict:
@@ -1065,9 +1073,14 @@ async def new_task(
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
     if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
         raise Unplanned(f"{ref}: goal {goal['id']}'s approved plan does not cover it. Plan the goal again")
+    repair = health_dispatch.repair_goal(goal)
+    if repair:
+        await asyncio.to_thread(_repair, ref)
     made = await asyncio.to_thread(
         tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], kind=kind, **fields
     )
+    if repair:
+        await asyncio.to_thread(_repair, ref, made["id"])
     if goal_types.takes_in(goal) and made.get("status") == "closed":
         # An issue the goal fixed that was opened again (label_watch.py): the task service answers with the
         # task it has, closed. Make it over from the issue as it is now, so its new pull request closes the issue

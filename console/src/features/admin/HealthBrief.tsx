@@ -23,6 +23,7 @@ function what({ kind, count }: HealthLine): string {
 // How far the fix is. A setting waits for an admin, whatever its state. A defect says its state as its card does, but
 // for one nobody has filed: a reader wants to know that no fix has started.
 function fix({ kind, state }: HealthLine): [State, string] {
+  if (state === "unknown") return ["warn", "Unknown"];
   if (kind === "setup") return ["warn", "Waits for an admin"];
   if (state === "seen") return ["warn", "No fix started"];
   return STATES[state] ?? ["info", state];
@@ -30,13 +31,14 @@ function fix({ kind, state }: HealthLine): [State, string] {
 
 function HealthBrief() {
   usePageTitle("Muxxy Health");
-  const { data: brief, error, refreshing } = useData(api.healthBrief());
+  const { data: brief, error, more, refreshing } = useData(api.healthBrief());
   return (
     <>
       <PageHeader title="Muxxy Health" actions={<Refreshing on={refreshing} />} />
-      <ErrorAlert error={error} />
+      <ErrorAlert error={error} more={more} next={brief && "The list may be out of date."} />
       <Text size="sm" mb="md">Problems in Muxxy itself in the last week. A problem with your own task shows on that task.</Text>
-      {brief && brief.lines.length === 0 && <Empty>Nothing in Muxxy needs a fix now.</Empty>}
+      {brief?.incomplete && <Text role="status" size="sm" mb="md">Some health reports are missing. Muxxy may have more problems than this list shows.</Text>}
+      {brief && !error && !brief.incomplete && brief.lines.length === 0 && <Empty>Nothing in Muxxy needs a fix now.</Empty>}
       {brief && brief.lines.length > 0 && (
         <DataTable head={["Problem", "Where", "Fix", "Last seen"]} minWidth={560}>
           {brief.lines.map((line) => {

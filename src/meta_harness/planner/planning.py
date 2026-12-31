@@ -27,7 +27,7 @@ from meta_harness import outbound
 from meta_harness import db, goal_repos, overrides, prompts
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
-from meta_harness.health import store as health_store
+from meta_harness.health import dispatch as health_dispatch, store as health_store
 from meta_harness.planner import left_out, person_steps, self_healing, voice
 from meta_harness.trackers.base import TrackerError
 from meta_harness.planner import (
@@ -522,7 +522,10 @@ async def start(
     changes = await asyncio.to_thread(goal_changes.changes_of, goal["id"])
     told = await asyncio.to_thread(later_work.told, goal, latest)
     number = (latest["version"] if latest else 0) + 1
+    repairs = [issue.ref for issue in issues or []] if health_dispatch.repair_goal(goal) else None
     try:
+        if repairs is not None:
+            await asyncio.to_thread(health_dispatch.guard_task, repairs)
         task = await asyncio.to_thread(
             tasks.create,
             # One planning task per plan asked for: a retry of this call finds the same task.
@@ -554,7 +557,9 @@ async def start(
             pin=",".join(config.get("candidates") or [config["candidate"]]),
             max_usd=str(config["max_usd"]),
         )
-    except TaskApiError as err:
+        if repairs is not None:
+            await asyncio.to_thread(health_dispatch.guard_task, repairs, task["id"])
+    except (TaskApiError, errors.NotNow) as err:
         raise PlanError(f"could not start the planning task: {err}") from err
 
     def on_goal() -> None:

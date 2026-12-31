@@ -160,6 +160,10 @@ def of(problem: dict[str, Any]) -> Cause | None:
 
 def _card(problem: dict[str, Any]) -> str | None:
     """The card a problem shares, or None for one that keeps its own: its cause, apart for the dismissed."""
+    if "freshness" in problem:
+        # The decision service has already separated stale, dismissed and unrelated members.
+        selected = problem.get("selection") or []
+        return str(selected) if len(selected) > 1 else None
     found = of(problem)
     if found is None or problem.get("state") not in SHARED:
         return None
@@ -220,7 +224,9 @@ def _merged(found: list[dict[str, Any]]) -> dict[str, Any]:
     tasks = list(dict.fromkeys(t for p in found for t in p["tasks"]))
     goals = list(dict.fromkeys(g for p in found for g in p["goals"]))
     first_seen = min((p["first_seen"] for p in found if p["first_seen"]), default=lead["first_seen"])
-    if lead["kind"] == rules.OUTAGE:
+    if lead.get("slowdown"):
+        cause = Cause("slow:" + lead["slowdown"], "Several pages are slow", "Check the response times for each page.")
+    elif lead["kind"] == rules.OUTAGE:
         system = outside.classify(str(lead.get("message") or ""))
         cause = _system(system, _when(first_seen), _met(tasks, goals)) if system is not None else None
     else:
@@ -246,8 +252,10 @@ def _merged(found: list[dict[str, Any]]) -> dict[str, Any]:
         # The lead's own moves, and a dismissal or its undoing when any line offers one: the press acts on all.
         "buttons": [
             move
-            for move in ("open_fix", "dismiss", "undismiss", "open_logs")
-            if move in offered and (move != "open_fix" or lead.get("open_fix"))
+            for move in ("open_fix", "dismiss", "undismiss", "open_logs", "kind")
+            if move in offered
+            and (move != "open_fix" or lead.get("open_fix"))
+            and (move != "kind" or all(move in p["buttons"] for p in found))
         ],
         # Code wrote what it is and what to do: no summary beside them, and no dismissal filled as the first move.
         "summary": "",
@@ -256,10 +264,27 @@ def _merged(found: list[dict[str, Any]]) -> dict[str, Any]:
         "recommended": "open_fix" if lead.get("open_fix") else "",
         "why_first": "",
     }
+    if lead.get("slowdown"):
+        # Only the route rows carry links and commands. The heading cannot stand in for the first route.
+        card.update(
+            routes=found,
+            buttons=[],
+            selection=[],
+            decision_owner=None,
+            decision_action=None,
+            issue=None,
+            evidence=None,
+            peak_priority=None,
+        )
     if len(found) > 1:
         # One line's graph and its tasks' spend say nothing of the others'.
         card["trend"] = None
         card["tasks_usd"] = "0"
+        if "freshness" in lead:
+            from meta_harness.health.decisions import LEVELS
+
+            card["priority"] = max((p["priority"] for p in found), key=LEVELS.index)
+            card["valid_until"] = min(p["valid_until"] for p in found)
     return card
 
 
@@ -270,7 +295,7 @@ def grouped(problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
     shared: dict[str, list[dict[str, Any]]] = {}
     order: list[tuple[str | None, dict[str, Any]]] = []
     for problem in problems:
-        key = _card(problem)
+        key = "slow:" + problem["slowdown"] if problem.get("slowdown") else _card(problem)
         if key is None:
             order.append((None, problem))
         elif key in shared:

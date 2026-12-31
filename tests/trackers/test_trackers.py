@@ -30,6 +30,20 @@ class Apps:
 ISSUE = {"number": 7, "title": "Fix it", "body": "Depends on: #3", "state": "open", "labels": [{"name": "mh"}]}
 
 
+async def test_the_github_adapter_looks_up_a_comment_and_label_without_writing() -> None:
+    apps = Apps(
+        {
+            ("GET", "/repos/o/r/issues/7/comments"): [{"body": "Verified.\n\nHealth update: abc"}],
+            ("GET", "/repos/o/r/labels/health"): {"name": "health"},
+        }
+    )
+    tracker = GitHubTracker(apps)
+    assert await tracker.has_comment(REF, "Health update: abc")
+    assert not await tracker.has_comment(REF, "Health update: ab")
+    assert await tracker.label_ready("o/r", "health")
+    assert [call[1] for call in apps.calls] == ["GET", "GET", "GET"]
+
+
 async def test_the_github_adapter_comments_on_an_issue_and_says_where():
     apps = Apps({("POST", "/repos/o/r/issues/7/comments"): {"html_url": "https://github.com/o/r/issues/7#c1"}})
 

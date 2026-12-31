@@ -1,5 +1,7 @@
 """A setting with a safe default that is set badly falls back to it and says so (fallback.py, VL-14520)."""
 
+from unittest.mock import Mock
+
 import pytest
 
 from meta_harness import environment, fallback
@@ -9,6 +11,20 @@ from meta_harness.planner import actions, needs
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(fallback, "DEFAULTED", {})
+
+
+def test_a_running_service_reports_its_effective_settings_every_five_minutes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fallback, "_next_report", {})
+    monkeypatch.setattr(fallback, "time", Mock(monotonic=Mock(side_effect=[1, 300, 301])))
+    emit = Mock()
+    fallback.report_if_due("run service", emit)
+    emit.assert_called_once_with("settings_checked", {"service": "worker", "defaulted": []})
+    fallback.defaulted("MH_TEST_SECONDS", "-1", 60, "positive")
+    fallback.report_if_due("run service", emit)
+    emit.assert_called_once()
+    fallback.report_if_due("run service", emit)
+    assert emit.call_count == 2
+    emit.assert_called_with("settings_checked", fallback.checked("worker"))
 
 
 def test_a_good_or_missing_setting_is_used_and_a_bad_one_falls_back_named_with_its_fix(monkeypatch, caplog):

@@ -19,7 +19,7 @@ import type { Feature } from "./features/types";
 // health problem, a pull request's commit, a server for task sandboxes, or a question of a document's review (its
 // finding) and one of the answers it offers. The open page gives a goal or a task (givenBy); the needs list gives
 // a need; a row gives the rest.
-export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "stops_after" | "count" | "attempt" | "round" | "problem" | "commit" | "server" | "finding" | "option";
+export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "stops_after" | "count" | "attempt" | "round" | "problem" | "selection" | "commit" | "server" | "finding" | "option";
 
 // What a caller gives a command. goal, task: an id. amount: dollars. need: the need as the planner serves it, with
 // the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids. items:
@@ -44,6 +44,7 @@ export interface Given {
   attempt?: number;
   round?: number;
   problem?: string;
+  selection?: Need["selection"];
   commit?: string;
   server?: string;
   finding?: string;

@@ -5949,6 +5949,40 @@
     ],
     "additionalProperties": true
   },
+  "health_edge_minute v1": {
+    "type": "object",
+    "properties": {
+      "route": {"type": "string"},
+      "minute": {"type": "string"},
+      "measurement_version": {"const": 1},
+      "revision": {"type": "integer", "minimum": 1},
+      "reads": {"type": "integer", "minimum": 0},
+      "slow": {"type": "integer", "minimum": 0},
+      "slowest_ns": {"type": "integer", "minimum": 0},
+      "first_slow": {"type": ["string", "null"]},
+      "last_slow": {"type": ["string", "null"]},
+      "failures": {"type": "integer", "minimum": 0},
+      "last_failure": {"type": ["string", "null"]}
+    },
+    "required": [
+      "route", "minute", "measurement_version", "revision", "reads", "slow", "slowest_ns",
+      "first_slow", "last_slow", "failures", "last_failure"
+    ],
+    "additionalProperties": true
+  },
+  "health_edge_coverage v1": {
+    "type": "object",
+    "properties": {
+      "checked": {"type": "string"},
+      "since": {"type": "string"},
+      "provisional": {"type": ["string", "null"]},
+      "settled": {"type": ["string", "null"]},
+      "valid_until": {"type": "string"},
+      "complete": {"type": ["boolean", "null"]}
+    },
+    "required": ["checked", "since", "provisional", "settled", "valid_until", "complete"],
+    "additionalProperties": true
+  },
   "app_disconnected v1": {
     "type": "object",
     "properties": {

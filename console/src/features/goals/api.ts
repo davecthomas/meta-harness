@@ -1,6 +1,7 @@
 import type { Need } from "./needActions";
 import { SAVES_NOTHING, listed, query, read, type Kind, type Read, send, shows } from "../../client";
 import { rowsAre } from "../../data";
+import { HEALTH_PACE } from "../admin/api";
 import { pageWith } from "../tasks/api";
 import { PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
@@ -800,7 +801,10 @@ export const goalsApi = {
   // The goals that have not ended: one read for every part that shows them, each picking its own. page: which
   // page of the most one read serves. A part that must see every open goal reads them all (openGoals.ts).
   openGoals: (page = 0): Read<Page<Goal>> => goalsApi.goals(OPEN_GOAL_STATUSES, page * PAGE, PAGE),
-  goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: GOAL_ROW, goal: id, row: "goal" }),
+  goal: (id: string, withHealth = false) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, {
+    on: withHealth ? [...GOAL_ROW, "health"] : GOAL_ROW, goal: id, row: "goal",
+    every: withHealth ? HEALTH_PACE : undefined,
+  }),
   // The newest goals met, as their events, oldest first: the Inbox tells the person of each new one, so it is
   // read in view or not.
   goalsMet: () =>

@@ -20,7 +20,7 @@ from psycopg.rows import dict_row
 
 from meta_harness import passes
 from meta_harness.events import following
-from meta_harness.health import rules
+from meta_harness.health import decision_store, decisions, rules, scheduled
 
 # The file each check logs from, as System health keeps it (problems.where).
 ARRIVAL = "src/meta_harness/events/following.py"
@@ -32,7 +32,14 @@ WATCH = "announced changes"
 NOT_BACK = "The last event the planner sent did not come back."
 WATCH_FAILED = "The planner could not look for changes with no event: {why}"
 # What people call the passes whose own names say less.
-NAMES = {"sweep": "goal turn", "supervisor": "Task Manager", "VM size plan": "server plan"}
+NAMES = {
+    "sweep": "goal turn",
+    "supervisor": "Task Manager",
+    "VM size plan": "server plan",
+    "health decisions": "health check",
+    "health permissions": "permission check",
+    "health task impact": "task impact check",
+}
 
 
 def _line(good: bool | None, at: datetime | None = None, problem: dict[str, Any] | None = None, says: str = "") -> dict:
@@ -96,11 +103,59 @@ def _passes() -> list[dict[str, Any]]:
     return sorted(found, key=lambda one: one["name"].lower())
 
 
+def _status(items: list[decisions.Record], passed: datetime | None) -> dict[str, Any]:
+    """Count only unresolved evidence. A missed check cannot make the Events section read clean."""
+    active = [item for item in items if item.decision.status == "active"]
+    if active:
+        item = max(active, key=lambda r: r.decision.end)
+        return _line(
+            False,
+            item.decision.end,
+            {
+                "signature": item.signature or f"health-{item.episode}",
+                "message": "Muxxy lost events." if item.decision.reason == "loss" else "The latest event check failed.",
+            },
+        )
+    if not passed or any(item.decision.status == "unknown" for item in items):
+        return _line(None, says="Muxxy is waiting for a current event check.")
+    return _line(True, passed)
+
+
 def read(conn: psycopg.Connection, now: datetime | None = None) -> dict[str, Any]:
     """What the Events part shows: a line for each check (`_line`; arrival has the `seconds` its event took too), and
     the planner's passes."""
-    problems = _problems(conn, now or datetime.now(UTC))
+    now = now or datetime.now(UTC)
     check = following.last_check()
+    generation = decision_store.generation(conn)
+    if generation.live != "legacy":
+        completed = generation.completed_at
+        if generation.live != decisions.GENERATION or not completed or now >= completed + decisions.STALL:
+            completed = None
+        current = [item.current(now, completed) for item in decision_store.load(conn).values()]
+        passed = {
+            c.name: c.ended_at
+            for c in scheduled.coverage(conn)
+            if c.service == "planner"
+            and c.passed
+            and not c.missed(now)
+            and completed
+            and c.ended_at
+            and c.ended_at <= completed
+        }
+        arrival = _status(
+            [i for i in current if i.key.endswith(f":{following.CHECK_NAME}")],
+            passed.get(following.CHECK_NAME) if generation.delivery_ok else None,
+        )
+        return {
+            "arrival": {**arrival, "seconds": check.seconds if check and arrival["good"] else None},
+            "loss": _status(
+                [i for i in current if i.key.startswith("loss:")],
+                generation.reader_at if completed and generation.delivery_ok else None,
+            ),
+            "changes": _status([i for i in current if i.key.endswith(f":{WATCH}")], passed.get(WATCH)),
+            "passes": _passes(),
+        }
+    problems = _problems(conn, now)
     back = None if check is None else check.seconds is not None
     says = NOT_BACK if back is False else ""
     arrival = _line(back, check.at if check else None, problems.get(ARRIVAL), says)

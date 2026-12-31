@@ -137,9 +137,13 @@ test("a command reads what it may also be given, and runs without it", () => {
   expect(may.map((command) => `${command.id}:${command.may?.join(",")}`).sort()).toEqual([
     "goals.raise_budget:amount",
     "goals.replan:words",
+    "health.file_issue:selection",
+    "health.send:selection",
+    "needs.file_health_issue:selection",
     "needs.merge:commit",
     "needs.merge_as_is:commit",
     "needs.retry:amount",
+    "needs.send_to_self_healing:selection",
     "tasks.merge:commit",
     "tasks.restart:amount",
     "tasks.retry:amount",
@@ -156,6 +160,9 @@ test("a command reads what it may also be given, and runs without it", () => {
   expect(bodyOf(find("tasks.retry_stronger"), { task: "t-1", amount: 20 })).toEqual({ max_usd: 20, complexity: "high" });
   expect(bodyOf(find("tasks.restart"), { task: "t-1" })).toEqual({});
   expect(bodyOf(find("goals.replan"), { goal: "g-1", words: "Smaller tasks." })).toEqual({ note: "Smaller tasks." });
+  const selection = [{ generation: "trial", key: "worker:failure", episode: "a", revision: 7 }];
+  expect(bodyOf(find("health.file_issue"), { problem: "sig", selection })).toEqual({ selection });
+  expect(bodyOf(find("health.send"), { problem: "sig", selection })).toEqual({ selection });
 });
 
 // A send that does two things by a flag is two commands, each under its own name.

@@ -123,8 +123,7 @@ test("a read of the list that got no answer hands on what its error said, for De
   await waitFor(() => expect(seen).toEqual({ error: "Muxxy could not be reached. Try again.", more: "socket hang up" }));
 });
 
-test("with the stream up and nothing changing, the list is read once in an hour", async () => {
-  // Every change to the list is an event that names the needs or the configuration, so it has no pace.
+test("even with the stream up, the list checks for a silent health stall each minute", async () => {
   vi.useFakeTimers();
   try {
     const asked: string[] = [];
@@ -141,13 +140,14 @@ test("with the stream up and nothing changing, the list is read once in an hour"
     const { createElement } = await import("react");
     act(() => streamIs(true));
     render(createElement(Probe));
-    await act(() => vi.advanceTimersByTimeAsync(10));
-    await act(() => vi.advanceTimersByTimeAsync(60 * 60 * 1000));
+    await act(() => vi.advanceTimersByTimeAsync(59_999));
     const reads = () => asked.filter((u) => u.startsWith("/v1/needs")).length;
     expect(reads()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(reads()).toBe(2);
     // A save of System health's settings is a change of configuration, which its needs read.
     await act(() => changed({ kinds: ["config"] }));
-    expect(reads()).toBe(2);
+    expect(reads()).toBe(3);
   } finally {
     vi.useRealTimers();
   }

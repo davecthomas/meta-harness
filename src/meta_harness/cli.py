@@ -3,6 +3,8 @@
 import json
 import logging
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import click
@@ -28,9 +30,17 @@ def _run(app: Any, host: str, port: int, own: int | None) -> None:
 
 
 def _served(app: Any) -> Any:
-    """A service's app as it is served: a request its stop cuts short is answered as one (inbound.answered_at_stop)."""
-    from meta_harness import inbound
+    """Serve through the last request, then flush problem reports before Uvicorn finishes shutdown."""
+    from meta_harness import inbound, problems
 
+    before = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(running: Any) -> AsyncIterator[Any]:
+        async with problems.reporting(), before(running) as state:
+            yield state
+
+    app.router.lifespan_context = lifespan
     return inbound.answered_at_stop(app)
 
 
@@ -373,7 +383,7 @@ def _report_settings(events_client, service: str) -> None:
         supervisor_seconds()
         harvest_seconds()
     try:
-        events_client.emit("settings_checked", fallback.checked(service))
+        fallback.report_if_due(service, events_client.emit)
     except Exception as err:  # noqa: BLE001 - the report is a notice; the service still starts
         logging.getLogger("meta_harness.settings").warning("could not record %s's settings: %s", service, err)
     fallback.install_resend(lambda: events_client.emit("settings_checked", fallback.checked(service)))

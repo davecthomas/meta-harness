@@ -1,8 +1,13 @@
 """The occurrence times and identity of a service_problem batch, shared by the writer and both readers."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
 from typing import Any
+from uuid import UUID, uuid4
 
 EVENT = "service_problem"
 VERSION = 7
@@ -62,9 +67,78 @@ PROPERTIES = {
 REQUIRED = [key for key in PROPERTIES if key not in {"mark", "fix_at", "frames", "held_since", "failure"}]
 
 
+@dataclass
+class Operation:
+    """One service request or pass, not each retry, log line or reporter batch."""
+
+    id: UUID = field(default_factory=uuid4)
+    edge_errors: set[str] = field(default_factory=set)
+
+
+current: ContextVar[Operation | None] = ContextVar("health_operation", default=None)
+
+
+@contextmanager
+def operation() -> Iterator[None]:
+    """Keep one ID across retries and nested parts of a turn. Never trust a caller's ID."""
+    if current.get() is not None:
+        yield
+        return
+    token = current.set(Operation())
+    try:
+        yield
+    finally:
+        current.reset(token)
+
+
+def _operation_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        found = UUID(value)
+    except ValueError:
+        return None
+    return value if str(found) == value and found.version == 4 else None
+
+
+def operations(event: dict[str, Any], times: tuple[datetime, datetime]) -> list[tuple[str, str | None]]:
+    """Only credit operations when the whole list agrees with the validated batch count and times."""
+    payload = event["payload"]
+    first, last = times
+    if failure := payload.get("failure"):
+        return [(last.isoformat(), failure["failure_id"])]
+    tags = event.get("tags")
+    if not isinstance(tags, dict):
+        return []
+    if payload["count"] == 1:
+        identity = _operation_id(tags.get("health_operation"))
+        return [(last.isoformat(), identity)] if identity else []
+    items = tags.get("health_operations")
+    if not isinstance(items, list) or len(items) != payload["count"]:
+        return []
+    result = []
+    for item in items:
+        if not isinstance(item, list) or len(item) != 2:
+            return []
+        stamp, identity = item
+        if not isinstance(stamp, str) or not stamp.endswith(("Z", "+00:00")):
+            return []
+        if identity is not None and not _operation_id(identity):
+            return []
+        try:
+            at = datetime.fromisoformat(stamp)
+        except ValueError:
+            return []
+        if at.tzinfo is None or not first <= at <= last:
+            return []
+        result.append((at.isoformat(), identity))
+    stamps = [stamp for stamp, _ in result]
+    return result if min(stamps) == first.isoformat() and max(stamps) == last.isoformat() else []
+
+
 def source_id(service: str) -> str:
-    """The event client's stable source. The worker's service name on the Health page differs from its source."""
-    return "worker" if service == "run service" else service
+    """Use the same source for a service's log receipts and its scheduled delivery checks."""
+    return {"run service": "worker", "task service": "tasks"}.get(service, service)
 
 
 @cache

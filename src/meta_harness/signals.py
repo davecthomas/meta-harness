@@ -177,6 +177,11 @@ ROWS = (
         },
     ),
     Row(
+        "A service reports the settings it uses",
+        ("settings_checked",),
+        {"health permissions": "checks which settings still need a change"},
+    ),
+    Row(
         "The gateway's model list changes",
         ("model_catalog_changed",),
         also="The planner checks the models in use against the new list",
@@ -217,9 +222,24 @@ ROWS = (
         "Muxxy logs an error or a warning",
         ("service_problem",),
         also="System health keeps it as a problem at its next look",
-        owes="Every sysadmin",
+        owes="Every sysadmin when the problem needs a decision",
     ),
     Row("System health files an issue", ("health_issue_filed",)),
+    Row(
+        "A deploy starts or ends",
+        ("deploy_window",),
+        {"health release check": "confirms which fixes the release still contains"},
+    ),
+    Row(
+        "A problem changes or its code check finishes",
+        ("health_problem_changed", "health_problem_checked"),
+        {"health decisions": "reassesses the next step"},
+    ),
+    Row(
+        "A fault blocks a task or the task can continue",
+        ("task_impact_changed",),
+        {"health task impact": "asks the task service which tasks are still blocked"},
+    ),
     Row(
         "A server stops or is removed, and a run on it starts again on another",
         ("run_moved",),

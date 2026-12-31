@@ -57,6 +57,7 @@ from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -66,15 +67,16 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, display, issue_text, outbound
 from meta_harness import problems, prompts
-from meta_harness.health import assess, deploys, rules, store
+from meta_harness.health import assess, authorization, decision_store, deploys, rules, store
+from meta_harness.health.decisions import GENERATION, REASSESS, REGRESSION, Record
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import issue_builder, own_edits
+from meta_harness.planner import filings, issue_builder, own_edits
 from meta_harness.planner import store as planner_store
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.tasks import store as task_store
-from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Issue, Source, TrackerError, scheme_of
+from meta_harness.trackers.base import CLOSED_WONT_DO, DONE, TODO, Issue, Source, TrackerError, scheme_of
 from meta_harness import errors
 from meta_harness import work
 from meta_harness import ai
@@ -105,7 +107,7 @@ SAMPLE_CHARS = 200
 # Who filed a problem when no sysadmin pressed File issue.
 AUTOMATIC = "automatic"
 # How a problem's filing key starts (filings.once): the signature follows.
-FILING_KEY = "system-health:"
+FILING_KEY = authorization.PREFIX
 # What dismisses a problem whose issue a person closed as work that will not be done.
 CLOSED_REASON = "closed in the tracker"
 # How filing is done for the Needs you list: by the File issue button, by the sweep, or not at all.
@@ -503,13 +505,94 @@ def _url(tracker: Any, ref: str) -> str:
         return ""
 
 
+def _returned(ref: str, goal_id: str) -> bool:
+    with db.session() as conn:
+        link = planner_store.link(conn, ref)
+        return bool(link and link["goal_id"] == goal_id and not link["dropped"])
+
+
+async def _filing_found(tracker: Any, request: authorization.Pending) -> bool:
+    """Find the original filing, even if a person removed its label or the decision expired."""
+    lookup = request.lookup
+    if not lookup.get("tracker"):
+        return False
+    writer = tracker.named(lookup["tracker"]) if hasattr(tracker, "named") else tracker
+    if request.step == "ensure-label":
+        return await writer.label_ready(request.target, health_settings.LABEL)
+    repo = lookup["repo"]
+    if hasattr(writer, "bound"):
+        writer = writer.bound(Source((repo,), {"project": lookup["project"]}))
+    matches = [issue for issue in await writer.list_open(repo, None) if filings._marked(issue.body, request.target)]
+    if len(matches) != 1:
+        return False
+    # The builder saves the filing and the repair link together. No new work runs under this identity.
+    await asyncio.to_thread(authorization.recover_create, request, matches[0].ref)
+    return True
+
+
+async def _confirmed(tracker: Any, request: authorization.Pending) -> bool:
+    """Only positive evidence settles a lost reply. Absence can mean a delayed write or a person's edit."""
+    ref, step = request.target, request.step
+    if step in ("create", "ensure-label"):
+        return await _filing_found(tracker, request)
+    if step.startswith("return:"):
+        return await asyncio.to_thread(_returned, ref, step.split(":")[1])
+    writer = _by_ref(tracker, ref)
+    if step.startswith("comment:"):
+        marker = request.lookup.get("marker")
+        return bool(marker) and await writer.has_comment(ref, marker) is True
+    if step in ("assign", "goal-assign"):
+        expected = request.lookup.get("assignee")
+        return bool(expected) and await writer.assignee(ref) == expected
+    issue = await writer.read(ref)
+    if issue.ref != ref:
+        return False
+    if step == "label":
+        return health_settings.LABEL in issue.labels
+    if step.startswith("unlabel:"):
+        return health_settings.LABEL not in issue.labels
+    if step.startswith(f"verification:{DONE}:"):
+        return issue.state == "closed" and issue.closed_as != CLOSED_WONT_DO
+    if step.startswith(f"verification:{TODO}:"):
+        return issue.state == "open"
+    return step in ("move", "return-move") and issue.state == "open" and not issue.awaits_status
+
+
+async def reconcile(tracker: Any) -> None:
+    """Check the original requests before selecting new work. Never send from this pass."""
+    for request in await asyncio.to_thread(authorization.pending):
+        try:
+            confirmed = await _confirmed(tracker, request)
+        except Exception:  # noqa: BLE001 - one unreadable issue cannot hide another lost reply
+            confirmed = False
+        if await asyncio.to_thread(authorization.checked, request, confirmed):
+            log.error(
+                "System health cannot confirm the %s request for %s. Check the tracker before making another change.",
+                request.step.partition(":")[0],
+                request.target,
+                extra={"problem": "outside"},
+            )
+
+
 async def _comment(tracker: Any, ref: str, text: str) -> None:
     """Posts a comment on the issue, redacted. Its text is code's lines and, at most, a summary that already went
     through the writing pass (health/summary.py), so it is fixed text and is not written again."""
+    step = f"comment:{assess.digest(text)}"
+    marker = ""
+    if (permit := authorization.active()) and permit.record:
+        marker = f"Health update: {uuid4()}"
+        text = f"{text}\n\n{marker}"
     said = await outbound.prepare(
         text, outbound.Context(outbound.destination_of(ref), outbound.COMMENT, outbound.FIXED, redact=True)
     )
-    await tracker.comment(ref, said)
+    if await authorization.start(ref, step, marker=marker):
+        try:
+            await tracker.comment(ref, said)
+        except TrackerError as err:
+            if not err.retryable:
+                await authorization.finish(ref, step, done=False)
+            raise
+        await authorization.finish(ref, step)
 
 
 async def _label(writer: Any, ref: str, labeled: bool, issue: Issue | None = None) -> None:
@@ -520,12 +603,28 @@ async def _label(writer: Any, ref: str, labeled: bool, issue: Issue | None = Non
     Raises:
         TrackerError, ValueError: The tracker refused the change, or the ref is not one of its own.
     """
-    if issue is not None and (health_settings.LABEL in issue.labels) is labeled:
+    permit = authorization.active()
+    if permit and permit.record and issue is None:
+        await authorization.before()
+        issue = await writer.read(ref)
+    if permit and permit.record and (issue is None or issue.ref != ref or (labeled and issue.state != "open")):
+        raise authorization.Stale()
+    step = "label" if labeled else "unlabel"
+    if not await authorization.start(ref, step):
+        if issue and (health_settings.LABEL in issue.labels) != labeled:
+            raise authorization.Stale()
         return
-    if labeled:
-        await writer.add_label(ref, health_settings.LABEL)
-    else:
-        await writer.remove_label(ref, health_settings.LABEL)
+    try:
+        if issue is None or (health_settings.LABEL in issue.labels) != labeled:
+            if labeled:
+                await writer.add_label(ref, health_settings.LABEL)
+            else:
+                await writer.remove_label(ref, health_settings.LABEL)
+    except TrackerError as err:
+        if not err.retryable:
+            await authorization.finish(ref, step, done=False)
+        raise
+    await authorization.finish(ref, step)
 
 
 async def _try_label(writer: Any, signature: str, ref: str, labeled: bool, issue: Issue | None = None) -> bool | None:
@@ -571,9 +670,17 @@ async def send(tracker: Any, row: dict[str, Any]) -> None:
             the issue gives it (_relabel).
     """
     ref = str(row["issue_ref"])
+    permit = authorization.active() or await asyncio.to_thread(
+        authorization.obtain, row["signature"], "send", manual=True
+    )
+    if permit.record and (permit.action != "send" or permit.record.issue != ref or not store.labeled(row)):
+        raise authorization.Stale()
     try:
-        await _label(_by_ref(tracker, ref), ref, True)
+        with authorization.working(permit):
+            await _label(_by_ref(tracker, ref), ref, True)
     except (TrackerError, ValueError) as err:
+        if permit.record and (not isinstance(err, TrackerError) or err.retryable):
+            raise FilingError(f"Muxxy will check whether the tracker added the label to {ref}.") from err
         raise FilingError(
             f"the tracker refused the label on {ref}: {err}. Muxxy adds it when it next reads the issue"
         ) from err
@@ -593,6 +700,7 @@ async def _existing(writer: Any, health: health_settings.Settings, problem: dict
     kept = problem["row"].get("issue_ref")
     if kept:
         try:
+            await authorization.before()
             if (issue := await writer.read(kept)).state == "open":
                 return issue
         except (TrackerError, ValueError) as err:
@@ -600,6 +708,7 @@ async def _existing(writer: Any, health: health_settings.Settings, problem: dict
     found: list[Issue] = []
     try:
         for label in (health_settings.LABEL, health_settings.OLD_LABEL):
+            await authorization.before()
             found += await writer.list_open(health.repo, label)
     except (TrackerError, ValueError) as err:
         raise FilingError(
@@ -632,12 +741,20 @@ async def _check_tracker(writer: Any, health: health_settings.Settings) -> None:
         FilingError: The tracker refused the label, or its project lists other issue types.
     """
     try:
-        await writer.ensure_label(health.repo, health_settings.LABEL)
+        if await authorization.start(health.repo, "ensure-label"):
+            try:
+                await writer.ensure_label(health.repo, health_settings.LABEL)
+            except TrackerError as err:
+                if not err.retryable:
+                    await authorization.finish(health.repo, "ensure-label", done=False)
+                raise
+            await authorization.finish(health.repo, "ensure-label")
     except (TrackerError, ValueError) as err:
         raise FilingError(f"the tracker would not take the label {health_settings.LABEL}: {err}") from err
     choices = getattr(writer, "choices", None)
     if not health.issue_type or choices is None:
         return
+    await authorization.before()
     try:
         listed = {str(c.get("value")) for c in await choices("issue_type", {"project": health.project}) or []}
     except (ValueError, KeyError):
@@ -651,7 +768,13 @@ async def _check_tracker(writer: Any, health: health_settings.Settings) -> None:
         )
 
 
-def _claim(signature: str, now: datetime) -> None:
+def _claim(
+    signature: str,
+    now: datetime,
+    by: str = "",
+    config: health_settings.Settings | None = None,
+    expected: Record | None = None,
+) -> authorization.Permit:
     """Holds the problem for one filing, so a second press or a sweep never files it twice. A filed problem whose
     issue is gone may be filed again, and so may one whose closed issue came back and its check left it closed
     (store.reopens), which opens that issue again.
@@ -660,17 +783,28 @@ def _claim(signature: str, now: datetime) -> None:
         store.NotFound: No problem has that signature.
         store.Refused: It is not suggested, or a filing of it is under way.
     """
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
+        action = "assess" if expected and expected.step.claim == "assess" else "file"
+        permit = authorization.claim(conn, signature, action, manual=by != AUTOMATIC, config=config, expected=expected)
         # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
             "AND (state = %s OR (state = %s AND (issue_missing_at IS NOT NULL OR (issue_closed_at IS NOT NULL "
-            "AND assessment->>'closed' IS NOT NULL AND assessment->>'verdict' <> %s)))) AND applies AND kind = %s "
+            "AND assessment->>'closed' IS NOT NULL AND assessment->>'verdict' <> %s)))) AND (applies OR %s) AND kind = %s "
             "AND (filing_since IS NULL OR filing_since < %s) RETURNING signature",
-            (now, signature, rules.SUGGESTED, rules.FILED, rules.BUG, rules.DEFECT, now - FILING_HOLDS),
+            (
+                now,
+                signature,
+                rules.SUGGESTED,
+                rules.FILED,
+                rules.BUG,
+                bool(permit.record),
+                rules.DEFECT,
+                now - FILING_HOLDS,
+            ),
         ).fetchone()
         if held:
-            return
+            return replace(permit, claimed=now)
         row = conn.execute(
             "SELECT state, applies, applies_reason, kind, issue_missing_at FROM planner.health_problem "
             "WHERE signature = %s",
@@ -694,7 +828,7 @@ def _claim(signature: str, now: datetime) -> None:
     raise store.Refused("a filing of this problem is under way. Read the Health page again in a minute")
 
 
-def _release(signature: str, claimed: datetime, failed: str | None) -> str | None:
+def _release(signature: str, claimed: datetime, failed: str | None, *, tried: bool = True) -> str | None:
     """Ends this filing's hold, and records why it failed: None for a filing its check stopped, which did not fail.
     A hold another filing took since is left alone. Returns the problem's state when this hold ended, None when
     another filing held it."""
@@ -702,7 +836,7 @@ def _release(signature: str, claimed: datetime, failed: str | None) -> str | Non
         row = conn.execute(
             "UPDATE planner.health_problem SET filing_since = NULL, filing_tried_at = %s, filing_error = %s "
             "WHERE signature = %s AND filing_since = %s RETURNING state",
-            (claimed, failed, signature, claimed),
+            (claimed if tried else None, failed, signature, claimed),
         ).fetchone()
     return str(row[0]) if row else None
 
@@ -731,14 +865,16 @@ def _record(
     """Keeps the issue on the problem, which is filed now, unless a sysadmin dismissed it meanwhile. labeled:
     whether the issue was given the label; None when the tracker refused the change, so the next read tries it
     again. told: the summary the issue was given, if any."""
+    permit = authorization.active()
     with db.session(autocommit=True) as conn:
-        conn.execute(
+        updated = conn.execute(
             "UPDATE planner.health_problem SET state = CASE WHEN state = %s THEN %s ELSE state END, issue_ref = %s, "
             "issue_url = %s, filed_at = %s, filed_by = %s, noted = %s, noted_at = %s, issue_read_at = %s, "
             "filing_since = NULL, filing_tried_at = NULL, filing_error = NULL, "
             "auto_seen_at = NULL, issue_closed_at = NULL, issue_closed_as = NULL, issue_missing_at = NULL, "
             "issue_read_error = NULL, summary_told = %s, summary_told_at = %s, comment_failed_at = NULL, "
-            "issue_labeled = %s, updated_at = now() WHERE signature = %s",
+            "issue_labeled = %s, updated_at = now() WHERE signature = %s "
+            "AND (%s OR (filing_since = %s AND issue_ref IS NULL))",
             (
                 rules.SUGGESTED,
                 rules.FILED,
@@ -753,8 +889,13 @@ def _record(
                 now if told else None,
                 labeled,
                 signature,
+                not (permit and permit.record),
+                now,
             ),  # fmt: skip
         )
+        if not updated.rowcount and permit and permit.record:
+            # The builder kept the receipt; another claim owns the problem now.
+            raise authorization.Stale()
 
 
 def _back_since(signature: str, closed: datetime) -> bool:
@@ -780,6 +921,8 @@ async def file(
     health: health_settings.Settings | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     now: datetime | None = None,
+    *,
+    expected: Record | None = None,
 ) -> dict[str, Any]:
     """Files a suggested problem as an issue, or links it to the open issue that already holds its signature, once
     its code is checked (health/assess.py). Returns the issue's ref, its address, and whether it was linked rather
@@ -797,9 +940,16 @@ async def file(
     health = health or await asyncio.to_thread(health_settings.current)
     if why := refusal(health):
         raise store.Refused(why)
-    await asyncio.to_thread(_claim, signature, now)
     try:
-        filed = await _file(signature, tracker, events, health, by, transport, now)
+        permit = await asyncio.to_thread(_claim, signature, now, by, health, expected)
+    except authorization.Stale as err:
+        raise store.Refused(str(err)) from err
+    try:
+        with authorization.working(permit):
+            filed = await _file(signature, tracker, events, health, by, transport, now)
+    except authorization.Stale as err:
+        await asyncio.to_thread(_release, signature, now, None, tried=False)
+        raise store.Refused(str(err)) from err
     except BaseException as err:
         state = await asyncio.to_thread(
             _release, signature, now, str(err) or "it failed in a way Muxxy did not foresee: the planner's log says why"
@@ -810,7 +960,7 @@ async def file(
         raise
     if not filed["ref"]:
         # Its check found no fault, or could not tell: nothing was filed, and nothing failed.
-        await asyncio.to_thread(_release, signature, now, None)
+        await asyncio.to_thread(_release, signature, now, None, tried=not permit.record)
         return filed
     events.emit("health_issue_filed", {"signature": signature, "by": by, **filed}, actor=by)
     return filed
@@ -830,10 +980,21 @@ async def _file(
             return store.one(conn, signature, now)
 
     problem = await asyncio.to_thread(read)
+    permit = authorization.active()
+    if not permit or problem["signature"] != signature:
+        raise authorization.Stale()
+    await authorization.before()
     writer = _writer(tracker, health)
     summary = str(problem.get("summary") or "") or None
     labeled = store.labeled(problem["row"])
-    if issue := await _existing(writer, health, problem):
+    issue = await _existing(writer, health, problem)
+    if issue and permit.record:
+        # Let the builder reconcile a lost create by its filing mark, without undoing a label edit.
+        # An otherwise matching issue prevents a duplicate but does not prove repair lineage.
+        if not await asyncio.to_thread(filings.belongs_to, issue, permit.filing_key):
+            raise authorization.Stale()
+        issue = None
+    if issue:
         found, told = issue.ref, None
         # The issue gains the label, or loses it, as the problem it now holds decides.
         given = await _try_label(writer, signature, found, labeled, issue)
@@ -855,10 +1016,11 @@ async def _file(
         return {"ref": found, "url": url, "linked": True, "model": "", "usd_cost": "0"}
     if store.reopens(problem["row"]):
         return await _reopen(writer, problem, by, now)
-    await _check_tracker(writer, health)
+    if permit.action == "file":
+        await _check_tracker(writer, health)
     named = await asyncio.to_thread(titles, [*problem["tasks"], *problem["goals"]])
     found, paid = await assess.checked(problem, named, events, transport, now)
-    if not found.bug and by == AUTOMATIC:
+    if permit.action == "assess" or (not found.bug and by == AUTOMATIC):
         return {"ref": "", "url": "", "linked": False, "model": found.model, "usd_cost": found.usd_cost}
     # The issue opens with what the line reports, the problem's summary from now on (store._shown).
     problem["summary"] = summary = found.reports
@@ -866,7 +1028,7 @@ async def _file(
     # its mark, the label or none, and files no second one. The builder moves it to its project's pick-up status and
     # assigns it to System health's assignee.
     draft = issue_builder.Draft(
-        f"{FILING_KEY}{signature}",
+        permit.filing_key,
         health.repo,
         scrub(found.title or found.reports, named)[:TITLE_CHARS],
         scrub(body(problem, found, health.repo, named), named),
@@ -918,6 +1080,9 @@ async def _reopen(writer: Any, problem: dict[str, Any], by: str, now: datetime) 
     Raises:
         FilingError: The tracker refused to open the issue or to comment on it.
     """
+    # The legacy press overrides an inconclusive verdict. It is never regression evidence.
+    if not await asyncio.to_thread(authorization.legacy):
+        raise authorization.Stale()
     row, signature = problem["row"], str(problem["signature"])
     ref = str(row["issue_ref"])
     found = assess.Check.of(store.checked(row))
@@ -928,6 +1093,7 @@ async def _reopen(writer: Any, problem: dict[str, Any], by: str, now: datetime) 
         lines += ["", *assess.found_text(found)]
     try:
         await _relabel(writer, row)
+        await authorization.before()
         await own_edits.move(writer, ref, TODO)
         await _comment(writer, ref, "\n".join(lines))
     except (TrackerError, ValueError) as err:
@@ -954,11 +1120,51 @@ def _deployed(conn: psycopg.Connection, now: datetime) -> datetime:
     return max(ends, default=datetime(1970, 1, 1, tzinfo=UTC))
 
 
-def _due(now: datetime) -> list[str]:
+def _due(now: datetime, how: str) -> list[tuple[str, Record | None]]:
     """The suggested high defects a sweep files on its own, newest first, past any automatic try that failed
     within the hour, at most MOST_PER_PASS of them. One whose kept check found no fault, or could not tell, waits
     until it is due for another check (assess.waits): a pass claims nothing for it."""
     with db.session(autocommit=True) as conn:
+        generation = decision_store.generation(conn)
+        if generation.live != "legacy":
+            if generation.live != GENERATION or how == OFF:
+                return []
+            records = decision_store.load(conn)
+            waiting = {
+                signature
+                for (signature,) in conn.execute(
+                    "SELECT signature FROM planner.health_problem WHERE filing_tried_at >= %s OR filing_since >= %s",
+                    (now - RETRY_AFTER, now - FILING_HOLDS),
+                )
+            }
+            actions = ("assess", "file") if how == AUTOMATIC else ("assess",)
+            candidates = [
+                item
+                for item in sorted(records.values(), key=lambda item: item.key)
+                if item.signature
+                and item.signature not in waiting
+                and item.step.owner == "muxxy"
+                and item.step != REGRESSION  # verifying.advance holds the deployment claim.
+                and item.current(now, generation.completed_at).step.claim in actions
+            ]
+            again = [item.signature for item in candidates if item.step == REASSESS]
+            if not again:
+                return [(item.signature, item) for item in candidates]
+            with conn.cursor(row_factory=dict_row) as cur:
+                checks = cur.execute(
+                    "SELECT signature, assessment, plan_left_out FROM planner.health_problem WHERE signature = ANY(%s)",
+                    (again,),
+                ).fetchall()
+            by_signature = {row["signature"]: row for row in checks}
+            week = store.week_counts(conn, now)
+            return [
+                (item.signature, item)
+                for item in candidates
+                if item.step != REASSESS
+                or assess.recheck(item, by_signature.get(item.signature, {}), week.get(item.signature, 0))
+            ]
+        if how != AUTOMATIC:
+            return []
         deployed = _deployed(conn, now)
         with conn.cursor(row_factory=dict_row) as cur:
             rows = cur.execute(
@@ -974,13 +1180,15 @@ def _due(now: datetime) -> list[str]:
             ).fetchall()
         week = store.week_counts(conn, now) if any(row["assessment"] for row in rows) else {}
     due = [str(row["signature"]) for row in rows if not assess.waits(row, week.get(str(row["signature"]), 0))]
-    return due[:MOST_PER_PASS]
+    return [(signature, None) for signature in due[:MOST_PER_PASS]]
 
 
 def _left(now: datetime) -> list[str]:
     """Record high defects still in the automatic queue. A pass can leave one without ever trying it.
     Return only newly marked problems, excluding checks that ruled out a fault or could not tell."""
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
+        if decision_store.generation(conn, lock=True).live != "legacy":
+            return []
         rows = conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
             "AND applies AND auto_seen_at IS NULL AND last_seen >= %s AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) "
@@ -1002,13 +1210,19 @@ async def file_due(
     Returns the refs filed. One that fails is logged and tried again after RETRY_AFTER. The Health page
     tracks what remains in the queue separately from failures."""
     now = now or datetime.now(UTC)
-    if mode(health) != AUTOMATIC:
+    how = mode(health)
+    if how == OFF:
         return []
     refs: list[str] = []
-    for signature in await asyncio.to_thread(_due, now):
+    attempted = 0
+    for signature, expected in await asyncio.to_thread(_due, now, how):
+        if attempted >= MOST_PER_PASS:
+            break
         try:
-            filed = await file(signature, tracker, events, AUTOMATIC, health, transport, now)
+            attempted += 1
+            filed = await file(signature, tracker, events, AUTOMATIC, health, transport, now, expected=expected)
         except store.Refused:
+            attempted -= 1
             continue  # It changed since it was read: a sysadmin dismissed it, or a filing is under way.
         except (store.NotFound, FilingError, outbound.Blocked) as err:
             log.error(
@@ -1029,8 +1243,9 @@ async def file_due(
             continue
         if filed["ref"]:
             refs.append(filed["ref"])
-    for signature in await asyncio.to_thread(_left, now):
-        _changed(events, {"signature": signature, "state": rules.SUGGESTED}, "automatic filing left it unfiled")
+    if how == AUTOMATIC:
+        for signature in await asyncio.to_thread(_left, now):
+            _changed(events, {"signature": signature, "state": rules.SUGGESTED}, "automatic filing left it unfiled")
     return refs
 
 
@@ -1088,6 +1303,7 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime, events: Any
     every = READ_FAILED_EVERY if failed else READ_EVERY
     if row.get("issue_read_at") is not None and now - row["issue_read_at"] < every:
         return "stop" if row["state"] != rules.FILED or row.get("issue_missing_at") else None
+    await authorization.before()
     try:
         issue = await writer.read(ref)
     except (TrackerError, ValueError) as err:
@@ -1109,8 +1325,14 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime, events: Any
         _changed(events, row, "its issue is in the tracker again")
     row.update(issue_missing_at=None, issue_read_error=None)
     if issue.state == "open":
-        # Read now, so the change is made only when its labels differ from what the problem decides.
-        await _relabel(writer, row, issue)
+        permit = authorization.active()
+        if not permit or not permit.record:
+            await _relabel(writer, row, issue)
+        elif retry := await asyncio.to_thread(authorization.retry_label, permit, ref):
+            # A refused Send may retry. A missing label alone can be a person's edit.
+            with authorization.working(retry):
+                if await _try_label(writer, signature, ref, True, issue):
+                    await asyncio.to_thread(_set, signature, issue_labeled=True)
     if row["state"] == rules.DISMISSED:
         if issue.state == "open" and await asyncio.to_thread(_reopened, signature):
             _changed(events, row, "a person opened its issue again", rules.FILED)
@@ -1137,7 +1359,8 @@ async def _read(writer: Any, problem: dict[str, Any], now: datetime, events: Any
 async def _told(writer: Any, problem: dict[str, Any], text: str, summary: str, now: datetime) -> None:
     """Posts a comment on the problem's issue, and keeps the summary it carried as the one the issue was given."""
     signature, ref = problem["signature"], str(problem["row"]["issue_ref"])
-    await _comment(writer, ref, text)
+    with authorization.working(problem["permit"]):
+        await _comment(writer, ref, text)
     told = {"summary_told": summary, "summary_told_at": now} if summary else {}
     await asyncio.to_thread(_set, signature, comment_failed_at=None, **told)
 
@@ -1158,18 +1381,21 @@ async def follow(
     for signature in await asyncio.to_thread(_followed):
 
         def read(signature: str = signature) -> dict[str, Any]:
-            with db.session(autocommit=True) as conn:
-                return store.one(conn, signature, now)
+            with db.session() as conn:
+                permit = authorization.claim(conn, signature, "follow")
+                return {**store.one(conn, signature, now), "permit": permit}
 
         try:
             problem = await asyncio.to_thread(read)
-        except store.NotFound:
+        except (store.NotFound, authorization.Stale):
             continue
         row = problem["row"]
         ref = str(row["issue_ref"])
         writer = _by_ref(tracker, ref)
         try:
-            if await _read(writer, problem, now, events) == "stop" or row["state"] == rules.FIXING:
+            with authorization.working(problem["permit"]):
+                result = await _read(writer, problem, now, events)
+            if result == "stop" or row["state"] == rules.FIXING:
                 # A fixing problem's issue is read, so a close or a deletion is seen, and told nothing: its goal
                 # is working it.
                 continue
@@ -1186,6 +1412,9 @@ async def follow(
             untold = summary if summary and summary != told and fresh else ""
             closed = row.get("issue_closed_at")
             if closed is not None:
+                if problem["permit"].record:
+                    # Following a ticket does not authorize a regression check or a reopen.
+                    continue
                 if problem["row"]["last_seen"] <= closed or not await asyncio.to_thread(_back_since, signature, closed):
                     continue
                 # It came back after its issue closed: checked once for this close before the issue opens again.
@@ -1196,8 +1425,10 @@ async def follow(
                 untold = summary if summary != told else ""
                 # A bug: the issue opens again and says so, with the label its problem decides on first, so a goal
                 # that watches the label never takes up a held one.
-                await _relabel(writer, row)
-                await own_edits.move(writer, ref, TODO)
+                with authorization.working(problem["permit"]):
+                    await _relabel(writer, row)
+                    await authorization.before()
+                    await own_edits.move(writer, ref, TODO)
                 await _told(writer, problem, update_text(problem, row.get("noted"), BACK, untold), untold, now)
                 await asyncio.to_thread(
                     _set, signature, issue_closed_at=None, issue_closed_as=None, noted=_noted(problem), noted_at=now
@@ -1216,6 +1447,8 @@ async def follow(
             await _told(writer, problem, update_text(problem, row.get("noted"), what, untold), untold, now)
             await asyncio.to_thread(_set, signature, noted=_noted(problem, quiet=what == QUIET), noted_at=now)
             posted += 1
+        except authorization.Stale:
+            continue
         except (TrackerError, ValueError, outbound.Blocked) as err:
             # Every comment on the issue waits a day, so a refusing tracker costs nothing each sweep.
             await asyncio.to_thread(_set, signature, comment_failed_at=now)
@@ -1318,11 +1551,16 @@ async def _rewrite_and_take_back(
     problem["summary"] = found.reports
     title = scrub(found.title or found.reports, named)[:TITLE_CHARS]
     text = scrub(body(problem, found, health.repo, named), named)
+    await authorization.before()
     new_title = await outbound.for_tracker(title, ref, outbound.TITLE, outbound.GENERATED)
+    await authorization.before()
     new_body = await outbound.for_tracker(text, ref, outbound.BODY, outbound.GENERATED)
+    await authorization.before()
     async with own_edits.edit(writer, ref, outbound.GENERATED) as issue:
+        await authorization.before()
         await issue.rewrite(new_title, new_body)
     await asyncio.to_thread(_set, signature, summary_told=found.reports, summary_told_at=now)
+    await authorization.before()
     added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
     if added:
         _changed(
@@ -1339,14 +1577,31 @@ async def take_back_sent(tracker: Any, events: Any, row: dict[str, Any]) -> bool
 
     left = row.get("plan_left_out")
     ref, goal_id = str(row.get("issue_ref") or ""), str(left.get("goal_id") or "") if isinstance(left, dict) else ""
-    held = await asyncio.to_thread(_left_out_goal, goal_id, ref) if ref and goal_id else None
+    if not ref or not goal_id:
+        return False
+    permit = authorization.active() or await asyncio.to_thread(
+        authorization.obtain, row["signature"], "send", manual=True
+    )
+    if permit.record and (permit.action != "send" or permit.record.issue != ref):
+        raise authorization.Stale()
+    held = await asyncio.to_thread(_left_out_goal, goal_id, ref)
     if held is None:
         return False
     goal, repo = held
-    try:
-        added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
-    except (TrackerError, ValueError, planner_store.GoalError) as err:
-        raise FilingError(f"{ref} could not go back into goal {goal_id}: {err}. Press Send again", sent=False) from err
+    with authorization.working(permit):
+        step = f"return:{goal_id}:{permit.record.revision if permit.record else 0}"
+        if not await authorization.start(ref, step):
+            return False
+        try:
+            added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
+        except (TrackerError, ValueError, planner_store.GoalError) as err:
+            if isinstance(err, TrackerError) and err.retryable and permit.record:
+                raise FilingError(f"Muxxy will check whether {ref} went back into goal {goal_id}.") from err
+            await authorization.finish(ref, step, done=False)
+            raise FilingError(
+                f"{ref} could not go back into goal {goal_id}: {err}. Press Send again", sent=False
+            ) from err
+        await authorization.finish(ref, step)
     if added:
         _changed(events, row, f"a sysadmin sent it, so {goal_id} has its issue again")
     return bool(added)
@@ -1365,6 +1620,9 @@ async def back_from_left_out(
     the verdict kept. Returns the signatures taken back. One that fails is logged and tried at the next pass."""
     now = now or datetime.now(UTC)
     taken: list[str] = []
+    # A repeated log alone cannot override an exclusion or overwrite a person's issue edits.
+    if not await asyncio.to_thread(authorization.legacy):
+        return taken
     for signature in await asyncio.to_thread(_logged_after_left_out):
 
         def read(signature: str = signature) -> dict[str, Any]:
@@ -1379,9 +1637,10 @@ async def back_from_left_out(
                 if paid:
                     _changed(events, problem["row"], "its check, made after the plan left its issue out, was kept")
                 continue
-            if await _rewrite_and_take_back(tracker, events, problem, found, named, now):
-                taken.append(signature)
-        except store.NotFound:
+            with authorization.working(authorization.Permit(signature, "return", None)):
+                if await _rewrite_and_take_back(tracker, events, problem, found, named, now):
+                    taken.append(signature)
+        except (store.NotFound, authorization.Stale):
             continue
         except FilingError as err:
             if err.sent:

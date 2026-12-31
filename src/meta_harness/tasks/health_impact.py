@@ -1,6 +1,6 @@
 """The task owner's evidence of blocked work. Only a status writer can supply the operation that failed."""
 
-from typing import Any
+from typing import Annotated, Any
 
 import psycopg
 from psycopg.rows import dict_row
@@ -11,13 +11,16 @@ from meta_harness.events.client import Events, stable_event_id
 from meta_harness.stop_steps import stops
 from meta_harness.supervisor import failures
 
+FailureId = Annotated[str, Field(min_length=1, max_length=512, pattern=r"^[^\s\x00-\x1f]+$")]
+ScopedKey = Annotated[str, Field(min_length=1, max_length=1024, pattern=r"^[^\s\x00-\x1f][^\x00-\x1f]*$")]
+
 
 class ImpactIn(BaseModel):
     """The producer's operation and the task revision it failed on, unchanged across retries."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    failure_id: str = Field(min_length=1, max_length=512, pattern=r"^[^\s\x00-\x1f]+$")
-    scoped_key: str = Field(min_length=1, max_length=1024, pattern=r"^[^\s\x00-\x1f][^\x00-\x1f]*$")
+    failure_id: FailureId
+    scoped_key: ScopedKey
     cause: str = Field(min_length=1, max_length=128, pattern=r"^[^\s\x00-\x1f]+$")
     attempt: int = Field(ge=0)
     revision: int = Field(ge=0)

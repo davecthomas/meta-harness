@@ -13,8 +13,8 @@ What is sent:
   nobody: those stay in the logs. A warning that is not a retry says something is set up wrong (a missing
   billing export, a GitHub App permission), and it goes on saying so every pass until someone acts.
 
-The same problem is sent once an hour at most, with how many times it happened since it was last sent, so a
-problem that repeats every few seconds is one item and not a flood. A problem is the same when the same line
+The first record starts an hour in which repeats are batched, so a problem that repeats every few seconds is
+one item and not a flood. A problem is the same when the same line
 of code logged it: its logger, its message before the values were filled in, and the file the call is in. Two
 files that log the same words under the same logger are two problems. The hour outlives a restart, a deploy's
 included: a starting Reporter reads back what its service sent in the last hour, and a stopping one sends what
@@ -28,7 +28,8 @@ Version 4 adds `fix_at`, where a setup problem is fixed (`extra={"problem": "set
 "config:system_health"}`), which the Health card draws as a button. Version 3's signature includes the file, and `template_signature` is the version 2 signature (the logger and the
 message template alone), which an issue System health filed before version 3 names. Version 6 adds `frames`,
 where the exception the record carried was raised, which a filed issue names a cause from: the log line itself
-only reports the failure.
+only reports the failure. Version 7 identifies the batch and its source, and says when the first and last
+records happened. A shutdown sends what is held without adding a record.
 
 A service calls `install` once at startup. Nothing here raises: a problem that cannot be reported is dropped,
 since reporting it is not worth a service.
@@ -40,20 +41,26 @@ import re
 import threading
 import time
 import traceback
-from collections.abc import Callable
-from dataclasses import dataclass
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness import errors
+from meta_harness import errors, fallback, outside
+from meta_harness.edge import slow
+from meta_harness.events import problem
 
 log = logging.getLogger("meta_harness.problems")
 
-EVENT = "service_problem"
+EVENT, VERSION = problem.EVENT, problem.VERSION
 # How long the same problem is held back after it is sent.
 HOLD_SECONDS = 3600.0
-# How many of the last hour's problem events a starting Reporter reads back. Each service sends a problem once an
-# hour at most, so this is far more than all services' problems in an hour.
+# Bound both a busy batch and how long a quiet one waits on continuously running services.
+BATCH_RECORDS = problem.BATCH_RECORDS
+REPORT_SECONDS = 60.0
+# How many of this service's problem events a starting Reporter reads back.
 RESUME_READ = 2000
 # How long a stopping Reporter waits for the event client to send what it held.
 CLOSE_FLUSH_SECONDS = 5.0
@@ -92,8 +99,6 @@ _GRANT = r"[a-z_]+=(?:read|write)"
 FIX_AT = re.compile(
     rf"^(config:[a-z][a-z_]*(?:\.[a-z][a-z_.]*)?|users|github_app(?::{_GRANT}(?:,{_GRANT})*)?|environment:[A-Z][A-Z0-9_]*|https://\S+)$"
 )
-# The event's version whose mark may say outside, beside where a setup problem is fixed (`fix_at`).
-VERSION = 6
 # How many frames of a carried exception a report holds, the innermost last, and how long each may be.
 FRAMES, FRAME_CHARS = 8, 200
 
@@ -309,6 +314,13 @@ def reportable(record: logging.LogRecord) -> bool:
     return not RETRY.search(text)
 
 
+def _batch_key(name: str, about: dict[str, Any]) -> tuple[str, str | None, str | None]:
+    """Never assign one dependency's failures or one setting's checks to another."""
+    if about.get("mark") == OUTSIDE and (system := outside.classify(about.get("message"))):
+        return name, OUTSIDE, system.id
+    return name, about.get("mark"), about.get("fix_at")
+
+
 @dataclass
 class _Hour:
     """One problem's hour: when it was last sent, on the Reporter's clock, and what has happened since. A held
@@ -316,17 +328,26 @@ class _Hour:
     record said."""
 
     sent: float
-    # How many records were held since the send, when the first of them happened (wall clock), and the task and
-    # goal ids they named.
+    # Preserve the last record separately: the batch's combined IDs do not all belong to it.
     held: int = 0
-    since: float | None = None
-    named: frozenset[str] = frozenset()
-    # What the first held record says, without its count: sent when the Reporter stops with records still held.
+    first: float = 0.0
+    last: float = 0.0
+    earlier_named: frozenset[str] = frozenset()
+    last_named: frozenset[str] = frozenset()
     about: dict[str, Any] | None = None
+    operations: list[tuple[float, str | None]] = field(default_factory=list)
+
+    def tags(self) -> dict[str, Any]:
+        """Keep each request's own time so the planner can exclude restarts and deduplicate retries."""
+        if not any(identity for _, identity in self.operations):
+            return {}
+        if self.held == 1:
+            return {"health_operation": self.operations[0][1]}
+        return {"health_operations": [[_iso(at), identity] for at, identity in self.operations]}
 
 
 class Reporter(logging.Handler):
-    """Sends each reportable record on as a `service_problem` event, the same one once an hour at most.
+    """Sends each reportable record on as a `service_problem` event, batching repeats.
 
     read: the event client's read. Given, a starting Reporter starts each problem's hour from when its service last
     sent it. flush: the event client's flush. Given, a stopping Reporter waits for what it held to be sent."""
@@ -336,7 +357,7 @@ class Reporter(logging.Handler):
         service: str,
         emit: Callable[..., Any],
         clock: Callable[[], float] = time.monotonic,
-        wall: Callable[[], float] = time.time,
+        wall: Callable[[], float] | None = None,
         read: Callable[..., dict[str, Any]] | None = None,
         flush: Callable[[float], Any] | None = None,
     ) -> None:
@@ -347,8 +368,13 @@ class Reporter(logging.Handler):
         self._clock = clock
         self._wall = wall
         self._lock = threading.Lock()
-        self._seen: dict[str, _Hour] = {}
+        self._seen: dict[tuple[str, str | None, str | None], _Hour] = {}
         self._sending = threading.local()
+        self._process = str(uuid.uuid4())
+        self._since = (wall or time.time)()
+        self._receipts: set[str] = set()
+        self._incomplete = False
+        self._reporting = False
         if read is not None:
             self._resume(read)
 
@@ -357,21 +383,33 @@ class Reporter(logging.Handler):
         read. The hour lived in memory, so every restart sent each problem again at its next record. A log that
         does not answer starts every hour afresh, as a new service's."""
         try:
-            wall, now = self._wall(), self._clock()
-            page = read(0, RESUME_READ, before_position=2**62, event_type=EVENT, since=_iso(wall - HOLD_SECONDS))
+            wall, now = (self._wall or time.time)(), self._clock()
+            page = read(
+                0,
+                RESUME_READ,
+                before_position=2**62,
+                event_type=EVENT,
+                source=problem.source_id(self.service),
+                since=_iso(wall - HOLD_SECONDS),
+            )
             for event in page.get("events") or []:
                 payload = event.get("payload") or {}
                 name = payload.get("signature")
-                sent = _sent_at(event)
-                if payload.get("service") != self.service or not isinstance(name, str) or sent is None:
+                if payload.get("service") != self.service or not isinstance(name, str):
                     continue
+                # A delayed shutdown delivery must not start a new hour.
+                times = _observed(event)
+                if times is None:
+                    continue
+                sent = times[1].timestamp()
                 if wall - sent >= HOLD_SECONDS:
                     continue
                 # The send on this process's clock, which started again with the process.
                 at = now - max(0.0, wall - sent)
-                found = self._seen.get(name)
+                key = _batch_key(name, payload)
+                found = self._seen.get(key)
                 if found is None or found.sent < at:
-                    self._seen[name] = _Hour(at)
+                    self._seen[key] = _Hour(at)
         except Exception as err:  # noqa: BLE001 - a log that cannot be read leaves every hour to start afresh
             log.info("the problems this service sent in the last hour could not be read back: %s", err)
 
@@ -383,39 +421,115 @@ class Reporter(logging.Handler):
             if not reportable(record):
                 return
             name = signature(record)
-            now = self._clock()
             message = record.getMessage()
             named = frozenset(NAMED.findall(message))
+            # Threads can reach the handler out of creation order. Tests can supply a wall clock for both
+            # record creation and the restart read.
+            at = self._wall() if self._wall else record.created
+            about = self._about(record, name, message)
+            failure = getattr(record, "health_failure", None)
+            operation = problem.current.get()
+            if failure:
+                about["failure"] = failure
+            if (
+                operation
+                and self.service == "console"
+                and record.levelno >= logging.ERROR
+                and about.get("mark") in (None, DEFECT)
+            ):
+                operation.edge_errors.add(name)
+            # Task status links to the individual final failure, not a batch.
+            if failure:
+                self._send(
+                    _Hour(self._clock(), held=1, first=at, last=at, last_named=named, about=about), drained=False
+                )
+                return
+            key = _batch_key(name, about)
             with self._lock:
-                hour = self._seen.get(name)
-                if hour is not None and now - hour.sent < HOLD_SECONDS:
-                    if not hour.held:
-                        hour.since, hour.about = self._wall(), self._about(record, name, message)
-                    hour.held += 1
-                    hour.named |= named
+                now = self._clock()
+                hour = self._seen.get(key)
+                # The edge has no timer. Flush request errors on the next matching request, but
+                # keep slow-read summaries on their original hourly schedule across restarts.
+                hold = REPORT_SECONDS if self.service == "console" and not slow.hourly(record.name) else HOLD_SECONDS
+                send = hour is None or now - hour.sent >= hold
+                batch = hour or _Hour(now)
+                batch.first = min(batch.first, at) if batch.held else at
+                if not batch.held or at >= batch.last:
+                    batch.earlier_named |= batch.last_named
+                    batch.last, batch.last_named, batch.about = at, named, about
+                else:
+                    batch.earlier_named |= named
+                batch.operations.append((at, str(operation.id) if operation else None))
+                batch.held += 1
+                if not send and batch.held < BATCH_RECORDS:
                     return
-                self._seen[name] = _Hour(now)
-            # The hour that ended, now this send's alone: what it held goes with this record.
-            ended = hour if hour is not None and hour.held else _Hour(now)
-            self._send(self._about(record, name, message), ended.held + 1, ended.named | named, ended.since)
+                self._seen[key] = _Hour(now if send else batch.sent)
+            self._send(batch, drained=not send)
         except Exception:  # noqa: BLE001 - reporting a problem never becomes one
+            self._incomplete = True
             return
 
-    def close(self) -> None:
-        """Sends what each problem held since its last send, and waits for the event client to send it. On a clean
-        stop, a deploy's included, logging.shutdown closes every handler, so a stop loses no problem's count."""
+    def _drain(self) -> None:
+        """Queue pending records once, without counting the drain or moving the hourly deadline."""
+        held = []
+        with self._lock:
+            for name, hour in self._seen.items():
+                if hour.held:
+                    held.append(hour)
+                    self._seen[name] = _Hour(hour.sent)
+        for hour in held:
+            self._send(hour, drained=True)
+
+    async def report(self) -> None:
+        """List the batches the planner must see, even when this process has been quiet."""
+        self._finish(stopped=False)
+        fallback.report_if_due(self.service, self._emit)
+
+    def _finish(self, *, stopped: bool) -> None:
+        """Serialize a timer or shutdown with log delivery. Only a running reporter sends a stop."""
+        self.acquire()
         try:
-            now, held = self._clock(), []
-            with self._lock:
-                for name, hour in list(self._seen.items()):
-                    if hour.held:
-                        held.append(hour)
-                        self._seen[name] = _Hour(now)
-            for hour in held:
-                if hour.about is not None:
-                    self._send(hour.about, hour.held, hour.named, hour.since)
-            if held and self._flush is not None:
-                self._flush(CLOSE_FLUSH_SECONDS)
+            if stopped and not self._reporting:
+                self._drain()
+                return
+            self._reporting = not stopped
+            self._interval(stopped=stopped)
+        finally:
+            self.release()
+
+    def _interval(self, *, stopped: bool) -> None:
+        """Finish the interval under the handler lock, so no log record can land between batches and receipts."""
+        through = (self._wall or time.time)()
+        self._drain()
+        self._sending.now = True
+        try:
+            self._emit(
+                problem.INTERVAL,
+                {
+                    "source_id": problem.source_id(self.service),
+                    "process_id": self._process,
+                    "since": _iso(min(self._since, through)),
+                    "through": _iso(through),
+                    "observations": sorted(self._receipts),
+                    "incomplete": self._incomplete or through < self._since,
+                    "stopped": stopped,
+                },
+                actor=self.service,
+            )
+            self._since = through
+            self._receipts.clear()
+            self._incomplete = False
+        finally:
+            self._sending.now = False
+
+    def close(self) -> None:
+        """Queue held records and give the outbox a bounded wait, even if the timer just emptied the batches."""
+        try:
+            self._finish(stopped=True)
+            # A timer may just have handed the last batch to the outbox.
+            flush, self._flush = self._flush, None
+            if flush is not None:
+                flush(CLOSE_FLUSH_SECONDS)
         except Exception:  # noqa: BLE001 - reporting a problem never becomes one
             pass
         finally:
@@ -423,7 +537,7 @@ class Reporter(logging.Handler):
 
     def _about(self, record: logging.LogRecord, name: str, message: str) -> dict[str, Any]:
         """What an event says of the record it is sent for, without the count of records it covers. A record logged
-        while this reads the record is never reported: a held record is read under the lock."""
+        while this reads the record is never reported."""
         self._sending.now = True
         try:
             marked, fixed_at, raised = mark(record), fix_at(record), frames(record)
@@ -443,20 +557,35 @@ class Reporter(logging.Handler):
             **({"frames": raised} if raised else {}),
         }
 
-    def _send(self, about: dict[str, Any], count: int, named: frozenset[str], since: float | None) -> None:
-        """Sends one `service_problem` event covering `count` records, never reporting what sending it logs."""
+    def _send(self, batch: _Hour, drained: bool) -> None:
+        """Give one batch one ID before the event client queues it, so every retry carries the same ID."""
+        assert batch.about is not None
+        failure = batch.about.get("failure")
+        observation_id = failure["failure_id"] if failure else str(uuid.uuid4())
+        if len(self._receipts) < problem.MAX_RECEIPTS:
+            self._receipts.add(observation_id)
+        else:
+            self._incomplete = True
         self._sending.now = True
         try:
             self._emit(
                 EVENT,
                 {
-                    **about,
-                    "count": count,
-                    "named": sorted(named),
-                    **({"held_since": _iso(since)} if since is not None else {}),
+                    **batch.about,
+                    "source_id": problem.source_id(self.service),
+                    "observation_id": observation_id,
+                    "first_at": _iso(batch.first),
+                    "last_at": _iso(batch.last),
+                    "count": batch.held,
+                    "named": sorted(batch.earlier_named | batch.last_named),
+                    "earlier_named": sorted(batch.earlier_named),
+                    "last_named": sorted(batch.last_named),
+                    **({"held_since": _iso(batch.first)} if drained or batch.held > 1 else {}),
                 },
                 actor=self.service,
                 schema_version=VERSION,
+                event_id=observation_id,
+                **({"tags": tags} if (tags := batch.tags()) else {}),
             )
         finally:
             self._sending.now = False
@@ -466,11 +595,11 @@ def _iso(at: float) -> str:
     return datetime.fromtimestamp(at, UTC).isoformat()
 
 
-def _sent_at(event: dict[str, Any]) -> float | None:
-    """When an event was recorded, as a timestamp; None when it says no time that can be read."""
+def _observed(event: dict[str, Any]) -> tuple[datetime, datetime] | None:
+    """When the logged records occurred, which can be well before the event reached the log."""
     at = str(event.get("time_utc") or event.get("created_at") or "")
     try:
-        return datetime.fromisoformat(at.replace("Z", "+00:00")).astimezone(UTC).timestamp() if at else None
+        return problem.observed(event, datetime.fromisoformat(at).astimezone(UTC))
     except ValueError:
         return None
 
@@ -493,6 +622,37 @@ def install(
     return reporter
 
 
+@asynccontextmanager
+async def reporting() -> AsyncIterator[None]:
+    """Report until this service finishes shutting down. Uvicorn re-raises SIGTERM after lifespan shutdown,
+    so logging.shutdown may never run. The request-driven edge has no timer and its last send is best effort."""
+    from meta_harness import passes
+
+    root = logging.getLogger()
+    reporter = next((h for h in root.handlers if isinstance(h, Reporter)), None)
+    if reporter is None:
+        yield
+        return
+    timer = None
+    if reporter.service != "console":
+        await reporter.report()
+        timer = passes.every(
+            "problem reports",
+            REPORT_SECONDS,
+            reporter.report,
+            everywhere=True,
+            why="Only this process knows which log records it holds.",
+        )
+    try:
+        yield
+    finally:
+        await passes.ended(timer)
+        root.removeHandler(reporter)
+        # The planner and scheduler already shut down the default executor in passes.resign.
+        # Delivery uses the event client's own thread and has a bounded wait.
+        reporter.close()
+
+
 # How far back a problem still needs the sysadmin: one that has not happened for a day is over.
 RECENT_SECONDS = 24 * 3600
 # How many of the newest problem events are read to work that out.
@@ -505,22 +665,31 @@ def recent(events: Any, now: float | None = None) -> list[dict[str, Any]]:
     page = events.read(0, READ, before_position=2**62, event_type=EVENT)["events"]
     cutoff = (now if now is not None else time.time()) - RECENT_SECONDS
     found: dict[str, dict[str, Any]] = {}
+    seen: set[str] = set()
     for event in sorted(page, key=lambda e: e["position"]):
         payload = event.get("payload") or {}
-        at = str(event.get("time_utc") or event.get("created_at") or "")
-        when = _sent_at(event)
-        if when and when < cutoff:
+        times = _observed(event)
+        if times is None or times[1].timestamp() < cutoff:
             continue
+        if event.get("schema_version") == VERSION:
+            if payload["observation_id"] in seen:
+                continue
+            seen.add(payload["observation_id"])
         name = str(payload.get("signature") or "")
         if not name:
             continue
-        before = found.get(name, {}).get("count", 0)
+        at = times[1].astimezone(UTC).isoformat()
+        count = 1 if times[0].timestamp() < cutoff else int(payload.get("count") or 1)
+        before = found.get(name)
+        if before and before["last_at"] > at:
+            before["count"] += count
+            continue
         found[name] = {
             "signature": name,
             "service": str(payload.get("service") or "a service"),
             "level": str(payload.get("level") or "ERROR"),
             "message": str(payload.get("message") or ""),
-            "count": before + int(payload.get("count") or 1),
+            "count": (before["count"] if before else 0) + count,
             "last_at": at,
         }
     return sorted(found.values(), key=lambda p: p["last_at"], reverse=True)
