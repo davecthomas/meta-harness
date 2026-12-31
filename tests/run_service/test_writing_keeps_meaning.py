@@ -285,7 +285,7 @@ async def _as_written(text: str) -> writing.Outcome:
 @pytest.mark.parametrize("text", TEXTS, ids=IDS)
 async def test_no_answer_a_model_gives_takes_a_read_back_line_a_code_span_or_a_code_name_out(always_rewritten, text):
     for answer in harmed(text):
-        outcome = await writing.check(text, answered([answer, answer]))
+        outcome = await writing.check(text, answered([answer] * ai.ASKS))
 
         assert meaning(outcome.text) == meaning(text), f"the model answered:\n{answer}"
 
@@ -299,7 +299,7 @@ async def test_nothing_the_pass_returns_for_an_engineer_has_lost_what_its_input_
         "no finding": (lambda t, s=None: ([], []), [text]),
         "a clean rewrite": (None, [text]),
         "a failed call": (None, [None, None]),
-        "a rewrite that takes them out": (None, [stripped(text)] * 2),
+        "a rewrite that takes them out": (None, [stripped(text)] * ai.ASKS),
     }
     contexts = [
         outbound.Context(destination, kind, outbound.GENERATED)

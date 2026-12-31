@@ -2,6 +2,7 @@
 the ratchet that keeps every caller on it."""
 
 import ast
+import asyncio
 import contextlib
 import dataclasses
 import json
@@ -10,6 +11,7 @@ import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
@@ -302,10 +304,23 @@ def _good(data: dict) -> str | None:
     return None if data["name"] == "good" else f"Its name is {data['name']}."
 
 
-async def _ask_for_good(*answers: httpx.Response | Exception, bodies: list[dict] | None = None) -> ai.Answer:
-    told, transport = prompts.render("hello-v1"), _in_turn(*answers, bodies=bodies)
+async def _ask_for_good(
+    *answers: httpx.Response | Exception,
+    bodies: list[dict] | None = None,
+    check: ai.Check = _good,
+    again_within: float | None = None,
+) -> ai.Answer:
     return await ai.ask(
-        MINE, "report", "openai:gpt-test", "system", told, SCHEMA, max_tokens=50, transport=transport, check=_good
+        MINE,
+        "report",
+        "openai:gpt-test",
+        "system",
+        prompts.render("hello-v1"),
+        SCHEMA,
+        max_tokens=50,
+        transport=_in_turn(*answers, bodies=bodies),
+        check=check,
+        again_within=again_within,
     )
 
 
@@ -367,6 +382,56 @@ async def test_a_call_whose_asks_run_out_is_muxxys_fault_however_a_feature_wraps
     record = logging.LogRecord("meta_harness.x", logging.WARNING, "x.py", 1, "no name: %s", (wrapped,), None)
     record.problem = "outside"
     assert problems.mark(record) == "defect" and outside.classify(wrapped) is None
+
+
+async def test_a_check_may_be_awaited() -> None:
+    async def good_later(data: dict) -> str | None:
+        await asyncio.sleep(0)
+        return _good(data)
+
+    bodies: list[dict] = []
+    answer = await _ask_for_good(_named("bad"), _named("good"), bodies=bodies, check=good_later)
+
+    assert answer.data == {"name": "good"} and len(bodies) == 2
+    assert "- Its name is bad." in bodies[1]["prompt"], "what the check said, once awaited"
+
+
+@pytest.mark.parametrize(
+    ("each_takes", "kept", "requests", "said"),
+    [
+        (10, False, 3, "after 3 tries."),
+        (20, False, 2, "after 2 tries."),
+        (40, False, 1, "after 1 try."),
+        # Nor is the same request sent past the cache.
+        (40, True, 1, "after 1 try."),
+    ],
+)
+async def test_no_ask_starts_once_the_callers_time_has_passed(
+    monkeypatch: pytest.MonkeyPatch, each_takes: int, kept: bool, requests: int, said: str
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(ai, "time", Mock(monotonic=lambda: now[0]))
+
+    def slowly(data: dict) -> str | None:
+        now[0] += each_takes
+        return _good(data)
+
+    bodies: list[dict] = []
+    with pytest.raises(ai.UnusableAnswer, match=said) as raised:
+        await _ask_for_good(*[_named("bad", cache_hit=kept)] * 4, bodies=bodies, check=slowly, again_within=30)
+
+    assert len(bodies) == requests
+    assert raised.value.answer.usd == str(Decimal("0.01") * requests)
+
+
+async def test_what_the_calls_inside_cost_is_counted_whatever_ends_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spend.ledger, "add", Mock(side_effect=OSError("no database")))
+    with spend.counted() as tries, pytest.raises(ai.AiError, match="answered 502"):
+        await _ask_for_good(_named("bad"), httpx.Response(502, json={"error": "provider_error", "usd_total": "0.05"}))
+    await _ask_for_good(_named("good"))
+
+    counted = [(tried.status, tried.usd) for tried in tries]
+    assert counted == [(spend.ANSWERED, Decimal("0.01")), (spend.FAILED, Decimal("0.05"))], "and none made after"
 
 
 async def test_a_spend_limit_reached_between_two_asks_stops_the_call(monkeypatch: pytest.MonkeyPatch) -> None:

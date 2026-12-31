@@ -30,8 +30,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -80,8 +81,9 @@ class AiError(errors.OutsideError):
 
 
 # Whether a feature can use an answer: given its data, what is wrong with it, as a sentence the model can act on and a
-# person can read, or None when nothing is.
-Check = Callable[[dict[str, Any]], str | None]
+# person can read, or None when nothing is. A check whose reading takes long, such as a script's, is awaited, so it does
+# not hold up the service.
+Check = Callable[[dict[str, Any]], str | None | Awaitable[str | None]]
 
 
 class UnusableAnswer(errors.Fault):
@@ -89,14 +91,14 @@ class UnusableAnswer(errors.Fault):
     the check, so a request no answer satisfies is Muxxy's own fault, never an outage of the gateway or a provider.
 
     wrong: what the check said of the last answer. answer: that answer, with what every ask cost together, for a
-    caller that goes on with what it can still use of it."""
+    caller that goes on with what it can still use of it. asks: how many times the model was asked."""
 
     sent = True
 
-    def __init__(self, wrong: str, answer: Answer) -> None:
+    def __init__(self, wrong: str, answer: Answer, asks: int = ASKS) -> None:
         self.wrong, self.answer = wrong, answer
         super().__init__(
-            f"Muxxy could not use the model's answer after {ASKS} tries. {wrong}",
+            f"Muxxy could not use the model's answer after {asks} {'try' if asks == 1 else 'tries'}. {wrong}",
             "Try again, and tell a sysadmin if it happens twice.",
         )
 
@@ -192,6 +194,7 @@ async def ask(
     extra: dict[str, Any] | None = None,
     purpose: str | None = None,
     check: Check | None = None,
+    again_within: float | None = None,
 ) -> Answer:
     """One structured answer from a model.
 
@@ -207,14 +210,17 @@ async def ask(
     check: what makes a finished answer one the caller can use. An answer it rejects is asked for again, with what was
     wrong added to the prompt, up to ASKS asks in all, each under the spend limits. The cache never gives the rejected
     answer again. When the cache gave it, the same request first goes to the model, and that counts as no ask.
+    again_within: how many seconds after the call began it may still send another request for a rejected answer, for a
+    caller with a time limit of its own. None sets no such limit.
 
     Raises:
         NoPayer: The work named nobody to pay.
         spend.OverLimit: A spend limit is reached.
         NoModel: The job has no model, or the gateway is not set.
         AiError: The gateway could not be reached or refused, or the model did not finish.
-        UnusableAnswer: The check rejected every answer.
+        UnusableAnswer: The check rejected every answer, or rejected one after `again_within` had passed.
     """
+    began = time.monotonic()
     engine, _, name = model.partition(":")
     if not name or engine == "none":
         raise NoModel(f"The {job} job has no model to ask.", "A sysadmin picks one under Configuration, AI models.")
@@ -259,16 +265,18 @@ async def ask(
                     costs.append(tries.usd)
                     data = _finished(result)
                     answer = Answer(data=data, model=model, usd=_together(costs), raw=result, call=tries.call)
-                    problem = check(data) if check else None
+                    found = check(data) if check else None
+                    problem = await found if isinstance(found, Awaitable) else found
                     if not problem:
                         return answer
                     log.info("the %s job's answer from %s was not usable: %s", job, model, problem)
+                    late = again_within is not None and time.monotonic() - began > again_within
+                    if late or asks == ASKS:
+                        raise UnusableAnswer(problem, answer, asks)
                     if tries.call.cache_hit and not cache:
                         # An earlier call was given this answer too. The same request, sent past the cache, replaces it.
                         cache = BYPASS
                         continue
-                    if asks == ASKS:
-                        raise UnusableAnswer(problem, answer)
                     asks += 1
                     # Every problem so far, so that an answer which puts one right does not bring back another.
                     wrong = list(dict.fromkeys([*wrong, problem]))

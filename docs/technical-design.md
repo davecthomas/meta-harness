@@ -344,7 +344,10 @@ to the prompt (`config/prompts/answer-not-usable.txt`) and sends `cache: "bypass
 the cache, `ai.ask` first sends the same request to the model, and that one does not count. A call asks three times at
 most (`ai.ASKS`), and the spend limits are checked before each request. `Answer.usd` is what they all cost together.
 When the check rejects the last answer too, `ai.ask` raises `UnusableAnswer`. Its kind is `Fault`, since Muxxy wrote
-the request and the check, so System health shows a defect and no system counts as down.
+the request and the check, so System health shows a defect and no system counts as down. A check that takes long may be
+awaited. A caller with a time limit of its own passes `again_within`. Once that many seconds have passed since the call
+began, a rejected answer ends it with `UnusableAnswer`. When a repeat request fails by itself, `ai.ask` raises that
+failure. A caller that records its cost however the call ends reads it from `spend.counted`.
 
 **What its spend limit does not stop.** A call already in flight finishes, so a run can pass its limit by that cost.
 A provider can charge for failed calls that the gateway never counts. [Spend](#spend) lists the known cases. Muxxy
@@ -4659,9 +4662,13 @@ closes the task. Closing it without a merge cancels the task.
   own Reader and tone section describes. A goal's description is an engineer's text though Muxxy's own page shows
   it, wherever a model writes or rewrites one (`drafting.STATEMENT_READER`): the planner and the coding agents work
   from it, so it keeps each sentence that names code and the words the person gave things. A title or a name runs
-  no-ai-slop2 whoever reads it. The model gets the skill's own file. The pass drops a rewrite that loses a fact; a failed call, or one that leaves findings, gets one
-  more try. Daily cap on the writing pass, on Configuration's Advanced tab (`writing_pass_day_usd`), caps a day's
-  rewrites. Its default is `writing_pass.daily_max_usd` in `config/planner.json`.
+  no-ai-slop2 whoever reads it. The model gets the skill's own file.
+  The pass gives `ai.ask` a check. It rejects a rewrite that is empty, lost a fact or, for no-ai-slop2, still has
+  findings. `ai.ask` then asks again with what was wrong, up to three times in all. It asks no more once 30 seconds have
+  passed (`writing.SECOND_TRY_BY`). The pass posts the rewrite that lost nothing and has the fewest findings, even when
+  a later request fails. With no rewrite that is better than the text, it posts the text as written. A call that fails
+  before the model answers is made once more. Daily cap on the writing pass, on Configuration's Advanced tab
+  (`writing_pass_day_usd`), caps a day's rewrites. Its default is `writing_pass.daily_max_usd` in `config/planner.json`.
 - **Model-written text:** every text a model writes for people goes through the writing pass where Muxxy receives
   it, so each page and post shows the same words. That covers titles, which stay on one line. It also covers goal
   drafts and titles, a planning run's tasks, summary and gaps, plan fix suggestions and review summaries, split
