@@ -145,31 +145,57 @@ def test_a_model_that_names_a_repo_not_listed_is_asked_again_with_that_name(
     assert asyncio.run(ask(offered.repos)) == [OTHER]
 
     assert len(asked) == 2 and wrong not in asked[0]["prompt"]
-    assert f"- {wrong} Name a repo exactly as listed, or leave it out when none fits." in asked[1]["prompt"]
+    assert f"- {wrong} Name a repo exactly as listed, or name none when none fits." in asked[1]["prompt"]
 
 
-@pytest.mark.parametrize(("ask", "kept"), [(_picked, [OTHER]), (_placed, [])], ids=["pick", "place"])
-def test_when_the_asks_run_out_only_the_listed_repos_of_the_last_answer_count(
+@pytest.mark.parametrize(
+    ("ask", "answers", "kept"),
+    [
+        (_picked, [*[_names(UNLISTED, REPO)] * (ai.ASKS - 1), _names(UNLISTED, OTHER)], [REPO, OTHER]),
+        # What one ask gave before the model was asked again: the listed repo of its first answer.
+        (_picked, [_names(REPO, UNLISTED), *[_names(ALSO_UNLISTED)] * (ai.ASKS - 1)], [REPO]),
+        (_placed, [*[_names(UNLISTED, REPO)] * (ai.ASKS - 1), _names(UNLISTED, OTHER)], []),
+    ],
+    ids=["pick", "pick, listed only in the first answer", "place"],
+)
+def test_when_the_asks_run_out_the_listed_repos_of_every_answer_count_for_a_goal_and_none_for_an_issue(
     gateway: Callable,  # noqa: F811
     offered: SimpleNamespace,
     ask: Ask,
+    answers: list[dict],
     kept: list[str],
 ) -> None:
-    before = [_names(UNLISTED, REPO)] * (ai.ASKS - 1)
-    asked, _ = gateway(*before, _names(UNLISTED, OTHER))
+    asked, _ = gateway(*answers)
 
     assert asyncio.run(ask(offered.repos)) == kept and len(asked) == ai.ASKS
 
 
+# An answer that says no repo fits: no item, or one item with a blank name.
+NONE_FITS = [_names(), {"repos": [{"name": " ", "reason": "No listed repo fits."}], "repo": " ", "reason": "None."}]
+
+
 @pytest.mark.parametrize("ask", [_picked, _placed], ids=["pick", "place"])
+@pytest.mark.parametrize("answer", NONE_FITS, ids=["no item", "a blank name"])
 def test_an_answer_that_no_repo_fits_is_taken_at_once(
     gateway: Callable,  # noqa: F811
     offered: SimpleNamespace,
     ask: Ask,
+    answer: dict,
 ) -> None:
-    asked, _ = gateway(_names())
+    asked, _ = gateway(answer)
 
     assert asyncio.run(ask(offered.repos)) == [] and len(asked) == 1
+
+
+def test_the_model_is_told_of_a_few_unlisted_names_each_once_and_cut_short() -> None:
+    check = repo_pick._only_listed({REPO}, lambda data: data["names"])
+    long = "x" * (repo_pick.NAME_CHARS + 50)
+
+    same = check({"names": [f"{long}{n}" for n in range(60)]})
+    many = check({"names": [REPO, "a/1", "a/2", "a/3", "a/4", "a/1"]})
+
+    assert same is not None and same.count('"') == 2 and long[: repo_pick.NAME_CHARS] in same and long not in same
+    assert many is not None and many.startswith('The list has no repo named "a/1" or "a/2" or "a/3".')
 
 
 def test_pick_offers_only_writable_repos(model, offered):

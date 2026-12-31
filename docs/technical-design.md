@@ -2042,8 +2042,9 @@ A goal with no repos cannot be planned. Before `plan_one` (`planner/service.py`)
 needs. The model reads the goal's title, statement and specification text, and each repo's name, description,
 language and last push, as data. The repos are those `reach.offered` lists for the owner with `write` access,
 most recently pushed first, at most `repo_pick.max_repos` of `config/planner.json`. When the model names a repo that
-is not in that list, `ai.ask` asks it again and says which name is not there. If its last answer still has such a name,
-Muxxy drops the name and keeps the listed repos of that answer. Each reason goes through `outbound.plain`.
+is not in that list, `ai.ask` asks it again and says which name is not there. When the asks run out, Muxxy keeps the
+listed repos of every answer and drops the rest, so a repo the first answer named is never lost. Each reason goes
+through `outbound.plain`.
 
 The save takes every pick for a Muxxy dev's goal. When its picked issues are in Muxxy's own repo, the goal gets that
 repo and `repo_pick.pick` asks no model. When they are in another repo, the model never sees Muxxy's. When they are in
