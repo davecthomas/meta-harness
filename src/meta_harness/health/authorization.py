@@ -11,8 +11,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import psycopg
+from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
 from meta_harness.health import decision_store, decisions, rules, selection, settings
@@ -76,17 +79,20 @@ class Permit:
             raise Stale()
         now = datetime.now(UTC)
         current = found[0].current(now, generation.completed_at)
+        if current.ambiguous or not decision_store.covers_signatures(conn, [current.signature], [current.key]):
+            raise Stale()
         if self.verification is not None:
             from meta_harness.health import fix_feed
 
             if (
-                self.action not in ("verify", "regress")
+                self.action not in ("verify", "regress", "assess")
                 or self.verification.get("signature") != current.signature
                 or self.verification.get("issue_ref") != current.issue
-                or fix_feed.gate(conn, self.verification, now) != self.action
+                or fix_feed.gate(conn, self.verification, now, claimed=self.claimed) != self.action
             ):
                 raise Stale()
-            return
+            if self.action != "assess":
+                return
         if (
             current.signature != self.signature
             or current.decision.status != "active"
@@ -133,8 +139,12 @@ class Permit:
         if self.action == "retry":
             if row.get("issue_closed_at") or current.step.action not in ("file", "follow", "send"):
                 raise Stale()
-        elif current.step.action != self.action:
+        elif current.step.claim != self.action:
             raise Stale()
+        if self.action == "assess" and current.step == decisions.REGRESSION:
+            if self.verification is None or self.claimed is None:
+                raise Stale()
+            return
         if self.action in ("assess", "file"):
             if row["state"] != rules.SUGGESTED or row["goal_id"] or row["last_seen"] < filing._deployed(conn, now):
                 raise Stale()
@@ -199,7 +209,7 @@ def claim(
     if len(records) != 1:
         raise Stale()
     record = records[0]
-    if not manual and action != "summary" and (record.step.owner, record.step.action) != ("muxxy", action):
+    if not manual and action != "summary" and (record.step.owner, record.step.claim) != ("muxxy", action):
         raise Stale()
     if action != "summary" and not config:
         config = settings.current()
@@ -237,6 +247,8 @@ def attach(conn: psycopg.Connection, key: str, ref: str) -> None:
 
     if (permit := active()) and permit.record:
         record = permit.record
+        if decision_store.generation(conn, lock=True).live != GENERATION:
+            raise Stale()
         receipt = conn.execute(
             "UPDATE planner.health_tracker_step SET state='done', finished_at=clock_timestamp() "
             "WHERE generation=%s AND scoped_key=%s AND episode=%s AND target=%s AND step='create' "
@@ -320,7 +332,108 @@ def _step(permit: Permit, step: str) -> str:
     return step
 
 
-def _reserve(permit: Permit, target: str, step: str) -> bool:
+@dataclass(frozen=True)
+class Pending:
+    """The exact request to look up. It confers no permission to write to the tracker."""
+
+    scoped_key: str
+    episode: UUID
+    target: str
+    step: str
+    started_at: datetime
+    lookup: dict[str, str]
+    overdue: bool
+
+    @property
+    def warning(self) -> str:
+        what = self.step.partition(":")[0]
+        return f"Muxxy cannot confirm the {what} request for {self.target}. Check the tracker before making another change."
+
+
+def pending() -> list[Pending]:
+    """Check lost replies even after expiry. Rotate through older requests if a tracker stays down."""
+    from meta_harness.health import dispatch
+
+    with db.session() as conn, conn.cursor(row_factory=class_row(Pending)) as cur:
+        if decision_store.generation(conn).live != GENERATION:
+            return []
+        return cur.execute(
+            "SELECT scoped_key, episode, target, step, started_at, COALESCE(lookup, '{}') AS lookup, "
+            "started_at <= clock_timestamp() - %s AS overdue FROM planner.health_tracker_step "
+            "WHERE generation=%s AND state='pending' ORDER BY checked_at NULLS FIRST, started_at LIMIT 50",
+            (dispatch.OVERDUE, GENERATION),
+        ).fetchall()
+
+
+def waiting(conn: psycopg.Connection) -> set[str]:
+    """A pending write is neither a refusal nor permission to skip a step after the refusal limit."""
+    if decision_store.generation(conn).live != GENERATION:
+        return set()
+    rows = conn.execute(
+        "SELECT target FROM planner.health_tracker_step WHERE generation=%s AND state='pending'", (GENERATION,)
+    )
+    return {target for (target,) in rows}
+
+
+def recover_create(request: Pending, ref: str) -> None:
+    """Use the builder's receipt transaction, never the authority of a later episode or policy."""
+    from meta_harness.planner import filings
+
+    with db.session() as conn:
+        records = decision_store.locked(conn, [request.scoped_key])
+    if (
+        not records
+        or records[0].episode != request.episode
+        or str(records[0].decision.version) != request.lookup["version"]
+    ):
+        raise Stale()
+    with working(Permit(request.lookup["signature"], "receipt", records[0])):
+        filings._filed(request.target, ref)
+
+
+def checked(request: Pending, confirmed: bool) -> bool:
+    """A late lookup never claims a later attempt or undoes a reply. Return whether to flag an overdue step."""
+    identity = (GENERATION, request.scoped_key, request.episode, request.target, request.step)
+    with db.session() as conn:
+        row = conn.execute(
+            "UPDATE planner.health_tracker_step SET checked_at=clock_timestamp(), "
+            "state=CASE WHEN %s THEN 'done' ELSE state END, "
+            "finished_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END "
+            "WHERE generation=%s AND scoped_key=%s AND episode=%s AND target=%s AND step=%s "
+            "AND started_at=%s AND state='pending' RETURNING warned_at",
+            (confirmed, confirmed, *identity, request.started_at),
+        ).fetchone()
+        if not row:
+            return False
+        if confirmed and (request.step == "label" or request.step.startswith("unlabel:")):
+            conn.execute(
+                "UPDATE planner.health_problem SET issue_labeled=%s WHERE signature=%s AND issue_ref=%s",
+                (request.step == "label", request.lookup.get("signature"), request.target),
+            )
+        warn = request.overdue and not confirmed and row[0] is None
+        if warn:
+            # Keep checking the tracker. The same lost reply must not create a new failure on each pass.
+            conn.execute(
+                "UPDATE planner.health_tracker_step SET warned_at=clock_timestamp() "
+                "WHERE generation=%s AND scoped_key=%s AND episode=%s AND target=%s AND step=%s",
+                identity,
+            )
+        if confirmed or warn:
+            # Show the hold without counting it as a refusal. A refusal limit must never bypass uncertainty.
+            conn.execute(
+                "UPDATE planner.health_problem SET fix_error=%s WHERE signature=%s AND issue_ref=%s "
+                "AND fix_error IS NOT DISTINCT FROM %s",
+                (
+                    None if confirmed else request.warning,
+                    request.lookup.get("signature"),
+                    request.target,
+                    request.warning if confirmed else None,
+                ),
+            )
+        return warn
+
+
+def _reserve(permit: Permit, target: str, step: str, marker: str = "") -> bool:
     from meta_harness.health import store
 
     with db.session() as conn:
@@ -352,15 +465,48 @@ def _reserve(permit: Permit, target: str, step: str) -> bool:
                 raise Stale()
         elif step == "unlabel" and permit.action != "regress":
             raise Stale()
+        # A different comment body, revision or deployment cannot bypass an unanswered request.
+        # Returning an issue holds its own reservation across its nested pick-up move.
+        if (
+            step != "ensure-label"
+            and conn.execute(
+                "SELECT 1 FROM planner.health_tracker_step WHERE generation=%s AND target=%s AND state='pending' "
+                "AND NOT (%s AND scoped_key=%s AND episode=%s AND revision=%s AND step LIKE 'return:%%')",
+                (GENERATION, target, step == "return-move", record.key, record.episode, record.revision),
+            ).fetchone()
+        ):
+            raise Stale()
+        if permit.verification and step.startswith("comment:"):
+            # A deployment gets one comment per outcome, even when the counts in the text change.
+            suffix = _step(permit, "")
+            if conn.execute(
+                "SELECT 1 FROM planner.health_tracker_step WHERE generation=%s AND scoped_key=%s AND episode=%s "
+                "AND target=%s AND action=%s AND state='done' AND starts_with(step,'comment:') AND right(step,%s)=%s",
+                (GENERATION, record.key, record.episode, target, permit.action, len(suffix), suffix),
+            ).fetchone():
+                return False
+        lookup = {"signature": permit.signature}
+        if marker:
+            lookup["marker"] = marker
+        if permit.config and step in ("assign", "goal-assign"):
+            lookup["assignee"] = permit.config.assignee
+        if permit.config and step in ("ensure-label", "create"):
+            lookup.update(
+                tracker=permit.config.tracker,
+                project=permit.config.project,
+                repo=permit.config.repo,
+                version=str(record.decision.version),
+            )
         step = _step(permit, step)
         key = (GENERATION, record.key, record.episode, target, step)
         started = conn.execute(
             "INSERT INTO planner.health_tracker_step AS s "
-            "(generation, scoped_key, episode, target, step, revision, action, state) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,'pending') ON CONFLICT (generation, scoped_key, episode, target, step) "
+            "(generation, scoped_key, episode, target, step, revision, action, lookup, state) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pending') ON CONFLICT (generation, scoped_key, episode, target, step) "
             "DO UPDATE SET state='pending', revision=EXCLUDED.revision, action=EXCLUDED.action, "
-            "started_at=clock_timestamp(), finished_at=NULL WHERE s.state='failed' RETURNING step",
-            (*key, record.revision, permit.action),
+            "lookup=EXCLUDED.lookup, checked_at=NULL, warned_at=NULL, started_at=clock_timestamp(), finished_at=NULL "
+            "WHERE s.state='failed' RETURNING step",
+            (*key, record.revision, permit.action, Jsonb(lookup)),
         ).fetchone()
         if started:
             return True
@@ -378,15 +524,15 @@ def _finish(record: Record, target: str, step: str, done: bool) -> None:
     with db.session() as conn:
         conn.execute(
             "UPDATE planner.health_tracker_step SET state=%s, finished_at=clock_timestamp() "
-            "WHERE generation=%s AND scoped_key=%s AND episode=%s AND target=%s AND step=%s",
+            "WHERE generation=%s AND scoped_key=%s AND episode=%s AND target=%s AND step=%s AND state='pending'",
             ("done" if done else "failed", GENERATION, record.key, record.episode, target, step),
         )
 
 
-async def start(target: str, step: str) -> bool:
+async def start(target: str, step: str, *, marker: str = "") -> bool:
     """False means this exact step already succeeded. A pending reply never grants a second try."""
     permit = active()
-    return not permit or await asyncio.to_thread(_reserve, permit, target, step)
+    return not permit or await asyncio.to_thread(_reserve, permit, target, step, marker)
 
 
 async def finish(target: str, step: str, *, done: bool = True) -> None:

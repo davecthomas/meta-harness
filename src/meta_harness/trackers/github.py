@@ -277,6 +277,27 @@ class GitHubTracker:
         repo, number = parse_ref(ref)
         return _issue(repo, await self._call(repo, READ_ISSUES, "GET", f"/repos/{repo}/issues/{number}"))
 
+    async def label_ready(self, repo: str, label: str) -> bool:
+        found = await self._call(repo, READ_ISSUES, "GET", f"/repos/{repo}/labels/{quote(label, safe='')}")
+        return found.get("name") == label
+
+    async def has_comment(self, ref: str, marker: str) -> bool:
+        repo, number = parse_ref(ref)
+        page = 1
+        while True:
+            batch = await self._call(
+                repo,
+                READ_ISSUES,
+                "GET",
+                f"/repos/{repo}/issues/{number}/comments",
+                params={"per_page": 100, "page": page},
+            )
+            if any(marker in (item.get("body") or "").splitlines() for item in batch):
+                return True
+            if len(batch) < 100:
+                return False
+            page += 1
+
     async def ensure_label(self, repo: str, label: str) -> None:
         """Makes sure the repo has the label, so an issue created with it carries it."""
         try:

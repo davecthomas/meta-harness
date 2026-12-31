@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -135,6 +136,54 @@ def test_change_kind_uses_the_decision_the_operator_saw(comparison: TestClient) 
     body = {"kind": "setup", "selection": card["selection"]}
     assert comparison.put(url, headers=ROOT, json=body).status_code == 200
     assert comparison.put(url, headers=ROOT, json=body).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("method", "action", "fields"),
+    [
+        ("POST", "dismiss", {"for": "day", "reason": "Checking the worker."}),
+        ("POST", "undismiss", {}),
+        ("PUT", "kind", {"kind": "setup"}),
+    ],
+)
+def test_a_signature_shared_with_an_unselected_service_cannot_change_either_problem(
+    comparison: TestClient, method: str, action: str, fields: dict[str, str]
+) -> None:
+    path = "/v1/sysadmin/health"
+    with db.connect(autocommit=True) as conn:
+        worker = decision_store.load(conn)["worker:build"]
+        if action == "undismiss":
+            store.dismiss(conn, worker.signature, "good", "Known issue", "root@example.com")
+            worker = replace(worker, dismissed=True)
+            decision_store.save(conn, worker, {}, None, live=False)
+        [card] = comparison.get(path, headers=ROOT).json()["problems"]
+        assert action in card["buttons"]
+        planner = replace(
+            worker, key="planner:build", source="planner", episode=uuid.uuid4(), members=("planner:build",)
+        )
+        decision_store.save(conn, planner, {}, None, live=False)
+        before = store._row(conn, worker.signature)
+        response = comparison.request(
+            method, f"{path}/sig-err/{action}", headers=ROOT, json={**fields, "selection": card["selection"]}
+        )
+        assert response.status_code == 409
+        assert store._row(conn, worker.signature) == before
+        assert decision_store.load(conn) == {worker.key: worker, planner.key: planner}
+
+
+def test_a_scoped_choice_cannot_follow_a_legacy_alias(comparison: TestClient) -> None:
+    path = "/v1/sysadmin/health"
+    [card] = comparison.get(path, headers=ROOT).json()["problems"]
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.health_sighting WHERE signature='sig-err'")
+        conn.execute(
+            "UPDATE planner.health_problem SET signature='replacement', split_from='sig-err' WHERE signature='sig-err'"
+        )
+        response = comparison.put(
+            f"{path}/sig-err/kind", headers=ROOT, json={"kind": "setup", "selection": card["selection"]}
+        )
+        assert response.status_code == 404
+        assert store._row(conn, "replacement")["kind_chosen"] is None
 
 
 def test_an_empty_brief_reports_missing_coverage_without_naming_a_problem(comparison: TestClient) -> None:

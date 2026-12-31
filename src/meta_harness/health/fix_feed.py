@@ -272,8 +272,8 @@ def observe(
 
 
 def gate(
-    conn: psycopg.Connection, problem: dict[str, Any], now: datetime
-) -> Literal["legacy", "wait", "verify", "regress"]:
+    conn: psycopg.Connection, problem: dict[str, Any], now: datetime, *, claimed: datetime | None = None
+) -> Literal["legacy", "wait", "verify", "assess", "regress"]:
     """Read the evidence for verifying._one's raw row. Tracker permissions and holds still apply."""
     generation = decision_store.generation(conn, lock=True)
     if generation.live == "legacy":
@@ -317,19 +317,30 @@ def gate(
         return "wait"
     if clock.verified and row["state"] == rules.FIX_MERGED and item.decision.status != "active":
         return "verify"
+    if (
+        not clock.regression
+        or not clock.decision
+        or clock.decision.reason == "repeat"
+        or not clock.regressed_at
+        or item.decision.status != "active"
+        or item.decision.reason == "repeat"
+        or item.step != decisions.REGRESSION
+    ):
+        return "wait"
+    earliest = max(item.opened_at, clock.regressed_at, clock.reset_at)
+    if claimed is not None and claimed < earliest:
+        # Another failure can reset the clock without changing the decision revision.
+        return "wait"
     verdict = store.checked(row) or {}
     checked = reading.at({"time_utc": verdict.get("at")})
     if (
-        clock.regression
-        and clock.decision
-        and clock.decision.reason != "repeat"
-        and item.decision.status == "active"
-        and item.decision.reason != "repeat"
-        and verdict.get("verdict") == rules.BUG
+        verdict.get("verdict") == rules.BUG
         and model_permission.matches(authorization.Permit(item.signature, "assess", item), verdict)
         and checked
-        and clock.regressed_at
-        and max(item.opened_at, clock.regressed_at, clock.reset_at) <= checked <= now
+        and earliest <= checked <= now
     ):
         return "regress"
+    # Once the tracker step starts, its retries cannot commission another assessment.
+    if row["state"] in (rules.FIX_MERGED, rules.VERIFIED) and store.labeled(row):
+        return "assess"
     return "wait"

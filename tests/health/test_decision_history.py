@@ -155,6 +155,50 @@ def test_permission_groups_exclude_expired_members_and_invalidate_only_changed_s
     assert alone.members == ("a",) and alone.revision == 2
 
 
+def test_a_second_scope_revokes_signature_wide_actions_until_the_selection_covers_both() -> None:
+    first = decisions.result(
+        "k", "planner", "defect", HIGH, None, NOW, NOW + MINUTE, row=ROW, signature="sig", filing="ask", confirmed=True
+    )
+    [single] = decisions.grouped({"k": first}, {})
+    assert single.step.action == "file"
+    second = replace(first, key="worker:sig", source="worker")
+    planner, worker = decisions.grouped({"k": first, second.key: second}, {"k": single})
+    assert planner.revision > single.revision
+    assert planner.ambiguous and worker.ambiguous
+    assert planner.step.action == worker.step.action == "recheck"
+    assert presentation.project(planner, [planner], ROW)["buttons"] == ["open_logs"]
+
+
+def test_a_complete_permission_group_can_still_change_a_shared_signature() -> None:
+    permission = decisions.result(
+        "a",
+        "planner",
+        "setup",
+        HIGH,
+        None,
+        NOW,
+        NOW + MINUTE,
+        row={},
+        signature="sig",
+        filing="off",
+        fix_at="github_app:actions=write",
+        confirmed=True,
+    )
+    group = decisions.grouped({"a": permission, "b": replace(permission, key="b", source="worker")}, {})
+    assert group[0].members == ("a", "b")
+    assert "kind" in presentation.project(group[0], group, ROW)["buttons"]
+    a, b = group
+    dismissed = decisions.grouped(
+        {
+            "a": replace(a, dismissed=True, step=decisions.Step()),
+            "b": replace(b, dismissed=True, step=decisions.Step()),
+        },
+        {"a": a, "b": b},
+    )
+    undo = presentation.project(dismissed[0], dismissed, {**ROW, "buttons": ["undismiss"]})
+    assert "undismiss" in undo["buttons"] and len(undo["selection"]) == 2
+
+
 @pytest.fixture
 def trial(conn: psycopg.Connection) -> Iterator[psycopg.Connection]:
     migrations.apply(conn)
@@ -269,6 +313,12 @@ def test_regrouping_a_permission_does_not_notify_again(trial: psycopg.Connection
     lead, other = decisions.grouped({"a": a, "b": b}, {"b": first})
     store.save(trial, lead, {}, None, live=True)
     store.save(trial, other, {}, first, live=True)
+    assert delivery.notices(trial, "ana", NOW) == [original]
+    recovered = replace(lead, decision=replace(HIGH, status="expired"), step=decisions.Step())
+    gone, remaining = decisions.grouped({"a": recovered, "b": other}, {"a": lead, "b": other})
+    store.save(trial, gone, {}, lead, live=True)
+    store.save(trial, remaining, {}, other, live=True)
+    assert remaining.members == ("b",)
     assert delivery.notices(trial, "ana", NOW) == [original]
     assert trial.execute("SELECT count(*) FROM planner.health_notice").fetchone() == (1,)
 

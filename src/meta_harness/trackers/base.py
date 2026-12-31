@@ -317,6 +317,10 @@ class Tracker(Protocol):
         """Makes sure an issue created for the repo can carry the label."""
         ...
 
+    async def label_ready(self, repo: str, label: str) -> bool:
+        """Whether the repo can take the label now, without creating it."""
+        ...
+
     async def create_issue(
         self, repo: str, title: str, body: str, labels: list[str], parent: str | None = None
     ) -> Issue:
@@ -327,6 +331,10 @@ class Tracker(Protocol):
 
     async def comment(self, ref: str, body: str) -> str:
         """Adds a comment to the issue. Returns the comment's address, or "" when the tracker gives none."""
+        ...
+
+    async def has_comment(self, ref: str, marker: str) -> bool:
+        """Look for an exact request marker line. A miss never proves that a send failed."""
         ...
 
     async def add_section(self, ref: str, heading: str, text: str) -> None:

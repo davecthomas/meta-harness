@@ -54,7 +54,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from meta_harness import db, outbound, outside, owners, shown, work
-from meta_harness.health import authorization, decision_store, filing, fix_feed, rules
+from meta_harness.health import assess, authorization, decision_store, filing, fix_feed, rules, settings
 from meta_harness.health import store as health_store
 from meta_harness import code_hosts
 from meta_harness.planner import own_edits
@@ -497,7 +497,8 @@ def _due() -> tuple[list[dict[str, Any]], datetime | None]:
                 "SELECT * FROM planner.health_problem WHERE state = ANY(%s) AND fix_sha IS NOT NULL ORDER BY signature",
                 ([rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED],),
             ).fetchall()
-    return due, through
+        waiting = authorization.waiting(conn)
+    return [row for row in due if row["issue_ref"] not in waiting], through
 
 
 def _update(signature: str, was: str, sets: LiteralString, values: tuple[Any, ...]) -> bool:
@@ -552,7 +553,8 @@ async def _move(writer: Any, ref: str, status: str) -> None:
     """Do not send the same move twice if the comment or saving the result failed."""
     step = f"verification:{status}"
     if not await authorization.start(ref, step):
-        return
+        # The issue no longer has the state we set. Never undo a later edit or claim our change still holds.
+        raise authorization.Stale()
     try:
         await own_edits.move(writer, ref, status)
     except TrackerError as err:
@@ -654,6 +656,18 @@ def _permission(problem: dict[str, Any], now: datetime) -> authorization.Permit 
         candidates = [r for r in decision_store.load(conn).values() if r.signature == problem["signature"]]
         if len(candidates) != 1:
             return None
+        if action == "assess":
+            config = settings.current()
+            if filing.refusal(config):
+                return None
+            # Share the filing hold across overlapping sweeps. No tracker step can use this claim.
+            if not conn.execute(
+                "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
+                "AND (filing_since IS NULL OR filing_since < %s) RETURNING signature",
+                (now, problem["signature"], now - filing.FILING_HOLDS),
+            ).fetchone():
+                return None
+            return authorization.Permit(problem["signature"], action, candidates[0], config, now, problem)
         return authorization.Permit(problem["signature"], action, candidates[0], verification=problem)
 
 
@@ -664,6 +678,18 @@ async def _one(
     goal = str(problem.get("goal_id") or problem.get("goal_ended_id") or "") or None
     permit = authorization.active()
     legacy = permit is not None and permit.action == "legacy"
+    if permit and permit.action == "assess":
+        # A later pass must claim reopening separately, against the then-current clock and verdict.
+        try:
+            shown = await asyncio.to_thread(_shown, signature, now)
+            named = await asyncio.to_thread(filing.titles, [*shown["tasks"], *shown["goals"]])
+            await assess.checked(shown, named, events, now=now, closed=problem.get("verified_at"))
+        except filing.FilingError as err:
+            if err.sent:
+                raise
+        finally:
+            await asyncio.to_thread(filing._release, signature, now, None, tried=False)
+        return
     if state == rules.FIX_MERGED and problem.get("deployed_at") is None:
         if legacy and now - problem["fix_merged_at"] >= STALE:
             await _refile(problem, tracker, events, now, state, stale_text(problem), goal)
@@ -759,6 +785,8 @@ def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:
     said once, not at every pass."""
     said = str(err) or "the tracker or the code host refused it"
     with db.session(autocommit=True) as conn:
+        if problem.get("issue_ref") in authorization.waiting(conn):
+            return
         conn.execute(
             "UPDATE planner.health_problem SET fix_tries = fix_tries + 1, fix_error = %s WHERE signature = %s",
             (said, signature),
@@ -779,6 +807,7 @@ async def advance(
     tried at the next pass."""
     now = now or datetime.now(UTC)
     found_host: code_hosts.CodeHost = host or code_hosts.of()
+    await filing.reconcile(tracker)
     due, through = await asyncio.to_thread(_due)
     for problem in due:
         signature = str(problem["signature"])

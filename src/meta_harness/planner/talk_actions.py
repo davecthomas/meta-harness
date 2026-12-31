@@ -25,9 +25,12 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from pydantic import ValidationError
+
 from meta_harness import errors, goal_repos, passes, remote
 from meta_harness import said as plain_words
 from meta_harness import work as works
+from meta_harness.health import selection
 from meta_harness.planner import goal_types, talk_catalog, talk_form, talk_page, talk_tools, talk_yes
 from meta_harness.planner import watch as watching
 
@@ -64,7 +67,7 @@ WHY_INPUT = "Muxxy gave the question something it does not take. Ask again."
 # A key that names an id, a link, a path, a branch or a commit is never said.
 _DROPPED = frozenset(
     ("id", "ids", "url", "urls", "link", "links", "href", "uri", "path", "paths", "branch", "branches")
-    + ("commit", "commits", "sha", "ref", "refs", "dir", "directory")
+    + ("commit", "commits", "sha", "ref", "refs", "dir", "directory", "selection")
 )
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _HOLE = re.compile(r"\{(\w+)\}")
@@ -488,11 +491,16 @@ def _repo_fits(said: str, names: list[str]) -> list[str]:
     )
 
 
+def _problem_title(problem: dict[str, Any]) -> str:
+    """The card's title, including the shared cause for a group."""
+    return str((problem.get("cause") or {}).get("title") or problem.get("summary") or problem.get("message") or "")
+
+
 def _problem_fits(said: str, problems: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The problems the words say, by what their summary or message says."""
+    """The problems the words say, by what their title or message says."""
     want = _plain(said)
     tokens = [word for word in want.split() if word not in FILLER]
-    texts = [(one, _plain(str(one.get("summary") or "")), _plain(str(one.get("message") or ""))) for one in problems]
+    texts = [(one, _plain(_problem_title(one)), _plain(str(one.get("message") or ""))) for one in problems]
     return _tiers(
         [one for one, summary, message in texts if want and want in (summary, message)],
         [one for one, summary, message in texts if want and (want in summary or want in message)],
@@ -518,10 +526,10 @@ class _Lookups:
     """What a call's inputs are matched against, read as the person: their repos, a repo's spec files, System
     health's problems, the users and the goal's tracker. Each is read at most once for a call."""
 
-    def __init__(
-        self, session: talk_tools.Session, work: works.Work, took: talk_tools.Took, ids: dict[str, str], given: dict
-    ) -> None:
-        self.session, self.work, self.took, self.ids, self.given = session, work, took, ids, given
+    def __init__(self, session: talk_tools.Session, work: works.Work, took: talk_tools.Took, given: dict) -> None:
+        self.session, self.work, self.took, self.given = session, work, took, given
+        self.seen: dict[str, dict[str, str]] = {}
+        self.problem: dict[str, Any] | None = None
         self.repos: list[str] = []
         self.reads: dict[str, Any] = {}
 
@@ -590,16 +598,23 @@ class _Lookups:
         return None, self.which("spec file", fits)
 
     async def signature(self, value: Any) -> tuple[str | None, Instead | None]:
-        """The signature of the System health problem the words say, as the health list holds it."""
-        said = str(value or "").strip()
+        """Keep the matching card for the question. A yes must never look up the signature again."""
+        said = words(value)
+        if not said:
+            return None, self.refuse("Say which problem you mean.")
         answer, instead = await self.read("/v1/sysadmin/health")
-        if instead is not None or not said:
-            return None, instead or self.refuse("Say which problem you mean.")
-        problems = [*(answer or {}).get("problems", []), *(answer or {}).get("quiet", [])]
+        if instead is not None:
+            return None, instead
+        cards = [*(answer or {}).get("problems", []), *(answer or {}).get("quiet", [])]
+        # A slowdown heading has no command. Each route under it has its own.
+        problems = [problem for card in cards for problem in card.get("routes", [card])]
         fits = _problem_fits(said, problems)
-        if len(fits) == 1:
-            return str(fits[0]["signature"]), None
-        return None, self.which("problem", [str(one.get("summary") or one.get("message") or "") for one in fits])
+        if len(fits) != 1:
+            return None, self.which("problem", [_problem_title(one) for one in fits])
+        problem = fits[0]
+        if "freshness" in problem or "selection" in problem:
+            self.problem = problem
+        return str(problem["signature"]), None
 
     async def email(self, value: Any) -> tuple[str | None, Instead | None]:
         """The email of the user the words say, by the email or the first name the users list holds."""
@@ -618,8 +633,8 @@ class _Lookups:
         named = self.given.get("tracker")
         if isinstance(named, str) and named.strip():
             return named.strip().casefold()
-        if "goal" in self.ids:
-            answer, _ = await self.read(f"/v1/goals/{urllib.parse.quote(self.ids['goal'], safe='')}")
+        if "goal" in self.seen:
+            answer, _ = await self.read(f"/v1/goals/{urllib.parse.quote(self.seen['goal']['id'], safe='')}")
             return str((answer or {}).get("tracker") or "github")
         return "github"
 
@@ -691,35 +706,28 @@ async def _filled(
 
 
 async def _query(
-    session: talk_tools.Session,
-    work: works.Work,
+    lookups: _Lookups,
     entry: dict[str, Any],
-    given: dict[str, Any],
-    took: talk_tools.Took,
     body: bool = False,
-    seen: dict[str, dict[str, str]] | None = None,
 ) -> tuple[str, dict[str, Any], Instead | None]:
     """The path with its holes filled and the query, or the answer to refuse the call with. A goal or a task an
     input takes, or a hole of the path names, is the one the call's `goal` or `task` found. Every other input is
     checked by its kind before any call: a repo, a spec file, an issue key, a problem or a person is found in
-    what the person may read. body: the inputs are a change's, kept as they are given and placed by their names.
-    seen: gets each goal or task found."""
+    what the person may read. body: the inputs are a change's, kept as they are given and placed by their names."""
+    given, took = lookups.given, lookups.took
     takes: dict[str, Any] = entry.get("takes") or {}
     path = route = str(entry["path"])
     holes = set(_HOLE.findall(path))
     odd = [name for name in given if name not in OWN and name not in takes]
     if odd:
         return path, {}, _refuse(took, WHY_INPUT, f"This question takes no {', '.join(sorted(odd))}.")
-    ids: dict[str, str] = {}
     for kind in ("goal", "task"):
         if f"{kind}_id" in holes or any(_kind_of(takes, name) == kind for name in takes):
-            found, instead = await thing(session, kind, given.get(kind))
+            found, instead = await thing(lookups.session, kind, given.get(kind))
             if found is None:
                 return path, {}, (instead or {}, False)
-            ids[kind] = found["id"]
-            if seen is not None:
-                seen[kind] = found
-    lookups = _Lookups(session, work, took, ids, given)
+            lookups.seen[kind] = found
+    ids = {kind: one["id"] for kind, one in lookups.seen.items()}
     query: dict[str, Any] = {}
     for name in sorted(takes, key=lambda each: _kind_of(takes, each) not in FIRST):
         kind = _kind_of(takes, name)
@@ -773,7 +781,7 @@ async def _ask(
     if talk_tools._kind(entry) != "question":
         return _refuse(took, WHY_NOT_A_QUESTION, NOT_A_QUESTION)
     drafts = entry.get("path") == DRAFT_PATH and str(entry.get("method")).upper() == "POST"
-    path, query, instead = await _query(session, work, entry, given, took, body=drafts)
+    path, query, instead = await _query(_Lookups(session, work, took, given), entry, body=drafts)
     if instead is not None:
         return instead
     client = session.client(str(entry.get(talk_catalog.SERVICE) or ""))
@@ -984,7 +992,7 @@ async def _reply(
     took.label = stored.says
     for kind, one in stored.about.items():
         talk_tools.note(talk_tools.Found(kind, one["id"], one["title"]))
-    if any(name != "id" and stored.sent.get(name) != value for name, value in given.items()):
+    if any(name != "id" and (name not in stored.sent or stored.sent[name] != value) for name, value in given.items()):
         return _refuse(took, WHY_CHANGED, CHANGED)
     instead = await _yes(console, asked, took, lambda tell: _question(asked.id, stored, tell))
     return instead if instead is not None else await _make(session, console, work, stored, took)
@@ -1015,20 +1023,33 @@ async def _do(
         return _refuse(took, WHY_NOT_A_CHANGE, NOT_A_CHANGE)
     if not has_spoken(console):
         return unspoken(console, took)
-    seen: dict[str, dict[str, str]] = {}
-    path, body, instead = await _query(session, work, entry, given, took, body=True, seen=seen)
+    lookups = _Lookups(session, work, took, given)
+    path, body, instead = await _query(lookups, entry, body=True)
     if instead is not None:
         return instead
     service = str(entry.get(talk_catalog.SERVICE) or "")
     if not has_spoken(console):
         return unspoken(console, took)
+    inputs = _inputs(given, lookups.seen)
+    if lookups.problem is not None:
+        action = path.rsplit("/", 1)[-1]
+        button = "file_issue" if action == "file" else action
+        try:
+            command = selection.Command(selection=lookups.problem.get("selection"))
+        except ValidationError:
+            return lookups.refuse(selection.CHANGED)
+        if not command.selection or button not in (lookups.problem.get("buttons") or []):
+            return lookups.refuse(selection.CHANGED)
+        # Show the card's title and choices. Only the stored call gets the snapshot the route checks on yes.
+        inputs = {"problem": _problem_title(lookups.problem), **body}
+        body.update(command.model_dump(mode="json"))
     # What the person said is spent on this change, whether it is asked or made.
     console.spoke = False
     takes: dict[str, Any] = entry.get("takes") or {}
     read = {
         name: plain_words.capped(str(value), SAYS_MOST)
-        for name, value in given.items()
-        if _kind_of(takes, name) in (AMOUNT, WORDS)
+        for name, value in inputs.items()
+        if lookups.problem is not None or _kind_of(takes, name) in (AMOUNT, WORDS)
     }
     if entry.get("path") == GOAL_PATH and str(entry.get("method")).upper() == "POST":
         read = {**read, **_goal_read(body)}
@@ -1038,14 +1059,15 @@ async def _do(
         body,
         service,
         str(entry.get("says") or ""),
-        seen,
-        _inputs(given, seen),
+        lookups.seen,
+        inputs,
         {name: value for name, value in given.items() if name != "id"},
         read,
     )
     await _over(console)
     first = (
         not entry.get("at_once")
+        or lookups.problem is not None
         or bool(took.carried)
         or stored.method == "DELETE"
         or wanted in session.by_words
@@ -1298,7 +1320,7 @@ async def _fit(
     with what to tell the model."""
     held = {name: one.get("value") for name, one in form.fields.items()}
     # The call's own `Took` says how the call ended, so why one value did not fit is not noted there.
-    lookups = _Lookups(session, work, talk_tools.Took(), {}, held)
+    lookups = _Lookups(session, work, talk_tools.Took(), held)
     repos = next((one.get("value") for one in form.fields.values() if one["kind"] in FIRST), None)
     lookups.repos = [str(each) for each in (repos if isinstance(repos, list) else [repos]) if each]
     values: dict[str, Any] = {}

@@ -91,6 +91,15 @@ def locked(conn: psycopg.Connection, keys: list[str]) -> list[Record]:
     return [_RECORD.validate_python(data) for (data,) in rows]
 
 
+def covers_signatures(conn: psycopg.Connection, signatures: list[str], keys: list[str]) -> bool:
+    """The generation lock must cover every scope a signature-wide write would change."""
+    return not conn.execute(
+        "SELECT 1 FROM planner.health_decision WHERE generation = %s AND record->>'signature' = ANY(%s) "
+        "AND NOT (scoped_key = ANY(%s)) LIMIT 1",
+        (GENERATION, signatures, keys),
+    ).fetchone()
+
+
 def invalidate(conn: psycopg.Connection, keys: list[str], at: datetime) -> None:
     """A choice can change every member's permission. Do not accept the same selection twice."""
     for old in locked(conn, keys):
@@ -151,7 +160,7 @@ def save(conn: psycopg.Connection, record: Record, inputs: dict[str, Any], prior
     if not live or decision.status != "active":
         return
     actions = []
-    if record.step.owner == "person" and record.step.action and record.members[:1] == (record.key,):
+    if record.step.owner == "person" and record.step.action and record.targets()[:1] == (record.key,):
         actions.append(record.step.action)
     if decision.priority == "critical":
         actions.append("safety")

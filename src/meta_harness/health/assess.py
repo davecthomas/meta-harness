@@ -17,8 +17,8 @@ Self-healing system goal left the problem's issue out since (store.plan_left_out
 A problem that is logged again after a plan left its issue out is checked again whatever its kept verdict, once for
 each leave-out (filing.back_from_left_out): a bug has its issue written again and taken back into the goal.
 
-Once decisions are live, only Muxxy's assess step can pay for a check. A later file step can use the answer
-from the same episode but cannot commission a new one.
+Once decisions are live, only Muxxy's assessment can pay for a check. An inconclusive check waits for new
+evidence. A confirmed return after deployment needs its own check. Filing and reopening cannot buy one.
 
 What the call reads is built by code, each part fenced and labeled as untrusted data: the facts and the newest
 messages scrubbed (filing.scrub) but not masked, the week's messages folded into shapes with their counts
@@ -52,7 +52,7 @@ import httpx
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outbound, prompts
-from meta_harness.health import authorization, filing, model_permission, rules, store
+from meta_harness.health import authorization, decisions, filing, model_permission, rules, store
 from meta_harness.run_service.paths import REPO_ROOT
 
 JOB = "health_check"
@@ -313,6 +313,12 @@ def evidence(
     missing = prompts.render(EMPTY)
     row, path, line = problem["row"], str(problem["path"] or ""), problem["line"]
     facts = filing.facts(problem)
+    permit = authorization.active()
+    if permit and permit.verification and permit.record:
+        facts.append(
+            f"- {permit.record.key} failed again after task {row['fix_task_id']}'s fix "
+            f"{row['fix_sha']} deployed at {filing.when(row['deployed_at'])}"
+        )
     if closed is not None:
         facts.append(
             f"- Its issue {row.get('issue_ref')} was closed as {row.get('issue_closed_as') or 'done'} at "
@@ -409,6 +415,14 @@ def waits(row: dict[str, Any], week: int) -> bool:
     return kept is not None and not kept.bug and not due_again(kept, row, week)
 
 
+def recheck(record: decisions.Record, row: dict[str, Any], week: int) -> bool:
+    """A recheck can spend only on a material change to its own inconclusive answer."""
+    answer = store.checked(row)
+    permit = authorization.Permit(record.signature, "assess", record)
+    kept = Check.of(answer) if model_permission.matches(permit, answer) else None
+    return kept is not None and due_again(kept, row, week)
+
+
 def _set_failed(permit: authorization.Permit, now: datetime) -> None:
     with db.session() as conn:
         model_permission.require(conn, permit)
@@ -427,6 +441,8 @@ def _failed_today(now: datetime) -> int:
 
 def _keep(permit: authorization.Permit, found: Check) -> dict[str, Any]:
     assessment = {**asdict(found), **model_permission.identity(permit)}
+    if permit.verification:
+        assessment["deployed_at"] = permit.verification["deployed_at"].isoformat()
     with db.session() as conn:
         model_permission.require(conn, permit)
         conn.execute(
@@ -469,8 +485,17 @@ async def checked(
     if permit.record:
         if permit.action == "file" and permit.record.step.action == "file" and kept and kept.bug:
             return kept, False
-        if permit.action != "assess" or (permit.record.step.owner, permit.record.step.action) != ("muxxy", "assess"):
+        if permit.action != "assess" or (permit.record.step.owner, permit.record.step.claim) != ("muxxy", "assess"):
             raise authorization.Stale()
+        if permit.record.step == decisions.REASSESS and (not kept or kept.bug):
+            raise authorization.Stale()
+        if (
+            permit.verification
+            and kept
+            and (kept.bug or (answer or {}).get("deployed_at") != permit.verification["deployed_at"].isoformat())
+        ):
+            # The verification gate already ruled out a usable bug. Do not reuse the original filing's answer.
+            kept = None
     if kept is not None and not (left_out and left_out_since(kept, row)):
         if not await asyncio.to_thread(due_again, kept, row, int(problem["counts"]["week"])):
             await asyncio.to_thread(model_permission.check, permit)

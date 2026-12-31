@@ -183,6 +183,32 @@ def test_a_new_decision_revision_invalidates_the_intent(
     assert planner.health_start(linked, "consume", claim)["state"] == "held"
 
 
+def test_a_repair_cannot_start_when_only_provisional_traffic_is_high(
+    conn: psycopg.Connection, linked: dict, planner: GoalsClient
+) -> None:
+    claim = planner.health_start(linked, "claim")["claim"]
+    prior = decision_store.load(conn)["scope"]
+    pending = decisions.result(
+        prior.key,
+        "edge",
+        "latency",
+        replace(HIGH, reason="slow", slow_priority="high"),
+        prior,
+        NOW,
+        NOW + MINUTE,
+        row={"goal_id": "g-1", "issue": {"ref": prior.issue}},
+        signature=prior.signature,
+        filing="automatic",
+        settled=replace(HIGH, status="watching", priority=None),
+        confirmed=False,
+    )
+    decision_store.save(conn, pending, {}, prior, live=True)
+    assert not dispatch.permitted(conn, linked["external_ref"])
+    assert planner.health_start(linked, "consume", claim)["state"] == "held"
+    planner.health_outcome(claim, False)
+    assert planner.health_start(linked, "claim")["state"] == "held"
+
+
 def test_a_hold_applies_before_the_next_sweep(conn: psycopg.Connection, linked: dict, planner: GoalsClient) -> None:
     claim = planner.health_start(linked, "claim")["claim"]
     conn.execute("UPDATE planner.health_problem SET auto_failed_at = now() WHERE signature = 'sig-loud'")

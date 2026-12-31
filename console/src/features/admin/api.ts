@@ -113,6 +113,9 @@ export type HealthSelection = { generation: string; key: string; episode: string
 export interface HealthProblem {
   signature: string;
   selection?: HealthSelection;
+  // A slowdown has one heading. Only its individual routes have commands.
+  routes?: HealthProblem[];
+  evidence?: { reads: number; slow: number } | null;
   service: string;
   logger: string;
   level: string;

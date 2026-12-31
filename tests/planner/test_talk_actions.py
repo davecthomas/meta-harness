@@ -10,7 +10,10 @@ import pytest
 
 from meta_harness import ai, remote
 from meta_harness import work as works
+from meta_harness.health import decisions, selection
 from meta_harness.planner import talk_actions, talk_catalog, talk_tools
+
+from .test_health_routes_spoken import _entries
 
 GOALS = {
     "id": "GET /v1/goals",
@@ -731,6 +734,7 @@ def test_a_problems_signature_comes_from_the_health_list_not_the_title_said():
     assert not failed
     assert service.calls[-1][2] == "/v1/sysadmin/health/sig-77/file"
     assert "stuck" not in service.calls[-1][2]
+    assert service.bodies == [{}]
 
 
 def test_a_problem_that_matches_none_is_refused_before_any_change():
@@ -753,6 +757,115 @@ def test_a_title_that_fits_two_problems_is_refused_with_both_titles_and_nothing_
     assert not failed and result["found"] == 2
     assert result["which"] == ["The queue is slow at night.", "The queue is full at noon."]
     assert not any(call[1] == "POST" for call in service.calls)
+
+
+HEALTH_PATH = "/v1/sysadmin/health"
+MEMBER = {
+    "generation": decisions.GENERATION,
+    "key": "planner:queue",
+    "episode": "71e8a57c-f3bf-452a-93bb-46d666a11d02",
+    "revision": 2,
+}
+OTHER = {**MEMBER, "key": "tasks:queue", "episode": "eaf91357-fcaf-47e7-b93b-e586cd4764cd", "revision": 4}
+QUEUE = {**HEALTH["problems"][1], "freshness": "active", "selection": [MEMBER], "buttons": ["file_issue"]}
+
+
+@pytest.mark.parametrize(
+    ("method", "action", "button", "given", "expected"),
+    [
+        ("POST", "file", "file_issue", {}, {}),
+        ("POST", "send", "send", {}, {}),
+        (
+            "POST",
+            "dismiss",
+            "dismiss",
+            {"held_for": "a day", "reason": "Checking"},
+            {"held_for": "day", "reason": "Checking"},
+        ),
+        ("POST", "undismiss", "undismiss", {}, {}),
+        ("PUT", "kind", "kind", {"kind": "setup"}, {"kind": "setup"}),
+    ],
+)
+def test_spoken_health_changes_confirm_the_card_and_send_only_its_original_selection(
+    method: str, action: str, button: str, given: dict, expected: dict
+) -> None:
+    entry = _entries()[method, f"{HEALTH_PATH}/{{signature}}/{action}"]
+    card = {**QUEUE, "buttons": [button], "selection": [MEMBER.copy()]}
+    service, screen = Reads({HEALTH_PATH: {"problems": [card]}}), Screen()
+    session = _session(service, entry)
+    screen.console.speaks("Change the queue problem")
+    result, failed, _ = _do(session, screen, id=entry["id"], signature="queue", **given)
+    assert not failed and not service.calls
+    question = result["ask"]
+    assert question["problem"] == QUEUE["summary"]
+    assert screen.frames[0][1]["given"] == {"problem": QUEUE["summary"], **expected}
+    assert "selection" not in question and "selection" not in entry["takes"]
+    card["selection"][0]["revision"] += 1
+    screen.console.speaks("Yes")
+    done, failed, _ = _do(session, screen, id=question["id"])
+    assert not failed and done["ran"] == entry["says"]
+    assert service.calls == [(ANA, method, f"{HEALTH_PATH}/sig-78/{action}", None)]
+    assert service.bodies == [{**expected, "selection": [MEMBER]}]
+
+
+def test_a_group_confirmation_keeps_every_member_in_order_even_when_the_group_changes() -> None:
+    entry = _entries()["POST", f"{HEALTH_PATH}/{{signature}}/undismiss"]
+    card = {**QUEUE, "buttons": ["undismiss"], "cause": {"title": "Missing access"}, "selection": [MEMBER, OTHER]}
+    service, screen = Reads({HEALTH_PATH: {"quiet": [card]}}), Screen()
+    session = _session(service, entry)
+    screen.console.speaks("Undo the dismissal for missing access")
+    question = _do(session, screen, id=entry["id"], signature="missing access")[0]["ask"]
+    assert question["problem"] == "Missing access"
+    card["selection"].pop()
+    service.fails = _refused(409, detail=selection.CHANGED)
+    screen.console.speaks("Yes")
+    result, failed, _ = _do(session, screen, id=question["id"])
+    assert failed and result == {"error": selection.CHANGED}
+    assert service.bodies == [{"selection": [MEMBER, OTHER]}]
+    assert screen.kinds() == ["ask", "answered"]
+
+
+def test_a_slowdown_offers_each_route_by_name_and_never_picks_the_first_for_the_group() -> None:
+    second = {**QUEUE, "summary": "The other queue is slow.", "signature": "sig-79", "selection": [OTHER]}
+    group = {**QUEUE, "buttons": [], "selection": [], "routes": [QUEUE, second]}
+    service, screen = Reads({HEALTH_PATH: {"problems": [group]}}), Screen()
+    session = _session(service, FILE_IT)
+    screen.console.speaks("File the queue problem")
+    result, failed, _ = _do(session, screen, id=FILE_IT["id"], signature="queue")
+    assert not failed and result["which"] == [QUEUE["summary"], second["summary"]]
+    assert not service.calls and not screen.frames
+    screen.console.speaks("The other queue")
+    question = _do(session, screen, id=FILE_IT["id"], signature="other queue")[0]["ask"]
+    screen.console.speaks("Yes")
+    _do(session, screen, id=question["id"])
+    assert service.calls == [(ANA, "POST", f"{HEALTH_PATH}/sig-79/file", None)]
+    assert service.bodies == [{"selection": [OTHER]}]
+
+
+@pytest.mark.parametrize("supplied", [[OTHER], None])
+def test_the_model_cannot_supply_a_selection_before_or_after_confirmation(supplied: object) -> None:
+    service, screen = Reads({HEALTH_PATH: {"problems": [QUEUE]}}), Screen()
+    session = _session(service, FILE_IT)
+    screen.console.speaks("File the queue problem")
+    _, failed, took = _do(session, screen, id=FILE_IT["id"], signature="queue", selection=supplied)
+    assert failed and took.refused == talk_actions.WHY_INPUT and not screen.frames
+    question = _do(session, screen, id=FILE_IT["id"], signature="queue")[0]["ask"]
+    screen.console.speaks("Yes")
+    _, failed, took = _do(session, screen, id=question["id"], selection=supplied)
+    assert failed and took.refused == talk_actions.WHY_CHANGED and not service.calls
+
+
+@pytest.mark.parametrize("change", [{"selection": []}, {"selection": [{"key": "partial"}]}, {"buttons": ["open_logs"]}])
+def test_an_incomplete_or_unavailable_health_action_cannot_run_as_a_legacy_call(change: dict) -> None:
+    service = Reads({HEALTH_PATH: {"problems": [{**QUEUE, **change}]}})
+    result, failed = _go(FILE_IT, service, signature="queue")
+    assert failed and result == {"error": selection.CHANGED} and not service.calls
+
+
+def test_a_spoken_health_list_keeps_the_selection_out_of_the_models_answer() -> None:
+    entry = _entries()["GET", HEALTH_PATH]
+    result, failed, _ = _ask(_session(Service({"problems": [QUEUE]}), entry), id=entry["id"])
+    assert not failed and "selection" not in result["problems"][0]
 
 
 def test_a_spec_said_by_its_words_finds_its_file_and_a_name_fitting_two_asks_which():

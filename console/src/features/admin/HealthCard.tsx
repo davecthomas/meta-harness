@@ -15,7 +15,7 @@ import { covered, sentences } from "../../covered";
 import { HealthTrend } from "./HealthTrend";
 import type { Run } from "../../action";
 import { ActionMenu } from "../../components/ActionMenu";
-import { dateTimeWithZone, money, timeOrDay } from "../../display";
+import { dateTimeWithZone, money, number, timeOrDay } from "../../display";
 import { fileUrl } from "../../codeHost";
 import { HEALTH, healthTarget } from "./healthCommands";
 import { active } from "./healthQuery";
@@ -402,7 +402,39 @@ function Names({ ids }: { ids: string[] }) {
   );
 }
 
-export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null; stale: boolean }) {
+type CardProps = { problem: HealthProblem; list: HealthList; commit: string | null; stale: boolean };
+
+export function HealthCard(props: CardProps) {
+  const { problem } = props;
+  return (
+    <Paper
+      withBorder
+      p="sm"
+      radius="md"
+      data-testid="health-problem"
+      data-signature={problem.signature}
+      data-dismissed={problem.dismissed ? true : undefined}
+      style={problem.dismissed ? { borderStyle: "dashed" } : undefined}
+    >
+      {problem.routes ? (
+        <Stack gap="md">
+          <Group gap="xs">
+            <Text size="sm" fw={600}>{problem.cause?.title}</Text>
+            <HealthStatus problem={problem} />
+          </Group>
+          {problem.routes.map((route) => (
+            <Stack key={JSON.stringify([route.signature, route.selection])} gap={6} role="group" aria-label={route.selection?.[0]?.key}>
+              <Text size="sm" fw={500} style={BREAKS}>{route.selection?.[0]?.key}</Text>
+              <Problem {...props} problem={route} />
+            </Stack>
+          ))}
+        </Stack>
+      ) : <Problem {...props} />}
+    </Paper>
+  );
+}
+
+function Problem(props: CardProps) {
   const { problem, list, commit, stale } = props;
   const [detail, setDetail] = useState(false);
   // The logs are a sysadmin's (the access table's logs area): a Muxxy dev who reads the problem is offered no link
@@ -417,15 +449,6 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
   const current = active(problem);
   const last = problem.freshness === "unknown" && problem.last_known;
   return (
-    <Paper
-      withBorder
-      p="sm"
-      radius="md"
-      data-testid="health-problem"
-      data-signature={problem.signature}
-      data-dismissed={problem.dismissed ? true : undefined}
-      style={problem.dismissed ? { borderStyle: "dashed" } : undefined}
-    >
       <Stack gap={6}>
         <Group justify="space-between" align="flex-start" gap="xs" wrap="wrap">
           <Group gap="md" wrap="wrap" style={{ minWidth: 0 }}>
@@ -452,6 +475,7 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {problem.freshness && (
           <Text size="sm" data-testid="health-applies" style={BREAKS}>
             {problem.freshness_reason}
+            {problem.evidence && <> Slow requests: {number(problem.evidence.slow)} of {number(problem.evidence.reads)}.</>}
             {problem.observed_through && <> Checked through<At iso={problem.observed_through} />.</>}
             {last && <> Last known status: {last.status}{last.priority && ` (${last.priority} priority)`}<At iso={last.end} />.</>}
           </Text>
@@ -499,6 +523,5 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
           <Text size="xs" c="dimmed" component="div" style={BREAKS}>Why dismissed: <Said raw={problem.dismissed.reason} inline /></Text>
         )}
       </Stack>
-    </Paper>
   );
 }

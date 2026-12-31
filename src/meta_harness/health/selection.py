@@ -37,7 +37,7 @@ def member(record: Record) -> Member:
 
 def allows(record: Record, action: str) -> bool:
     """A selection identifies the displayed decision. It is never itself authority to do the work."""
-    if not record.signature:
+    if not record.signature or record.ambiguous:
         return False
     if action == "undismiss":
         return record.dismissed
@@ -71,8 +71,11 @@ def require(
         raise errors.NotNow(CHANGED)
     for item in records:
         current = item.current(at, generation.completed_at)
-        if current.members != tuple(keys) or current.decision.status == "unknown" or not allows(current, action):
+        if current.targets() != tuple(keys) or current.decision.status == "unknown" or not allows(current, action):
             raise errors.NotNow(CHANGED)
     if action in ("file", "send") and len(records) != 1:
         raise errors.NotNow(CHANGED)
-    return sorted({r.signature for r in records})
+    signatures = sorted({r.signature for r in records})
+    if not decision_store.covers_signatures(conn, signatures, keys):
+        raise errors.NotNow(CHANGED)
+    return signatures

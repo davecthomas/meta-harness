@@ -57,6 +57,7 @@ from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import PurePosixPath
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -67,7 +68,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import charter, db, display, issue_text, outbound
 from meta_harness import problems, prompts
 from meta_harness.health import assess, authorization, decision_store, deploys, rules, store
-from meta_harness.health.decisions import GENERATION, Record
+from meta_harness.health.decisions import GENERATION, REASSESS, REGRESSION, Record
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
@@ -75,7 +76,7 @@ from meta_harness.planner import filings, issue_builder, own_edits
 from meta_harness.planner import store as planner_store
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.tasks import store as task_store
-from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Issue, Source, TrackerError, scheme_of
+from meta_harness.trackers.base import CLOSED_WONT_DO, DONE, TODO, Issue, Source, TrackerError, scheme_of
 from meta_harness import errors
 from meta_harness import work
 from meta_harness import ai
@@ -504,14 +505,87 @@ def _url(tracker: Any, ref: str) -> str:
         return ""
 
 
+def _returned(ref: str, goal_id: str) -> bool:
+    with db.session() as conn:
+        link = planner_store.link(conn, ref)
+        return bool(link and link["goal_id"] == goal_id and not link["dropped"])
+
+
+async def _filing_found(tracker: Any, request: authorization.Pending) -> bool:
+    """Find the original filing, even if a person removed its label or the decision expired."""
+    lookup = request.lookup
+    if not lookup.get("tracker"):
+        return False
+    writer = tracker.named(lookup["tracker"]) if hasattr(tracker, "named") else tracker
+    if request.step == "ensure-label":
+        return await writer.label_ready(request.target, health_settings.LABEL)
+    repo = lookup["repo"]
+    if hasattr(writer, "bound"):
+        writer = writer.bound(Source((repo,), {"project": lookup["project"]}))
+    matches = [issue for issue in await writer.list_open(repo, None) if filings._marked(issue.body, request.target)]
+    if len(matches) != 1:
+        return False
+    # The builder saves the filing and the repair link together. No new work runs under this identity.
+    await asyncio.to_thread(authorization.recover_create, request, matches[0].ref)
+    return True
+
+
+async def _confirmed(tracker: Any, request: authorization.Pending) -> bool:
+    """Only positive evidence settles a lost reply. Absence can mean a delayed write or a person's edit."""
+    ref, step = request.target, request.step
+    if step in ("create", "ensure-label"):
+        return await _filing_found(tracker, request)
+    if step.startswith("return:"):
+        return await asyncio.to_thread(_returned, ref, step.split(":")[1])
+    writer = _by_ref(tracker, ref)
+    if step.startswith("comment:"):
+        marker = request.lookup.get("marker")
+        return bool(marker) and await writer.has_comment(ref, marker) is True
+    if step in ("assign", "goal-assign"):
+        expected = request.lookup.get("assignee")
+        return bool(expected) and await writer.assignee(ref) == expected
+    issue = await writer.read(ref)
+    if issue.ref != ref:
+        return False
+    if step == "label":
+        return health_settings.LABEL in issue.labels
+    if step.startswith("unlabel:"):
+        return health_settings.LABEL not in issue.labels
+    if step.startswith(f"verification:{DONE}:"):
+        return issue.state == "closed" and issue.closed_as != CLOSED_WONT_DO
+    if step.startswith(f"verification:{TODO}:"):
+        return issue.state == "open"
+    return step in ("move", "return-move") and issue.state == "open" and not issue.awaits_status
+
+
+async def reconcile(tracker: Any) -> None:
+    """Check the original requests before selecting new work. Never send from this pass."""
+    for request in await asyncio.to_thread(authorization.pending):
+        try:
+            confirmed = await _confirmed(tracker, request)
+        except Exception:  # noqa: BLE001 - one unreadable issue cannot hide another lost reply
+            confirmed = False
+        if await asyncio.to_thread(authorization.checked, request, confirmed):
+            log.error(
+                "System health cannot confirm the %s request for %s. Check the tracker before making another change.",
+                request.step.partition(":")[0],
+                request.target,
+                extra={"problem": "outside"},
+            )
+
+
 async def _comment(tracker: Any, ref: str, text: str) -> None:
     """Posts a comment on the issue, redacted. Its text is code's lines and, at most, a summary that already went
     through the writing pass (health/summary.py), so it is fixed text and is not written again."""
+    step = f"comment:{assess.digest(text)}"
+    marker = ""
+    if (permit := authorization.active()) and permit.record:
+        marker = f"Health update: {uuid4()}"
+        text = f"{text}\n\n{marker}"
     said = await outbound.prepare(
         text, outbound.Context(outbound.destination_of(ref), outbound.COMMENT, outbound.FIXED, redact=True)
     )
-    step = f"comment:{assess.digest(text)}"
-    if await authorization.start(ref, step):
+    if await authorization.start(ref, step, marker=marker):
         try:
             await tracker.comment(ref, said)
         except TrackerError as err:
@@ -537,6 +611,8 @@ async def _label(writer: Any, ref: str, labeled: bool, issue: Issue | None = Non
         raise authorization.Stale()
     step = "label" if labeled else "unlabel"
     if not await authorization.start(ref, step):
+        if issue and (health_settings.LABEL in issue.labels) != labeled:
+            raise authorization.Stale()
         return
     try:
         if issue is None or (health_settings.LABEL in issue.labels) != labeled:
@@ -544,8 +620,9 @@ async def _label(writer: Any, ref: str, labeled: bool, issue: Issue | None = Non
                 await writer.add_label(ref, health_settings.LABEL)
             else:
                 await writer.remove_label(ref, health_settings.LABEL)
-    except (TrackerError, ValueError):
-        await authorization.finish(ref, step, done=False)
+    except TrackerError as err:
+        if not err.retryable:
+            await authorization.finish(ref, step, done=False)
         raise
     await authorization.finish(ref, step)
 
@@ -602,6 +679,8 @@ async def send(tracker: Any, row: dict[str, Any]) -> None:
         with authorization.working(permit):
             await _label(_by_ref(tracker, ref), ref, True)
     except (TrackerError, ValueError) as err:
+        if permit.record and (not isinstance(err, TrackerError) or err.retryable):
+            raise FilingError(f"Muxxy will check whether the tracker added the label to {ref}.") from err
         raise FilingError(
             f"the tracker refused the label on {ref}: {err}. Muxxy adds it when it next reads the issue"
         ) from err
@@ -665,8 +744,9 @@ async def _check_tracker(writer: Any, health: health_settings.Settings) -> None:
         if await authorization.start(health.repo, "ensure-label"):
             try:
                 await writer.ensure_label(health.repo, health_settings.LABEL)
-            except (TrackerError, ValueError):
-                await authorization.finish(health.repo, "ensure-label", done=False)
+            except TrackerError as err:
+                if not err.retryable:
+                    await authorization.finish(health.repo, "ensure-label", done=False)
                 raise
             await authorization.finish(health.repo, "ensure-label")
     except (TrackerError, ValueError) as err:
@@ -704,7 +784,7 @@ def _claim(
         store.Refused: It is not suggested, or a filing of it is under way.
     """
     with db.session() as conn:
-        action = "assess" if expected and expected.step.action == "assess" else "file"
+        action = "assess" if expected and expected.step.claim == "assess" else "file"
         permit = authorization.claim(conn, signature, action, manual=by != AUTOMATIC, config=config, expected=expected)
         # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
@@ -1058,13 +1138,30 @@ def _due(now: datetime, how: str) -> list[tuple[str, Record | None]]:
                 )
             }
             actions = ("assess", "file") if how == AUTOMATIC else ("assess",)
-            return [
-                (item.signature, item)
+            candidates = [
+                item
                 for item in sorted(records.values(), key=lambda item: item.key)
                 if item.signature
                 and item.signature not in waiting
                 and item.step.owner == "muxxy"
-                and item.current(now, generation.completed_at).step.action in actions
+                and item.step != REGRESSION  # verifying.advance holds the deployment claim.
+                and item.current(now, generation.completed_at).step.claim in actions
+            ]
+            again = [item.signature for item in candidates if item.step == REASSESS]
+            if not again:
+                return [(item.signature, item) for item in candidates]
+            with conn.cursor(row_factory=dict_row) as cur:
+                checks = cur.execute(
+                    "SELECT signature, assessment, plan_left_out FROM planner.health_problem WHERE signature = ANY(%s)",
+                    (again,),
+                ).fetchall()
+            by_signature = {row["signature"]: row for row in checks}
+            week = store.week_counts(conn, now)
+            return [
+                (item.signature, item)
+                for item in candidates
+                if item.step != REASSESS
+                or assess.recheck(item, by_signature.get(item.signature, {}), week.get(item.signature, 0))
             ]
         if how != AUTOMATIC:
             return []
@@ -1498,6 +1595,8 @@ async def take_back_sent(tracker: Any, events: Any, row: dict[str, Any]) -> bool
         try:
             added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
         except (TrackerError, ValueError, planner_store.GoalError) as err:
+            if isinstance(err, TrackerError) and err.retryable and permit.record:
+                raise FilingError(f"Muxxy will check whether {ref} went back into goal {goal_id}.") from err
             await authorization.finish(ref, step, done=False)
             raise FilingError(
                 f"{ref} could not go back into goal {goal_id}: {err}. Press Send again", sent=False

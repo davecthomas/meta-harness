@@ -20,6 +20,15 @@ class Step:
     action: str | None = None
     reason: str = ""
 
+    @property
+    def claim(self) -> str | None:
+        """Only a code recheck can lead to assessment, and only when its inputs changed."""
+        return "assess" if self == REASSESS else self.action
+
+
+REASSESS = Step("muxxy", "recheck", "assessment")
+REGRESSION = Step("muxxy", "assess", "regression")
+
 
 @dataclass(frozen=True)
 class Record:
@@ -44,6 +53,11 @@ class Record:
     fix_at: str | None = None
     issue: str | None = None
     permission_episode: UUID | None = None
+    ambiguous: bool = False
+
+    def targets(self) -> tuple[str, ...]:
+        """Slow routes share a heading, never a command. A permission change covers its whole group."""
+        return (self.key,) if self.kind == "latency" else self.members
 
     def selection(self) -> tuple[Any, ...]:
         """Count changes alone do not invalidate a selection. A different task, issue or permission does."""
@@ -62,6 +76,7 @@ class Record:
             self.dismissal_at,
             self.issue,
             self.fix_at,
+            self.ambiguous,
         )
 
     def current(self, now: datetime, completed_at: datetime | None) -> "Record":
@@ -121,7 +136,20 @@ def _next(
         return Step("muxxy", "recheck", kind)
     if kind == rules.WORK or answer.reason == "repeat":
         return Step("muxxy", "investigate", "pattern")
+    if (row.get("fix") or {}).get("deployed_at"):
+        # The verification clock must independently confirm the return before a check can spend.
+        if (
+            confirmed
+            and filing != "off"
+            and not row.get("pattern")
+            and (not row.get("held") or row.get("state") == rules.REGRESSED)
+        ):
+            return REGRESSION
+        return Step("muxxy", "recheck", "evidence")
     if row.get("goal_id") or row.get("state") in (rules.FIXING, rules.FIX_MERGED):
+        # Following a repair permits intake and dispatch. An existing goal cannot supply missing evidence.
+        if not confirmed:
+            return Step("muxxy", "recheck", "evidence")
         return Step("muxxy", "follow", "existing_work")
     at = reading.at({"time_utc": check.get("at")})
     current = at is not None and opened <= at <= now
@@ -157,10 +185,12 @@ def _next(
         return Step("muxxy", "recheck", "evidence")
     if not current:
         return Step("muxxy", "assess", "new_episode")
-    if check.get("verdict") != rules.BUG or row.get("held") or row.get("pattern"):
+    if row.get("held") or row.get("pattern"):
         return Step("muxxy", "recheck", "unconfirmed_or_held")
     if "file_issue" not in (row.get("buttons") or ()):
         return Step("muxxy", "recheck", "not_eligible")
+    if check.get("verdict") != rules.BUG:
+        return REASSESS
     if filing == "ask":
         return Step("person", "file", "manual_approval")
     if filing == "automatic":
@@ -240,7 +270,14 @@ def grouped(records: dict[str, Record], previous: dict[str, Record]) -> list[Rec
     """Group concurrent slowdowns transitively, and group asks for the same permission. Keep each member's action."""
     buckets: dict[datetime, set[str]] = defaultdict(set)
     permissions: dict[str, set[str]] = defaultdict(set)
+    dismissed: dict[tuple[str, str], set[str]] = defaultdict(set)
+    scopes: dict[str, set[str]] = defaultdict(set)
     for key, row in records.items():
+        if row.signature:
+            scopes[row.signature].add(key)
+        if row.dismissed and row.permission_episode and row.kind == rules.SETUP and row.fix_at and row.signature:
+            # Undo the same shared choice together, separately from any live request for permission.
+            dismissed[row.signature, row.fix_at].add(key)
         if row.decision.status != "active" or row.dismissed:
             continue
         if row.step.action == "settings" and row.fix_at:
@@ -263,14 +300,21 @@ def grouped(records: dict[str, Record], previous: dict[str, Record]) -> list[Rec
         )
         identity = existing[0] if existing else records[min(keys)].episode
         notices.update(dict.fromkeys(keys, identity))
-    for group in [*permissions.values(), *(keys for keys in buckets.values() if len(keys) >= 3)]:
+    for group in [*permissions.values(), *dismissed.values(), *(keys for keys in buckets.values() if len(keys) >= 3)]:
         joined = group.union(*(membership.get(k, set()) for k in group))
         for key in joined:
             membership[key] = joined
     found: list[Record] = []
     for key, item in sorted(records.items()):
         members = tuple(sorted(membership.get(key, {key})))
+        # Operator choices still live on a log signature. A permission group can cover several
+        # scopes together, but never offer a write that would also change an unrelated card.
         item = replace(item, members=members, permission_episode=notices.get(key, item.permission_episode))
+        ambiguous = not scopes[item.signature].issubset(item.targets())
+        if ambiguous != item.ambiguous:
+            item = replace(item, ambiguous=ambiguous)
+        if ambiguous and item.step.claim in ("file", "send", "assess", "follow"):
+            item = replace(item, step=Step("muxxy", "recheck", "shared_signature"))
         prior = previous.get(key)
         if prior and item.selection() != prior.selection():
             item = replace(item, revision=prior.revision + 1)

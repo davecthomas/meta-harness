@@ -112,6 +112,19 @@ def test_a_sustained_burst_after_fast_traffic_reaches_high_then_demotes() -> Non
     assert policy.decide(later, high, DEFAULTS, later.end).status == "watching"
 
 
+@pytest.mark.parametrize("row", [{"goal_id": "g-1"}, {"state": rules.FIXING}, {"state": rules.FIX_MERGED}])
+def test_an_existing_repair_needs_both_clocks_to_authorize_more_work(row: dict[str, str]) -> None:
+    recent = replace(ROUTE, minutes=(replace(EARLIER, reads=6), replace(SLOW, reads=4, slow=4)), settled=False)
+    route = "/v1/needs"
+    inputs = service.Inputs({}, {"sig": row}, END, True, True, {route: (recent, ROUTE)}, {route: "sig"})
+    [pending] = service.evaluate(inputs, {}, rules.Lines(), "automatic", END)
+    assert pending.decision.priority == rules.HIGH and pending.settled.status == "watching"
+    assert pending.step.action == "recheck"
+    confirmed = replace(inputs, routes={route: (recent, replace(recent, settled=True))})
+    [ready] = service.evaluate(confirmed, {}, rules.Lines(), "automatic", END)
+    assert ready.step.action == "follow"
+
+
 def test_three_intervals_raise_priority_without_a_short_burst() -> None:
     at = FIRST - 20 * MINUTE
     earlier = replace(SLOW, start=at, first_slow=at, last_slow=at)

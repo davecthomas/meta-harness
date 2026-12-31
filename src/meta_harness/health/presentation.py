@@ -98,6 +98,11 @@ def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> di
         shown["kind"] = item.kind
     if item.fix_at:
         shown["fix_at"] = item.fix_at
+    if len(item.members) > 1 and item.targets() == (item.key,):
+        # Don't hide an overdue route under an active heading between passes.
+        if len(group) == len(item.members) and all(m.decision.status == "active" for m in group):
+            shown["slowdown"] = item.members[0]
+        group = [item]
     buttons = ["open_logs"] if row else []
     for action in ("file", "send", "dismiss", "undismiss"):
         button = "file_issue" if action == "file" else action

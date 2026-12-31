@@ -372,6 +372,19 @@ def test_a_projects_own_issue_type_and_statuses_are_used_and_the_sites_where_it_
     assert Site(site=SITE).issue_type_of("VL") == "Task"
 
 
+async def test_a_comment_lookup_reads_the_next_page_for_an_exact_marker() -> None:
+    marker = "Health update: 8a58cb1f-752f-4eba-a38c-bcd12a68b931"
+    pages = iter(
+        [
+            {"total": 2, "comments": [{"body": f"Quoted: {marker}"}]},
+            {"total": 2, "comments": [{"body": wiki(f"Verified.\n\n{marker}\n\nPosted by Muxxy")}]},
+        ]
+    )
+    jira = Jira({("GET", "/rest/api/2/issue/VL-7/comment"): lambda body: next(pages)})
+    assert await tracker(jira).has_comment("jira:VL-7", marker)
+    assert len(jira.asked) == 2
+
+
 async def test_a_comment_and_a_pull_requests_link_are_added_to_the_issue():
     jira = Jira({("POST", "/rest/api/2/issue/VL-7/comment"): {"id": "10042"}})
     adapter = tracker(jira)

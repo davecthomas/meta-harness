@@ -29,16 +29,7 @@ def require(conn: psycopg.Connection, permit: authorization.Permit) -> None:
     except store.NotFound as err:
         raise authorization.Stale() from err
     record = permit.record
-    if not record:
-        return
-    if (
-        record.members != (record.key,)
-        or conn.execute(
-            "SELECT 1 FROM planner.health_decision WHERE generation = %s AND record->>'signature' = %s "
-            "AND scoped_key <> %s LIMIT 1",
-            (decisions.GENERATION, permit.signature, record.key),
-        ).fetchone()
-    ):
+    if record and record.targets() != (record.key,):
         raise authorization.Stale()
 
 

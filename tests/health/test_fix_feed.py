@@ -323,20 +323,20 @@ def test_live_gate_requires_a_linked_task_and_fresh_decision_for_the_exact_deplo
 
 
 def test_current_regression_requires_a_new_matching_bug_verdict(
-    trial: psycopg.Connection, inputs: service.Inputs, item: decisions.Record
+    trial: psycopg.Connection, inputs: service.Inputs
 ) -> None:
     raw = inputs.rows["sig"]["row"]
-    active = replace(item, decision=policy.Decision(1, "active", "repeated", NOW, "high"))
+    failures = (policy.Occurrence(NOW - MINUTE, "one"), policy.Occurrence(NOW, "two"))
+    inputs.signals[KEY] = replace(SIGNAL, evidence=replace(SIGNAL.evidence, failures=failures))
+    [active] = service.evaluate(inputs, {}, rules.Lines(), "ask", NOW)
     trial.execute("UPDATE planner.health_generation SET live=%s", (decisions.GENERATION,))
     decision_store.save(trial, active, {}, None, live=True)
     decision_store.finish(trial, NOW, NOW, True, True)
     dispatch.attach_issue(trial, active, ISSUE)
     dispatch.attach_task(trial, "t-1", [ISSUE])
-    failures = (policy.Occurrence(NOW - MINUTE, "one"), policy.Occurrence(NOW, "two"))
-    inputs.signals[KEY] = replace(SIGNAL, evidence=replace(SIGNAL.evidence, failures=failures))
     assert fix_feed.observe(trial, inputs, [active], NOW)[KEY].regression
     verdict = {**selection.member(active).model_dump(mode="json"), "verdict": "bug", "at": DEPLOYED.isoformat()}
     trial.execute("UPDATE planner.health_problem SET assessment=%s", (Jsonb(verdict),))
-    assert fix_feed.gate(trial, raw, NOW) == "wait"
+    assert fix_feed.gate(trial, raw, NOW) == "assess"
     trial.execute("UPDATE planner.health_problem SET assessment=%s", (Jsonb({**verdict, "at": NOW.isoformat()}),))
     assert fix_feed.gate(trial, raw, NOW) == "regress"

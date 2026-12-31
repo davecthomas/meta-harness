@@ -312,7 +312,7 @@ def test_expiry_after_the_label_change_keeps_it_but_blocks_reopening(
     record = replace(prior, issue=REF, revision=3, step=decisions.Step("muxxy", "follow", "existing_work"))
     decision_store.save(conn, record, {}, prior, live=True)
     problem = {**_row(conn), "fix_sha": "abc", "deployed_at": NOW}
-    monkeypatch.setattr(fix_feed, "gate", lambda conn, problem, now: "regress")
+    monkeypatch.setattr(fix_feed, "gate", Mock(return_value="regress"))
     with authorization.working(authorization.Permit(SIG, "regress", record, verification=problem)):
         with pytest.raises(authorization.Stale):
             asyncio.run(verifying._reopen(tracker, problem, "The failure returned."))

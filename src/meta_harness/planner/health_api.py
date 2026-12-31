@@ -462,6 +462,9 @@ def _card(conn: Any, signature: str, command: selection.Command | None, action: 
     (health/causes.py). A problem that shares no card, or is not listed, is alone."""
     selected = selection.require(conn, signature, command, action)
     if selected is not None:
+        # Lock exact rows first. The legacy store resolves old signatures for old clients only.
+        for member in selected:
+            store._row(conn, member)
         selection.consume(conn, command)
         return selected
     signature = store.current(conn, signature)

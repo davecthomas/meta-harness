@@ -63,8 +63,9 @@ export function matches(p: HealthProblem, q: string, titles: Record<string, stri
   const named = [...p.tasks, ...p.goals];
   // A cause's card is found by its title and remedy, and by any line that logged it.
   const logged = (p.places ?? []).flatMap((place) => [place.message, place.service, place.path, place.signature]);
+  const routes = (p.routes ?? []).flatMap((route) => [route.selection?.[0]?.key, route.issue?.ref]);
   const cause = p.cause ? [p.cause.title, p.cause.remedy] : [];
-  const text = [p.message, p.service, p.logger, p.path, p.signature, p.freshness, p.freshness_reason, ...cause, ...logged, ...named, ...named.map((id) => titles[id] ?? "")].join("\n").toLowerCase();
+  const text = [p.message, p.service, p.logger, p.path, p.signature, p.freshness, p.freshness_reason, ...cause, ...logged, ...routes, ...named, ...named.map((id) => titles[id] ?? "")].join("\n").toLowerCase();
   return words.every((w) => text.includes(w));
 }
 
