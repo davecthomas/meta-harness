@@ -24,8 +24,8 @@ from temporalio.converter import DefaultFailureConverter, PayloadConverter
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
-from meta_harness import errors
-from meta_harness.run_service import health_failure
+from meta_harness import errors, problems
+from meta_harness.run_service import health_failure, workflows
 
 log = logging.getLogger("meta_harness.run_service")
 
@@ -75,20 +75,44 @@ def _report(err: Exception, leaving: BaseException, info: activity.Info) -> dict
     if info.workflow_run_id and info.activity_id and not isinstance(errors.deciding(err), errors.YoursToFix):
         link = health_failure.Failure.of(info.workflow_run_id, info.activity_id, info.activity_type, cause)
         failure = {**asdict(link), "final_attempt": info.attempt}
+    args = info.activity_type, task, tries, reason
     if isinstance(err, errors.MuxxyError):
         # No mark of its own: the family's error it carries marks it (errors.problem_of), so a person's refusal
         # stays theirs and never reaches System health.
         log.error(
             "Activity %s for %s stopped on try %s, since %s: %s: %s",
-            info.activity_type, task, tries, reason, type(err).__name__, err,
+            *args,
+            type(err).__name__,
+            err,
             extra={"health_failure": failure},
-        )  # fmt: skip
+        )
         return failure
-    log.error(
-        "Activity %s for %s failed on try %s and stops, since %s: %s: %s",
-        info.activity_type, task, tries, reason, type(err).__name__, err,
-        extra={"problem": "work", "health_failure": failure},
-    )  # fmt: skip
+    # RunTask reports the same failure ID, so its later report cannot correct the first mark.
+    kind = workflows.ERROR_KINDS.get(cause, workflows.UNKNOWN_ERROR)
+    if failure and (problems.cause(err) == problems.OUTSIDE or kind == "run_system_down"):
+        log.error(
+            "Activity %s for %s stopped on try %s because a system failed (%s): %s: %s",
+            *args,
+            type(err).__name__,
+            err,
+            extra={"problem": "outside", "health_failure": failure},
+        )
+    elif failure and kind == workflows.UNKNOWN_ERROR:
+        log.error(
+            "Activity %s for %s crashed on try %s and stops, since %s: %s: %s",
+            *args,
+            type(err).__name__,
+            err,
+            extra={"problem": "defect", "health_failure": failure},
+        )
+    else:
+        log.error(
+            "Activity %s for %s failed on try %s and stops, since %s: %s: %s",
+            *args,
+            type(err).__name__,
+            err,
+            extra={"problem": "work", "health_failure": failure},
+        )
     return failure
 
 

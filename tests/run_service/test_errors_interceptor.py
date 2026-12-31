@@ -11,15 +11,20 @@ import logging
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+from temporalio import workflow
+from temporalio.api.failure.v1 import Failure
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.converter import DefaultFailureConverter, PayloadConverter
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 
 from meta_harness import errors, problems
 from meta_harness.events import problem
 from meta_harness.run_service import errors_interceptor
+from meta_harness.run_service.shared import RunTaskInput, TaskSpec
+from meta_harness.run_service.workflows import RunTask
 
 TASK = "t-0123456789ab"
 
@@ -83,18 +88,86 @@ async def test_a_retry_with_no_limit_is_a_warning(monkeypatch, caplog):
     assert record.levelno == logging.WARNING and "try 40 and" in record.getMessage()
 
 
-async def test_the_last_try_is_one_error_with_a_mark_and_the_task(monkeypatch, caplog):
+@pytest.mark.parametrize(("run_id", "mark"), [("first-execution", "defect"), (None, "work")])
+async def test_the_last_try_is_one_error_with_a_mark_and_the_task(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, run_id: str | None, mark: str
+) -> None:
     err = ValueError("bad plan")
+    info = _info(attempt=5)
+    info.workflow_run_id = run_id
     with pytest.raises(ValueError) as raised:
-        await _run(monkeypatch, err, _info(attempt=5, most=5))
+        await _run(monkeypatch, err, info)
     assert raised.value is err
     [record] = _loud(caplog)
     text = record.getMessage()
     assert record.levelno == logging.ERROR
     assert "run_task" in text and TASK in text and "bad plan" in text and "5 of 5" in text
-    assert record.problem == "work"  # type: ignore[attr-defined]
-    assert problems.mark(record) == "work"
+    assert record.problem == mark  # type: ignore[attr-defined]
+    assert problems.mark(record) == mark
     assert problems.reportable(record) is True
+
+
+@pytest.mark.parametrize("crash", [RuntimeError, ValueError, OSError])
+async def test_the_activity_and_workflow_report_one_crash_as_a_defect_from_the_start(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, crash: type[Exception]
+) -> None:
+    info = _info(attempt=5)
+    info.activity_type = "prepare"
+    with pytest.raises(crash) as raised:
+        await _run(monkeypatch, crash("bad plan"), info)
+
+    # Temporal delivers the activity's exception to RunTask as the cause of an ActivityError.
+    failed = Failure()
+    failed.activity_failure_info.activity_id = info.activity_id
+    failed.activity_failure_info.activity_type.name = info.activity_type
+    converter = DefaultFailureConverter()
+    converter.to_failure(raised.value, PayloadConverter.default, failed.cause)
+    delivered = converter.from_failure(failed, PayloadConverter.default)
+    monkeypatch.setattr(workflow, "patched", lambda _: False)
+    monkeypatch.setattr(workflow.unsafe, "is_replaying", lambda: False)
+    monkeypatch.setattr(workflow, "info", lambda: SimpleNamespace(workflow_id=TASK, run_id=info.workflow_run_id))
+    monkeypatch.setattr(workflow, "logger", logging.getLogger("temporalio.workflow"))
+    spec = TaskSpec(TASK, "queued", "", "Test", "Test", [], "", "", "", "10", "")
+    # Load the task, mark it running, fail prepare, then record the stop.
+    activities = AsyncMock(side_effect=[spec, None, delivered, None])
+    task = RunTask()
+    monkeypatch.setattr(task, "_activity", activities)
+    with pytest.raises(ActivityError):
+        await task.run(RunTaskInput(task_id=TASK))
+
+    first, again = _loud(caplog)
+    emit = Mock()
+    reporter = problems.Reporter("run service", emit)
+    reporter.emit(first)
+    reporter.emit(again)
+    activity_report, workflow_report = emit.call_args_list
+    payload = activity_report.args[1]
+    assert payload["mark"] == workflow_report.args[1]["mark"] == "defect"
+    assert payload["failure"]["cause"] == crash.__name__
+    assert payload["failure"]["final_attempt"] == 5
+    linked = activities.call_args.args[1].health_failure
+    assert linked == workflow_report.args[1]["failure"]
+    assert linked["failure_id"] == activity_report.kwargs["event_id"] == workflow_report.kwargs["event_id"]
+    assert linked["scoped_key"] == payload["failure"]["scoped_key"]
+
+
+@pytest.mark.parametrize(
+    ("err", "mark"),
+    [
+        (ConnectionError("no answer"), "outside"),
+        (ApplicationError("no answer", type="GatewayUnavailable"), "outside"),
+        (ApplicationError("no such repo", type="HarnessConfigError"), "work"),
+        (ApplicationError("disk full", type="DiskLimit"), "work"),
+        (ApplicationError("unexpected crash", type="UnexpectedFailure"), "defect"),
+    ],
+)
+async def test_a_known_failure_keeps_its_mark_on_the_last_try(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, err: Exception, mark: str
+) -> None:
+    with pytest.raises(type(err)):
+        await _run(monkeypatch, err, _info(attempt=5))
+    [record] = _loud(caplog)
+    assert problems.mark(record) == mark
 
 
 async def test_a_family_error_keeps_its_kind_s_mark_and_leaves_as_its_application_error(monkeypatch, caplog):

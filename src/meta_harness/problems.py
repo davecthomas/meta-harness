@@ -44,11 +44,11 @@ import traceback
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness import errors, fallback
+from meta_harness import errors, fallback, outside
 from meta_harness.events import problem
 
 log = logging.getLogger("meta_harness.problems")
@@ -313,12 +313,11 @@ def reportable(record: logging.LogRecord) -> bool:
     return not RETRY.search(text)
 
 
-def _batch_key(name: str, about: dict[str, Any]) -> tuple[str, str | None]:
-    """Keep the legacy signature, but never combine settings under the last one's name."""
-    place = about.get("fix_at")
-    if isinstance(place, str) and place.startswith(("environment:", "config:")):
-        return name, place
-    return name, None
+def _batch_key(name: str, about: dict[str, Any]) -> tuple[str, str | None, str | None]:
+    """Never assign one dependency's failures or one setting's checks to another."""
+    if about.get("mark") == OUTSIDE and (system := outside.classify(about.get("message"))):
+        return name, OUTSIDE, system.id
+    return name, about.get("mark"), about.get("fix_at")
 
 
 @dataclass
@@ -335,6 +334,15 @@ class _Hour:
     earlier_named: frozenset[str] = frozenset()
     last_named: frozenset[str] = frozenset()
     about: dict[str, Any] | None = None
+    operations: list[tuple[float, str | None]] = field(default_factory=list)
+
+    def tags(self) -> dict[str, Any]:
+        """Keep each request's own time so the planner can exclude restarts and deduplicate retries."""
+        if not any(identity for _, identity in self.operations):
+            return {}
+        if self.held == 1:
+            return {"health_operation": self.operations[0][1]}
+        return {"health_operations": [[_iso(at), identity] for at, identity in self.operations]}
 
 
 class Reporter(logging.Handler):
@@ -359,7 +367,7 @@ class Reporter(logging.Handler):
         self._clock = clock
         self._wall = wall
         self._lock = threading.Lock()
-        self._seen: dict[tuple[str, str | None], _Hour] = {}
+        self._seen: dict[tuple[str, str | None, str | None], _Hour] = {}
         self._sending = threading.local()
         self._process = str(uuid.uuid4())
         self._since = (wall or time.time)()
@@ -429,20 +437,19 @@ class Reporter(logging.Handler):
                 and about.get("mark") in (None, DEFECT)
             ):
                 operation.edge_errors.add(name)
-            # A batch cannot stand in for independent operations. Bound the immediate sends
-            # on continuous services and keep excess observations in the ordinary batch.
-            if failure or (operation and (self.service == "console" or len(self._receipts) < problem.MAX_RECEIPTS)):
+            # Task status links to the individual final failure, not a batch.
+            if failure:
                 self._send(
-                    _Hour(self._clock(), held=1, first=at, last=at, last_named=named, about=about),
-                    drained=False,
-                    operation=operation,
+                    _Hour(self._clock(), held=1, first=at, last=at, last_named=named, about=about), drained=False
                 )
                 return
             key = _batch_key(name, about)
             with self._lock:
                 now = self._clock()
                 hour = self._seen.get(key)
-                send = hour is None or now - hour.sent >= HOLD_SECONDS
+                # The edge has no timer. The next matching request flushes its minute.
+                hold = REPORT_SECONDS if self.service == "console" else HOLD_SECONDS
+                send = hour is None or now - hour.sent >= hold
                 batch = hour or _Hour(now)
                 batch.first = min(batch.first, at) if batch.held else at
                 if not batch.held or at >= batch.last:
@@ -450,6 +457,7 @@ class Reporter(logging.Handler):
                     batch.last, batch.last_named, batch.about = at, named, about
                 else:
                     batch.earlier_named |= named
+                batch.operations.append((at, str(operation.id) if operation else None))
                 batch.held += 1
                 if not send and batch.held < BATCH_RECORDS:
                     return
@@ -547,7 +555,7 @@ class Reporter(logging.Handler):
             **({"frames": raised} if raised else {}),
         }
 
-    def _send(self, batch: _Hour, drained: bool, operation: problem.Operation | None = None) -> None:
+    def _send(self, batch: _Hour, drained: bool) -> None:
         """Give one batch one ID before the event client queues it, so every retry carries the same ID."""
         assert batch.about is not None
         failure = batch.about.get("failure")
@@ -575,7 +583,7 @@ class Reporter(logging.Handler):
                 actor=self.service,
                 schema_version=VERSION,
                 event_id=observation_id,
-                **({"tags": {"health_operation": str(operation.id)}} if operation and not failure else {}),
+                **({"tags": tags} if (tags := batch.tags()) else {}),
             )
         finally:
             self._sending.now = False

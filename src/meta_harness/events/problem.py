@@ -91,20 +91,49 @@ def operation() -> Iterator[None]:
         current.reset(token)
 
 
-def operation_id(event: dict[str, Any]) -> str | None:
-    """Only a single observation can carry an operation in its event envelope."""
-    payload = event["payload"]
-    if failure := payload.get("failure"):
-        return failure["failure_id"]
-    tags = event.get("tags")
-    value = tags.get("health_operation") if isinstance(tags, dict) else None
-    if payload["count"] != 1 or not isinstance(value, str):
+def _operation_id(value: object) -> str | None:
+    if not isinstance(value, str):
         return None
     try:
         found = UUID(value)
     except ValueError:
         return None
     return value if str(found) == value and found.version == 4 else None
+
+
+def operations(event: dict[str, Any], times: tuple[datetime, datetime]) -> list[tuple[str, str | None]]:
+    """Only credit operations when the whole list agrees with the validated batch count and times."""
+    payload = event["payload"]
+    first, last = times
+    if failure := payload.get("failure"):
+        return [(last.isoformat(), failure["failure_id"])]
+    tags = event.get("tags")
+    if not isinstance(tags, dict):
+        return []
+    if payload["count"] == 1:
+        identity = _operation_id(tags.get("health_operation"))
+        return [(last.isoformat(), identity)] if identity else []
+    items = tags.get("health_operations")
+    if not isinstance(items, list) or len(items) != payload["count"]:
+        return []
+    result = []
+    for item in items:
+        if not isinstance(item, list) or len(item) != 2:
+            return []
+        stamp, identity = item
+        if not isinstance(stamp, str) or not stamp.endswith(("Z", "+00:00")):
+            return []
+        if identity is not None and not _operation_id(identity):
+            return []
+        try:
+            at = datetime.fromisoformat(stamp)
+        except ValueError:
+            return []
+        if at.tzinfo is None or not first <= at <= last:
+            return []
+        result.append((at.isoformat(), identity))
+    stamps = [stamp for stamp, _ in result]
+    return result if min(stamps) == first.isoformat() and max(stamps) == last.isoformat() else []
 
 
 def source_id(service: str) -> str:

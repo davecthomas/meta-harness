@@ -5619,14 +5619,15 @@ both raises an error.
 
 ### Errors and costs
 
-- **Errors:** `problems.py` sends errors and non-retry warnings from HTTP requests and background passes as they happen.
-  The `health_operation` tag identifies one request or pass, including retries and nested steps.
-  A final worker failure has its own ID. Other reports and overflow use hourly batches.
+- **Errors:** `problems.py` sends the first error or non-retry warning immediately. It batches repeats from requests and background passes.
+  The `health_operation` tag identifies a single request or pass. For a batch, `health_operations` records each occurrence time
+  and its operation ID when known. Retries and nested steps share an ID. A final worker failure has its own ID.
   A batch without an operation ID tells the planner when a problem occurred, not how many operations failed.
   Each copy of the planner, task service, scheduler and worker sends pending
   batches every minute. A full batch also goes out at once. On a clean stop, `problems.reporting` sends held
   records after the worker or app finishes and waits up to five seconds for delivery. The app does this before
-  Uvicorn re-raises SIGTERM (`cli._served`). The request-driven edge has no timer. A final send from the edge
+  Uvicorn re-raises SIGTERM (`cli._served`). The edge sends repeats on the next matching request after a minute.
+  It has no timer. A final send from the edge
   can miss records and proves nothing about coverage.
   Each continuous reporter sends `service_problem_interval` at startup, every minute and on a clean stop.
   It names the process, the interval and the reports the planner should have received. A quiet interval

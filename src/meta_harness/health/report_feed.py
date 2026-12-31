@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from meta_harness import db, outside, problems
 from meta_harness.edge import slow
@@ -78,7 +79,7 @@ def _report(
     times: tuple[datetime, datetime],
     sent: datetime,
     now: datetime,
-    operation: str | None,
+    operations: list[tuple[str, str | None]],
 ) -> None:
     first, last = times
     mark = payload.get("mark", rules.DEFECT)
@@ -92,7 +93,7 @@ def _report(
     conn.execute(
         "INSERT INTO planner.health_report "
         "(position, observation_id, source_id, scoped_key, signature, kind, first_at, last_at, occurrences, "
-        "operation, fix_at, eligible, monitoring, reported_at, received_at) "
+        "operations, fix_at, eligible, monitoring, reported_at, received_at) "
         "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
         (
             position,
@@ -104,7 +105,7 @@ def _report(
             first,
             last,
             payload["count"],
-            operation,
+            Jsonb(operations) if operations else None,
             place,
             _eligible(payload),
             monitoring,
@@ -124,7 +125,7 @@ def _record(conn: psycopg.Connection, event: dict[str, Any], sent: datetime | No
         if 1 <= version < problem.VERSION:
             return
         if version == problem.VERSION and (times := problem.interval(payload, sent, source)):
-            _report(conn, position, payload, times, sent, now, problem.operation_id(event))
+            _report(conn, position, payload, times, sent, now, problem.operations(event, times))
             return
     if source == "console":
         # The edge has no scheduled heartbeat. Its proof comes from matching request logs.
@@ -211,27 +212,32 @@ async def collect(events: Any) -> None:
 
 
 def reports(conn: psycopg.Connection, now: datetime) -> list[Report]:
-    """One occurrence per batch, never one per named task or per unit of its count.
+    """Use each timed operation, never one per named task or per unit of the batch count.
 
-    The final occurrence is timed exactly. If it falls inside a restart, only a separately
+    In a batch without IDs the final occurrence is timed exactly. During a restart only a separately
     timed first occurrence can stand in for it. No other part of a mixed batch is inferred.
     """
     cutoff = now - store.WEEK
     windows = deploys.windows(conn, cutoff)
     rows = conn.execute(
-        "SELECT scoped_key, signature, source_id, kind, first_at, last_at, operation::text, fix_at, monitoring, position "
+        "SELECT scoped_key, signature, source_id, kind, first_at, last_at, operations, fix_at, monitoring, position "
         "FROM planner.health_report WHERE eligible AND last_at > %s AND last_at <= %s "
         "AND received_at <= (SELECT checked_at FROM planner.health_report_reader)",
         (cutoff, now),
     )
     found: list[tuple[datetime, int, Report]] = []
-    for key, signature, source, kind, first, at, operation, place, monitoring, position in rows:
-        if not monitoring and deploys.inside(rules.Sighting(at, source, "", 1), windows):
-            if first <= cutoff or deploys.inside(rules.Sighting(first, source, "", 1), windows):
+    for key, signature, source, kind, first, last, operations, place, monitoring, position in rows:
+        if operations:
+            occurrences = [(datetime.fromisoformat(stamp), identity) for stamp, identity in operations]
+        else:
+            occurrences = [(last, None), (first, None)]
+        for at, operation in occurrences:
+            if at <= cutoff or (not monitoring and deploys.inside(rules.Sighting(at, source, "", 1), windows)):
                 continue
-            at = first
-        found.append((at, position, Report(key, signature, source, kind, at, operation, place)))
-    return [report for _, _, report in sorted(found)]
+            found.append((at, position, Report(key, signature, source, kind, at, operation, place)))
+            if not operations:
+                break
+    return [report for _, _, report in sorted(found, key=lambda entry: entry[:2])]
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import jsonschema
 import pytest
 
-from meta_harness import cli, fallback, passes, problems, remote
+from meta_harness import cli, fallback, outside, passes, problems, remote
 from meta_harness.events import problem, store, types
 
 
@@ -140,6 +140,35 @@ def _restarted(log: Log, clock: list[float], wall: list[float], service: str = "
     return problems.Reporter(
         service, log.emit, clock=lambda: clock[0], wall=lambda: wall[0], read=log.read, flush=log.flush
     )
+
+
+def test_edge_repeats_flush_on_the_next_minute_without_a_timer() -> None:
+    clock, wall = [0.0], [1_000_000.0]
+    log = Log(wall)
+    reporter = _restarted(log, clock, wall, "console")
+    with problem.operation():
+        reporter.emit(_record(logging.WARNING, "cannot read %s", "first"))
+    clock[0], wall[0] = 30, 1_000_030
+    with problem.operation():
+        reporter.emit(_record(logging.WARNING, "cannot read %s", "second"))
+    assert len(log.events) == 1
+    clock[0], wall[0] = 60, 1_000_060
+    with problem.operation():
+        reporter.emit(_record(logging.WARNING, "cannot read %s", "third"))
+    assert [p["count"] for p in log.sent()] == [1, 2]
+    earlier, later = log.events[1]["tags"]["health_operations"]
+    assert earlier[0] == log.sent()[1]["first_at"] and later[0] == log.sent()[1]["last_at"]
+    assert earlier[1] != later[1]
+
+
+def test_one_log_call_keeps_separate_batches_for_two_dependencies() -> None:
+    reporter, sent, _ = _reporter()
+    api = _record(logging.ERROR, "Request failed: %s", outside.mark("timeout", "github_api"))
+    actions = _record(logging.ERROR, "Request failed: %s", outside.mark("timeout", "github_actions"))
+    api.problem = actions.problem = "outside"
+    reporter.emit(api)
+    reporter.emit(actions)
+    assert [p["message"] for p in sent] == [api.getMessage(), actions.getMessage()]
 
 
 def test_a_restarted_reporter_holds_a_problem_its_service_sent_within_the_hour():

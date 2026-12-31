@@ -10,7 +10,7 @@ CREATE TABLE planner.health_report (
     first_at timestamptz NOT NULL,
     last_at timestamptz NOT NULL,
     occurrences integer NOT NULL,
-    operation uuid,
+    operations jsonb,
     fix_at text,
     eligible boolean NOT NULL,
     monitoring boolean NOT NULL,

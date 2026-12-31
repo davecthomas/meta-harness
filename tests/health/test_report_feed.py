@@ -265,6 +265,9 @@ async def test_two_turns_open_a_defect_but_duplicate_lines_in_one_turn_count_onc
     await passes.run("first turn", turn)
     await passes.run("second turn", fail)
     assert problem.current.get() is None
+    assert len(events.rows) == 1
+    reporter.close()
+    assert [event["payload"]["count"] for event in events.rows] == [1, 2]
     feed._collect(events, NOW)
     first, duplicate, second = feed.reports(conn, NOW)
     assert first.operation and first.operation == duplicate.operation != second.operation
@@ -273,6 +276,39 @@ async def test_two_turns_open_a_defect_but_duplicate_lines_in_one_turn_count_onc
     facts = signals[first.key].evidence
     assert len(policy._history(facts)) == 2
     assert policy.decide(facts, None, rules.Lines(), NOW).status == "active"
+
+
+def test_a_batch_preserves_operation_times_on_both_sides_of_a_restart(conn: psycopg.Connection) -> None:
+    restart = END - 7 * MINUTE
+    before = restart - MINUTE
+    ids = [
+        "a3826733-afc7-498e-9907-a885096322cb",
+        "b3826733-afc7-498e-9907-a885096322cb",
+        "c3826733-afc7-498e-9907-a885096322cb",
+    ]
+    event = report(1, count=3, first_at=before.isoformat())
+    event["tags"] = {
+        "health_operations": [[END.isoformat(), ids[2]], [before.isoformat(), ids[0]], [restart.isoformat(), ids[1]]]
+    }
+    feed._collect(Events(event), NOW)
+    conn.execute(
+        "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at) VALUES ('restart', 'abc', %s, %s)",
+        (restart, restart + timedelta(seconds=10)),
+    )
+    first, last = feed.reports(conn, NOW)
+    assert (first.operation, first.at) == (ids[0], before)
+    assert (last.operation, last.at) == (ids[2], END)
+
+
+@pytest.mark.parametrize(
+    "bad", [[], [None], [["invalid", None]], [[END.isoformat(), "invalid"]], [[START.isoformat(), None]]]
+)
+def test_an_invalid_operation_list_cannot_prove_independent_failures(conn: psycopg.Connection, bad: list) -> None:
+    event = report(1, count=2)
+    event["tags"] = {"health_operations": [[END.isoformat(), "d3826733-afc7-498e-9907-a885096322cb"], *bad]}
+    feed._collect(Events(event), NOW)
+    [kept] = feed.reports(conn, NOW)
+    assert kept.operation is None
 
 
 def test_console_errors_do_not_require_a_continuous_service_heartbeat(conn: psycopg.Connection) -> None:
