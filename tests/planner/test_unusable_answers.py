@@ -7,13 +7,14 @@ tests/planner/test_updates.py, since its goal gets an update whatever the model 
 
 import json
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
-from meta_harness import ai, errors, prompts, remote, work
+from meta_harness import ai, errors, prompts, remote, spend, work
 from meta_harness.planner import (
     completing,
     drafting,
@@ -189,6 +190,8 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[list[dict], 
     monkeypatch.setattr(writing, "enabled", lambda: False)
     monkeypatch.setattr(updates, "settings", lambda: {"model": "claude:test-model"})
     monkeypatch.setattr(splits.split_rule, "max_parts", lambda: 3)
+    # What the day had spent before the one ledger is read from a table (narratives._before).
+    monkeypatch.setitem(spend._limits, "narratives", replace(spend._limits["narratives"], before=None))
 
     def start(*answers: dict) -> tuple[list[dict], httpx.MockTransport]:
         left, asked = iter(answers), []
