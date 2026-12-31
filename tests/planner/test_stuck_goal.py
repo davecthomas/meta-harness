@@ -1,15 +1,14 @@
-"""An active goal whose open issues nothing moves on is a need, and each stuck issue is logged as Muxxy's error.
+"""An open issue that nothing moves is stuck, whatever the rest of its goal does (planner/stuck.py).
 
-Nothing moves an issue on when no task of its goal runs or waits its turn, nothing in the goal is asked of a
-person, and nothing waits on a system or a cause Muxxy watches. Muxxy has no next step for it, which is its own
-fault: the need names each one, and System health lists the error logged for each."""
+2026-12-31: a goal took in two issues, the model call before their planning run failed, and no run started. For hours
+their cards said "Queued". Nothing called them stuck, since the check looked at the whole goal and a task of it ran.
+These tests give each issue's recorded time and run without Postgres. test_stuck_look.py has what the planner records."""
 
-import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness.planner import actions, board
+from meta_harness.planner import actions, board, issue_standing, plan_pass, stuck
 
 from .test_board import _row
 
@@ -18,16 +17,10 @@ GOAL = {
     "label": "mh:x",
     "status": "active",
     "autonomy": "standard",
-    "updated_at": "2026-12-10T09:00:00+00:00",
+    "plan_approved_at": "2026-12-10T09:00:00+00:00",
 }
 READ = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
-LATER = READ + actions.STUCK_AFTER
-
-
-@pytest.fixture(autouse=True)
-def fresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each test starts with no goal found standing still and nothing logged."""
-    monkeypatch.setattr(actions, "_still", actions.StandingStill())
+LATER = READ + stuck.AFTER
 
 
 def _issue(ref: str, title: str, task_id: str | None = None, **more: object) -> dict:
@@ -36,7 +29,7 @@ def _issue(ref: str, title: str, task_id: str | None = None, **more: object) -> 
         "state": "open",
         "task_id": task_id,
         "title": title,
-        "first_seen_at": "2026-12-10T08:00:00+00:00",
+        "still_since": READ.isoformat(),
         **more,
     }
 
@@ -51,69 +44,123 @@ def _task(task_id: str, status: str, **more: object) -> dict:
     }
 
 
-def _stuck(links: list[dict], tasks: list[dict], goal: dict = GOAL) -> list[dict]:
-    """The goal's stuck-goal needs at its second read, once it could have stood still long enough."""
-    actions.for_goal(goal, links, tasks, now=READ)
-    return [need for need in actions.for_goal(goal, links, tasks, now=LATER) if need["action"] == actions.STUCK]
+def _found(
+    links: list[dict], tasks: list[dict], goal: dict = GOAL, now: datetime = LATER, **more: object
+) -> list[dict]:
+    """The needs that a read of the goal finds for its stuck issues."""
+    return [n for n in actions.for_goal(goal, links, tasks, now=now, **more) if n["action"] == actions.STUCK_ISSUE]
 
 
-def _errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
-    return [r for r in caplog.records if r.levelno == logging.ERROR and "is stuck" in r.getMessage()]
+def _refs(*args: object, **more: object) -> list[str]:
+    return [need["ref"] for need in _found(*args, **more)]
 
 
 # A goal whose one task was canceled and whose second issue never got a task: nothing moves either on.
 LINKS = [_issue("jira:VL-1", "Add a cache", "t-1"), _issue("jira:VL-2", "Fix the login")]
 TASKS = [_task("t-1", "canceled")]
+BUTTONS = ["plan_again_issue", "open_issue", "remove_issue"]
+OURS = "This is Muxxy's own error."
 
 
-def test_a_goal_that_stands_still_names_each_stuck_issue_and_logs_each_once(caplog: pytest.LogCaptureFixture):
-    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
+def test_each_stuck_issue_is_a_need_with_its_cause_and_its_buttons():
+    [first, second] = _found(LINKS, TASKS)
 
-    assert actions.for_goal(GOAL, LINKS, TASKS, now=READ) == [], "first found standing still: it may move at once"
-    assert _errors(caplog) == []
-    [need] = actions.for_goal(GOAL, LINKS, TASKS, now=LATER)
+    assert (first["ref"], first["task_id"], second["ref"], second["task_id"]) == ("jira:VL-1", "t-1", "jira:VL-2", "")
+    assert second["asks"] == "Decide on this stuck issue" and second["goal_id"] == GOAL["id"]
+    assert second["what"] == f"Fix the login is stuck. Muxxy did not make a task for it. {OURS}"
+    assert first["held_buttons"] == second["held_buttons"] == BUTTONS
+    assert second["since"] == READ.isoformat(), "it says how long the issue has waited"
 
-    assert (need["action"], need["asks"], need["goal_id"]) == (actions.STUCK, "Decide on stuck issues", GOAL["id"])
-    assert need["issues"] == ["jira:VL-1", "jira:VL-2"]
-    assert need["what"] == (
-        "This goal is stuck: Muxxy has no next step for Task t-1 and Fix the login. Muxxy logged this as its own error."
+
+@pytest.mark.parametrize("beside", ["running", "queued", "ready"])
+def test_an_issue_is_stuck_while_another_task_of_its_goal_moves(beside: str):
+    """The goal of 2026-12-31: one of its tasks ran, so nothing said that its other issues had no next step."""
+    links = [_issue("jira:VL-1", "Add a cache", "t-1", still_since=None), LINKS[1]]
+    assert _refs(links, [_task("t-1", beside, pr_url="https://github.com/o/r/pull/7")]) == ["jira:VL-2"]
+
+
+def test_an_issue_is_stuck_while_another_issue_of_its_goal_is_planned():
+    goal = {**GOAL, "watch": {"stopped_at": None}, "plan_task_id": "t-9", "intake_at": READ.isoformat()}
+    planned = _issue("jira:VL-3", "Add a page", held_reason="it waits", held_kind="after_plan", still_since=None)
+    dead = _issue("jira:VL-2", "Fix it", held_reason="no repo", held_kind="no_repo", self_filed=True)
+    records = issue_standing.Records({}, plan_pass.DRAFT, "t-9", frozenset({"jira:VL-3"}))
+
+    assert _refs([planned, dead], [], goal, records=records) == ["jira:VL-2"]
+
+
+def test_an_issue_the_planning_run_was_given_is_not_stuck():
+    """Its last plan decided on it, and the run now under way decides again."""
+    goal = {**GOAL, "watch": {"stopped_at": None}, "plan_task_id": "t-9", "intake_at": READ.isoformat()}
+    tried = _issue("jira:VL-2", "Fix the login", stuck_step_at=READ.isoformat())
+    given = issue_standing.Records({}, plan_pass.DRAFT, "t-9", frozenset({"jira:VL-2"}))
+
+    assert _refs([tried], [], goal, records=given) == []
+    others = issue_standing.Records({}, plan_pass.DRAFT, "t-9", frozenset({"jira:VL-3"}))
+    assert _refs([tried], [], goal, records=others) == ["jira:VL-2"], "the run decides on other issues alone"
+
+
+def test_an_issue_is_stuck_once_nothing_moved_it_for_the_whole_wait():
+    assert _refs(LINKS, TASKS, now=LATER - timedelta(seconds=1)) == [], "a sweep may still move it"
+    assert _refs(LINKS, TASKS, now=LATER) == ["jira:VL-1", "jira:VL-2"]
+    unseen = [{**link, "still_since": None} for link in LINKS]
+    assert _refs(unseen, TASKS, now=LATER + timedelta(days=1)) == [], "no sweep has found it still yet"
+
+
+def test_a_need_says_what_holds_the_issue_and_calls_only_muxxys_part_its_error():
+    """The cause is the hold's own sentence, a task's own line, or the step that never came."""
+    dead = _issue("jira:VL-2", "Fix it", held_reason="no repo", held_kind="no_repo", self_filed=True)
+    assert (
+        _found([dead], [])[0]["what"]
+        == f"Fix it is stuck. Muxxy doesn't know which repo this issue's work is in. {OURS}"
     )
-    logged = _errors(caplog)
-    assert [r.args for r in logged] == [("jira:VL-1", GOAL["id"]), ("jira:VL-2", GOAL["id"])]
-    assert {r.problem for r in logged} == {"defect"}, "Muxxy's own fault, which System health lists"
 
-    assert actions.for_goal(GOAL, LINKS, TASKS, now=LATER + timedelta(hours=2))[0]["action"] == actions.STUCK
-    assert len(_errors(caplog)) == 2, "each stuck issue is logged once while its goal stands still"
+    watching = {**GOAL, "watch": {"stopped_at": None}}
+    due = _issue(
+        "jira:VL-3", "Add a page", held_reason="it waits", held_kind="after_plan", stuck_step_at=READ.isoformat()
+    )
+    assert _found([due], [], watching)[0]["what"] == (
+        "Add a page is stuck. Muxxy did not start a planning run for it. "
+        f"Muxxy tried to plan it again, and that did not help. {OURS}"
+    )
+
+    unnamed = _issue("jira:VL-4", "Fix the build", held_reason="it did not answer", held_kind="outside")
+    [need] = _found([unnamed], [])
+    assert need["what"].startswith("Fix the build is stuck. This issue waits on "), need["what"]
+    assert OURS not in need["what"], "a system outside Muxxy failed"
+
+    done = _found([_issue("jira:VL-5", "Add a log", "t-5")], [_task("t-5", "closed")])
+    assert done[0]["what"] == "Task t-5 is stuck. Its task is done, but the issue is still open."
+    assert done[0]["held_buttons"] == ["open_issue", "remove_issue"], "a run has nothing left to plan in it"
 
 
-def test_a_goal_that_moves_and_stands_still_again_is_logged_again(caplog: pytest.LogCaptureFixture):
-    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
-    assert _stuck(LINKS, TASKS)
-    assert actions.for_goal(GOAL, LINKS, [_task("t-1", "running")], now=LATER) == [], "it moves"
+def test_a_goal_that_plans_without_asking_asks_only_once_its_own_step_did_not_help():
+    """Muxxy plans the issue again itself first (stuck.look), so nobody is asked before that."""
+    for goal in ({**GOAL, "watch": {"stopped_at": None}}, {**GOAL, "autonomy": "yolo"}):
+        found_now = [_issue("jira:VL-2", "Fix the login", stuck_at=LATER.isoformat())]
+        assert _refs(found_now, [], goal) == [], "its own step comes first"
+        tried = [{**found_now[0], "stuck_step_at": LATER.isoformat()}]
+        assert _refs(tried, [], goal) == ["jira:VL-2"]
+        # Another plan of the goal kept that step from starting for as long again, so its owner is asked.
+        assert _refs(found_now, [], goal, now=LATER + stuck.AFTER) == ["jira:VL-2"]
+    # A task's own steps are the Task Manager's, and a goal that asks its owner is asked at once.
+    assert _refs(LINKS[:1], TASKS, {**GOAL, "autonomy": "yolo"}) == ["jira:VL-1"]
+    assert _refs(LINKS[1:], []) == ["jira:VL-2"]
 
-    again = LATER + timedelta(minutes=1)
-    assert actions.for_goal(GOAL, LINKS, TASKS, now=again) == [], "its wait starts again"
-    [need] = actions.for_goal(GOAL, LINKS, TASKS, now=again + actions.STUCK_AFTER)
-    assert need["action"] == actions.STUCK
-    assert len(_errors(caplog)) == 4
 
-
-def test_a_recent_change_is_not_standing_still():
-    """A task that just stopped, or an issue that just joined, is between two of Muxxy's steps."""
-    just = (LATER - timedelta(minutes=5)).isoformat()
-    assert _stuck(LINKS, [_task("t-1", "canceled", status_changed_at=just)]) == []
-    assert _stuck([*LINKS, _issue("jira:VL-3", "New", first_seen_at=just)], TASKS) == []
-    assert _stuck(LINKS, TASKS, {**GOAL, "updated_at": just}) == [], "the goal was resumed just now"
+def test_an_issue_no_run_can_plan_offers_no_plan_again():
+    """A run would work in the stand-in repo on its link."""
+    dead = _issue("jira:VL-2", "Fix it", held_reason="no repo", held_kind="no_repo", self_filed=True)
+    [need] = _found([dead], [], {**GOAL, "autonomy": "yolo"})
+    assert need["held_buttons"] == ["open_issue", "remove_issue"], "and Muxxy tries nothing itself first"
 
 
 # What the Task Manager and the sweep say of a task a person canceled (planner/aside.py).
 GIVEN_UP = {"goal_ended": "", "standing": {"owner": "planner", "situation": "canceled", "reason": "it was canceled"}}
 
 
-def test_a_goal_whose_every_task_was_canceled_asks_one_question_and_logs_no_error(caplog: pytest.LogCaptureFixture):
+def test_a_goal_whose_every_task_was_canceled_asks_one_question():
     """It cannot end, since it got nothing done, and nothing in it moves. A person canceled its tasks, so it is not stuck
     by any fault of Muxxy's, and what to do with the goal is asked once, not for each task."""
-    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
     links = [_issue(f"jira:VL-{n}", f"Fix {n}", f"t-{n}", set_aside="its task was canceled") for n in (1, 2)]
     tasks = [_task(f"t-{n}", "canceled", **GIVEN_UP) for n in (1, 2)]
 
@@ -122,7 +169,6 @@ def test_a_goal_whose_every_task_was_canceled_asks_one_question_and_logs_no_erro
     assert (need["action"], need["issues"]) == (actions.STUCK, ["jira:VL-1", "jira:VL-2"])
     assert need["what"] == actions.ALL_CANCELED
     assert [n["what"] for n in actions.for_goal(GOAL, links, tasks, now=LATER)] == [actions.ALL_CANCELED]
-    assert _errors(caplog) == []
     # A goal that still watches its label waits for the next issue. One that stopped watching asks as any other does.
     watching = {**GOAL, "watch": {"stopped_at": None}}
     assert actions.for_goal(watching, links, tasks, now=LATER) == []
@@ -131,13 +177,6 @@ def test_a_goal_whose_every_task_was_canceled_asks_one_question_and_logs_no_erro
     # With one done, the goal ends, and nothing is asked.
     done = [_issue("jira:VL-1", "Fix 1", "t-1", state="closed"), links[1]]
     assert actions.for_goal(GOAL, done, [_task("t-1", "closed"), tasks[1]], now=LATER) == []
-
-
-def test_a_goal_with_no_recorded_time_is_never_stuck():
-    plain = {key: value for key, value in GOAL.items() if key != "updated_at"}
-    links = [{key: value for key, value in link.items() if key != "first_seen_at"} for link in LINKS]
-    tasks = [{"id": "t-1", "status": "canceled"}]
-    assert _stuck(links, tasks, plain) == []
 
 
 ASKED = {"owner": "operator", "situation": "failed", "reason": "it failed on its own work", "moves": ["retry"]}
@@ -177,35 +216,23 @@ WAITED = {"reason_kind": "run_error", "reason_facts": {"cause": "model_error"}, 
         "changed_since_read",
     ],
 )
-def test_nothing_is_stuck_while_a_task_runs_waits_its_turn_is_asked_or_waited_on(
-    task: dict, caplog: pytest.LogCaptureFixture
-):
-    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
-    assert _stuck(LINKS, [task]) == []
-    assert _errors(caplog) == []
+def test_an_issue_is_not_stuck_while_its_task_runs_waits_its_turn_is_asked_or_waited_on(task: dict):
+    assert _refs(LINKS, [task]) == ["jira:VL-2"], "only the issue beside it, which has no task"
 
 
 def test_an_issue_a_system_outside_muxxy_holds_is_waited_on():
     held = _issue(
         "jira:VL-2", "Fix the login", held_reason="GitHub did not answer", held_kind="outside", held_system="github_api"
     )
-    assert _stuck([LINKS[0], held], TASKS) == []
+    assert _refs([held], []) == []
 
 
 def test_only_open_work_of_an_active_goal_is_stuck():
     aside = [_issue("jira:VL-1", "Add a cache", "t-1", set_aside=True)]
-    assert _stuck(aside, [_task("t-1", "failed", standing=SET_ASIDE)]) == [], "the goal goes on without it"
-    assert _stuck([{**LINKS[0], "state": "closed"}], TASKS) == []
+    assert _refs(aside, [_task("t-1", "failed", standing=SET_ASIDE)]) == [], "the goal goes on without it"
+    assert _refs([{**LINKS[0], "state": "closed"}], TASKS) == []
     for status in ("paused", "planning", "met", "canceled"):
-        assert _stuck(LINKS, TASKS, {**GOAL, "status": status}) == [], status
-    assert _stuck(LINKS, TASKS, {**GOAL, "plan_task_id": "t-9"}) == [], "its planner task is at work"
-
-
-def test_the_need_and_its_sentence_without_names():
-    assert actions.ASKS[actions.STUCK] == "Decide on stuck issues"
-    said = actions.said({"action": actions.STUCK}, GOAL, None, None, None)
-    assert said == "This goal is stuck: Muxxy has no next step for its open issues. Muxxy logged this as its own error."
-    assert actions.stuck_said(["A", "B", "C"]).startswith("This goal is stuck: Muxxy has no next step for A, B and C.")
+        assert _refs(LINKS, TASKS, {**GOAL, "status": status}) == [], status
 
 
 # A task whose run needs a change that has not merged (failures.Read.unmerged), which the Task Manager waits for.
@@ -229,7 +256,7 @@ def test_a_wait_for_a_change_moves_only_until_it_goes_stale():
     assert actions.moving(_task("t-1", "running", **for_a_sandbox)), "its next run starts by itself"
     asks = {"owner": "operator", "situation": "budget_hold", "reason": "it needs more", "moves": ["raise_budget"]}
     assert not actions.moving(_task("t-1", "running", waiting_on="budget", standing=asks))
-    assert _stuck(LINKS[:1], [_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK)]) == []
+    assert _refs(LINKS[:1], [_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK)]) == []
 
 
 def test_a_goal_held_only_by_a_stale_wait_asks_for_it_or_shows_as_stuck():
@@ -238,20 +265,9 @@ def test_a_goal_held_only_by_a_stale_wait_asks_for_it_or_shows_as_stuck():
     assert (need["action"], need["task_id"]) == ("retry", "t-1"), "the person is asked, with Retry as the button"
 
     aside = _task("t-1", "failed", standing=SET_ASIDE, **NEEDS_WORK)
-    [stuck] = _stuck(LINKS[:1], [aside], {**GOAL, "autonomy": "full"})
-    assert stuck["issues"] == ["jira:VL-1"], "nothing asks for it and nothing moves it"
-
-
-def test_a_goal_with_another_need_still_lists_its_stuck_issue(caplog: pytest.LogCaptureFixture):
-    """A failed task asks its person to retry. The second issue has no task and nothing moves it."""
-    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
-    tasks = [_task("t-1", "failed", standing=ASKED)]
-    actions.for_goal(GOAL, LINKS, tasks, now=READ)
-    found = actions.for_goal(GOAL, LINKS, tasks, now=LATER)
-
-    assert [need["action"] for need in found] == ["retry", actions.STUCK]
-    assert found[1]["issues"] == ["jira:VL-2"], "the issue the retry asks about is not stuck"
-    assert [r.args for r in _errors(caplog)] == [("jira:VL-2", GOAL["id"])]
+    [stopped] = _found(LINKS[:1], [aside], {**GOAL, "autonomy": "full"})
+    assert stopped["ref"] == "jira:VL-1", "nothing asks for it and nothing moves it"
+    assert stopped["what"].startswith("Task t-1 is stuck. "), stopped["what"]
 
 
 PROBLEM = 'Muxxy could not plan it: "Fix the login" waits on something that isn\'t in the plan.'

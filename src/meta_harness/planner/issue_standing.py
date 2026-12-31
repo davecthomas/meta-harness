@@ -2,7 +2,7 @@
 
 A task has one recorded standing that every page reads (supervisor/standing.py). An issue with no task has only its
 hold, and each reader once worked the rest out for itself: whether Muxxy lifts the hold (actions.lifts_itself),
-whether anything moves it (actions.standing_still) and where its card sits (board.column). They disagreed. An issue
+whether anything moves it (stuck.still) and where its card sits (board.column). They disagreed. An issue
 its goal's planning run was deciding on read "Queued", in a goal whose line said that nothing in it moved.
 
 So `of` answers from the records alone with one of MOVERS, and with the one sentence a person reads for it. The
@@ -20,7 +20,6 @@ from meta_harness import db, outside
 from meta_harness import said as plain_words
 from meta_harness.planner import (
     aside,
-    filings,
     goal_moves,
     goal_types,
     plan_holds,
@@ -36,7 +35,7 @@ from meta_harness.supervisor import failures
 #   planning  a planning run decides on it: the goal's own, or its intake, open or due
 #   person    a person's answer, which the goal's needs ask for (`action`)
 #   outside   a system outside Muxxy, once it answers (`system`)
-#   muxxy     Muxxy tries again itself: to split it, or to make it ready (`due`, when the records say when)
+#   muxxy     Muxxy tries again itself, at the planner's next pass: to split it, or to make it ready
 #   start     the planner's next pass gives it its task
 #   issues    the issues it waits on
 #   build     Build this plan: its goal only planned
@@ -47,8 +46,7 @@ START, ISSUES, BUILD, GOAL, NOBODY = "start", "issues", "build", "goal", "nobody
 MOVERS = (PLANNING, PERSON, OUTSIDE, MUXXY, START, ISSUES, BUILD, GOAL, NOBODY)
 # The holds Muxxy tries to lift itself at every level: an issue the release before could not make ready.
 TRIED_AGAIN = ("gaps",)
-# What a held issue's link carries when Muxxy tries it again itself (with_tries): when the try is due, or "" for the
-# planner's next pass.
+# What a held issue's link carries when Muxxy tries it again itself (with_tries): "", for the planner's next pass.
 TRIES_AGAIN = "tries_again_at"
 
 
@@ -68,9 +66,9 @@ class Records:
 class Standing:
     """What moves an open issue with no task next (`of`): the mover (MOVERS), the line its card and node show, and the
     whole sentence its panel shows, in `said.served`'s shape. action: the need a person answers (actions.ACTIONS and
-    LIFTS). system: the outside system's id. run: the planning run that decides on it, or that wrote its plan. due:
-    when Muxxy's own step is due. waits_for: the open issues it waits on. next_pass: its step is the planner's next
-    pass's to take, so one still waiting for it after actions.STUCK_AFTER is stuck."""
+    LIFTS). system: the outside system's id. run: the planning run that decides on it, or that wrote its plan.
+    waits_for: the open issues it waits on. next_pass: its step is the planner's next pass's to take, so one still
+    waiting for it after stuck.AFTER is stuck."""
 
     mover: str
     says: str
@@ -78,19 +76,14 @@ class Standing:
     action: str = ""
     system: str = ""
     run: str = ""
-    due: str = ""
     waits_for: tuple[str, ...] = ()
     next_pass: bool = False
 
     @property
-    def moves(self) -> bool:
-        """Whether something other than a person is under way for it, so its goal does not stand still."""
-        return self.mover in (PLANNING, OUTSIDE, MUXXY) and not self.next_pass
-
-    @property
     def still(self) -> bool:
-        """Whether the stuck check counts it: nothing moves it, its step waits for the planner's next pass, or it is a
-        person's to move. The check leaves out each issue a need names, so a person's step no need asks for counts."""
+        """Whether the stuck check (stuck.py) counts it: nothing moves it, its step waits for the planner's next pass,
+        or it is a person's to move. The check leaves out each issue a need asks about, so a person's step no need asks
+        for counts."""
         return self.mover in (NOBODY, PERSON) or self.next_pass
 
 
@@ -151,9 +144,9 @@ def of(goal: dict[str, Any], link: dict[str, Any], records: Records | None = Non
     if held == NOBODY:
         return _held(NOBODY, link, says=plain_words.issue_next("nobody")[0])
     if held == MUXXY:
-        due = str(link.get(TRIES_AGAIN) or "")
-        return _held(MUXXY, link, itself=True, due=due, next_pass=not due)
-    if held == PLANNING or goal.get("status") == plan_pass.PLANNING_STATUS:
+        return _held(MUXXY, link, itself=True, next_pass=True)
+    # A run that was given the issue decides on it, whatever its last plan decided.
+    if held == PLANNING or goal.get("status") == plan_pass.PLANNING_STATUS or link["ref"] in records.given:
         return _planned(goal, link, records)
     waits_for = open_waits(link, records.links)
     if waits_for:
@@ -207,8 +200,8 @@ def _planned(goal: dict[str, Any], link: dict[str, Any], records: Records) -> St
         return _next(PERSON, link, "", "plan_ready" if run else "plan_first", action="approve_plan", run=run)
     if not plan_pass.planning(goal) and planning_spend.over_budget(goal) is not None:
         return _next(GOAL, link, "", "budget")
-    # With no run recorded and no intake open, the planner's next pass starts one.
-    due = not plan_pass.planning(goal) and not goal.get("plan_task_id")
+    # With no run recorded, the planner's next pass starts one: it opens an intake, or starts the run of an open one.
+    due = records.step in plan_pass.NO_RUN or not (plan_pass.planning(goal) or goal.get("plan_task_id"))
     if link.get("held_reason"):
         return _held(PLANNING, link, itself=True, run=run, next_pass=due)
     return _next(PLANNING, link, "", "planning", run=run, next_pass=due)
@@ -244,7 +237,6 @@ def _held(mover: str, link: dict[str, Any], *, says: str = "", itself: bool = Fa
         watching=itself,
         repo=link.get("held_repo"),
         cause=link.get("held_cause"),
-        due=str(more.get("due") or ""),
     ) or plain_words.stated("")
     return Standing(mover, says or _line(served["text"]), served, **more)
 
@@ -254,26 +246,33 @@ def _stated(mover: str, text: str, **more: Any) -> Standing:
     return Standing(mover, _line(text), plain_words.stated(text), **more)
 
 
+def why_held(link: dict[str, Any], standing: Standing) -> str:
+    """The first sentence of what holds the issue, or of why it was refused, for the need about one that nothing moves
+    (stuck.py). "" when neither does. What a hold says while Muxxy lifts it is not true of such an issue, so it is said
+    as a hold that nobody lifts."""
+    if not (link.get("held_reason") or link.get("refused_reason")):
+        return ""
+    said = _held(MUXXY, link).said if standing.mover == MUXXY else standing.said
+    return plain_words.first(said["text"])
+
+
 def _line(text: str) -> str:
     """The first sentence of a text without its stop, as a card's line and a graph node's say it."""
-    return next(iter(plain_words.sentences(text)), "").rstrip(".")
+    return plain_words.first(text).rstrip(".")
 
 
-def with_tries(goal: dict[str, Any], links: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The goal's links, each held issue Muxxy tries again itself with when it does (TRIES_AGAIN): one too large for a
+def with_tries(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A goal's links, each held issue Muxxy tries again itself with when it does (TRIES_AGAIN): one too large for a
     run while a split try is left (too_large.tries_left), and one the release before could not make ready. Read once
     where the links are, so the needs and the Board agree. A part of a split is never split again."""
-    from meta_harness.planner import taking_in  # it reads the sweep's modules
-    from meta_harness.supervisor import too_large
+    from meta_harness.supervisor import too_large  # it reads the needs
 
     parts = {ref for link in links for ref in link.get("split_into") or []}
     found = []
     for link in links:
         kind = failures.hold_of(link) if link.get("state") == "open" and not link.get("task_id") else ""
-        if kind in TRIED_AGAIN:
-            failed = filings.kept(taking_in.key(goal["id"], link["ref"]))["not_completed"] or {}
-            link = {**link, TRIES_AGAIN: str(failed.get("next_at") or "")}
-        elif kind == "size" and link["ref"] not in parts and too_large.tries_left(link["ref"]):
+        split = kind == "size" and link["ref"] not in parts and too_large.tries_left(link["ref"])
+        if split or kind in TRIED_AGAIN:
             link = {**link, TRIES_AGAIN: ""}
         found.append(link)
     return found

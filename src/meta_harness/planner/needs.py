@@ -19,8 +19,8 @@ is the word (`actions.waits_on_operator`). Each item has what it asks (`asks`), 
 one sentence on why (`what`), the action a page offers for it, and the goal and task it concerns.
 
 A page reads the list again when the stream of changes names the needs (`CHANGES` in events/types.py), so it
-reads nothing on a pace. Some changes have no event of their own, such as a goal that stood still long enough to
-be stuck. The planner's `watch` pass reads the whole list on a pace and tells each change with a
+reads nothing on a pace. Some changes have no event of their own, such as a stuck issue whose own step by
+Muxxy did not start in time. The planner's `watch` pass reads the whole list on a pace and tells each change with a
 `needs_changed` event.
 
 Every open tab reads the list after the same change, so the route serves it kept for each person (`served`) until
@@ -64,6 +64,7 @@ from meta_harness.planner import (
     plans,
     start_after,
     store,
+    stuck,
 )
 from meta_harness.supervisor import failures, rules
 from meta_harness.work import Work
@@ -181,6 +182,14 @@ def sysadmins_part(listed: set[str], waiting: list[dict]) -> list[dict]:
     return found
 
 
+def for_all(action: str, found: list[dict]) -> dict | None:
+    """The goal's one need that answers an issue's step (issue_standing.Standing.action) for all its issues, such as the
+    decision on its plan: it names no issue."""
+    if action == "approve_plan":
+        return plan_need(found)
+    return next((need for need in found if action and need["action"] == action and not need.get("ref")), None)
+
+
 def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -> list[dict]:
     """The goal's needs that the person reading them can answer. What a sysadmin alone gives (for_sysadmins), such as a
     permission of the GitHub App, is asked of each sysadmin reading the goal, whoever owns it, and of nobody else. The
@@ -233,7 +242,7 @@ class GoalRows:
 def _goal_records(conn: Any, goal: dict) -> tuple[list[dict], dict | None, list[dict], bool]:
     """The goal's links, latest plan, the goals it waits for and whether its Start would find something to plan,
     read on one connection."""
-    links = issue_standing.with_tries(goal, store.links(conn, goal["id"]))
+    links = issue_standing.with_tries(store.links(conn, goal["id"]))
     plan = plans.latest(conn, goal["id"])
     waits = bool(goal.get("start_after"))
     awaited = start_after.standing(conn, goal) if waits else []
@@ -268,6 +277,14 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL, rows: GoalRows | Non
             links, plan, awaited, startable = _goal_records(conn, goal)
         planned = plan_pass.planning(planning.as_read(goal, plan, None)[0])
         rows = GoalRows(links, plan, awaited, startable, suggestions.current(goal["id"]) if planned else None)
+    goal, found = recorded(goal, tasks, rows, most)
+    return for_reader(goal, without_steps_muxxy_takes(goal, found), tasks)
+
+
+def recorded(goal: dict, tasks: list[dict], rows: GoalRows, most: int = ALL) -> tuple[dict, list[dict]]:
+    """The goal as its needs read it, and what its records ask for, whoever reads them and whether or not Muxxy takes a
+    step of them itself (of_goal). The stuck check reads them so too (stuck.look): an issue one of them asks about is
+    not stuck, whoever answers it."""
     goal, _ = planning.as_read(goal, rows.plan, None)
     plan = rows.plan
     if plan_pass.planning(goal):
@@ -278,27 +295,21 @@ def of_goal(goal: dict, tasks: list[dict], most: int = ALL, rows: GoalRows | Non
         goal = budget.view(dict(goal), goal.get("budget_policy") or "block")
     from meta_harness.planner import base_fix, check_limits, stages
 
-    return for_reader(
+    return goal, actions.for_goal(
         goal,
-        without_steps_muxxy_takes(
-            goal,
-            actions.for_goal(
-                goal,
-                rows.links,
-                tasks,
-                plan,
-                rows.suggestion,
-                most,
-                base_fix.needs_asking(goal),
-                missing_scopes(goal),
-                rows.awaited,
-                rows.startable,
-                limits=check_limits.for_goal(goal),
-                stage=stages.asks(goal),
-                app_page=app_page(goal),
-            ),
-        ),
+        rows.links,
         tasks,
+        plan,
+        rows.suggestion,
+        most,
+        base_fix.needs_asking(goal),
+        missing_scopes(goal),
+        rows.awaited,
+        rows.startable,
+        records=stuck.records_of(goal, rows.links),
+        limits=check_limits.for_goal(goal),
+        stage=stages.asks(goal),
+        app_page=app_page(goal),
     )
 
 
@@ -781,7 +792,7 @@ def watch(tasks: Any, events: Any) -> list[str]:
     deployment's own needs with one that names no goal. Returns the goal ids told, "" for the deployment's own.
 
     Most changes have an event of their own, and a page reads the list again at once. The rest change with
-    time, or with a write that records no event: a goal that stood still long enough to be stuck, a split Muxxy
+    time, or with a write that records no event: an issue nothing moved for long enough to be stuck, a split Muxxy
     promised that is now late, a failing base the sweep noted. This tells those, so no page reads the list on a
     pace of its own."""
     global _watched
@@ -857,8 +868,8 @@ def served(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
     """What gather_both answers for the person asking, kept for them until a change of a kind in SERVED_KINDS, and
     for WATCH_SECONDS at most. An answer a failed read left a part out of is served and not kept, so the next read
     tries again (_unread). Like every kept answer with no time limit of its own, it is served only while the
-    event stream was heard lately (kept.py). A change no event says, such as a goal that stood still long enough to be
-    stuck, the watch tells with needs_changed, which drops it. The watch reads gather_both itself, never this."""
+    event stream was heard lately (kept.py). A change no event says, such as an issue nothing moved for long enough to
+    be stuck, the watch tells with needs_changed, which drops it. The watch reads gather_both itself, never this."""
     who = owners.asking() or ""
     # The window of WATCH_SECONDS the read falls in: an answer built in an earlier one is never served.
     window = int(time.monotonic() // WATCH_SECONDS)

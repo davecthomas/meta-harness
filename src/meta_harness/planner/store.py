@@ -113,7 +113,7 @@ LINK_COLUMNS = (
     # What the planner last told the issue's tracker about its task (tracker_progress.py).
     "progress, "
     # The reason the planner last gave the issue's tracker for not starting it (tracker_replies.py).
-    "replied, "
+    "replied, replied_hold, "
     # When an approved plan, or an operator after it, took the issue into the goal, and what the plan says it
     # waits on beside what its own text names.
     "planned_at, plan_depends_on, "
@@ -133,7 +133,10 @@ LINK_COLUMNS = (
     "closing_said, "
     # The repos a plan found the issue's code is not in (issue_repo.py), and the one its work is in when its goal cannot
     # add it (muxxy_devs.apart).
-    "not_in_repos, held_repo"
+    "not_in_repos, held_repo, "
+    # Since when nothing has moved the issue, when that was long enough to call it stuck, and when Muxxy planned it
+    # again itself for that (stuck.py).
+    "still_since, stuck_at, stuck_step_at"
 )
 
 
@@ -709,6 +712,10 @@ def update(
         if fields.get("status") == "planning":
             # A goal reopened or started from before every goal was planned is planned now.
             sets.append("planned = true")
+        if "status" in changed:
+            # An issue's wait is counted while its goal works, so a goal that starts again starts the count again. What
+            # was found stuck stays noted until something moves it (stuck.py).
+            cur.execute("UPDATE planner.issue_link SET still_since = NULL WHERE goal_id = %s", (goal_id,))
         cur.execute(
             f"UPDATE planner.goal SET {', '.join(sets)} WHERE id = %s RETURNING {ROW_COLUMNS}",
             [*values, goal_id],
@@ -1145,7 +1152,8 @@ def mark_removed(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> Non
     """Marks the goal's links for refs removed, in the caller's transaction: the one write that takes issues out
     of a goal (planner/membership.py). The rows stay, so the goal's label does not sweep the issues back in."""
     conn.execute(
-        "UPDATE planner.issue_link SET dropped = true, last_seen_at = now() WHERE goal_id = %s AND ref = ANY(%s)",
+        "UPDATE planner.issue_link SET dropped = true, still_since = NULL, stuck_at = NULL, stuck_step_at = NULL, "
+        "last_seen_at = now() WHERE goal_id = %s AND ref = ANY(%s)",
         (goal_id, refs),
     )
 
@@ -1319,9 +1327,12 @@ def repos_of_earlier(conn: psycopg.Connection, prefix: str, titles: int = 3) -> 
     return [{"repo": repo, "issues": count, "latest_titles": list(latest or [])} for repo, count, latest in rows]
 
 
-def set_link_replied(conn: psycopg.Connection, ref: str, reason: str) -> None:
-    """Note the reason the issue's tracker was last given for the issue not being started."""
-    conn.execute("UPDATE planner.issue_link SET replied = %s WHERE ref = %s", (reason, ref))
+def set_link_replied(conn: psycopg.Connection, ref: str, reason: str, hold: str = "") -> None:
+    """Note the reason the issue's tracker was last given for the issue not being started, and the kind of hold it was
+    given for, "" when nothing held the issue."""
+    conn.execute(
+        "UPDATE planner.issue_link SET replied = %s, replied_hold = %s WHERE ref = %s", (reason, hold or None, ref)
+    )
 
 
 def set_link_closing_said(conn: psycopg.Connection, ref: str, said: str) -> None:
@@ -1754,7 +1765,8 @@ def plan_leave_out(conn: psycopg.Connection, goal_id: str, ref: str, repo: str) 
         if _plan_row(cur, goal_id, ref, repo) is None:
             return False
         cur.execute(
-            "UPDATE planner.issue_link SET dropped = true, planned_at = now(), last_seen_at = now() WHERE ref = %s",
+            "UPDATE planner.issue_link SET dropped = true, planned_at = now(), still_since = NULL, stuck_at = NULL, "
+            "stuck_step_at = NULL, last_seen_at = now() WHERE ref = %s",
             (ref,),
         )
         return True
@@ -1908,8 +1920,9 @@ def _goal(row: dict) -> dict:
 def _link(row: dict) -> dict:
     for key in ("first_seen_at", "last_seen_at"):
         row[key] = row[key].isoformat()
-    if "planned_at" in row:
-        row["planned_at"] = row["planned_at"].isoformat() if row["planned_at"] else None
+    for key in ("planned_at", "still_since", "stuck_at", "stuck_step_at"):
+        if key in row:
+            row[key] = row[key].isoformat() if row[key] else None
     return row
 
 

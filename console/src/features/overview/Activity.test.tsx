@@ -43,6 +43,15 @@ test("every mention links to its own destination, including groups, repeated ref
   expect(merge.textContent).not.toContain(at);
 });
 
+test("a hold, a stuck issue and each change after it have a mark of their own", async () => {
+  const marks = { issue_held: "player-pause", issue_released: "player-play", issue_stuck: "alert-triangle", issue_planned_again: "refresh", issue_unstuck: "player-play" };
+  const items = Object.keys(marks).map((action) => ({ id: action, at, action, line: [issue, " changed."], context: [goal] }));
+  vi.stubGlobal("fetch", async () => json({ items, more: false }));
+  draw(<Activity />);
+  const drawn = (await screen.findAllByRole("listitem")).map((row) => row.querySelector("svg.tabler-icon")?.getAttribute("class"));
+  Object.values(marks).forEach((mark, at) => expect(drawn[at]).toContain(`tabler-icon-${mark}`));
+});
+
 test("only the newest ten entries are requested, and a replay on reconnect never doubles an entry", async () => {
   const fetch = vi.fn(async (_url: string) => json({ ...feed, more: true }));
   vi.stubGlobal("fetch", fetch);

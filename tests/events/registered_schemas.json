@@ -582,6 +582,62 @@
     ],
     "type": "object"
   },
+  "issue_planned_again v1": {
+    "additionalProperties": true,
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      },
+      "started": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "ref",
+      "goal_id",
+      "started"
+    ],
+    "type": "object"
+  },
+  "issue_stuck v1": {
+    "additionalProperties": true,
+    "properties": {
+      "cause": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ref",
+      "goal_id",
+      "cause"
+    ],
+    "type": "object"
+  },
+  "issue_unstuck v1": {
+    "additionalProperties": true,
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ref",
+      "goal_id"
+    ],
+    "type": "object"
+  },
   "issue_held v1": {
     "additionalProperties": true,
     "properties": {

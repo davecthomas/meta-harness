@@ -1807,6 +1807,30 @@ REGISTRY: list[EventType] = [
             ["ref", "goal_id", "held_kind"],
         ),
     ),
+    # Nothing moved an open issue of a goal, and nobody was asked about it, for long enough to call it stuck, and why in
+    # one sentence; Muxxy tried to plan it again itself for that, and whether a planning run started; and it is stuck no
+    # longer (planner/stuck.py).
+    EventType(
+        "issue_stuck",
+        1,
+        _object(
+            {"ref": {"type": "string"}, "goal_id": {"type": "string"}, "cause": {"type": "string"}},
+            ["ref", "goal_id", "cause"],
+        ),
+    ),
+    EventType(
+        "issue_planned_again",
+        1,
+        _object(
+            {"ref": {"type": "string"}, "goal_id": {"type": "string"}, "started": {"type": "boolean"}},
+            ["ref", "goal_id", "started"],
+        ),
+    ),
+    EventType(
+        "issue_unstuck",
+        1,
+        _object({"ref": {"type": "string"}, "goal_id": {"type": "string"}}, ["ref", "goal_id"]),
+    ),
     # A goal's closed issue was opened again, so the goal works on it again (planner/store.py reopen_link).
     EventType(
         "issue_reopened",
@@ -2742,6 +2766,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_not_ready": ("issue", "needs"),
     "issue_parent_refused": (),
     "issue_planned": (),
+    "issue_planned_again": ("issue", "needs"),
     "issue_refused": ("issue", "needs"),
     "issue_released": ("issue", "needs"),
     "issue_reopened": ("issue", "needs"),
@@ -2750,6 +2775,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_split": ("issue", "needs"),
     "issue_split_undone": ("issue", "needs"),
     "issue_statuses_chosen": ("issue", "needs"),
+    "issue_stuck": ("issue", "needs"),
+    "issue_unstuck": ("issue", "needs"),
     "kill_switch_changed": ("config",),
     "merge_checks": ("repo",),
     "merged_on_approval": ("task",),

@@ -419,7 +419,12 @@ INPUTS = {
     ),
     "System health's settings and the task policy's limits and budget": ("config_changed",),
     # The watch tells these (needs.watch).
-    "a goal that stood still long enough to be stuck, a split Muxxy promised that is late": ("needs_changed",),
+    "an issue nothing moved for long enough to be stuck, a split Muxxy promised that is late": ("needs_changed",),
+    "what a sweep found of an issue that nothing moves, and Muxxy's own step on it": (
+        "issue_stuck",
+        "issue_planned_again",
+        "issue_unstuck",
+    ),
 }
 
 

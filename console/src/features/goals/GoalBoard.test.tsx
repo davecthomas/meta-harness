@@ -8,6 +8,7 @@ import { COLUMN_CARD_LIMIT } from "./boardLimit";
 import { GoalBoard, GoalProgress, columnOf, servedNeed } from "./GoalBoard";
 import { needsOfGoal, needsYouItems, type ServerNeed } from "../overview/needsYou";
 import { hold } from "../tasks/holdFixture";
+import { HeldActions } from "./sizing";
 import boardSource from "./GoalBoard.tsx?raw";
 import { BOX_BORDER_WIDTH, boxBackgrounds, boxBorderColors, contrast } from "../../components/boxBorder";
 
@@ -155,6 +156,20 @@ test("a held issue that is also set aside says its hold once, in its set-aside l
   expect(card.queryByTestId("held-reason")).toBeNull();
   expect(card.getByTestId("card-set-aside").textContent).toContain(said);
   expect(card.getByRole("button", { name: "Run as written: Held and set aside" })).toBeTruthy();
+});
+
+test("the card of a stuck issue says its cause and offers its buttons once, with a hold and without one", () => {
+  const text = "Fix the login is stuck. Muxxy did not start a planning run for it. This is Muxxy's own error.";
+  const need = { ...asked({ ref: "github:o/r#8" }, "Decide on this stuck issue"), action: "stuck_issue" } as ServerNeed;
+  const stuck = { task_id: null, task_status: null, column: "attention", says: "Needs you: Decide on this stuck issue", need_key: need.key, held_said: { text, raw: text, raw_by: "muxxy", kind: null, wordings: { "casual.low": text }, refs: [] }, held_buttons: ["plan_again_issue", "open_issue"] } as Partial<IssueProgress>;
+  for (const hold of [{}, { held_reason: "it joined after the plan", held_kind: "after_plan" }, { held_reason: "it is too large", held_kind: "size", size: "large" }] as Partial<IssueProgress>[]) {
+    const { unmount } = renderIn(<GoalBoard issues={[issue(8, { ...stuck, ...hold })]} tasks={{}} spend={{}} needs={[need]} actions={(i) => <HeldActions goalId="g-1" label={null} issue={i} onChanged={() => undefined} />} />);
+    const card = within(screen.getByTestId("column-attention")).getByTestId("issue-card");
+    expect(within(card).getByTestId("held-reason").textContent).toContain(text);
+    expect(card.textContent).not.toContain("makes one larger pull request");
+    expect(within(card).getAllByRole("button", { name: "Plan again" })).toHaveLength(1);
+    unmount();
+  }
 });
 
 test("a task whose issue an outsider changed says so beside its buttons, and any other hold of it stays off its card", () => {

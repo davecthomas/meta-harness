@@ -178,6 +178,7 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
     case "plan_or_run":
     case "do_step":
     case "choose_repo":
+    case "stuck_issue":
       return named(NEED.show_issues);
     case "choose_issues":
       return named(NEED.choose_issues);

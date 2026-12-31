@@ -14,6 +14,7 @@ import { Link } from "react-router-dom";
 import { api, issueUrl, refLabel, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
 import { RemoveIssue } from "./RemoveIssue";
 import { changeLink } from "./changeLink";
+import { sayEach } from "./sayEach";
 import { InlineSwitch } from "./InlineEdit";
 import { SIGNED_ISSUES } from "./provenance";
 import { errorText } from "../../components/ReadFailed";
@@ -255,10 +256,11 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
     props.onChanged();
   };
 
-  // The plan left the issue for a person, and the person asks for a plan again: the issue is freed and the goal plans.
+  // The issue was left for a person, or nothing moves it: it is freed and the goal plans again. When no planning run
+  // started, the answer says why, and the issue keeps its button.
   const planAgain = () =>
     actOn(async (run) => {
-      await run(described(ISSUE.plan_again_issue, { goal: props.goalId, issue: props.issue.ref }));
+      sayEach((await run(described(ISSUE.plan_again_issue, { goal: props.goalId, issue: props.issue.ref }))).said);
       props.onChanged();
     });
 
