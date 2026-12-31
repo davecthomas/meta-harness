@@ -82,8 +82,8 @@ def _in_turn(
     return httpx.MockTransport(handler)
 
 
-# Rewrites of SLOPPY the pass does not post as they are: one with fewer findings, one with fewer still, one with no
-# finding that lost a code span.
+# Rewrites of SLOPPY, which has three findings: one with two of them left, one with one left, and one with none left that
+# lost a code span.
 BETTER = SLOPPY.replace("robust and ", "")
 BEST = BETTER.replace("seamless ", "")
 LOST = PLAIN.replace("`save()`", "the save function")
@@ -170,24 +170,42 @@ async def test_a_rewrite_that_fails_its_checks_is_dropped_and_the_original_is_po
 async def test_a_rewrite_with_fewer_findings_is_kept_and_says_what_it_still_has():
     asked: list = []
 
-    outcome = await writing.check(SLOPPY, _gateway(BETTER, asked=asked))
+    outcome = await writing.check(SLOPPY, _in_turn(BETTER, BEST, asked=asked))
 
-    assert outcome.kept and outcome.text == BETTER.strip() and "still has" in outcome.reason
-    assert len(asked) == ai.ASKS, "a rewrite with findings left is asked for as often as any answer Muxxy cannot use"
-    assert outcome.usd_cost == "0.006"
+    assert outcome.kept and outcome.text == BEST.strip() and "still has" in outcome.reason
+    assert len(asked) == writing.TRIES, "a rewrite with findings left gets one more try"
+
+
+async def test_a_rewrite_with_fewer_findings_goes_to_the_next_round_with_what_is_left() -> None:
+    """It is of use, so its call does not ask again: the next one asks for the better text's own findings."""
+    asked: list[dict] = []
+
+    outcome = await writing.check(SLOPPY, _in_turn(BETTER, PLAIN, asked=asked))
+
+    first, second = asked
+    left = writing.findings(BETTER.strip())
+    assert [hit["match"] for hit in left] == ["rich tapestry", "seamless"]
+    assert second["prompt"] == writing._prompt(BETTER.strip(), left).text != first["prompt"]
+    assert "cache" not in second, "another request than the first, which no kept answer can match"
+    assert outcome.kept and outcome.text == PLAIN.strip() and (outcome.reason, outcome.findings_after) == ("", 0)
+    assert outcome.usd_cost == "0.004", "both rounds"
 
 
 @pytest.mark.parametrize(
     ("reader", "rejected", "told"),
     [
-        (writing.ENGINEER, BETTER, "- the rewrite still has 2 of the scanner's findings (rich tapestry, seamless)"),
+        (
+            writing.ENGINEER,
+            SLOPPY,
+            "- the rewrite still has 3 of the scanner's findings (rich tapestry, robust, seamless)",
+        ),
         (writing.ENGINEER, LOST, "- the rewrite lost a code span: `save()`"),
         (writing.ENGINEER, " ", "- the model wrote nothing"),
         # An operator's text has no scan, and the two other rules hold.
         (writing.OPERATOR, LOST, "- the rewrite lost a code span: `save()`"),
         (writing.OPERATOR, "", "- the model wrote nothing"),
     ],
-    ids=["finding left", "lost a part", "empty", "operator's lost a part", "operator's empty"],
+    ids=["no fewer findings", "lost a part", "empty", "operator's lost a part", "operator's empty"],
 )
 async def test_a_rewrite_the_pass_cannot_use_is_asked_for_again_past_the_cache_with_what_was_wrong(
     reader: str, rejected: str, told: str
@@ -207,17 +225,23 @@ async def test_a_rewrite_the_pass_cannot_use_is_asked_for_again_past_the_cache_w
 @pytest.mark.parametrize(
     ("answers", "text", "reason", "usd"),
     [
-        ((BETTER, BEST, LOST), BEST.strip(), "lost a code span", "0.006"),
-        ((BEST, BETTER, BETTER), BEST.strip(), "still has 2", "0.006"),
+        # Two rounds that each cleared something.
+        ((BETTER, BEST), BEST.strip(), "still has 1", "0.004"),
+        ((LOST, BETTER, BEST), BEST.strip(), "still has 1", "0.006"),
+        # A round that gives no rewrite of use is the last, and the text it began with stays.
         ((LOST, "", LOST), SLOPPY, "lost a code span", "0.006"),
         (("", "", ""), SLOPPY, "wrote nothing", "0.006"),
-        # A repeat that fails by itself ends the call, and takes neither the rewrite before it nor its cost.
+        ((SLOPPY, SLOPPY, SLOPPY), SLOPPY, "still has 3", "0.006"),
+        ((BETTER, LOST, "", LOST), BETTER.strip(), "lost a code span", "0.008"),
+        ((BETTER, SLOPPY, SLOPPY, BETTER), BETTER.strip(), "still has 2", "0.008"),
+        # A later request that fails by itself takes neither the rewrite before it nor its cost: the next round's
+        # first one, and a repeat inside a round.
         ((BETTER, 502), BETTER.strip(), "answered 502", "0.002"),
         ((LOST, 502), SLOPPY, "answered 502", "0.002"),
-        ((BETTER, BEST, 502), BEST.strip(), "answered 502", "0.004"),
+        ((BETTER, LOST, 502), BETTER.strip(), "answered 502", "0.004"),
     ],
 )
-async def test_the_best_rewrite_that_lost_nothing_is_posted_however_the_call_ends(
+async def test_the_best_rewrite_that_lost_nothing_is_posted_however_the_rounds_end(
     answers: tuple[str | int, ...], text: str, reason: str, usd: str
 ) -> None:
     asked: list[dict] = []
@@ -228,6 +252,7 @@ async def test_the_best_rewrite_that_lost_nothing_is_posted_however_the_call_end
     assert outcome.text == text and reason in outcome.reason and outcome.usd_cost == usd
     assert outcome.kept == (text != SLOPPY) and outcome.before == (SLOPPY if outcome.kept else "")
     assert outcome.rewritten == any(isinstance(answer, str) and answer for answer in answers)
+    assert outcome.findings_after == (len(writing.findings(text)) if outcome.rewritten else None), "of the text kept"
 
 
 async def test_a_spend_limit_reached_after_a_better_rewrite_keeps_that_rewrite_and_its_cost(monkeypatch) -> None:
@@ -704,7 +729,9 @@ async def test_a_failed_call_is_tried_once_more_and_the_second_answer_is_kept():
         # No request starts once SECOND_TRY_BY has passed since the first, whichever call sends it.
         ((502, PLAIN), 31, 1, SLOPPY),
         ((BETTER, PLAIN), 31, 1, BETTER.strip()),
-        ((502, BETTER, PLAIN), 20, 2, BETTER.strip()),
+        # The second round has what is left of that time, for its first request and for each repeat.
+        ((502, LOST, PLAIN), 20, 2, SLOPPY),
+        ((BETTER, LOST, PLAIN), 16, 2, BETTER.strip()),
     ],
 )
 async def test_another_request_starts_only_while_there_is_time_to_finish_it(
