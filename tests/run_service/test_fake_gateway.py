@@ -189,7 +189,10 @@ def test_a_call_that_drafts_what_an_issue_lacks_gets_parts_the_issue_builder_fil
         "paths": f"Paths: {fake_gateway.REPO_FILE}",
         "testable_outcome": f"{fake_gateway.EXPECTED_FILE} holds a greeting.",
     }
-    assert fake_gateway.structured({"type": "object", "properties": {"paths": {"type": "array"}}}) == {"paths": []}
+    # A call asks for the parts the issue lacks alone, and gets those alone.
+    assert fake_gateway.structured(completing.schema_for(["paths"])) == {"paths": [fake_gateway.REPO_FILE]}
+    other = {"type": "object", "properties": {"paths": {"type": "array"}, "title": {"type": "string"}}}
+    assert fake_gateway.structured(other) == {"paths": [], "title": "Fake title"}
 
 
 @pytest.fixture

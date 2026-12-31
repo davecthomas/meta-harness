@@ -36,9 +36,9 @@ prompt names, and records a summary with plan_summary. A structured call, which
 the planner makes to name a goal, size an issue and write its update on a
 goal, is answered with the least its response_schema allows: each string
 "Fake <its name>", each enum its first value, each list empty. A call that
-drafts what an issue lacks (planner/completing.py) is answered with
-FIX_PARTS, which name a file the repo has: the issue builder files no issue
-a model left without its checks or paths.
+drafts what an issue lacks (planner/completing.py) is answered with the parts
+of FIX_PARTS it asks for, which name a file the repo has: the issue builder
+files no issue a model left without its checks or paths.
 Each turn takes FAKE_TURN_SECONDS (default 2) and costs TURN_USD, so the
 cancel and restart demos have time to act and the spend-limit demo trips
 on turn 2. Grants live in memory, or in the FAKE_GATEWAY_GRANTS file. Run grants work as on the real gateway:
@@ -278,9 +278,11 @@ FIX_PARTS = {
 
 
 def structured(schema: Any) -> Any:
-    """A structured call's answer: FIX_PARTS for a call that drafts what an issue lacks, else from_schema."""
-    if isinstance(schema, dict) and set(schema.get("properties") or {}) == set(FIX_PARTS):
-        return FIX_PARTS
+    """A structured call's answer: for a call that drafts what an issue lacks, whose schema holds the parts it asks for
+    and nothing else, those of FIX_PARTS. Else from_schema."""
+    asked = set(schema.get("properties") or {}) if isinstance(schema, dict) else set()
+    if asked and asked <= set(FIX_PARTS):
+        return {part: value for part, value in FIX_PARTS.items() if part in asked}
     return from_schema(schema)
 
 

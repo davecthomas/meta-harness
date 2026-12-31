@@ -6,9 +6,10 @@ Which parts to draft is what the issue's sizing marks missing or doubted (`marke
 issue to be filed, what its text lacks. One model call drafts them (`draft_fix`), recorded as `issue_fix_drafted`
 with its cost. It reads the issue's text, the paths the goal's other issues in the same repo name
 (`known_paths`), the repo registry's default checks, and the repo's files nearest the issue's words
-(`code_hosts.of(work).tree`, cut to `body_chars`), and answers each part as the text of a section. Its model and
-limits are config/planner.json's `issue_fixing` (`settings`). A path the model drafts that is not in the repo's tree
-is dropped (`existing`).
+(`code_hosts.of(work).tree`, cut to `body_chars`), and answers each part as the text of a section. Its answer's schema
+holds the parts asked for and no other (`schema_for`). Its model and limits are config/planner.json's `issue_fixing`
+(`settings`). A path the model drafts that is not in the repo's tree is dropped (`existing`). When that leaves an issue
+that lacks its paths with none, they are the ones its own text names (`named_paths`).
 
 What a goal's plan adds to an issue needs no model: `plan_adds` gives the checks and paths the issue does not hold
 yet, as the same sections. Each part is written under the heading the planner reads when the issue lacks it, else
@@ -21,6 +22,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Collection, Iterable
 from functools import cache
 from typing import Any
 
@@ -45,27 +47,41 @@ MAX_CHECKS = 10
 MAX_PATHS = 20
 # The most paths of the goal's other issues shown to the model.
 MAX_KNOWN_PATHS = 60
-FIX_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "acceptance_checks": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "Shell commands that pass only when the issue is done, such as its tests. Empty unless asked.",
-        },
-        "paths": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "The files or directories the issue's change touches. Empty unless asked.",
-        },
-        "testable_outcome": {
-            "type": "string",
-            "description": "One sentence: the result a reviewer can see or run once the issue is done. Empty unless asked.",
-        },
+# Each part as the model answers it: the one definition of its field.
+PART_SCHEMAS: dict[str, dict[str, Any]] = {
+    "acceptance_checks": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Shell commands that pass only when the issue is done, such as its tests.",
     },
-    "required": ["acceptance_checks", "paths", "testable_outcome"],
-    "additionalProperties": False,
+    "paths": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "The files or directories the issue's change touches.",
+    },
+    "testable_outcome": {
+        "type": "string",
+        "description": "One sentence: the result a reviewer can see or run once the issue is done.",
+    },
 }
+# What comes between the words of an issue's text, any of which may be a path: a space, a comma, a quote, a code span's
+# backtick, a link's `](`, a mark for bold, and the mark before a line's number (src/a.py:12, src/a.py#L12).
+BETWEEN_WORDS = re.compile(r"""\]\(|[\s`'"\u2018\u2019\u201c\u201d,;:#|<>*]+""")
+
+
+def schema_for(parts: Collection[str]) -> dict[str, Any]:
+    """The schema of the answer to a call that asks for PARTS: those parts and no other, each required. A field the
+    call does not want, with word to leave it empty, had the model leave the wanted one empty too."""
+    asked = [part for part in PARTS if part in parts]
+    return {
+        "type": "object",
+        "properties": {part: PART_SCHEMAS[part] for part in asked},
+        "required": asked,
+        "additionalProperties": False,
+    }
+
+
+FIX_SCHEMA = schema_for(PARTS)
 
 
 class FixError(errors.OutsideError, RuntimeError):
@@ -147,7 +163,7 @@ def draft_text(part: str, data: dict[str, Any]) -> str:
         checks = [c for c in (" ".join(str(c).split()).strip("` ") for c in data.get("acceptance_checks") or []) if c]
         return "\n".join(issue_text.check_items(dict.fromkeys(checks[:MAX_CHECKS])))
     if part == "paths":
-        paths = [p for p in (str(p).strip().strip("`").strip() for p in data.get("paths") or []) if p]
+        paths = _cleaned(data.get("paths") or [])
         return issue_text.paths_line(dict.fromkeys(paths[:MAX_PATHS])) if paths else ""
     return " ".join(str(data.get("testable_outcome") or "").split())
 
@@ -212,11 +228,11 @@ async def draft_fix(
     it cost.
 
     tree is every path in the repo; None when it could not be read. The model sees the files near the issue's
-    words, and a drafted path that is not in the tree is dropped.
+    words, and the paths it drafts are held to the tree (`_paths_in_repo`).
 
     Raises:
         FixError: The gateway is not set, cannot be reached after its retries, refused, or the model left a
-            marked part empty.
+            marked part empty or named only paths the repo does not have.
     """
     config = settings()
     try:
@@ -233,7 +249,7 @@ async def draft_fix(
                 int(config["body_chars"]),
                 None if tree is None else near_files(tree, issue, int(config["body_chars"])),
             ),
-            FIX_SCHEMA,
+            schema_for(parts),
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
         )
@@ -243,18 +259,36 @@ async def draft_fix(
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise FixError(f"The model did not finish ({result.get('finish_reason')}).")
-    if tree is not None:
-        data = {**data, "paths": existing(data.get("paths") or [], tree)}
-    drafts = {part: text for part in parts if (text := draft_text(part, data))}
+    held = data
+    if tree is not None and "paths" in parts:
+        held = {**data, "paths": _paths_in_repo(issue, data.get("paths") or [], tree, bool(parts["paths"]))}
+    drafts = {part: text for part in parts if (text := draft_text(part, held))}
+    if left := [part for part in parts if part not in drafts]:
+        raise FixError(_why_left(left, data))
     # The outcome is prose the operator reads and accepts; the checks and the paths are code and stay exact.
     if outcome := drafts.get("testable_outcome"):
         [plain] = await outbound.plain([outcome], reader=outbound.ENGINEER)
         drafts["testable_outcome"] = " ".join(str(plain).split()) or outcome
-    if not drafts:
-        raise FixError("The model drafted none of the parts.")
-    if left := [part for part in parts if part not in drafts]:
-        raise FixError(f"The model left {', '.join(left)} empty.")
     return drafts, f"{config['engine']}:{config['model']}", answer.usd
+
+
+def _paths_in_repo(issue: Issue, drafted: list[Any], tree: list[str], doubted: bool) -> list[str]:
+    """The paths the model drafted that the repo has. With none, an issue that lacks its paths gets the ones its own
+    text names. One whose paths are DOUBTED does not: its text names the very paths the doubt is about."""
+    named = _cleaned(drafted)
+    kept = existing(named, tree)
+    if dropped := [path for path in named if path not in kept]:
+        log.info("dropped drafted paths that are not in the repo's tree: %s", ", ".join(dropped))
+    return kept if kept or doubted else named_paths(f"{issue.title}\n{issue.body or ''}", tree)
+
+
+def _why_left(left: list[str], answered: dict[str, Any]) -> str:
+    """Why the parts in LEFT have no draft, as a person reads it: the model left them empty, or the repo has none of
+    the paths it ANSWERED."""
+    dropped = "paths" in left and bool(_cleaned(answered.get("paths") or []))
+    empty = [part.replace("_", " ") for part in left if not (dropped and part == "paths")]
+    said = [f"The model left the {' and '.join(empty)} empty."] if empty else []
+    return " ".join([*said, "The repo has none of the paths the model named."] if dropped else said)
 
 
 async def complete(issue: Issue, parts: dict[str, str], goal_id: str, events: Any, actor: str) -> dict[str, str]:
@@ -301,17 +335,27 @@ def near_files(tree: list[str], issue: Issue, chars: int) -> list[str]:
     return near
 
 
-def existing(paths: list[Any], tree: list[str]) -> list[str]:
-    """The drafted paths that are in the repo: a file, or a folder some file lies under."""
-    have = set(tree)
-    folders = {"/".join(p.split("/")[:i]) for p in tree for i in range(1, len(p.split("/")))}
-    kept = []
-    for path in (str(p).strip().strip("`").strip().rstrip("/") for p in paths):
-        if path in have or path in folders:
-            kept.append(path)
-        else:
-            log.info("dropped drafted path %s: it is not in the repo's tree", path)
-    return kept
+def _cleaned(paths: Iterable[Any]) -> list[str]:
+    """Paths as a model or a person writes them, without backticks, a leading `./` or a closing slash. A blank one is
+    left out."""
+    cleaned = (str(path).strip().strip("`").strip().removeprefix("./").rstrip("/") for path in paths)
+    return [path for path in cleaned if path]
+
+
+def existing(paths: Iterable[Any], tree: list[str]) -> list[str]:
+    """The paths that are in the repo: a file, or a folder some file lies under."""
+    have = {"/".join(p.split("/")[:i]) for p in tree for i in range(1, len(p.split("/")) + 1)}
+    return [path for path in _cleaned(paths) if path in have]
+
+
+def named_paths(text: str, tree: list[str] | None) -> list[str]:
+    """The paths of the repo an issue's text names, in a code span or bare in a sentence, in its order and once each,
+    MAX_PATHS at most. The tree tells a path from a word, so with none the text gives nothing. A word with no slash
+    counts only as a file, since "tests" in a sentence is seldom the folder."""
+    files = set(tree or [])
+    words = (word.lstrip("([{").rstrip(".!?)]}") for word in BETWEEN_WORDS.split(text))
+    found = existing((word for word in words if "/" in word or word in files), tree or [])
+    return list(dict.fromkeys(found))[:MAX_PATHS]
 
 
 async def repo_tree(repo: str) -> list[str] | None:
