@@ -1023,13 +1023,10 @@ class Unplanned(errors.Fault):
 
 def _repair(ref: str, task_id: str | None = None) -> None:
     """Only a verified filing may enter the queue. A task cannot start until its link is durable."""
-    with db.session() as conn, conn.transaction():
-        if task_id:
-            # Keep the receipt even when expiry raced creation, so the scheduler can retire it.
-            health_dispatch.attach_task(conn, task_id, [ref])
-        permitted = health_dispatch.permitted(conn, ref)
-    if not permitted:
-        raise Unplanned(health_dispatch.CHANGED)
+    try:
+        health_dispatch.guard_task([ref], task_id)
+    except errors.NotNow as err:
+        raise Unplanned(str(err)) from err
 
 
 async def new_task(
@@ -1076,7 +1073,7 @@ async def new_task(
         raise Unplanned(f"{ref}: goal {goal['id']} has no approved plan, so no task starts. Plan it first")
     if not ran_before and not await asyncio.to_thread(_plan_covers, goal["id"], ref):
         raise Unplanned(f"{ref}: goal {goal['id']}'s approved plan does not cover it. Plan the goal again")
-    repair = goal_types.is_self_healing(goal)
+    repair = health_dispatch.repair_goal(goal)
     if repair:
         await asyncio.to_thread(_repair, ref)
     made = await asyncio.to_thread(

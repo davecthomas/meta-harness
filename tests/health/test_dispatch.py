@@ -142,6 +142,26 @@ def test_a_receipt_cannot_move_to_another_task_scope_or_episode(conn: psycopg.Co
     assert not dispatch.permitted(conn, ref)
 
 
+def test_a_plan_binds_all_parts_and_keeps_the_receipt_if_expiry_races_creation(
+    conn: psycopg.Connection, linked: dict
+) -> None:
+    refs = [linked["external_ref"], "jira:VL-2"]
+    dispatch.guard_task(refs)
+    item = decision_store.load(conn)["scope"]
+    expired = replace(item, decision=replace(item.decision, status="expired"))
+    decision_store.save(conn, expired, {}, item, live=True)
+    with pytest.raises(errors.NotNow, match=dispatch.EXPIRED):
+        dispatch.guard_task(refs, "plan-task")
+    assert dispatch._refs(conn, "plan-task") == sorted(refs)
+
+
+def test_an_unverified_part_holds_the_whole_intake(conn: psycopg.Connection, linked: dict) -> None:
+    with pytest.raises(errors.NotNow, match=dispatch.MISSING):
+        dispatch.guard_task([linked["external_ref"], "jira:label-only"])
+    with pytest.raises(errors.NotNow, match=dispatch.MISSING):
+        dispatch.guard_task([])
+
+
 def test_only_one_consumption_for_the_exact_task_and_attempt(planner: GoalsClient, linked: dict) -> None:
     claim = planner.health_start(linked, "claim")["claim"]
     assert planner.health_start(linked, "claim")["state"] == "held"

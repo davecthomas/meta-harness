@@ -2,12 +2,15 @@
 
 import asyncio
 from decimal import Decimal
+from unittest.mock import Mock, call
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from meta_harness import db
+from meta_harness.health import dispatch, settings as health_settings
 from meta_harness.planner import actions, plan_review, planning, planning_spend, plans, review_run
+from meta_harness.planner.tracker import Issue
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import _feature, _planned, draft
@@ -101,6 +104,32 @@ def test_a_review_task_reads_every_other_repo_of_the_goal(world):  # noqa: F811
         "/repos/davecthomas/ai-api-unified" in task["description"]
         and "/repos/davecthomas/ai-api-unified-http" in task["description"]
     )
+
+
+def test_a_repair_plan_and_its_review_check_and_record_the_same_split_issues(
+    world: tuple,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, events, _, tasks = world
+    goal = _feature(client, autonomy="ask", adversarial_review=True)
+    plan = _planned(client, events, tasks, goal, [draft("store")])["plan"]
+    watch = {
+        **_goal(client, goal),
+        "audience": "sysadmin",
+        "watch": {"repos": goal["repos"]},
+        "label": health_settings.LABEL,
+    }
+    repo = goal["repos"][0]
+    parts = [Issue("jira:VL-1", repo, 1, "One", "", [], "open"), Issue("jira:VL-2", repo, 2, "Two", "", [], "open")]
+    refs = ["jira:VL-1", "jira:VL-2"]
+    guard = Mock()
+    monkeypatch.setattr(dispatch, "guard_task", guard)
+    run = asyncio.run(planning.start(watch, tasks, events, "planner", issues=parts, record=False, unasked=False))
+    review = asyncio.run(
+        plan_review.maybe_start(watch, {**plan, "issues": [vars(parts[0]), vars(parts[1])]}, tasks, events)
+    )
+    assert review is not None
+    assert guard.call_args_list == [call(refs), call(refs, run["id"]), call(refs), call(refs, review["id"])]
 
 
 def test_the_reviewer_is_of_another_model_family_than_the_planner():

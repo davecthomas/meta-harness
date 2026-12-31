@@ -119,6 +119,26 @@ def permitted(conn: psycopg.Connection, ref: str, *, now: datetime | None = None
     )
 
 
+def repair_goal(goal: dict[str, Any]) -> bool:
+    """Recognize both the watch and older goals created for a single health problem."""
+    return goal_types.is_self_healing(goal) or goals.signature_of(goal) is not None
+
+
+def guard_task(refs: Sequence[str], task_id: str | None = None) -> None:
+    """Check every issue before creation. Keep the task link even if expiry raced the reply."""
+    with db.session() as conn, conn.transaction():
+        generation = decision_store.generation(conn, lock=True)
+        if generation.live == "legacy":
+            return
+        if generation.live != GENERATION or not refs:
+            raise errors.NotNow(MISSING)
+        if task_id is not None:
+            attach_task(conn, task_id, refs)
+        reason, _ = _current(conn, sorted(set(refs)), generation, None)
+    if reason:
+        raise errors.NotNow(reason)
+
+
 def _repair(conn: psycopg.Connection, task: dict) -> bool:
     """Recognize missing links without treating an ordinary task as a health repair."""
     if conn.execute(
@@ -131,8 +151,7 @@ def _repair(conn: psycopg.Connection, task: dict) -> bool:
         return True
     if not task.get("goal_id"):
         return False
-    goal = store.get(conn, task["goal_id"])
-    return goal_types.is_self_healing(goal) or goals.signature_of(goal) is not None
+    return repair_goal(store.get(conn, task["goal_id"]))
 
 
 def check(
