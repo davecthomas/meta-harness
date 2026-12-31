@@ -1,9 +1,89 @@
 """The run service's records on the task: a pull request is saved on the task the moment it opens."""
 
+from unittest.mock import Mock
+
+import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness.run_service import task_activities
-from meta_harness.run_service.shared import PublishedRecord, PublishResult, TaskStatusRequest
+from meta_harness.run_service import budget_activities, task_activities
+from meta_harness.run_service.shared import PublishedRecord, PublishResult, StatusReceipt, TaskStatusRequest
+from meta_harness.tasks.client import TaskApiError
+
+
+def _failed() -> TaskStatusRequest:
+    return TaskStatusRequest(
+        "t-1",
+        "failed",
+        reason_kind="run_system_down",
+        reason_facts={"cause": "TimeoutError"},
+        health_failure={
+            "failure_id": "execution:1",
+            "scoped_key": "worker:timeout",
+            "cause": "TimeoutError",
+            "final_attempt": 4,
+        },
+        attempt=2,
+        status_revision=7,
+    )
+
+
+async def test_a_retry_after_a_lost_reply_confirms_only_the_same_operation(monkeypatch: pytest.MonkeyPatch) -> None:
+    tasks = Mock()
+    monkeypatch.setattr(task_activities, "_tasks", lambda: tasks)
+    tasks.set_status.side_effect = TaskApiError(409, "changed")
+    block = {
+        "failure_id": "execution:1",
+        "scoped_key": "worker:timeout",
+        "cause": "TimeoutError",
+        "attempt": 2,
+        "revision": 8,
+        "task_id": "t-1",
+    }
+    tasks.health_impact.return_value = [block]
+    assert await ActivityEnvironment().run(task_activities.set_task_status, _failed()) == StatusReceipt(2, 8)
+    assert tasks.set_status.call_args.kwargs["health_impact"] == {
+        "failure_id": "execution:1",
+        "scoped_key": "worker:timeout",
+        "cause": "TimeoutError",
+        "attempt": 2,
+        "revision": 7,
+    }
+    tasks.health_impact.assert_called_once_with(["t-1"])
+    tasks.set_status.assert_called_once()
+
+
+@pytest.mark.parametrize("change", [{"cause": None}, {"failure_id": "other"}, {"revision": 9}, {"attempt": 3}])
+async def test_a_stale_failure_never_retries_with_a_newer_revision(
+    monkeypatch: pytest.MonkeyPatch, change: dict
+) -> None:
+    tasks = Mock()
+    monkeypatch.setattr(task_activities, "_tasks", lambda: tasks)
+    tasks.set_status.side_effect = TaskApiError(409, "changed")
+    tasks.health_impact.return_value = [
+        {**_failed().health_failure, "task_id": "t-1", "attempt": 2, "revision": 8, **change}
+    ]
+    with pytest.raises(ApplicationError, match="changed") as refused:
+        await ActivityEnvironment().run(task_activities.set_task_status, _failed())
+    assert refused.value.non_retryable
+    tasks.set_status.assert_called_once()
+
+
+async def test_status_and_hold_receipts_only_go_to_workflows_that_requested_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tasks = Mock()
+    tasks.set_status.return_value = {"status": "running", "retries": 2, "status_revision": 8}
+    monkeypatch.setattr(task_activities, "_tasks", lambda: tasks)
+    monkeypatch.setattr(budget_activities, "_tasks", lambda: tasks)
+    run = ActivityEnvironment().run
+    assert await run(task_activities.set_task_status, TaskStatusRequest("t-1", "running")) == "running"
+    assert await run(budget_activities.budget_hold, budget_activities.BudgetHold("t-1", True, "wait")) is None
+    moved = await run(task_activities.set_task_status, TaskStatusRequest("t-1", "running", attempt=2))
+    assert moved == StatusReceipt(2, 8)
+    tasks.set_status.return_value["status_revision"] = 9
+    held = await run(budget_activities.budget_hold, budget_activities.BudgetHold("t-1", True, "wait", attempt=2))
+    assert held == StatusReceipt(2, 9)
 
 
 async def test_an_opened_pull_request_is_saved_on_the_running_task_before_its_event(monkeypatch):
@@ -12,7 +92,7 @@ async def test_an_opened_pull_request_is_saved_on_the_running_task_before_its_ev
     class Tasks:
         def set_status(self, task_id, status, reason=None, **fields):
             calls.append(("set_status", task_id, status, fields))
-            return {"id": task_id, "status": status}
+            return {"id": task_id, "status": status, "retries": 2, "status_revision": 9}
 
     monkeypatch.setattr(task_activities, "_tasks", lambda: Tasks())
     monkeypatch.setattr(
@@ -27,8 +107,9 @@ async def test_an_opened_pull_request_is_saved_on_the_running_task_before_its_ev
         created=True,
     )
 
-    await ActivityEnvironment().run(task_activities.record_published, PublishedRecord("t-1", published))
+    recorded = await ActivityEnvironment().run(task_activities.record_published, PublishedRecord("t-1", published, 2))
 
+    assert recorded == StatusReceipt(2, 9)
     assert calls == [
         ("set_status", "t-1", "running", {"pr_url": "https://github.com/o/r/pull/9", "head_sha": "abc"}),
         ("emit", "pull_request_opened", "https://github.com/o/r/pull/9"),

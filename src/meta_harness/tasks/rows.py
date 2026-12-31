@@ -6,6 +6,11 @@ import psycopg
 from psycopg.rows import TupleRow, dict_row
 
 
+def by_task() -> tuple[str, ...]:
+    """The task service's tables whose rows follow their task's read rule."""
+    return ("tasks.approval", "tasks.health_impact", "tasks.pushed", "tasks.task_message", "tasks.workflow_change")
+
+
 def goal_and_caller(conn: psycopg.Connection, task_id: str) -> dict[str, Any] | None:
     """The goal a task belongs to, and the label of the key that made it."""
     with conn.cursor(row_factory=dict_row) as cur:
@@ -65,5 +70,5 @@ def pull_commits(conn: psycopg.Connection, task_id: str, pr_url: str) -> TupleRo
 # each name in it stays when the table changes.
 TASKS_TO_JOIN: LiteralString = (
     "SELECT id, goal_id, external_ref, owner, repo, title, words, status, status_changed_at, reason_kind, "
-    "reason_facts, pr_url, created_at, updated_at FROM tasks.task"
+    "reason_facts, pr_url, created_at, updated_at, status_revision FROM tasks.task"
 )

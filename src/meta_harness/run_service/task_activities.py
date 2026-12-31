@@ -29,6 +29,7 @@ from meta_harness.run_service.shared import (
     AttemptRecord,
     PublishedRecord,
     RouteRecord,
+    StatusReceipt,
     TaskSpec,
     TaskStatusRequest,
 )
@@ -246,10 +247,44 @@ async def _as_github_stands(request: TaskStatusRequest) -> TaskStatusRequest:
     return dataclasses.replace(request, reason=reason, reason_kind=kind, reason_facts=facts)
 
 
+def _impact(request: TaskStatusRequest) -> dict | None:
+    """Link only the operation that explains this stop, using the revision the workflow actually saw."""
+    failure = request.health_failure
+    if not failure or request.attempt is None or request.status_revision is None:
+        return None
+    cause = failures.blocking_cause(vars(request))
+    if not cause or cause != failure.get("cause"):
+        return None
+    return {
+        "failure_id": failure["failure_id"],
+        "scoped_key": failure["scoped_key"],
+        "cause": cause,
+        "attempt": request.attempt,
+        "revision": request.status_revision,
+    }
+
+
+def _write_status(request: TaskStatusRequest, fields: dict) -> StatusReceipt | str:
+    """A lost reply can be recovered only from the exact block the write would have produced."""
+    tasks = _tasks()
+    link = _impact(request)
+    if link:
+        fields["health_impact"] = link
+    try:
+        task = tasks.set_status(request.task_id, request.status, request.reason or None, **fields)
+    except TaskApiError as err:
+        if err.status == 409 and link:
+            expected = {**link, "task_id": request.task_id, "revision": link["revision"] + 1}
+            rows = tasks.health_impact([request.task_id])
+            if len(rows) == 1 and expected.items() <= rows[0].items():
+                return StatusReceipt(expected["attempt"], expected["revision"])
+        raise
+    return StatusReceipt.for_write(task, request.attempt) or task["status"]
+
+
 @activity.defn
-async def set_task_status(request: TaskStatusRequest) -> str:
-    """Moves the task. Returns the status it has now; a repeat of the same move is a no-op. A ready task is said as
-    its pull request stands on GitHub (_as_github_stands)."""
+async def set_task_status(request: TaskStatusRequest) -> StatusReceipt | str:
+    """Move the task. Older workflows get the status name, newer ones the task owner's revision."""
     request = await _as_github_stands(request)
     fields: dict = {"pr_url": request.pr_url} if request.pr_url else {}
     if request.reason_kind:
@@ -259,12 +294,9 @@ async def set_task_status(request: TaskStatusRequest) -> str:
     if request.pull_head and request.work_sha:
         fields.update(pull_head=request.pull_head, work_sha=request.work_sha)
     try:
-        task = await asyncio.to_thread(
-            lambda: _tasks().set_status(request.task_id, request.status, request.reason or None, **fields)
-        )
+        return await asyncio.to_thread(_write_status, request, fields)
     except TaskApiError as err:
         raise _task_api_error(err) from err
-    return task["status"]
 
 
 def _insert_route(record: RouteRecord, labels: list[str]) -> None:
@@ -433,7 +465,7 @@ async def observe_models(record: AttemptRecord) -> None:
 
 
 @activity.defn
-async def record_published(record: PublishedRecord) -> None:
+async def record_published(record: PublishedRecord) -> StatusReceipt | None:
     """Saves the pull request on the task as soon as it opens, and records pull_request_opened.
 
     The task stays running through its review loop, so without this its record would show no pull
@@ -441,7 +473,7 @@ async def record_published(record: PublishedRecord) -> None:
     """
     p = record.published
     try:
-        await asyncio.to_thread(
+        task = await asyncio.to_thread(
             lambda: _tasks().set_status(
                 record.task_id,
                 "running",
@@ -464,3 +496,4 @@ async def record_published(record: PublishedRecord) -> None:
         task_id=record.task_id,
         event_id=events.stable_id(record.task_id, "pull_request_opened", p.commit),
     )
+    return StatusReceipt.for_write(task, record.attempt)

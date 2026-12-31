@@ -22,6 +22,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.run_service import goal_grants
+from meta_harness.run_service.shared import StatusReceipt
 from meta_harness.run_service.task_activities import _spend_limit, _task_api_error, _tasks
 from meta_harness.tasks import spend as task_spend
 from meta_harness.tasks.client import TaskApiError
@@ -72,6 +73,7 @@ class BudgetHold:
     reason: str
     # What it waits on an operator for: budget, or review (a review held before its fix run).
     on: str = "budget"
+    attempt: int | None = None
 
 
 def measured(goal: dict[str, Any], spent: Decimal, running: int, task: dict[str, Any] | None) -> GoalBudget:
@@ -162,12 +164,13 @@ async def goal_parallel_budget(request: ParallelRequest) -> GoalBudget:
 
 
 @activity.defn
-async def budget_hold(hold: BudgetHold) -> None:
+async def budget_hold(hold: BudgetHold) -> StatusReceipt | None:
     """Marks the running task as waiting on an operator for budget, or as waiting no longer, with why."""
     waiting_on = hold.on if hold.waiting else ""
     try:
-        await asyncio.to_thread(
+        task = await asyncio.to_thread(
             lambda: _tasks().set_status(hold.task_id, "running", hold.reason, waiting_on=waiting_on)
         )
+        return StatusReceipt.for_write(task, hold.attempt)
     except TaskApiError as err:
         raise _task_api_error(err) from err

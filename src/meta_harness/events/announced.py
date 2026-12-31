@@ -12,6 +12,7 @@ and a `change_found` event names the row, so the pages and passes hear of it aft
 missing event itself: a late one would count twice in a reader that keeps a record of each.
 """
 
+import asyncio
 import logging
 import threading
 from collections.abc import Iterable
@@ -19,6 +20,7 @@ from typing import Any, NamedTuple
 
 from meta_harness import db, shown
 from meta_harness.events.client import Events
+from meta_harness.health import scheduled
 from meta_harness.work import Work
 
 # The planner's logger, since the watch is its pass: what this package logs is left out of System health
@@ -150,6 +152,7 @@ FIELDS = (
 
 # How often the planner compares two readings.
 EVERY_SECONDS = 60.0
+CHECK = scheduled.Check("planner", "announced changes", EVERY_SECONDS, 120.0)
 # The event that tells every page and pass of a change that no event announced.
 FOUND = "change_found"
 READS = Work.for_deployment("the watch for changes no event announced")
@@ -192,7 +195,15 @@ _waiting: list[Change] = []
 _lock = threading.Lock()
 
 
-def watch(events: Events) -> list[Change]:
+async def check(events: Events) -> None:
+    """Measure the comparison. The first reading alone cannot confirm delivery."""
+    async with CHECK.observe() as result:
+        missing = await asyncio.to_thread(watch, events, result)
+        if missing:
+            result.passed = False
+
+
+def watch(events: Events, result: scheduled.Result | None = None) -> list[Change]:
     """One turn of the planner's watch (`passes.every`): compares the announced fields with the reading before, and
     returns the changes that no event announced, each logged and recorded as `change_found`.
 
@@ -205,6 +216,8 @@ def watch(events: Events) -> list[Change]:
         now = _read(events, _last)
         if _last is None:
             _last = now
+            if result is not None:
+                result.passed = None
             return []
         found = _changes(_last, now)
         said = _said(events, [*_waiting, *found])

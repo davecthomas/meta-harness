@@ -7,6 +7,7 @@ import pytest
 
 from meta_harness.planner import repos, security_alerts, sizing, splits, themes
 from meta_harness import code_hosts, db, fallback, issue_text, problems
+from meta_harness.health import scheduled
 from meta_harness.trackers.base import MOVED, UNSET, Ready
 from meta_harness.code_hosts import github as github_adapter
 from meta_harness.github_app import GitHubAppError
@@ -210,8 +211,11 @@ def test_a_kind_without_its_grant_is_setup_and_the_other_kind_is_still_filed(
     tracker = WritingTracker()
 
     with caplog.at_level("WARNING"):
-        filed = asyncio.run(security_alerts.file_all(tracker, Events()))
+        filed = asyncio.run(security_alerts.check(tracker, Events()))
 
+    with db.session() as conn:
+        [daily] = [source for source in scheduled.coverage(conn) if source.name == "security alerts"]
+    assert daily.passed is False
     assert len(filed) == 1
     assert tracker.created[0].title.startswith("Code scanning" if read == "code" else "Dependency")
     [(said, mark)] = _marks(caplog)
@@ -223,8 +227,11 @@ def test_a_repo_with_neither_grant_files_nothing_and_names_both_grants(repo, mon
     _serve_kinds(monkeypatch, refusal, code_hosts.CodeHostError("GitHub answered 403", retryable=False, status=403))
 
     with caplog.at_level("WARNING"):
-        assert asyncio.run(security_alerts.file_all(WritingTracker(), Events())) == []
+        assert asyncio.run(security_alerts.check(WritingTracker(), Events())) == []
 
+    with db.session() as conn:
+        [daily] = [source for source in scheduled.coverage(conn) if source.name == "security alerts"]
+    assert daily.passed is False and daily.failures >= 1
     marks = _marks(caplog)
     assert [mark for _, mark in marks] == ["setup", "setup"]
     assert "Code scanning alerts: Read-only" in marks[0][0] and "Dependabot alerts: Read-only" in marks[1][0]
@@ -235,9 +242,12 @@ def test_an_outage_on_one_kind_files_the_other_and_is_still_reported(repo, monke
     tracker = WritingTracker()
 
     with caplog.at_level("WARNING"):
-        filed = asyncio.run(security_alerts.file_all(tracker, Events()))
+        filed = asyncio.run(security_alerts.check(tracker, Events()))
 
     assert len(filed) == 1 and tracker.created[0].title.startswith("Dependency")
+    with db.session() as conn:
+        [daily] = [source for source in scheduled.coverage(conn) if source.name == "security alerts"]
+    assert daily.passed is False and daily.interval_seconds == security_alerts.EVERY_SECONDS
     # An outage is no grant of the sysadmin's: logged, unmarked, and read again the next day.
     [(said, mark)] = _marks(caplog)
     assert mark == "outside" and "502" in said and "The next day's read tries again" in said

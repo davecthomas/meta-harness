@@ -4,9 +4,11 @@ it: the site's own for an API token, Atlassian's gateway for a service account's
 import logging
 
 import httpx
+import psycopg
 import pytest
 
-from meta_harness import problems
+from meta_harness import migrations, problems
+from meta_harness.health import scheduled
 from meta_harness.trackers import accounts, github, jira, own
 from datetime import datetime, timedelta
 
@@ -405,6 +407,36 @@ async def test_the_pass_checks_at_start_then_each_hour_or_soon_after_a_save_of_t
     monkeypatch.setattr(accounts, "_last", [accounts._last[0] - accounts.CHECK_SECONDS])
     await accounts.turn(Planner(), Events())
     assert len(asked) == 3
+
+
+@pytest.mark.db
+async def test_removing_a_tracker_ends_its_deadlines_but_a_missing_adapter_does_not(
+    checks: object, conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    migrations.apply(conn)
+    await accounts.check(Planner(jira=TrackerError("Jira did not answer")))
+    await accounts.check(Planner())
+    assert "tracker sign-in check:jira" in {check.name for check in scheduled.coverage(conn)}
+    monkeypatch.setattr(accounts.registry, "document", lambda: {"trackers": {}})
+    await accounts.check(Planner())
+    assert "tracker sign-in check:jira" not in {check.name for check in scheduled.coverage(conn)}
+
+
+@pytest.mark.db
+async def test_a_tick_between_sign_in_checks_is_not_a_success(checks: object, conn: psycopg.Connection) -> None:
+    migrations.apply(conn)
+    events = Events()
+    await accounts.turn(Planner(jira=TrackerError("Jira did not answer"), github=Login()), events)
+    [failed] = [source for source in scheduled.coverage(conn) if source.name.startswith("tracker sign-in check:")]
+    assert failed.name == "tracker sign-in check:jira"
+    assert failed.passed is False and failed.interval_seconds == accounts.CHECK_SECONDS
+    good = Planner(jira=Login())
+    await accounts.turn(good, events)
+    assert failed in scheduled.coverage(conn)
+    accounts.saved("trackers")
+    await accounts.turn(good, events)
+    [passed] = [source for source in scheduled.coverage(conn) if source.name == failed.name]
+    assert passed.passed is True and passed.failures == 0
 
 
 async def test_a_check_that_could_not_run_is_tried_again_at_the_next_look(checks, monkeypatch):

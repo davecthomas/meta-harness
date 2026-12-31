@@ -725,6 +725,55 @@ def test_the_platform_stack_lets_the_deploy_account_apply_it():
         assert f'"{role}"' in platform, role
 
 
+def test_only_the_deploy_account_can_configure_the_independent_health_alerts() -> None:
+    grants = _stack_blocks("google_project_iam_member")
+    assert {
+        address: re.findall(r'"(roles/monitoring\.[^"]+)"', body)
+        for address, body in grants.items()
+        if '"roles/monitoring.' in body
+    } == {
+        "google_project_iam_member.vm": ["roles/monitoring.metricWriter"],
+        "google_project_iam_member.server": ["roles/monitoring.metricWriter"],
+        "google_project_iam_member.deploy": [
+            "roles/monitoring.alertPolicyEditor",
+            "roles/monitoring.notificationChannelEditor",
+        ],
+    }
+    assert 'member  = "serviceAccount:${local.deploy_sa}"' in grants["google_project_iam_member.deploy"]
+
+
+def test_the_deploy_can_configure_the_default_bucket_and_the_two_edge_log_views() -> None:
+    """Cloud Logging checks the parent bucket at creation and the named view on later deploys."""
+    platform = (ROOT / "deploy" / "terraform" / "platform" / "main.tf").read_text()
+    assert 'log_bucket     = "projects/${var.project}/locations/global/buckets/_Default"' in platform
+    grant = _stack_blocks("google_project_iam_member")["google_project_iam_member.deploy_edge_log_views"]
+    assert 'member  = "serviceAccount:${local.deploy_sa}"' in grant
+    assert 'role    = "roles/logging.configWriter"' in grant
+    condition = re.search(r"condition \{.*?expression\s*=\s*<<-EOT\n(.*?)\n\s*EOT", grant, re.S)
+    assert condition
+    assert " ".join(condition[1].split()) == (
+        'resource.name == "${local.log_bucket}" || '
+        'resource.name == "${local.log_bucket}/views/mh-edge-measurements" || '
+        'resource.name == "${local.log_bucket}/views/mh-edge-requests"'
+    )
+
+
+def test_the_deploy_and_vm_cannot_read_project_wide_logs() -> None:
+    """Only the edge reads project logs, for the console's Logs page."""
+    grants = _stack_blocks("google_project_iam_member")
+    assert {
+        address: re.findall(r'"(roles/logging\.[^"]+)"', body)
+        for address, body in grants.items()
+        if '"roles/logging.' in body
+    } == {
+        "google_project_iam_member.vm": ["roles/logging.logWriter"],
+        "google_project_iam_member.server": ["roles/logging.logWriter"],
+        "google_project_iam_member.deploy_edge_log_views": ["roles/logging.configWriter"],
+        "google_project_iam_member.edge_reads_logs": ["roles/logging.viewer"],
+    }
+    assert 'member  = "serviceAccount:${local.edge_sa}"' in grants["google_project_iam_member.edge_reads_logs"]
+
+
 def test_the_vm_works_out_its_run_slots_from_its_own_memory():
     """The machine type in variables.tf is the one edit a resize needs: boot writes MH_MAX_SANDBOXES from
     capacity.py's rule, and no file names a count of runs that would go stale when the machine changes."""

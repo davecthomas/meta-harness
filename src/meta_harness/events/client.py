@@ -140,8 +140,8 @@ class EventClient:
         self._outbox: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=OUTBOX_LIMIT)
         self._sender: threading.Thread | None = None
         self._stop = threading.Event()
-        self._idle = threading.Event()
-        self._idle.set()
+        self._drained = threading.Condition()
+        self._pending = 0
         self.dropped = 0
         self.rejected = 0
         self._lost = _Lost()
@@ -174,10 +174,11 @@ class EventClient:
         event = new_event(event_type, fields.pop("source", self.source), payload, **fields)
         kept.recorded(event_type)
         passes.recorded(event)
-        self._start_sender()
         try:
-            self._idle.clear()
-            self._outbox.put_nowait(event)
+            with self._drained:
+                self._start_sender()
+                self._outbox.put_nowait(event)
+                self._pending += 1
         except queue.Full:
             self.dropped += 1
             self._lose([event])
@@ -187,14 +188,9 @@ class EventClient:
         return event["event_id"]
 
     def flush(self, timeout: float = 10.0) -> bool:
-        """Wait until the outbox is empty. True when it emptied within the timeout."""
-        if self._outbox.empty() and self._idle.is_set():
-            return True
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if self._outbox.empty() and self._idle.wait(0.05):
-                return True
-        return False
+        """Wait for queued events and in-flight sends, including retries, to finish."""
+        with self._drained:
+            return self._drained.wait_for(lambda: self._pending == 0, timeout)
 
     def close(self, timeout: float = 10.0) -> None:
         """Sends what the outbox holds, then stops the sender and waits for it to end. Once this returns, the
@@ -215,12 +211,17 @@ class EventClient:
         while not self._stop.is_set():
             batch = self._next_batch()
             if not batch:
-                self._idle.set()
                 continue
+            # A partial rejection consumes the batch in place, including across retries.
+            queued = len(batch)
             while not self._stop.is_set():
                 try:
                     self._send(batch)
                     self._tell_lost()
+                    with self._drained:
+                        self._pending -= queued
+                        if not self._pending:
+                            self._drained.notify_all()
                     backoff = 0.5
                     break
                 except (remote.Unreachable, remote.Refused) as err:
@@ -234,8 +235,6 @@ class EventClient:
                     # A close ends this wait at once.
                     self._stop.wait(backoff)
                     backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
-            if self._outbox.empty():
-                self._idle.set()
 
     def _next_batch(self) -> list[dict[str, Any]]:
         try:

@@ -2239,8 +2239,7 @@ class GitHub:
         logged with what to do, and the other kind is still read: an installation may hold one grant and not the other.
 
         Raises:
-            AlertsPartlyRead: A kind could not be read for another reason, as an outage. It carries every such error
-                and the alerts of the kinds that were read.
+            AlertsPartlyRead: A read failed, including a denied read. It carries each error and any alerts read.
         """
         found: list[dict[str, Any]] = []
         failed: list[tuple[str, CodeHostError]] = []
@@ -2279,7 +2278,6 @@ class GitHub:
                         err,
                         extra={"problem": "setup", "fix_at": err.fix_at},
                     )
-                    continue
                 failed.append((kind, err))
                 continue
             for alert in alerts or []:

@@ -49,8 +49,9 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
         after = int(row[0]) if row else 0
         settled = reading.settled(events.read(after, PAGE, event_type=EVENT).get("events") or [], now)
         with conn.transaction():
-            for event, _ in settled:
-                _record(conn, event)
+            for event, at in settled:
+                if at is not None:
+                    _record(conn, event, at)
             if settled:
                 conn.execute(
                     "UPDATE planner.health_cursor SET deploy_position = %s WHERE id = 1",
@@ -62,11 +63,10 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
     return read
 
 
-def _record(conn: psycopg.Connection, event: dict[str, Any]) -> None:
+def _record(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> None:
     payload = event.get("payload") or {}
-    at = reading.at(event)
     deploy_id = str(payload.get("deploy_id") or "")
-    if at is None or not deploy_id:
+    if not deploy_id:
         return
     commit, outcome = str(payload.get("commit") or ""), str(payload.get("outcome") or "")
     if payload.get("state") == STARTED:
@@ -101,10 +101,10 @@ def windows(conn: psycopg.Connection, since: datetime) -> list[Window]:
 
 
 def inside(sighting: rules.Sighting, found: list[Window]) -> bool:
-    """Whether a deploy may have caused the sighting: all of it falls inside one window. Records the reporter held
-    count from when it began holding them until it sent them."""
+    """Whether the sighting overlaps a restart. Earlier records in a batch cannot be split across a window,
+    so exclude their whole interval. The final record has its own sighting and is judged at its own time."""
     last = sighting.until or sighting.at
-    return any(w.start <= sighting.at and last <= w.end for w in found)
+    return any(sighting.at <= w.end and last >= w.start for w in found)
 
 
 def outside(sightings: list[rules.Sighting], found: list[Window]) -> list[rules.Sighting]:

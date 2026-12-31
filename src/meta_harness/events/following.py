@@ -27,6 +27,7 @@ from typing import Any, Protocol
 from meta_harness import errors, kept, passes
 from meta_harness.events import types
 from meta_harness.events.client import Events
+from meta_harness.health import scheduled
 
 log = logging.getLogger("meta_harness.events.following")
 
@@ -47,6 +48,7 @@ REMEMBERED = 2 * BACK
 # How often a service checks that an event it records comes back, and how long it waits for one.
 CHECK_SECONDS = 60.0
 CHECK_WAIT_SECONDS = 30.0
+CHECK_NAME = "events check"
 PING = "debug_ping"
 
 
@@ -169,7 +171,7 @@ class Follower:
         if (back := self._sent.get(event_id)) is not None:
             back.set()
 
-    async def check(self, events: Events) -> None:
+    async def check(self, events: Events, result: scheduled.Result | None = None) -> None:
         """Records one event through the service's own client and waits for it to come back on the stream, so a break
         anywhere between the two is a problem System health lists. Keeps what it found (`last_check`)."""
         global _checked
@@ -184,6 +186,8 @@ class Follower:
             await asyncio.wait_for(back.wait(), CHECK_WAIT_SECONDS)
         except TimeoutError:
             _checked = Check(at, None)
+            if result is not None:
+                result.passed = False
             log.error(
                 "an event the %s sent did not come back in %.0f seconds, so the %s may act late on what changes. To "
                 "fix: check that the event service runs, and read its log",
@@ -203,6 +207,13 @@ def start(service: str, events: Events, stream: Stream) -> list[asyncio.Task[Any
     comes back. Returns their tasks, which the service ends as it stops. events: the service's own client, which
     records the check's event."""
     follower = Follower(service, stream)
+    # The first turn may wait for the stream to open as well as for the ping to come back.
+    probe = scheduled.Check(service, CHECK_NAME, CHECK_SECONDS, 2 * CHECK_WAIT_SECONDS)
+
+    async def check() -> None:
+        async with probe.observe() as result:
+            await follower.check(events, result)
+
     return [
         passes.every(
             "following events",
@@ -212,9 +223,9 @@ def start(service: str, events: Events, stream: Stream) -> list[asyncio.Task[Any
             why="It is what hears the events.",
         ),
         passes.every(
-            "events check",
-            CHECK_SECONDS,
-            lambda: follower.check(events),
+            CHECK_NAME,
+            probe.seconds,
+            check,
             everywhere=True,
             why="It is what checks that an event arrives.",
         ),

@@ -15,6 +15,7 @@ from meta_harness import db, kept, migrations, passes, problems, remote
 from meta_harness.events import following, types
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.following import Follower
+from meta_harness.health import scheduled
 
 from .test_event_service import _free_port, _parsed, _Server, _wait_for
 
@@ -327,6 +328,25 @@ def test_the_two_passes_that_follow_the_log_run_in_every_copy_and_say_why_no_eve
         ("events check", True),
     ]
     assert all(said["why"] for *_, said in started)
+
+
+@pytest.mark.db
+async def test_a_timeout_records_a_failed_run_without_sending_an_event_about_it(
+    migrated: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turns: dict[str, Any] = {}
+    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, **kwargs: turns.update({name: turn}))
+    monkeypatch.setattr(following, "CHECK_WAIT_SECONDS", 0.01)
+    service = str(uuid.uuid4())
+    sends = Sends()
+    following.start(service, sends, Log())
+    await turns["events check"]()
+
+    with db.session() as conn:
+        [result] = [check for check in scheduled.coverage(conn) if check.service == service]
+    assert result.passed is False and result.failures == 1
+    assert result.interval_seconds == following.CHECK_SECONDS
+    assert sends.sent == [("debug_ping", {"n": 1, "note": f"events check: {service}"})]
 
 
 @pytest.mark.db
