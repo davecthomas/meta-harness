@@ -25,9 +25,9 @@ def _id(value: str) -> str:
     return sha256(value.encode()).hexdigest()[:32]
 
 
-def _asks(rows: list[dict], mode: str) -> list[str]:
-    """Count what Needs you would actually show, including its grouping and suppression."""
-    return sorted(f"{ask['action']}:{_id(ask['signature'])}" for ask in actions.for_health(rows, mode))
+def _ask(ask: dict[str, Any]) -> str:
+    """Match the grouped request across the two readers without retaining its text."""
+    return f"{ask['action']}:{_id(ask['signature'])}"
 
 
 def _readers(inputs: "Inputs", records: dict[str, Record], mode: str) -> dict[str, Any]:
@@ -77,22 +77,50 @@ def _readers(inputs: "Inputs", records: dict[str, Record], mode: str) -> dict[st
                 proposed=None,
             )
         )
+    live = Counter(_ask(ask) for ask in actions.for_health(list(inputs.rows.values()), mode))
+    trial = actions.for_health(proposed, mode)
+    projected = Counter(_ask(ask) for ask in trial)
+    # Count only live requests with a matching, episode-specific approval. A proposed
+    # settings change or a generic request to check Health proves no such requirement.
+    approvals = {
+        _ask(ask): ask["selection"][0]["episode"]
+        for ask in trial
+        if ask["action"] in ("file_health_issue", actions.SEND_TO_SELF_HEALING)
+        and live[_ask(ask)] == projected[_ask(ask)] == 1
+    }
     return {
         "current_attention": len(causes.grouped(attention)),
         "proposed_attention": len(causes.grouped(proposed)),
-        "current": _asks(list(inputs.rows.values()), mode),
-        "proposed": _asks(proposed, mode),
+        "current": sorted(live.elements()),
+        "proposed": sorted(projected.elements()),
+        "approvals": approvals,
         "differences": sorted(differences, key=lambda d: d["scope"]),
     }
 
 
-def _blocks(conn: psycopg.Connection, records: dict[str, Record], now: datetime) -> dict[str, Any] | None:
+def _overdue(inputs: "Inputs") -> dict[str, str] | None:
+    """Count each overdue recheck of a failed run once, even when the missed deadline breaks coverage."""
+    overdue = None
+    for key, signal in inputs.signals.items():
+        check = signal.evidence
+        if (
+            check.kind not in ("scheduled", "event")
+            or check.retired_at
+            or not check.checked_at
+            or check.passed is not False
+        ):
+            continue
+        if overdue is None:
+            overdue = {}
+        if check.missed:
+            overdue[_id(key)] = check.valid_until.astimezone(UTC).isoformat()
+    return overdue
+
+
+def _blocks(snapshot: list[impact_feed.Block], records: dict[str, Record]) -> dict[str, Any]:
     """Check the independent task snapshot, including blocks missing from the decision inputs."""
-    at, facts = decision_store.owner(conn, impact_feed.SOURCE, now)
-    if not at:
-        return None
     blocks = {}
-    for block in impact_feed.BLOCKS.validate_python(facts):
+    for block in snapshot:
         item = records.get(block.key)
         detected = bool(
             item
@@ -106,28 +134,72 @@ def _blocks(conn: psycopg.Connection, records: dict[str, Record], now: datetime)
     return blocks
 
 
-def _next_failed(conn: psycopg.Connection, item: Record, expired: datetime, now: datetime) -> bool | None:
+def _next_run(
+    conn: psycopg.Connection, item: Record, expired: datetime, through: datetime
+) -> tuple[bool, datetime] | None:
     """A single failed run may only start Watching. Check the first actual run, not its priority."""
     row = conn.execute(
         "SELECT passed, ended_at, missed FROM planner.health_check_run WHERE service = %s AND name = %s "
         "AND started_at > %s AND started_at <= %s ORDER BY started_at, id LIMIT 1",
-        (item.source, item.key.split(":", 2)[-1], expired, now),
+        (item.source, item.key.split(":", 2)[-1], expired, through),
     ).fetchone()
-    return not row[0] if row and row[0] is not None and row[1] and row[1] <= now and row[2] == 0 else None
+    if row and row[0] is not None and row[1] and expired < row[1] <= through and row[2] == 0:
+        return row[0], row[1]
+    return None
 
 
-def _edge_failure(settled: policy.RouteEvidence, expired: datetime) -> bool:
-    """Use the occurrence time rather than crediting or discarding a whole boundary minute."""
-    return any(
-        at and expired < at <= expired + DAY and at < settled.end
-        for minute in settled.minutes
-        if minute.slow or minute.failures
-        for at in (minute.first_slow, minute.last_slow, minute.last_failure)
+def _occurrence(
+    item: Record, evidence: policy.SignalEvidence, blocks: list[impact_feed.Block], expired: datetime, through: datetime
+) -> datetime | None:
+    """A pass can receive several failures at once. Use the first eligible one, not just the latest."""
+    times = [failure.at for failure in policy._history(evidence)]
+    if item.blocked:
+        times.extend(block.blocked_at for block in blocks if block.key == item.key and block.task_id in item.blocked)
+    # The task snapshot's check time is not the time the task became blocked.
+    if item.kind != "impact" and item.decision.last_failure:
+        times.append(item.decision.last_failure)
+    return min((at for at in times if expired < at <= through), default=None)
+
+
+def _edge_occurrence(settled: policy.RouteEvidence, expired: datetime, through: datetime) -> datetime | None:
+    """A slow read or an availability failure can end a route's recovery."""
+    return min(
+        (
+            at
+            for minute in settled.minutes
+            if minute.slow or minute.failures
+            for at in (minute.first_slow, minute.last_slow, minute.last_failure)
+            if at and expired < at <= through
+        ),
+        default=None,
     )
 
 
+def _signal_end(item: Record, evidence: policy.SignalEvidence, through: datetime, now: datetime) -> datetime | None:
+    """A fresh deadline alone does not bridge a hole in a continuous report feed."""
+    if now >= evidence.valid_until or evidence.missed or evidence.retired_at:
+        return None
+    if item.kind in rules.KINDS and evidence.since > through:
+        return None
+    end = min(now, evidence.end)
+    if item.kind == "impact":
+        return min(end, evidence.checked_at) if evidence.checked_at else None
+    if evidence.quiet_through:
+        # The edge's availability feed uses the same exclusive minute end as latency.
+        boundary = evidence.quiet_through
+        if item.source == "edge":
+            boundary -= timedelta.resolution
+        return min(end, boundary)
+    return end
+
+
 def _follow(
-    conn: psycopg.Connection, inputs: "Inputs", records: dict[str, Record], now: datetime, continuous: bool
+    conn: psycopg.Connection,
+    inputs: "Inputs",
+    records: dict[str, Record],
+    blocks: list[impact_feed.Block],
+    now: datetime,
+    continuous: bool,
 ) -> None:
     """Count a new episode by observation time, but wait for settled evidence through each horizon."""
     if not continuous:
@@ -149,24 +221,35 @@ def _follow(
         through = case["through_at"]
         returned, failed, edge = case["returned_at"], case["next_failed"], case["edge_failure"]
         end = None
+        occurrence = None
         if item and item.decision.version == case["version"] and item.kind == case["kind"]:
             if item.kind == "latency":
                 pair = inputs.routes.get(item.key.removeprefix("GET "))
-                if pair and pair[1].settled and pair[1].since <= through and now < pair[1].valid_until:
+                if (
+                    pair
+                    and pair[1].settled
+                    and pair[1].since <= through + timedelta.resolution
+                    and now < pair[1].valid_until
+                ):
                     settled = pair[1]
-                    end = settled.end
-                    if end >= expired + DAY:
-                        edge = _edge_failure(settled, expired)
+                    # Edge minutes exclude their upper bound. The return window includes its last instant.
+                    end = min(now, settled.end - timedelta.resolution, expired + DAY)
+                    occurrence = _edge_occurrence(settled, expired, end)
+                    edge = edge or occurrence is not None
             elif signal := inputs.signals.get(item.key):
                 evidence = signal.evidence
-                # A fresh deadline alone does not bridge a hole in a continuous report feed.
-                covered = item.kind not in rules.KINDS or evidence.since <= through
-                if covered and now < evidence.valid_until and not evidence.missed:
-                    end = evidence.end
+                end = _signal_end(item, evidence, through, now)
+                if end:
+                    if item.episode != case["episode"]:
+                        occurrence = _occurrence(item, evidence, blocks, expired, min(end, expired + DAY))
                     if item.kind == "scheduled" and failed is None and (evidence.checked_at or expired) > expired:
-                        failed = _next_failed(conn, item, expired, now)
-            if item.episode != case["episode"] and not returned:
-                returned = now
+                        if run := _next_run(conn, item, expired, end):
+                            passed, at = run
+                            failed = not passed
+                            if failed and at <= expired + DAY and (not occurrence or at < occurrence):
+                                occurrence = at
+            if item.episode != case["episode"] and occurrence and (not returned or occurrence < returned):
+                returned = occurrence
         if end:
             through = max(through, min(now, end, expired + DAY))
         finished = not end or (through >= expired + DAY and (case["kind"] != "scheduled" or failed is not None))
@@ -175,6 +258,7 @@ def _follow(
             or through != case["through_at"]
             or returned != case["returned_at"]
             or failed != case["next_failed"]
+            or edge != case["edge_failure"]
         ):
             updates.append((through, returned, failed, edge, finished, case["episode"]))
     if updates:
@@ -213,7 +297,10 @@ def observe(
         mode = saved[0] if saved else None
     current = {r.key: r for r in records}
     facts = _readers(inputs, current, mode) if mode else {}
-    facts["blocks"] = _blocks(conn, current, now)
+    checked_at, snapshot = decision_store.owner(conn, impact_feed.SOURCE, now)
+    blocks = impact_feed.BLOCKS.validate_python(snapshot) if checked_at else []
+    facts["blocks"] = _blocks(blocks, current) if checked_at else None
+    facts["overdue_rechecks"] = _overdue(inputs)
     nearby = last if last and now - last[1] < STALL else None
     if (
         nearby
@@ -231,15 +318,16 @@ def observe(
             "VALUES (%s,%s,%s,%s,%s)",
             (GENERATION, now, now, complete, Jsonb(facts)),
         )
-    _follow(conn, inputs, current, now, bool(nearby and nearby[2] and complete))
+    _follow(conn, inputs, current, blocks, now, bool(nearby and nearby[2] and complete))
     if complete:
         for item in records:
             prior = previous.get(item.key)
             if item.decision.status == "expired" and prior and prior.decision.status in ("active", "watching"):
+                expired = item.decision.end
                 conn.execute(
                     "INSERT INTO planner.health_followup (episode,generation,scope,version,kind,expired_at,through_at) "
                     "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                    (item.episode, GENERATION, _id(item.key), item.decision.version, item.kind, now, now),
+                    (item.episode, GENERATION, _id(item.key), item.decision.version, item.kind, expired, expired),
                 )
     keep = now - 30 * DAY
     conn.execute("DELETE FROM planner.health_comparison WHERE sampled_at < %s", (keep,))
@@ -258,7 +346,7 @@ def _returns(conn: psycopg.Connection) -> dict[str, dict[str, int]]:
         eligible = [delay for elapsed, delay, *_ in rows if elapsed >= limit]
         results[name] = {
             "complete": len(eligible),
-            "returned": sum(delay is not None and delay <= limit for delay in eligible),
+            "returned": sum(delay is not None and timedelta() < delay <= limit for delay in eligible),
         }
     next_runs = [failed for _, _, failed, _, _ in rows if failed is not None]
     routes = [edge for elapsed, _, _, kind, edge in rows if kind == "latency" and elapsed >= DAY]
@@ -286,7 +374,8 @@ def report(conn: psycopg.Connection) -> dict[str, Any]:
     """Read the retained comparison. Daily attention is the last sample; waits are observed ask-seconds.
 
     Count distinct requests and blockers per UTC day. Neither a stalled pass nor incomplete inputs
-    supply waiting time. No input here attests to who acted or what else they could have done.
+    supply waiting time. Authority counts confirmed approvals only. Recovery covers scheduled
+    rechecks after a failure, not the separate deadlines for tracker retries and repair starts.
     """
     with conn.cursor(row_factory=dict_row) as cur:
         spans = cur.execute(
@@ -297,9 +386,17 @@ def report(conn: psycopg.Connection) -> dict[str, Any]:
         ).fetchall()
     daily = {}
     detected = set()
+    approvals = set()
+    overdue: set[tuple[str, str]] | None = None
     for span in spans:
         start, end = span["started_at"].astimezone(UTC), span["sampled_at"]
         facts = span["facts"]
+        if span["complete"]:
+            approvals.update(facts.get("approvals", {}).items())
+        if facts.get("overdue_rechecks") is not None:
+            if overdue is None:
+                overdue = set()
+            overdue.update(facts["overdue_rechecks"].items())
         day = _day(daily, start)
         if span["complete"] and span["next_complete"] and span["following"] - end < STALL:
             end = span["following"]
@@ -344,8 +441,10 @@ def report(conn: psycopg.Connection) -> dict[str, Any]:
         "daily": daily,
         "audit": spans,
         "returns": _returns(conn),
+        # Disappearing from the list proves neither recovery before the first human
+        # action nor that a safe automatic alternative was available at the time.
         "resolved_before_action": None,
-        "required_authority": None,
+        "required_authority": len(approvals) or None,
         "avoidable": None,
-        "overdue_recovery": None,
+        "overdue_recovery": len(overdue) if overdue is not None else None,
     }

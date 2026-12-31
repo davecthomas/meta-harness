@@ -7,7 +7,17 @@ import psycopg
 import pytest
 
 from meta_harness import migrations
-from meta_harness.health import comparison, decision_store, decisions, impact_feed, latency, policy, service
+from meta_harness.health import (
+    comparison,
+    decision_store,
+    decisions,
+    deploys,
+    impact_feed,
+    latency,
+    policy,
+    rules,
+    service,
+)
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
@@ -103,6 +113,49 @@ def test_no_saved_mode_is_unknown_not_zero_requests(trial: psycopg.Connection) -
     assert day["missing_mode"] and day["current_asks"] is None and day["removed_asks"] is None
 
 
+def test_count_confirmed_live_approvals_once_per_episode(trial: psycopg.Connection) -> None:
+    comparison.observe(trial, FOUND, [ITEM], {}, NOW, True, mode="ask")
+    comparison.observe(trial, FOUND, [ITEM], {}, NOW + MINUTE, True, mode="ask")
+    comparison.observe(trial, EMPTY, [EXPIRED], {ITEM.key: ITEM}, NOW + 2 * MINUTE, True, mode="ask")
+    report = comparison.report(trial)
+    assert report["required_authority"] == 1
+    assert report["resolved_before_action"] is report["avoidable"] is None
+    assert report["overdue_recovery"] is None
+    assert "private" not in str(report)
+
+
+def test_an_automatic_step_is_not_proof_that_an_ask_was_avoidable(trial: psycopg.Connection) -> None:
+    attempted = replace(FOUND, rows={ITEM.signature: {**ROW, "filing_error": "private failure"}})
+    automatic = replace(ITEM, step=decisions.Step("muxxy", "file", "confirmed"))
+    comparison.observe(trial, attempted, [automatic], {}, NOW, True, mode="automatic")
+    report = comparison.report(trial)
+    assert report["daily"][NOW.date()]["removed_asks"] == 1
+    assert report["required_authority"] is report["avoidable"] is None
+
+
+def test_overdue_rechecks_count_failed_runs_not_missed_healthy_checks_or_samples(trial: psycopg.Connection) -> None:
+    check = policy.SignalEvidence("scheduled", NOW, NOW, NOW + MINUTE, checked_at=NOW, passed=False)
+    key = "check:planner:private-job"
+    inputs = replace(EMPTY, signals={key: service.Signal("planner", check)})
+    comparison.observe(trial, inputs, [], {}, NOW, True, mode="off")
+    assert comparison.report(trial)["overdue_recovery"] == 0
+    late = replace(check, end=NOW + MINUTE, missed=1)
+    overdue = replace(
+        EMPTY,
+        signals={
+            key: service.Signal("planner", late),
+            "other": service.Signal("planner", replace(late, passed=True)),
+            "no-result": service.Signal("planner", replace(late, passed=None, checked_at=None)),
+        },
+    )
+    comparison.observe(trial, overdue, [], {}, NOW + MINUTE, False, mode="off")
+    comparison.observe(trial, overdue, [], {}, NOW + 2 * MINUTE, False, mode="off")
+    comparison.observe(trial, EMPTY, [], {}, NOW + 3 * MINUTE, True, mode="off")
+    report = comparison.report(trial)
+    assert report["overdue_recovery"] == 1
+    assert "private" not in str(report)
+
+
 def test_replays_do_not_inflate_waits_and_a_stall_adds_no_time(trial: psycopg.Connection) -> None:
     comparison.observe(trial, FOUND, [ITEM], {}, NOW, True, mode="ask")
     comparison.observe(trial, FOUND, [ITEM], {}, NOW + MINUTE, True, mode="ask")
@@ -158,7 +211,15 @@ def test_a_return_requires_the_whole_window_even_if_already_seen(trial: psycopg.
     comparison.observe(trial, EMPTY, [EXPIRED], {ITEM.key: ITEM}, NOW, True, mode="off")
     end = NOW + hours * HOUR
     returned = decisions.result(
-        ITEM.key, "planner", "defect", ITEM.decision, EXPIRED, end, end + MINUTE, row={}, filing="off"
+        ITEM.key,
+        "planner",
+        "defect",
+        replace(ITEM.decision, last_failure=end),
+        EXPIRED,
+        end,
+        end + MINUTE,
+        row={},
+        filing="off",
     )
     # Seed the unchanged, complete interval up to the last minute of this horizon.
     trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (end - MINUTE,))
@@ -169,6 +230,76 @@ def test_a_return_requires_the_whole_window_even_if_already_seen(trial: psycopg.
     inputs = replace(EMPTY, signals={ITEM.key: service.Signal("planner", replace(evidence, end=end))})
     comparison.observe(trial, inputs, [returned], {ITEM.key: returned}, end + timedelta(seconds=30), True, mode="off")
     assert comparison.report(trial)["returns"][f"{hours}h"] == {"complete": 1, "returned": 1}
+
+
+@pytest.mark.parametrize(("minutes", "count"), [(-1, 0), (0, 0), (59, 1), (60, 1), (61, 0)])
+def test_late_batch_uses_first_new_occurrence_and_settled_time(
+    trial: psycopg.Connection, minutes: int, count: int
+) -> None:
+    # The expiry pass ran a minute behind its evidence. Both clocks start at the saved expiry.
+    expired = replace(EXPIRED, decision=replace(EXPIRED.decision, reset=NOW))
+    comparison.observe(trial, EMPTY, [expired], {ITEM.key: ITEM}, NOW + MINUTE, True, mode="off")
+    received = NOW + 61 * MINUTE
+    trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (received - MINUTE,))
+    evidence = policy.SignalEvidence(
+        "defect",
+        received,
+        NOW - 24 * HOUR,
+        received + HOUR,
+        failures=(
+            policy.Occurrence(NOW - MINUTE, "old"),
+            policy.Occurrence(NOW + MINUTE, "old"),
+            policy.Occurrence(NOW + 2 * MINUTE, "deploy"),
+            policy.Occurrence(NOW + minutes * MINUTE, "first"),
+            policy.Occurrence(received, "latest"),
+        ),
+        excluded=(deploys.Window(NOW + 2 * MINUTE, NOW + 3 * MINUTE),),
+        quiet_through=NOW + 59 * MINUTE,
+    )
+    inputs = replace(EMPTY, signals={ITEM.key: service.Signal("planner", evidence)})
+    previous = {ITEM.key: expired}
+    [returned] = service.evaluate(inputs, previous, rules.Lines(), "off", received)
+    assert returned.episode != expired.episode and returned.decision.last_failure == received
+    comparison.observe(trial, inputs, [returned], previous, received, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 0, "returned": 0}
+    settled = replace(evidence, quiet_through=received)
+    inputs = replace(inputs, signals={ITEM.key: service.Signal("planner", settled)})
+    comparison.observe(trial, inputs, [returned], {ITEM.key: returned}, received + MINUTE, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 1, "returned": count}
+
+
+def test_episode_change_alone_cannot_date_a_return(trial: psycopg.Connection) -> None:
+    comparison.observe(trial, EMPTY, [EXPIRED], {ITEM.key: ITEM}, NOW, True, mode="off")
+    trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (NOW + HOUR - MINUTE,))
+    evidence = policy.SignalEvidence("defect", NOW + HOUR, NOW - HOUR, NOW + 2 * HOUR)
+    inputs = replace(EMPTY, signals={ITEM.key: service.Signal("planner", evidence)})
+    returned = decisions.result(
+        ITEM.key, "planner", "defect", ITEM.decision, EXPIRED, NOW + HOUR, NOW + 2 * HOUR, row={}, filing="off"
+    )
+    comparison.observe(trial, inputs, [returned], {ITEM.key: EXPIRED}, NOW + HOUR, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 1, "returned": 0}
+
+
+@pytest.mark.parametrize(("minutes", "count"), [(0, 0), (59, 1), (61, 0)])
+def test_impact_uses_the_owner_block_time_not_snapshot_time(
+    trial: psycopg.Connection, minutes: int, count: int
+) -> None:
+    block = impact_feed.Block(
+        task_id="private-task", attempt=2, revision=3, cause="private-cause", blocked_at=NOW + minutes * MINUTE
+    )
+    expired = replace(EXPIRED, kind="impact", key=block.key)
+    comparison.observe(trial, EMPTY, [expired], {block.key: ITEM}, NOW, True, mode="off")
+    trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (NOW + HOUR,))
+    observed = NOW + 61 * MINUTE
+    decision_store.snapshot(trial, impact_feed.SOURCE, observed, [block.model_dump(mode="json")])
+    impact = policy.SignalEvidence(
+        "impact", observed, observed, observed + MINUTE, checked_at=observed, passed=False, blocked=(block.task_id,)
+    )
+    inputs = replace(EMPTY, signals={block.key: service.Signal(impact_feed.SOURCE, impact)})
+    previous = {block.key: expired}
+    records = service.evaluate(inputs, previous, rules.Lines(), "off", observed)
+    comparison.observe(trial, inputs, records, previous, observed, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 1, "returned": count}
 
 
 @pytest.mark.parametrize(("after", "complete"), [(MINUTE, False), (2 * MINUTE, True)])
@@ -214,10 +345,30 @@ def test_next_scheduled_run_is_not_the_latest_result(trial: psycopg.Connection) 
     assert comparison.report(trial)["returns"]["next_run"] == {"complete": 1, "failed": 1}
 
 
+def test_first_failed_run_can_precede_the_latest_check_by_a_horizon(trial: psycopg.Connection) -> None:
+    job = replace(EXPIRED, kind="scheduled", key="check:planner:private-job")
+    comparison.observe(trial, EMPTY, [job], {job.key: ITEM}, NOW, True, mode="off")
+    trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (NOW + HOUR,))
+    received = NOW + 61 * MINUTE
+    trial.execute(
+        "INSERT INTO planner.health_check_run(service,name,interval_seconds,timeout_seconds,started_at,ended_at,passed,missed) "
+        "VALUES ('planner','private-job',120,5,%s,%s,false,0), ('planner','private-job',120,5,%s,%s,false,0)",
+        (NOW + 58 * MINUTE, NOW + 59 * MINUTE, NOW + HOUR, received),
+    )
+    check = policy.SignalEvidence(
+        "scheduled", received, NOW + HOUR, received + HOUR, checked_at=received, passed=False, streak=2
+    )
+    inputs = replace(EMPTY, signals={job.key: service.Signal("planner", check)})
+    previous = {job.key: job}
+    records = service.evaluate(inputs, previous, rules.Lines(), "off", received)
+    comparison.observe(trial, inputs, records, previous, received, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 1, "returned": 1}
+
+
 @pytest.mark.parametrize(("seconds", "count"), [(1, 0), (2, 1)])
 def test_edge_followup_waits_for_settled_requests(trial: psycopg.Connection, seconds: int, count: int) -> None:
-    route = replace(EXPIRED, kind="latency", key="GET /private")
     expired = NOW + timedelta(seconds=1)
+    route = replace(EXPIRED, kind="latency", key="GET /private", decision=replace(EXPIRED.decision, end=expired))
     comparison.observe(trial, EMPTY, [route], {route.key: ITEM}, expired, True, mode="off")
     end = NOW + 24 * HOUR + MINUTE
     trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (end - MINUTE,))
@@ -230,3 +381,41 @@ def test_edge_followup_waits_for_settled_requests(trial: psycopg.Connection, sec
     inputs = replace(EMPTY, routes={"/private": (recent, replace(settled, end=end))})
     comparison.observe(trial, inputs, [route], {route.key: route}, end + MINUTE, True, mode="off")
     assert comparison.report(trial)["returns"]["edge_24h"] == {"complete": 1, "slow_or_failed": count}
+
+
+def test_slow_read_on_the_hour_needs_its_whole_minute_settled(trial: psycopg.Connection) -> None:
+    route = replace(EXPIRED, kind="latency", key="GET /private")
+    comparison.observe(trial, EMPTY, [route], {route.key: ITEM}, NOW, True, mode="off")
+    at = NOW + HOUR
+    trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (at,))
+    minute = latency.Minute(at, 1, 1, at, at, MINUTE)
+    recent = policy.RouteEvidence((minute,), NOW, at + MINUTE, at + HOUR, False, True)
+    settled = replace(recent, settled=True, minutes=(), end=at)
+    returned = decisions.result(
+        route.key, "edge", "latency", ITEM.decision, route, at + MINUTE, at + HOUR, row={}, filing="off"
+    )
+    inputs = replace(EMPTY, routes={"/private": (recent, settled)})
+    comparison.observe(trial, inputs, [returned], {route.key: route}, at + MINUTE, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 0, "returned": 0}
+    inputs = replace(EMPTY, routes={"/private": (recent, replace(recent, settled=True))})
+    comparison.observe(trial, inputs, [returned], {route.key: returned}, at + 2 * MINUTE, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 1, "returned": 1}
+
+
+def test_availability_waits_for_the_reconciled_edge_minute(trial: psycopg.Connection) -> None:
+    fault = replace(EXPIRED, source="edge", key="availability:GET /private")
+    comparison.observe(trial, EMPTY, [fault], {fault.key: ITEM}, NOW, True, mode="off")
+    at = NOW + HOUR
+    trial.execute("UPDATE planner.health_comparison SET sampled_at=%s", (at,))
+    evidence = policy.SignalEvidence(
+        "defect", at + MINUTE, NOW - 24 * HOUR, at + HOUR, failures=(policy.Occurrence(at),), quiet_through=at
+    )
+    inputs = replace(EMPTY, signals={fault.key: service.Signal("edge", evidence)})
+    previous = {fault.key: fault}
+    records = service.evaluate(inputs, previous, rules.Lines(), "off", at + MINUTE)
+    comparison.observe(trial, inputs, records, previous, at + MINUTE, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 0, "returned": 0}
+    settled = replace(evidence, quiet_through=at + MINUTE)
+    inputs = replace(EMPTY, signals={fault.key: service.Signal("edge", settled)})
+    comparison.observe(trial, inputs, records, {fault.key: records[0]}, at + 2 * MINUTE, True, mode="off")
+    assert comparison.report(trial)["returns"]["1h"] == {"complete": 1, "returned": 1}
