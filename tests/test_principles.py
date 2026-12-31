@@ -12,7 +12,10 @@ import dataclasses
 import functools
 import itertools
 import re
+import signal
+from collections.abc import Iterator
 from pathlib import Path
+from types import FrameType
 
 import pytest
 from source_strings import strings
@@ -22,9 +25,12 @@ from meta_harness.planner import actions
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-# The walk (_walk) takes about 45s on a free core, and the first test that reads it pays for it. Under
-# `pytest -n auto` on a busy runner it passed the 120s limit in pyproject.toml; the job's own limit still holds.
-pytestmark = pytest.mark.timeout(360)
+# The walk (_walk) is about 110s of work for one core, and the first test that reads it pays for it. So the limit here
+# counts the processor time a test used (stopped_by_its_own_work) and not the time that passed: with two runs on one
+# machine, the walk waited for a core past a limit of 360s with nothing wrong. A slower core needs more than 110s.
+WORK_SECONDS = 600
+# The time that passed still ends a test that waits, which uses no processor time. Nothing here waits.
+pytestmark = pytest.mark.timeout(1800)
 # Every test that reads the walk has this mark, so a parallel run gives them all to one worker, which walks once
 # (`--dist loadgroup` in pyproject.toml). One without it can start the same walk again in a second worker.
 reads_the_walk = pytest.mark.xdist_group("principles-walk")
@@ -111,6 +117,21 @@ FLIPS: dict[str, tuple] = {
         )
     },
 }
+
+
+@pytest.fixture(autouse=True)
+def stopped_by_its_own_work() -> Iterator[None]:
+    """Fails a test that goes on without end, where it is, once it has used WORK_SECONDS of processor time. How busy
+    the machine is does not count against it."""
+
+    def stop(signum: int, frame: FrameType | None) -> None:
+        pytest.fail(f"The test used more than {WORK_SECONDS}s of processor time.")
+
+    before = signal.signal(signal.SIGPROF, stop)
+    signal.setitimer(signal.ITIMER_PROF, WORK_SECONDS)
+    yield
+    signal.setitimer(signal.ITIMER_PROF, 0)
+    signal.signal(signal.SIGPROF, before)
 
 
 def _base():
