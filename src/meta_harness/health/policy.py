@@ -104,6 +104,7 @@ class SignalEvidence:
     A pass covers all failures in this scope through the check time. A partial retry or
     provider status change is not a passing check for the whole scope. A scheduled source
     supplies its next deadline including the timeout, and the streak from actual runs.
+    A source with delayed reports supplies quiet_through, the last time it can prove quiet.
     """
 
     kind: str
@@ -122,6 +123,7 @@ class SignalEvidence:
     excluded: tuple[deploys.Window, ...] = ()
     fixed_at: datetime | None = None
     retired_at: datetime | None = None
+    quiet_through: datetime | None = None
 
 
 CRITICAL = "critical"
@@ -412,12 +414,13 @@ class _Signal:
 
     def quiet(self, duration: timedelta) -> Decision | None:
         """Do not credit unreported time, including a gap before the current coverage began."""
-        start = deploys.covered_since(self.evidence.end, duration, self.evidence.excluded)
+        end = min(self.evidence.end, self.evidence.quiet_through or self.evidence.end)
+        start = deploys.covered_since(end, duration, self.evidence.excluded)
         if self.result.last_failure and self.result.last_failure > start:
             return None
         if self.evidence.since > start:
             return self.unknown()
-        return self.expired("quiet", self.evidence.end)
+        return self.expired("quiet", end)
 
 
 def _independent(failures: tuple[Occurrence, ...], start: datetime) -> tuple[Occurrence, ...]:

@@ -281,7 +281,7 @@ def gather(
     )
     routes = edge_collection.read(conn, now, retained=retained)
     unavailable = edge_collection.availability(conn, now)
-    for route, (recent, _) in routes.items():
+    for route, (recent, settled) in routes.items():
         key = f"availability:GET {route}"
         if route in unavailable or key in previous:
             signals[key] = Signal(
@@ -293,6 +293,7 @@ def gather(
                     recent.valid_until,
                     failures=unavailable.get(route, ()),
                     excluded=recent.excluded,
+                    quiet_through=settled.end if recent.available is not None else recent.since,
                 ),
             )
     signatures = {

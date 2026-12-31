@@ -12,7 +12,7 @@ import pytest
 from meta_harness import errors, migrations, remote
 from meta_harness.edge import log_coverage, logs, measurements, slow
 from meta_harness.health import edge_collection as edge
-from meta_harness.health import edge_logs
+from meta_harness.health import edge_logs, evidence, rules, service
 
 pytestmark = pytest.mark.db
 START = datetime(2026, 12, 1, tzinfo=UTC)
@@ -266,6 +266,23 @@ async def test_every_revision_counts_once_and_only_the_edge_times_the_read(
     assert conn.execute(
         "SELECT count(*) FROM planner.health_edge_record WHERE facts::text LIKE '%never-store%'"
     ).fetchone() == (0,)
+
+
+async def test_distinct_failed_requests_open_a_defect_before_they_can_prove_quiet(
+    conn: psycopg.Connection, history: Feeds
+) -> None:
+    first = pair(100, END - 3 * MINUTE, status=503)
+    history.add(first, first, pair(101, END - 2 * MINUTE, status=408))
+    await edge.collect(history)
+    inputs = evidence.gather(conn, END, {}, {})
+    key = f"availability:GET {TASKS}"
+    facts = inputs.signals[key].evidence
+    assert len(facts.failures) == 2
+    assert facts.quiet_through == START + 2 * MINUTE
+    results = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "automatic", END)}
+    assert results[key].decision.status == "active"
+    assert results[key].step.action == "recheck"
+    assert f"GET {TASKS}" not in results
 
 
 async def test_a_failure_after_the_latest_probe_vetoes_recovery(conn: psycopg.Connection, history: Feeds) -> None:

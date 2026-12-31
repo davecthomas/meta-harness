@@ -239,6 +239,16 @@ def test_overlapping_deploys_pause_quiet_expiry_only_once(kind: str) -> None:
     assert decide(replace(enough, since=END + SECOND), active, LINES, enough.end).status == "unknown"
 
 
+def test_provisional_time_cannot_expire_an_availability_failure() -> None:
+    failure = Occurrence(END - DAY, "request")
+    pending = replace(DEFECT, failures=(failure,), quiet_through=END - MINUTE)
+    watching = decide(pending, None, LINES, END)
+    assert watching.status == "watching"
+    settled = replace(pending, quiet_through=END)
+    expired = decide(settled, watching, LINES, END)
+    assert expired.status == "expired" and expired.reset == END
+
+
 def test_outage_needs_three_recent_final_failures_then_five_quiet_minutes_to_demote() -> None:
     two = replace(DEFECT, kind="outage", valid_until=END + DAY)
     assert decide(two, None, LINES, END).status == "watching"
