@@ -143,6 +143,7 @@ from meta_harness.planner import (
     goal_costs,
     intake,
     issue_repo,
+    issue_standing,
     goal_moves,
     goal_activity,
     goal_standing,
@@ -3794,7 +3795,10 @@ def create_app(
 
         def links() -> list[dict]:
             with app.state.pool.connection() as conn:
-                return store.links(conn, goal_id)
+                held = store.links(conn, goal_id)
+                runs = plans.planned_by(conn, goal_id, held)
+            # The planning run that planned each issue, which its task's page links. None when none is recorded.
+            return [{**link, "planning_run": runs.get(link["ref"])} for link in held]
 
         goal["issues"] = await asyncio.to_thread(links)
         goal["changes"] = await asyncio.to_thread(goal_changes.changes_of, goal_id)
@@ -4069,6 +4073,9 @@ def create_app(
         (a document's review, a planning run), placed by the same rules; empty without the goal."""
         with app.state.pool.connection() as conn:
             links = store.links(conn, goal_id)
+        # What moves each issue with no task next, for its card, reads these (issue_standing.py).
+        links = issue_standing.with_tries(goal, links) if goal else links
+        records = issue_standing.read(goal, links) if goal else None
         task_ids = [link["task_id"] for link in links if link["task_id"]]
         with inbound.reading("the goal's tasks", "Reload the page to try again"):
             # Every task of the goal, whether an issue holds it or not: the goal's own tasks show beside them.
@@ -4081,7 +4088,7 @@ def create_app(
             recorded = progress.pull_request_events(events, task_ids) if task_ids else []
             # The issues whose failed task outgrew one run and that a person may split now.
             outgrown = auto_split.offers_split(links, found, events) if task_ids else set()
-        rows = progress.issues_progress(links, found, recorded, outgrown, goal)
+        rows = progress.issues_progress(links, found, recorded, outgrown, goal, records)
         for row, link in zip(rows, links, strict=True):
             # When the card last changed, for an issue with no task (board.place gives one with a task its own).
             row["changed_at"] = link.get("last_seen_at")

@@ -167,7 +167,7 @@ def open_work(goal: dict[str, Any], link: dict[str, Any]) -> bool:
         return False
     if link.get("set_aside") or ready.set_aside(link, goal):
         return False
-    return not (splits.is_replaced(link) or (splits.was_split(link) and not link.get("run_anyway")))
+    return not splits.view(link)["replaced"]
 
 
 def open_waits(link: dict[str, Any], by_ref: Mapping[str, dict[str, Any]]) -> tuple[str, ...]:

@@ -45,6 +45,7 @@ from meta_harness.planner import (
     goal_moves,
     goal_standing,
     goal_types,
+    issue_standing,
     left_out,
     plan_pass,
     planning,
@@ -276,10 +277,10 @@ def _when(value: Any) -> datetime:
     return value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
 
 
-def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
+def stage(link: dict, task: dict | None, auto_merge: bool, standing: issue_standing.Standing | None = None) -> str:
     """Where an issue's work stands, and whether it waits on the operator, in words: a task's status alone
     does not say that a running task with a pull request is still being checked and reviewed by the
-    meta-harness itself, which no one need act on."""
+    meta-harness itself, which no one need act on. standing: what moves an issue with no task next (issue_standing.of)."""
     if link["state"] != "open":
         return "done: its issue is closed"
     if link.get("set_aside"):
@@ -290,11 +291,10 @@ def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
             "by itself once they are done. Nothing is needed from the operator"
         )
     if task is None:
-        if link.get("refused_reason"):
-            return "not started: refused. It waits on the operator"
-        if link.get("held_reason"):
-            return "not started: held. It waits on the operator"
-        return "not started yet. Nothing is needed from the operator"
+        if standing is None:
+            return "not started yet. Nothing is needed from the operator"
+        waits = standing.mover == issue_standing.PERSON
+        return f"not started: {standing.said['text']} {'It waits on the operator' if waits else 'Nothing is needed from the operator'}"
     status = task.get("status")
     if waits := shown.waits_on_person(task):
         return f"waits on the operator: {waits}"
@@ -349,15 +349,18 @@ def facts(
     acting: str = "",
     document: dict | None = None,
     standing: dict | None = None,
+    records: issue_standing.Records | None = None,
 ) -> dict[str, Any]:
     """What the planner's records say of the goal now, for an update to be written from. unstuck: what the
     supervisor and the planner did to unstick its work since the last update (supervisor/ledger.py). applied:
     the fix the planner applied itself to make the plan's latest version (suggestions.applied). acting: the
     plan's step Muxxy is taking itself at YOLO (yolo.acting), "" when none. document: the outcome of the goal's
     document review while it waits on its owner (`document_outcome`), None otherwise. standing: where the goal stands as
-    its page's banner says it (`_standing`), None for a caller that tells no update."""
+    its page's banner says it (`_standing`), None for a caller that tells no update. records: what the goal's records
+    say of its planning (issue_standing.read), for where each issue with no task stands."""
     by_id = {task["id"]: task for task in tasks}
     by_ref = {link["ref"]: link for link in links}
+    records = records or issue_standing.Records(by_ref)
     set_out = _left_out_by_plan(plan)
     planning_task = by_id.get(goal.get("plan_task_id") or "")
     issues = []
@@ -369,7 +372,9 @@ def facts(
                 "title": link.get("title") or link["ref"],
                 "state": link["state"],
                 "task": (task or {}).get("status"),
-                "where_it_stands": stage(link, task, bool(goal.get("auto_merge"))),
+                "where_it_stands": stage(
+                    link, task, bool(goal.get("auto_merge")), None if task else issue_standing.of(goal, link, records)
+                ),
                 "task_reason": capped((task or {}).get("status_reason") or "") or None,
                 "waiting_on_operator_for": shown.waits_on_person(task or {}) or None,
                 "pull_request": (task or {}).get("pr_url"),
@@ -841,7 +846,11 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     outcome, standing = await asyncio.gather(
         asyncio.to_thread(document_outcome, goal), asyncio.to_thread(_standing, goal, tasks_of_goal)
     )
-    found = facts(goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting, outcome, standing)
+    links = await asyncio.to_thread(issue_standing.with_tries, goal, links)
+    records = await asyncio.to_thread(issue_standing.read, goal, links)
+    found = facts(
+        goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting, outcome, standing, records
+    )
     # The issues the tracker would not assign to the person the goal names (assignees.py).
     if unassigned := await asyncio.to_thread(assignees.not_assigned, events, goal["id"], links):
         found["not_assigned"] = unassigned

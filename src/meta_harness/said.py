@@ -2632,8 +2632,8 @@ REVIEWING_HELD = STAGE_STANDING[("review", "works")]
 # (planner/issue_standing.py MOVERS): what its card's line says, then what comes after, which its panel adds.
 ISSUE_NEXT: dict[str, Kind] = {
     "planning": HELD_WATCHING["after_plan"],
-    "plan_ready": Kind("This issue's plan is ready.", "It runs once the plan is approved."),
-    "plan_first": Kind("This issue is not in the plan that waits for approval.", "It is planned after that one."),
+    "plan_ready": Kind("This issue's plan waits for a decision.", "It runs once the plan is approved."),
+    "plan_first": Kind("This issue is not in the plan that waits for a decision.", "It is planned after that one."),
     "choice": Kind("Some issues aren't ready.", "Planning starts after you choose which of them to include."),
     "start": Kind("Muxxy starts this issue next.", "Nothing is needed from you."),
     "issues": Kind("This issue waits on {issues}.", "It starts after that work is done."),
