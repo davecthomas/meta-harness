@@ -309,6 +309,8 @@ def unmoved(events: Any, states: Sequence[str] = ASKED) -> list[dict[str, str]]:
 
 def _repairs(refs: list[str]) -> set[str]:
     """A health move has to follow its own decision, not the generic move button."""
+    from meta_harness.health import repair_inventory
+
     with db.session(LIST_READER) as conn:
         repairs = authorization.repair_refs(conn, refs)
         if repairs is None:
@@ -320,7 +322,7 @@ def _repairs(refs: list[str]) -> set[str]:
                 (refs, authorization.PREFIX),
             )
         )
-    return repairs
+        return {ref for ref in repairs if not repair_inventory.unrelated(conn, ref=ref)}
 
 
 def waiting_refs(events: Any) -> set[str]:
@@ -372,6 +374,9 @@ async def recheck(tracker: Any, events: Any) -> list[str]:
         try:
             permit = await asyncio.to_thread(permit_for, ref)
             issue = await still_open(tracker, ref)
+            if issue and not permit and health_settings.LABEL in issue.labels:
+                # A label alone needs review. A confirmed unrelated issue keeps its ordinary retry.
+                permit = await asyncio.to_thread(permit_for, ref, health=True)
         except (authorization.Stale, TrackerError, ValueError):
             # Not read now; the next turn asks again.
             continue
@@ -380,8 +385,6 @@ async def recheck(tracker: Any, events: Any) -> list[str]:
             changed.append(ref)
             continue
         if permit and permit.record and issue.in_progress:
-            continue
-        if not permit and health_settings.LABEL in issue.labels and not await asyncio.to_thread(authorization.legacy):
             continue
         with authorization.working(permit) if permit else nullcontext():
             tried = await move(tracker, ref, was, events)

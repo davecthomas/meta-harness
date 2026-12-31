@@ -14,7 +14,7 @@ Each kind of item is one entry in BUILDERS, by the event that records it.
 
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -22,18 +22,18 @@ from meta_harness import db, display, kept, owners
 from meta_harness.config import model_alerts
 from meta_harness.costs import machine
 from meta_harness.events.types import CHANGES
-from meta_harness.health import delivery, store as health_store
+from meta_harness.health import decision_store, delivery, store as health_store
 from meta_harness.planner import actions
 
 log = logging.getLogger("meta_harness.planner")
 
 # How far back an item is listed: a week, as long as System health keeps a problem.
-KEPT = timedelta(days=7)
+KEPT = delivery.KEPT
 # The newest events of each kind read for them, and the most items served. Each kind is read by itself, so a week of
 # many stopped tasks does not hide an issue filed.
 NEWEST = 200
 # Who acted, in the events, when System health filed with no person (health/filing.py).
-FILED_ON_ITS_OWN = "automatic"
+FILED_ON_ITS_OWN = delivery.AUTOMATIC
 # The Health page, where an item goes when its own link is not known.
 HEALTH_PAGE = "/sysadmin/health"
 # The Users page, where a user's first sign-in goes.
@@ -49,11 +49,8 @@ OWNER = "owner"
 CACHED_SECONDS = 30.0
 
 
-def _issue_filed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
-    """An issue System health filed, or linked a problem to, with no person asking. One a sysadmin filed is theirs
-    already, and informs nobody."""
-    if payload.get("by") != FILED_ON_ITS_OWN:
-        return None
+def _issue_filed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any]:
+    """An automatic filing or link. The event read leaves out issues a sysadmin filed."""
     what = (
         "System health found this problem's open issue and linked the problem to it."
         if payload.get("linked")
@@ -269,14 +266,31 @@ def forget() -> None:
     _answers.forget()
 
 
+def _recent(events: Any, event_type: str, since: str) -> list[dict[str, Any]]:
+    """Page past retired filings before counting the newest events for the Inbox."""
+    before = 2**62
+    found = []
+    while len(found) < NEWEST:
+        page = events.read(0, NEWEST, before_position=before, event_type=event_type, since=since)["events"]
+        if event_type != "health_issue_filed" or not page:
+            return found + page
+        with db.session(autocommit=True) as conn:
+            retired = delivery.historical(conn, [event["position"] for event in page])
+        found.extend(
+            event
+            for event in page
+            if event["position"] not in retired and (event.get("payload") or {}).get("by") == FILED_ON_ITS_OWN
+        )
+        if len(page) < NEWEST:
+            break
+        before = min(event["position"] for event in page)
+    return found
+
+
 def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
     """Every item of the last week, newest first, for any sysadmin: from the events that record what happened."""
     since = (now - KEPT).isoformat()
-    page = [
-        event
-        for event_type in BUILDERS
-        for event in events.read(0, NEWEST, before_position=2**62, event_type=event_type, since=since)["events"]
-    ]
+    page = [event for event_type in BUILDERS for event in _recent(events, event_type, since)]
     # An event with no readable time cannot be placed in the week, so it is left out.
     timed = [(event, at) for event in page if (at := _at(event)) is not None and now - at <= KEPT]
     problems = _problems({str((e.get("payload") or {}).get("signature") or "") for e, _ in timed} - {""})
@@ -292,7 +306,7 @@ def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
         title = (problem.get("message") or f"Problem {signature[:12]}")[:TITLE_CHARS]
         key = f"{event['event_type']}:{event['position']}"
         found.append({"key": key, "title": title, "href": "", "to": "", "notify": False, **built, "at": at.isoformat()})
-    return found[:NEWEST]
+    return found
 
 
 def health(who: str, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -300,7 +314,7 @@ def health(who: str, now: datetime | None = None) -> list[dict[str, Any]]:
     with db.session() as conn:
         items = delivery.notices(conn, who, now or datetime.now(UTC))
     seen = _read(who, [item["key"] for item in items])
-    return [item for item in items if item["key"] not in seen]
+    return [item for item in items if item["key"] not in seen][:NEWEST]
 
 
 def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str, Any]]:
@@ -311,8 +325,10 @@ def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str,
     path) or href (a page outside the console), notify (shown as a notification the moment it arrives), and at (when
     it happened). The items are worked out once for every sysadmin and kept until an event of a kind they are made
     from (KINDS), or CACHED_SECONDS at most, so each open console's read does not read the events again."""
+    with db.session(autocommit=True) as conn:
+        run_id = decision_store.generation(conn).run_id
     found = _answers.answer(
-        ("items",),
+        ("items", run_id),
         kept.audience(True, ""),
         lambda: (_items(events, now or datetime.now(UTC)), True),
         kinds=KINDS,

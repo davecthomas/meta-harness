@@ -57,6 +57,32 @@ def test_edge_gap_warns_once_and_replays_slow_minutes_received_during_the_gap() 
     assert active is not None and active.status == "active" and active.priority == rules.NORMAL
 
 
+@pytest.mark.parametrize(
+    ("age", "minutes", "reason"),
+    [(MINUTE, (FAST,), "coverage"), (6 * HOUR, (FAST,), "recovered"), (DAY, (), "no_traffic")],
+)
+def test_an_old_warning_needs_measurements_after_it_before_it_can_expire(
+    age: timedelta, minutes: tuple[latency.Minute, ...], reason: str
+) -> None:
+    settled = replace(ROUTE, minutes=minutes)
+    row = {"kind": "defect", "state": "seen", "priority": "high", "last_seen": (END - age).isoformat()}
+    inputs = service.Inputs(
+        {},
+        {"sig": row},
+        END,
+        True,
+        True,
+        {"/v1/needs": (replace(settled, settled=False), settled)},
+        {"/v1/needs": "sig"},
+    )
+    [item] = service.evaluate(inputs, {}, rules.Lines(), "automatic", END)
+    assert item.decision.reason == reason
+    assert item.decision.status == ("unknown" if reason == "coverage" else "expired")
+    assert item.step == decisions.Step()
+    [again] = service.evaluate(inputs, {item.key: item}, rules.Lines(), "automatic", END)
+    assert again.decision == item.decision
+
+
 def test_fast_traffic_clears_a_first_gap_instead_of_recreating_unknown_forever() -> None:
     gap = policy.Decision(1, "unknown", "coverage", END - MINUTE)
     prior = decisions.result("GET /v1/needs", "edge", "latency", gap, None, END, END, row={}, filing="off")

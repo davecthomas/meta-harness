@@ -20,6 +20,7 @@ from meta_harness.health import (
     filing,
     impact_feed,
     policy,
+    reading,
     route_decisions,
     rules,
     settings,
@@ -118,10 +119,12 @@ def evaluate(
     for route, (recent, settled) in inputs.routes.items():
         key = f"GET {route}"
         prior = previous.get(key)
-        answer, confirmed, eligible = route_decisions.evaluate(recent, settled, prior, now, limits)
+        signature = inputs.route_signatures.get(route, "")
+        row = inputs.rows.get(signature, {})
+        warning = reading.at({"time_utc": row.get("last_seen")})
+        answer, confirmed, eligible = route_decisions.evaluate(recent, settled, prior, now, limits, warning=warning)
         if not answer:
             continue
-        signature = inputs.route_signatures.get(route, "")
         results[key] = decisions.result(
             key,
             "edge",
@@ -130,7 +133,7 @@ def evaluate(
             prior,
             now,
             min(recent.valid_until, settled.valid_until),
-            row=inputs.rows.get(signature, {}),
+            row=row,
             filing=mode,
             signature=signature,
             settled=confirmed,
@@ -141,7 +144,7 @@ def evaluate(
     return decisions.grouped(results, previous)
 
 
-def _inputs(record: Record, inputs: Inputs, lines: rules.Lines, mode: str) -> dict[str, Any]:
+def replay_inputs(record: Record, inputs: Inputs, lines: rules.Lines, mode: str) -> dict[str, Any]:
     """Retain rule inputs, not message text, code, logs or a second copy of every edge request."""
     signal = inputs.signals.get(record.key)
     if signal:
@@ -163,6 +166,17 @@ def _inputs(record: Record, inputs: Inputs, lines: rules.Lines, mode: str) -> di
     return to_jsonable_python({"facts": facts, "lines": lines, "filing": mode})
 
 
+def covered(inputs: Inputs, records: list[Record], now: datetime) -> bool:
+    """Neither a replay nor a live pass can advance across a gap in the evidence."""
+    return (
+        inputs.complete
+        and inputs.delivery_ok
+        and inputs.reader_at is not None
+        and now - timedelta(minutes=5) <= inputs.reader_at <= now
+        and all(item.decision.status != "unknown" for item in records)
+    )
+
+
 def commit(
     conn: psycopg.Connection,
     generation: decision_store.Generation,
@@ -173,7 +187,7 @@ def commit(
     now: datetime,
 ) -> None:
     """Commit the whole comparison under the generation lock. Never advance past a missing owner or feed."""
-    from meta_harness.health import comparison, fix_feed
+    from meta_harness.health import comparison, fix_feed, trial
 
     records = evaluate(inputs, previous, lines, mode, now)
     for record in records:
@@ -181,19 +195,15 @@ def commit(
         if record == prior:
             continue
         decision_store.save(
-            conn, record, _inputs(record, inputs, lines, mode), prior, live=generation.live == GENERATION
+            conn, record, replay_inputs(record, inputs, lines, mode), prior, live=generation.live == GENERATION
         )
-    complete = (
-        inputs.complete
-        and inputs.delivery_ok
-        and inputs.reader_at is not None
-        and now - timedelta(minutes=5) <= inputs.reader_at <= now
-        and all(item.decision.status != "unknown" for item in records)
-    )
+    complete = covered(inputs, records, now)
     fix_feed.observe(conn, inputs, records, now)
     if generation.live == "legacy":
         comparison.observe(conn, inputs, records, previous, now, complete, mode=mode)
-    decision_store.finish(conn, now, inputs.reader_at, inputs.delivery_ok, complete)
+    decision_store.finish(
+        conn, now, inputs.reader_at, inputs.delivery_ok, complete, trial_policy=trial.version(lines, mode)
+    )
 
 
 def turn() -> None:
@@ -210,7 +220,7 @@ def turn() -> None:
         if generation.completed_at and generation.completed_at >= now:
             return
         previous = decision_store.load(conn)
-        rows = {row["signature"]: row for row in (*store.listed(conn, now), *store.listed(conn, now, quiet=True))}
+        rows = store.candidates(conn, now)
         inputs = evidence.gather(conn, now, previous, rows)
         commit(conn, generation, inputs, previous, config.lines, mode, now)
 

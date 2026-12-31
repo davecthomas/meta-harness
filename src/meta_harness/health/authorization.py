@@ -18,7 +18,7 @@ from psycopg.rows import class_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
-from meta_harness.health import decision_store, decisions, rules, selection, settings
+from meta_harness.health import decision_store, decisions, replay_guard, rules, selection, settings
 from meta_harness.health.decisions import GENERATION, Record
 
 PREFIX = "system-health:"
@@ -50,6 +50,9 @@ class Permit:
     config: settings.Settings | None = None
     claimed: datetime | None = None
     verification: dict[str, Any] | None = None
+    run_id: UUID | None = None
+    manual: bool = False
+    legacy_link: Record | None = None
 
     @property
     def filing_key(self) -> str:
@@ -68,8 +71,27 @@ class Permit:
         from meta_harness.health import filing, store
 
         generation = decision_store.generation(conn, lock=True)
+        if generation.run_id != self.run_id:
+            raise Stale()
         if not self.record:
             if generation.live != "legacy":
+                raise Stale()
+            if self.action == "retry" and not replay_guard.unguarded(generation):
+                if not self.legacy_link:
+                    raise Stale()
+                linked = decision_store.locked(conn, [self.legacy_link.key])
+                if (
+                    not linked
+                    or linked[0].episode != self.legacy_link.episode
+                    or linked[0].signature != self.signature
+                    or linked[0].issue != self.legacy_link.issue
+                    or not replay_guard.legacy_repair(conn, linked[0], generation, manual=self.manual)
+                ):
+                    raise Stale()
+                if self.config != settings.current() or not self.config or filing.refusal(self.config):
+                    raise Stale()
+                return
+            if not self.manual and not replay_guard.legacy(conn, self.signature, generation):
                 raise Stale()
             return
         if generation.live != GENERATION:
@@ -79,13 +101,15 @@ class Permit:
             raise Stale()
         now = datetime.now(UTC)
         current = found[0].current(now, generation.completed_at)
+        if not self.manual and not replay_guard.fresh(current, generation):
+            raise Stale()
         if current.ambiguous or not decision_store.covers_signatures(conn, [current.signature], [current.key]):
             raise Stale()
         if self.verification is not None:
             from meta_harness.health import fix_feed
 
             if (
-                self.action not in ("verify", "regress", "assess")
+                self.action not in ("verify", "regress", "assess", "wait")
                 or self.verification.get("signature") != current.signature
                 or self.verification.get("issue_ref") != current.issue
                 or fix_feed.gate(conn, self.verification, now, claimed=self.claimed) != self.action
@@ -172,8 +196,9 @@ def active() -> Permit | None:
 
 
 def legacy() -> bool:
+    """May a caller without a permit act on a health label? Only before the first switch."""
     with db.session() as conn:
-        return decision_store.generation(conn).live == "legacy"
+        return replay_guard.unguarded(decision_store.generation(conn))
 
 
 def claim(
@@ -189,12 +214,21 @@ def claim(
     generation = decision_store.generation(conn, lock=True)
     command = _selected.get()
     if manual:
+        if action not in ("file", "send") or generation.switched_at and not (command and command.selection):
+            raise Stale()
         try:
             selection.require(conn, signature, command, action, now=datetime.now(UTC))
         except errors.NotNow as err:
             raise Stale() from err
     if generation.live == "legacy" and not expected:
-        return Permit(signature, action, None)
+        permit = Permit(signature, action, None, run_id=generation.run_id, manual=manual)
+        permit.require(conn)
+        if generation.run_id and action == "file":
+            # Save the identity of every new part even after rollback. A missing mapping cannot start a fix.
+            matches = [r for r in decision_store.load(conn).values() if r.signature == signature]
+            if len(matches) == 1 and not matches[0].ambiguous:
+                permit = replace(permit, legacy_link=matches[0])
+        return permit
     if generation.live != GENERATION:
         raise Stale()
     if action == "file" and not manual and not expected:
@@ -213,7 +247,7 @@ def claim(
         raise Stale()
     if action != "summary" and not config:
         config = settings.current()
-    permit = Permit(signature, action, record, config)
+    permit = Permit(signature, action, record, config, run_id=generation.run_id, manual=manual)
     permit.require(conn)
     return permit
 
@@ -226,7 +260,7 @@ def obtain(signature: str, action: str, *, manual: bool = False) -> Permit:
 def _check(permit: Permit | None, key: str) -> None:
     with db.session() as conn:
         if not permit:
-            if decision_store.generation(conn).live != "legacy":
+            if not replay_guard.unguarded(decision_store.generation(conn)):
                 raise Stale()
             return
         if key.startswith(PREFIX) and (key.split(":part ", 1)[0] != permit.filing_key or permit.action != "file"):
@@ -245,7 +279,10 @@ def attach(conn: psycopg.Connection, key: str, ref: str) -> None:
     """Save every verified result, including a split part, before the first move or assignment."""
     from meta_harness.health import dispatch
 
-    if (permit := active()) and permit.record:
+    permit = active()
+    if permit and permit.legacy_link:
+        dispatch.attach_issue(conn, permit.legacy_link, ref)
+    elif permit and permit.record:
         record = permit.record
         if decision_store.generation(conn, lock=True).live != GENERATION:
             raise Stale()
@@ -263,7 +300,7 @@ def attach(conn: psycopg.Connection, key: str, ref: str) -> None:
 
 def repair_refs(conn: psycopg.Connection, refs: list[str]) -> set[str] | None:
     """Only the decision service can ask a person about an outstanding repair step."""
-    if decision_store.generation(conn).live == "legacy":
+    if replay_guard.unguarded(decision_store.generation(conn)):
         return None
     rows = conn.execute(
         "SELECT ref FROM planner.health_repair_issue WHERE ref=ANY(%s) "
@@ -273,22 +310,31 @@ def repair_refs(conn: psycopg.Connection, refs: list[str]) -> set[str] | None:
     return {ref for (ref,) in rows}
 
 
+def retry(record: Record, generation: decision_store.Generation, config: settings.Settings) -> Permit:
+    """A rollback keeps the original episode as a link, never as the evaluator of a new step."""
+    if generation.live == "legacy":
+        return Permit(record.signature, "retry", None, config, run_id=generation.run_id, legacy_link=record)
+    return Permit(record.signature, "retry", record, config, run_id=generation.run_id)
+
+
 def for_issue(conn: psycopg.Connection, ref: str, *, health: bool) -> Permit | None:
     """Recover a queued step's identity from its receipt, never from the label or the latest signature."""
-    from meta_harness.health import dispatch
+    from meta_harness.health import dispatch, repair_inventory
 
     generation = decision_store.generation(conn, lock=True)
-    if generation.live == "legacy":
+    if replay_guard.unguarded(generation):
         return Permit("", "retry", None) if health else None
     linked = conn.execute("SELECT scoped_key FROM planner.health_repair_issue WHERE ref=%s", (ref,)).fetchone()
     if not linked:
+        if repair_inventory.unrelated(conn, ref=ref):
+            return None
         if health or conn.execute("SELECT 1 FROM planner.health_problem WHERE issue_ref=%s", (ref,)).fetchone():
             raise Stale()
         return None
-    if generation.live != GENERATION or not dispatch.permitted(conn, ref, now=datetime.now(UTC)):
+    if not dispatch.permitted(conn, ref, now=datetime.now(UTC)):
         raise Stale()
     (record,) = decision_store.locked(conn, [linked[0]])
-    permit = Permit(record.signature, "retry", record, settings.current())
+    permit = retry(record, generation, settings.current())
     permit.require(conn)
     return permit
 
@@ -436,6 +482,8 @@ def checked(request: Pending, confirmed: bool) -> bool:
 def _reserve(permit: Permit, target: str, step: str, marker: str = "") -> bool:
     from meta_harness.health import store
 
+    if permit.action == "wait":
+        raise Stale()
     with db.session() as conn:
         permit.require(conn)
         record = permit.record

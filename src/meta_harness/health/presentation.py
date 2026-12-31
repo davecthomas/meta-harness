@@ -152,19 +152,25 @@ def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> di
     return shown
 
 
+def _rows(
+    conn: psycopg.Connection, generation: decision_store.Generation, now: datetime, *, quiet: bool = False
+) -> list[dict[str, Any]]:
+    rollback = generation.run_id if generation.live == "legacy" else None
+    return store.listed(conn, now, quiet=quiet, rollback=rollback, candidates=generation.live == GENERATION)
+
+
 def listed(
     conn: psycopg.Connection,
-    rows: list[dict[str, Any]],
+    rows: list[dict[str, Any]] | None = None,
     *,
     now: datetime | None = None,
     generation: decision_store.Generation | None = None,
 ) -> list[dict[str, Any]]:
     """Keep the live policy authoritative through the trial and after a rollback."""
     generation = generation or decision_store.generation(conn)
-    if generation.live == "legacy":
-        return rows
     at = now or datetime.now(UTC)
-    by_signature = {row["signature"]: row for row in rows}
+    if generation.live == "legacy":
+        return rows if rows is not None else _rows(conn, generation, at)
     current = (
         {key: item.current(at, generation.completed_at) for key, item in decision_store.load(conn).items()}
         if generation.live == GENERATION
@@ -175,6 +181,11 @@ def listed(
         current["monitor:pass"] = decisions.result(
             "monitor:pass", "planner", "monitoring", answer, None, at, at, row={}, filing="off"
         )
+    return projected(current, store.candidates(conn, at) if rows is None else {row["signature"]: row for row in rows})
+
+
+def projected(current: dict[str, Record], by_signature: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Use the same grouping and order for a cleanup preview and a live read."""
     result = []
     for item in current.values():
         group = [current[k] for k in item.members if k in current] or [item]
@@ -188,8 +199,8 @@ def page(conn: psycopg.Connection) -> tuple[list[dict[str, Any]], list[dict[str,
     """Resolve older choices and current reports against one generation, with no duplicate cards."""
     generation = decision_store.generation(conn)
     now = datetime.now(UTC)
-    rows = store.listed(conn, now)
-    older = store.listed(conn, now, quiet=True)
+    rows = _rows(conn, generation, now)
+    older = _rows(conn, generation, now, quiet=True)
     if generation.live == "legacy":
         return rows, older
     current = listed(conn, rows + older, now=now, generation=generation)

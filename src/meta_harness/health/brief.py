@@ -24,7 +24,7 @@ OVER = (rules.DISMISSED, rules.VERIFIED)
 def read(conn: psycopg.Connection) -> dict[str, Any]:
     """Distinguish an empty list from missing reports without disclosing any problem details."""
     generation = decision_store.generation(conn)
-    problems = presentation.listed(conn, store.listed(conn), generation=generation)
+    problems = presentation.listed(conn, generation=generation)
     if generation.live == "legacy":
         return {"lines": lines(problems)}
     incomplete = generation.complete_since is None or any(p["freshness"] == "unknown" for p in problems)

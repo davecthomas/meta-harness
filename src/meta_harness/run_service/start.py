@@ -54,7 +54,7 @@ async def start(task_id: str, again: bool = False) -> str:
     again: the task was sent back to the queue by an operator, so its earlier workflow has ended and a new one
     with the same id may follow it. Never two at once: one that is still running is refused either way.
     """
-    if await asyncio.to_thread(dispatch.live):
+    if not await asyncio.to_thread(dispatch.legacy_start, task_id):
         task = await asyncio.to_thread(clients.tasks().get, task_id)
         result = await asyncio.to_thread(clients.planner().health_start, task, "direct")
         if result["state"] != "ordinary":

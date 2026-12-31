@@ -54,7 +54,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from meta_harness import db, outbound, outside, owners, shown, work
-from meta_harness.health import assess, authorization, decision_store, filing, fix_feed, rules, settings
+from meta_harness.health import assess, authorization, decision_store, filing, fix_feed, replay_guard, rules, settings
 from meta_harness.health import store as health_store
 from meta_harness import code_hosts
 from meta_harness.planner import own_edits
@@ -509,6 +509,8 @@ def _update(signature: str, was: str, sets: LiteralString, values: tuple[Any, ..
     with db.session() as conn, conn.transaction():
         if permit := authorization.active():
             permit.require(conn)
+        elif decision_store.generation(conn, lock=True).run_id:
+            raise authorization.Stale()
         row = conn.execute(query, (*values, signature, was)).fetchone()
     return row is not None
 
@@ -650,12 +652,15 @@ def _permission(problem: dict[str, Any], now: datetime) -> authorization.Permit 
     with db.session() as conn, conn.transaction():
         action = fix_feed.gate(conn, problem, now)
         if action == "legacy":
-            return authorization.Permit(problem["signature"], action, None)
-        if action == "wait":
+            return authorization.claim(conn, problem["signature"], action)
+        generation = decision_store.generation(conn)
+        if action == "wait" and (
+            not generation.switched_at or problem["state"] != rules.FIX_MERGED or problem.get("deployed_at")
+        ):
             return None
         candidates = [r for r in decision_store.load(conn).values() if r.signature == problem["signature"]]
-        if len(candidates) != 1:
-            return None
+        if len(candidates) != 1 or not replay_guard.fresh(candidates[0], generation):
+            raise authorization.Stale()
         if action == "assess":
             config = settings.current()
             if filing.refusal(config):
@@ -667,8 +672,12 @@ def _permission(problem: dict[str, Any], now: datetime) -> authorization.Permit 
                 (now, problem["signature"], now - filing.FILING_HOLDS),
             ).fetchone():
                 return None
-            return authorization.Permit(problem["signature"], action, candidates[0], config, now, problem)
-        return authorization.Permit(problem["signature"], action, candidates[0], verification=problem)
+            return authorization.Permit(
+                problem["signature"], action, candidates[0], config, now, problem, run_id=generation.run_id
+            )
+        return authorization.Permit(
+            problem["signature"], action, candidates[0], verification=problem, run_id=generation.run_id
+        )
 
 
 async def _one(
@@ -715,7 +724,7 @@ async def _one(
             deploy_assumed=found.assumed, fix_tries=0, fix_error=None,
         )  # fmt: skip
     deployed = problem.get("deployed_at")
-    if deployed is None or not permit:
+    if deployed is None or not permit or permit.action == "wait":
         return
     seen, first, last = (0, None, None)
     if legacy:
@@ -780,11 +789,13 @@ async def _checked_back(problem: dict[str, Any], events: Any, now: datetime, goa
     return False
 
 
-def _refused(signature: str, problem: dict[str, Any], err: Exception) -> None:
+def _refused(signature: str, problem: dict[str, Any], err: Exception, permit: authorization.Permit | None) -> None:
     """Keeps a refusal for good on the row and counts it; logs it only when it is new, so a refusal that holds is
     said once, not at every pass."""
     said = str(err) or "the tracker or the code host refused it"
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
+        if decision_store.generation(conn, lock=True).run_id != (permit.run_id if permit else None):
+            return
         if problem.get("issue_ref") in authorization.waiting(conn):
             return
         conn.execute(
@@ -811,6 +822,7 @@ async def advance(
     due, through = await asyncio.to_thread(_due)
     for problem in due:
         signature = str(problem["signature"])
+        permit = None
         try:
             permit = await asyncio.to_thread(_permission, problem, now)
             if permit:
@@ -823,7 +835,7 @@ async def advance(
         except (TrackerError, ValueError, outbound.Blocked, code_hosts.CodeHostError) as err:
             system = outside.classify(err)
             if system is None:
-                await asyncio.to_thread(_refused, signature, problem, err)
+                await asyncio.to_thread(_refused, signature, problem, err, permit)
                 continue
             # An outside system's outage, named for the outage rules (outside.py), never an issue to file.
             log.warning(

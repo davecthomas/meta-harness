@@ -14,6 +14,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, NamedTuple
+from uuid import UUID
 
 import psycopg
 from psycopg import sql
@@ -498,7 +499,7 @@ def _worked(
     may_rise: bool = True,
     windows: list[deploys.Window] | None = None,
     decides: bool = False,
-    check: Callable[[dict[str, Any]], rules.CauseCheck | None] | None = None,
+    check: rules.CauseCheck | None = None,
 ) -> rules.Applies | None:
     """Works out one problem's kind, priority and state again, keeps what changed, and updates the row in place.
     decides: this is a sweep, which also decides whether the problem still applies (rules.applies). check: what a
@@ -552,7 +553,7 @@ def _worked(
     if not decides:
         return None
     had = rules.Applies(applying(problem), str(problem.get("applies_reason") or ""))
-    answer = rules.applies(state, of_kind, problem["last_seen"], now, check(problem) if check else None, had)
+    answer = rules.applies(state, of_kind, problem["last_seen"], now, check if of_kind == rules.SETUP else None, had)
     if answer == had:
         return None
     conn.execute(
@@ -562,6 +563,22 @@ def _worked(
     problem.update(applies=answer.yes, applies_reason=answer.why)
     # Only whether it applies is news to the pages and to what needs the operator: a new reason alone is not.
     return had if answer.yes != had.yes else None
+
+
+def _cause(problem: dict[str, Any]) -> tuple:
+    return problem["signature"], problem["fix_at"], problem["path"], problem["message"]
+
+
+def _checks(
+    conn: psycopg.Connection, check: Callable[[dict[str, Any]], rules.CauseCheck | None]
+) -> dict[tuple, rules.CauseCheck | None]:
+    """Read permissions and settings before taking the switch lock. A changed cause waits for the next sweep."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            "SELECT signature, fix_at, path, message FROM planner.health_problem WHERE COALESCE(kind_chosen, mark)=%s",
+            (rules.SETUP,),
+        ).fetchall()
+    return {_cause(row): check({**row, "kind": rules.SETUP}) for row in rows}
 
 
 def refresh(
@@ -583,8 +600,17 @@ def refresh(
     The rows are locked while they are worked out, so a dismissal or a kind the Health page commits meanwhile
     waits for this pass and is never written over with what the pass read before it. The page's calls lock one
     row each and hold no other, so the two never wait on each other in a circle."""
+    from meta_harness.health import decision_store, trial
+
     now = now or datetime.now(UTC)
+    before = decision_store.generation(conn)
+    evaluate = before.live == "legacy" or trial.fallback(before, now)
+    checks = _checks(conn, check) if evaluate and check else {}
     with conn.transaction():
+        generation = decision_store.generation(conn, lock=True)
+        if (generation.live, generation.run_id) != (before.live, before.run_id):
+            return []
+        legacy = generation.live == "legacy"
         # A problem unseen for a week is over: one kept, then, always has a sighting in the week it is read over.
         # A sysadmin's choice outlives it: a chosen kind, or a dismissal for good, is kept for the signature.
         # So is a problem a fix is under way for, or waits on, and a verified one for the week after its verification.
@@ -595,8 +621,11 @@ def refresh(
             f"DELETE FROM planner.health_problem WHERE NOT {CURRENT} AND kind_chosen IS NULL "
             "AND NOT (state = 'dismissed' AND dismissed_until IS NULL) "
             "AND NOT (issue_labeled IS FALSE AND issue_ref IS NOT NULL AND issue_closed_at IS NULL "
-            "AND issue_missing_at IS NULL)",
-            (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
+            "AND issue_missing_at IS NULL) "
+            "AND (%s OR (issue_ref IS NULL AND goal_id IS NULL AND fix_task_id IS NULL AND filing_since IS NULL "
+            "AND NOT EXISTS (SELECT FROM planner.health_decision d WHERE d.expired_at IS NULL "
+            "AND d.record->>'signature'=health_problem.signature)))",
+            (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK, generation.run_id is None),
         )
         conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
         conn.execute("DELETE FROM planner.health_observation WHERE last_at < %s", (now - WEEK,))
@@ -609,10 +638,21 @@ def refresh(
         for problem in found:
             behind = outage({**problem, "last_at": problem["last_seen"].isoformat()})
             seen = week.get(problem["signature"], [])
+            cause = checks.get(_cause(problem), rules.CauseCheck(None, "")) if check else None
             had = _worked(
-                conn, problem, seen, behind, lines, suggestions, now, windows=windows, decides=True, check=check
+                conn,
+                problem,
+                seen,
+                behind,
+                lines,
+                suggestions,
+                now,
+                may_rise=legacy,
+                windows=windows,
+                decides=evaluate,
+                check=cause,
             )
-            if had is not None and changed is not None:
+            if legacy and had is not None and changed is not None:
                 changed.append(problem)
     return [p for p in found if now - p["last_seen"] <= WEEK]
 
@@ -620,6 +660,9 @@ def refresh(
 # Whether a problem belongs on the Health page's list of the week: seen in it, a fix under way or waiting on its
 # deploy, or verified in it. Its values: the week's start, rules.KEPT, rules.VERIFIED and the week's start again.
 CURRENT = "(last_seen >= %s OR state = ANY(%s) OR (state = %s AND verified_at >= %s))"
+# A rollback must read the problem and its version together. Even a choice undone between
+# reads changes xmin, while counts from the separate sightings table do not.
+VERSIONED = "*, xmin::text::bigint AS revision"
 
 
 def sweep(
@@ -1294,7 +1337,26 @@ def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
         problem["issue_held_by"] = holder if holder and holder != problem.get("goal_id") else ""
 
 
-def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = False) -> list[dict[str, Any]]:
+def locked_problems(conn: psycopg.Connection, signatures: list[str], now: datetime) -> list[dict[str, Any]]:
+    """Check a rollback command against exact rows in sweep order, without following old names."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            f"SELECT {VERSIONED}, {CURRENT} AS recent FROM planner.health_problem "
+            "WHERE signature = ANY(%s) ORDER BY signature FOR UPDATE",
+            (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK, signatures),
+        ).fetchall()
+    held(conn, rows)
+    return rows
+
+
+def listed(
+    conn: psycopg.Connection,
+    now: datetime | None = None,
+    quiet: bool = False,
+    *,
+    rollback: UUID | None = None,
+    candidates: bool = False,
+) -> list[dict[str, Any]]:
     """Every problem seen in the last week, as the Health page shows it, in its order: by kind, defect first, then
     a dismissed one after the rest, then high before normal, the newest first. `under` is what a work problem is
     listed under. quiet: instead, the problems kept past their quiet week (refresh): a sysadmin's choice (a kind
@@ -1303,13 +1365,26 @@ def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = 
     now = now or datetime.now(UTC)
     with conn.cursor(row_factory=dict_row) as cur:
         found = cur.execute(
-            f"SELECT * FROM planner.health_problem WHERE {'NOT ' if quiet else ''}{CURRENT} ORDER BY last_seen DESC",
+            f"SELECT {VERSIONED if rollback else '*'} FROM planner.health_problem "
+            f"WHERE {'NOT ' if quiet else ''}{CURRENT} ORDER BY last_seen DESC",
             (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
         ).fetchall()
     counts = _counts(conn, now)
     held(conn, found)
     empty = {"hour": 0, "day": 0, "week": 0, "named": [], "newest_task": "", "tasks_usd": "0"}
     rows = [_shown(problem, counts.get(problem["signature"], empty)) for problem in found]
+    if candidates:
+        # The decision service checks freshness itself. Keep the old answer for the comparison only.
+        for row, problem in zip(rows, found, strict=True):
+            if not row["applies"]:
+                row["buttons"] = buttons({**problem, "applies": True})
+    if rollback:
+        from meta_harness.health import selection
+
+        for row, problem in zip(rows, found, strict=True):
+            row["selection"] = [selection.legacy_member(rollback, problem).model_dump(mode="json")]
+            if row["applies"]:
+                row["buttons"].append("kind")
     rows.sort(
         key=lambda r: (
             KIND_ORDER.index(r["kind"]) if r["kind"] in KIND_ORDER else len(KIND_ORDER),
@@ -1318,6 +1393,11 @@ def listed(conn: psycopg.Connection, now: datetime | None = None, quiet: bool = 
         )
     )
     return rows
+
+
+def candidates(conn: psycopg.Connection, now: datetime) -> dict[str, dict[str, Any]]:
+    """Give live evaluation and offline replay the same choices, including those older than a week."""
+    return {row["signature"]: row for quiet in (False, True) for row in listed(conn, now, quiet, candidates=True)}
 
 
 def preview(conn: psycopg.Connection, lines: rules.Lines, now: datetime | None = None) -> dict[str, Any]:
@@ -1397,7 +1477,14 @@ class Moved(NamedTuple):
 
 
 def dismiss(
-    conn: psycopg.Connection, signature: str, held_for: str, reason: str, by: str, now: datetime | None = None
+    conn: psycopg.Connection,
+    signature: str,
+    held_for: str,
+    reason: str,
+    by: str,
+    now: datetime | None = None,
+    *,
+    selected: bool = False,
 ) -> Moved:
     """Dismisses a problem for a day, a week or for good, with the sysadmin's reason. Only a problem a sysadmin
     may dismiss is (dismissable)."""
@@ -1410,7 +1497,7 @@ def dismiss(
     signature = current(conn, signature)
     with conn.transaction():
         problem = _row(conn, signature)
-        if not dismissable(problem):
+        if not dismissable({**problem, "applies": True} if selected else problem):
             raise Refused(
                 f"the problem is {problem['state']}, and a problem in that state is not dismissed. "
                 "Read the Muxxy Health page again for its state"
@@ -1500,7 +1587,7 @@ def _unsent(problem: dict[str, Any]) -> str:
     return f"{ref} needs no press: it gets System health's label on its own"
 
 
-def sendable(conn: psycopg.Connection, signature: str) -> dict[str, Any]:
+def sendable(conn: psycopg.Connection, signature: str, *, selected: bool = False) -> dict[str, Any]:
     """The problem's row as SEND would find it, so the caller can act on it before the press is saved.
 
     Raises:
@@ -1509,12 +1596,14 @@ def sendable(conn: psycopg.Connection, signature: str) -> dict[str, Any]:
     """
     problem = _row(conn, current(conn, signature))
     held(conn, [problem])
-    if "send" not in buttons(problem):
+    if "send" not in buttons({**problem, "applies": True} if selected else problem):
         raise Refused(_unsent(problem))
     return problem
 
 
-def send(conn: psycopg.Connection, signature: str, now: datetime | None = None) -> tuple[Moved, dict[str, Any]]:
+def send(
+    conn: psycopg.Connection, signature: str, now: datetime | None = None, *, selected: bool = False
+) -> tuple[Moved, dict[str, Any]]:
     """A sysadmin's SEND on a filed problem that waits for one: its issue is to get System health's label, so the
     goal that watches the label fixes it (labeled). The row keeps when it was sent (sent_at), which lifts each hold
     that began before it (auto_hold), and forgets a task's end without a merged change (auto_failed_at), so the next
@@ -1528,10 +1617,7 @@ def send(conn: psycopg.Connection, signature: str, now: datetime | None = None) 
     now = now or datetime.now(UTC)
     signature = current(conn, signature)
     with conn.transaction():
-        problem = _row(conn, signature)
-        held(conn, [problem])
-        if "send" not in buttons(problem):
-            raise Refused(_unsent(problem))
+        problem = sendable(conn, signature, selected=selected)
         conn.execute(
             "UPDATE planner.health_problem SET sent_at = %s, auto_failed_at = NULL, updated_at = now() "
             "WHERE signature = %s",

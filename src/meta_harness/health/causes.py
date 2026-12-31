@@ -285,6 +285,9 @@ def _merged(found: list[dict[str, Any]]) -> dict[str, Any]:
 
             card["priority"] = max((p["priority"] for p in found), key=LEVELS.index)
             card["valid_until"] = min(p["valid_until"] for p in found)
+        elif "selection" in lead:
+            # Rollback rows each name one problem. A press must confirm every row on the card.
+            card["selection"] = [member for row in found for member in row["selection"]]
     return card
 
 

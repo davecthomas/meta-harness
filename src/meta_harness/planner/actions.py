@@ -2035,11 +2035,14 @@ def for_health(found: list[dict], filing: str) -> list[dict]:
                 "signature": f"health:{min(str(p.get('signature')) for p in about)}",
             }
         )
-    return (
-        [health_need(**need) for need in out]
-        + [file_need(problem) for problem in to_file]
-        + [send_need(problem) for problem in to_send]
-    )
+    asks = [health_need(**need) for need in out]
+    for build, problems in ((file_need, to_file), (send_need, to_send)):
+        for problem in problems:
+            ask = build(problem)
+            if "selection" in problem:
+                ask["selection"] = problem["selection"]
+            asks.append(ask)
+    return asks
 
 
 # How far apart two services' log lines of one failure may be last seen.

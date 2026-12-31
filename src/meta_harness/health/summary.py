@@ -36,7 +36,8 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, outbound, user_keys
 from meta_harness import prompts
 from meta_harness.config import skills as shipped_skills
-from meta_harness.health import authorization, decision_store, decisions, filing, model_permission, rules, spend, store
+from meta_harness.health import authorization, decision_store, decisions, filing, model_permission, replay_guard
+from meta_harness.health import rules, spend, store
 
 log = logging.getLogger("meta_harness.health")
 
@@ -152,6 +153,7 @@ def _picked(now: datetime) -> list[tuple[dict[str, Any], authorization.Permit]]:
         if generation.live not in ("legacy", decisions.GENERATION):
             return []
         records = decision_store.load(conn) if generation.live == decisions.GENERATION else {}
+        eligible = replay_guard.eligible(conn, generation) if generation.live == "legacy" else None
         shown = [*store.listed(conn, now), *store.listed(conn, now, quiet=True)]
         with conn.cursor(row_factory=dict_row) as cur:
             rows = {r["signature"]: r for r in cur.execute("SELECT * FROM planner.health_problem").fetchall()}
@@ -161,13 +163,14 @@ def _picked(now: datetime) -> list[tuple[dict[str, Any], authorization.Permit]]:
         for item in records.values()
         if counts[item.signature] == 1
         and not item.dismissed
+        and replay_guard.fresh(item, generation)
         and item.current(now, generation.completed_at).decision.status == "active"
     }
     due, cleared = [], []
     for problem in shown:
         signature = problem["signature"]
         row = rows.get(signature)
-        if row is None:
+        if row is None or eligible is not None and signature not in eligible:
             continue
         if not store.summarized(problem):
             if row.get("summary") and generation.live == "legacy":
@@ -176,7 +179,7 @@ def _picked(now: datetime) -> list[tuple[dict[str, Any], authorization.Permit]]:
         record = unique.get(signature)
         if generation.live != "legacy" and not record:
             continue
-        permit = authorization.Permit(signature, "summary", record)
+        permit = authorization.Permit(signature, "summary", record, run_id=generation.run_id)
         if record:
             problem = {**problem, "priority": record.decision.priority}
         if (answer := store.checked(row)) and model_permission.matches(permit, answer):
@@ -191,7 +194,8 @@ def _picked(now: datetime) -> list[tuple[dict[str, Any], authorization.Permit]]:
         due.append(({**problem, "row": row}, permit))
     if cleared:
         with db.session() as conn:
-            if decision_store.generation(conn, lock=True).live != "legacy":
+            current = decision_store.generation(conn, lock=True)
+            if current.live != "legacy" or current.run_id != generation.run_id:
                 return []
             conn.execute(
                 "UPDATE planner.health_problem SET summary = NULL, summary_at = NULL, summary_basis = NULL "

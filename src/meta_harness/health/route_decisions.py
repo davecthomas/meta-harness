@@ -45,11 +45,26 @@ def evaluate(
     prior: Record | None,
     now: datetime,
     limits: policy.LatencyPolicy = policy.LatencyPolicy(),
+    *,
+    warning: datetime | None = None,
 ) -> tuple[policy.Decision | None, policy.Decision | None, bool]:
     """Provisional evidence can veto a recovery but never prove one. Both clocks must support a repair."""
-    if not prior and not any(m.slow for m in recent.minutes) and not any(m.slow for m in settled.minutes):
-        # A missing feed has its own warning. Do not create an unknown episode for every fast route.
-        return None, None, False
+    unmeasured = not prior or (
+        prior.decision.status == "unknown" and not prior.settled and not prior.decision.last_known
+    )
+    if unmeasured and not any(m.slow for m in recent.minutes) and not any(m.slow for m in settled.minutes):
+        if warning is None:
+            if not prior:
+                return None, None, False
+        else:
+            # A legacy warning supplies no denominator. Only later measured minutes can settle it.
+            baseline = policy.Decision(limits.version, "unknown", "coverage", settled.end)
+            if warning < settled.end:
+                later = replace(settled, since=max(settled.since, warning))
+                measured = _advance(later, baseline, limits, now)
+                if measured and measured.status == "expired" and recent.available and now < recent.valid_until:
+                    return measured, measured, False
+            return baseline, None, False
     previous = prior.decision if prior else None
     baseline = prior.settled if prior else None
     if baseline is None and previous and previous.status == "unknown" and previous.last_known is None:

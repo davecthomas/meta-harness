@@ -366,6 +366,35 @@ def test_three_hours_of_unnamed_batches_open_a_defect_without_asking_a_person() 
     assert item.step.owner != "person"
 
 
+@pytest.mark.parametrize(("complete", "status"), [(True, "expired"), (False, "unknown")])
+def test_a_quiet_legacy_issue_needs_coverage_and_never_loses_its_link(complete: bool, status: str) -> None:
+    row = {
+        "service": "planner",
+        "signature": "sig",
+        "kind": rules.DEFECT,
+        "state": rules.FILED,
+        "priority": rules.HIGH,
+        "last_seen": (NOW - 12 * rules.DAY).isoformat(),
+        "issue": {"ref": "VL-12"},
+    }
+    rows = {"sig": row}
+    coverage = {"planner": report_feed.Coverage(NOW - 7 * rules.DAY, NOW, NOW + MINUTE, complete)}
+    signals = evidence._reports([], coverage, {}, (), NOW, {}, rows)
+    inputs = service.Inputs(signals, rows, NOW, True, complete)
+    results = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "automatic", NOW)}
+    item = results["planner:sig"]
+    assert item.decision.status == status and item.issue == "VL-12"
+    assert item.step == decisions.Step()
+    assert signals[item.key].evidence.failures == (policy.Occurrence(NOW - 12 * rules.DAY),)
+
+
+def test_an_unmatched_legacy_log_inside_the_measured_window_cannot_supply_a_new_failure() -> None:
+    row = {"service": "planner", "kind": rules.DEFECT, "last_seen": (NOW - MINUTE).isoformat()}
+    coverage = {"planner": report_feed.Coverage(NOW - MINUTE, NOW, NOW + MINUTE, True)}
+    signals = evidence._reports([], coverage, {}, (), NOW, {}, {"sig": row})
+    assert "planner:sig" not in signals
+
+
 def test_a_direct_check_can_open_and_clear_a_setup_problem_without_a_log() -> None:
     row = {
         "service": "planner",

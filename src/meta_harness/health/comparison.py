@@ -2,14 +2,14 @@
 
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
-from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness.health import causes, decision_store, impact_feed, policy, presentation, rules
+from meta_harness.health import ask_audit, causes, decision_store, impact_feed, policy, presentation, rules
+from meta_harness.health.ask_audit import digest as _id
 from meta_harness.health.decisions import GENERATION, STALL, Record
 from meta_harness.planner import actions
 
@@ -20,23 +20,15 @@ DAY = timedelta(days=1)
 HORIZONS = {f"{hours}h": timedelta(hours=hours) for hours in (1, 6, 24)}
 
 
-def _id(value: str) -> str:
-    """Correlate asks, blocks and scopes without retaining paths, task IDs or settings."""
-    return sha256(value.encode()).hexdigest()[:32]
-
-
-def _ask(ask: dict[str, Any]) -> str:
-    """Match the grouped request across the two readers without retaining its text."""
-    return f"{ask['action']}:{_id(ask['signature'])}"
-
-
 def _readers(inputs: "Inputs", records: dict[str, Record], mode: str) -> dict[str, Any]:
     """Compare individual human actions as well as the two grouped lists. A card alone isn't a need."""
     current = {}
-    for signature, row in inputs.rows.items():
-        action = policy.action(row, mode)
+    decisions: list[tuple[dict, policy.Action | None]] = [
+        (row, policy.action(row, mode)) for row in inputs.rows.values()
+    ]
+    for row, action in decisions:
         if action:
-            current[signature] = action if isinstance(action, str) else action.id
+            current[row["signature"]] = action if isinstance(action, str) else action.id
     attention = [dict(inputs.rows[s], attention=True) for s in current]
     proposed = []
     differences = []
@@ -77,23 +69,14 @@ def _readers(inputs: "Inputs", records: dict[str, Record], mode: str) -> dict[st
                 proposed=None,
             )
         )
-    live = Counter(_ask(ask) for ask in actions.for_health(list(inputs.rows.values()), mode))
+    live = actions.for_health(list(inputs.rows.values()), mode)
     trial = actions.for_health(proposed, mode)
-    projected = Counter(_ask(ask) for ask in trial)
-    # Count only live requests with a matching, episode-specific approval. A proposed
-    # settings change or a generic request to check Health proves no such requirement.
-    approvals = {
-        _ask(ask): ask["selection"][0]["episode"]
-        for ask in trial
-        if ask["action"] in ("file_health_issue", actions.SEND_TO_SELF_HEALING)
-        and live[_ask(ask)] == projected[_ask(ask)] == 1
-    }
     return {
         "current_attention": len(causes.grouped(attention)),
         "proposed_attention": len(causes.grouped(proposed)),
-        "current": sorted(live.elements()),
-        "proposed": sorted(projected.elements()),
-        "approvals": approvals,
+        "current": sorted(map(ask_audit.identity, live)),
+        "proposed": sorted(map(ask_audit.identity, trial)),
+        "requests": ask_audit.requests(live, trial, decisions, records, mode),
         "differences": sorted(differences, key=lambda d: d["scope"]),
     }
 
@@ -301,6 +284,8 @@ def observe(
     blocks = impact_feed.BLOCKS.validate_python(snapshot) if checked_at else []
     facts["blocks"] = _blocks(blocks, current) if checked_at else None
     facts["overdue_rechecks"] = _overdue(inputs)
+    facts["overdue_retries"] = ask_audit.overdue(conn, now, mode)
+    ask_audit.observe(conn, inputs, current, facts.get("requests", []), now, complete)
     nearby = last if last and now - last[1] < STALL else None
     if (
         nearby
@@ -374,8 +359,7 @@ def report(conn: psycopg.Connection) -> dict[str, Any]:
     """Read the retained comparison. Daily attention is the last sample; waits are observed ask-seconds.
 
     Count distinct requests and blockers per UTC day. Neither a stalled pass nor incomplete inputs
-    supply waiting time. Authority counts confirmed approvals only. Recovery covers scheduled
-    rechecks after a failure, not the separate deadlines for tracker retries and repair starts.
+    supply waiting time. Count a missed recovery deadline once across repeated samples.
     """
     with conn.cursor(row_factory=dict_row) as cur:
         spans = cur.execute(
@@ -386,13 +370,13 @@ def report(conn: psycopg.Connection) -> dict[str, Any]:
         ).fetchall()
     daily = {}
     detected = set()
-    approvals = set()
     overdue: set[tuple[str, str]] | None = None
+    retries = {"tracker": set(), "repair": set()}
     for span in spans:
         start, end = span["started_at"].astimezone(UTC), span["sampled_at"]
         facts = span["facts"]
-        if span["complete"]:
-            approvals.update(facts.get("approvals", {}).items())
+        for kind, missed in facts.get("overdue_retries", {}).items():
+            retries[kind].update(missed.items())
         if facts.get("overdue_rechecks") is not None:
             if overdue is None:
                 overdue = set()
@@ -437,14 +421,13 @@ def report(conn: psycopg.Connection) -> dict[str, Any]:
             day[f"{side}_asks"] = len(day.pop(side)) if side in day else None
             duplicates = f"{side}_duplicates"
             day[duplicates] = len(day[duplicates]) if duplicates in day else None
+    late = sum(map(len, retries.values()))
     return {
         "daily": daily,
         "audit": spans,
         "returns": _returns(conn),
-        # Disappearing from the list proves neither recovery before the first human
-        # action nor that a safe automatic alternative was available at the time.
-        "resolved_before_action": None,
-        "required_authority": len(approvals) or None,
-        "avoidable": None,
-        "overdue_recovery": len(overdue) if overdue is not None else None,
+        **ask_audit.report(conn, spans),
+        "overdue_tracker": len(retries["tracker"]),
+        "overdue_repair": len(retries["repair"]),
+        "overdue_recovery": len(overdue or ()) + late if overdue is not None or late else None,
     }

@@ -58,6 +58,7 @@ CONFIG_KINDS = (
 
 # The other areas.
 HEALTH = "health"
+HEALTH_SWITCH = "health_switch"
 HEALTH_BRIEF = "health_brief"
 LOGS = "logs"
 REVIEWERS = "reviewers"
@@ -128,6 +129,8 @@ TABLE: dict[str, dict[str, str]] = {
     # logged warning or error and may name other users' goals, repos and accounts; a Muxxy dev reads one before
     # steering the goal that fixes it. Filing, sending, dismissing and setting a problem's kind are changes.
     HEALTH: _row(CHANGE, READ),
+    # The cleanup includes every user's repair history and changes who can act on it.
+    HEALTH_SWITCH: _row(CHANGE),
     # What is wrong with Muxxy and how far its fix is (/v1/sysadmin/health-brief, health/brief.py): counts and states,
     # with no line that was logged and no goal, task, repo or person, so it shows nobody.
     HEALTH_BRIEF: _row(READ, READ, READ),
@@ -223,6 +226,7 @@ STOPPERS = frozenset({ADMIN})
 PATHS: dict[str, str] = {
     "/v1/config/ai-models": "ai_models",
     "/v1/sysadmin/health": HEALTH,
+    "/v1/sysadmin/health-switch": HEALTH_SWITCH,
     "/v1/sysadmin/health/events": HEALTH,
     "/v1/sysadmin/health-assignee": HEALTH,
     "/v1/sysadmin/health-preview": HEALTH,

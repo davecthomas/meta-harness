@@ -84,6 +84,33 @@ def _checks(
     return results, delivery_ok
 
 
+def _retained(
+    rows: dict[str, dict[str, Any]],
+    reports: list[report_feed.Report],
+    previous: dict[str, Record],
+    coverage: dict[str, report_feed.Coverage],
+) -> list[report_feed.Report]:
+    """Keep a last sighting when the raw log is gone. It cannot prove a count or an independent failure."""
+    known = {report.signature for report in reports} | {record.signature for record in previous.values()}
+    retained = []
+    for signature, row in rows.items():
+        logger = row.get("logger") or ""
+        if signature in known or logger in (slow.MANY, slow.PAGES) or logger.startswith(slow.PAGES + "."):
+            continue
+        last = reading.at({"time_utc": row.get("last_seen")})
+        kind = row.get("kind")
+        source = problem.source_id(row.get("service", ""))
+        span = coverage.get(source)
+        # A missing report inside the measured interval is a gap, not a new occurrence.
+        if not last or kind not in rules.KINDS or not span or last >= span.since:
+            continue
+        place = row.get("fix_at") if kind == rules.SETUP else None
+        key = report_feed.scope({**row, "signature": signature, "source_id": source}, kind, place)
+        if key not in previous:
+            retained.append(report_feed.Report(key, signature, source, kind, last, None, place))
+    return retained
+
+
 def _reports(
     reports: list["report_feed.Report"],
     coverage: dict[str, "report_feed.Coverage"],
@@ -94,7 +121,7 @@ def _reports(
     rows: dict[str, dict[str, Any]],
 ) -> dict[str, Signal]:
     by_key: dict[str, list[report_feed.Report]] = defaultdict(list)
-    for report in reports:
+    for report in reports + _retained(rows, reports, previous, coverage):
         by_key[report.key].append(report)
     signals: dict[str, Signal] = {}
     for source, span in coverage.items():
@@ -283,7 +310,12 @@ def gather(
         for key, item in previous.items()
         if key.startswith(("GET /", "availability:GET /")) and item.decision.status != "expired"
     )
-    routes = edge_collection.read(conn, now, retained=retained)
+    signatures = {
+        "/" + name.removeprefix(slow.PAGES + "."): signature
+        for signature, row in rows.items()
+        if (name := row.get("logger") or "").startswith(slow.PAGES + ".")
+    }
+    routes = edge_collection.read(conn, now, retained=tuple(sorted(set(retained) | signatures.keys())))
     unavailable = edge_collection.availability(conn, now)
     for route, (recent, settled) in routes.items():
         key = f"availability:GET {route}"
@@ -300,11 +332,6 @@ def gather(
                     quiet_through=settled.end if recent.available is not None else recent.since,
                 ),
             )
-    signatures = {
-        "/" + name.removeprefix(slow.PAGES + "."): signature
-        for signature, row in rows.items()
-        if (name := row.get("logger") or "").startswith(slow.PAGES + ".")
-    }
     ready = (
         at is not None
         and edge_ok is True

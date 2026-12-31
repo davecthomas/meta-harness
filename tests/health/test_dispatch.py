@@ -1,6 +1,7 @@
 # ruff: noqa: F811 - the conn and api fixtures come from the health store and task service tests.
 """A repair needs a live decision and one dispatch per attempt, even when Temporal loses the reply."""
 
+import asyncio
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime
@@ -16,7 +17,7 @@ from psycopg.types.json import Jsonb
 from temporalio.service import RPCError, RPCStatusCode
 
 from meta_harness import clients, errors, inbound, said
-from meta_harness.health import authorization, decision_store, decisions, dispatch, settings
+from meta_harness.health import authorization, decision_store, decisions, dispatch, repair_inventory, settings
 from meta_harness.planner import health_dispatch_api
 from meta_harness.planner.client import GoalsClient
 from meta_harness.run_service import start
@@ -125,6 +126,23 @@ def test_only_a_service_can_claim_or_reconcile(routes: TestClient) -> None:
     assert routes.get("/v1/health-start", headers=_as("operator")).status_code == 403
     browser = _as("key") | {"X-MH-Role": "admin", "X-MH-Actor": "user@example.org"}
     assert routes.get("/v1/health-start", headers=browser).status_code == 403
+
+
+def test_a_lost_legacy_reply_holds_the_switch_until_the_repair_leaves_the_queue(
+    conn: psycopg.Connection, linked: dict, temporal: Mock
+) -> None:
+    task_id = linked["id"]
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    with pytest.raises(TimeoutError):
+        asyncio.run(start.start(task_id))
+    temporal.start_workflow.assert_awaited_once()
+    records = decision_store.load(conn)
+    rows = {row["id"]: row for row in repair_inventory.inventory(conn, records, NOW)}
+    assert rows[f"task:{task_id}"]["blocked"]
+    assert "queued repair" in rows[f"task:{task_id}"]["reason"]
+    store.set_status(conn, task_id, "running")
+    rows = {row["id"]: row for row in repair_inventory.inventory(conn, records, NOW)}
+    assert not rows[f"task:{task_id}"]["blocked"]
 
 
 def test_a_receipt_cannot_move_to_another_task_scope_or_episode(conn: psycopg.Connection, linked: dict) -> None:

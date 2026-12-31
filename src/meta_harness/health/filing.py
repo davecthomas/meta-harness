@@ -67,7 +67,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import charter, db, display, issue_text, outbound
 from meta_harness import problems, prompts
-from meta_harness.health import assess, authorization, decision_store, deploys, rules, store
+from meta_harness.health import ask_audit, assess, authorization, decision_store, deploys, replay_guard, rules, store
 from meta_harness.health.decisions import GENERATION, REASSESS, REGRESSION, Record
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
@@ -804,6 +804,7 @@ def _claim(
             ),
         ).fetchone()
         if held:
+            ask_audit.filing_claim(conn, signature, now, automatic=by == AUTOMATIC)
             return replace(permit, claimed=now)
         row = conn.execute(
             "SELECT state, applies, applies_reason, kind, issue_missing_at FROM planner.health_problem "
@@ -832,12 +833,16 @@ def _release(signature: str, claimed: datetime, failed: str | None, *, tried: bo
     """Ends this filing's hold, and records why it failed: None for a filing its check stopped, which did not fail.
     A hold another filing took since is left alone. Returns the problem's state when this hold ended, None when
     another filing held it."""
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
         row = conn.execute(
             "UPDATE planner.health_problem SET filing_since = NULL, filing_tried_at = %s, filing_error = %s "
             "WHERE signature = %s AND filing_since = %s RETURNING state",
             (claimed if tried else None, failed, signature, claimed),
         ).fetchone()
+        if row:
+            ask_audit.filing_finished(
+                conn, signature, claimed, "failed" if failed else "no_issue" if tried else "withdrawn"
+            )
     return str(row[0]) if row else None
 
 
@@ -866,7 +871,7 @@ def _record(
     whether the issue was given the label; None when the tracker refused the change, so the next read tries it
     again. told: the summary the issue was given, if any."""
     permit = authorization.active()
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
         updated = conn.execute(
             "UPDATE planner.health_problem SET state = CASE WHEN state = %s THEN %s ELSE state END, issue_ref = %s, "
             "issue_url = %s, filed_at = %s, filed_by = %s, noted = %s, noted_at = %s, issue_read_at = %s, "
@@ -893,7 +898,9 @@ def _record(
                 now,
             ),  # fmt: skip
         )
-        if not updated.rowcount and permit and permit.record:
+        if updated.rowcount:
+            ask_audit.filing_finished(conn, signature, now, "filed")
+        elif permit and permit.record:
             # The builder kept the receipt; another claim owns the problem now.
             raise authorization.Stale()
 
@@ -1081,7 +1088,7 @@ async def _reopen(writer: Any, problem: dict[str, Any], by: str, now: datetime) 
         FilingError: The tracker refused to open the issue or to comment on it.
     """
     # The legacy press overrides an inconclusive verdict. It is never regression evidence.
-    if not await asyncio.to_thread(authorization.legacy):
+    if not (permit := authorization.active()) or permit.record or not permit.manual:
         raise authorization.Stale()
     row, signature = problem["row"], str(problem["signature"])
     ref = str(row["issue_ref"])
@@ -1145,6 +1152,7 @@ def _due(now: datetime, how: str) -> list[tuple[str, Record | None]]:
                 and item.signature not in waiting
                 and item.step.owner == "muxxy"
                 and item.step != REGRESSION  # verifying.advance holds the deployment claim.
+                and replay_guard.fresh(item, generation)
                 and item.current(now, generation.completed_at).step.claim in actions
             ]
             again = [item.signature for item in candidates if item.step == REASSESS]
@@ -1178,6 +1186,8 @@ def _due(now: datetime, how: str) -> list[tuple[str, Record | None]]:
                 "AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) ORDER BY last_seen DESC",
                 (rules.SUGGESTED, rules.DEFECT, rules.HIGH, now - RETRY_AFTER, deployed),
             ).fetchall()
+        if (eligible := replay_guard.eligible(conn, generation)) is not None:
+            rows = [row for row in rows if row["signature"] in eligible]
         week = store.week_counts(conn, now) if any(row["assessment"] for row in rows) else {}
     due = [str(row["signature"]) for row in rows if not assess.waits(row, week.get(str(row["signature"]), 0))]
     return [(signature, None) for signature in due[:MOST_PER_PASS]]
@@ -1187,14 +1197,26 @@ def _left(now: datetime) -> list[str]:
     """Record high defects still in the automatic queue. A pass can leave one without ever trying it.
     Return only newly marked problems, excluding checks that ruled out a fault or could not tell."""
     with db.session() as conn:
-        if decision_store.generation(conn, lock=True).live != "legacy":
+        generation = decision_store.generation(conn, lock=True)
+        if generation.live != "legacy":
             return []
+        eligible = replay_guard.eligible(conn, generation)
         rows = conn.execute(
             "UPDATE planner.health_problem SET auto_seen_at = %s WHERE state = %s AND kind = %s AND priority = %s "
             "AND applies AND auto_seen_at IS NULL AND last_seen >= %s AND (shared_work IS NOT TRUE OR kind_chosen IS NOT NULL) "
             # A check that found no fault or could not tell waits for new evidence (assess.due_again).
-            "AND (assessment IS NULL OR assessment->>'verdict' = %s) RETURNING signature",
-            (now, rules.SUGGESTED, rules.DEFECT, rules.HIGH, _deployed(conn, now), rules.BUG),
+            "AND (assessment IS NULL OR assessment->>'verdict' = %s) "
+            "AND (%s OR signature = ANY(%s)) RETURNING signature",
+            (
+                now,
+                rules.SUGGESTED,
+                rules.DEFECT,
+                rules.HIGH,
+                _deployed(conn, now),
+                rules.BUG,
+                eligible is None,
+                list(eligible or ()),
+            ),
         ).fetchall()
     return [str(row[0]) for row in rows]
 
@@ -1418,7 +1440,8 @@ async def follow(
                 if problem["row"]["last_seen"] <= closed or not await asyncio.to_thread(_back_since, signature, closed):
                     continue
                 # It came back after its issue closed: checked once for this close before the issue opens again.
-                found = await _checked_back(problem, closed, events, transport, now)
+                with authorization.working(problem["permit"]):
+                    found = await _checked_back(problem, closed, events, transport, now)
                 if found is None or not found.bug:
                     continue
                 summary = found.reports
@@ -1497,6 +1520,10 @@ def _logged_after_left_out() -> list[str]:
     left the issue out, newest first, at most MOST_PER_PASS of them. One whose kept check was made after the
     leave-out and found no fault, or could not tell, was checked for it already: it is left as it is."""
     with db.session(autocommit=True) as conn:
+        generation = decision_store.generation(conn)
+        if generation.live != "legacy":
+            return []
+        eligible = replay_guard.eligible(conn, generation)
         rows = conn.execute(
             "SELECT signature, assessment, plan_left_out FROM planner.health_problem WHERE state = %s "
             "AND issue_ref IS NOT NULL AND issue_closed_at IS NULL AND issue_missing_at IS NULL "
@@ -1506,6 +1533,8 @@ def _logged_after_left_out() -> list[str]:
         ).fetchall()
     due = []
     for signature, kept, left in rows:
+        if eligible is not None and signature not in eligible:
+            continue
         found = assess.Check.of(kept)
         if found is None or found.bug or assess.left_out_since(found, {"plan_left_out": left}):
             due.append(str(signature))
@@ -1621,23 +1650,22 @@ async def back_from_left_out(
     now = now or datetime.now(UTC)
     taken: list[str] = []
     # A repeated log alone cannot override an exclusion or overwrite a person's issue edits.
-    if not await asyncio.to_thread(authorization.legacy):
-        return taken
     for signature in await asyncio.to_thread(_logged_after_left_out):
 
         def read(signature: str = signature) -> dict[str, Any]:
-            with db.session(autocommit=True) as conn:
-                return store.one(conn, signature, now)
+            with db.session() as conn:
+                permit = authorization.claim(conn, signature, "return")
+                return {**store.one(conn, signature, now), "permit": permit}
 
         try:
             problem = await asyncio.to_thread(read)
             named = await asyncio.to_thread(titles, [*problem["tasks"], *problem["goals"]])
-            found, paid = await assess.checked(problem, named, events, transport, now, left_out=True)
-            if not found.bug:
-                if paid:
-                    _changed(events, problem["row"], "its check, made after the plan left its issue out, was kept")
-                continue
-            with authorization.working(authorization.Permit(signature, "return", None)):
+            with authorization.working(problem["permit"]):
+                found, paid = await assess.checked(problem, named, events, transport, now, left_out=True)
+                if not found.bug:
+                    if paid:
+                        _changed(events, problem["row"], "its check, made after the plan left its issue out, was kept")
+                    continue
                 if await _rewrite_and_take_back(tracker, events, problem, found, named, now):
                     taken.append(signature)
         except (store.NotFound, authorization.Stale):
