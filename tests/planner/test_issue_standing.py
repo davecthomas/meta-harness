@@ -282,7 +282,7 @@ def test_a_goal_whose_only_open_issue_is_being_planned_reads_as_moving(monkeypat
     assert row["opens"]["run"] == "t-plan" and row["opens"]["need_key"] is None
     assert row["held_buttons"] == [] and row["at_work"] is False
 
-    waits = goal_standing.of("active", [], lambda: [], waiting=lambda asked: [issue_standing.of(goal, link, WRITING)])
+    waits = goal_standing.of("active", [], lambda: [], unstarted=lambda asked: [issue_standing.of(goal, link, WRITING)])
     assert (waits["state"], waits["moving"]) == ("moving", 1)
 
 

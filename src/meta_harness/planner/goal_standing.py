@@ -104,7 +104,7 @@ def of(
     resumes: bool = True,
     left_to_sysadmin: Callable[[], str] = lambda: "",
     watch_links: list[dict] | None = None,
-    waiting: Callable[[list[dict]], list[issue_standing.Standing]] = lambda asked: [],
+    unstarted: Callable[[list[dict]], list[issue_standing.Standing]] = lambda asked: [],
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, stage, need, said}, from its status, its current
     tasks (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
@@ -120,7 +120,7 @@ def of(
     whether the reader may resume the goal; the line offers that step only to one who may (owners.may_change), so a
     sysadmin reading another user's goal is told no step they cannot take. left_to_sysadmin: what the goal waits for a
     sysadmin to give, whom its needs do not name to this reader (needs.left_to_sysadmin), read only when nothing moves
-    and nothing is asked. watch_links: the issues a running watch holds, including those without a task. waiting: what
+    and nothing is asked. watch_links: the issues a running watch holds, including those without a task. unstarted: what
     moves each open issue that has no task and that none of these needs names, asked only when no task moves."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
@@ -183,7 +183,7 @@ def of(
             system,
         )
     asked = needs()
-    without_task = waiting(asked)
+    without_task = unstarted(asked)
     if planned := sum(1 for each in without_task if each.mover == issue_standing.PLANNING):
         # A planning run is work on the goal, as a task's run is, whatever else the goal asks.
         return _standing("moving", f"Muxxy is planning {_count(planned, 'issue', 'issues')}", "", planned, system)
@@ -235,7 +235,7 @@ def of_goal(
         and (watch_interval or label_watch.every_seconds)()
     )
 
-    def waiting(asked: list[dict]) -> list[issue_standing.Standing]:
+    def unstarted(asked: list[dict]) -> list[issue_standing.Standing]:
         links = rows().links
         named = {ref for need in asked for ref in (need.get("ref"), *(need.get("issues") or []))}
         records = issue_standing.read(goal, links)
@@ -252,7 +252,7 @@ def of_goal(
         owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
         functools.partial(needs_list.left_to_sysadmin, goal, tasks),
         watch_links=rows().links if watches else None,
-        waiting=waiting,
+        unstarted=unstarted,
     )
 
 
