@@ -166,6 +166,7 @@ from meta_harness.planner import (
     overview,
     overview_activity,
     activity_changes,
+    pull_history,
     plan_api,
     planning,
     plans,
@@ -1983,6 +1984,7 @@ def create_app(
                 )
             )
             started.append(activity_changes.start(events))
+            started.append(pull_history.start(app.state.pool, events))
             # Each change to what pages and passes act on that no event said, found and told (events/announced.py).
             started.append(
                 passes.every(

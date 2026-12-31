@@ -1,12 +1,17 @@
 """The sysadmin's user statistics: counts of each user's use, and nothing of their work (planner/sysadmin.py)."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import code_hosts, db
+from meta_harness.planner import pull_history, sysadmin
 from meta_harness.planner.service import create_app
+from meta_harness.run_service import provenance
 
 from .test_planner import REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
 
@@ -238,8 +243,6 @@ def test_the_sysadmin_sees_each_users_activity_over_time_and_system_apart_and_a_
 
 
 def test_only_sysadmins_see_the_rolling_summary_and_a_merge_changes_only_the_open_count() -> None:
-    from datetime import UTC, datetime, timedelta
-
     ana = f"ana-{uuid.uuid4().hex[:8]}@example.com"
     admin = _as("admin@example.com", "admin")
     task = f"t-{uuid.uuid4().hex[:12]}"
@@ -291,8 +294,86 @@ def test_only_sysadmins_see_the_rolling_summary_and_a_merge_changes_only_the_ope
         }
 
 
+class TimedEvents(Events):
+    """Give recovered events their recording time, as the event service does."""
+
+    def emit(self, event_type: str, payload: dict | None = None, **fields: Any) -> str:
+        fields.setdefault("time_utc", datetime.now(UTC).isoformat())
+        return super().emit(event_type, payload, **fields)
+
+
+@pytest.mark.parametrize("end", ["merged", "closed"])
+def test_recover_an_opening_before_deployment_even_after_the_task_finished(
+    monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    ana = f"ana-{uuid.uuid4().hex[:8]}@example.com"
+    task = f"t-{uuid.uuid4().hex[:12]}"
+    number = int(uuid.uuid4().hex[:8], 16)
+    url = f"https://github.com/{REPO}/pull/{number}"
+    opened = datetime.now(UTC) - timedelta(hours=7)
+    ended = opened + timedelta(minutes=11)
+    events = TimedEvents()
+    app = create_app(
+        events, FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    run = f"{task}:run-1"
+    body = provenance.stamp(
+        provenance.summary_end(run), provenance.Provenance(provenance.PULL_REQUEST, task=task, run=run)
+    )
+    github = AsyncMock(
+        return_value={"html_url": url, "created_at": opened.isoformat(), "body": body, "state": "closed"}
+    )
+    monkeypatch.setattr(code_hosts.GitHub, "_github", github)
+    with TestClient(app) as client:
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'user', 'active', 'test')",
+                (ana,),
+            )
+            goal = client.post(
+                "/v1/goals",
+                json={"statement": "Count PRs.", "repos": [REPO], "label": _label(), "start": False},
+                headers=_as(ana),
+            ).json()
+            conn.execute(
+                "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, "
+                "description, acceptance_checks, status, pr_url, created_at) VALUES "
+                "(%s, 'planner', %s, %s, 'bug', %s, 0, 'Private task', 'Do it.', '[]', %s, %s, now() - interval '2 days')",
+                (
+                    task,
+                    task,
+                    REPO,
+                    goal["id"],
+                    "closed" if end == "merged" else "canceled",
+                    url if end == "merged" else None,
+                ),
+            )
+        events.emit(
+            "pull_request_opened", {"pr_url": url}, task_id=task, time_utc=(opened + timedelta(seconds=5)).isoformat()
+        )
+        events.emit(f"pull_request_{end}", {"pr_url": url}, task_id=task, time_utc=ended.isoformat())
+        assert client.portal is not None
+        client.portal.call(pull_history.turn, app.state.pool, events, {})
+        client.portal.call(pull_history.turn, app.state.pool, events, {})
+        calls = [c for c in github.await_args_list if c.args[-1] == f"/repos/{REPO}/pulls/{number}"]
+        assert len(calls) == 1, "a restart must not fetch the same PR again"
+        github.reset_mock()
+        response = client.get("/v1/sysadmin/users/activity?window=24h", headers=_as("admin@example.com", "admin"))
+        github.assert_not_awaited()
+        row = next(row for row in response.json()["users"] if row["user"] == ana)
+        assert row == {
+            "user": ana,
+            "last_at": (ended if end == "merged" else opened).isoformat(),
+            "open_goals": 1,
+            "open_prs": 0,
+            "created_prs": 1,
+        }
+        later = sysadmin.summary(app.state.pool, events, opened + timedelta(hours=24, seconds=1))
+        assert not any(user["created_prs"] for user in later["users"] if user["user"] == ana)
+
+
 def test_timestamped_spend_counts_before_harvest_but_daily_costs_and_free_calls_do_not() -> None:
-    from datetime import UTC, datetime, timedelta
 
     paid, idle = f"paid-{uuid.uuid4().hex[:8]}@example.com", f"idle-{uuid.uuid4().hex[:8]}@example.com"
     at = datetime.now(UTC) - timedelta(hours=23, minutes=59)

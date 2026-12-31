@@ -150,7 +150,7 @@ from meta_harness.planner.tracker import Issue, Tracker
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_activities, base_failures
-from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload, record_creation
+from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload, recover_creation
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.stop_steps import stops
 from meta_harness.stop_steps.checked import Seen
@@ -1426,8 +1426,7 @@ async def _refresh_one(
 async def _watched_pull(host: code_hosts.CodeHost, events: Events, task: dict, repo: str, number: int) -> PullRequest:
     """Recover missing creation history on a normal watch read, never on an Overview request."""
     pull = await host.read_pull_request(repo, number)
-    if pull.created_at and pull.opening_task == task["id"]:
-        record_creation(events.emit, task["id"], pull.url, pull.created_at)
+    recover_creation(events.emit, pull, {task["id"]})
     return pull
 
 

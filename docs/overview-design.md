@@ -14,9 +14,10 @@ describe current state. Ask runs only when someone sends a question.
 2. **Open goals** lists each goal once, with the same standing as its detail
    page. The planner supplies “Watching for new issues” for an active watch
    with no work or blocker. Closing the last issue does not close the watch.
-3. **Activity** covers the rolling **last 24 hours**, newest first. Show
-   local dates and times. “Show earlier activity” pages back within that
-   window, which never resets at midnight or on a visit. The cutoff applies
+3. **Activity** shows only the 10 newest entries from the **last 24 hours**.
+   Show local dates and times and an icon for each action, using the Board's
+   icons where they match. Remember whether the reader folded the section.
+   The window never resets at midnight or on a visit. The cutoff applies
    to history, not open goals or needs. Include issues picked up, tasks started
    or stopped, PRs opened or merged, watch changes and goals met. Leave out
    routine checks, model calls and unchanged status. Use past tense. A merge
@@ -57,10 +58,11 @@ Record the code host's original creation time and creating task once per
 host, repo and PR number at publication. Recover the same facts on retry.
 `record_published` can emit `pull_request_opened` for an existing PR, so
 neither that event's time nor the task's current PR URL proves creation.
-When the planner checks a PR, it can recover a missing creation record from
-the host's timestamp and the opening run in the description. Counts stay
-unknown if the records do not establish who opened a recent PR. Opening the
-Overview never queries the code host.
+The planner checks for missing records at startup and every five minutes.
+It includes PRs that already merged or closed and ones a task no longer holds.
+It checks the host's timestamp and the opening run in the description.
+If it can't verify a PR, the row and total show how many remain unverified
+alongside the confirmed count. Opening the Overview never queries the code host.
 
 Events trigger a fresh query, never a counter update. The planner follows
 `users`, `goal`, `task` and `spend` changes across the deployment. Goal

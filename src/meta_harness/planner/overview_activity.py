@@ -22,28 +22,29 @@ type Link = dict[str, str]
 type Part = str | Link
 
 # A publication can record pull_request_opened again on an existing pull request. Only the host's original
-# creation records an opening here. The planner may also discover a merge some time after it happened.
+# creation records an opening here. Each entry pairs its historical action with its words: a task that
+# finished later still has a start in the feed.
 PULLS = {
-    user_activity.CREATION: " opened.",
-    "pull_request_merged": " merged.",
-    "pull_request_closed": " closed without merging.",
+    user_activity.CREATION: ("pull_request", " opened."),
+    "pull_request_merged": ("merged", " merged."),
+    "pull_request_closed": ("pr_closed", " closed without merging."),
 }
 TASKS = {
-    "approval_waits": " needed approval.",
-    "approval_given": " got approval.",
-    "approval_ended": " lost its approval.",
-    "approval_review_asked": " went back for another review.",
-    "approval_sent_back": " went back for changes.",
-    "workflow_change_held": " needed approval for a workflow change.",
-    "workflow_change_approved": " got approval for its workflow change.",
+    "approval_waits": ("wait", " needed approval."),
+    "approval_given": ("approved", " got approval."),
+    "approval_ended": ("approval_ended", " lost its approval."),
+    "approval_review_asked": ("review", " went back for another review."),
+    "approval_sent_back": ("sent_back", " went back for changes."),
+    "workflow_change_held": ("wait", " needed approval for a workflow change."),
+    "workflow_change_approved": ("approved", " got approval for its workflow change."),
 }
 STATUS = {
-    "running": " started.",
-    "failed": " failed.",
-    "canceled": " was canceled.",
-    "review_unresolved": " stopped with review findings still open.",
-    "ready": " reached the merge step.",
-    "closed": " finished.",
+    "running": ("run", " started."),
+    "failed": ("failed", " failed."),
+    "canceled": ("canceled", " was canceled."),
+    "review_unresolved": ("stopped", " stopped with review findings still open."),
+    "ready": ("ready", " reached the merge step."),
+    "closed": ("closed", " finished."),
 }
 ISSUES = {
     "issue_added": "Muxxy picked up ",
@@ -167,16 +168,14 @@ def _joined(links: Iterable[Link | None], separator: str = " · ") -> list[Part]
     return parts
 
 
-def _goal_words(kind: str, payload: Row, goal: Row) -> str:
+def _goal_action(kind: str, payload: Row, goal: Row) -> tuple[str, str]:
     if kind == "goal_watch_set":
-        return (
-            "Muxxy resumed watching for new issues in "
-            if payload["on"]
-            else "Muxxy stopped watching for new issues in "
-        )
+        if payload["on"]:
+            return "watch", "Muxxy resumed watching for new issues in "
+        return "watch_stopped", "Muxxy stopped watching for new issues in "
     if kind == "goal_created" and payload.get("start") and goal_types.takes_in(goal):
-        return "Muxxy started watching for new issues in "
-    return GOALS[kind]
+        return "watch", "Muxxy started watching for new issues in "
+    return kind, GOALS[kind]
 
 
 def _item(event: Row, records: Records) -> Row | None:
@@ -200,16 +199,19 @@ def _item(event: Row, records: Records) -> Row | None:
     if kind in PULLS:
         if not pull or not task_link:
             return None
-        line = [pull, PULLS[kind]]
+        action, words = PULLS[kind]
+        line = [pull, words]
         context = _joined((task_link, issue, goal_link))
     elif kind in TASKS or kind == "task_status_changed":
         if not task_link:
             return None
-        line = ["Task ", task_link, STATUS[payload["to"]] if kind == "task_status_changed" else TASKS[kind]]
+        action, words = STATUS[payload["to"]] if kind == "task_status_changed" else TASKS[kind]
+        line = ["Task ", task_link, words]
         context = _joined((issue, pull, goal_link))
     elif kind in ISSUES:
         if not issue:
             return None
+        action = kind
         line = [ISSUES[kind], issue]
         if kind == "issue_joined":
             if not task_link:
@@ -225,9 +227,10 @@ def _item(event: Row, records: Records) -> Row | None:
     else:
         if not goal_link:
             return None
-        line = [_goal_words(kind, payload, goal), goal_link, "."]
+        action, words = _goal_action(kind, payload, goal)
+        line = [words, goal_link, "."]
         context = _joined([_pull(goal.get("pull_request")), *_plan_links(records, payload, goal_id)])
-    return {"id": event["event_id"], "at": event["at"].isoformat(), "line": line, "context": context}
+    return {"id": event["event_id"], "at": event["at"].isoformat(), "action": action, "line": line, "context": context}
 
 
 def activity(events: Events, limit: int, now: datetime | None = None) -> Row:
@@ -253,5 +256,5 @@ def register(app: FastAPI, operator: Callable[..., str], events: Events) -> None
             )
         ),
     )
-    def overview_activity(limit: int = Query(20, ge=1, le=5000), who: str = Depends(operator)) -> Row:
+    def overview_activity(limit: int = Query(10, ge=1, le=5000), who: str = Depends(operator)) -> Row:
         return activity(events, limit)

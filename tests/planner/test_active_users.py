@@ -103,26 +103,35 @@ def test_a_retry_and_a_second_task_count_one_pr_and_only_its_own_end_closes_it()
         (PULL, "pull_request_merged", {"pr_url": PULL}),
     ],
 )
-def test_a_recent_unproven_pr_makes_the_owners_creation_count_and_total_unknown(
+def test_an_unverified_pr_never_hides_other_creations_or_counts_twice(
     current: str | None, kind: str, payload: dict
 ) -> None:
     history = events(("t", kind, NOW.isoformat(), payload)).events
-    people = {ANA: active_users.Account(NOW, 1), BO: active_users.Account(SINCE, 2)}
-    active_users.count_pulls(people, [held("t", current)], {"t": history}, SINCE)
+    people = {ANA: active_users.Account(NOW, 1, created={OTHER}), BO: active_users.Account(SINCE, 2)}
+    active_users.count_pulls(people, [held("t", current), held("copy", PULL.upper())], {"t": history}, SINCE)
     summary = active_users.answer(SINCE, people)
-    assert summary["users"][0]["created_prs"] is None
+    assert summary["users"][0]["created_prs"] == 1
+    assert summary["users"][0]["unverified_created"] == 1
     assert summary["users"][1]["created_prs"] == 0
-    assert summary["totals"]["created_prs"] is None
+    assert "unverified_created" not in summary["users"][1]
+    assert summary["totals"]["created_prs"] == 1
+    assert summary["totals"]["unverified_created"] == 1
 
 
 def test_a_task_url_alone_cannot_prove_creation_and_a_bad_url_cannot_prove_state() -> None:
     people = {ANA: active_users.Account(NOW, 1), BO: active_users.Account(SINCE, 2)}
     active_users.count_pulls(people, [held("t", PULL), held("other", "unknown", BO)], {}, SINCE)
     summary = active_users.answer(SINCE, people)
-    assert summary["users"][0]["created_prs"] is None
+    assert summary["users"][0]["unverified_created"] == 1
     assert summary["users"][0]["open_prs"] == 1
-    assert summary["users"][1]["open_prs"] is None
-    assert summary["totals"] == {"open_goals": 3, "open_prs": None, "created_prs": None}
+    assert summary["users"][1]["unverified_open"] == 1
+    assert summary["totals"] == {
+        "open_goals": 3,
+        "open_prs": 1,
+        "unverified_open": 1,
+        "created_prs": 0,
+        "unverified_created": 2,
+    }
 
 
 def test_a_prior_opening_proves_age_and_an_adopted_pr_is_not_a_creation() -> None:

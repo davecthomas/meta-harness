@@ -8,12 +8,23 @@ import { useData } from "../../data";
 import { dateTimeWithZone, number } from "../../display";
 import type { WorkCounts } from "./api";
 
+function PullCount({ count, unverified }: { count: number | null; unverified?: number }) {
+  if (count === null) return <Table.Td>Count unavailable</Table.Td>;
+  if (!unverified) return <Table.Td>{number(count)}</Table.Td>;
+  return (
+    <Table.Td>
+      {number(count)} confirmed
+      <Text size="xs" c="dimmed">{number(unverified)} unverified</Text>
+    </Table.Td>
+  );
+}
+
 function Counts({ counts }: { counts: WorkCounts }) {
   return (
     <>
       <Table.Td>{number(counts.open_goals)}</Table.Td>
-      <Table.Td>{counts.open_prs === null ? "Unknown" : number(counts.open_prs)}</Table.Td>
-      <Table.Td>{counts.created_prs === null ? "Unknown" : number(counts.created_prs)}</Table.Td>
+      <PullCount count={counts.open_prs} unverified={counts.unverified_open} />
+      <PullCount count={counts.created_prs} unverified={counts.unverified_created} />
     </>
   );
 }

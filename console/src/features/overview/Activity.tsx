@@ -1,12 +1,16 @@
-import { useState } from "react";
-import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
+import { Anchor, Group, Stack, Text } from "@mantine/core";
+import {
+  IconActivity, IconArrowBackUp, IconArrowsSplit, IconCircleCheck, IconCircleOff, IconCirclePlus,
+  IconEye, IconEyeOff, IconGitPullRequestClosed, IconLink, IconListCheck, IconRefresh, IconTarget, IconTargetArrow,
+} from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
-import { Empty, SectionTitle } from "../../components/ui";
+import { Empty, FoldSection } from "../../components/ui";
 import { useData } from "../../data";
 import { dateTimeWithZone, monthDay, time } from "../../display";
 import { issueAddress } from "../goals/issueAddress";
+import { BOX_KINDS, KIND_COLORS, KIND_ICONS, OUTCOME_ICONS } from "../tasks/kinds";
 import { issueUrl } from "../trackers/refs";
 import type { ActivityPart } from "./api";
 
@@ -25,26 +29,51 @@ function Line({ parts }: { parts: ActivityPart[] }) {
   return <>{parts.map((part, i) => typeof part === "string" ? part : <Reference key={i} part={part} />)}</>;
 }
 
-const PAGE = 20;
+// Use the task path's shapes and colors. Other actions have no box on the Board.
+const marks: Record<string, [typeof IconActivity, string]> = {
+  failed: [OUTCOME_ICONS.failed, "red"],
+  stopped: [OUTCOME_ICONS.stopped, "orange"],
+  ready: [KIND_ICONS.merged, "teal"],
+  pr_closed: [IconGitPullRequestClosed, "red"],
+  approved: [IconCircleCheck, "teal"],
+  approval_ended: [IconCircleOff, "orange"],
+  sent_back: [IconArrowBackUp, "orange"],
+  issue_added: [IconCirclePlus, "blue"],
+  issue_joined: [IconLink, "indigo"],
+  issue_closed: [IconCircleCheck, "teal"],
+  issue_reopened: [IconRefresh, "blue"],
+  issue_split: [IconArrowsSplit, "grape"],
+  goal_created: [IconTarget, "blue"],
+  goal_met: [IconTargetArrow, "green"],
+  plan_approved: [IconListCheck, "teal"],
+  watch: [IconEye, "blue"],
+  watch_stopped: [IconEyeOff, "gray"],
+};
+
+function ActivityIcon({ action }: { action: string }) {
+  const kind = BOX_KINDS.find((key) => key === action);
+  const [Other, color] = marks[action] ?? [IconActivity, "gray"];
+  const Shape = kind ? KIND_ICONS[kind] : Other;
+  return <Shape size={17} aria-hidden="true" color={kind ? KIND_COLORS[kind] : `var(--mantine-color-${color}-6)`}
+    style={{ flexShrink: 0, marginTop: 2 }} />;
+}
 
 export function Activity() {
-  // A larger prefix replaces the old one, even if a new event arrived while the reader paged back.
-  const [limit, setLimit] = useState(PAGE);
-  const { data, error, more, loading, refreshing } = useData(api.overviewActivity(limit), { keep: true });
+  const { data, error, more } = useData(api.overviewActivity());
   return (
-    <section>
-      <SectionTitle right={<Text size="xs" c="dimmed">Last 24 hours</Text>}>Activity</SectionTitle>
+    <FoldSection id="activity" title="Activity" right={<Text size="xs" c="dimmed">Last 24 hours</Text>}>
       {error && <ReadFailed what="recent activity" error={error} more={more} stale={!!data} />}
       {!data && !error && <Text size="sm" c="dimmed">Loading…</Text>}
       {data && !data.items.length && !error && <Empty>No activity in the last 24 hours.</Empty>}
       <Stack gap={0} component="ol" m={0} p={0} style={{ listStyle: "none" }}>
         {data?.items.map((entry) => (
-          <Group component="li" key={entry.id} align="flex-start" wrap="nowrap" gap="md" py="sm"
+          <Group component="li" key={entry.id} align="flex-start" wrap="nowrap" gap="xs" py="sm"
             style={{ borderBottom: "1px solid var(--mantine-color-default-border)" }}>
             <Text component="time" dateTime={entry.at} title={dateTimeWithZone(entry.at)} size="xs" c="dimmed"
-              style={{ fontVariantNumeric: "tabular-nums", flex: "0 0 5rem" }}>
+              style={{ fontVariantNumeric: "tabular-nums", flex: "0 0 4.5rem" }}>
               {time(entry.at)}<br />{monthDay(entry.at)}
             </Text>
+            <ActivityIcon action={entry.action} />
             <Stack gap={4} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
               <Text size="sm"><Line parts={entry.line} /></Text>
               {entry.context.length > 0 && <Text size="xs" c="dimmed"><Line parts={entry.context} /></Text>}
@@ -52,10 +81,6 @@ export function Activity() {
           </Group>
         ))}
       </Stack>
-      {data?.more && limit < 5000 && (
-        <Button mt="sm" variant="default" size="xs" disabled={loading || refreshing}
-          onClick={() => setLimit(limit + PAGE)}>Show earlier activity</Button>
-      )}
-    </section>
+    </FoldSection>
   );
 }

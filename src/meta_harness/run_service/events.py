@@ -49,6 +49,12 @@ def record_creation(write: Callable[..., object], task_id: str, url: str, create
         )
 
 
+def recover_creation(write: Callable[..., object], pull: code_hosts.PullRequest, tasks: Collection[str]) -> None:
+    """Only credit the original opening task, and only if it actually referenced this PR."""
+    if pull.created_at and pull.opening_task and pull.opening_task in tasks:
+        record_creation(write, pull.opening_task, pull.url, pull.created_at)
+
+
 def checks_id(task_id: str, head_sha: str, state: str, failed: Collection[str]) -> str:
     """The id of a pull_request_checks event. The run's wait for checks and the planner's sweep both record the
     outcome at a head, and both make its id here, so the event service keeps one whoever saw it first. The outcome
