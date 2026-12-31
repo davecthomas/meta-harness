@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness import db, errors
+from meta_harness import ai, db, errors, outbound, problems
 from meta_harness.outbound import credentials
 from meta_harness.planner import completing, filings, issue_builder, splits, store, taking_in
 from meta_harness.supervisor import ledger
@@ -178,6 +178,35 @@ def _could_not(caplog) -> list[tuple[str, type]]:
     return [(r.getMessage(), type(errors.carried(r))) for r in said]
 
 
+def test_a_draft_no_answer_satisfied_is_logged_as_muxxys_own_fault_and_never_as_an_outage(
+    world,  # noqa: F811
+    unplanned,
+    monkeypatch,
+    caplog,
+):
+    """The model answered each ask, and Muxxy could use none (ai.UnusableAnswer): no system is down. The warning carries
+    its error, so System health marks it a defect whatever mark the log call gives it."""
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body="Fix the card.\n\nPaths: console", labels=[goal["label"]])
+    unplanned.add(ref)
+
+    async def unusable(issue, parts, *args, **kwargs):
+        wrong = "The model left the acceptance checks empty."
+        try:
+            raise ai.UnusableAnswer(wrong, ai.Answer(data={}, model="claude:m", usd="0", raw={}))
+        except ai.UnusableAnswer as err:
+            raise completing.FixError(wrong) from err
+
+    monkeypatch.setattr(completing, "draft_fix", unusable)
+
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
+        assert _sweep(client, goal)["unplanned"] == [ref], "it still goes on to its plan"
+
+    [record] = [r for r in caplog.records if "could not make" in r.getMessage()]
+    assert type(errors.carried(record)) is ai.UnusableAnswer and problems.mark(record) == problems.DEFECT
+
+
 def _wait_over(goal: dict, ref: str) -> None:
     """The wait after the builder's failed try is over, as it is ten minutes later."""
     key = taking_in.key(goal["id"], ref)
@@ -224,7 +253,10 @@ def test_an_issue_the_builder_could_not_make_ready_waits_for_its_plan_and_its_wo
 
     why = {"completing": NONE_DRAFTED, "checking": NOT_CHECKED, "sizing": "the HTTP Gateway is unreachable"}[step]
     said = f"could not make {ref} ready as goal {goal['id']} took it in: {why.rstrip('.')}"
-    assert _could_not(caplog) == [(said, issue_builder.Incomplete)], "once a try"
+    # The record carries the error whose kind the failure has (errors.meaning). A check that could not run is Muxxy's
+    # own fault under the builder's error, so System health never reads it as an outage.
+    kind = outbound.Blocked if step == "checking" else issue_builder.Incomplete
+    assert _could_not(caplog) == [(said, kind)], "once a try"
 
     # Its author edits it: the new words are tried at once.
     drafts["fail"], sizer.fail = (), False
