@@ -90,7 +90,6 @@ def test_each_user_has_each_figure_per_bucket_from_goals_tasks_merges_reviews_an
     ana, bo, muxxy = found["users"]
     assert ana["values"] == {
         "merged": [0, 1, 0],
-        "created_prs": [0, 0, 0],
         "goals_started": [1, 0, 0],
         # A review that failed read nothing; one that ended early read what it could.
         "documents_reviewed": [1, 0, 1],
@@ -112,7 +111,6 @@ def test_system_counts_muxxys_own_goals_and_no_users_and_is_never_an_active_user
     assert muxxy["user"] == "system"
     assert muxxy["values"] == {
         "merged": [0, 0, 1],
-        "created_prs": [0, 0, 0],
         "goals_started": [0, 1, 0],
         "documents_reviewed": [0, 0, 0],
         "goals_met": [0, 0, 0],
@@ -138,7 +136,6 @@ def test_the_figures_and_the_goal_types_come_with_their_names_in_the_order_the_t
 
     assert found["figures"] == [
         {"key": "merged", "label": "Pull requests merged", "unit": "count", "by_type": False},
-        {"key": "created_prs", "label": "Pull requests created", "unit": "count", "by_type": False},
         {"key": "goals_started", "label": "Goals started", "unit": "count", "by_type": True},
         {"key": "documents_reviewed", "label": "Documents reviewed", "unit": "count", "by_type": False},
         {"key": "goals_met", "label": "Goals met", "unit": "count", "by_type": False},
@@ -170,7 +167,7 @@ def test_the_events_are_read_once_for_pulls_and_once_for_goals_of_only_the_types
     ]
 
 
-def test_the_chart_counts_a_creation_once_on_its_local_day_even_after_the_task_loses_the_pr() -> None:
+def test_a_known_creation_marks_its_local_day_active_without_claiming_a_historical_count() -> None:
     rows = user_activity.Rows({ANA}, [], [task("t-1", ANA, "2026-11-28T10:00:00+00:00")], [])
     recovered = "2026-11-30T11:00:00+00:00"
     fact = {"pr_url": "https://github.com/Acme/API/pull/1", "created_at": "2026-11-30T00:30:00Z"}
@@ -179,8 +176,10 @@ def test_the_chart_counts_a_creation_once_on_its_local_day_even_after_the_task_l
         ("t-1", "pull_request_created", recovered, {**fact, "pr_url": fact["pr_url"].lower()}),
         ("t-1", "pull_request_opened", recovered, {"pr_url": "https://github.com/Acme/API/pull/2"}),
     )
-    values = user_activity.answer(rows, reader, NOW, "America/Chicago")["users"][0]["values"]
-    assert values["created_prs"] == [0, 1, 0]
+    chart = user_activity.answer(rows, reader, NOW, "America/Chicago")
+    values = chart["users"][0]["values"]
+    assert "created_prs" not in {figure["key"] for figure in chart["figures"]}
+    assert "created_prs" not in values
     assert values["active_users"] == [1, 1, 0]
 
 

@@ -5,7 +5,6 @@ every console user with a record and for System, Muxxy's own goals (the sysadmin
 
 - merged: pull requests merged, from the tasks' pull_request_merged events, counted by activity.merged_by_day as
   the Repos page's chart counts them;
-- created_prs: pull requests Muxxy created, once each at the code host's original creation time;
 - goals_started: goals started, on the day each first started (started_at), and apart by goal type
   (goal_types.type_from);
 - documents_reviewed: reviews of a goal's document that read it through: each document_review_finished event whose
@@ -13,7 +12,8 @@ every console user with a record and for System, Muxxy's own goals (the sysadmin
 - goals_met: each goal_met event, as the Repos page's days of activity count them;
 - tasks_run: the tasks of the person's goals, on the day each was made, as User statistics counts them;
 - spend: what the person's work cost, from the daily costs User statistics adds up, on the costs' own day;
-- active_users: 1 in a bucket where the person has any of the figures above. System is no user, so never active.
+- active_users: 1 in a bucket where the person has any of the figures above or a recorded PR creation.
+  System is no user, so never active.
 
 A goal, its tasks and its costs count for whoever the goal is (sysadmin.WHOSE), as on User statistics. Days are in
 the viewer's zone (tz), except spend, whose days the costs keep. The span and its buckets are series.span_of's, as
@@ -60,7 +60,6 @@ MERGED, CREATED, STARTED, REVIEWED, MET, TASKS, SPEND, ACTIVE = (
 # In the order the tab offers them.
 FIGURES = (
     Figure(MERGED, "Pull requests merged", COUNT),
-    Figure(CREATED, "Pull requests created", COUNT),
     Figure(STARTED, "Goals started", COUNT, by_type=True),
     Figure(REVIEWED, "Documents reviewed", COUNT),
     Figure(MET, "Goals met", COUNT),
@@ -68,8 +67,9 @@ FIGURES = (
     Figure(SPEND, "Spend", USD),
     Figure(ACTIVE, "Active users", USERS),
 )
-# The figures a person is active by.
-DOINGS = tuple(figure.key for figure in FIGURES if figure.key != ACTIVE)
+# A known creation proves activity, but older merged PRs lack creation records. Only the rolling
+# summary reports creation counts: it can say when the count is unknown.
+DOINGS = tuple(figure.key for figure in FIGURES if figure.key != ACTIVE) + (CREATED,)
 # The goal events the figures count.
 GOAL_EVENTS = ("goal_met", "document_review_finished")
 CREATION = "pull_request_created"
@@ -219,7 +219,7 @@ def answer(rows: Rows, reader: EventReader, now: datetime | None = None, tz: str
         served.append(
             {
                 "user": who,
-                "values": {**values, ACTIVE: is_active},
+                "values": {f.key: is_active if f.key == ACTIVE else values[f.key] for f in FIGURES},
                 "by_type": {STARTED: {kind: days for kind, days in typed.items() if any(days)}},
             }
         )

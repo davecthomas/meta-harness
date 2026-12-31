@@ -6161,10 +6161,11 @@ both raises an error.
   and `planner/user_activity.py`, admin only) as `Work.for_deployment`. The answer gives the buckets from the first
   record to today in the viewer's zone, the figures with their labels and units, the goal types, and each user's count
   of each figure in each bucket. The buckets come from `series.span_of`, as the Repos page's merges do. The figures are
-  pull requests created (`pull_request_created`) or merged (`activity.merged_by_day`), goals started (by `started_at`, and by goal type), documents
+  pull requests merged (`activity.merged_by_day`), goals started (by `started_at`, and by goal type), documents
   reviewed (each `document_review_finished` event of a review that did not fail or stop, `review_run.NOT_READ`), goals met (`goal_met`
   events), tasks run (by `created_at`) and spend (`costs.daily_cost` by its day). The last is active users: a user with
-  any of the others in the bucket. Whose a goal's work is comes from one SQL expression, `sysadmin.WHOSE`, which User
+  any of the others or a recorded PR creation in the bucket. Older PRs can lack a `pull_request_created` event,
+  so the chart omits creation counts. Whose a goal's work is comes from one SQL expression, `sysadmin.WHOSE`, which User
   statistics reads too: a sysadmin goal's work is System's, and any other goal's is its owner's, or its creator's when
   it names no owner. System is never an active user. The answer names users and counts only, never a goal, a task or a
   document. The planner keeps it by zone and day until a `goal`, `task`, `users` or `spend` change, and for a minute at

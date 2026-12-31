@@ -31,7 +31,9 @@ describe current state. Ask runs only when someone sends a question.
 
 Use the shared User activity rule in `planner/user_activity.py`. A goal
 started or met, a task created, a document reviewed, a PR merged or spend
-recorded counts as work. Add PR creation to that rule for both views.
+recorded counts as work. A known PR creation counts as work in both views.
+Only the Overview shows how many PRs Muxxy created. The historical chart
+omits that count because older PRs can lack creation records.
 Exclude System. This measures work for an account, not sign-ins.
 
 Beside each account and its latest work time, show:

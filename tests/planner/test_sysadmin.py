@@ -222,7 +222,6 @@ def test_the_sysadmin_sees_each_users_activity_over_time_and_system_apart_and_a_
     hers = next(u for u in found["users"] if u["user"] == ana)
     assert {key: sum(values) for key, values in hers["values"].items()} == {
         "merged": 1,
-        "created_prs": 0,
         "goals_started": 1,
         "documents_reviewed": 1,
         "goals_met": 1,
