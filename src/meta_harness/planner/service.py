@@ -2576,6 +2576,8 @@ def create_app(
     # Whose a pull request's failed checks are, kept (kept.py) as briefly as a running check's read. A repo's checks on
     # its default branch's newest commit are kept in branch_checks.py, where the planning prompt reads them too.
     checks = kept.Answers()
+    # The same kept reads, under a name pull_checks can use: that function assigns `checks` to the list it returns.
+    workflow_reads = checks
 
     async def whose_failures(repo: str, base: str, head: str, failed: list[str]) -> base_failures.Whose:
         """Whose the failed checks on a pull request's head are, as the run's own wait judges them
@@ -2621,7 +2623,9 @@ def create_app(
         head, or its merge commit once merged (`of`). Each check has its state, how it ended (`ended`: passed, failed
         or stopped, with `stop`, `reason` and `limit_seconds` for a stop), times and log, `usual_seconds`, how long it
         took where it last ran on the default branch or before a merge, and `said`, the sentence for how a stopped
-        one stopped (said.stopped_line), so the console reads no conclusion and keeps no words for a stop.
+        one stopped (said.stopped_line), so the console reads no conclusion and keeps no words for a stop. `flows`
+        names the workflow each check is a job of and which job waits on which, from the workflow files at the
+        commit (code_hosts/check_flow.py). It is empty when those files cannot be read.
 
         `state` is how they stand together, from the one sum of a commit's checks (code_hosts.checks_state): pending
         until each has ended, then failed, stopped or passed. A failure of the change says failed at once, while other
@@ -2653,10 +2657,37 @@ def create_app(
         async def details() -> list[dict]:
             return await code_hosts.of().check_details(repo, sha) if sha else []
 
+        # The workflow files say which job waits on which. They are kept with the other reads of a repo, and a
+        # failed read of them leaves the checks listed with no diagram rather than failing the page.
+        from meta_harness.code_hosts import check_flow
+
+        async def workflows() -> list[dict]:
+            if not sha:
+                return []
+            try:
+                # The kept answer is the parsed jobs, not the file text. The tab reads this every few seconds
+                # while a check runs, and parsing the files on each read would hold the planner until it ended.
+                return await workflow_reads.answer_async(
+                    ("workflows", repo, sha),
+                    branch_checks.kept_for(),
+                    lambda: check_flow.workflow_jobs(repo, sha),
+                    kinds=("repo",),
+                    seconds=branch_checks.USUAL_CHECKS_SECONDS,
+                )
+            except code_hosts.CodeHostError as err:
+                log.warning(
+                    "%s: the workflows at %s could not be read, so its checks are not drawn in order: %s",
+                    repo,
+                    sha[:7],
+                    err,
+                    extra={"problem": "outside"},
+                )
+                return []
+
         # The commit's checks and how long the default branch's usually take are read side by side: neither needs
         # the other, and one after the other kept the page waiting on both. When one fails the other stops, and a
-        # failed read of the checks is the failure shown.
-        checks, usual = await passes.together(details(), branch_checks.usual_seconds(repo))
+        # failed read of the checks is the failure shown. The workflows are read with them.
+        checks, usual, jobs = await passes.together(details(), branch_checks.usual_seconds(repo), workflows())
         # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
         # own wait counts it.
         if sha == pull.merge_sha and checks:
@@ -2718,6 +2749,9 @@ def create_app(
             # Of the checks on this commit only: the default branch runs some a pull request does not (a deploy).
             "usual_seconds": max((c["usual_seconds"] for c in checks if c["usual_seconds"] is not None), default=None),
             "checks": checks,
+            # Which job of which workflow each check is, and which job waits on which (check_flow). Empty when
+            # the workflows could not be read: the checks are still listed.
+            "flows": check_flow.match(jobs, [c["name"] for c in checks]),
         }
 
     @app.post(

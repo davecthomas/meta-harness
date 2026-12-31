@@ -179,8 +179,18 @@ export interface PullCheck {
   replaced?: { sha: string; ended?: CheckEnded; said?: string } | null;
 }
 
+// One workflow on the commit, and the jobs of it that a check matched. needs: the other job ids a job waits
+// on. checks: the check names that are that job, a matrix job having one per part. From the workflow file,
+// which is where GitHub records what waits on what (code_hosts/check_flow.py).
+export interface PullFlow {
+  name: string;
+  path: string;
+  jobs: { id: string; needs: string[]; checks: string[] }[];
+}
+
 // The checks on the commit a task waits on, from GET /v1/pulls/{task_id}/checks: its pull request's head, or
-// its merge commit once merged. usual_seconds: how long the wait usually is, the slowest check's.
+// its merge commit once merged. usual_seconds: how long the wait usually is, the slowest check's. flows: the
+// workflows those checks belong to, absent from a server that does not send them.
 export interface PullChecks {
   repo: string;
   number: number;
@@ -204,6 +214,7 @@ export interface PullChecks {
   waiting_to_start?: boolean;
   usual_seconds: number | null;
   checks: PullCheck[];
+  flows?: PullFlow[];
 }
 
 // A task's attempts side by side, from GET /v1/pulls/{task_id}/attempts.

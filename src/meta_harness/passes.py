@@ -52,6 +52,7 @@ from meta_harness.work import Work
 
 A = TypeVar("A")
 B = TypeVar("B")
+C = TypeVar("C")
 T = TypeVar("T")
 
 # How long a pass that died is left before it is started again.
@@ -1193,6 +1194,12 @@ async def ended(*tasks: asyncio.Task[Any] | None) -> None:
 
 @overload
 async def together(one: Coroutine[Any, Any, A], two: Coroutine[Any, Any, B], /) -> tuple[A, B]: ...
+
+
+@overload
+async def together(
+    one: Coroutine[Any, Any, A], two: Coroutine[Any, Any, B], three: Coroutine[Any, Any, C], /
+) -> tuple[A, B, C]: ...
 
 
 @overload
