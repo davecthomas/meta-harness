@@ -199,7 +199,8 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
   .header-bar { padding-inline: 4px; }
   .header-bar.mantine-Group-root,
   .header-bar > .mantine-Group-root { gap: clamp(0px, (100vw - 316px) / 6, 8px); }
-  .header-bar img { max-width: 44px; }
+  /* The octopus is as large as the buttons leave room for. */
+  .header-bar img { max-width: clamp(44px, calc(100vw - 336px), 64px); }
 }
 
 /* A Facts label's column. Set here and not on the cell, so the phone's rule below can widen it. */

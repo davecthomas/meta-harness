@@ -4,6 +4,7 @@ import tagline from "./tagline.svg?raw";
 import { bringToLife } from "./alive";
 import { reducedMotion } from "./motion";
 import { FLAIL_SECONDS } from "./octopus";
+import type { Worn } from "./skin";
 import { spawner, spawnSeconds } from "./spawn";
 import "./splash.css";
 import { cssPercent } from "../display";
@@ -33,8 +34,13 @@ export const BUBBLES: { left: number; size: number; rise: number; delay: number 
 export const NAME_AT = FLAIL_SECONDS * 0.55;
 export const TAGLINE_AT = NAME_AT + spawnSeconds(5) + 0.2;
 
+// How the name wears the same skin as the octopus: a moment behind it, as the charge leaves its arms and crosses the
+// letters, and never before the letters have all arrived. In seconds (skinClock.ts).
+const NAME_PACE = { behind: 1, run: 0.9, ready: NAME_AT + spawnSeconds(5) + 0.1 };
+
 // The octopus, alive (alive.ts): its arms flail, then settle into a slow sway, as the name comes out of them and
-// the tagline rolls out from under the name. Its eyes follow the pointer, a click near it gets a swipe of an arm,
+// the tagline rolls out from under the name. A charge runs through the octopus and on through the name, and both
+// change their camouflage as it passes (skin.ts). Its eyes follow the pointer, a click beside it makes an arm grab,
 // and a click right on it makes it ink: a cloud that billows out from under it, drifts and dissolves (ink.ts).
 // It plays in full every time the screen it is on opens: a splash that
 // played once in a session and then sat still read as broken. With the system's reduced-motion setting on,
@@ -45,6 +51,9 @@ export function Splash({ where }: { where: string }) {
   // What has come into view: the octopus, the name, the tagline.
   const [shown, setShown] = useState(still ? 3 : 0);
 
+  // The name's skin, once the letters are on their way: drawn on the octopus's clock, so the two keep time.
+  const nameSkin = useRef<Worn | null>(null);
+
   useEffect(() => {
     const node = host.current;
     if (!node) return;
@@ -53,7 +62,9 @@ export function Splash({ where }: { where: string }) {
     const life = bringToLife(node, {
       still,
       pokes: true,
+      skin: true,
       tick: (seconds) => {
+        nameSkin.current?.draw(seconds);
         const next = seconds > TAGLINE_AT ? 3 : seconds > NAME_AT ? 2 : 1;
         if (next > stage) {
           stage = next;
@@ -121,7 +132,20 @@ export function Splash({ where }: { where: string }) {
       frame = window.requestAnimationFrame(step);
     };
     frame = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(frame);
+    let gone = false;
+    void import("./skin")
+      .then(({ wear }) => wear({ host: node, art: wordmark, width: there.width, enters: null, grain: 0.75, name: 0, reach: 60, sheet: spawn.sheet, pace: NAME_PACE }))
+      .then((worn) => {
+        if (gone) worn?.stop();
+        else nameSkin.current = worn;
+      })
+      .catch((error: unknown) => console.warn("The name has no living skin here:", error));
+    return () => {
+      gone = true;
+      window.cancelAnimationFrame(frame);
+      nameSkin.current?.stop();
+      nameSkin.current = null;
+    };
     // Once: when the name is due. A later stage does not restart it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown >= 2, still]);

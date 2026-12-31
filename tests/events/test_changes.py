@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from meta_harness.costs import model_source
-from meta_harness.events.types import CHANGED, CHANGES, EVERYONES, OWN, REGISTRY, naming
+from meta_harness.events.types import CHANGED, CHANGES, EVERYONES, OWN, REGISTRY, WINS, naming
 from meta_harness.planner import follow_ups
 from meta_harness.tasks import run_times, spend
 
@@ -24,6 +24,15 @@ def test_every_event_type_declares_what_it_changes():
     for name, changes in CHANGES.items():
         assert set(changes) <= set(CHANGED), name
         assert len(set(changes)) == len(changes), f"{name} names a kind twice"
+
+
+def test_every_win_is_an_event_the_console_hears():
+    """The event service sends a console only the types that change something. A win that named no kind, or that is no
+    event type, would never reach the logo that plays at it. Nor would one that waits for a field its events lack."""
+    newest = {event.name: event for event in sorted(REGISTRY, key=lambda event: event.schema_version)}
+    for name, field in WINS.items():
+        assert CHANGES[name], name
+        assert not field or newest[name].json_schema["properties"][field] == {"type": "boolean"}, name
 
 
 def test_every_kind_is_named_by_some_event_type():

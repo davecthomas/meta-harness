@@ -37,6 +37,12 @@ GOAL_ID = (
 # and the goal it is about. No payload, tags or actor: the reader acts on the kinds alone, so it may be told of
 # events it could not read.
 CHANGED_COLUMNS = f"position, event_id, event_type, time_utc, task_id, {GOAL_ID}"
+# Whether an event is a win (types.WINS), which for some is a field of the payload the reader is not sent.
+_WON = " OR ".join(
+    f"(event_type = '{name}'{f" AND payload->>'{field}' = 'true'" if field else ''})"
+    for name, field in types.WINS.items()
+)
+WIN = f"COALESCE({_WON}, false) AS win"
 
 
 class RejectedEvent(errors.YoursToFix, ValueError):
@@ -204,13 +210,14 @@ def _where(filters: dict[str, str], changed: bool = False) -> tuple[str, list[An
 
 def changed(conn: psycopg.Connection, filters: dict[str, str], from_position: int, limit: int) -> list[dict[str, Any]]:
     """What changed after from_position, in position order: each event that changes something a page shows, as
-    its position, type, time, task and goal, with `changes`, the kinds its type names (types.CHANGES). It carries
-    nothing else of the event, so a console user is told of every change their pages show, whoever made it."""
+    its position, type, time, task and goal, with `changes`, the kinds its type names (types.CHANGES), and `win`,
+    whether it is a win (types.WINS). It carries nothing else of the event, so a console user is told of every change
+    their pages show, whoever made it."""
     where, params = _where(filters, changed=True)
     # Fixed text: _where builds its clauses from fixed text and the columns FILTER_COLUMNS allows.
     query = cast(
         LiteralString,
-        f"SELECT {CHANGED_COLUMNS} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
+        f"SELECT {CHANGED_COLUMNS}, {WIN} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
     )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(query, [from_position, *params, limit])

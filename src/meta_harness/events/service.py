@@ -199,8 +199,9 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         """goal_id: only a goal's events, or several goals' with commas. from_position below 0 starts at the
         newest event, for a page that wants what happens from now on. shown: only the events that change
         something a page shows, each as its position, type, time, task and goal with `changes`, the kinds it
-        changed (store.changed). goals: each event carries `goal_id`, the goal it is about, or null when it names
-        none, and the stream says first where it starts, for a service's follower (events/following.py)."""
+        changed, and `win`, whether it is a win (store.changed). goals: each event carries `goal_id`, the goal it is
+        about, or null when it names none, and the stream says first where it starts, for a service's follower
+        (events/following.py)."""
         last_event_id = request.headers.get("last-event-id")
         cursor = int(last_event_id) if last_event_id and last_event_id.isdigit() else from_position
         seen = work.current()

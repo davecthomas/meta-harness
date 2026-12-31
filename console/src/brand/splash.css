@@ -2,8 +2,11 @@
 .splash { display: flex; flex-direction: column; align-items: center; }
 .splash-octopus { position: relative; z-index: 1; width: min(300px, 70vw); aspect-ratio: 1; opacity: 0; transform: translateY(26px) scale(0.96); transition: opacity 0.5s ease-out, transform 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .splash-octopus.in { opacity: 1; transform: none; }
+/* The octopus and its living skin share one box (alive.ts), wherever they are shown. */
+.living { position: relative; width: 100%; height: 100%; }
+.living svg { width: 100%; height: 100%; display: block; overflow: visible; }
 /* The whole animal rises and settles slightly, as if breathing. */
-.splash-octopus svg { width: 100%; height: 100%; display: block; overflow: visible; animation: splash-breathe 5.5s ease-in-out infinite; transform-origin: 50% 40%; }
+.splash-octopus .living { animation: splash-breathe 5.5s ease-in-out infinite; transform-origin: 50% 40%; }
 @keyframes splash-breathe { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-5px) scale(1.012); } }
 /* The octopus and the bubbles behind it share one box, so the bubbles rise from behind its body. */
 .splash-sea { position: relative; }
@@ -25,6 +28,7 @@
 /* The name sits close under the arms: the octopus's canvas is empty below them, so the name is drawn up into
    that space. The letters swim out from under the octopus's body to get there (spawn.ts). */
 .splash-name { position: relative; z-index: 0; width: min(320px, 78vw); margin-top: -12px; }
+.splash-wordmark { position: relative; }
 .splash-wordmark svg { width: 100%; height: auto; display: block; overflow: visible; }
 /* Each letter is drawn by spawn.ts as it swims out from under the octopus; until then it is hidden. */
 .splash-letter { opacity: 0; }
@@ -40,7 +44,7 @@
 .splash[data-still] * { transition: none; }
 .splash[data-still] .splash-letter { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
-  .splash-octopus svg { animation: none; }
+  .splash-octopus .living { animation: none; }
   .splash-bubbles { display: none; }
   .splash-letter { opacity: 1 !important; }
   .splash * { transition: none !important; }

@@ -127,7 +127,8 @@ test("the shipped artwork fills its canvas, and the lockup's name is most of the
   const reach = (text: string) => (RIM * box(text)[3]) / LOGO_HEIGHT;
   const [x, y, width, height] = box(symbol);
   expect(x + reach(symbol)).toBeGreaterThan(100);
-  expect(y + reach(symbol)).toBeGreaterThan(100);
+  // The round head's crown is higher than its side is wide: 88 units down the source's canvas.
+  expect(y + reach(symbol)).toBeGreaterThan(75);
   expect(Math.max(width, height) - 2 * reach(symbol)).toBeLessThan(1250);
   const [, , lockupWidth, lockupHeight] = box(lockup);
   expect(lockupHeight - 2 * reach(lockup)).toBeLessThan(1200);

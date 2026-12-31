@@ -1,8 +1,8 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { NAME, Splash, TAGLINE, NAME_AT, TAGLINE_AT } from "./Splash";
-import { bringToLife, nearBox } from "./alive";
-import { armToward, createOctopus, energyAt, FLAIL_SECONDS, SETTLE_SECONDS, SPINES, SWIPE_BACK, SWIPE_HOLD, SWIPE_OUT, swipeAt } from "./octopus";
+import { bringToLife, nearBox, onSkin } from "./alive";
+import { armToward, createOctopus, energyAt, FLAIL_SECONDS, SETTLE_SECONDS, SPINES, GRAB_BACK, GRAB_OUT, GRAB_TOUCH, grabAt } from "./octopus";
 import { EYES, lookAt, REACH, RESTS } from "./eyes";
 import symbol from "./octopus.svg?raw";
 
@@ -37,21 +37,26 @@ test("with no motion the octopus is the symbol, point for point", () => {
   expect(Math.max(...got.map((n, i) => Math.abs(n - expected[i])))).toBeLessThan(0.11);
 });
 
-test("the arms move and the head holds still", () => {
+test("the arms move, the round head leans with them, and the eyes and the neck hold still", () => {
   const still = drawn(), moving = drawn();
   createOctopus(still).draw(0, -1);
   createOctopus(moving).draw(1.3, 1);
   const a = numbers(still), b = numbers(moving);
 
-  let most = 0, headMost = 0;
+  let most = 0, headMost = 0, faceMost = 0;
   for (let i = 0; i < a.length; i += 2) {
     const moved = Math.hypot(b[i] - a[i], b[i + 1] - a[i + 1]);
     most = Math.max(most, moved);
     // The top of the head: well above where any arm starts.
-    if (a[i + 1] < 420) headMost = Math.max(headMost, moved);
+    if (a[i + 1] < 330) headMost = Math.max(headMost, moved);
+    // Its face, between the arms' roots.
+    if (a[i + 1] > 500 && a[i + 1] < 620 && Math.abs(a[i] - 731) < 160) faceMost = Math.max(faceMost, moved);
   }
   expect(most).toBeGreaterThan(40);
-  expect(headMost).toBeLessThan(0.11);
+  // It is soft, and never flails as an arm does.
+  expect(headMost).toBeGreaterThan(5);
+  expect(headMost).toBeLessThan(60);
+  expect(faceMost).toBeLessThan(0.11);
   expect(SPINES).toHaveLength(8);
 });
 
@@ -152,27 +157,133 @@ test("the pupils look toward the pointer and stay within their reach", () => {
   expect(EYES).toHaveLength(2);
 });
 
-test("a click near the octopus swipes the arm nearest it, which reaches out and comes back", () => {
-  expect(swipeAt(0)).toBe(0);
-  expect(swipeAt(SWIPE_OUT + SWIPE_HOLD / 2)).toBe(1);
-  expect(swipeAt(SWIPE_OUT + SWIPE_HOLD + SWIPE_BACK + 0.01)).toBe(0);
+test("the head is round: the outline's top is as wide as an octopus's, not a squid's point", () => {
+  // The outline's points above the brow, all within the head's own round.
+  const svg = drawn();
+  createOctopus(svg).draw(0, -1);
+  const d = svg.querySelector("path")!.getAttribute("d")!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  const wide = (from: number, to: number) => {
+    const xs = d.filter((_, i) => i % 2 === 0 && d[i + 1] >= from && d[i + 1] <= to);
+    return Math.max(...xs) - Math.min(...xs);
+  };
+  const top = Math.min(...d.filter((_, i) => i % 2));
+  // A fifth of the way down from its top, a round head is already most of its full width.
+  expect(wide(top, top + 110) / wide(top, top + 300)).toBeGreaterThan(0.7);
+});
+
+// Where an arm's tip is in a drawing at time t, read off the skin's own points (skin.ts).
+function tipOf(octopus: ReturnType<typeof createOctopus>, arm: number): (t: number, energy?: number) => [number, number] {
+  const [x, y] = SPINES[arm][SPINES[arm].length - 1];
+  const sheet = octopus.sheet([x], [y]);
+  return (t, energy = 0) => {
+    octopus.draw(t, energy);
+    sheet.move();
+    return [sheet.now[0], sheet.now[1]];
+  };
+}
+const apart = ([ax, ay]: [number, number], [bx, by]: [number, number]) => Math.hypot(ax - bx, ay - by);
+
+test("a grab: the nearest arm reaches out once, touches the point and draws back, and does nothing else", () => {
+  const whole = GRAB_OUT + GRAB_TOUCH + GRAB_BACK;
+  expect([grabAt(0), grabAt(GRAB_OUT + GRAB_TOUCH / 2), grabAt(whole)]).toEqual([0, 1, 0]);
   // Far down and left: a lower-left arm; far right: a right-hand arm.
   expect(armToward(100, 1300)).toBeLessThan(4);
   expect(armToward(1400, 700)).toBeGreaterThanOrEqual(4);
 
-  const rest = drawn(), swiping = drawn();
-  createOctopus(rest).draw(5, 0);
-  const octopus = createOctopus(swiping);
-  octopus.swipe(-400, 1400, 5);
-  octopus.draw(5 + SWIPE_OUT + SWIPE_HOLD / 2, 0);
-  const a = numbers(rest), b = numbers(swiping);
-  let most = 0;
-  for (let i = 0; i < a.length; i += 2) most = Math.max(most, Math.hypot(b[i] - a[i], b[i + 1] - a[i + 1]));
-  expect(most).toBeGreaterThan(100);
+  // Points beside each of its sides, above and below, and one inside an arm's curl.
+  for (const point of [[80, 380], [100, 700], [340, 610], [730, 1390], [930, 1330], [1300, 1150], [1400, 700]] as [number, number][]) {
+    const octopus = createOctopus(drawn());
+    const at = tipOf(octopus, armToward(...point));
+    const home = at(5);
+    octopus.grab(...point, 5);
+    const path = Array.from({ length: Math.ceil(whole * 60) + 1 }, (_, i) => at(5 + i / 60));
+    expect(apart(path[0], home), `the arm jumps as it sets out for ${point}`).toBeLessThan(1);
+    expect(Math.min(...path.map((tip) => apart(tip, point))), `the tip misses ${point}`).toBeLessThan(10);
+    // It turns round once, where it touches: a wobble, a tug or a chase would turn it again.
+    let turned = 0;
+    let way: [number, number] | null = null;
+    path.slice(1).forEach((tip, i) => {
+      const step: [number, number] = [tip[0] - path[i][0], tip[1] - path[i][1]];
+      if (Math.hypot(...step) < 1.2) return;
+      if (way && step[0] * way[0] + step[1] * way[1] < 0) turned++;
+      way = step;
+    });
+    expect(turned, `the arm that reaches for ${point} turns back`).toBe(1);
+  }
+
+  // Back home, it stands where an octopus that never reached does.
+  const [reached, never] = [drawn(), drawn()];
+  const octopus = createOctopus(reached);
+  octopus.grab(40, 700, 5);
+  octopus.draw(5 + GRAB_OUT, 0);
+  octopus.draw(5 + whole + 0.1, 0);
+  createOctopus(never).draw(5 + whole + 0.1, 0);
+  expect(reached.innerHTML).toBe(never.innerHTML);
 
   const box = { left: 100, top: 100, width: 200, height: 200 };
   expect(nearBox(box, 50, 150)).toBe(true);
   expect(nearBox(box, 450, 150)).toBe(false);
+});
+
+test("a second click never moves an arm in one frame, whether the same arm answers it or another", () => {
+  const octopus = createOctopus(drawn());
+  const left = tipOf(octopus, armToward(100, 700));
+  octopus.grab(100, 700, 5);
+  const out = left(5 + GRAB_OUT);
+  // Another arm answers: the first goes on with its own reach.
+  octopus.grab(1400, 700, 5 + GRAB_OUT);
+  expect(apart(left(5 + GRAB_OUT + 1 / 60), out)).toBeLessThan(2);
+  // The same arm answers: it sets out from where it is.
+  const between = left(5 + GRAB_OUT + GRAB_TOUCH + GRAB_BACK / 2);
+  octopus.grab(80, 380, 5 + GRAB_OUT + GRAB_TOUCH + GRAB_BACK / 2);
+  const again = 5 + GRAB_OUT + GRAB_TOUCH + GRAB_BACK / 2;
+  expect(apart(left(again), between)).toBeLessThan(1);
+  expect(apart(left(again + 1 / 60), between)).toBeLessThan(5);
+  expect(apart(left(again + GRAB_OUT), [80, 380])).toBeLessThan(10);
+});
+
+test("a click on the octopus makes it ink, and a click beside it, or between its arms, makes an arm grab", () => {
+  motion(false);
+  const queued: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (next: FrameRequestCallback) => queued.push(next));
+  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  // A browser that can say what is under the pointer: the octopus's own skin is the middle of its box.
+  vi.stubGlobal("DOMPoint", class {
+    constructor(public x: number, public y: number) {}
+    matrixTransform() { return this; }
+  });
+  const fill = vi.fn(({ x, y }: DOMPoint) => Math.hypot(x - 700, y - 500) < 200);
+  Object.assign(SVGElement.prototype, { getScreenCTM: () => ({ inverse: () => null }), isPointInFill: fill });
+  const box = { left: 0, top: 0, right: 1418, bottom: 1418, width: 1418, height: 1418, x: 0, y: 0, toJSON: () => "" };
+  const measured = vi.spyOn(SVGElement.prototype, "getBoundingClientRect").mockReturnValue(box);
+  try {
+    const host = document.body.appendChild(document.createElement("div"));
+    const life = bringToLife(host, { pokes: true });
+    const svg = host.querySelector("svg")!;
+    const shape = () => svg.querySelector("path")!.getAttribute("d");
+    const frame = (now: number) => queued.splice(0).forEach((run) => run(now));
+    const poke = (x: number, y: number) => document.dispatchEvent(new MouseEvent("pointerdown", { clientX: x, clientY: y, bubbles: true }));
+    const start = performance.now();
+    frame(start);
+    const clouds = () => document.querySelectorAll("canvas").length;
+
+    expect(onSkin(svg, 700, 500)).toBe(true);
+    expect(onSkin(svg, 60, 1300)).toBe(false);
+    const before = clouds();
+    poke(60, 1300);
+    expect(clouds()).toBe(before);
+    // The same moment drawn by an octopus nobody poked, against this one with its arm out.
+    frame(start + 400);
+    const calm = drawn();
+    createOctopus(calm).draw(0.4, 1);
+    expect(shape()).not.toBe(calm.querySelector("path")!.getAttribute("d"));
+    life.stop();
+    host.remove();
+  } finally {
+    measured.mockRestore();
+    delete (SVGElement.prototype as { getScreenCTM?: unknown }).getScreenCTM;
+    delete (SVGElement.prototype as { isPointInFill?: unknown }).isPointInFill;
+  }
 });
 
 test("a hidden tab and a scroll out of view each stop the drawing, which goes on from where its clock is", () => {

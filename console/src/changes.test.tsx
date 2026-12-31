@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { changeOf, changesUrl, reopenAfter, RESUME_WITHIN_MS, SETTLE_MS, useChanges } from "./changes";
 import { read, retries, type Read } from "./client";
 import { DOWN_MS, forget, LATE_AFTER_MS, useData, useLate } from "./data";
+import { useWins } from "./wins";
 
 class FakeStream {
   static opened: FakeStream[] = [];
@@ -139,6 +140,25 @@ test("events that arrive together are told together: each read they touch is rea
   await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
   // The goal's spend once; another goal's spend and the settings not at all.
   expect(asked.slice(before)).toEqual(["/goals/g-1/spend"]);
+});
+
+test("a win on the stream is told to the parts that follow wins, once for those that arrive together, and no other change is", async () => {
+  const heard = vi.fn();
+  function Follows() {
+    useWins(heard);
+    return null;
+  }
+  render(<><Frame /><Follows /></>);
+  const stream = await opened();
+  act(() => stream.send({ event_type: "goal_changed", goal_id: "g-1", changes: ["goal"], win: false }));
+  await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
+  expect(heard).not.toHaveBeenCalled();
+  act(() => {
+    stream.send({ event_type: "pull_request_merged", task_id: "t-1", goal_id: "g-1", changes: ["task"], win: true });
+    stream.send({ event_type: "goal_met", goal_id: "g-1", changes: ["goal"], win: true });
+  });
+  await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS + 10));
+  expect(heard).toHaveBeenCalledTimes(1);
 });
 
 test("a change of another kind reads what it touches and nothing of the work", async () => {
