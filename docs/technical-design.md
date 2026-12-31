@@ -912,7 +912,7 @@ system, the planning run and the issues it waits on.
 | Mover | What moves the issue | Its column |
 |---|---|---|
 | `planning` | A planning run decides on it: the goal's own, or its intake, open or due. | Running |
-| `muxxy` | Muxxy tries again itself: to split it while a try is left, or to make it ready. | Running |
+| `muxxy` | Muxxy tries again itself to split it, while a try is left. | Running |
 | `person` | A person's answer to the need it names. | Needs attention once `GET /v1/needs` asks about it, else Queued |
 | `start` | The planner's next sweep gives it its task. | Queued |
 | `issues` | The issues it waits on. | Queued |
@@ -2861,7 +2861,7 @@ Once the issue's text changes, the builder splits it anew if no part was filed. 
 made, as a finished split does when its issue is edited.
 
 An earlier release held an issue it could not complete or size with the kind `gaps`. The next sweep replaces that hold
-with the one for a plan, and Muxxy asks nobody about it meanwhile (`issue_standing.TRIED_AGAIN`).
+with the one for a plan.
 
 The planning run completed each issue its plan decided on, so the sweep only sizes one, with the builder's sizing
 step (`taking_in.sized`). A failed draft does not hold that sizing back. After a failed sizing the next one waits, as

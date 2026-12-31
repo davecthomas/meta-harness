@@ -27,11 +27,11 @@ def test_every_event_that_ends_a_wait_wakes_the_pass_that_looks_at_it() -> None:
 
 def test_a_kind_with_no_entry_or_an_empty_one_and_an_entry_of_no_kind_are_found() -> None:
     places = _place(
-        ("size", "copy", "gaps"), {"size": Ends(person="presses Split"), "copy": Ends(), "old": Ends(after="1")}
+        ("size", "copy", "split"), {"size": Ends(person="presses Split"), "copy": Ends(), "old": Ends(after="1")}
     )
     assert waits.unsaid(places) == [
         "an issue on hold: copy has no entry",
-        "an issue on hold: gaps has no entry",
+        "an issue on hold: split has no entry",
         "an issue on hold: old is no kind of wait",
     ]
 

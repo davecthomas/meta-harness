@@ -13,7 +13,7 @@ Columns:
     queued      its task waits to start, or it has no task yet and starts without Muxxy working on it now: the
                 planner's next pass gives it one, or it waits on other issues, a person, its goal or a system
     running     its task is at work, or Muxxy works on it before it has one: a planning run decides on it, or Muxxy
-                tries again to split it or to make it ready
+                tries again to split it
     review      its pull request is open
     done        its work is finished, or every issue it was split into is
     stopped     its task failed, the goal goes on or ended without it, or nothing moves it (issue_standing.NOBODY),
@@ -520,7 +520,7 @@ def _shown_without_task(standing: issue_standing.Standing | None, paused: bool) 
 
 # The holds of an issue no plan of its goal decided on (sweep.py, taking_in.py): the issue builder fills in what it
 # lacks as the goal takes it in, so Fix with AI is not offered on it.
-UNPLANNED_HOLDS = ("after_plan", "gaps", "size")
+UNPLANNED_HOLDS = ("after_plan", "size")
 
 
 def fix_offer(row: dict, held: str | None) -> bool:

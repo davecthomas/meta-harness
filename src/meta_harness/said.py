@@ -2010,6 +2010,8 @@ def first(line: str) -> str:
 # What a person reads for each kind of hold on an issue (supervisor/failures.py HOLDS): why it has not started, and
 # what lifts it (planner/actions.py LIFTS). The hold's recorded reason names authors, paths and errors for the log,
 # and is served only as `raw`, which a page shows under Details. tests/planner/test_lifts.py fails a hold missing here.
+# No issue is held as `gaps` now: its sentence is for an `issue_held` event an earlier release sent, which Overview's
+# activity lists (planner/overview_activity.py).
 HELD: dict[str, Kind] = {
     "size": Kind(
         "This issue is too large for one pull request, and Muxxy did not split it.", "Press Split, or Run as one task."

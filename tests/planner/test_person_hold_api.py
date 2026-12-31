@@ -187,7 +187,7 @@ def test_plan_again_on_a_watching_goal_lifts_the_hold_and_runs_its_intake_again(
 # What can be recorded on an issue that nothing moves (planner/stuck.py): why no plan or task of the goal has it.
 STILL = {
     "a hold for a plan that no intake makes": {"held_reason": "it joined after the plan", "held_kind": "after_plan"},
-    "a hold Muxxy could not lift": {"held_reason": "no checks", "held_kind": "gaps", "planned_at": "2026-12-31"},
+    "a hold Muxxy could not lift": {"held_reason": "too large", "held_kind": "size", "planned_at": "2026-12-31"},
     "a plan's decision that gave it no task": {"planned_at": "2026-12-31"},
     "a reason it was refused for": {"refused_reason": "the issue has no acceptance checks"},
 }

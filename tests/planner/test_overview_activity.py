@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness.events import pages, types
 from meta_harness.planner import overview_activity as feed
+from meta_harness.supervisor import failures
 
 NOW = datetime(2026, 12, 31, 0, 3, tzinfo=UTC)
 URL = "https://github.com/acme/shop/pull/41"
@@ -183,6 +184,17 @@ def test_a_hold_for_a_plan_is_said_as_its_goal_plans_it(records: feed.Records) -
 
     assert plans["line"] == [ISSUE, " is on hold: Muxxy is planning this issue."]
     assert asks["line"] == [ISSUE, " is on hold: This issue joined the goal after its plan was approved."]
+
+
+def test_a_hold_only_an_earlier_release_recorded_still_reads_as_its_sentence(records: feed.Records) -> None:
+    """No issue is held as `gaps` now, so the event is the only record that names the kind."""
+    assert "gaps" not in failures.HOLDS
+    reader = Mock()
+    reader.read.return_value = {"events": [event(1, "issue_held", goal_id="g", ref=REF, held_kind="gaps")]}
+
+    [held] = feed.activity(reader, 20, NOW)["items"]
+
+    assert held["line"] == [ISSUE, " is on hold: Muxxy could not get this issue ready to run yet."]
 
 
 def test_the_hold_of_a_split_issue_is_left_to_the_line_of_its_split(records: feed.Records) -> None:

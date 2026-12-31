@@ -151,8 +151,6 @@ STATE_ACTIONS = (
 LIFTS = {
     # Split it, or run it as one: the issue builder did not split it as its goal took it in (taking_in.py).
     "size": "split_or_run",
-    # Muxxy lifts it itself (issue_standing.TRIED_AGAIN); its author may edit it meanwhile.
-    "gaps": "edit_issue",
     "access": "grant_github",
     "outside": "",
     # Read the issue, then Run as written.

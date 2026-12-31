@@ -35,7 +35,7 @@ from meta_harness.supervisor import failures
 #   planning  a planning run decides on it: the goal's own, or its intake, open or due
 #   person    a person's answer, which the goal's needs ask for (`action`)
 #   outside   a system outside Muxxy, once it answers (`system`)
-#   muxxy     Muxxy tries again itself, at the planner's next pass: to split it, or to make it ready
+#   muxxy     Muxxy tries again itself, at the planner's next pass, to split it
 #   start     the planner's next pass gives it its task
 #   issues    the issues it waits on
 #   build     Build this plan: its goal only planned
@@ -44,8 +44,6 @@ from meta_harness.supervisor import failures
 PLANNING, PERSON, OUTSIDE, MUXXY = "planning", "person", "outside", "muxxy"
 START, ISSUES, BUILD, GOAL, NOBODY = "start", "issues", "build", "goal", "nobody"
 MOVERS = (PLANNING, PERSON, OUTSIDE, MUXXY, START, ISSUES, BUILD, GOAL, NOBODY)
-# The holds Muxxy tries to lift itself at every level: an issue the release before could not make ready.
-TRIED_AGAIN = ("gaps",)
 # What a held issue's link carries when Muxxy tries it again itself (with_tries): "", for the planner's next pass.
 TRIES_AGAIN = "tries_again_at"
 
@@ -100,7 +98,7 @@ def lifter(goal: dict[str, Any], link: dict[str, Any]) -> str:
     if kind == plan_holds.UNPLANNED:
         itself = goal_types.takes_in(goal) or aside.asks_nobody(goal) or plan_pass.planning(goal)
         return PLANNING if itself else PERSON
-    if kind in TRIED_AGAIN or link.get(TRIES_AGAIN) is not None:
+    if link.get(TRIES_AGAIN) is not None:
         return MUXXY
     if kind == plan_holds.HOLD and plan_holds.awaited(link.get("held_cause")):
         return ISSUES
@@ -263,16 +261,15 @@ def _line(text: str) -> str:
 
 def with_tries(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A goal's links, each held issue Muxxy tries again itself with when it does (TRIES_AGAIN): one too large for a
-    run while a split try is left (too_large.tries_left), and one the release before could not make ready. Read once
-    where the links are, so the needs and the Board agree. A part of a split is never split again."""
+    run while a split try is left (too_large.tries_left). Read once where the links are, so the needs and the Board
+    agree. A part of a split is never split again."""
     from meta_harness.supervisor import too_large  # it reads the needs
 
     parts = {ref for link in links for ref in link.get("split_into") or []}
     found = []
     for link in links:
         kind = failures.hold_of(link) if link.get("state") == "open" and not link.get("task_id") else ""
-        split = kind == "size" and link["ref"] not in parts and too_large.tries_left(link["ref"])
-        if split or kind in TRIED_AGAIN:
+        if kind == "size" and link["ref"] not in parts and too_large.tries_left(link["ref"]):
             link = {**link, TRIES_AGAIN: ""}
         found.append(link)
     return found

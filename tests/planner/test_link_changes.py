@@ -48,8 +48,8 @@ def test_a_hold_is_said_once_and_again_when_another_thing_holds_the_issue(conn, 
         ("issue_held", {"held_kind": "size"})
     ]
     assert _sent(conn, lambda changed: store.set_link_held(conn, ref, "Too large", "size", changed=changed)) == []
-    assert _sent(conn, lambda changed: store.set_link_held(conn, ref, "Says no paths", "gaps", changed=changed)) == [
-        ("issue_held", {"held_kind": "gaps"})
+    assert _sent(conn, lambda changed: store.set_link_held(conn, ref, "The same work", "copy", changed=changed)) == [
+        ("issue_held", {"held_kind": "copy"})
     ]
 
 
