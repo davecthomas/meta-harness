@@ -40,7 +40,7 @@ export interface LifeOptions {
   // Whether it holds still: the symbol at rest, and nothing moves. The system's reduced-motion setting when not
   // given.
   still?: boolean;
-  // Whether a click beside it makes the nearest arm grab at the click, and a click right on it makes it ink (ink.ts).
+  // Whether a click beside it makes the nearest arm reach out for it once, and a click right on it makes it ink (ink.ts).
   pokes?: boolean;
   // Whether it wears the living skin (skin.ts): a charge runs through it, and it changes its camouflage.
   skin?: boolean;
@@ -75,16 +75,11 @@ export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life 
   let visible = true, stopped = false;
   let last: number | null = performance.now(), seconds = 0;
   const eyes = createEyes(svg as SVGSVGElement);
-  const look = (event: PointerEvent) => {
-    eyes.look(event.clientX, event.clientY);
-    // An arm that is grabbing goes after the pointer.
-    const at = inArt(svg, event.clientX, event.clientY);
-    if (options.pokes && at) octopus.chase(at.x, at.y);
-  };
+  const look = (event: PointerEvent) => eyes.look(event.clientX, event.clientY);
   const poke = (event: PointerEvent) => {
     const box = svg.getBoundingClientRect();
     if (!box.width || !nearBox(box, event.clientX, event.clientY)) return;
-    // Right on its skin, it inks. Beside it, or between its arms, the nearest arm grabs at the click.
+    // Right on its skin, it inks. Beside it, or between its arms, the nearest arm reaches out for the click, and draws back.
     if (onSkin(svg, event.clientX, event.clientY)) {
       // Wherever it was clicked, the ink comes from under its body.
       const from = siphon(box);

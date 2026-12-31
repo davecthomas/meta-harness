@@ -1,21 +1,22 @@
 // The living skin: a sheet laid exactly over a drawing's purple, bent as the drawing bends, so what is on it stays on
 // the skin. Three things run through it, on skinClock.ts's times: a charge, from the crown to the arm tips; color
 // cells that snap shut as it passes and open again in new colors; and photographs of real places, for those colors
-// (photos/README.md). An octopus changes its look this way. The splash wears it all the time (alive.ts,
+// (photos/README.md), or a page of code that scrolls through it (pages/README.md). An octopus changes its look this way. The splash wears it all the time (alive.ts,
 // Splash.tsx), and the header's logo for one round at each win (camo.ts).
 
 import anemone from "./photos/anemone.jpg";
 import coral from "./photos/coral.jpg";
 import moss from "./photos/moss.jpg";
 import sand from "./photos/sand.jpg";
+import code from "./pages/code.svg";
 import { cssPercent } from "../display";
 import { flowOf } from "./flow";
 import FRAGMENT from "./skin.frag.glsl?raw";
 import VERTEX from "./skin.vert.glsl?raw";
-import { LOOKS, skinAt, type Pace } from "./skinClock";
+import { LOOKS, PAGE, skinAt, type Pace } from "./skinClock";
 import "./skin.css";
 
-const PHOTOS: Record<(typeof LOOKS)[number], string> = { "": "", coral, moss, anemone, sand };
+const PICTURES: Record<(typeof LOOKS)[number], string> = { "": "", coral, code, moss, anemone, sand };
 
 // The masks' longer side and the flow's, in pixels, and the halo's, which is blurred.
 const MASK = 1024;
@@ -187,8 +188,8 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
   if (typeof WebGL2RenderingContext === "undefined") return null;
   const box = boxOf(art);
   const tall = (width * box.height) / box.width;
-  const looks = await Promise.all([picture(`data:image/svg+xml,${encodeURIComponent(asMask(art, width, tall))}`), ...LOOKS.slice(1).map((name) => picture(PHOTOS[name]))]);
-  const [drawing, ...photos] = looks;
+  const looks = await Promise.all([picture(`data:image/svg+xml,${encodeURIComponent(asMask(art, width, tall))}`), ...LOOKS.slice(1).map((name) => picture(PICTURES[name]))]);
+  const [drawing, ...pictures] = looks;
 
   const canvas = document.createElement("canvas"), halo = document.createElement("canvas");
   const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: true });
@@ -287,13 +288,14 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
   };
   texture(0, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, mw, mh, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(mask.buffer)));
   texture(1, gl.CLAMP_TO_EDGE, gl.LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, fw, fh, 0, gl.RED, gl.FLOAT, flow));
-  const worn = photos.map((photo) => texture(2, gl.MIRRORED_REPEAT, gl.LINEAR_MIPMAP_LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, photo)));
+  // The page of code goes on from its end to its start, and a mirrored one could not be read.
+  const worn = pictures.map((shown, i) => texture(2, i + 1 === PAGE ? gl.REPEAT : gl.MIRRORED_REPEAT, gl.LINEAR_MIPMAP_LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, shown)));
 
   const at = (name: string) => gl.getUniformLocation(program, name);
   ["mask", "flow", "was", "next"].forEach((name, unit) => gl.uniform1i(at(name), unit));
   gl.uniform4f(at("view"), box.x, box.y, box.width, box.height);
   gl.uniform1f(at("grain"), grain);
-  const [framed, charges, wears, front, time, glow] = ["frame", "charges", "wears", "front", "time", "glow"].map(at);
+  const [framed, charges, wears, pages, scroll, front, time, glow] = ["frame", "charges", "wears", "pages", "scroll", "front", "time", "glow"].map(at);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.clearColor(0, 0, 0, 0);
@@ -328,6 +330,8 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
     gl.uniform4f(framed, frame.x, frame.y, frame.width, frame.height);
     gl.uniform4f(charges, ...skin.charge, ...skin.second);
     gl.uniform2f(wears, skin.was ? 1 : 0, skin.next ? 1 : 0);
+    gl.uniform2f(pages, skin.was === PAGE ? 1 : 0, skin.next === PAGE ? 1 : 0);
+    gl.uniform1f(scroll, skin.scroll);
     gl.uniform1f(front, skin.front);
     gl.uniform1f(time, t);
     const pass = (light: number): void => {

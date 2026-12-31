@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { flowOf } from "./flow";
 import { asMask, boxOf, sideReach, wear } from "./skin";
-import { EVERY, FIRST, LOOKS, ROUND_SECONDS, RUN, skinAt, SPARK } from "./skinClock";
+import { EVERY, FIRST, LOOKS, PAGE, READ, roundSeconds, RUN, skinAt, SPARK, startsOf } from "./skinClock";
 import { createOctopus } from "./octopus";
 import { placed } from "./camo";
 import lockup from "./muxxy-lockup.svg?raw";
@@ -10,12 +10,12 @@ import symbol from "./octopus.svg?raw";
 import { spawner } from "./spawn";
 import wordmark from "./wordmark.svg?raw";
 
-test("a round goes from its own purple through each photograph and back, with a charge at every change", () => {
+test("a round goes from its own purple through each look and back, with a charge at every change", () => {
   // One charge crosses it while the arms still flail, and changes nothing.
   expect(skinAt(SPARK + 0.5)).toMatchObject({ front: 0, was: 0, next: 0 });
   expect(skinAt(SPARK + 0.5).charge[1]).toBeGreaterThan(0);
   LOOKS.forEach((_, n) => {
-    const during = skinAt(FIRST + n * EVERY + RUN / 2);
+    const during = skinAt(FIRST + startsOf(READ)[n] + RUN / 2);
     expect([during.was, during.next]).toEqual([n, (n + 1) % LOOKS.length]);
     expect(during.front).toBeGreaterThan(0);
     expect(during.front).toBeLessThan(1);
@@ -23,7 +23,27 @@ test("a round goes from its own purple through each photograph and back, with a 
     expect(during.front).toBeLessThan(during.charge[0]);
   });
   // The round is over: its own purple all over, and no charge.
-  expect(skinAt(FIRST + ROUND_SECONDS + 0.01)).toMatchObject({ front: 1, next: 0, charge: [0, 0], second: [0, 0] });
+  expect(skinAt(FIRST + roundSeconds() + 0.01)).toMatchObject({ front: 1, next: 0, charge: [0, 0], second: [0, 0] });
+});
+
+test("the page of code stays long enough to read, and the header's logo does not wait for it", () => {
+  const stays = (read: number) => LOOKS.slice(1).map((_, n) => startsOf(read)[n + 1] - startsOf(read)[n]);
+  expect(LOOKS[PAGE]).toBe("code");
+  stays(READ).forEach((stay, n) => expect(stay).toBe(n + 1 === PAGE ? EVERY + READ : EVERY));
+  expect(new Set(stays(0))).toEqual(new Set([EVERY]));
+  // The clock keeps the same times: well into the longer stay, it still wears the page.
+  const settled = FIRST + startsOf(READ)[PAGE - 1] + EVERY + 1;
+  expect(skinAt(settled)).toMatchObject({ next: PAGE, front: 1, charge: [0, 0] });
+  expect(skinAt(settled, { read: 0 }).next).toBe(PAGE + 1);
+  // It scrolls on without a jump from the moment it is put on until the next look has covered it, in every round.
+  const round = startsOf(READ)[LOOKS.length - 1] + 2 * EVERY;
+  for (const on of [FIRST + startsOf(READ)[PAGE - 1], FIRST + round + startsOf(READ)[PAGE - 1]]) {
+    expect(skinAt(on + 0.001).scroll).toBeCloseTo(0, 0);
+    const [before, after] = [skinAt(on + EVERY + READ - 0.01), skinAt(on + EVERY + READ + 0.01)];
+    expect([before.next, after.was]).toEqual([PAGE, PAGE]);
+    expect(after.scroll - before.scroll).toBeGreaterThan(0);
+    expect(after.scroll - before.scroll).toBeLessThan(3);
+  }
 });
 
 test("the name changes after the octopus does, and never before its letters have arrived", () => {

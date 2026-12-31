@@ -1,11 +1,12 @@
 #version 300 es
 // mask: red is the purple that shows, green the cyan line round it, blue the purple blurred, for its shape.
 // flow: how far each place is from where the charge enters. charges: how far each has run and how strong it is.
-// wears: whether it wears a photograph ahead of the change and behind it. glow: only the light, for the halo.
+// wears: whether it wears a picture ahead of the change and behind it, and pages: whether that is the page of code, which
+// has scrolled this far. glow: only the light, for the halo.
 precision highp float;
 in vec2 p; out vec4 color;
 uniform sampler2D mask, flow, was, next;
-uniform vec4 view, charges; uniform vec2 wears; uniform float front, time, glow, grain;
+uniform vec4 view, charges; uniform vec2 wears, pages; uniform float scroll, front, time, glow, grain;
 
 float hash(vec2 q) { return fract(sin(dot(q, vec2(127.1, 311.7))) * 43758.5453); }
 vec2 hash2(vec2 q) { return vec2(hash(q), hash(q + 19.7)); }
@@ -48,6 +49,19 @@ vec3 photo(float after, vec2 q) {
   vec2 at = q / 900.0 + vec2(-0.40, 0.0);
   return after > 0.5 ? texture(next, at).rgb : texture(was, at).rgb;
 }
+// The page of code, one page over the whole drawing, from its left edge. across and down: how far apart two pixels are
+// on it.
+const float PAGE = 1520.0;
+vec3 page(float after, vec2 q, vec2 across, vec2 down) {
+  ivec2 size = after > 0.5 ? textureSize(next, 0) : textureSize(was, 0);
+  vec2 units = vec2(PAGE, PAGE * float(size.y) / float(size.x)), at = (q - view.xy * grain + vec2(0.0, scroll)) / units;
+  return after > 0.5 ? textureGrad(next, at, across / units, down / units).rgb : textureGrad(was, at, across / units, down / units).rgb;
+}
+bool isPage(float after) { return (after > 0.5 ? pages.y : pages.x) > 0.5; }
+// What a color cell shows of what is worn: its color at the cell's middle. The page's is a blur of a few letters.
+vec3 worn(float after, vec2 middle) {
+  return isPage(after) ? page(after, middle, vec2(26.0, 0.0), vec2(0.0, 26.0)) * 1.25 : photo(after, middle);
+}
 
 void main() {
   vec2 q = p * grain;
@@ -77,11 +91,16 @@ void main() {
   vec3 purple = vec3(0.404, 0.059, 0.863);
   // Mid-change: pale skin under two layers of cells, each in its new color once the change has passed it.
   vec3 c = mix(vec3(0.80, 0.70, 1.0), vec3(0.72, 0.95, 1.0), busy);
-  c = mix(c, mix(purple, photo(small.y, small.zw), wearSmall), small.x);
-  c = mix(c, mix(purple, photo(big.y, big.zw), wear), big.x * (0.55 + 0.45 * busy));
-  // Settled: the photograph itself, with only a trace of the cells in it.
-  vec3 calm = mix(purple, photo(big.y, q) * 1.12 * mix(0.90, 1.05, big.x), wear);
-  c = mix(calm, c, smoothstep(0.02, 0.5, busy)) * mix(1.0, shade, any * (1.0 - 0.6 * busy));
+  c = mix(c, mix(purple, worn(small.y, small.zw), wearSmall), small.x);
+  c = mix(c, mix(purple, worn(big.y, big.zw), wear), big.x * (0.55 + 0.45 * busy));
+  // Settled: the photograph itself, with only a trace of the cells in it, or the page, flat and in its own colors.
+  bool reads = isPage(big.y);
+  vec3 calm = mix(purple, reads ? page(big.y, q, dFdx(q), dFdy(q)) : photo(big.y, q) * 1.12 * mix(0.90, 1.05, big.x), wear);
+  c = mix(calm, c, smoothstep(0.02, 0.5, busy)) * mix(1.0, shade, reads ? 0.0 : any * (1.0 - 0.6 * busy));
+  // The page is black, and the name has no cyan line round it as the octopus does: it is given one, or a dark page
+  // would swallow it.
+  float bare = 1.0 - smoothstep(0.0, 0.02, textureLod(mask, u, 5.0).g);
+  if (reads) c = mix(c, vec3(0.03, 0.91, 0.96), bare * wear * (1.0 - busy) * (1.0 - smoothstep(0.56, 0.64, m.b)));
   // Where it is only its own purple, the artwork under the sheet shows.
   float cover = m.r * max(any, smoothstep(0.02, 0.3, busy));
   color = vec4(c * cover + light, cover);

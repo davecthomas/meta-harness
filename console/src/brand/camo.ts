@@ -1,11 +1,11 @@
-// One round of the living skin over a still logo (skin.ts): the charge runs through it four times and its camouflage
-// changes behind each, until its own purple is back. The header's logo plays it at each win (components/Logo.tsx).
+// One round of the living skin over a still logo (skin.ts): a charge runs through it at each change of its
+// camouflage, until its own purple is back. The header's logo plays it at each win (components/Logo.tsx).
 
 import lockup from "./muxxy-lockup.svg?raw";
 import symbol from "./muxxy-symbol.svg?raw";
 import { cssPercent } from "../display";
 import { boxOf, wear } from "./skin";
-import { FIRST, ROUND_SECONDS } from "./skinClock";
+import { FIRST, roundSeconds } from "./skinClock";
 
 // Each logo's drawing, and where a charge enters it: the top of the head. The lockup's octopus is moved by its own
 // translate, so its crown is not where the symbol's is.
@@ -15,6 +15,8 @@ const LOGOS = {
 };
 // The logo is shown small, so its pattern is coarser than the splash's.
 const GRAIN = 0.36;
+// Its page of code is too small to read, so it stays no longer than its photographs.
+const PACE = { read: 0 };
 
 export type LogoName = keyof typeof LOGOS;
 
@@ -41,7 +43,7 @@ export async function playRound(host: HTMLElement, name: LogoName, signal: Abort
 }
 
 async function play(host: HTMLElement, name: LogoName, signal: AbortSignal): Promise<void> {
-  const worn = await wear({ host, ...LOGOS[name], width: host.offsetWidth, grain: GRAIN });
+  const worn = await wear({ host, ...LOGOS[name], width: host.offsetWidth, grain: GRAIN, pace: PACE });
   if (!worn) return;
   if (!signal.aborted) {
     await new Promise<void>((done) => {
@@ -55,7 +57,7 @@ async function play(host: HTMLElement, name: LogoName, signal: AbortSignal): Pro
       const step = (now: number) => {
         start ??= now;
         const seconds = (now - start) / 1000;
-        if (seconds >= ROUND_SECONDS) return end();
+        if (seconds >= roundSeconds(PACE.read)) return end();
         worn.draw(FIRST + seconds);
         frame = window.requestAnimationFrame(step);
       };

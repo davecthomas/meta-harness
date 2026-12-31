@@ -2,7 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { NAME, Splash, TAGLINE, NAME_AT, TAGLINE_AT } from "./Splash";
 import { bringToLife, nearBox, onSkin } from "./alive";
-import { armToward, createOctopus, energyAt, FLAIL_SECONDS, SETTLE_SECONDS, SPINES, GRAB_BACK, GRAB_HOLD, GRAB_OUT, grabAt } from "./octopus";
+import { armToward, createOctopus, energyAt, FLAIL_SECONDS, SETTLE_SECONDS, SPINES, GRAB_BACK, GRAB_OUT, GRAB_TOUCH, grabAt } from "./octopus";
 import { EYES, lookAt, REACH, RESTS } from "./eyes";
 import symbol from "./octopus.svg?raw";
 
@@ -171,52 +171,75 @@ test("the head is round: the outline's top is as wide as an octopus's, not a squ
   expect(wide(top, top + 110) / wide(top, top + 300)).toBeGreaterThan(0.7);
 });
 
-test("a grab: the arm nearest the point reaches it, holds on, follows it, and comes back", () => {
-  expect(grabAt(0)).toBe(0);
-  expect(grabAt(GRAB_OUT + GRAB_HOLD / 2)).toBe(1);
-  expect(grabAt(GRAB_OUT + GRAB_HOLD + GRAB_BACK + 0.01)).toBe(0);
+// Where an arm's tip is in a drawing at time t, read off the skin's own points (skin.ts).
+function tipOf(octopus: ReturnType<typeof createOctopus>, arm: number): (t: number, energy?: number) => [number, number] {
+  const [x, y] = SPINES[arm][SPINES[arm].length - 1];
+  const sheet = octopus.sheet([x], [y]);
+  return (t, energy = 0) => {
+    octopus.draw(t, energy);
+    sheet.move();
+    return [sheet.now[0], sheet.now[1]];
+  };
+}
+const apart = ([ax, ay]: [number, number], [bx, by]: [number, number]) => Math.hypot(ax - bx, ay - by);
+
+test("a grab: the nearest arm reaches out once, touches the point and draws back, and does nothing else", () => {
+  const whole = GRAB_OUT + GRAB_TOUCH + GRAB_BACK;
+  expect([grabAt(0), grabAt(GRAB_OUT + GRAB_TOUCH / 2), grabAt(whole)]).toEqual([0, 1, 0]);
   // Far down and left: a lower-left arm; far right: a right-hand arm.
   expect(armToward(100, 1300)).toBeLessThan(4);
   expect(armToward(1400, 700)).toBeGreaterThanOrEqual(4);
 
-  // How near any of the outline comes to a point, with an arm grabbing at it and without.
-  const nearest = (svg: SVGSVGElement, x: number, y: number) => {
-    const all = numbers(svg);
-    let least = Infinity;
-    for (let i = 0; i < all.length; i += 2) least = Math.min(least, Math.hypot(all[i] - x, all[i + 1] - y));
-    return least;
-  };
-  const rest = drawn(), grabbing = drawn();
-  createOctopus(rest).draw(5, 0);
-  const octopus = createOctopus(grabbing);
-  octopus.grab(40, 700, 5);
-  octopus.draw(5 + GRAB_OUT + 0.05, 0);
-  expect(nearest(rest, 40, 700)).toBeGreaterThan(120);
-  expect(nearest(grabbing, 40, 700)).toBeLessThan(40);
-  // The pointer moves up while it holds: the arm goes after it, and one nobody moved from does not.
-  const staying = drawn();
-  const other = createOctopus(staying);
-  other.grab(40, 700, 5);
-  octopus.chase(150, 420);
-  let followed = Infinity, stayed = Infinity;
-  for (let s = 0.1; s < 1.4; s += 0.05) {
-    octopus.draw(5 + GRAB_OUT + s, 0);
-    other.draw(5 + GRAB_OUT + s, 0);
-    followed = Math.min(followed, nearest(grabbing, 150, 420));
-    stayed = Math.min(stayed, nearest(staying, 150, 420));
+  // Points beside each of its sides, above and below, and one inside an arm's curl.
+  for (const point of [[80, 380], [100, 700], [340, 610], [730, 1390], [930, 1330], [1300, 1150], [1400, 700]] as [number, number][]) {
+    const octopus = createOctopus(drawn());
+    const at = tipOf(octopus, armToward(...point));
+    const home = at(5);
+    octopus.grab(...point, 5);
+    const path = Array.from({ length: Math.ceil(whole * 60) + 1 }, (_, i) => at(5 + i / 60));
+    expect(apart(path[0], home), `the arm jumps as it sets out for ${point}`).toBeLessThan(1);
+    expect(Math.min(...path.map((tip) => apart(tip, point))), `the tip misses ${point}`).toBeLessThan(10);
+    // It turns round once, where it touches: a wobble, a tug or a chase would turn it again.
+    let turned = 0;
+    let way: [number, number] | null = null;
+    path.slice(1).forEach((tip, i) => {
+      const step: [number, number] = [tip[0] - path[i][0], tip[1] - path[i][1]];
+      if (Math.hypot(...step) < 1.2) return;
+      if (way && step[0] * way[0] + step[1] * way[1] < 0) turned++;
+      way = step;
+    });
+    expect(turned, `the arm that reaches for ${point} turns back`).toBe(1);
   }
-  expect(followed).toBeLessThan(40);
-  expect(stayed).toBeGreaterThan(100);
-  // It lets go, and stands where an octopus that never grabbed does.
-  const after = 5 + GRAB_OUT + GRAB_HOLD + GRAB_BACK + 0.5;
-  octopus.draw(after, 0);
-  const never = drawn();
-  createOctopus(never).draw(after, 0);
-  expect(grabbing.innerHTML).toBe(never.innerHTML);
+
+  // Back home, it stands where an octopus that never reached does.
+  const [reached, never] = [drawn(), drawn()];
+  const octopus = createOctopus(reached);
+  octopus.grab(40, 700, 5);
+  octopus.draw(5 + GRAB_OUT, 0);
+  octopus.draw(5 + whole + 0.1, 0);
+  createOctopus(never).draw(5 + whole + 0.1, 0);
+  expect(reached.innerHTML).toBe(never.innerHTML);
 
   const box = { left: 100, top: 100, width: 200, height: 200 };
   expect(nearBox(box, 50, 150)).toBe(true);
   expect(nearBox(box, 450, 150)).toBe(false);
+});
+
+test("a second click never moves an arm in one frame, whether the same arm answers it or another", () => {
+  const octopus = createOctopus(drawn());
+  const left = tipOf(octopus, armToward(100, 700));
+  octopus.grab(100, 700, 5);
+  const out = left(5 + GRAB_OUT);
+  // Another arm answers: the first goes on with its own reach.
+  octopus.grab(1400, 700, 5 + GRAB_OUT);
+  expect(apart(left(5 + GRAB_OUT + 1 / 60), out)).toBeLessThan(2);
+  // The same arm answers: it sets out from where it is.
+  const between = left(5 + GRAB_OUT + GRAB_TOUCH + GRAB_BACK / 2);
+  octopus.grab(80, 380, 5 + GRAB_OUT + GRAB_TOUCH + GRAB_BACK / 2);
+  const again = 5 + GRAB_OUT + GRAB_TOUCH + GRAB_BACK / 2;
+  expect(apart(left(again), between)).toBeLessThan(1);
+  expect(apart(left(again + 1 / 60), between)).toBeLessThan(5);
+  expect(apart(left(again + GRAB_OUT), [80, 380])).toBeLessThan(10);
 });
 
 test("a click on the octopus makes it ink, and a click beside it, or between its arms, makes an arm grab", () => {
