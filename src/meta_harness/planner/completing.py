@@ -181,7 +181,7 @@ def plan_adds(issue: Issue, checks: list[str], paths: list[str]) -> dict[str, st
     The issue holds what Muxxy reads in it (issue.checks, issue.paths), and each command in backticks in one of its
     checks, such as "`make test` passes". One that only a sentence elsewhere names is still lacking
     (issue_text.lacking), so it is added. The plan's are compared as they read back once written, so an approval that
-    runs again adds nothing twice."""
+    runs again adds nothing twice where the tracker gives a text back as it was written."""
     listed = "\n".join(issue_text.checks_as_written(issue.body or ""))
     held = {*issue.checks, *_cleaned_checks(writing.CODE_SPAN.findall(listed))}
     checks = [check for check in _cleaned_checks(checks) if check not in held]
