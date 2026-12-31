@@ -56,6 +56,12 @@ def prompt(reason: str) -> prompts.Prompt:
     return prompts.render("diagnose-failure-input", reason=json.dumps(said.capped(reason)))
 
 
+def _unread(data: dict[str, object]) -> str | None:
+    """What is wrong with a reading (ai.Check): a kind the supervisor does not know."""
+    kind, kinds = data.get("kind"), (TRANSIENT, PERMANENT)
+    return None if kind in kinds else f"Its kind is {str(kind)[:40]!r}, which is not one of {', '.join(kinds)}."
+
+
 class DiagnoseError(errors.OutsideError, RuntimeError):
     """The failure could not be read. The message says why."""
 
@@ -80,25 +86,14 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
             SCHEMA,
             max_tokens=200,
             transport=transport,
+            check=_unread,
         )
     except user_keys.NoKeys:
         # No system failed. The one who pays adds a key, and that key's event brings the task back.
         raise
     except errors.MuxxyError as err:
         raise DiagnoseError(str(err)) from err
-    result = answer.raw
-    data = result.get("data")
-    if (
-        result.get("finish_reason") != "complete"
-        or not isinstance(data, dict)
-        or data.get("kind")
-        not in (
-            TRANSIENT,
-            PERMANENT,
-        )
-    ):
-        raise DiagnoseError(f"the model did not finish ({result.get('finish_reason')})")
     # The why is shown on the task's page, in what the supervisor did.
-    why = str(data.get("why") or "").strip()
+    why = str(answer.data.get("why") or "").strip()
     [plain] = await outbound.plain([why]) if why else [why]
-    return data["kind"], str(plain).strip() or why, model, answer.usd
+    return answer.data["kind"], str(plain).strip() or why, model, answer.usd

@@ -74,6 +74,10 @@ class SuggestionError(errors.NotNow, RuntimeError):
     """A suggestion could not be made, accepted or dismissed. The message says why and what to do."""
 
 
+class AssessError(errors.OutsideError, RuntimeError):
+    """The model did not sort a plan's gaps, so no fix is suggested for it. The plan stands as it is."""
+
+
 # Who a plan version is made by when the planner applies its own fix.
 PLANNER = "planner"
 
@@ -88,7 +92,11 @@ def enabled() -> bool:
 async def assess(
     plan: dict[str, Any], transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[list[dict], str, str]:
-    """One model call that picks the plan's gaps a change to the plan would settle."""
+    """One model call that picks the plan's gaps a change to the plan would settle.
+
+    Raises:
+        AssessError: The model could not be asked, or did not finish.
+    """
     from meta_harness.config import ai_models
 
     # Writing an issue's parts is the "Write goals and issues" job; files name no model for it, so a
@@ -119,15 +127,11 @@ async def assess(
             transport=transport,
         )
     except errors.MuxxyError as err:
-        raise SuggestionError(str(err)) from err
-    result = answer.raw
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise SuggestionError(f"the model did not finish ({result.get('finish_reason')})")
+        raise AssessError(str(err)) from err
     gaps = set(plan.get("gaps") or [])
     fixes = [
         {"gap": str(f.get("gap") or "").strip(), "change": str(f.get("change") or "").strip()}
-        for f in data.get("fixes") or []
+        for f in answer.data.get("fixes") or []
         if str(f.get("change") or "").strip() and str(f.get("gap") or "").strip() in gaps
     ]
     # The gap is the plan's own, matched by its words; the change is the model's, and the operator reads it.
@@ -184,8 +188,8 @@ async def maybe_start(
     Returns the suggestion's planning task, or None when no fix is made.
 
     Raises:
-        SuggestionError: The model call or the planning task could not be made. Nothing is retried for this
-            version: the plan stands, and the operator can still ask for a new one.
+        AssessError, SuggestionError: The model call or the planning task could not be made. Nothing is retried
+            for this version: the plan stands, and the operator can still ask for a new one.
     """
     if not enabled() or not plan_pass.planning(goal) or plan["source"] != "planned":
         return None
@@ -195,7 +199,7 @@ async def maybe_start(
         return None
     try:
         fixes, model, cost = await (assessor or assess)(plan)
-    except SuggestionError:
+    except AssessError:
         await asyncio.to_thread(_set, goal["id"], plan["version"], status="failed")
         raise
     events.emit(

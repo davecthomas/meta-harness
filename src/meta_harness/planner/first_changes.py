@@ -241,11 +241,27 @@ async def _answer(goal: dict, task: dict, issue: Any, others: list[dict], events
         "issue": {"title": issue.title, "body": issue.body[:20000], "paths": issue.paths, "checks": issue.checks},
         "open_issues": [{"ref": each["ref"], "title": each.get("title") or ""} for each in others],
     }
+    listed = {each["ref"] for each in others}
+
+    def unusable(data: dict[str, Any]) -> str | None:
+        """What is wrong with an answer (ai.Check). One that leaves every field empty is an answer: no change to the
+        code makes what the task needs."""
+        made, title, what = (str(data.get(name) or "").strip() for name in ("made_by", "title", "what"))
+        if made and made not in listed:
+            return f"It says {made[:100]} makes the change. That is not one of the open issues it was given."
+        if not made and bool(title) != bool(what):
+            has = (
+                "a title and no description of what to change" if title else "a description of the change and no title"
+            )
+            return f"It has {has}. An issue needs both."
+        return None
+
     data, model, cost = await splits.write(
         prompts.render("first-change"),
         prompts.render("first-change-input", given=json.dumps(given, indent=1)),
         SCHEMA,
         again="Muxxy looks again while it has a try left",
+        check=unusable,
     )
     made = str(data.get("made_by") or "").strip()
     events.emit(
@@ -254,7 +270,7 @@ async def _answer(goal: dict, task: dict, issue: Any, others: list[dict], events
         actor="planner",
         tags={"goal_id": goal["id"]},
     )
-    if made in {each["ref"] for each in others}:
+    if made in listed:
         return made, "", ""
     if made or not str(data.get("title") or "").strip() or not str(data.get("what") or "").strip():
         raise NotAnIssue("no open issue makes the change, and the model drafted none that would")

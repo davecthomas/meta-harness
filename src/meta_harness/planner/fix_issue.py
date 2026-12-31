@@ -186,7 +186,9 @@ class Fixer:
         except Exception as err:  # noqa: BLE001 - the sections are written; the old sizing stays, saying so
             # Most often the tracker read or the sizer's model call failed.
             why = err.reason if isinstance(err, issue_builder.Incomplete) else err
-            log.warning("could not size %s again after its fix: %s", ref, why, extra={"problem": "outside"})
+            log.warning(
+                "could not size %s again after its fix: %s", ref, why, exc_info=err, extra={"problem": "outside"}
+            )
             return None, f"the sections were added, but Muxxy could not check the issue's size again: {why}"
         if found is not None and found[1] is None:
             return None, None

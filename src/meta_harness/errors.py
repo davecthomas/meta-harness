@@ -13,7 +13,7 @@ imports reach it.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 if TYPE_CHECKING:
     from starlette.requests import HTTPConnection
@@ -148,6 +148,22 @@ def body(err: MuxxyError, detail: str) -> dict[str, Any]:
     return found
 
 
+Under = TypeVar("Under", bound=MuxxyError)
+
+
+def _under(err: BaseException, kind: type[Under]) -> Under | None:
+    """The first error of a kind this one was raised from (`raise ... from err`), or None. A person's refused request
+    says more than anything under it, so the search ends there."""
+    found = err.__cause__
+    for _ in range(10):
+        if found is None or isinstance(found, YoursToFix):
+            break
+        if isinstance(found, kind):
+            return found
+        found = found.__cause__
+    return None
+
+
 def deciding(err: BaseException) -> BaseException:
     """The error that says what a failure means: a setting error a handler wrapped as an outage or a fault (`raise
     ... from err`), else the error itself. A missing setting is what failed, however a handler on its way up wrapped
@@ -155,27 +171,29 @@ def deciding(err: BaseException) -> BaseException:
     refused request says more than anything under it, and stays as it is."""
     if isinstance(err, (YoursToFix, SettingError)):
         return err
-    found = err.__cause__
-    for _ in range(10):
-        if found is None or isinstance(found, YoursToFix):
-            break
-        if isinstance(found, SettingError):
-            return found
-        found = found.__cause__
-    return err
+    return _under(err, SettingError) or err
+
+
+def meaning(err: MuxxyError) -> MuxxyError:
+    """The error whose kind a failure has: the one that decides it (`deciding`), or the fault of Muxxy's own that a
+    feature wrapped as an outage, such as a request no model's answer satisfied (ai.UnusableAnswer). Read as an outage,
+    a fault in Muxxy would wait for another system to come back. The feature's own error still says it: what was not
+    done, and what to do."""
+    found = cast(MuxxyError, deciding(err))
+    return (_under(found, Fault) or found) if isinstance(found, OutsideError) else found
 
 
 def told(err: MuxxyError, method: str, path: str) -> tuple[MuxxyError, str]:
-    """Logs an error of the family that reached a caller, once, at its kind's level, and returns the error that
-    says what the failure means with its text as the caller reads it: the internals taken out. method, path: the
-    request it answers. A WebSocket that ends on an error tells its caller the same way, as "WS"."""
+    """Logs an error of the family that reached a caller, once, at its kind's level, and returns the error whose kind
+    it has (`meaning`) with its text as the caller reads it: the internals taken out. method, path: the request it
+    answers. A WebSocket that ends on an error tells its caller the same way, as "WS"."""
     from meta_harness import said
 
-    err = cast(MuxxyError, deciding(err))
-    text = str(err)
-    level = logging.ERROR if err.kind == FAULT else logging.WARNING
-    _log.log(level, "%s %s answered %s: %s", method, path, err.answers(), text, exc_info=err)
-    return err, (said.scrub_detail(text) if text else NO_TEXT)
+    says, means = deciding(err), meaning(err)
+    text = str(says)
+    level = logging.ERROR if means.kind == FAULT else logging.WARNING
+    _log.log(level, "%s %s answered %s: %s", method, path, means.answers(), text, exc_info=says)
+    return means, (said.scrub_detail(text) if text else NO_TEXT)
 
 
 async def answer(request: HTTPConnection, err: Exception) -> JSONResponse:
@@ -189,12 +207,13 @@ async def answer(request: HTTPConnection, err: Exception) -> JSONResponse:
 
 
 def carried(record: logging.LogRecord) -> MuxxyError | None:
-    """The family's error a log record carries, as its exception or as one of its values."""
+    """The family's error a log record carries, as its exception or as one of its values: the one whose kind the
+    failure has (`meaning`)."""
     found = record.exc_info[1] if isinstance(record.exc_info, tuple) else None
     if not isinstance(found, MuxxyError):
         args = record.args if isinstance(record.args, tuple) else ()
         found = next((a for a in args if isinstance(a, MuxxyError)), None)
-    return cast(MuxxyError, deciding(found)) if found is not None else None
+    return meaning(found) if found is not None else None
 
 
 def problem_of(record: logging.LogRecord) -> str | None:

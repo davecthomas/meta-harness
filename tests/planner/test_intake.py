@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, errors, work
+from meta_harness import ai, db, errors, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
     actions,
@@ -236,7 +236,9 @@ def test_an_issue_the_builder_could_not_make_ready_starts_an_intake_whose_plan_f
 
     ref = _joins(client, tracker, label, body=body)
 
-    assert (len(gateway["seen"]), len(sizer.calls)) == ((1, 0) if fails == "completing" else (0, 1)), "it was tried"
+    # A draft the builder cannot use is asked for again within the one call (ai.ASKS).
+    tried = (ai.ASKS, 0) if fails == "completing" else (0, 1)
+    assert (len(gateway["seen"]), len(sizer.calls)) == tried, "it was tried"
     [run] = _planning(tasks, goal)
     assert _plan_issues(goal) == [ref] and _goal(goal["id"])["plan_task_id"] == run["id"]
     assert (_link(ref)["held_kind"], _link(ref)["held_reason"]) == ("after_plan", intake.HELD)
@@ -244,7 +246,7 @@ def test_an_issue_the_builder_could_not_make_ready_starts_an_intake_whose_plan_f
 
     # A sweep while the run reads the issue pays for nothing more and writes nothing into it.
     _sweep(client, goal)
-    assert len(gateway["seen"]) + len(sizer.calls) == 1 and tracker.issues[ref].body == body
+    assert (len(gateway["seen"]), len(sizer.calls)) == tried and tracker.issues[ref].body == body
 
     _ends(events, run, [("issue_planned", {"ref": ref, "decision": "keep", "reason": "Ready.", **adds})])
     _turn_of_plan(client, goal)

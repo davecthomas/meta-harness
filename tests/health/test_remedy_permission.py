@@ -97,7 +97,7 @@ async def test_an_eligible_issue_alone_cannot_retry_a_failed_task(conn: psycopg.
 async def test_a_switch_during_the_split_model_call_stops_the_writing_pass(
     conn: psycopg.Connection, stopped: dict
 ) -> None:
-    def switch(*_: object) -> tuple:
+    def switch(*_: object, **__: object) -> tuple:
         _switch(conn, decisions.GENERATION, NOW)
         return splits.write.return_value
 

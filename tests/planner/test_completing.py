@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pytest
 
+from meta_harness import ai
 from meta_harness.planner import completing
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 
@@ -118,17 +119,19 @@ FIVE = [
 
 
 class Gateway:
-    """A fake HTTP Gateway: it answers a draft's model call with ANSWER and keeps each request."""
+    """A fake HTTP Gateway: it answers a draft's model calls with ANSWERS in turn, the last one from then on, and keeps
+    each request."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *answers: dict[str, Any]) -> None:
         monkeypatch.setenv("GATEWAY_URL", "http://gateway")
         monkeypatch.setenv("GATEWAY_API_KEY", "gw-key")
-        self.answer = answer
+        self.answers = list(answers)
         self.seen: list[dict[str, Any]] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(json.loads(request.content))
-        return httpx.Response(200, json={"data": self.answer, "finish_reason": "complete", "usd_cost": "0.0021"})
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.0021"})
 
     async def draft(self, body: str, parts: dict[str, str], tree: list[str] | None) -> dict[str, str]:
         """The text drafted for each of PARTS of an issue that says BODY, in a repo that holds TREE."""
@@ -161,14 +164,24 @@ async def test_a_call_that_asks_for_paths_alone_sends_a_schema_of_paths_alone(mo
 
 
 @pytest.mark.parametrize("answered", [[], ["src/made_up.py"]], ids=["no path", "no path the repo has"])
-async def test_an_issue_with_no_drafted_path_gets_the_ones_its_text_names(
+async def test_an_issue_with_no_drafted_path_gets_the_ones_its_text_names_once_the_asks_run_out(
     monkeypatch: pytest.MonkeyPatch, answered: list[str]
 ) -> None:
-    gateway = Gateway(monkeypatch, {"paths": answered})
+    gateway = Gateway(monkeypatch, {"paths": answered, "testable_outcome": "The link shows."})
 
-    drafts = await gateway.draft(NAMES_FIVE, {"paths": ""}, TREE)
+    drafts = await gateway.draft(NAMES_FIVE, {"paths": "", "testable_outcome": ""}, TREE)
 
-    assert drafts == {"paths": f"Paths: {', '.join(FIVE)}"}
+    assert drafts == {"paths": f"Paths: {', '.join(FIVE)}", "testable_outcome": "The link shows."}
+    assert len(gateway.seen) == ai.ASKS
+
+
+async def test_a_path_the_model_gives_when_asked_again_is_kept_over_the_ones_the_text_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway = Gateway(monkeypatch, {"paths": ["src/made_up.py"]}, {"paths": ["Makefile"]})
+
+    assert await gateway.draft(NAMES_FIVE, {"paths": ""}, TREE) == {"paths": "Paths: Makefile"}
+    assert NO_PATH_IN_REPO in gateway.seen[1]["prompt"] and len(gateway.seen) == 2
 
 
 async def test_a_drafted_path_the_repo_has_is_kept_over_the_ones_the_text_names(

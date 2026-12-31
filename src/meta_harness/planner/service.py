@@ -1203,7 +1203,7 @@ def create_app(
             # A goal whose plans are reviewed gets no fix for its own gaps: the review covers them, and more.
             if plan and not goal.get("plan_task_id") and not goal.get("adversarial_review"):
                 await suggestions.maybe_start(goal, plan, tasks, events, issues_to_plan, fix_assessor)
-        except (suggestions.SuggestionError, TrackerError) as err:
+        except (suggestions.AssessError, suggestions.SuggestionError, TrackerError) as err:
             # Most often the model call or the task service failed; a planning spend refusal also lands here.
             log.error(
                 "goal %s: the planner could not suggest a fix for its plan: %s",
@@ -1258,7 +1258,7 @@ def create_app(
                         "goal %s: the planner's update could not be written, and is tried again: %s: %s",
                         goal["id"],
                         type(err).__name__,
-                        said,
+                        err,
                         extra={"problem": "outside"},
                     )
                 app.state.update_errors[goal["id"]] = said

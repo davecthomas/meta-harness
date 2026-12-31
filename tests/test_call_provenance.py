@@ -21,6 +21,7 @@ ANSWER = {
     "provider_reported_model": "claude-haiku-4-5-20251001",
     "provider_response_id": "msg_01AbC",
     "served_by_fallback": True,
+    "cache_hit": True,
 }
 CALL = {
     "request_id": ID,
@@ -29,9 +30,10 @@ CALL = {
     "served_by": "claude:claude-haiku-4-5",
     "response_id": "msg_01AbC",
     "fell_back": True,
+    "cache_hit": True,
     "at": "2026-12-26T15:04:05Z",
 }
-BLANK = {**dict.fromkeys(CALL, ""), "fell_back": False}
+BLANK = {**dict.fromkeys(CALL, ""), "fell_back": False, "cache_hit": False}
 FROM_HEADER = {**BLANK, "request_id": "from-header", "at": CALL["at"]}
 
 
@@ -140,7 +142,7 @@ def forwarded(monkeypatch: pytest.MonkeyPatch) -> Forwarded:
 
 @pytest.mark.parametrize("value", HOSTILE, ids=repr)
 def test_a_sandbox_can_put_no_prose_in_a_calls_name(forwarded: Forwarded, value: object) -> None:
-    sent = {**dict.fromkeys(CALL, value), "fell_back": "yes"}
+    sent = {**dict.fromkeys(CALL, value), "fell_back": "yes", "cache_hit": "yes"}
     model_call = {"turn": 1, "usd": 0.01, "tool_calls": ["edit"]}
     assert forwarded("model_call", {**model_call, **sent}) == {**model_call, **BLANK}
     review = {"verdict": "clean", "summary": "It holds.", "findings": []}
@@ -159,6 +161,9 @@ def test_a_runs_events_keep_the_call_they_name(forwarded: Forwarded) -> None:
     assert forwarded("model_call", {"turn": 1, **CALL}) == {"turn": 1, **CALL}
     for kind in ("review_submitted", "plan_summarized"):
         assert forwarded(kind, {"summary": "Fine.", "call": CALL}) == {"summary": "Fine.", "call": CALL}
+        # The harness does not say whether the gateway kept the answer, so its record does not either.
+        unsaid = {name: value for name, value in CALL.items() if name != "cache_hit"}
+        assert forwarded(kind, {"summary": "Fine.", "call": unsaid}) == {"summary": "Fine.", "call": unsaid}
 
 
 @pytest.mark.parametrize(
@@ -168,6 +173,8 @@ def test_a_runs_events_keep_the_call_they_name(forwarded: Forwarded) -> None:
         ("model_call", {"engine": "claude", "model": "claude-haiku-4-5"}, None),
         ("review_submitted", {"verdict": "clean", "summary": "Fine."}, None),
         ("plan_summarized", {"summary": "Store first."}, None),
+        # One that says only that the gateway kept the answer, as an image from before says of each turn.
+        ("model_call", {"engine": "claude", "cache_hit": True}, None),
         ("review_submitted", {"summary": "Fine.", "call": "I am the reviewer."}, {"summary": "Fine."}),
         ("review_submitted", "Not an event's data.", {}),
         # Another event's fields are its own.

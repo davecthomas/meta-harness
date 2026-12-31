@@ -37,13 +37,15 @@ class CallProvenance:
     # The provider's own id for the answer.
     response_id: str = ""
     fell_back: bool = False
+    # The gateway gave a kept answer to the same request (its response cache), and asked no model.
+    cache_hit: bool = False
     # When the call ended, as a UTC ISO time.
     at: str = ""
 
     def __post_init__(self) -> None:
         for field in fields(self):
             value = getattr(self, field.name)
-            object.__setattr__(self, field.name, value is True if field.name == "fell_back" else identifier(value))
+            object.__setattr__(self, field.name, value is True if field.type is bool else identifier(value))
 
 
 def of_gateway(body: Mapping[str, Any], request_id: str = "", at: datetime | None = None) -> CallProvenance:
@@ -58,6 +60,7 @@ def of_gateway(body: Mapping[str, Any], request_id: str = "", at: datetime | Non
         served_by=":".join(str(part) for part in served if part),
         response_id=body.get("provider_response_id") or "",
         fell_back=body.get("served_by_fallback") is True,
+        cache_hit=body.get("cache_hit") is True,
         at=(at or datetime.now(UTC)).astimezone(UTC).isoformat().replace("+00:00", "Z"),
     )
 
@@ -99,12 +102,20 @@ def served(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _sent(stored: object) -> dict[str, Any]:
+    """The provenance a sandbox sent, each value checked. A field it left out stays out, so a record never says of a
+    call what nobody said of it."""
+    if not isinstance(stored, Mapping) or (found := read(stored)) is None:
+        return {}
+    return {name: value for name, value in asdict(found).items() if name in stored}
+
+
 def checked(event_type: str, data: dict[str, Any]) -> dict[str, Any]:
     """A run's event with its provenance checked, for the control plane to store. A sandbox sent it, so it can hold
     anything. The rest of the event is kept as it came."""
-    if event_type == MODEL_CALL and (found := read(data)):
-        return {**data, **asdict(found)}
+    if event_type == MODEL_CALL:
+        return {**data, **_sent(data)}
     if event_type in MADE_BY_A_CALL and "call" in data:
-        found = read(data["call"])
-        return {**{k: v for k, v in data.items() if k != "call"}, **({"call": asdict(found)} if found else {})}
+        call = _sent(data["call"])
+        return {**{k: v for k, v in data.items() if k != "call"}, **({"call": call} if call else {})}
     return data

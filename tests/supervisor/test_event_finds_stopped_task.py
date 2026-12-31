@@ -14,7 +14,7 @@ import httpx
 import pytest
 from psycopg.rows import dict_row
 
-from meta_harness import db, outside, signals, user_keys, waits
+from meta_harness import ai, db, outside, problems, signals, user_keys, waits
 from meta_harness.events import store as event_store
 from meta_harness.health import checks
 from meta_harness.passes import Woken
@@ -679,6 +679,27 @@ async def test_a_key_reaches_a_task_whose_failure_no_model_may_read_without_one(
 
     assert len(models) == 1 and _saved(first)["situation"] != "needs_model_key"
     assert _saved(second) == left
+
+
+async def test_a_failure_no_answer_reads_is_muxxys_fault_and_no_system_is_down(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """The gateway and the model answered. Counted as an outage, they would hold every task that waits for a model."""
+    unread = diagnose.DiagnoseError("Muxxy could not use the model's answer.")
+    unread.__cause__ = ai.UnusableAnswer("Its kind is 'both'.", ai.Answer({}, "claude:m", "0", {}))
+
+    async def reads(reason: str) -> None:
+        raise unread
+
+    gave_up: list[str] = []
+    monkeypatch.setattr(outside, "gave_up", lambda system, why="", *_: gave_up.append(system))
+    monkeypatch.setattr(diagnose, "diagnose", reads)
+    world.supervisor = Supervisor(world.tasks, world.events, Workflows(), world.host)
+    task = world.stopped(PAT, "new_code", reason="It broke.")
+    await world.supervisor.pass_once()
+
+    [line] = [r for r in caplog.records if task in r.getMessage() and r.levelname == "ERROR"]
+    assert problems.mark(line) == "defect" and gave_up == []
 
 
 async def test_a_turn_that_changes_who_has_the_task_and_its_steps_tells_its_pages_once(world: World):
