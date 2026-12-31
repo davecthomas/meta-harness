@@ -81,11 +81,14 @@ function CurrentNeeds() {
   // The failed and unresolved tasks by what went wrong, so the same failure is said, and fixed, once. The
   // rest of the list follows, each item once.
   // Which those are is the list's to say: a need that asks for a retry, or for a decision on a review.
-  const broken = (items ?? []).filter((i) => i.task && FAILED_NEEDS.includes(i.need.action ?? ""));
   const failed = groupFailures(
-    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, diagnosis: task!.standing?.diagnosis, retry: true, task })),
+    (items ?? []).flatMap(({ task, need }) => task && FAILED_NEEDS.includes(need.action ?? "")
+      ? [{ key: need.key, name: task.title, taskId: task.id, issueRef: task.external_ref, diagnosis: task.standing?.diagnosis, retry: true, task }]
+      : []),
   );
-  const rest = (items ?? []).filter((i) => !broken.includes(i));
+  // A task without a diagnosis has no group. Keep its request and buttons in the ordinary list.
+  const grouped = new Set(failed.flatMap((group) => group.items.map((item) => item.key)));
+  const rest = (items ?? []).filter((item) => !grouped.has(item.need.key));
 
   // Arriving at #needs-you, each time (a second press has a new key): focus the first item and mark it briefly.
   // It waits for the list to load.

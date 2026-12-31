@@ -20,13 +20,14 @@ function Arrived() {
 beforeEach(() => { window.localStorage.clear(); retries.baseMs = 0; });
 afterEach(() => { vi.unstubAllGlobals(); retries.baseMs = 400; forgetNeeds(); });
 
-function draw(needs: unknown[], answer: () => Response = () => json({})) {
+function draw(needs: unknown[], answer: () => Response = () => json({}), tasks: unknown[] = []) {
   const sends = vi.fn((_url: string, _init: RequestInit) => answer());
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") return sends(url, init);
     if (url === "/v1/needs") return json({ needs });
-    if (url.startsWith("/v1/goals?") || url.startsWith("/v1/tasks?")) return json({ goals: [], tasks: [], total: 0 });
-    if (url.startsWith("/v1/tasks/t-1")) return json({ id: "t-1", title: "Imports", status: "ready", pr_url: "https://github.com/o/r/pull/9", max_usd: "5" });
+    if (url.startsWith("/v1/goals?")) return json({ goals: [], total: 0 });
+    if (url.startsWith("/v1/tasks?")) return json({ tasks, total: tasks.length });
+    if (url.startsWith("/v1/tasks/t-1")) return json({ id: "t-1", title: "Imports", external_ref: "github:o/r#1", status: "ready", pr_url: "https://github.com/o/r/pull/9", max_usd: "5" });
     return json({}, 404);
   });
   render(
@@ -76,6 +77,22 @@ test("an answer carries the buttons for what it suggests, each beside its goal",
   expect(within(open).getByRole("link", { name: "Open the plan" }).getAttribute("href")).toBe("/goals/g-2");
   fireEvent.click(within(step).getByRole("button", { name: "Approve the plan" }));
   expect((await screen.findByTestId("arrived")).textContent).toBe("/goals/g-2/plan?do=approve");
+});
+
+test("Needs you groups diagnosed failures once and keeps a review without a diagnosis actionable", async () => {
+  const diagnosis = { kind: "checks", summary: "Checks failed.", cause: "A test failed.", fix: "Retry it.", remedies: ["retry"] };
+  draw([
+    { ...goal, key: "retry:t-2", action: "retry", asks: "Retry or fix", task_id: "t-2", title: "Exports", what: "Checks failed." },
+    { ...goal, key: "settle_review:t-1", action: "settle_review", asks: "Decide on the review", task_id: "t-1", title: "Imports", what: "Review findings remain." },
+  ], undefined, [
+    { id: "t-2", title: "Exports", external_ref: "github:o/r#2", status: "failed", standing: { diagnosis } },
+    { id: "t-1", title: "Imports", external_ref: "github:o/r#1", status: "review_unresolved", standing: { diagnosis: null } },
+  ]);
+  const group = await screen.findByTestId("needs-you-failures");
+  expect(within(group).getByRole("button", { name: "Retry" })).toBeTruthy();
+  expect(screen.queryByTestId("needs-you-task-t-2")).toBeNull();
+  const row = screen.getByTestId("needs-you-task-t-1");
+  expect(within(row).getByRole("button", { name: "Try another fix" })).toBeTruthy();
 });
 
 test("Needs you puts approval and merge beside the steps they resolve", async () => {
