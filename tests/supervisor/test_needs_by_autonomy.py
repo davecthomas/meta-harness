@@ -1,8 +1,8 @@
 # Created by the meta-harness in run t-b6972bb4aaac:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-"""A need's button is decided in planner/actions.py: an issue the issue builder could not make ready as its goal
-took it in (gaps) asks nobody at any level, since Muxxy tries again itself (taking_in.py). One too large for one run
-that Muxxy did not split asks the person to split it or run it."""
+"""A need's button is decided in planner/actions.py: an issue an earlier release held as not made ready (gaps) asks
+nobody at any level, since the next sweep holds it for a plan instead (taking_in.py). One too large for one run that
+Muxxy did not split asks the person to split it or run it."""
 
 import pytest
 
