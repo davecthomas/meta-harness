@@ -1,22 +1,25 @@
 // The living skin: a sheet laid exactly over a drawing's purple, bent as the drawing bends, so what is on it stays on
 // the skin. Three things run through it, on skinClock.ts's times: a charge, from the crown to the arm tips; color
 // cells that snap shut as it passes and open again in new colors; and photographs of real places, for those colors
-// (photos/README.md), or a page of code that scrolls through it (pages/README.md). An octopus changes its look this way. The splash wears it all the time (alive.ts,
-// Splash.tsx), and the header's logo for one round at each win (camo.ts).
+// (photos/README.md), or a page of Muxxy's work that scrolls through it (pages/README.md). An octopus changes its look
+// this way. The splash wears it all the time (alive.ts, Splash.tsx), and the header's logo for one round at each win
+// (camo.ts).
 
 import anemone from "./photos/anemone.jpg";
 import coral from "./photos/coral.jpg";
 import moss from "./photos/moss.jpg";
 import sand from "./photos/sand.jpg";
 import code from "./pages/code.svg";
+import diff from "./pages/diff.svg";
+import prd from "./pages/prd.svg";
 import { cssPercent } from "../display";
 import { flowOf } from "./flow";
 import FRAGMENT from "./skin.frag.glsl?raw";
 import VERTEX from "./skin.vert.glsl?raw";
-import { LOOKS, PAGE, skinAt, type Pace } from "./skinClock";
+import { isPage, LOOKS, skinAt, type Pace } from "./skinClock";
 import "./skin.css";
 
-const PICTURES: Record<(typeof LOOKS)[number], string> = { "": "", coral, code, moss, anemone, sand };
+const PICTURES: Record<(typeof LOOKS)[number], string> = { "": "", coral, prd, code, diff, moss, anemone, sand };
 
 // The masks' longer side and the flow's, in pixels, and the halo's, which is blurred.
 const MASK = 1024;
@@ -54,6 +57,9 @@ export interface Wear {
   enters: [number, number] | null;
   // How many units of the pattern one unit of the drawing is: a drawing shown small has a coarser one.
   grain: number;
+  // How far across the drawing the name starts, in its units, when it holds the name: its letters have no line round
+  // them, and need one while they show a page.
+  name?: number;
   // How far a moving drawing reaches past its box, in its units.
   reach?: number;
   // The points of a drawing that bends. One that holds still needs none.
@@ -184,7 +190,7 @@ function programOf(gl: WebGL2RenderingContext): WebGLProgram {
 }
 
 // Puts the skin on a drawing. Null where the browser cannot draw it: the drawing then stays the flat artwork.
-export async function wear({ host, art, width, enters, grain, reach = 0, sheet, pace }: Wear): Promise<Worn | null> {
+export async function wear({ host, art, width, enters, grain, name = Infinity, reach = 0, sheet, pace }: Wear): Promise<Worn | null> {
   if (typeof WebGL2RenderingContext === "undefined") return null;
   const box = boxOf(art);
   const tall = (width * box.height) / box.width;
@@ -288,13 +294,14 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
   };
   texture(0, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, mw, mh, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(mask.buffer)));
   texture(1, gl.CLAMP_TO_EDGE, gl.LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, fw, fh, 0, gl.RED, gl.FLOAT, flow));
-  // The page of code goes on from its end to its start, and a mirrored one could not be read.
-  const worn = pictures.map((shown, i) => texture(2, i + 1 === PAGE ? gl.REPEAT : gl.MIRRORED_REPEAT, gl.LINEAR_MIPMAP_LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, shown)));
+  // A page goes on from its end to its start, and a mirrored one could not be read.
+  const worn = pictures.map((shown, i) => texture(2, isPage(i + 1) ? gl.REPEAT : gl.MIRRORED_REPEAT, gl.LINEAR_MIPMAP_LINEAR, () => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, shown)));
 
   const at = (name: string) => gl.getUniformLocation(program, name);
   ["mask", "flow", "was", "next"].forEach((name, unit) => gl.uniform1i(at(name), unit));
   gl.uniform4f(at("view"), box.x, box.y, box.width, box.height);
   gl.uniform1f(at("grain"), grain);
+  gl.uniform1f(at("name"), Math.min(name, box.x + 2 * box.width));
   const [framed, charges, wears, pages, scroll, front, time, glow] = ["frame", "charges", "wears", "pages", "scroll", "front", "time", "glow"].map(at);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -330,8 +337,8 @@ export async function wear({ host, art, width, enters, grain, reach = 0, sheet, 
     gl.uniform4f(framed, frame.x, frame.y, frame.width, frame.height);
     gl.uniform4f(charges, ...skin.charge, ...skin.second);
     gl.uniform2f(wears, skin.was ? 1 : 0, skin.next ? 1 : 0);
-    gl.uniform2f(pages, skin.was === PAGE ? 1 : 0, skin.next === PAGE ? 1 : 0);
-    gl.uniform1f(scroll, skin.scroll);
+    gl.uniform2f(pages, isPage(skin.was) ? 1 : 0, isPage(skin.next) ? 1 : 0);
+    gl.uniform2f(scroll, ...skin.scroll);
     gl.uniform1f(front, skin.front);
     gl.uniform1f(time, t);
     const pass = (light: number): void => {

@@ -84,9 +84,8 @@ function isActive(path: string, to: string): boolean {
   return path === to || path.startsWith(to + "/");
 }
 
-// The header's height, and the logo's in it. At 53 pixels the lockup's name has letters about 22 pixels tall,
-// which read; at the 32 it once had, on artwork with empty margins, they were 7.
-export const HEADER_HEIGHT = 72;
+// The header's height, and the logo's in it (brand/sizes.ts).
+export const HEADER_HEIGHT = 80;
 export { LOGO_HEIGHT };
 const MENU_HIDDEN = "mh:menu-hidden";
 

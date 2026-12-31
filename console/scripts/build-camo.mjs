@@ -1,58 +1,142 @@
-// Draws the page of code the octopus wears as camouflage (src/brand/pages): an editor open on RunTask.run, the workflow
-// that takes each of Muxxy's tasks to its pull request, in VS Code's dark colors on black. Shiki colors it, so the
-// sign-in page loads one small picture and no highlighter.
-// Run it by hand when the page should change:
+// Draws the pages the octopus wears as camouflage (src/brand/pages): Muxxy's work from an idea to a merged pull request.
+// A requirements document, an editor open on the workflow that runs a task, and a pull request's diff. All three are
+// snapshots of this repository (src/brand/pages/README.md). Shiki colors the code, so the sign-in page loads three small
+// pictures and no highlighter. Run it by hand when a page should change:
 //   node scripts/build-camo.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 import { codeToTokensBase } from "shiki";
 
-const BRAND = new URL("../src/brand/", import.meta.url);
+const PAGES = new URL("../src/brand/pages/", import.meta.url);
+const read = (name) => readFileSync(new URL(name, PAGES), "utf8").trimEnd().split("\n");
 
-// The page's size and its letters', in the octopus's units: it is a little wider than the octopus, so one page covers
-// all of it (skin.frag.glsl). SHOWN is how large the picture is drawn, as a share of that.
-const WIDTH = 1520, LINE = 52, FONT = 38, LETTER = 22.8, GUTTER = 100, SHOWN = 0.8;
-const FITS = Math.floor((WIDTH - GUTTER) / LETTER);
-const BLACK = "#0a0a0c", NUMBERS = "#6e7681";
+// A page's width in the octopus's units: a little wider than the octopus, so one page covers all of it
+// (skin.frag.glsl). SHOWN is how large the picture is drawn, as a share of that.
+const WIDTH = 1520, SHOWN = 0.8, LINE = 52;
+const MONO = "Menlo, Consolas, 'DejaVu Sans Mono', monospace", SANS = "Helvetica, Arial, 'Liberation Sans', sans-serif";
 
 const safe = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-// Each run of words is put at its own place, so the letters line up in any font.
-const text = (at, y, color, words) => `<tspan x="${+at.toFixed(1)}" y="${y}" fill="${color}">${safe(words)}</tspan>`;
+const text = (x, y, color, words, more = "") => `<text x="${+x.toFixed(1)}" y="${y}" fill="${color}"${more}>${safe(words)}</text>`;
+const band = (y, height, color, x = 0, width = WIDTH) => `<path fill="${color}" d="M${x} ${y}h${width}v${height}H${x}z"/>`;
+function save(name, height, back, font, size, body) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH * SHOWN}" height="${height * SHOWN}" viewBox="0 0 ${WIDTH} ${height}">${band(0, height, back)}<g xml:space="preserve" font-family="${font}" font-size="${size}">${body.join("\n")}</g></svg>\n`;
+  writeFileSync(new URL(name, PAGES), svg);
+}
 
-// A name's color. Shiki's Python grammar leaves names plain, and VS Code's Python extension colors them: a call yellow,
-// a class green, a constant bright blue and any other name pale blue.
-const PLAIN = "#D4D4D4";
-const named = (name, called) => (/^[A-Z][A-Z\d_]+$/.test(name) ? "#4FC1FF" : /^[A-Z]/.test(name) ? "#4EC9B0" : called ? "#DCDCAA" : "#9CDCFE");
-const withNames = (tokens) => {
+// A name's color. Shiki's Python grammar leaves names plain, where an editor and GitHub color a call, a class and a
+// constant.
+const withNames = (tokens, plain, colors) => {
   const line = tokens.map(({ content }) => content).join("");
+  const named = (name, called) => (/^[A-Z][A-Z\d_]+$/.test(name) ? colors.constant : /^[A-Z]/.test(name) ? colors.type : called ? colors.call : colors.name);
   let at = 0;
   return tokens.flatMap(({ content, color }) => {
-    const from = at;
+    let part = at;
     at += content.length;
-    if (color.toUpperCase() !== PLAIN) return [{ content, color }];
-    let part = from;
+    if (color.toUpperCase() !== plain.toUpperCase()) return [{ content, color }];
     return content.split(/([A-Za-z_]\w*)/).map((words, i) => {
       part += words.length;
       return { content: words, color: i % 2 ? named(words, line[part] === "(") : color };
     });
   });
 };
-
-function words(tokens, y) {
+// One line of code from x on, each run of words put at its own place, so the letters line up in any font.
+function coded(tokens, x, y, letter) {
+  const fits = Math.floor((WIDTH - x) / letter);
   let at = 0;
   return tokens.map(({ content, color }) => {
-    const from = at + content.length - content.trimStart().length, shown = content.trim().slice(0, Math.max(0, FITS - from));
+    const from = at + content.length - content.trimStart().length, shown = content.trim().slice(0, Math.max(0, fits - from));
     at += content.length;
-    return shown && text(GUTTER + from * LETTER, y, color, shown);
+    return shown && text(x + from * letter, y, color, shown);
   }).join("");
 }
 
-// A snapshot of src/meta_harness/run_service/workflows.py: each line's number there, a tab and the line, one
-// level less indented. The lists and the docstring it leaves out are folded, with "…" where each was.
-const lines = readFileSync(new URL("pages/run-task.txt", BRAND), "utf8").trimEnd().split("\n").map((line) => line.split("\t"));
-const colored = await codeToTokensBase(lines.map(([, code]) => code).join("\n"), { lang: "python", theme: "dark-plus" });
-const height = lines.length * LINE;
-const rows = colored.map((tokens, i) => {
-  const y = i * LINE + 39, [number] = lines[i];
-  return text(GUTTER - (number.length + 1) * LETTER, y, NUMBERS, number) + words(withNames(tokens), y);
-}).join("\n");
-writeFileSync(new URL("pages/code.svg", BRAND), `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH * SHOWN}" height="${height * SHOWN}" viewBox="0 0 ${WIDTH} ${height}"><path fill="${BLACK}" d="M0 0h${WIDTH}v${height}H0z"/><text xml:space="preserve" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="${FONT}">${rows}</text></svg>\n`);
+// The editor, in VS Code's dark colors on black. Each line of the snapshot is its number, a tab and the line, one level
+// less indented than in the file. What it leaves out is folded, with "…" where it was.
+{
+  const LETTER = 22.8, CODE = 100;
+  const lines = read("run-task.txt").map((line) => line.split("\t"));
+  const colored = await codeToTokensBase(lines.map(([, code]) => code).join("\n"), { lang: "python", theme: "dark-plus" });
+  const colors = { constant: "#4FC1FF", type: "#4EC9B0", call: "#DCDCAA", name: "#9CDCFE" };
+  save("code.svg", lines.length * LINE, "#0a0a0c", MONO, 38, colored.map((tokens, i) => {
+    const y = i * LINE + 39, [number] = lines[i];
+    return text(CODE - (number.length + 1) * LETTER, y, "#6e7681", number) + coded(withNames(tokens, "#D4D4D4", colors), CODE, y, LETTER);
+  }));
+}
+
+// The pull request, as GitHub's dark page shows its files: each line's number before and after, its sign and its faint
+// tint.
+{
+  const LETTER = 20.4, CODE = 222, TOP = 300;
+  const TINTS = { "+": ["#12261e", "#1c4428", "#3fb950"], "-": ["#25171c", "#542426", "#f85149"], " ": ["#0d1117", "#0d1117", "#e6edf3"], "@": ["#121d2f", "#1b3050", "#8b949e"] };
+  const lines = read("pull-request.diff");
+  // Each side of each piece is colored as its own code, as GitHub does it: the lines before the change, then those after.
+  const colored = lines.map(() => []);
+  const starts = lines.flatMap((line, i) => (line[0] === "@" ? [i] : []));
+  for (const [n, start] of starts.entries()) {
+    for (const out of ["+", "-"]) {
+      const side = lines.map((_, i) => i).slice(start + 1, starts[n + 1]).filter((i) => lines[i][0] !== out);
+      const code = side.map((i) => lines[i].slice(1));
+      // A piece that starts inside a docstring has its end and not its start: it is given one, on a line of its own.
+      const inside = /\S.*"""/.test(code.find((line) => line.includes('"""')) ?? "") && !/^\s*"""/.test(code.find((line) => line.includes('"""')));
+      const tokens = await codeToTokensBase([...(inside ? ['"""'] : []), ...code].join("\n"), { lang: "python", theme: "github-dark-default" });
+      side.forEach((i, at) => (colored[i] = tokens[at + (inside ? 1 : 0)]));
+    }
+  }
+  const colors = { constant: "#79c0ff", type: "#ffa657", call: "#d2a8ff", name: "#e6edf3" };
+  const body = [
+    text(60, 92, "#e6edf3", "The check of a repo's AGENTS.md rules repeats…", ` font-family="${SANS}" font-size="58" font-weight="600"`),
+    `<rect x="60" y="126" width="190" height="60" rx="30" fill="#8957e5"/>`,
+    text(92, 168, "#ffffff", "Merged", ` font-family="${SANS}" font-size="36" font-weight="600"`),
+    text(276, 168, "#8b949e", "#2216 into main · 3 files changed", ` font-family="${SANS}" font-size="38"`),
+    band(212, 74, "#161b22"),
+    text(60, 261, "#e6edf3", "src/meta_harness/planner/lessons.py"),
+    text(60 + 38 * LETTER, 261, "#3fb950", "+65"),
+    text(60 + 42 * LETTER, 261, "#f85149", "-15"),
+  ];
+  let was = 0, is = 0;
+  lines.forEach((line, i) => {
+    const kind = TINTS[line[0]] ? line[0] : " ", [back, margin, mark] = TINTS[kind], top = TOP + i * LINE, y = top + 37;
+    if (kind === "@") [was, is] = /-(\d+).*?\+(\d+)/.exec(line).slice(1).map(Number);
+    body.push(band(top, LINE, back) + (kind === " " ? "" : band(top, LINE, margin, 0, 172)));
+    if (kind === "@") return body.push(text(CODE - 26, y, mark, line.slice(0, 60)));
+    if (kind !== "+") body.push(text(14, y, "#8b949e", String(was++), ' font-size="30"'));
+    if (kind !== "-") body.push(text(96, y, "#8b949e", String(is++), ' font-size="30"'));
+    if (kind !== " ") body.push(text(CODE - 34, y, mark, kind));
+    body.push(coded(withNames(colored[i], "#E6EDF3", colors), CODE, y, LETTER));
+  });
+  save("diff.svg", TOP + lines.length * LINE, "#0d1117", MONO, 34, body);
+}
+
+// The requirements document, black on white, its paragraphs filled out to the page's width.
+{
+  const LEFT = 90, INK = "#1f2328", FITS = 74;
+  const plain = (words) => words.replace(/[`*]/g, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+  const blocks = [];
+  for (const line of read("prd.md")) {
+    if (/^(#|- |\*\*)/.test(line) || !line.trim() || !blocks.at(-1)) blocks.push(line);
+    else blocks[blocks.length - 1] = `${blocks.at(-1)} ${line.trim()}`.trim();
+  }
+  const body = [];
+  let y = 150;
+  const put = (words, size, gap, x = LEFT, bold = false) => {
+    y += gap;
+    body.push(text(x, y, INK, words, ` font-size="${size}"${bold ? ' font-weight="700"' : ""}`));
+  };
+  for (const block of blocks.filter((one) => one.trim())) {
+    const words = plain(block.replace(/^(#+|-) /, ""));
+    if (block.startsWith("# ")) put(words, 92, 100, LEFT, true);
+    else if (block.startsWith("## ")) put(words, 66, 112, LEFT, true);
+    else if (block.startsWith("**")) put(words, 48, 88, LEFT, true);
+    else {
+      const point = block.startsWith("- "), x = LEFT + (point ? 50 : 0), rows = [""];
+      for (const word of words.split(" ")) {
+        if (`${rows.at(-1)} ${word}`.length > FITS - (point ? 3 : 0)) rows.push(word);
+        else rows[rows.length - 1] = `${rows.at(-1)} ${word}`.trim();
+      }
+      rows.forEach((row, i) => {
+        put(row, 40, i ? 54 : 70, x);
+        if (point && !i) body.push(`<circle cx="${LEFT + 20}" cy="${y - 13}" r="7" fill="${INK}"/>`);
+      });
+    }
+  }
+  save("prd.svg", y + 60, "#ffffff", SANS, 40, body);
+}

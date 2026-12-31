@@ -1,0 +1,260 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1216" height="2902.4" viewBox="0 0 1520 3628"><path fill="#0d1117" d="M0 0h1520v3628H0z"/><g xml:space="preserve" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="34"><text x="60" y="92" fill="#e6edf3" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="58" font-weight="600">The check of a repo's AGENTS.md rules repeats…</text>
+<rect x="60" y="126" width="190" height="60" rx="30" fill="#8957e5"/>
+<text x="92" y="168" fill="#ffffff" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="36" font-weight="600">Merged</text>
+<text x="276" y="168" fill="#8b949e" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="38">#2216 into main · 3 files changed</text>
+<path fill="#161b22" d="M0 212h1520v74H0z"/>
+<text x="60" y="261" fill="#e6edf3">src/meta_harness/planner/lessons.py</text>
+<text x="835.2" y="261" fill="#3fb950">+65</text>
+<text x="916.8" y="261" fill="#f85149">-15</text>
+<path fill="#121d2f" d="M0 300h1520v52H0z"/><path fill="#1b3050" d="M0 300h172v52H0z"/>
+<text x="196" y="337" fill="#8b949e">@@ -458,21 +461,28 @@ async def check_kept(tasks: Any, ask: </text>
+<path fill="#0d1117" d="M0 352h1520v52H0z"/>
+<text x="14" y="389" fill="#8b949e" font-size="30">458</text>
+<text x="96" y="389" fill="#8b949e" font-size="30">461</text>
+<text x="303.6" y="389" fill="#A5D6FF">changed since the last check, or when a task that proposed </text>
+<path fill="#0d1117" d="M0 404h1520v52H0z"/>
+<text x="14" y="441" fill="#8b949e" font-size="30">459</text>
+<text x="96" y="441" fill="#8b949e" font-size="30">462</text>
+<text x="303.6" y="441" fill="#FF7B72">with</text><text x="405.6" y="441" fill="#F0F6FC">_session()</text><text x="630" y="441" fill="#FF7B72">as</text><text x="691.2" y="441" fill="#F0F6FC">conn:</text>
+<path fill="#0d1117" d="M0 456h1520v52H0z"/>
+<text x="14" y="493" fill="#8b949e" font-size="30">460</text>
+<text x="96" y="493" fill="#8b949e" font-size="30">463</text>
+<text x="385.2" y="493" fill="#F0F6FC">repos</text><text x="507.6" y="493" fill="#FF7B72">=</text><text x="548.4" y="493" fill="#F0F6FC">conn.execute(</text>
+<path fill="#25171c" d="M0 508h1520v52H0z"/><path fill="#542426" d="M0 508h172v52H0z"/>
+<text x="14" y="545" fill="#8b949e" font-size="30">461</text>
+<text x="188" y="545" fill="#f85149">-</text>
+<text x="466.8" y="545" fill="#A5D6FF">"SELECT g.repo, g.blob, g.text, g.checked_blob, g.s</text>
+<path fill="#25171c" d="M0 560h1520v52H0z"/><path fill="#542426" d="M0 560h172v52H0z"/>
+<text x="14" y="597" fill="#8b949e" font-size="30">462</text>
+<text x="188" y="597" fill="#f85149">-</text>
+<text x="466.8" y="597" fill="#A5D6FF">"planner.repo_rule r WHERE r.repo = g.repo AND r.st</text>
+<path fill="#12261e" d="M0 612h1520v52H0z"/><path fill="#1c4428" d="M0 612h172v52H0z"/>
+<text x="96" y="649" fill="#8b949e" font-size="30">464</text>
+<text x="188" y="649" fill="#3fb950">+</text>
+<text x="466.8" y="649" fill="#A5D6FF">"SELECT g.repo, g.blob, g.text, g.checked_blob, g.s</text>
+<path fill="#12261e" d="M0 664h1520v52H0z"/><path fill="#1c4428" d="M0 664h172v52H0z"/>
+<text x="96" y="701" fill="#8b949e" font-size="30">465</text>
+<text x="188" y="701" fill="#3fb950">+</text>
+<text x="466.8" y="701" fill="#A5D6FF">"WHERE EXISTS (SELECT 1 FROM planner.repo_rule r WH</text>
+<path fill="#0d1117" d="M0 716h1520v52H0z"/>
+<text x="14" y="753" fill="#8b949e" font-size="30">463</text>
+<text x="96" y="753" fill="#8b949e" font-size="30">466</text>
+<text x="385.2" y="753" fill="#F0F6FC">).fetchall()</text>
+<path fill="#25171c" d="M0 768h1520v52H0z"/><path fill="#542426" d="M0 768h172v52H0z"/>
+<text x="14" y="805" fill="#8b949e" font-size="30">464</text>
+<text x="188" y="805" fill="#f85149">-</text>
+<text x="303.6" y="805" fill="#FF7B72">for</text><text x="385.2" y="805" fill="#F0F6FC">repo, blob, text, checked, seen_at</text><text x="1099.2" y="805" fill="#FF7B72">in</text><text x="1160.4" y="805" fill="#F0F6FC">repos:</text>
+<path fill="#12261e" d="M0 820h1520v52H0z"/><path fill="#1c4428" d="M0 820h172v52H0z"/>
+<text x="96" y="857" fill="#8b949e" font-size="30">467</text>
+<text x="188" y="857" fill="#3fb950">+</text>
+<text x="303.6" y="857" fill="#FF7B72">for</text><text x="385.2" y="857" fill="#F0F6FC">repo, blob, text, checked, seen_at, cut_rules, cut_at</text><text x="1486.8" y="857" fill="#FF7B72">i</text>
+<path fill="#12261e" d="M0 872h1520v52H0z"/><path fill="#1c4428" d="M0 872h172v52H0z"/>
+<text x="96" y="909" fill="#8b949e" font-size="30">468</text>
+<text x="188" y="909" fill="#3fb950">+</text>
+<text x="385.2" y="909" fill="#9198A1"># The rules the last check could not judge wait a day, </text>
+<path fill="#12261e" d="M0 924h1520v52H0z"/><path fill="#1c4428" d="M0 924h172v52H0z"/>
+<text x="96" y="961" fill="#8b949e" font-size="30">469</text>
+<text x="188" y="961" fill="#3fb950">+</text>
+<text x="385.2" y="961" fill="#F0F6FC">waits</text><text x="507.6" y="961" fill="#FF7B72">=</text><text x="548.4" y="961" fill="#F0F6FC">blob</text><text x="650.4" y="961" fill="#FF7B72">==</text><text x="711.6" y="961" fill="#F0F6FC">checked</text><text x="874.8" y="961" fill="#FF7B72">and</text><text x="956.4" y="961" fill="#F0F6FC">cut_at</text><text x="1099.2" y="961" fill="#FF7B72">is</text><text x="1160.4" y="961" fill="#FF7B72">not</text><text x="1242" y="961" fill="#79C0FF">None</text><text x="1344" y="961" fill="#FF7B72">and</text><text x="1425.6" y="961" fill="#F0F6FC">date</text>
+<path fill="#12261e" d="M0 976h1520v52H0z"/><path fill="#1c4428" d="M0 976h172v52H0z"/>
+<text x="96" y="1013" fill="#8b949e" font-size="30">470</text>
+<text x="188" y="1013" fill="#3fb950">+</text>
+<text x="385.2" y="1013" fill="#F0F6FC">held</text><text x="487.2" y="1013" fill="#FF7B72">=</text><text x="528" y="1013" fill="#F0F6FC">{</text><text x="548.4" y="1013" fill="#79C0FF">int</text><text x="609.6" y="1013" fill="#F0F6FC">(n)</text><text x="691.2" y="1013" fill="#FF7B72">for</text><text x="772.8" y="1013" fill="#F0F6FC">n</text><text x="813.6" y="1013" fill="#FF7B72">in</text><text x="874.8" y="1013" fill="#F0F6FC">cut_rules</text><text x="1078.8" y="1013" fill="#FF7B72">or</text><text x="1140" y="1013" fill="#F0F6FC">[]}</text><text x="1221.6" y="1013" fill="#FF7B72">if</text><text x="1282.8" y="1013" fill="#F0F6FC">waits</text><text x="1405.2" y="1013" fill="#FF7B72">else</text>
+<path fill="#0d1117" d="M0 1028h1520v52H0z"/>
+<text x="14" y="1065" fill="#8b949e" font-size="30">465</text>
+<text x="96" y="1065" fill="#8b949e" font-size="30">471</text>
+<text x="385.2" y="1065" fill="#FF7B72">try</text><text x="446.4" y="1065" fill="#F0F6FC">:</text>
+<path fill="#25171c" d="M0 1080h1520v52H0z"/><path fill="#542426" d="M0 1080h172v52H0z"/>
+<text x="14" y="1117" fill="#8b949e" font-size="30">466</text>
+<text x="188" y="1117" fill="#f85149">-</text>
+<text x="466.8" y="1117" fill="#FF7B72">await</text><text x="589.2" y="1117" fill="#F0F6FC">_check_repo(repo, blob, text, checked, seen_a</text>
+<path fill="#12261e" d="M0 1132h1520v52H0z"/><path fill="#1c4428" d="M0 1132h172v52H0z"/>
+<text x="96" y="1169" fill="#8b949e" font-size="30">472</text>
+<text x="188" y="1169" fill="#3fb950">+</text>
+<text x="466.8" y="1169" fill="#FF7B72">await</text><text x="589.2" y="1169" fill="#F0F6FC">_check_repo(repo, blob, text, checked, seen_a</text>
+<path fill="#0d1117" d="M0 1184h1520v52H0z"/>
+<text x="14" y="1221" fill="#8b949e" font-size="30">467</text>
+<text x="96" y="1221" fill="#8b949e" font-size="30">473</text>
+<text x="385.2" y="1221" fill="#FF7B72">except</text><text x="528" y="1221" fill="#79C0FF">Exception</text><text x="732" y="1221" fill="#FF7B72">as</text><text x="793.2" y="1221" fill="#F0F6FC">err:</text><text x="915.6" y="1221" fill="#9198A1"># noqa: BLE001 - checked agai</text>
+<path fill="#0d1117" d="M0 1236h1520v52H0z"/>
+<text x="14" y="1273" fill="#8b949e" font-size="30">468</text>
+<text x="96" y="1273" fill="#8b949e" font-size="30">474</text>
+<text x="466.8" y="1273" fill="#F0F6FC">log.warning(</text><text x="711.6" y="1273" fill="#A5D6FF">"lessons: could not check</text><text x="1242" y="1273" fill="#FF7B72">%s</text><text x="1282.8" y="1273" fill="#A5D6FF">'s AGENTS.m</text>
+<path fill="#0d1117" d="M0 1288h1520v52H0z"/>
+<text x="14" y="1325" fill="#8b949e" font-size="30">469</text>
+<text x="96" y="1325" fill="#8b949e" font-size="30">475</text>
+
+<path fill="#0d1117" d="M0 1340h1520v52H0z"/>
+<text x="14" y="1377" fill="#8b949e" font-size="30">470</text>
+<text x="96" y="1377" fill="#8b949e" font-size="30">476</text>
+
+<path fill="#0d1117" d="M0 1392h1520v52H0z"/>
+<text x="14" y="1429" fill="#8b949e" font-size="30">471</text>
+<text x="96" y="1429" fill="#8b949e" font-size="30">477</text>
+<text x="222" y="1429" fill="#FF7B72">async</text><text x="344.4" y="1429" fill="#FF7B72">def</text><text x="426" y="1429" fill="#D2A8FF">_check_repo</text><text x="650.4" y="1429" fill="#F0F6FC">(</text>
+<path fill="#25171c" d="M0 1444h1520v52H0z"/><path fill="#542426" d="M0 1444h172v52H0z"/>
+<text x="14" y="1481" fill="#8b949e" font-size="30">472</text>
+<text x="188" y="1481" fill="#f85149">-</text>
+<text x="303.6" y="1481" fill="#F0F6FC">repo:</text><text x="426" y="1481" fill="#79C0FF">str</text><text x="487.2" y="1481" fill="#F0F6FC">, blob:</text><text x="650.4" y="1481" fill="#79C0FF">str</text><text x="711.6" y="1481" fill="#F0F6FC">, text:</text><text x="874.8" y="1481" fill="#79C0FF">str</text><text x="936" y="1481" fill="#F0F6FC">, checked:</text><text x="1160.4" y="1481" fill="#79C0FF">str</text><text x="1242" y="1481" fill="#FF7B72">|</text><text x="1282.8" y="1481" fill="#79C0FF">None</text><text x="1364.4" y="1481" fill="#F0F6FC">, seen_</text>
+<path fill="#12261e" d="M0 1496h1520v52H0z"/><path fill="#1c4428" d="M0 1496h172v52H0z"/>
+<text x="96" y="1533" fill="#8b949e" font-size="30">478</text>
+<text x="188" y="1533" fill="#3fb950">+</text>
+<text x="303.6" y="1533" fill="#F0F6FC">repo:</text><text x="426" y="1533" fill="#79C0FF">str</text><text x="487.2" y="1533" fill="#F0F6FC">, blob:</text><text x="650.4" y="1533" fill="#79C0FF">str</text><text x="711.6" y="1533" fill="#F0F6FC">, text:</text><text x="874.8" y="1533" fill="#79C0FF">str</text><text x="936" y="1533" fill="#F0F6FC">, checked:</text><text x="1160.4" y="1533" fill="#79C0FF">str</text><text x="1242" y="1533" fill="#FF7B72">|</text><text x="1282.8" y="1533" fill="#79C0FF">None</text><text x="1364.4" y="1533" fill="#F0F6FC">, seen_</text>
+<path fill="#0d1117" d="M0 1548h1520v52H0z"/>
+<text x="14" y="1585" fill="#8b949e" font-size="30">473</text>
+<text x="96" y="1585" fill="#8b949e" font-size="30">479</text>
+<text x="222" y="1585" fill="#F0F6FC">) -&gt;</text><text x="324" y="1585" fill="#79C0FF">None</text><text x="405.6" y="1585" fill="#F0F6FC">:</text>
+<path fill="#0d1117" d="M0 1600h1520v52H0z"/>
+<text x="14" y="1637" fill="#8b949e" font-size="30">474</text>
+<text x="96" y="1637" fill="#8b949e" font-size="30">480</text>
+<text x="303.6" y="1637" fill="#A5D6FF">"""Judges the repo's kept rules, and the rules of each merg</text>
+<path fill="#25171c" d="M0 1652h1520v52H0z"/><path fill="#542426" d="M0 1652h172v52H0z"/>
+<text x="14" y="1689" fill="#8b949e" font-size="30">475</text>
+<text x="188" y="1689" fill="#f85149">-</text>
+<text x="303.6" y="1689" fill="#A5D6FF">that merge: a copy read before it cannot hold the task's li</text>
+<path fill="#12261e" d="M0 1704h1520v52H0z"/><path fill="#1c4428" d="M0 1704h172v52H0z"/>
+<text x="96" y="1741" fill="#8b949e" font-size="30">481</text>
+<text x="188" y="1741" fill="#3fb950">+</text>
+<text x="303.6" y="1741" fill="#A5D6FF">that merge: a copy read before it cannot hold the task's li</text>
+<path fill="#12261e" d="M0 1756h1520v52H0z"/><path fill="#1c4428" d="M0 1756h172v52H0z"/>
+<text x="96" y="1793" fill="#8b949e" font-size="30">482</text>
+<text x="188" y="1793" fill="#3fb950">+</text>
+
+<path fill="#12261e" d="M0 1808h1520v52H0z"/><path fill="#1c4428" d="M0 1808h172v52H0z"/>
+<text x="96" y="1845" fill="#8b949e" font-size="30">483</text>
+<text x="188" y="1845" fill="#3fb950">+</text>
+<text x="303.6" y="1845" fill="#A5D6FF">A rule the model could not judge, since its answer was cut </text>
+<path fill="#12261e" d="M0 1860h1520v52H0z"/><path fill="#1c4428" d="M0 1860h172v52H0z"/>
+<text x="96" y="1897" fill="#8b949e" font-size="30">484</text>
+<text x="188" y="1897" fill="#3fb950">+</text>
+<text x="303.6" y="1897" fill="#A5D6FF">missed or removed. It is saved with the check, and `held` (</text>
+<path fill="#12261e" d="M0 1912h1520v52H0z"/><path fill="#1c4428" d="M0 1912h172v52H0z"/>
+<text x="96" y="1949" fill="#8b949e" font-size="30">485</text>
+<text x="188" y="1949" fill="#3fb950">+</text>
+<text x="303.6" y="1949" fill="#A5D6FF">checks for a day, so the same request is not sent again eac</text>
+<path fill="#0d1117" d="M0 1964h1520v52H0z"/>
+<text x="14" y="2001" fill="#8b949e" font-size="30">476</text>
+<text x="96" y="2001" fill="#8b949e" font-size="30">486</text>
+<text x="303.6" y="2001" fill="#FF7B72">with</text><text x="405.6" y="2001" fill="#F0F6FC">_session()</text><text x="630" y="2001" fill="#FF7B72">as</text><text x="691.2" y="2001" fill="#F0F6FC">conn:</text>
+<path fill="#0d1117" d="M0 2016h1520v52H0z"/>
+<text x="14" y="2053" fill="#8b949e" font-size="30">477</text>
+<text x="96" y="2053" fill="#8b949e" font-size="30">487</text>
+<text x="385.2" y="2053" fill="#F0F6FC">rules</text><text x="507.6" y="2053" fill="#FF7B72">=</text><text x="548.4" y="2053" fill="#F0F6FC">[r</text><text x="609.6" y="2053" fill="#FF7B72">for</text><text x="691.2" y="2053" fill="#F0F6FC">r</text><text x="732" y="2053" fill="#FF7B72">in</text><text x="793.2" y="2053" fill="#F0F6FC">repo_rules.every(conn, repo)</text><text x="1384.8" y="2053" fill="#FF7B72">if</text><text x="1446" y="2053" fill="#F0F6FC">r[</text><text x="1486.8" y="2053" fill="#A5D6FF">"</text>
+<path fill="#0d1117" d="M0 2068h1520v52H0z"/>
+<text x="14" y="2105" fill="#8b949e" font-size="30">478</text>
+<text x="96" y="2105" fill="#8b949e" font-size="30">488</text>
+<text x="303.6" y="2105" fill="#F0F6FC">merged: list[dict[</text><text x="670.8" y="2105" fill="#79C0FF">str</text><text x="732" y="2105" fill="#F0F6FC">, Any]]</text><text x="895.2" y="2105" fill="#FF7B72">=</text><text x="936" y="2105" fill="#F0F6FC">[]</text>
+<path fill="#121d2f" d="M0 2120h1520v52H0z"/><path fill="#1b3050" d="M0 2120h172v52H0z"/>
+<text x="196" y="2157" fill="#8b949e">@@ -488,36 +498,76 @@ async def _check_repo(</text>
+<path fill="#0d1117" d="M0 2172h1520v52H0z"/>
+<text x="14" y="2209" fill="#8b949e" font-size="30">488</text>
+<text x="96" y="2209" fill="#8b949e" font-size="30">498</text>
+<text x="548.4" y="2209" fill="#9198A1"># A standard rule names no goal until a task ad</text>
+<path fill="#0d1117" d="M0 2224h1520v52H0z"/>
+<text x="14" y="2261" fill="#8b949e" font-size="30">489</text>
+<text x="96" y="2261" fill="#8b949e" font-size="30">499</text>
+<text x="548.4" y="2261" fill="#FF7B72">with</text><text x="650.4" y="2261" fill="#F0F6FC">_session()</text><text x="874.8" y="2261" fill="#FF7B72">as</text><text x="936" y="2261" fill="#F0F6FC">conn:</text>
+<path fill="#0d1117" d="M0 2276h1520v52H0z"/>
+<text x="14" y="2313" fill="#8b949e" font-size="30">490</text>
+<text x="96" y="2313" fill="#8b949e" font-size="30">500</text>
+<text x="630" y="2313" fill="#F0F6FC">repo_rules.paid_by(conn, rule[</text><text x="1242" y="2313" fill="#A5D6FF">"id"</text><text x="1323.6" y="2313" fill="#F0F6FC">],</text><text x="1384.8" y="2313" fill="#79C0FF">str</text><text x="1446" y="2313" fill="#F0F6FC">(ta</text>
+<path fill="#25171c" d="M0 2328h1520v52H0z"/><path fill="#542426" d="M0 2328h172v52H0z"/>
+<text x="14" y="2365" fill="#8b949e" font-size="30">491</text>
+<text x="188" y="2365" fill="#f85149">-</text>
+<text x="303.6" y="2365" fill="#F0F6FC">judged</text><text x="446.4" y="2365" fill="#FF7B72">=</text><text x="487.2" y="2365" fill="#F0F6FC">[r</text><text x="548.4" y="2365" fill="#FF7B72">for</text><text x="630" y="2365" fill="#F0F6FC">r</text><text x="670.8" y="2365" fill="#FF7B72">in</text><text x="732" y="2365" fill="#F0F6FC">rules</text><text x="854.4" y="2365" fill="#FF7B72">if</text><text x="915.6" y="2365" fill="#F0F6FC">r[</text><text x="956.4" y="2365" fill="#A5D6FF">"status"</text><text x="1119.6" y="2365" fill="#F0F6FC">]</text><text x="1160.4" y="2365" fill="#FF7B72">==</text><text x="1221.6" y="2365" fill="#A5D6FF">"kept"</text><text x="1344" y="2365" fill="#F0F6FC">]</text><text x="1384.8" y="2365" fill="#FF7B72">+</text><text x="1425.6" y="2365" fill="#F0F6FC">merg</text>
+<path fill="#12261e" d="M0 2380h1520v52H0z"/><path fill="#1c4428" d="M0 2380h172v52H0z"/>
+<text x="96" y="2417" fill="#8b949e" font-size="30">501</text>
+<text x="188" y="2417" fill="#3fb950">+</text>
+<text x="303.6" y="2417" fill="#F0F6FC">merged</text><text x="446.4" y="2417" fill="#FF7B72">=</text><text x="487.2" y="2417" fill="#F0F6FC">[r</text><text x="548.4" y="2417" fill="#FF7B72">for</text><text x="630" y="2417" fill="#F0F6FC">r</text><text x="670.8" y="2417" fill="#FF7B72">in</text><text x="732" y="2417" fill="#F0F6FC">merged</text><text x="874.8" y="2417" fill="#FF7B72">if</text><text x="936" y="2417" fill="#F0F6FC">r[</text><text x="976.8" y="2417" fill="#A5D6FF">"id"</text><text x="1058.4" y="2417" fill="#F0F6FC">]</text><text x="1099.2" y="2417" fill="#FF7B72">not</text><text x="1180.8" y="2417" fill="#FF7B72">in</text><text x="1242" y="2417" fill="#F0F6FC">held]</text>
+<path fill="#12261e" d="M0 2432h1520v52H0z"/><path fill="#1c4428" d="M0 2432h172v52H0z"/>
+<text x="96" y="2469" fill="#8b949e" font-size="30">502</text>
+<text x="188" y="2469" fill="#3fb950">+</text>
+<text x="303.6" y="2469" fill="#F0F6FC">judged</text><text x="446.4" y="2469" fill="#FF7B72">=</text><text x="487.2" y="2469" fill="#F0F6FC">[r</text><text x="548.4" y="2469" fill="#FF7B72">for</text><text x="630" y="2469" fill="#F0F6FC">r</text><text x="670.8" y="2469" fill="#FF7B72">in</text><text x="732" y="2469" fill="#F0F6FC">rules</text><text x="854.4" y="2469" fill="#FF7B72">if</text><text x="915.6" y="2469" fill="#F0F6FC">r[</text><text x="956.4" y="2469" fill="#A5D6FF">"status"</text><text x="1119.6" y="2469" fill="#F0F6FC">]</text><text x="1160.4" y="2469" fill="#FF7B72">==</text><text x="1221.6" y="2469" fill="#A5D6FF">"kept"</text><text x="1364.4" y="2469" fill="#FF7B72">and</text><text x="1446" y="2469" fill="#F0F6FC">r[</text><text x="1486.8" y="2469" fill="#A5D6FF">"</text>
+<path fill="#0d1117" d="M0 2484h1520v52H0z"/>
+<text x="14" y="2521" fill="#8b949e" font-size="30">492</text>
+<text x="96" y="2521" fill="#8b949e" font-size="30">503</text>
+<text x="303.6" y="2521" fill="#FF7B72">if</text><text x="364.8" y="2521" fill="#FF7B72">not</text><text x="446.4" y="2521" fill="#F0F6FC">judged</text><text x="589.2" y="2521" fill="#FF7B72">or</text><text x="650.4" y="2521" fill="#F0F6FC">(blob</text><text x="772.8" y="2521" fill="#FF7B72">==</text><text x="834" y="2521" fill="#F0F6FC">checked</text><text x="997.2" y="2521" fill="#FF7B72">and</text><text x="1078.8" y="2521" fill="#FF7B72">not</text><text x="1160.4" y="2521" fill="#F0F6FC">merged):</text>
+<path fill="#0d1117" d="M0 2536h1520v52H0z"/>
+<text x="14" y="2573" fill="#8b949e" font-size="30">493</text>
+<text x="96" y="2573" fill="#8b949e" font-size="30">504</text>
+<text x="385.2" y="2573" fill="#FF7B72">return</text>
+<path fill="#0d1117" d="M0 2588h1520v52H0z"/>
+<text x="14" y="2625" fill="#8b949e" font-size="30">494</text>
+<text x="96" y="2625" fill="#8b949e" font-size="30">505</text>
+<text x="303.6" y="2625" fill="#9198A1"># A rule the file says word for word needs no model to find</text>
+<path fill="#0d1117" d="M0 2640h1520v52H0z"/>
+<text x="14" y="2677" fill="#8b949e" font-size="30">495</text>
+<text x="96" y="2677" fill="#8b949e" font-size="30">506</text>
+<text x="303.6" y="2677" fill="#F0F6FC">said</text><text x="405.6" y="2677" fill="#FF7B72">=</text><text x="446.4" y="2677" fill="#F0F6FC">{r[</text><text x="507.6" y="2677" fill="#A5D6FF">"id"</text><text x="589.2" y="2677" fill="#F0F6FC">]</text><text x="630" y="2677" fill="#FF7B72">for</text><text x="711.6" y="2677" fill="#F0F6FC">r</text><text x="752.4" y="2677" fill="#FF7B72">in</text><text x="813.6" y="2677" fill="#F0F6FC">judged</text><text x="956.4" y="2677" fill="#FF7B72">if</text><text x="1017.6" y="2677" fill="#F0F6FC">repo_rules.says(text, r[</text>
+<path fill="#12261e" d="M0 2692h1520v52H0z"/><path fill="#1c4428" d="M0 2692h172v52H0z"/>
+<text x="96" y="2729" fill="#8b949e" font-size="30">507</text>
+<text x="188" y="2729" fill="#3fb950">+</text>
+<text x="303.6" y="2729" fill="#F0F6FC">unjudged: set[</text><text x="589.2" y="2729" fill="#79C0FF">int</text><text x="650.4" y="2729" fill="#F0F6FC">]</text><text x="691.2" y="2729" fill="#FF7B72">=</text><text x="732" y="2729" fill="#79C0FF">set</text><text x="793.2" y="2729" fill="#F0F6FC">()</text>
+<path fill="#0d1117" d="M0 2744h1520v52H0z"/>
+<text x="14" y="2781" fill="#8b949e" font-size="30">496</text>
+<text x="96" y="2781" fill="#8b949e" font-size="30">508</text>
+<text x="303.6" y="2781" fill="#FF7B72">if</text><text x="364.8" y="2781" fill="#F0F6FC">unclear</text><text x="528" y="2781" fill="#FF7B72">:=</text><text x="589.2" y="2781" fill="#F0F6FC">[r</text><text x="650.4" y="2781" fill="#FF7B72">for</text><text x="732" y="2781" fill="#F0F6FC">r</text><text x="772.8" y="2781" fill="#FF7B72">in</text><text x="834" y="2781" fill="#F0F6FC">judged</text><text x="976.8" y="2781" fill="#FF7B72">if</text><text x="1038" y="2781" fill="#F0F6FC">r[</text><text x="1078.8" y="2781" fill="#A5D6FF">"id"</text><text x="1160.4" y="2781" fill="#F0F6FC">]</text><text x="1201.2" y="2781" fill="#FF7B72">not</text><text x="1282.8" y="2781" fill="#FF7B72">in</text><text x="1344" y="2781" fill="#F0F6FC">said]:</text>
+<path fill="#25171c" d="M0 2796h1520v52H0z"/><path fill="#542426" d="M0 2796h172v52H0z"/>
+<text x="14" y="2833" fill="#8b949e" font-size="30">497</text>
+<text x="188" y="2833" fill="#f85149">-</text>
+<text x="385.2" y="2833" fill="#F0F6FC">said</text><text x="487.2" y="2833" fill="#FF7B72">|=</text><text x="548.4" y="2833" fill="#FF7B72">await</text><text x="670.8" y="2833" fill="#F0F6FC">_said_otherwise(repo, text, unclear, ask)</text>
+<path fill="#12261e" d="M0 2848h1520v52H0z"/><path fill="#1c4428" d="M0 2848h172v52H0z"/>
+<text x="96" y="2885" fill="#8b949e" font-size="30">509</text>
+<text x="188" y="2885" fill="#3fb950">+</text>
+<text x="385.2" y="2885" fill="#F0F6FC">found, unjudged</text><text x="711.6" y="2885" fill="#FF7B72">=</text><text x="752.4" y="2885" fill="#FF7B72">await</text><text x="874.8" y="2885" fill="#F0F6FC">_said_otherwise(repo, text, unc</text>
+<path fill="#12261e" d="M0 2900h1520v52H0z"/><path fill="#1c4428" d="M0 2900h172v52H0z"/>
+<text x="96" y="2937" fill="#8b949e" font-size="30">510</text>
+<text x="188" y="2937" fill="#3fb950">+</text>
+<text x="385.2" y="2937" fill="#F0F6FC">said</text><text x="487.2" y="2937" fill="#FF7B72">|=</text><text x="548.4" y="2937" fill="#F0F6FC">found</text>
+<path fill="#0d1117" d="M0 2952h1520v52H0z"/>
+<text x="14" y="2989" fill="#8b949e" font-size="30">498</text>
+<text x="96" y="2989" fill="#8b949e" font-size="30">511</text>
+<text x="303.6" y="2989" fill="#F0F6FC">waiting</text><text x="466.8" y="2989" fill="#FF7B72">=</text><text x="507.6" y="2989" fill="#F0F6FC">{r[</text><text x="568.8" y="2989" fill="#A5D6FF">"id"</text><text x="650.4" y="2989" fill="#F0F6FC">]</text><text x="691.2" y="2989" fill="#FF7B72">for</text><text x="772.8" y="2989" fill="#F0F6FC">r</text><text x="813.6" y="2989" fill="#FF7B72">in</text><text x="874.8" y="2989" fill="#F0F6FC">merged}</text>
+<path fill="#0d1117" d="M0 3004h1520v52H0z"/>
+<text x="14" y="3041" fill="#8b949e" font-size="30">499</text>
+<text x="96" y="3041" fill="#8b949e" font-size="30">512</text>
+<text x="303.6" y="3041" fill="#FF7B72">with</text><text x="405.6" y="3041" fill="#F0F6FC">_session()</text><text x="630" y="3041" fill="#FF7B72">as</text><text x="691.2" y="3041" fill="#F0F6FC">conn:</text>
+<path fill="#0d1117" d="M0 3056h1520v52H0z"/>
+<text x="14" y="3093" fill="#8b949e" font-size="30">500</text>
+<text x="96" y="3093" fill="#8b949e" font-size="30">513</text>
+<text x="385.2" y="3093" fill="#F0F6FC">repo_rules.keep(conn, [r[</text><text x="895.2" y="3093" fill="#A5D6FF">"id"</text><text x="976.8" y="3093" fill="#F0F6FC">]</text><text x="1017.6" y="3093" fill="#FF7B72">for</text><text x="1099.2" y="3093" fill="#F0F6FC">r</text><text x="1140" y="3093" fill="#FF7B72">in</text><text x="1201.2" y="3093" fill="#F0F6FC">judged</text><text x="1344" y="3093" fill="#FF7B72">if</text><text x="1405.2" y="3093" fill="#F0F6FC">r[</text><text x="1446" y="3093" fill="#A5D6FF">"id</text>
+<path fill="#0d1117" d="M0 3108h1520v52H0z"/>
+<text x="14" y="3145" fill="#8b949e" font-size="30">501</text>
+<text x="96" y="3145" fill="#8b949e" font-size="30">514</text>
+<text x="385.2" y="3145" fill="#FF7B72">for</text><text x="466.8" y="3145" fill="#F0F6FC">rule</text><text x="568.8" y="3145" fill="#FF7B72">in</text><text x="630" y="3145" fill="#F0F6FC">judged:</text>
+<path fill="#25171c" d="M0 3160h1520v52H0z"/><path fill="#542426" d="M0 3160h172v52H0z"/>
+<text x="14" y="3197" fill="#8b949e" font-size="30">502</text>
+<text x="188" y="3197" fill="#f85149">-</text>
+<text x="466.8" y="3197" fill="#FF7B72">if</text><text x="528" y="3197" fill="#F0F6FC">rule[</text><text x="630" y="3197" fill="#A5D6FF">"id"</text><text x="711.6" y="3197" fill="#F0F6FC">]</text><text x="752.4" y="3197" fill="#FF7B72">in</text><text x="813.6" y="3197" fill="#F0F6FC">said:</text>
+<path fill="#12261e" d="M0 3212h1520v52H0z"/><path fill="#1c4428" d="M0 3212h172v52H0z"/>
+<text x="96" y="3249" fill="#8b949e" font-size="30">515</text>
+<text x="188" y="3249" fill="#3fb950">+</text>
+<text x="466.8" y="3249" fill="#FF7B72">if</text><text x="528" y="3249" fill="#F0F6FC">rule[</text><text x="630" y="3249" fill="#A5D6FF">"id"</text><text x="711.6" y="3249" fill="#F0F6FC">]</text><text x="752.4" y="3249" fill="#FF7B72">in</text><text x="813.6" y="3249" fill="#F0F6FC">said</text><text x="915.6" y="3249" fill="#FF7B72">or</text><text x="976.8" y="3249" fill="#F0F6FC">rule[</text><text x="1078.8" y="3249" fill="#A5D6FF">"id"</text><text x="1160.4" y="3249" fill="#F0F6FC">]</text><text x="1201.2" y="3249" fill="#FF7B72">in</text><text x="1262.4" y="3249" fill="#F0F6FC">unjudged:</text>
+<path fill="#0d1117" d="M0 3264h1520v52H0z"/>
+<text x="14" y="3301" fill="#8b949e" font-size="30">503</text>
+<text x="96" y="3301" fill="#8b949e" font-size="30">516</text>
+<text x="548.4" y="3301" fill="#FF7B72">continue</text>
+<path fill="#0d1117" d="M0 3316h1520v52H0z"/>
+<text x="14" y="3353" fill="#8b949e" font-size="30">504</text>
+<text x="96" y="3353" fill="#8b949e" font-size="30">517</text>
+<text x="466.8" y="3353" fill="#FF7B72">if</text><text x="528" y="3353" fill="#F0F6FC">rule[</text><text x="630" y="3353" fill="#A5D6FF">"id"</text><text x="711.6" y="3353" fill="#F0F6FC">]</text><text x="752.4" y="3353" fill="#FF7B72">in</text><text x="813.6" y="3353" fill="#F0F6FC">waiting:</text>
+<path fill="#0d1117" d="M0 3368h1520v52H0z"/>
+<text x="14" y="3405" fill="#8b949e" font-size="30">505</text>
+<text x="96" y="3405" fill="#8b949e" font-size="30">518</text>
+<text x="548.4" y="3405" fill="#F0F6FC">repo_rules.miss(conn, rule[</text><text x="1099.2" y="3405" fill="#A5D6FF">"id"</text><text x="1180.8" y="3405" fill="#F0F6FC">])</text>
+<path fill="#0d1117" d="M0 3420h1520v52H0z"/>
+<text x="14" y="3457" fill="#8b949e" font-size="30">506</text>
+<text x="96" y="3457" fill="#8b949e" font-size="30">519</text>
+<text x="466.8" y="3457" fill="#FF7B72">else</text><text x="548.4" y="3457" fill="#F0F6FC">:</text>
+<path fill="#0d1117" d="M0 3472h1520v52H0z"/>
+<text x="14" y="3509" fill="#8b949e" font-size="30">507</text>
+<text x="96" y="3509" fill="#8b949e" font-size="30">520</text>
+<text x="548.4" y="3509" fill="#F0F6FC">repo_rules.remove(conn, [rule[</text><text x="1160.4" y="3509" fill="#A5D6FF">"id"</text><text x="1242" y="3509" fill="#F0F6FC">]])</text>
+<path fill="#25171c" d="M0 3524h1520v52H0z"/><path fill="#542426" d="M0 3524h172v52H0z"/>
+<text x="14" y="3561" fill="#8b949e" font-size="30">508</text>
+<text x="188" y="3561" fill="#f85149">-</text>
+<text x="385.2" y="3561" fill="#F0F6FC">conn.execute(</text><text x="650.4" y="3561" fill="#A5D6FF">"UPDATE planner.repo_guidance SET checked_</text>
+<path fill="#12261e" d="M0 3576h1520v52H0z"/><path fill="#1c4428" d="M0 3576h172v52H0z"/>
+<text x="96" y="3613" fill="#8b949e" font-size="30">521</text>
+<text x="188" y="3613" fill="#3fb950">+</text>
+<text x="385.2" y="3613" fill="#9198A1"># A new cut starts a new day's wait for every rule stil</text></g></svg>

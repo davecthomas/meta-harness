@@ -1,0 +1,64 @@
+@@ -458,21 +461,28 @@ async def check_kept(tasks: Any, ask: Ask = _ask) -> None:
+     changed since the last check, or when a task that proposed rules has merged."""
+     with _session() as conn:
+         repos = conn.execute(
+-            "SELECT g.repo, g.blob, g.text, g.checked_blob, g.seen_at FROM planner.repo_guidance g WHERE EXISTS (SELECT 1 FROM "
+-            "planner.repo_rule r WHERE r.repo = g.repo AND r.status IN ('proposed', 'kept'))"
++            "SELECT g.repo, g.blob, g.text, g.checked_blob, g.seen_at, g.cut_rules, g.cut_at FROM planner.repo_guidance g "
++            "WHERE EXISTS (SELECT 1 FROM planner.repo_rule r WHERE r.repo = g.repo AND r.status IN ('proposed', 'kept'))"
+         ).fetchall()
+-    for repo, blob, text, checked, seen_at in repos:
++    for repo, blob, text, checked, seen_at, cut_rules, cut_at in repos:
++        # The rules the last check could not judge wait a day, unless the file changed since.
++        waits = blob == checked and cut_at is not None and datetime.now(UTC) - cut_at < CUT_WAIT
++        held = {int(n) for n in cut_rules or []} if waits else set()
+         try:
+-            await _check_repo(repo, blob, text, checked, seen_at, tasks, ask)
++            await _check_repo(repo, blob, text, checked, seen_at, held, tasks, ask)
+         except Exception as err:  # noqa: BLE001 - checked again next pass
+             log.warning("lessons: could not check %s's AGENTS.md: %s", repo, err, extra={"problem": "work"})
+ 
+ 
+ async def _check_repo(
+-    repo: str, blob: str, text: str, checked: str | None, seen_at: datetime, tasks: Any, ask: Ask
++    repo: str, blob: str, text: str, checked: str | None, seen_at: datetime, held: set[int], tasks: Any, ask: Ask
+ ) -> None:
+     """Judges the repo's kept rules, and the rules of each merged task once a coding run has read the file since
+-    that merge: a copy read before it cannot hold the task's lines yet."""
++    that merge: a copy read before it cannot hold the task's lines yet.
++
++    A rule the model could not judge, since its answer was cut at its length limit, stays as it is: it is not
++    missed or removed. It is saved with the check, and `held` (the ones still waiting) leaves it out of the next
++    checks for a day, so the same request is not sent again each hour."""
+     with _session() as conn:
+         rules = [r for r in repo_rules.every(conn, repo) if r["status"] in ("proposed", "kept")]
+     merged: list[dict[str, Any]] = []
+@@ -488,36 +498,76 @@ async def _check_repo(
+                 # A standard rule names no goal until a task adds it: that task's goal pays for checking it.
+                 with _session() as conn:
+                     repo_rules.paid_by(conn, rule["id"], str(task["goal_id"]))
+-    judged = [r for r in rules if r["status"] == "kept"] + merged
++    merged = [r for r in merged if r["id"] not in held]
++    judged = [r for r in rules if r["status"] == "kept" and r["id"] not in held] + merged
+     if not judged or (blob == checked and not merged):
+         return
+     # A rule the file says word for word needs no model to find it, and no model's miss takes it back.
+     said = {r["id"] for r in judged if repo_rules.says(text, r["text"])}
++    unjudged: set[int] = set()
+     if unclear := [r for r in judged if r["id"] not in said]:
+-        said |= await _said_otherwise(repo, text, unclear, ask)
++        found, unjudged = await _said_otherwise(repo, text, unclear, ask)
++        said |= found
+     waiting = {r["id"] for r in merged}
+     with _session() as conn:
+         repo_rules.keep(conn, [r["id"] for r in judged if r["id"] in said])
+         for rule in judged:
+-            if rule["id"] in said:
++            if rule["id"] in said or rule["id"] in unjudged:
+                 continue
+             if rule["id"] in waiting:
+                 repo_rules.miss(conn, rule["id"])
+             else:
+                 repo_rules.remove(conn, [rule["id"]])
+-        conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
++        # A new cut starts a new day's wait for every rule still unjudged; the rules held from before keep theirs.

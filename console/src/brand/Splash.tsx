@@ -134,7 +134,7 @@ export function Splash({ where }: { where: string }) {
     frame = window.requestAnimationFrame(step);
     let gone = false;
     void import("./skin")
-      .then(({ wear }) => wear({ host: node, art: wordmark, width: there.width, enters: null, grain: 0.75, reach: 60, sheet: spawn.sheet, pace: NAME_PACE }))
+      .then(({ wear }) => wear({ host: node, art: wordmark, width: there.width, enters: null, grain: 0.75, name: 0, reach: 60, sheet: spawn.sheet, pace: NAME_PACE }))
       .then((worn) => {
         if (gone) worn?.stop();
         else nameSkin.current = worn;

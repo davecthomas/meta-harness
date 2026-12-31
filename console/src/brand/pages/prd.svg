@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1216" height="2686.4" viewBox="0 0 1520 3358"><path fill="#ffffff" d="M0 0h1520v3358H0z"/><g xml:space="preserve" font-family="Helvetica, Arial, 'Liberation Sans', sans-serif" font-size="40"><text x="90" y="250" fill="#1f2328" font-size="92" font-weight="700">Meta-Harness Requirements</text>
+<text x="90" y="362" fill="#1f2328" font-size="66" font-weight="700">Purpose</text>
+<text x="90" y="432" fill="#1f2328" font-size="40">A control plane that turns goals into merged pull requests. An operator</text>
+<text x="90" y="486" fill="#1f2328" font-size="40">sets a goal in the cloud console; the meta-harness takes the goal's</text>
+<text x="90" y="540" fill="#1f2328" font-size="40">labeled issues across one or more repos as tasks, routes each task to a</text>
+<text x="90" y="594" fill="#1f2328" font-size="40">harness profile, a model and a thinking level, runs the harness in an</text>
+<text x="90" y="648" fill="#1f2328" font-size="40">isolated per-run sandbox, meters every model call, and records the</text>
+<text x="90" y="702" fill="#1f2328" font-size="40">outcome.</text>
+<text x="90" y="814" fill="#1f2328" font-size="66" font-weight="700">Functional requirements</text>
+<text x="90" y="902" fill="#1f2328" font-size="48" font-weight="700">Goals and planning</text>
+<text x="140" y="972" fill="#1f2328" font-size="40">FR-1. Create, change, pause, resume and cancel goals through the REST</text>
+<circle cx="110" cy="959" r="7" fill="#1f2328"/>
+<text x="140" y="1026" fill="#1f2328" font-size="40">API. A goal names its repos, its label, its modality (fix, feature or</text>
+<text x="140" y="1080" fill="#1f2328" font-size="40">new-system), its latitude, auto_merge, its budget and its priority.</text>
+<text x="140" y="1150" fill="#1f2328" font-size="40">FR-2. Turn each open issue with a goal's label in one of its repos into</text>
+<circle cx="110" cy="1137" r="7" fill="#1f2328"/>
+<text x="140" y="1204" fill="#1f2328" font-size="40">a task, with its acceptance checks and its Depends on: issues, and</text>
+<text x="140" y="1258" fill="#1f2328" font-size="40">refuse an issue with no acceptance checks, saying why.</text>
+<text x="140" y="1328" fill="#1f2328" font-size="40">FR-3. For feature and new-system goals, run a planning task that drafts</text>
+<circle cx="110" cy="1315" r="7" fill="#1f2328"/>
+<text x="140" y="1382" fill="#1f2328" font-size="40">issues, hold the plan for an operator's approval, and create the</text>
+<text x="140" y="1436" fill="#1f2328" font-size="40">approved issues on the tracker.</text>
+<text x="90" y="1524" fill="#1f2328" font-size="48" font-weight="700">Task intake</text>
+<text x="140" y="1594" fill="#1f2328" font-size="40">FR-4. Accept tasks via POST /v1/tasks, idempotent on external_ref, and</text>
+<circle cx="110" cy="1581" r="7" fill="#1f2328"/>
+<text x="140" y="1648" fill="#1f2328" font-size="40">let a caller find its task by external_ref.</text>
+<text x="140" y="1718" fill="#1f2328" font-size="40">FR-5. Validate the task schema: repo, task type, priority, title,</text>
+<circle cx="110" cy="1705" r="7" fill="#1f2328"/>
+<text x="140" y="1772" fill="#1f2328" font-size="40">description, acceptance checks, and optional paths, complexity, max</text>
+<text x="140" y="1826" fill="#1f2328" font-size="40">tier, max USD and pin.</text>
+<text x="140" y="1896" fill="#1f2328" font-size="40">FR-6. Report task state, routing decision, pull request URL, outcome</text>
+<circle cx="110" cy="1883" r="7" fill="#1f2328"/>
+<text x="140" y="1950" fill="#1f2328" font-size="40">and cost; stream run events; support cancel.</text>
+<text x="90" y="2038" fill="#1f2328" font-size="48" font-weight="700">Scheduling</text>
+<text x="140" y="2108" fill="#1f2328" font-size="40">FR-7. Admit queued tasks by priority, then age, while global run</text>
+<circle cx="110" cy="2095" r="7" fill="#1f2328"/>
+<text x="140" y="2162" fill="#1f2328" font-size="40">concurrency, the goal's budget and the task's dependencies allow it.</text>
+<text x="140" y="2232" fill="#1f2328" font-size="40">FR-8. Lock the repo area (repo plus named top-level directories, or the</text>
+<circle cx="110" cy="2219" r="7" fill="#1f2328"/>
+<text x="140" y="2286" fill="#1f2328" font-size="40">whole repo when unscoped) so two runs never edit the same area.</text>
+<text x="140" y="2356" fill="#1f2328" font-size="40">FR-9. Stop every running task, and admit none, while the kill switch is</text>
+<circle cx="110" cy="2343" r="7" fill="#1f2328"/>
+<text x="140" y="2410" fill="#1f2328" font-size="40">on.</text>
+<text x="90" y="2498" fill="#1f2328" font-size="48" font-weight="700">Routing</text>
+<text x="140" y="2568" fill="#1f2328" font-size="40">FR-10. Classify each task's tier with the ai-api-unified router in</text>
+<circle cx="110" cy="2555" r="7" fill="#1f2328"/>
+<text x="140" y="2622" fill="#1f2328" font-size="40">classify-only mode (AiRouteClassifier), which returns the tier's</text>
+<text x="140" y="2676" fill="#1f2328" font-size="40">ordered harness-profile-and-model candidates and its thinking level,</text>
+<text x="140" y="2730" fill="#1f2328" font-size="40">and calls no answering model.</text>
+<text x="140" y="2800" fill="#1f2328" font-size="40">FR-11. Try a tier's candidates in order. A run that failed on</text>
+<circle cx="110" cy="2787" r="7" fill="#1f2328"/>
+<text x="140" y="2854" fill="#1f2328" font-size="40">infrastructure moves to the next candidate; a run that ended on a limit</text>
+<text x="140" y="2908" fill="#1f2328" font-size="40">ends the task. When a tier is used up, escalate one tier up, never</text>
+<text x="140" y="2962" fill="#1f2328" font-size="40">down.</text>
+<text x="140" y="3032" fill="#1f2328" font-size="40">FR-12. Honor caller hints: complexity: high sets the floor, max_tier</text>
+<circle cx="110" cy="3019" r="7" fill="#1f2328"/>
+<text x="140" y="3086" fill="#1f2328" font-size="40">sets the ceiling, and pin runs one pair with no routing.</text>
+<text x="140" y="3156" fill="#1f2328" font-size="40">FR-13. Cap a task's model spend across all its runs at its max_usd:</text>
+<circle cx="110" cy="3143" r="7" fill="#1f2328"/>
+<text x="140" y="3210" fill="#1f2328" font-size="40">each run's grant gets what the task has left.</text>
+<text x="90" y="3298" fill="#1f2328" font-size="48" font-weight="700">Execution</text></g></svg>

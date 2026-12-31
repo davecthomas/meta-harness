@@ -10,13 +10,13 @@ import { FIRST, roundSeconds } from "./skinClock";
 // Each logo's drawing, and where a charge enters it: the top of the head. The lockup's octopus is moved by its own
 // translate, so its crown is not where the symbol's is.
 const LOGOS = {
-  lockup: { art: lockup, enters: [640, 48] as [number, number] },
+  lockup: { art: lockup, enters: [640, 48] as [number, number], name: 1300 },
   symbol: { art: symbol, enters: [731, 92] as [number, number] },
 };
 // The logo is shown small, so its pattern is coarser than the splash's.
 const GRAIN = 0.36;
-// Its page of code is too small to read, so it stays no longer than its photographs.
-const PACE = { read: 0 };
+// Its looks change faster, and its pages are too small to read, so they stay no longer than its photographs.
+const PACE = { every: 1.9, run: 1.3, read: 0 };
 
 export type LogoName = keyof typeof LOGOS;
 
@@ -57,7 +57,7 @@ async function play(host: HTMLElement, name: LogoName, signal: AbortSignal): Pro
       const step = (now: number) => {
         start ??= now;
         const seconds = (now - start) / 1000;
-        if (seconds >= roundSeconds(PACE.read)) return end();
+        if (seconds >= roundSeconds(PACE)) return end();
         worn.draw(FIRST + seconds);
         frame = window.requestAnimationFrame(step);
       };
