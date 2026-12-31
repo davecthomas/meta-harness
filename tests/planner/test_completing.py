@@ -99,6 +99,20 @@ def test_a_plan_adds_a_check_and_a_path_the_issue_names_only_in_a_sentence():
     assert adds == {"acceptance_checks": "- `make test`", "paths": "Paths: src/export.py"}
 
 
+@pytest.mark.parametrize(
+    ("body", "adds"),
+    [
+        ("## Acceptance checks\n\n- `make test` passes", {}),
+        ("## Acceptance checks\n\n- Run `make test`", {}),
+        ("## Acceptance checks\n\n- `make test`.", {}),
+        ("Run `make test`.\n\n## Acceptance checks\n\n- `make lint`", {"acceptance_checks": "- `make test`"}),
+    ],
+    ids=["words after", "words before", "a full stop", "a sentence elsewhere"],
+)
+def test_a_plan_adds_no_check_that_one_of_the_issues_checks_names(body: str, adds: dict[str, str]) -> None:
+    assert completing.plan_adds(_issue(body), ["make test"], []) == adds
+
+
 @pytest.mark.parametrize("body", ["Do it.", "Paths: src/z\n\n## Tests\n\n- make lint"], ids=["lacks both", "has both"])
 @pytest.mark.parametrize(
     ("checks", "paths"),

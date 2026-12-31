@@ -134,6 +134,12 @@ def withheld() -> str:
     return prompts.render("plan-withheld").text
 
 
+def is_withheld(issue: Issue) -> bool:
+    """Whether the planning agent is shown withheld() in place of the issue's text. Its checks and paths are still
+    those of the hidden text (service.issues_found replaces the body alone), so nothing may be said from them."""
+    return issue.body == withheld()
+
+
 # How a TrackerRefused's text starts.
 REFUSED = "the issue tracker refused"
 
@@ -371,8 +377,9 @@ def _issues(issues: list[Issue], spec: bool, config: dict[str, Any]) -> str:
 def _lacks(issue: Issue) -> prompts.Prompt | None:
     """Muxxy's note on what an issue in the list lacks and which fields give it, None when it has both parts. Muxxy
     reads each part only in its exact form, so an issue that names its files in a sentence looks complete to the
-    planning model and still lacks its paths."""
-    parts = issue_text.lacking(issue.checks, issue.paths)
+    planning model and still lacks its paths. None too for an issue whose text is withheld: the note would tell of
+    the hidden text, and ask for checks and paths worked out from a stranger's title."""
+    parts = [] if is_withheld(issue) else issue_text.lacking(issue.checks, issue.paths)
     if not parts:
         return None
     return prompts.render(

@@ -2135,8 +2135,9 @@ new plan returns an `active` goal to `planning`, so no coding task starts until 
 and text (`planning._issues`). When an issue has no acceptance checks or no `Paths:` line, a note from Muxxy stands
 under its heading. The note names what is missing and the `plan_issue` fields that give it (`plan-goal-issue-lacks`).
 Muxxy reads both parts by their exact form (`issue_text.lacking`), so an issue that names its files in a sentence still
-gets the note. An issue with both parts gets none. A revising run gets the same list. A plan may keep an issue and
-leave a part missing.
+gets the note. An issue with both parts gets no note. An outsider's issue whose text is withheld gets none either
+(`planning.is_withheld`), since the note would tell of the hidden text. A revising run gets the same list. A plan may
+keep an issue and leave a part missing.
 
 **What a kept issue gains.** A planning run may add to a kept issue the commands that prove it done and the files it
 touches: `issue_planned` v2 carries `checks` and `paths` beside v1's fields, and `plans.clean_item` keeps them for a
@@ -2148,7 +2149,8 @@ is the issue builder's (`issue_builder.write_sections`), which Fix with AI and a
 does (`issue_builder.signed_in`), so the issue never reads as one the goal created. Checks go under `Acceptance checks`,
 or `More acceptance checks` when the ticket has that heading, and paths under `Paths` or `More paths`. Approval writes
 each check and path that Muxxy does not read in the ticket yet (`completing.plan_adds`, which Fix with AI's draft uses
-too). It also writes one that only a sentence names, since Muxxy reads both parts by their exact form. It never writes
+too). A command in backticks inside one of the ticket's checks counts as read, such as "`make test` passes". Approval
+also writes one that only a sentence elsewhere names, since Muxxy reads both parts by their exact form. It never writes
 again what Muxxy already reads there, its own earlier sections included, so an approval that resumes adds nothing.
 The issue is then sized again so its card updates. A ticket whose task has not ended is left as it is, as Fix with AI
 leaves it (`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.

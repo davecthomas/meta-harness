@@ -87,8 +87,10 @@ def test_the_planning_prompt_says_what_it_said_before_it_moved(case, monkeypatch
         ("Add an export.\n\nPaths: src/export.py", "acceptance checks", "checks"),
         ("Change src/export.py. Run make test.", "acceptance checks and a Paths: line", "checks and paths"),
         ("Add an export.\n\nPaths: src/export.py\n\n## Acceptance checks\n\n- `make test`", "", ""),
+        # An unread issue from someone with no write access: the note would tell of the text it hides.
+        (planning.withheld(), "", ""),
     ],
-    ids=["no paths", "no checks", "neither, but for a sentence", "both"],
+    ids=["no paths", "no checks", "neither, but for a sentence", "both", "withheld"],
 )
 def test_the_issue_list_notes_what_each_issue_lacks_above_its_own_words(body: str, lacks: str, fields: str) -> None:
     checks, paths = issue_text.acceptance_checks(body), issue_text.issue_paths(body)

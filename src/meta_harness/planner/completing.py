@@ -34,6 +34,7 @@ from meta_harness import ai, charter, code_hosts, db, errors, issue_text, outbou
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import repos, sizing, store
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
+from meta_harness.run_service import writing
 from meta_harness.trackers.base import has_section
 
 log = logging.getLogger("meta_harness.planner")
@@ -177,10 +178,13 @@ def plan_adds(issue: Issue, checks: list[str], paths: list[str]) -> dict[str, st
     """The checks and paths a goal's plan worked out for the issue that the issue does not hold yet, each part as
     the text of its section (draft_text), in PARTS' order. A part with nothing left to add is left out.
 
-    The issue holds what Muxxy reads in it (issue.checks, issue.paths). One that only a sentence names is still
-    lacking (issue_text.lacking), so it is added. The plan's are compared as they read back once written, so an
-    approval that runs again adds nothing twice."""
-    checks = [check for check in _cleaned_checks(checks) if check not in issue.checks]
+    The issue holds what Muxxy reads in it (issue.checks, issue.paths), and each command in backticks in one of its
+    checks, such as "`make test` passes". One that only a sentence elsewhere names is still lacking
+    (issue_text.lacking), so it is added. The plan's are compared as they read back once written, so an approval that
+    runs again adds nothing twice."""
+    listed = "\n".join(issue_text.checks_as_written(issue.body or ""))
+    held = {*issue.checks, *_cleaned_checks(writing.CODE_SPAN.findall(listed))}
+    checks = [check for check in _cleaned_checks(checks) if check not in held]
     paths = [path for path in issue_paths(issue_text.paths_line(paths)) if path not in issue.paths]
     adds = (("acceptance_checks", {"acceptance_checks": checks}), ("paths", {"paths": paths}))
     return {part: text for part, data in adds if (text := draft_text(part, data))}
