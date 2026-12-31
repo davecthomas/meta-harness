@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
-import { Anchor, Badge, Box, Button, Group, Paper, SegmentedControl, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { Anchor, Badge, Box, Button, Group, SegmentedControl, Stack, Text, Tooltip } from "@mantine/core";
 import { StepList, summary } from "./StepList";
 import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
 import { boxIcon, boxKind, KIND_COLORS } from "./kinds";
@@ -9,7 +9,9 @@ import { useNow } from "../../clock";
 import type { MhEvent, PullChecks, TaskStanding } from "../../api";
 import { Said } from "../../components/Said";
 import { dateTimeWithZone, duration, durationWords, money, timeWithZone } from "../../display";
-import { BOX_BORDER_WIDTH, BOX_EDGE_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
+import { type BoxColor } from "../../components/boxBorder";
+import { DiagramCard } from "../../diagram/Card";
+import { LINE, LINE_WIDTH } from "../../diagram/line";
 import { checksLine } from "./Checks";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
@@ -21,10 +23,6 @@ import { COLUMNS, candidateName, linkLabel, over, rows, steps, took, totals, wit
 const WIDE = 184;
 const GAP = 16;
 const BACK = 34;
-// The lines between steps. The theme's own border color and a 2-pixel line were too faint to follow in the
-// dark theme; these read in both. A step's own border is the one the Board and the Graph use (boxBorder.ts).
-const LINE_WIDTH = 3;
-const LINE = "var(--mantine-color-gray-5)";
 const middle = (column: number) => column * (WIDE + GAP) + WIDE / 2;
 
 // How a step went, shown on the box's left edge. The icon's color is the box's kind, never one of these.
@@ -71,54 +69,30 @@ export function About({ step }: { step: Step }) {
 function StepCard({ step, now, picked, onPick, checks, planner }: { planner?: boolean; step: Step; now: number; picked: boolean; onPick: () => void; checks?: PullChecks | null }) {
   const kind = boxKind(step, planner);
   const Icon = boxIcon(step, planner);
-  const colors = useBoxBorder();
-  const [hovered, setHovered] = useState(false);
-  const waiting = step.kind === "wait" || step.kind === "parked";
-  // A picked box, or one under the pointer, has the strong border; the rest the neutral one.
-  // Only the color changes, never the width, so no box moves when its state does.
-  const edge = picked || hovered ? colors.strong : colors.neutral;
   return (
     <Tooltip label={<About step={step} />} multiline withArrow openDelay={250} position="bottom">
-      <UnstyledButton onClick={onPick} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} aria-pressed={picked} data-testid={`step-${step.key}`} w="100%">
-        <Paper
-          p={8}
-          withBorder
-          data-tone={step.tone}
-          style={{
-            borderTopStyle: waiting ? "dashed" : "solid",
-            borderRightStyle: waiting ? "dashed" : "solid",
-            borderBottomStyle: waiting ? "dashed" : "solid",
-            borderTopWidth: BOX_BORDER_WIDTH,
-            borderRightWidth: BOX_BORDER_WIDTH,
-            borderBottomWidth: BOX_BORDER_WIDTH,
-            borderTopColor: edge,
-            borderRightColor: edge,
-            borderBottomColor: edge,
-            borderLeftWidth: BOX_EDGE_WIDTH,
-            borderLeftStyle: "solid",
-            borderLeftColor: colors[EDGES[step.tone]],
-          }}
-        >
-          <Stack gap={2}>
-            <Group gap={6} wrap="nowrap" align="flex-start">
-              <Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />
-              {/* A title can hold a word longer than the box, such as an email address: it breaks inside the box. */}
-              <Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>
-              {step.chosen && <Badge size="xs" color="teal" variant="light" style={{ flexShrink: 0 }}>Chosen</Badge>}
-            </Group>
-            {step.detail && <Text size="xs" c={step.tone === "bad" ? "red" : "dimmed"} lineClamp={2} style={{ overflowWrap: "anywhere" }}><Said raw={step.detail} inline /></Text>}
-            {step.candidate && <Text size="xs" c="dimmed" truncate>{candidateName(step.candidate)}</Text>}
-            {numbers(step, now) && <Text size="xs" ff="monospace">{numbers(step, now)}</Text>}
-            {waitsForChecks(step) && checks && <Text size="xs" data-testid="step-checks">{checksLine(checks, now)}</Text>}
-            {step.notes.map((n, i) => (
-              <Group key={i} gap={4} wrap="nowrap" align="flex-start">
-                <IconNote size={12} style={{ flexShrink: 0, marginTop: 3 }} />
-                <Text size="xs" lineClamp={2} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{n}</Text>
-              </Group>
-            ))}
-          </Stack>
-        </Paper>
-      </UnstyledButton>
+      <DiagramCard
+        edge={EDGES[step.tone]}
+        dashed={step.kind === "wait" || step.kind === "parked"}
+        pressed={picked}
+        tone={step.tone}
+        onClick={onPick}
+        testId={`step-${step.key}`}
+        icon={<Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />}
+        title={<Text size="sm" fw={600} lh={1.25} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }} data-testid="step-title">{step.title}</Text>}
+        aside={step.chosen ? <Badge size="xs" color="teal" variant="light" style={{ flexShrink: 0 }}>Chosen</Badge> : undefined}
+      >
+        {step.detail && <Text size="xs" c={step.tone === "bad" ? "red" : "dimmed"} lineClamp={2} style={{ overflowWrap: "anywhere" }}><Said raw={step.detail} inline /></Text>}
+        {step.candidate && <Text size="xs" c="dimmed" truncate>{candidateName(step.candidate)}</Text>}
+        {numbers(step, now) && <Text size="xs" ff="monospace">{numbers(step, now)}</Text>}
+        {waitsForChecks(step) && checks && <Text size="xs" data-testid="step-checks">{checksLine(checks, now)}</Text>}
+        {step.notes.map((n, i) => (
+          <Group key={i} gap={4} wrap="nowrap" align="flex-start">
+            <IconNote size={12} style={{ flexShrink: 0, marginTop: 3 }} />
+            <Text size="xs" lineClamp={2} style={{ minWidth: 0, overflowWrap: "anywhere" }}>{n}</Text>
+          </Group>
+        ))}
+      </DiagramCard>
     </Tooltip>
   );
 }
