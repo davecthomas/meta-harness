@@ -9,7 +9,6 @@ import { useMediaQuery } from "@mantine/hooks";
 import { api, type CostFilter, type Costs } from "../../api";
 import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, usePageTitle } from "../../components/ui";
 import { GoalCosts } from "./GoalCosts";
-import { useOutside } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
 import { Refreshing } from "../../components/Refreshing";
 import { Said } from "../../components/Said";
@@ -214,8 +213,6 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   // The series the list beside the chart shows, and their total: the chart leaves out the same ones.
   const shownSeries = costs ? costs.series.filter((s) => !hidden.includes(s.key)) : [];
   const shownTotal = shownSeries.reduce((all, s) => all + s.total, 0);
-  // An outside system that is down now: the page says so, since its numbers take in the time it was down.
-  const down = useOutside();
 
   const set = (changes: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -246,11 +243,6 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
   return (
     <>
       <ErrorAlert error={error} />
-      {down.length > 0 && (
-        <Text size="sm" c="dimmed" mb="md" data-testid="performance-outside">
-          {down.map((d) => d.name).join(" and ")} {down.length === 1 ? "is" : "are"} down now. Tasks that failed or waited in that time count in these numbers.
-        </Text>
-      )}
       {own && (
         <Notice tone="info" mb="md" data-testid="own-scope">
           This page shows the goals you created: what their model calls cost and how their tasks went. An admin sees every goal&apos;s cost.

@@ -143,6 +143,7 @@ def test_actions_down_or_in_trouble_affects_the_tasks_that_wait_for_checks_and_n
         "since": NOW.isoformat(),
         "url": outside.GITHUB_STATUS_URL,
         "label": "GitHub Actions status",
+        "system": ACTIONS,
         "affects": {"everything": False, "tasks": ["t-1", "t-2"], "goals": ["g-1"], "repos": []},
     }
 

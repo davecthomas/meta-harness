@@ -196,7 +196,7 @@ function Health() {
   }
   return (
     <Stack gap="md">
-      <NoticesFor repos={health.repos.map((repo) => repo.repo)} />
+      <NoticesFor repos={health.repos.map((repo) => repo.repo)} goals={health.repos.flatMap((repo) => repo.goals.map((goal) => goal.id))} />
       {health.repos.map((repo) => <RepoBox key={repo.repo} repo={repo} />)}
     </Stack>
   );

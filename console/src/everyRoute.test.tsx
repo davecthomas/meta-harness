@@ -57,8 +57,8 @@ const NAMES: [RegExp, string][] = [
 ];
 
 // The pages that show work the outage in this world affects, so the only ones that show its notice. A held task's own
-// page says what it waits on in its panel instead. /admin/kill-switch opens the Overview.
-const SHOWS_THE_NOTICE = ["/", "/goals", "/goals?show=all", "/goals/:goalId", "/tasks", "/tasks?show=review", "/tasks?show=ended", "/tasks?show=all", "/tasks?show=all&view=tiles", "/repos", "/sysadmin/health", "/admin/kill-switch"];
+// page, and a held goal's, say what the work waits on in a line of their own instead. /admin/kill-switch opens the Overview.
+const SHOWS_THE_NOTICE = ["/", "/goals", "/goals?show=all", "/tasks", "/tasks?show=review", "/tasks?show=ended", "/tasks?show=all", "/tasks?show=all&view=tiles", "/repos", "/sysadmin/health", "/admin/kill-switch"];
 
 const named = (text: string) => NAMES.some(([pattern]) => pattern.test(text));
 
@@ -114,6 +114,8 @@ describe.each([...ROUTES, ...VIEWS])("the route %s", (route) => {
     if (wanted) expect(notices[0]).toContain("GitHub Actions is down");
 
     const said = strings().filter((text) => !chrome.has(text) && !named(text));
+    // Nor does a page with no notice tell of the outage in words of its own.
+    if (!wanted) expect(document.querySelector("main")?.textContent, `${path} tells of an outage that is not its news`).not.toContain("GitHub Actions is down");
     const misleading = said.filter((text) => MISLEADS.test(text));
     expect(misleading, `${path} says this about work an outside system holds`).toEqual([]);
     expect(alarms().filter((text) => !calmAlarms.has(text)), `${path} draws a red or orange alert for work an outside system holds`).toEqual([]);

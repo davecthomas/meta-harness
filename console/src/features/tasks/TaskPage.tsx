@@ -363,8 +363,8 @@ export function TaskPage() {
       <BudgetHold task={{ ...task, status }} />
       <WorkflowApproval task={{ ...task, status }} />
       <WaitingToStart task={{ ...task, status }} />
-      {/* A task an outside system holds says so in the panel below, so the notice is only for one that goes on. */}
-      {!system && <NoticesFor tasks={[task.id]} />}
+      {/* A task an outside system holds says so in the panel below. */}
+      <NoticesFor tasks={[task.id]} waitsOn={system} />
       <TaskManagerPanel task={task} status={status}>
         {TITLES[status] && !system && !ownedByManager(task) && <TaskFailure task={task} status={status} events={events} />}
       </TaskManagerPanel>

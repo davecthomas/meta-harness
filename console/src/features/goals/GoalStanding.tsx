@@ -6,7 +6,6 @@ import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { GOAL_BUDGET_NEEDS, NeedButton, type Need } from "./needActions";
 import { ownerOf } from "./needOwners";
 import { Notice } from "../../components/Notice";
-import { NoticesFor } from "../../components/NoticesFor";
 
 // Where the goal stands, at the top of its page, in the one sentence the planner serves for its standing
 // (planner/goal_standing.py). The planner reads that standing from the goal's needs, the one list, so it waits on you
@@ -16,15 +15,15 @@ import { NoticesFor } from "../../components/NoticesFor";
 // document, a plan that waits for its owner), this line draws its button (needOwners.ts: no other part of the page
 // draws the needs this line draws). A goal a sysadmin stopped says why, in their words, until its owner resumes it.
 // One that waits for a sysadmin says that to a reader who is none.
-// Any other goal that is moving, held or done shows nothing here. One an outside system holds shows the notice about
-// that system, or one calm line until the notice is read.
+// Any other goal that is moving, held or done shows nothing here. One an outside system holds says so in one calm line:
+// nothing in it moves, which the page's notice about that system does not say (NoticesFor's waitsOn).
 
 // The needs another part of the page says in full: the budget's, in the budget alert.
 const SAID_ELSEWHERE: string[] = [...GOAL_BUDGET_NEEDS];
 
 export function GoalStanding({ standing, needs = [], goalId = "", label = null }: { standing: Standing | null | undefined; needs?: Need[]; goalId?: string; label?: string | null }) {
   const system = heldBy({ standing });
-  if (system) return <NoticesFor goals={[goalId]} otherwise={<Notice tone="quiet" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Notice>} />;
+  if (system) return <Notice tone="quiet" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Notice>;
   // The buttons this line draws: the needs no other part of the page draws (needOwners.ts).
   const mine = needs.filter((need) => ownerOf(need, standing) === "standing");
   // A goal that speaks for a stage of its document or its plan, or stopped after one, says where it stands at every

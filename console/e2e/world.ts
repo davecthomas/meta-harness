@@ -112,7 +112,7 @@ const DOWN = { id: SYSTEM, name: "GitHub Actions", since: NOW, says: "GitHub Act
 
 // The same outage as the planner's list of what is true now, with what of this world's work it affects.
 const CONDITION = {
-  key: `outside_down:${SYSTEM}`, kind: "outside_down", tone: "info", says: DOWN.says, since: NOW, url: DOWN.url, label: "GitHub Actions status",
+  key: `outside_down:${SYSTEM}`, kind: "outside_down", tone: "info", says: DOWN.says, since: NOW, url: DOWN.url, label: "GitHub Actions status", system: SYSTEM,
   affects: { everything: false, tasks: ["t-1", "t-2"], goals: ["g-1"], repos: ["o/r"] },
 };
 

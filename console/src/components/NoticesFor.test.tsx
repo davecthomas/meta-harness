@@ -13,12 +13,12 @@ const NOTHING = { everything: false, tasks: [], goals: [], repos: [] };
 const ACTIONS: Condition = {
   key: "outside_down:github_actions", kind: "outside_down", tone: "info", since: "2026-12-02T10:00:00Z",
   says: "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers.",
-  url: "https://www.githubstatus.com", label: "GitHub Actions status",
+  url: "https://www.githubstatus.com", label: "GitHub Actions status", system: "github_actions",
   affects: { ...NOTHING, tasks: ["t-1", "t-2"], goals: ["g-1"], repos: ["o/r"] },
 };
-const DATABASE: Condition = { ...ACTIONS, key: "outside_down:database", says: "Muxxy's database is not answering.", url: null, label: null, affects: { ...NOTHING, everything: true } };
+const DATABASE: Condition = { ...ACTIONS, key: "outside_down:database", says: "Muxxy's database is not answering.", url: null, label: null, system: "database", affects: { ...NOTHING, everything: true } };
 // A kind no page has heard of.
-const QUOTA: Condition = { key: "quota_low:model-a", kind: "quota_low", tone: "warning", since: null, says: "One model is near its limit for today.", url: null, label: null, affects: { ...NOTHING, goals: ["g-2"] } };
+const QUOTA: Condition = { key: "quota_low:model-a", kind: "quota_low", tone: "warning", since: null, says: "One model is near its limit for today.", url: null, label: null, system: null, affects: { ...NOTHING, goals: ["g-2"] } };
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
@@ -105,14 +105,12 @@ test("a new kind of condition shows where its work is, in its own tone, and no p
   expect(screen.getByTestId("another").textContent).toBe("");
 });
 
-test("a part that has a line of its own shows it only while no notice says it", async () => {
-  serve();
-  show(<NoticesFor goals={["g-1"]} otherwise={<p>Waiting on GitHub Actions.</p>} />);
-  await screen.findByText("Waiting on GitHub Actions.");
-  serve(ACTIONS);
-  await act(() => changed({ kinds: ["outside"] }));
-  expect(screen.queryByText("Waiting on GitHub Actions.")).toBeNull();
-  expect(drawn()).toEqual([ACTIONS.key]);
+test("a page whose work waits on a system leaves out the notice about that system, and shows any other", async () => {
+  const pulls = { ...ACTIONS, key: "outside_down:github_pulls", system: "github_pulls" };
+  serve(ACTIONS, pulls, { ...QUOTA, affects: ACTIONS.affects });
+  show(<NoticesFor goals={["g-1"]} waitsOn="github_actions" />);
+  await screen.findAllByTestId("condition");
+  expect(drawn()).toEqual([pulls.key, QUOTA.key]);
 });
 
 test("a read that fails keeps the last reading, and with none yet shows nothing", async () => {

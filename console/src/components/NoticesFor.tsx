@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Anchor, Text } from "@mantine/core";
 import { IconCloudOff } from "@tabler/icons-react";
 import { api, type Condition } from "../api";
@@ -64,11 +63,11 @@ function ConditionNotice({ condition }: { condition: Condition }) {
   );
 }
 
-// The notices for what a page shows: one for each condition that affects any of it. `otherwise` shows when there is
-// none.
-export function NoticesFor({ otherwise = null, ...shows }: Shows & { otherwise?: ReactNode }) {
-  const found = useConditions().filter((condition) => here(condition, shows));
-  if (!found.length) return <>{otherwise}</>;
+// The notices for what a page shows: one for each condition that affects any of it. waitsOn: the system the page's one
+// task or goal waits on (heldBy), which the page says in a line of its own. That line says that this work stands still,
+// where the notice about the same system may say that Muxxy keeps working, so the notice is left out.
+export function NoticesFor({ waitsOn = null, ...shows }: Shows & { waitsOn?: string | null }) {
+  const found = useConditions().filter((condition) => here(condition, shows) && !(waitsOn && condition.system === waitsOn));
   return <>{found.map((condition) => <ConditionNotice key={condition.key} condition={condition} />)}</>;
 }
 

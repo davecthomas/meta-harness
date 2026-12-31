@@ -1,7 +1,8 @@
 """What is true now and ends by itself, and what of the caller's work it affects: the one list every page's notices
 are drawn from.
 
-    GET /v1/conditions               {"conditions": [{key, kind, tone, says, since, url, label, affects}], "checked_at"}
+    GET /v1/conditions               {"conditions": [{key, kind, tone, says, since, url, label, system, affects}],
+                                     "checked_at"}
     GET /v1/conditions/everywhere    the same, of what affects everything
 
 An outage used to be a banner on every page, on Settings and Users too, where nothing it said was about the page.
@@ -53,7 +54,9 @@ class Affects:
 
 @dataclass(frozen=True)
 class Condition:
-    """One thing that is true now. key: what it is, the same at each read while it lasts. says: what a person reads."""
+    """One thing that is true now. key: what it is, the same at each read while it lasts. says: what a person reads.
+    system: the system it is about, by its id (outside.IDS), so a page that already says a thing waits on that system
+    does not say it twice; "" for none."""
 
     key: str
     kind: str
@@ -63,6 +66,7 @@ class Condition:
     since: datetime | None = None
     url: str = ""
     label: str = ""
+    system: str = ""
 
     def __post_init__(self) -> None:
         if self.tone not in TONES:
@@ -78,6 +82,7 @@ class Condition:
             "since": self.since.isoformat() if self.since else None,
             "url": self.url or None,
             "label": self.label or None,
+            "system": self.system or None,
             "affects": {
                 "everything": self.affects.everything,
                 "tasks": list(self.affects.tasks),
@@ -142,6 +147,7 @@ async def _systems(ours: bool, touches: Callable[[str], Affects]) -> list[Condit
             since=each.since,
             url=each.system.url,
             label=f"{each.system.name} status" if each.system.url else "",
+            system=each.system.id,
         )
         for kind, each, says in found
     ]

@@ -582,6 +582,8 @@ export interface Condition {
   since: string | null;
   url: string | null;
   label: string | null;
+  // The outside system it is about, by its id. Null for a condition about none.
+  system: string | null;
   affects: { everything: boolean; tasks: string[]; goals: string[]; repos: string[] };
 }
 
