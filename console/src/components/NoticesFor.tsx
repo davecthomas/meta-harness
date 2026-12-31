@@ -13,12 +13,13 @@ import { Notice } from "./Notice";
 // each with what it affects (planner/conditions.py), and one is drawn only where something it affects shows. A page
 // says which tasks, goals and repos it shows, and works out nothing else: a new kind of notice changes no page.
 //
-// EveryPage draws the ones that affect everything, over every page. NoticesFor leaves those out, so no page says one
-// thing twice.
+// EveryPage draws the ones that affect everything, over every page. The planner serves those apart, so no page says one
+// thing twice, and they show even while it can't read the reader's work.
 
 const NONE: Condition[] = [];
 
-// The conditions that hold now. None before the first read answers, and the last ones read while a read fails.
+// The conditions that affect some of the reader's work. None before the first read answers, and the last ones read
+// while a read fails.
 export function useConditions(): Condition[] {
   return useData(api.conditions()).data ?? NONE;
 }
@@ -39,7 +40,6 @@ const any = (affected: string[], ids: Ids = []) => ids.some((id) => !!id && affe
 
 // Whether a page shows a condition: one that affects any of the work on it.
 function here({ affects }: Condition, shows: Shows): boolean {
-  if (affects.everything) return false;
   if (shows.all === "any") return true;
   if (shows.all === "mine") return affects.tasks.length + affects.goals.length + affects.repos.length > 0;
   // GitHub reads a repo's name the same however it is written, and the planner serves it in lower case.
@@ -76,7 +76,7 @@ export function NoticesFor({ otherwise = null, ...shows }: Shows & { otherwise?:
 // when the planner does not answer: only the browser knows its live updates are down, and the scheduler has the kill
 // switch.
 export function EveryPage() {
-  const everything = useConditions().filter((condition) => condition.affects.everything);
+  const everything = useData(api.conditionsEverywhere()).data ?? NONE;
   return (
     <>
       <Late />

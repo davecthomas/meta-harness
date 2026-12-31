@@ -26,6 +26,6 @@ test("only the shared piece draws an Alert", () => {
 });
 
 test("no page reads the conditions itself or decides which of them it shows", () => {
-  const own = sources.filter(([, text]) => /api\.conditions\(|useConditions\(|"\/v1\/conditions"/.test(text)).map(([path]) => path);
+  const own = sources.filter(([, text]) => /api\.conditions(Everywhere)?\(|useConditions\(|"\/v1\/conditions/.test(text)).map(([path]) => path);
   expect(own.sort(), "say what the page shows with <NoticesFor …> (components/NoticesFor.tsx)").toEqual(["NoticesFor.tsx", "api.ts"]);
 });

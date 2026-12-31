@@ -489,6 +489,7 @@ export function answer(world: World, url: URL): unknown {
   const q = url.searchParams;
   const all = tasks(world);
   if (path === "/v1/me") return { identity: "operator@example.com", roles: ["operator", "admin"] };
+  if (path === "/v1/conditions/everywhere") return { conditions: [], checked_at: NOW };
   if (path === "/v1/conditions") return { conditions: world === "outage" ? [CONDITION] : [], checked_at: NOW };
   if (path === "/v1/outside") return { down: world === "outage" ? [DOWN] : [], checked_at: NOW };
   if (path === "/v1/kill-switch") return { engaged: false, draining: false, changed_by: "x", reason: null, changed_at: NOW, running: 0 };

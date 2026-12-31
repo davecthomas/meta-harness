@@ -10,10 +10,12 @@ A page that shows a task, a goal or a repo held by an outage reads the system's 
 no page works out for itself whether GitHub Actions or a model provider is down, or words it its own way
 (meta_harness/outside.py holds the registry and the sentences). Every signed-in user may read it. `held` counts
 only what the caller can see: their tasks that wait on the system, their queued tasks the scheduler holds for
-it, their goals' issues held for it and their goals' repos whose default-branch checks it holds.
+it, their goals' issues held for it and their goals' repos whose default-branch checks it holds. It is null when
+that work could not be read: which systems are down is still the answer.
 """
 
 import asyncio
+import logging
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -25,18 +27,27 @@ from meta_harness import outside, spoken
 from meta_harness.planner import outside_work
 
 
-def held(tasks: Any) -> dict[str, int]:
-    """How much of the caller's work each outside system holds, by system id (outside_work.pieces)."""
-    return dict(Counter(piece.held for piece in outside_work.pieces(tasks) if piece.held))
+log = logging.getLogger("meta_harness.planner")
+
+
+def held(tasks: Any) -> dict[str, int] | None:
+    """How much of the caller's work each outside system holds, by system id (outside_work.pieces). None when the work
+    could not be read."""
+    try:
+        return dict(Counter(piece.held for piece in outside_work.pieces(tasks) if piece.held))
+    except outside_work.UNREAD as err:
+        log.info("the work an outage holds could not be read, and is read again at the next read: %s", err)
+        return None
 
 
 def view(
     down: list[outside.Down],
-    counts: dict[str, int],
+    counts: dict[str, int] | None,
     now: datetime | None = None,
     trouble: list[outside.Down] | None = None,
 ) -> dict[str, Any]:
-    """The endpoint's answer from the systems that are down, those that have trouble, and what each holds."""
+    """The endpoint's answer from the systems that are down, those that have trouble, and what each holds. counts:
+    None when that could not be read."""
 
     def row(found: outside.Down, says: Callable[[outside.System], str]) -> dict[str, Any]:
         return {
@@ -47,7 +58,7 @@ def view(
             "url": found.system.url or None,
             "source": found.source,
             "ours": found.system.ours,
-            "held": counts.get(found.system.id, 0),
+            "held": None if counts is None else counts.get(found.system.id, 0),
         }
 
     return {

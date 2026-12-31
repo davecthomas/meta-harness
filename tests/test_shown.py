@@ -67,7 +67,10 @@ def test_a_task_shows_one_status_from_its_own_state_and_its_goals(task, goal, ex
         (_task("running", reason_kind="waiting_for_checks", waiting_on="budget"), False),
         (_task("running", pr_url="https://x/pull/1"), False),
         (_task("running", reason_kind="waiting_for_sandbox"), False),
-        (_task("ready", standing={"owner": "supervisor", "situation": "merge_waiting"}), True),
+        (_task("ready", standing={"situation": "merge_waiting", "checks_pending": True}), True),
+        # GitHub has not said yet whether it can merge: no check is waited for.
+        (_task("ready", standing={"situation": "merge_waiting", "checks_pending": False}), False),
+        (_task("ready", standing={"situation": "merge_waiting"}), False),
         (_task("ready", standing={"owner": "supervisor", "situation": "checks_missing_waiting"}), True),
         (_task("ready", standing={"owner": "operator", "situation": "ready"}), False),
         (_task("ready"), False),

@@ -24,14 +24,16 @@ function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }
 
-// The planner's answer to GET /v1/conditions, changed by a test as it goes.
+// The planner's answers to GET /v1/conditions and GET /v1/conditions/everywhere, changed by a test as it goes.
 let answer: () => Promise<Response>;
+let everywhere: () => Promise<Response>;
 const serve = (...conditions: Condition[]) => {
-  answer = () => respond({ conditions, checked_at: "" });
+  answer = () => respond({ conditions: conditions.filter((c) => !c.affects.everything), checked_at: "" });
+  everywhere = () => respond({ conditions: conditions.filter((c) => c.affects.everything), checked_at: "" });
 };
 beforeEach(() => {
   serve();
-  vi.stubGlobal("fetch", (url: string) => (url === "/v1/conditions" ? answer() : url === "/v1/kill-switch" ? respond({ engaged: false, draining: false, changed_by: "x", reason: null, changed_at: "2026-12-02T10:00:00Z", running: 0 }) : respond({ detail: "not stubbed" }, 404)));
+  vi.stubGlobal("fetch", (url: string) => (url === "/v1/conditions" ? answer() : url === "/v1/conditions/everywhere" ? everywhere() : url === "/v1/kill-switch" ? respond({ engaged: false, draining: false, changed_by: "x", reason: null, changed_at: "2026-12-02T10:00:00Z", running: 0 }) : respond({ detail: "not stubbed" }, 404)));
 });
 afterEach(() => {
   cleanup();
@@ -135,6 +137,26 @@ test("a read that fails keeps the last reading, and with none yet shows nothing"
   serve();
   await act(() => changed({ kinds: ["outside"] }));
   expect(drawn()).toEqual([]);
+});
+
+test("while the reader's work can't be read, its notices stay and what affects everything still shows", async () => {
+  vi.useFakeTimers();
+  serve(ACTIONS);
+  show(<><EveryPage /><NoticesFor tasks={["t-1"]} /></>);
+  await act(async () => vi.advanceTimersByTimeAsync(10));
+  expect(drawn()).toEqual([ACTIONS.key]);
+
+  serve(DATABASE);
+  answer = () => respond({ detail: "the work these notices are about could not be read" }, 503);
+  void changed({ kinds: ["outside"] });
+  await act(async () => vi.advanceTimersByTimeAsync(READ_AGAIN_MS));
+  expect(drawn()).toEqual([DATABASE.key, ACTIONS.key]);
+
+  // It is read again by itself, with no change to say when.
+  serve();
+  answer = () => respond({ conditions: [{ ...ACTIONS, affects: NOTHING }], checked_at: "" });
+  await act(async () => vi.advanceTimersByTimeAsync(2 * READ_AGAIN_MS));
+  expect(drawn()).toEqual([DATABASE.key]);
 });
 
 test("the conditions are read again when the reader's work moves, and never on a pace", async () => {

@@ -554,14 +554,14 @@ export interface KillSwitch {
 
 // The calls every feature shares; each feature's own calls are in features/<feature>/api.ts.
 // A system outside Muxxy that is down now, from GET /v1/outside. says: one plain sentence on what that means
-// here. held: how many tasks and checks wait for it.
+// here. held: how many tasks and checks wait for it, or null when those could not be read.
 export interface OutsideSystem {
   id: string;
   name: string;
   since: string;
   says: string;
   url?: string;
-  held: number;
+  held: number | null;
 }
 
 export interface Outside {
@@ -584,6 +584,9 @@ export interface Condition {
   label: string | null;
   affects: { everything: boolean; tasks: string[]; goals: string[]; repos: string[] };
 }
+
+const listedConditions = (found: { conditions?: Condition[] }): Condition[] =>
+  Array.isArray(found?.conditions) ? found.conditions.filter((c) => typeof c?.key === "string" && !!c.affects) : [];
 
 // Whose console a sysadmin sees (edge/app.py VIEWS): their own, or that of one of the other roles.
 export type View = "sysadmin" | "user" | "muxxy_dev";
@@ -662,11 +665,11 @@ export const api = {
       return { down: listed(found?.down), trouble: listed(found?.trouble) };
     }),
   // What is true now, with what of the reader's work it affects. A task that moves on is no longer affected, so it is
-  // read again when a task, a goal or a repo changes, as well as when an outside system does.
-  conditions: () =>
-    read<Condition[]>("/v1/conditions", { on: ["outside", "task", "goal", "issue", "repo"] }, (found: { conditions?: Condition[] }) =>
-      Array.isArray(found?.conditions) ? found.conditions.filter((c) => typeof c?.key === "string" && !!c.affects) : [],
-    ),
+  // read again when a task, a goal or a repo changes, as well as when an outside system does. It fails when what is
+  // affected can't be read, so the last answer stays and is read again.
+  conditions: () => read<Condition[]>("/v1/conditions", { on: ["outside", "task", "goal", "issue", "repo"] }, listedConditions),
+  // What is true now and affects everything. It reads none of the reader's work.
+  conditionsEverywhere: () => read<Condition[]>("/v1/conditions/everywhere", { on: ["outside"] }, listedConditions),
   // Each answers the switch as it now stands, which every page shows at once.
   setKillSwitch: (engaged: boolean, reason: string) =>
     send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }, { changes: [{ kinds: ["config"] }], shows: shows(api.killSwitch(), (now: KillSwitch) => now) }),

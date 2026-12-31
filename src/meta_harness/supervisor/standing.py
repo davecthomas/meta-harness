@@ -36,6 +36,12 @@ def review_conflicts(situation: str, facts: dict | None) -> bool:
     return review_passed(situation, facts) and bool((facts or {}).get("conflict"))
 
 
+def checks_pending(situation: str, facts: dict | None) -> bool:
+    """Whether a merge that waits does so for checks that have not finished, which its decision's facts keep (`on`,
+    rules._to_merge). The other reason is that GitHub has not said yet whether it can merge."""
+    return situation == "merge_waiting" and (facts or {}).get("on") == "checks_pending"
+
+
 @dataclass
 class Standing:
     task_id: str
@@ -205,6 +211,7 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str], autonomy: dict[str,
             "outside": (row["system"] or None) if row["owner"] == "outside" else None,
             "review_passed": review_passed(row["situation"], row["facts"]),
             "review_conflicts": review_conflicts(row["situation"], row["facts"]),
+            "checks_pending": checks_pending(row["situation"], row["facts"]),
             # The task was canceled, and whether its pull request is still open could not be read (rules._decide).
             "pull_unread": bool((row["facts"] or {}).get("pull_unread")),
             # What a person reads for the standing, at every voice (said.py `served`): the decision's sentence, or
@@ -236,6 +243,8 @@ def unread() -> dict:
         "over": False,
         "system": "database",
         "outside": "database",
+        # Who has the task is not known, so what it waits on is not either (planner/outside_work.py).
+        "unread": True,
         "said": said.served(outside.says("database")),
     }
 

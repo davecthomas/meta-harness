@@ -55,7 +55,7 @@ function showGoals(me: string[] | Served, goals: ({ id: string } & Record<string
   vi.stubGlobal("fetch", (url: string) => {
     const body = (() => {
       if (url.startsWith("/v1/me")) return { identity: "admin@example.com", ...served };
-      if (url === "/v1/conditions") return { conditions: [] };
+      if (url.startsWith("/v1/conditions")) return { conditions: [] };
       const query = new URL(url, "http://x").searchParams;
       asked.push(query);
       const statuses = (query.get("status") ?? "").split(",").filter(Boolean);

@@ -3,17 +3,22 @@
 
 import contextlib
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import outside, spoken
+from meta_harness import outside, said, spoken
 from meta_harness.edge import app as edge
 from meta_harness.planner import conditions, outside_api, outside_work, store
 from meta_harness.run_service import base_repair
+from meta_harness.supervisor import rules, standing
+from meta_harness.tasks.client import TaskApiError
+from meta_harness.trackers.base import TrackerError
 
 pytestmark = pytest.mark.console_source
 
@@ -66,10 +71,23 @@ def _trouble(system: str) -> outside.Health:
     return outside.Health({system: outside.State(system, trouble=True, since=NOW.timestamp())})
 
 
-def _served(tasks: Tasks) -> list[dict]:
+@dataclass
+class Tracker:
+    """A goal's tracker, told each task's progress or not."""
+
+    writes_progress: bool = True
+
+
+def _client(tasks: Tasks, tracker: Tracker | None = None) -> TestClient:
     app = FastAPI()
-    conditions.register(app, lambda: "dave", tasks)
-    answer = TestClient(app).get("/v1/conditions").json()
+    said.install_scrubber(app)
+    conditions.register(app, lambda: "dave", tasks, lambda goal: tracker or Tracker())
+    outside_api.register(app, lambda: "dave", tasks)
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def _served(tasks: Tasks, where: str = "", tracker: Tracker | None = None) -> list[dict]:
+    answer = _client(tasks, tracker).get(f"/v1/conditions{where}").json()
     assert answer["checked_at"]
     return answer["conditions"]
 
@@ -78,12 +96,13 @@ def _served(tasks: Tasks) -> list[dict]:
     "task,uses,not_used",
     [
         (_waits_for_checks(), {ACTIONS, "github_pulls"}, {"github_git", "model_provider"}),
-        # A model works on it, so an outage of Actions is not its news.
-        (_task(), {"github_git", "model_provider", "model_gateway"}, {ACTIONS, "github_pulls"}),
+        # A model works on it, so an outage at GitHub or in the tracker its issue came from is not its news.
+        (_task(external_ref="jira:AB-1"), set(outside_work.MODELS), {ACTIONS, "github_git", "tracker_jira"}),
+        (_task(external_ref="github:o/r#4"), set(outside_work.MODELS), {"tracker_github_issues"}),
+        (_task(pr_url=PULL, reason_kind="fixing_findings"), set(outside_work.MODELS), {ACTIONS, "github_pulls"}),
         (_task(status="queued"), {"github_git"}, {ACTIONS, "model_provider"}),
         (_task(status="ready", pr_url=PULL), {"github_api", "github_pulls"}, {ACTIONS, "github_git"}),
-        (_task(external_ref="jira:AB-1"), {"tracker_jira"}, {"tracker_github_issues"}),
-        (_task(external_ref="github:o/r#4"), {"tracker_github_issues"}, {"tracker_jira"}),
+        (_task(status="queued", external_ref="jira:AB-1"), {"github_git"}, {"tracker_jira"}),
     ],
 )
 def test_a_task_uses_the_systems_its_step_goes_through_now(task, uses, not_used):
@@ -154,22 +173,86 @@ def test_an_issue_with_no_task_and_a_repos_default_branch_affect_their_goals(wor
 
 def test_a_system_of_muxxys_own_affects_everything_and_no_work_is_read_for_it(world):
     own = next(system for system in outside.SYSTEMS if system.ours)
-    world["health"] = _down(own.id)
+    world["health"] = outside.Health(_down(own.id) | _down(ACTIONS))
     tasks = Tasks(_waits_for_checks())
-    [found] = _served(tasks)
+    [found] = _served(tasks, "/everywhere")
     assert found["affects"]["everything"] is True and found["says"] == outside.notice(own.id)
     assert tasks.reads == 0
+    assert [each["key"] for each in _served(tasks)] == [f"{conditions.DOWN}:{ACTIONS}"], "no page says it twice"
 
 
-def test_work_that_cannot_be_read_leaves_the_outage_with_what_could_be(world, monkeypatch):
-    world["health"] = _down(ACTIONS)
+@pytest.mark.parametrize("part", ["tasks", "goals"])
+def test_work_that_cannot_be_read_fails_the_read_and_never_drops_a_notice(world, monkeypatch, part):
+    """The console keeps its last answer when a read fails and reads again. An answer with part of the work took away
+    notices that still held, and nothing read it again."""
+    own = next(system for system in outside.SYSTEMS if system.ours)
+    world["health"] = outside.Health(_down(ACTIONS) | _down(own.id))
+    tasks = Tasks(_waits_for_checks())
 
     def refuses(*_: object) -> list[dict]:
-        raise ConnectionError("the database did not answer")
+        raise TaskApiError(503, "no answer") if part == "tasks" else psycopg.OperationalError("no answer")
 
-    monkeypatch.setattr(store, "list_goals", refuses)
-    [found] = _served(Tasks(_waits_for_checks()))
-    assert found["affects"]["tasks"] == ["t-1"]
+    monkeypatch.setattr(*((tasks, "list") if part == "tasks" else (store, "list_goals")), refuses)
+    client = _client(tasks)
+
+    assert client.get("/v1/conditions").status_code == 503
+    assert [each["key"] for each in _served(tasks, "/everywhere")] == [f"{conditions.DOWN}:{own.id}"]
+    # Which systems are down is still the answer there, with no count of what they hold.
+    down = client.get("/v1/outside").json()["down"]
+    assert {each["id"]: each["held"] for each in down} == {ACTIONS: None, own.id: None}
+
+
+def test_tasks_whose_standing_could_not_be_read_fail_the_read_too(world):
+    """The Task API answers with a stand-in for each task then, which names none of what they really wait on."""
+    world["health"] = _down(ACTIONS)
+    assert (
+        _client(Tasks(_task("t-1", "ready", pr_url=PULL, standing=standing.unread()))).get("/v1/conditions").status_code
+        == 503
+    )
+
+
+@pytest.mark.parametrize("on,affected", [("checks_pending", ["t-1"]), ("unknown", [])])
+def test_a_merge_that_waits_is_actions_news_only_when_checks_have_not_finished(world, on, affected):
+    """GitHub had not said yet whether a pull request could merge, and its page said that GitHub Actions had trouble."""
+    world["health"] = _trouble(ACTIONS)
+    decision = rules._to_merge(rules.Facts(status="ready", mergeable=on))
+    assert decision.situation == "merge_waiting"
+    waits = {
+        "owner": decision.owner,
+        "situation": decision.situation,
+        "checks_pending": standing.checks_pending(decision.situation, decision.facts),
+    }
+    [found] = _served(Tasks(_task("t-1", "ready", pr_url=PULL, standing=waits)))
+    assert found["affects"]["tasks"] == affected
+
+
+@pytest.mark.parametrize(
+    "progress,tracker,affected",
+    [
+        # Jira has not been told that the task started.
+        (None, Tracker(), ["t-1"]),
+        ("in_progress", Tracker(), []),
+        # A tracker that is told no progress is owed none.
+        (None, Tracker(writes_progress=False), []),
+    ],
+)
+def test_a_tracker_is_a_tasks_news_only_while_an_update_is_owed_to_it(world, progress, tracker, affected):
+    world["health"] = _down("tracker_jira")
+    world["goals"] = [{"id": "g-1", "repos": []}]
+    world["links"] = {"g-1": [{"ref": "jira:AB-1", "state": "open", "task_id": "t-1", "progress": progress}]}
+    [found] = _served(Tasks(_task(external_ref="jira:AB-1")), tracker=tracker)
+    assert found["affects"]["tasks"] == affected
+
+
+def test_a_tracker_that_is_not_connected_is_owed_nothing_and_fails_no_read(world):
+    world["health"] = _down("tracker_jira")
+    world["goals"] = [{"id": "g-1", "repos": []}]
+    world["links"] = {"g-1": [{"ref": "jira:AB-1", "state": "open", "task_id": "t-1", "progress": None}]}
+
+    def gone(goal: dict) -> Tracker:
+        raise TrackerError("Jira is not connected")
+
+    assert [piece.uses for piece in outside_work.pieces(Tasks(_task()), gone)] == [frozenset(outside_work.MODELS)]
 
 
 def test_a_new_kind_of_condition_is_a_new_finder_and_the_work_is_read_once_for_all(world, monkeypatch):
@@ -210,5 +293,7 @@ def test_the_edge_sends_the_conditions_to_the_planner_and_a_spoken_answer_has_it
     assert edge.target_for("/v1/conditions") == "http://planner.test"
     app = FastAPI()
     conditions.register(app, lambda: "dave", Tasks())
-    [route] = [one for one in spoken.api_routes(app) if one.path == "/v1/conditions"]
-    assert isinstance((route.openapi_extra or {})[spoken.KEY], spoken.Unspoken)
+    assert edge.target_for("/v1/conditions/everywhere") == "http://planner.test"
+    routes = [one for one in spoken.api_routes(app) if one.path.startswith("/v1/conditions")]
+    assert len(routes) == 2
+    assert all(isinstance((one.openapi_extra or {})[spoken.KEY], spoken.Unspoken) for one in routes)
