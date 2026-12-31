@@ -1003,7 +1003,7 @@ test("every kind of change makes some read out of date", () => {
   const named = new Set<string>();
   for (const [path, text] of Object.entries(files)) {
     if (path !== "api.ts" && !/^features\/[a-z]+(\/[A-Za-z]+)?\/api\.ts$/.test(path)) continue;
-    for (const list of text.matchAll(/\bon: \[([^\]]*)\]|: Kind\[\] = \[([^\]]*)\]/g)) for (const kind of (list[1] ?? list[2]).matchAll(/"([a-z]+)"/g)) named.add(kind[1]);
+    for (const list of text.matchAll(/\bon: \[([^\]]*)\]|: Kind\[\] = \[([^\]]*)\]/g)) for (const kind of (list[1] ?? list[2]).matchAll(/"([a-z_]+)"/g)) named.add(kind[1]);
   }
   expect(KINDS.filter((kind) => !named.has(kind)), "a kind no read is on tells the console nothing").toEqual([]);
 });

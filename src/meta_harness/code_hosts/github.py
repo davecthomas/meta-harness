@@ -57,7 +57,7 @@ from meta_harness import acting, display, errors, github_app, local_repos, login
 from meta_harness import work as _work
 from meta_harness.github_app import GRAPHQL, AppNotSet, GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
-from meta_harness.run_service.provenance import Provenance, commit_message, stamp
+from meta_harness.run_service.provenance import Provenance, commit_message, opening, stamp
 from meta_harness.code_hosts.base import (
     CodeHostError,
     CodeHostSettingError,
@@ -525,6 +525,27 @@ def pr_number(pr_url: str) -> tuple[str, int]:
     if not match:
         raise CodeHostError(f"{pr_url!r} is not a GitHub pull request URL", retryable=False)
     return match.group(1), int(match.group(2))
+
+
+def pull_key(url: str) -> str:
+    """The same repo and number for every GitHub link to a PR, or empty for anything else."""
+    plain = url.partition("#")[0].partition("?")[0].rstrip("/").lower()
+    try:
+        repo, number = pr_number(plain)
+    except CodeHostError:
+        return ""
+    return f"{repo}/{number}"
+
+
+def _created_at(pull: dict[str, Any]) -> str | None:
+    """GitHub's original time with its zone. Neither a later update nor the time of a retry can stand in for it."""
+    value = pull.get("created_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        return value if datetime.fromisoformat(value).tzinfo else None
+    except ValueError:
+        return None
 
 
 # The files GitHub draws as a page rather than as lines, by extension: Markdown and the other markup it renders
@@ -1615,7 +1636,19 @@ class GitHub:
             params={"head": f"{owner}:{branch}", "state": "open"},
         )
         if existing:
-            return Published(branch, base, commit, files, existing[0]["html_url"], False, stamped, before)
+            pull = existing[0]
+            return Published(
+                branch,
+                base,
+                commit,
+                files,
+                pull["html_url"],
+                False,
+                stamped,
+                before,
+                created_at=_created_at(pull),
+                description=str(pull.get("body") or ""),
+            )
         if not muxxys_branch(branch):
             # A pull request Muxxy did not open was closed while its fix ran: Muxxy never opens one of its own there.
             raise CodeHostError(
@@ -1642,7 +1675,9 @@ class GitHub:
             f"/repos/{repo}/issues/{pull['number']}/labels",
             json={"labels": [PR_LABEL]},
         )
-        return Published(branch, base, commit, files, pull["html_url"], True, stamped, before)
+        return Published(
+            branch, base, commit, files, pull["html_url"], True, stamped, before, created_at=_created_at(pull)
+        )
 
     async def pending_suites(self, repo: str, sha: str) -> int:
         """How many GitHub Actions check suites on a commit have not completed. A workflow that is queued or
@@ -2186,6 +2221,8 @@ class GitHub:
             ended_at=str(pull.get("merged_at") or pull.get("closed_at") or "") if state in ("merged", "closed") else "",
             base=str((pull.get("base") or {}).get("ref") or ""),
             merged_by=str((pull.get("merged_by") or {}).get("login") or "") if state == "merged" else "",
+            created_at=_created_at(pull),
+            opening_task=opening(str(pull.get("body") or "")).get("task"),
         )
 
     async def head_commit(self, repo: str) -> dict[str, str]:

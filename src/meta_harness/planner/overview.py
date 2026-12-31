@@ -17,9 +17,8 @@ each replacement is logged.
 
 `digest` reduces the facts to what matters, so a report is written only when something that matters changed
 in some goal, the UTC day turned, or the day's first spend came. `GET /v1/overview/report` returns the latest;
-with `since`, when the operator last looked, it writes a new one first when the facts changed. Once the operator
-has opened the Overview, the planner's sweep runs `Overview.refresh` too, so a goal that changes gets a new
-report before the operator next looks. No report is written before the operator first opens the Overview.
+with `since`, it writes a new one first when the facts changed. Only older clients ask for reports.
+Neither the console nor the planner's sweep requests one.
 
 `POST /v1/overview/ask` answers the operator's question about the work from the same record: the facts
 `gather` reads, plus the events of any goal or issue the question names. One model call answers from them
@@ -52,13 +51,13 @@ from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
-from meta_harness import access_levels, db, display, outbound, owners, spend
+from meta_harness import db, display, outbound, owners, spend
 from meta_harness.shown import task_name, waits_on_person
 from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import membership
-from meta_harness.planner import actions, drafting, planning, store, updates, users, voice
+from meta_harness.planner import actions, drafting, planning, store, updates, voice
 from meta_harness.run_service import writing
 from meta_harness.supervisor import ledger
 from meta_harness import errors
@@ -414,10 +413,12 @@ class SpentToday:
 
     def served(self) -> dict[str, Any]:
         """What GET /v1/overview/spend-today answers."""
+        top = self.top()
         return {
             "day": self.day,
             "spent_usd": str(self.total),
-            "top": [{"task_id": task, "spent_usd": str(usd)} for task, usd in self.top()],
+            "top_usd": str(sum(usd for _, usd in top)),
+            "top": [{"task_id": task, "spent_usd": str(usd)} for task, usd in top],
         }
 
 
@@ -940,7 +941,7 @@ class Overview:
         self.spent: dict[str, Decimal] = {}
         self.loaded = False
         self.lock = asyncio.Lock()
-        # Why the last report could not be written, so a failure the sweep meets each pass is logged once.
+        # Why the last report could not be written, so a repeated failure is logged once.
         self.failed: str | None = None
 
     def load(self) -> None:
@@ -1088,26 +1089,6 @@ class Overview:
                 return self.view()
             return await self._write(since)
 
-    async def refresh(self) -> dict[str, Any] | None:
-        """The sweep's turn: a new report when something that matters changed in a goal since the last, for the
-        operator's next look. It keeps the last report's since, so what finished gathers until the operator
-        looks. None, with nothing read, before the operator first opened the Overview or while the last report
-        is under min_seconds old. Past max_usd the last report stays and no model is called, as for a request.
-
-        Raises:
-            OverviewError: The event log could not be read for the latest report.
-        """
-        async with self.lock:
-            await asyncio.to_thread(self.load)
-            before = self.latest
-            since = _when((before or {}).get("since"))
-            if before is None or since is None:
-                return None
-            written_at = _when(before.get("written_at"))
-            if written_at and (datetime.now(UTC) - written_at).total_seconds() < float(settings()["min_seconds"]):
-                return None
-            return await self._write(since)
-
     def _failed(self, said: str) -> None:
         """Logs why a report could not be written, once for each new reason."""
         if said != self.failed:
@@ -1197,8 +1178,7 @@ class Overview:
     @spend.records("overview_question_answered")
     async def ask(self, question: str, who: str, since: datetime | None = None) -> dict[str, Any]:
         """The answer to the operator's question, from the facts a report is written from and the events of what
-        the question names. since: when the operator last looked, for what finished; the latest report's when
-        left out.
+        the question names. By default, include work finished in the last 24 hours.
 
         Raises:
             OverLimit: Today's reports and answers have spent max_usd. No model is called.
@@ -1210,7 +1190,7 @@ class Overview:
             if self.spent_today() >= limit:
                 raise OverLimit(self.spent_today(), limit)
             if since is None:
-                since = _when((self.latest or {}).get("since"))
+                since = datetime.now(UTC) - timedelta(hours=24)
             try:
                 found, _ = await asyncio.to_thread(gather, self.tasks, self.events, self.latest, since)
                 records = await asyncio.to_thread(named_records, self.tasks, self.events, question, found)
@@ -1282,8 +1262,7 @@ class Overviews:
     """Each owner's Overview: a console user's report covers their own goals, is kept apart from every other
     user's, and has its own day's spend. An operator's key, which names no user, reads the one over every goal.
 
-    A user's Overview is made the first time they open it. The sweep then keeps the open ones current
-    (refresh). After a restart a user's report is read from the event log when they next open the Overview."""
+    Only a question or an older client's report request loads a user's record from the event log."""
 
     def __init__(self, events: Any, tasks: Any, writer: Writer | None = None, asker: Asker | None = None) -> None:
         self.events, self.tasks, self.writer, self.asker = events, tasks, writer, asker
@@ -1304,38 +1283,6 @@ class Overviews:
 
     def actions(self, report: dict[str, Any] | None) -> dict[str, list[dict]]:
         return self.mine().actions(report)
-
-    async def refresh(self) -> None:
-        """The sweep's turn, for each owner whose Overview is open: a new report when their goals changed.
-        One owner's failure is logged and does not stop the next owner's."""
-        for owner, overview in list(self.each.items()):
-            # Read as the owner stands now, in their role: a sysadmin's report holds the sysadmin goals, and one who
-            # is no longer an admin gets none of them in a report written after the change.
-            with work.Work.as_user(owner, await asyncio.to_thread(_role, owner)).run():
-                try:
-                    await overview.refresh()
-                except OverviewError as err:
-                    overview._failed(f"the Overview report could not be refreshed: {err}")
-
-
-def _role(owner: str | None) -> str:
-    """This owner's role now, by the console's users (users.role_of). A user for nobody, and when the users cannot
-    be read: a report then leaves out what only their role reads, such as the sysadmin goals, until the next
-    refresh."""
-    if not owner:
-        return access_levels.USER
-    try:
-        with db.session(autocommit=True) as conn:
-            return users.role_of(conn, owner)
-    except Exception as err:  # noqa: BLE001 - the report is written without the sysadmin goals this time
-        # A fixed query on the users' table: only the database failing to answer reaches here.
-        log.warning(
-            "the Overview could not read whether %s is an admin: %s. It is read again next pass",
-            owner,
-            err,
-            extra={"problem": "outside"},
-        )
-        return access_levels.USER
 
 
 def register(app: FastAPI, operator: Callable[..., str], overview: "Overview | Overviews") -> None:

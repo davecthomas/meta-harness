@@ -96,6 +96,22 @@ def test_the_live_stream_gives_a_muxxy_dev_a_system_goals_new_events(system_goal
     assert asyncio.run(_streamed(system_goal, run, "ana@example.com", "user")) == []
 
 
+def test_only_sysadmins_get_the_notice_to_refresh_user_activity() -> None:
+    run = f"run-{uuid.uuid4().hex[:8]}"
+    with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
+        notice = new_event("user_activity_changed", "planner", {}, run_id=run)
+        assert http.post("/v1/events", json={"events": [notice]}).status_code == 200
+    with db.connect(autocommit=True) as conn:
+        with work.current().seen_by("admin@example.com", "admin").run():
+            [change] = store.changed(conn, {"run_id": run}, 0, 100)
+            assert change["changes"] == ["user_activity"]
+            assert not change["goal_id"] and not change["task_id"]
+        with work.current().seen_by("dev@example.com", "muxxy_dev").run():
+            assert store.changed(conn, {"run_id": run}, 0, 100) == []
+        with work.current().seen_by("ana@example.com").run():
+            assert store.changed(conn, {"run_id": run}, 0, 100) == []
+
+
 def test_a_system_goals_events_read_under_the_row_rules_follow_the_role(system_goal):
     run = f"run-{uuid.uuid4().hex[:8]}"
     _post(system_goal, run, 3)

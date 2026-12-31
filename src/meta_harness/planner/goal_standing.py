@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from meta_harness import access_levels, outside, owners, said
-from meta_harness.planner import actions, muxxy_devs, needs as needs_list
+from meta_harness.planner import actions, goal_moves, muxxy_devs, needs as needs_list, plan_pass, splits
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
 # What a goal's standing can be.
@@ -26,9 +26,21 @@ from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 #   stopped     it stopped after the stage its owner set it to stop after, and goes on to the later stop they pick
 #   sysadmin_stopped  a sysadmin stopped it, for the reason they wrote, and it stays paused until its owner resumes it
 #   waits_sysadmin  nothing in it moves, and what is left waits for a permission of the GitHub App, which a sysadmin gives
+#   watching    its watch is on and nothing is left to work on or to unblock
 #   idle        it is active with nothing moving and nothing asked: its next sweep decides
 #   done        it is met or canceled
-STATES = ("moving", "needs_you", "outside", "held", "stopped", "sysadmin_stopped", "waits_sysadmin", "idle", "done")
+STATES = (
+    "moving",
+    "needs_you",
+    "outside",
+    "held",
+    "stopped",
+    "sysadmin_stopped",
+    "waits_sysadmin",
+    "watching",
+    "idle",
+    "done",
+)
 
 HELD = {
     "paused": ("it is paused", "Resume the goal to let its tasks start."),
@@ -89,6 +101,7 @@ def of(
     sysadmin_stop: str | None = None,
     resumes: bool = True,
     left_to_sysadmin: Callable[[], str] = lambda: "",
+    watch_links: list[dict] | None = None,
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, stage, need, said}, from its status, its current
     tasks (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
@@ -104,7 +117,7 @@ def of(
     whether the reader may resume the goal; the line offers that step only to one who may (owners.may_change), so a
     sysadmin reading another user's goal is told no step they cannot take. left_to_sysadmin: what the goal waits for a
     sysadmin to give, whom its needs do not name to this reader (needs.left_to_sysadmin), read only when nothing moves
-    and nothing is asked."""
+    and nothing is asked. watch_links: the issues a running watch holds, including those without a task."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
@@ -179,24 +192,50 @@ def of(
         )
     if theirs := left_to_sysadmin():
         return _standing("waits_sysadmin", *WAITS_SYSADMIN[theirs])
+    if status == "active" and watch_links is not None and all(task.get("status") in FINISHED for task in tasks):
+        # Even a held issue with no task is work left. A split original ends with its parts.
+        by_ref = {link["ref"]: link for link in watch_links}
+        if all(link["state"] == "closed" or splits.settled(link, by_ref, lambda _: False) for link in watch_links):
+            return _standing("watching", "Watching for new issues", "")
     return _standing("idle", "it has no task in progress and nothing waits on you", "", 0)
 
 
-def of_goal(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any]:
+def of_goal(
+    goal: dict[str, Any],
+    tasks: list[dict[str, Any]],
+    *,
+    sweep_failed: bool = False,
+    watch_interval: Callable[[], float] | None = None,
+) -> dict[str, Any]:
     """The goal's standing (of) for the person reading it, from its row and its open tasks (membership.current, in
-    rules.OPEN_STATUSES): what the stage it works, its needs and its stop say is read here."""
+    rules.OPEN_STATUSES). The service knows which sweeps failed and shares one read of the watch interval."""
     # The stages import this module for what they say of a standing (OfStage, Stopped).
-    from meta_harness.planner import stages
+    from meta_harness.planner import label_watch, stages
 
+    # A watch between issues reads its links once, together with the records its needs already read. A moving
+    # goal never pays for that read.
+    rows = None
+    if (
+        goal["status"] == "active"
+        and goal_moves.watching(goal)
+        and not sweep_failed
+        and not plan_pass.planning(goal)
+        and not goal.get("plan_task_id")
+        and not goal.get("start_after")
+        and all(task.get("status") in FINISHED for task in tasks)
+        and (watch_interval or label_watch.every_seconds)()
+    ):
+        rows = needs_list.goal_rows(goal)
     return of(
         goal["status"],
         tasks,
-        functools.partial(needs_list.of_goal, goal, tasks),
+        functools.partial(needs_list.of_goal, goal, tasks, rows=rows),
         stages.standing(goal, tasks),
         stages.stopped(goal),
         goal.get("sysadmin_stop_reason"),
         owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
         functools.partial(needs_list.left_to_sysadmin, goal, tasks),
+        watch_links=rows.links if rows else None,
     )
 
 

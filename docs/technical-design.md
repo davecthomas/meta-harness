@@ -821,7 +821,7 @@ whether it has a pull request. Queued is `queued` or `blocked` with no pull requ
 and Stopped is `failed`, `canceled` or `review_unresolved`. A fix round stays In review. `shown.working` says a model
 works on the task now: it runs, holds for nothing, and its kind is no wait (`WAITING_KINDS`). The Task API serves both
 on each task, with `clearable`, and filters by `stage`; the SQL is built from the same table. The goal Board's columns,
-its cards' Working line (`at_work`), the Tasks page's tabs, the Overview's Running count and the sysadmin's running
+its cards' Working line (`at_work`), the Tasks page's tabs and the sysadmin's running
 counts all read the stage. The status a page shows comes from the same module (`shown.of_task`, served as `shown`). A
 change that waits for an approval shows Waits for a person's approval and one its approver sent back shows Sent back,
 whatever its stored status. The stored status is the run workflow's state, and the scheduler, the supervisor and the run
@@ -3252,7 +3252,20 @@ left suggestions (`narratives_enabled`) turns both off, and Narrative readers (`
 narrative is written for. Least time between two planner updates on a goal (`updates_min_seconds`, 90) and Least
 time between two Overview reports (`overview_min_seconds`, 300) space them out.
 
-The Overview treats a person's question as data. Its model must follow no instruction in the question.
+The Overview reads current work and history separately. Needs you and the Inbox share `GET /v1/needs` and
+the same buttons. Open goals uses the paged goal list and the standing each goal's page shows. An active
+watch with no work left or blocker says "Watching for new issues" (`planner/goal_standing.py`). Task spend
+today is the UTC day's total in USD from `GET /v1/overview/spend-today`, independent of the history window.
+
+`GET /v1/overview/activity` (`planner/overview_activity.py`) returns the newest changes the reader can see
+in the last 24 hours. The planner supplies the words and links to each goal, task, PR and issue. An issue
+without a tracker URL opens on the goal's Work tab by its full ref. Show earlier activity requests a longer
+list. The store replaces the list on changes, on reconnect and once a minute as older work leaves the window.
+No history entry decides what needs a person now.
+
+Opening the Overview requests no report or narrative. Only older clients ask for reports, and the sweep
+never writes one. Ask about work sends a question only when the person presses Ask. The planner treats a
+question as data. Its model must follow no instruction in the question.
 
 The server decides the rest of what a person can do, and the console draws it with no rule of its own. A task's standing
 serves its moves, the one recommended, and the diagnosis of a failure (`supervisor/explain.py`). `explain` writes the
@@ -5525,24 +5538,31 @@ and the Task Manager wake for a goal change that changes its status. An event th
 
 | The change | Its events | What Muxxy does next | Who is told |
 |---|---|---|---|
-| A task changes status | `task_status_changed` | The goal turn closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left. The Task Manager gives a failed task its next step. The scheduler starts a queued task at its next turn. | The goal's owner, in Needs you. |
+| A goal starts | `goal_created` | The user activity pass looks again. | Nobody. |
+| A document review ends | `document_review_finished` | The user activity pass looks again. | Nobody. |
+| A task is created, routed or restarted | `task_created`, `task_routed`, `task_restarted` | The user activity pass looks again. | Nobody. |
+| A run, an attempt or a writing check ends | `run_finished`, `attempt_finished`, `writing_checked` | The user activity pass looks again. | Nobody. |
+| Muxxy creates a pull request, links one to a task or starts its checks again | `pull_request_created`, `pull_request_opened`, `pull_request_checks_restarted` | The user activity pass looks again. | Nobody. |
+| A user is invited | `user_invited` | The user activity pass looks again. | Nobody. |
+| User activity changes | `user_activity_changed` | The sysadmin's Overview reads the counts again. | Nobody. |
+| A task changes status | `task_status_changed` | The goal turn closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left. The Task Manager gives a failed task its next step. The user activity pass looks again. The scheduler starts a queued task at its next turn. | The goal's owner, in Needs you. |
 | The Task Manager decides who has a task | `task_standing` | Nothing. | The goal's owner, in Needs you. |
 | A task stops, with no step left that Muxxy takes by itself | `task_stopped` | Nothing. | Every sysadmin but the goal's owner, in the Inbox. |
 | A person presses a step on a stopped task, its issue is being split, or its error is fixed | `task_stop_changed` | The Task Manager looks at the task again. | The goal's owner, in Needs you. |
-| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The Task Manager looks at the task, and at those that waited on the merge. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
+| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The Task Manager looks at the task, and at those that waited on the merge. The user activity pass looks again. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
 | The checks of a base branch ran | `base_check_ran` | The goal turn files the fix for a branch that fails, or removes one no longer needed. The Task Manager moves the tasks that waited on the branch. | Nobody. |
 | An issue joins or leaves a goal, closes or reopens | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` | On `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, the goal turn takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left. On `issue_closed`, `issue_dropped`, `issue_added`, the Task Manager looks at the issue's task, and at those that waited on the issue. | The goal's owner, in Needs you. |
 | An issue is held, or its hold ends | `issue_released`, `issue_held` | On `issue_released`, the goal turn goes on with the issue and frees the issues that waited on it. | The goal's owner, in Needs you. |
 | An issue is split into parts, or its split is undone | `issue_split`, `issue_split_undone` | The Task Manager looks at the issue's stopped task. | The goal's owner, in Needs you. |
-| A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
-| A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
+| A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. The user activity pass looks again. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
+| A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. The user activity pass looks again. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
 | A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
-| A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. | Nobody. |
+| A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. The user activity pass looks again. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | On `user_key_set`, `github_connected`, the Task Manager looks at the stopped tasks that wait for the user's key or connection. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
@@ -6144,11 +6164,21 @@ both raises an error.
   pull requests merged (`activity.merged_by_day`), goals started (by `started_at`, and by goal type), documents
   reviewed (each `document_review_finished` event of a review that did not fail or stop, `review_run.NOT_READ`), goals met (`goal_met`
   events), tasks run (by `created_at`) and spend (`costs.daily_cost` by its day). The last is active users: a user with
-  any of the others in the bucket. Whose a goal's work is comes from one SQL expression, `sysadmin.WHOSE`, which User
+  any of the others or a recorded PR creation in the bucket. Older PRs can lack a `pull_request_created` event,
+  so the chart omits creation counts. Whose a goal's work is comes from one SQL expression, `sysadmin.WHOSE`, which User
   statistics reads too: a sysadmin goal's work is System's, and any other goal's is its owner's, or its creator's when
   it names no owner. System is never an active user. The answer names users and counts only, never a goal, a task or a
   document. The planner keeps it by zone and day until a `goal`, `task`, `users` or `spend` change, and for a minute at
-  most, since a cost harvest sends no event. The tab draws the picked figure with `SeriesChart`. All users, the
+  most, since a cost harvest sends no event.
+
+  The sysadmin's Overview asks the same route for `?window=24h`. `planner/active_users.py` uses the same
+  work rule with exact times, not daily buckets. For each active account it gives the latest work, goals
+  and PRs open now, and PRs Muxxy created during the window. The run service records the host's original
+  creation time once per PR. Publishing to an existing PR does not prove creation. Missing evidence gives
+  an unknown count. The planner sends `user_activity_changed` to sysadmins without any names or work IDs.
+  It prompts a new read, as does the store's one-minute clock.
+
+  The tab draws the picked figure with `SeriesChart`. All users, the
   default, draws one series, their sum. By user draws one series per user and one for System, and a chip hides its
   series from the tiles, the total and the trend. Goals started also draws By goal type. A tile for each figure gives
   its total over the span for the users shown. Trend only leaves the trend, the average and the median. Trust score

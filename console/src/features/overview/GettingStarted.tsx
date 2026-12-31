@@ -4,7 +4,7 @@ import { IconCheck } from "@tabler/icons-react";
 import { api } from "../../api";
 import { useData } from "../../data";
 import { useAccess } from "../../access";
-import { SubTitle } from "../../components/ui";
+import { SectionTitle } from "../../components/ui";
 import { SetupReminder } from "../setup/Reminder";
 
 // What a new deployment needs before any work runs, in order, each step ticked once it is done and linking to
@@ -110,7 +110,7 @@ function DeploymentSteps() {
   const next = steps.find((s) => !s.done)!;
   return (
     <Paper p="lg" mb="lg" data-testid="getting-started" style={{ borderColor: "var(--mantine-primary-color-filled)" }}>
-      <SubTitle>Getting started</SubTitle>
+      <SectionTitle>Getting started</SectionTitle>
       <Text size="sm" c="dimmed" mb="md">
         {steps.filter((s) => s.done).length} of {steps.length} done. Do these in order. Nothing runs until they are all done.
       </Text>

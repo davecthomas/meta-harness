@@ -42,6 +42,8 @@ CARRIES_WRITING = ("goal_update_written", "overview_report_written", "overview_q
 # The router's classifier call, on `task_routed`. It is read by harvests of its own, ROUTES and ROUTE_HOURS, that began
 # at the first event, so the classifier costs from before the event was counted are there too.
 ROUTED = "task_routed"
+# The two costs that leave no call row. User activity needs their exact times before the harvest groups them.
+TASK_COSTS = {RUN_ENDED: "spent_usd", ROUTED: "classifier_usd"}
 ROUTES = "model_routes"
 ROUTE_HOURS = "model_route_hours"
 PAGE = 2000
@@ -49,6 +51,11 @@ PAGE = 2000
 LATE = timedelta(hours=1)
 # The kind of cost a writing pass's rewrite is.
 WRITING = "writing"
+
+
+def task_cost(event: dict) -> Decimal:
+    """What a run or its routing cost, as recorded on the task."""
+    return Decimal(str((event.get("payload") or {}).get(TASK_COSTS[event["event_type"]]) or 0))
 
 
 def model_of(candidate: str) -> tuple[str, str]:
@@ -149,7 +156,7 @@ def _harvest(
         for event in found:
             payload = event.get("payload") or {}
             if event["event_type"] == RUN_ENDED:
-                usd = Decimal(str(payload.get("spent_usd") or 0))
+                usd = task_cost(event)
                 spec = task(event.get("task_id") or "") or {}
                 owner = goal(spec.get("goal_id") or "") or {}
                 engine, model = model_of(str(payload.get("candidate") or ""))
@@ -169,7 +176,7 @@ def _harvest(
                     operator=owner.get("created_by") or spec.get("caller") or "",
                 )
             elif event["event_type"] == ROUTED:
-                usd = Decimal(str(payload.get("classifier_usd") or 0))
+                usd = task_cost(event)
                 spec = task(event.get("task_id") or "") or {}
                 owner = goal(spec.get("goal_id") or "") or {}
                 engine, model = model_of(str(payload.get("classifier") or ""))
@@ -226,7 +233,7 @@ def _harvest(
                     engine=engine,
                     operator=owner.get("created_by") or event.get("actor") or "",
                 )
-            leaves_no_row = event["event_type"] in (RUN_ENDED, ROUTED)
+            leaves_no_row = event["event_type"] in TASK_COSTS
             if usd and (leaves_no_row or _before_the_rows(conn, event, usd, since)):
                 costs.append(cost)
             # An update's or a report's own writing pass rides on its event: the rewrite's cost is a writing cost,

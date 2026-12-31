@@ -285,6 +285,17 @@ def saved(conn: psycopg.Connection, since: datetime, after: int, limit: int) -> 
     ]
 
 
+def latest_costs(
+    conn: psycopg.Connection, since: datetime, until: datetime
+) -> list[tuple[str | None, str | None, str | None, datetime]]:
+    """The last paid call per goal, task and payer in the window. A free call or a lost answer is no spend."""
+    return conn.execute(
+        "SELECT goal_id, task_id, payer, max(at) FROM planner.model_spend "
+        "WHERE at BETWEEN %s AND %s AND usd > 0 GROUP BY goal_id, task_id, payer",
+        (since, until),
+    ).fetchall()
+
+
 def saved_usd(conn: psycopg.Connection, request_ids: list[str], since: datetime) -> dict[str, Decimal]:
     """What the rows saved at `since` or later hold of the cost of each of these requests to the gateway, for those that
     have one. A conversation is one request with many rows. conn: as `saved`."""

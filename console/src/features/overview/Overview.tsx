@@ -1,11 +1,11 @@
-import { Narrative } from "../narratives/Narrative";
 import { useEffect, useRef } from "react";
 import { TaskName } from "../../components/TaskName";
 import { Link, useLocation } from "react-router-dom";
-import { Badge, Button, Group, Paper, Stack, Text } from "@mantine/core";
+import { Anchor, Badge, Button, Grid, Group, Paper, Stack, Text } from "@mantine/core";
 import { VoiceMark } from "../../components/Voice";
-import { api } from "../../api";
-import { ReviewsInProgress } from "../tasks/reviewing";
+import { api, goalTitle } from "../../api";
+import { useOpenGoals } from "../goals/openGoals";
+import { GoalStatusLine } from "../goals/GoalStanding";
 import { ResumeBudget, budgetOf, spentOf } from "../goals/budget";
 import { NoticesFor } from "../../components/NoticesFor";
 import { WaitsOnOutside } from "../../components/Outside";
@@ -14,30 +14,64 @@ import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGrou
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
 import { AwayNeedButton, StopWatching, raisesGoalBudget } from "../goals/needActions";
 import { needsYouNote, useNeedsYou, type NeedsYouItem } from "./needsYou";
-import { WorkReport } from "./WorkReport";
+import { Activity } from "./Activity";
+import { ActiveUsers } from "./ActiveUsers";
+import { AskWork } from "./AskWork";
 import { GettingStarted } from "./GettingStarted";
 import { SupervisorHealth } from "./SupervisorHealth";
 import { openText, ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
-import { StatGrid, StatTile } from "../../components/StatTile";
-import { Refreshing } from "../../components/Refreshing";
 import { READS_AGAIN, useData } from "../../data";
-import { dateTimeWithZone, money } from "../../display";
+import { date, dateTimeWithZone, money, number } from "../../display";
 import { NEEDS_YOU_ADDRESS, NEEDS_YOU_ID } from "./address";
 
 export function Overview() {
   usePageTitle("Overview");
+  return (
+    <>
+      <PageHeader title="Overview" actions={<AskWork />} />
+      <GettingStarted />
+      <Stack gap="xl">
+        <Paper withBorder p="md">
+          <Group justify="space-between" align="flex-start" gap="lg">
+            <CurrentNeeds />
+            <TodaySpend />
+          </Group>
+        </Paper>
+        <Grid>
+          <Grid.Col span={{ base: 12, md: 4 }}><OpenGoals /></Grid.Col>
+          <Grid.Col span={{ base: 12, md: 8 }}><Activity /></Grid.Col>
+        </Grid>
+        <ActiveUsers />
+      </Stack>
+    </>
+  );
+}
+
+function OpenGoals() {
+  const { goals, error, more } = useOpenGoals();
+  return (
+    <section>
+      <SectionTitle right={<Anchor component={Link} to="/goals?show=open" size="sm">All open goals</Anchor>}>
+        Open goals{goals && ` · ${number(goals.length)}`}
+      </SectionTitle>
+      {error && <ReadFailed what="open goals" error={error} more={more} stale={!!goals} />}
+      {!goals && !error && <Text size="sm" c="dimmed">Loading…</Text>}
+      {goals && !goals.length && !error && <Empty>No open goals.</Empty>}
+      {goals?.map((goal) => (
+        <Stack key={goal.id} gap={4} py="sm" style={{ borderBottom: "1px solid var(--mantine-color-default-border)", overflowWrap: "anywhere" }}>
+          <Anchor component={Link} to={`/goals/${goal.id}`} size="sm" fw={500}>{goalTitle(goal)}</Anchor>
+          <GoalStatusLine goal={goal} />
+        </Stack>
+      ))}
+    </section>
+  );
+}
+
+function CurrentNeeds() {
   // What needs the operator: the one list, which the header's inbox counts too (needsYou.ts). Each button that
   // acts on a need says what its send changes, so the list reads again by itself.
   const { items, waiting, error, more } = useNeedsYou();
-  // The counts: the open goals are the one read every part that shows them shares, and each count of tasks is read
-  // as one row and the total. The store reads them again when the work changes.
-  const goals = useData(api.openGoals());
-  // Running counts work an agent is doing now: a task held for a budget or a review is the Needs list's, not this
-  // tile's, so each task counts once.
-  const running = useData(api.tasks({ stages: ["running"], waiting: false }, 0, 1));
-  const queued = useData(api.tasks({ statuses: ["queued", "blocked"] }, 0, 1));
-  const total = { goals: goals.data?.total ?? null, running: running.data?.total ?? null, queued: queued.data?.total ?? null };
 
   const section = useRef<HTMLDivElement | null>(null);
   const location = useLocation();
@@ -47,11 +81,14 @@ export function Overview() {
   // The failed and unresolved tasks by what went wrong, so the same failure is said, and fixed, once. The
   // rest of the list follows, each item once.
   // Which those are is the list's to say: a need that asks for a retry, or for a decision on a review.
-  const broken = (items ?? []).filter((i) => i.task && FAILED_NEEDS.includes(i.need.action ?? ""));
   const failed = groupFailures(
-    broken.map(({ task }) => ({ key: task!.id, name: task!.title, taskId: task!.id, issueRef: task!.external_ref, diagnosis: task!.standing?.diagnosis, retry: true, task })),
+    (items ?? []).flatMap(({ task, need }) => task && FAILED_NEEDS.includes(need.action ?? "")
+      ? [{ key: need.key, name: task.title, taskId: task.id, issueRef: task.external_ref, diagnosis: task.standing?.diagnosis, retry: true, task }]
+      : []),
   );
-  const rest = (items ?? []).filter((i) => !broken.includes(i));
+  // A task without a diagnosis has no group. Keep its request and buttons in the ordinary list.
+  const grouped = new Set(failed.flatMap((group) => group.items.map((item) => item.key)));
+  const rest = (items ?? []).filter((item) => !grouped.has(item.need.key));
 
   // Arriving at #needs-you, each time (a second press has a new key): focus the first item and mark it briefly.
   // It waits for the list to load.
@@ -80,25 +117,10 @@ export function Overview() {
   }, [arrived, loaded, location.key]);
 
   return (
-    <>
-      <PageHeader title="Overview" actions={<Refreshing on={goals.refreshing || running.refreshing || queued.refreshing} />} />
-
-      <WorkReport />
-      <Narrative title="Narrative of the running goals" />
-      <GettingStarted />
-      <StatGrid least="13rem">
-        <StatTile label="Needs you" value={count} to={count ? NEEDS_YOU_ADDRESS : undefined} link={count ? "See what to do" : undefined} alert={!!count}
-          note={needsYouNote(items)} />
-        <StatTile label="Running" value={total.running} to={total.running ? "/tasks?view=tiles" : undefined} link={total.running ? "Watch them" : undefined}
-          note={total.running === null ? "" : total.running ? "Tasks whose agent is writing the change, before a pull request." : "No task is running. A task starts when a goal has an open issue and Muxxy has room to run it."} />
-        <StatTile label="Queued or blocked" value={total.queued} to="/tasks?show=waiting" link="See what each is waiting for"
-          note={total.queued === null ? "" : total.queued ? "Tasks that have not started. Each one says what it is waiting for." : "No task is waiting to start."} />
-        <StatTile label="Open goals" value={total.goals} to="/goals?show=open" link="All goals"
-          note={total.goals === null ? "" : total.goals ? "Goals that are not finished yet." : "No goal is open. Create one to start."} />
-      </StatGrid>
-
-      <div id={NEEDS_YOU_ID} ref={section} style={{ scrollMarginTop: "var(--mantine-spacing-md)" }}>
-      <SectionTitle><Group gap="xs" wrap="nowrap"><VoiceMark who="manager" size={24} />Needs you</Group></SectionTitle>
+    <div id={NEEDS_YOU_ID} ref={section} style={{ flex: "1 1 26rem", minWidth: 0, scrollMarginTop: "var(--mantine-spacing-md)" }}>
+      <SectionTitle right={!!count && <Anchor component={Link} to={NEEDS_YOU_ADDRESS} size="sm" aria-label={`Needs you: ${number(count)}. See what to do`}>{needsYouNote(items)}</Anchor>}>
+        <Group gap="xs" wrap="nowrap"><VoiceMark who="manager" size={24} />Needs you</Group>
+      </SectionTitle>
       <SupervisorHealth />
       {error && (
         <ErrorAlert
@@ -119,10 +141,9 @@ export function Overview() {
         </Stack>
       )}
       {items !== null && items.length === 0 && !error && (
-        <Empty>Nothing needs you. A task shows here when it is ready to merge, fails, or waits for a decision. A goal shows when it goes over its budget or stops making progress.</Empty>
+        <Text size="sm" c="dimmed">{needsYouNote(items)}</Text>
       )}
       {items === null && !error && <Text size="sm" c="dimmed" mb="lg">Loading…</Text>}
-      </div>
       <NoticesFor all="mine" />
       {/* What an outside system holds, apart from what needs the operator: each says what it waits on. */}
       {waiting.length > 0 && (
@@ -138,9 +159,7 @@ export function Overview() {
         </Stack>
       )}
 
-      <ReviewsInProgress />
-      <TodaySpend />
-    </>
+    </div>
   );
 }
 
@@ -170,7 +189,7 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
           {raisesGoal && <ResumeBudget goalId={goal?.id ?? task?.goal_id ?? item.need.goal_id} goal={goal} size="xs" variant="light" />}
           {/* A watching goal its month's budget stopped may stop watching instead, as the need's own button offers. */}
           {item.need.action === "raise_or_stop_watching" && <StopWatching goalId={item.need.goal_id} onDone={() => undefined} />}
-          {/* The button that does what the need asks: the same one the report's row and the goal's page show. */}
+          {/* The same action as in the Inbox. */}
           {!raisesGoal && <AwayNeedButton need={item.need} onDone={() => undefined} />}
           <Button component={Link} to={item.to} size="xs" variant="default">Open</Button>
         </Group>
@@ -179,35 +198,33 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
   );
 }
 
-// Today's spend across every task, and the five tasks that cost the most today: the planner's one figure, which its
-// report's facts carry too (overview.py `tasks_spent_today`).
+// Task spend has its own UTC day, independent of the feed's rolling window.
 export function TodaySpend() {
   const { data: today, error: failed, more } = useData(api.spendToday());
-  if (failed && !today) return <ReadFailed what="today's spend" error={failed} more={more} />;
-  if (!today) return null;
-  const top = today.top;
+  const top = today?.top ?? [];
   return (
-    <Paper p="md" mb="lg" withBorder data-testid="today-spend">
-      <Group justify="space-between" align="flex-start" wrap="wrap">
-        <div>
-          <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Spent today</Text>
-          <Text size="xl" fw={700}>{money(today.spent_usd)}</Text>
-        </div>
+    <Stack gap={4} data-testid="today-spend" style={{ minWidth: 0 }}>
+        {failed && <ReadFailed what="today's spend" error={failed} more={more} stale={!!today} />}
+        {today && <>
+          <Text size="lg" fw={600}>{money(today.spent_usd)} USD</Text>
+          <Text size="xs" c="dimmed">Task spend today · {date(today.day)} UTC</Text>
+        </>}
         {top.length > 0 && (
-          <Stack gap={2}>
-            <Text size="xs" c="dimmed">Most expensive tasks today</Text>
+          <details>
+            <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)" }}>Most expensive tasks today</summary>
+            <Stack gap={2} mt="xs">
             {top.map(({ task_id, spent_usd }) => (
               <Group key={task_id} gap="xs">
                 <TaskName id={task_id} size="xs" />
                 <Text size="xs">{money(spent_usd)}</Text>
               </Group>
             ))}
-            <Text size="xs" fw={650} pt={2} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="today-top-total">
-              Total of these {top.length}: {money(top.reduce((all, { spent_usd }) => all + Number(spent_usd), 0))}
-            </Text>
-          </Stack>
+            {today?.top_usd != null && <Text size="xs" fw={650} pt={2} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="today-top-total">
+              Total of these {number(top.length)}: {money(today.top_usd)}
+            </Text>}
+            </Stack>
+          </details>
         )}
-      </Group>
-    </Paper>
+    </Stack>
   );
 }

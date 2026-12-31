@@ -38,8 +38,8 @@ def goal(goal_id: str, who: str, started: str | None, kind: str = "issues") -> d
     return {"id": goal_id, "who": who, "started_at": at(started) if started else None, "goal_type": kind}
 
 
-def task(task_id: str, who: str, created: str, has_pr: bool = True) -> dict:
-    return {"id": task_id, "who": who, "created_at": at(created), "has_pr": has_pr}
+def task(task_id: str, who: str, created: str) -> dict:
+    return {"id": task_id, "who": who, "created_at": at(created)}
 
 
 def cost(who: str, day: str, usd: str) -> dict:
@@ -69,7 +69,7 @@ ROWS = user_activity.Rows(
     ],
 )
 READER = events(
-    ("t-ana", "pull_request_merged", "2026-11-29T10:00:00+00:00", {}),
+    ("t-ana", "pull_request_merged", "2026-11-30T10:00:00+00:00", {"merged_at": "2026-11-29T10:00:00Z"}),
     ("t-muxxy", "pull_request_merged", "2026-11-30T10:00:00+00:00", {}),
     ("t-stranger", "pull_request_merged", "2026-11-30T10:00:00+00:00", {}),
     ("t-bo", "pull_request_closed", "2026-11-30T11:00:00+00:00", {}),
@@ -149,7 +149,7 @@ def test_the_figures_and_the_goal_types_come_with_their_names_in_the_order_the_t
     assert all(set(u["values"]) == {f["key"] for f in found["figures"]} for u in found["users"])
 
 
-def test_the_events_are_read_once_for_merges_and_once_for_goals_of_only_the_types_counted():
+def test_the_events_are_read_once_for_pulls_and_once_for_goals_of_only_the_types_counted():
     asked: list[dict] = []
     real = READER.read
 
@@ -161,7 +161,26 @@ def test_the_events_are_read_once_for_merges_and_once_for_goals_of_only_the_type
     reader.read = recording  # type: ignore[method-assign]
     user_activity.answer(ROWS, reader, NOW)
 
-    assert asked == [{"event_type": "pull_request_merged"}, {"event_type": "goal_met,document_review_finished"}]
+    assert asked == [
+        {"event_type": "pull_request_merged,pull_request_created"},
+        {"event_type": "goal_met,document_review_finished"},
+    ]
+
+
+def test_a_known_creation_marks_its_local_day_active_without_claiming_a_historical_count() -> None:
+    rows = user_activity.Rows({ANA}, [], [task("t-1", ANA, "2026-11-28T10:00:00+00:00")], [])
+    recovered = "2026-11-30T11:00:00+00:00"
+    fact = {"pr_url": "https://github.com/Acme/API/pull/1", "created_at": "2026-11-30T00:30:00Z"}
+    reader = events(
+        ("t-1", "pull_request_created", recovered, fact),
+        ("t-1", "pull_request_created", recovered, {**fact, "pr_url": fact["pr_url"].lower()}),
+        ("t-1", "pull_request_opened", recovered, {"pr_url": "https://github.com/Acme/API/pull/2"}),
+    )
+    chart = user_activity.answer(rows, reader, NOW, "America/Chicago")
+    values = chart["users"][0]["values"]
+    assert "created_prs" not in {figure["key"] for figure in chart["figures"]}
+    assert "created_prs" not in values
+    assert values["active_users"] == [1, 1, 0]
 
 
 def test_days_are_the_viewers_and_the_bucket_follows_the_span():

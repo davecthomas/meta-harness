@@ -613,6 +613,11 @@ export function answer(world: World, url: URL): unknown {
       : { total: 3, bucket: "day", from: days[0], to: today, buckets: days, repos: [{ repo: "o/r", total: 3, merged: [1, 0, 2] }] };
   }
   if (path === "/v1/sysadmin/users/activity") {
+    if (url.searchParams.get("window") === "24h") {
+      const totals = world === "empty" ? { open_goals: 0, open_prs: 0, created_prs: 0 } : { open_goals: 1, open_prs: 2, created_prs: 1 };
+      const users = world === "empty" ? [] : [{ user: USERS[1].email, last_at: NOW, ...totals }];
+      return { since: new Date(Date.parse(NOW) - 86400000).toISOString(), count: users.length, users, totals };
+    }
     const today = NOW.slice(0, 10);
     const days = [2, 1, 0].map((back) => new Date(Date.parse(NOW) - back * 86_400_000).toISOString().slice(0, 10));
     const figures = [
@@ -642,10 +647,9 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/overview/spend-today") {
     return world === "empty" ? { day: NOW.slice(0, 10), spent_usd: "0", top: [] } : { day: NOW.slice(0, 10), spent_usd: "6.50", top: [{ task_id: "t-1", spent_usd: "4.00" }, { task_id: "t-2", spent_usd: "2.50" }] };
   }
-  if (path === "/v1/overview/report") {
-    return world === "empty"
-      ? { report: null, written: false }
-      : { written: true, report: { headline: "One goal is open.", moving: [], not_moving: [], needs_you: [{ goal_id: "g-1", goal: "Held goal", what: "Retry the failed task." }], spend: "", finished: "", goals: 1, written_at: NOW } };
+  if (path === "/v1/overview/activity") {
+    const items = world === "empty" ? [] : [{ id: "event-1", at: NOW, line: ["Task ", { kind: "task", id: "t-1", label: "Export" }, " failed."], context: [{ kind: "goal", id: "g-1", label: "Held goal" }] }];
+    return { items, more: false };
   }
   return undefined;
 }

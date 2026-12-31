@@ -55,17 +55,21 @@ def turns(monkeypatch) -> dict[str, int]:
 
 
 @pytest.fixture
-def client(migrated, registry, turns, monkeypatch) -> Iterator[TestClient]:  # noqa: F811
+def log() -> Log:
+    return Log()
+
+
+@pytest.fixture
+def client(migrated, registry, turns, monkeypatch, log) -> Iterator[TestClient]:  # noqa: F811
     monkeypatch.setattr(passes, "_statuses", {})
     monkeypatch.setattr(following, "start", lambda *args: [])
     every = passes.every
 
     def only_the_woken(name: str, *args: Any, **kwargs: Any) -> Any:
-        return every(name, *args, **kwargs) if name in WOKEN else None
+        return every(name, *args, **kwargs) if name in WOKEN or name == "user activity" else None
 
     monkeypatch.setattr(passes, "every", only_the_woken)
     _people((ROOT, "admin", False, "active"), (PAT, "user", True, "active"))
-    log = Log()
     app = create_app(
         log,
         FakeTracker(),  # type: ignore[arg-type]
@@ -104,6 +108,17 @@ def test_a_saved_configuration_wakes_the_label_watch_and_the_tracker_sign_in_che
     for name in ("label watch", "tracker sign-in check"):
         assert _by_event()[name] == before[name] + 1 and turns[name] == did[name] + 1
     assert _by_event()[former_devs.NAME] == before[former_devs.NAME]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["goal_created", "pull_request_created", "pull_request_merged", "pull_request_checks_restarted", "task_created"],
+)
+def test_private_work_prompts_one_refresh_without_a_name_or_work_id(client: TestClient, log: Log, kind: str) -> None:
+    start = len(log.events)
+    client.portal.call(log.follower.hear, {"event_id": "private", "event_type": kind, "goal_id": "g-private"})
+    client.portal.call(passes.settled)
+    assert log.events[start:] == [("user_activity_changed", {})]
 
 
 def test_the_page_of_passes_can_say_what_wakes_each(client):

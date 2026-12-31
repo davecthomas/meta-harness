@@ -80,7 +80,7 @@ test("a tile's rate is a line of its own between the value and the note", () => 
 });
 
 // The pages that still draw a tile of their own. The list only shrinks: draw a StatTile in a StatGrid.
-const NOT_MOVED = new Set(["features/performance/KeyNumbers.tsx", "features/performance/Leaderboard.tsx", "features/overview/Overview.tsx"]);
+const NOT_MOVED = new Set(["features/performance/KeyNumbers.tsx", "features/performance/Leaderboard.tsx"]);
 
 test("only the tile draws a rate's arrow, so every figure that is heading somewhere says so alike", () => {
   const own = Object.entries(sources)

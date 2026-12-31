@@ -160,6 +160,10 @@ class Published:
     # The commit this push built on: "" for a branch that starts from the base, and None when it holds someone
     # else's commits or that could not be told.
     before: str | None = None
+    # The host's original creation time, even on a retry. A local record has none.
+    created_at: str | None = None
+    # The description found on an existing pull request, including the provenance of the run that opened it.
+    description: str | None = None
 
 
 @dataclass
@@ -299,6 +303,9 @@ class PullRequest:
     # Who merged it on the code host, by their login: a person who merged it by hand, or the account Muxxy merged as.
     # Empty while it is open, or when the host does not say.
     merged_by: str = ""
+    # The original opening, when both the host's record and Muxxy's description establish it.
+    created_at: str | None = None
+    opening_task: str | None = None
 
 
 @dataclass(frozen=True)

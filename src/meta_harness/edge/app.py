@@ -109,7 +109,7 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/pulls", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/search", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     ("/v1/limits", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
-    # The Overview's report on all goals, and the box to ask about the work.
+    # The Overview's activity, task spend and questions about work.
     ("/v1/overview", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # What needs the operator, across every goal and task: the one list every page reads (planner/needs.py).
     ("/v1/needs", "MH_PLANNER_URL", "http://127.0.0.1:8303"),

@@ -53,7 +53,7 @@ export function TreeItem(props: {
         <ActionIcon
           variant="subtle"
           color="gray"
-          size="sm"
+          size={24}
           onClick={props.onToggle}
           aria-label={`${props.opened ? "Close" : "Open"} ${props.label}`}
           aria-expanded={props.opened}
