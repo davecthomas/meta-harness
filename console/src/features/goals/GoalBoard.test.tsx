@@ -4,6 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import { refLabel, type IssueProgress, type Task } from "../../api";
 import { theme } from "../../theme";
+import { COLUMN_CARD_LIMIT } from "./boardLimit";
 import { GoalBoard, GoalGraph, GoalProgress, columnOf, layout, servedNeed, standing, type Column } from "./GoalBoard";
 import { needsOfGoal, needsYouItems, type ServerNeed } from "../overview/needsYou";
 import { hold } from "../tasks/holdFixture";
@@ -528,4 +529,37 @@ test("a column lists its cards newest first, each saying when it changed", () =>
   );
   const cards = within(screen.getByTestId("column-queued")).getAllByTestId("issue-card");
   expect(cards.map((c) => within(c).getByTestId("card-changed").textContent)).toEqual(["Today", "Yesterday", expect.stringContaining("2020")]);
+});
+
+// n queued issues, #1 the oldest.
+function queued(n: number): IssueProgress[] {
+  return Array.from({ length: n }, (_, k) => issue(k + 1, { column: "queued", changed_at: new Date(2024, 0, k + 1).toISOString() }));
+}
+function drawBoard(issues: IssueProgress[], showAll?: boolean) {
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <GoalBoard issues={issues} tasks={{}} spend={{}} showAll={showAll} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  return within(screen.getByTestId("column-queued"));
+}
+
+test("a column with 26 cards shows its 25 newest, and its number counts all 26", () => {
+  cleanup();
+  const column = drawBoard(queued(COLUMN_CARD_LIMIT + 1));
+  expect(COLUMN_CARD_LIMIT).toBe(25);
+  expect(column.getAllByTestId("issue-card")).toHaveLength(25);
+  expect(column.getByText("26")).toBeTruthy();
+  // The oldest card is the one left out.
+  expect(column.queryByText(/#1$/)).toBeNull();
+  expect(column.getAllByText(/#26$/).length).toBeGreaterThan(0);
+});
+
+test("a column shows every card when told to show all, and a column of 25 shows all 25", () => {
+  cleanup();
+  expect(drawBoard(queued(26), true).getAllByTestId("issue-card")).toHaveLength(26);
+  cleanup();
+  expect(drawBoard(queued(25)).getAllByTestId("issue-card")).toHaveLength(25);
 });

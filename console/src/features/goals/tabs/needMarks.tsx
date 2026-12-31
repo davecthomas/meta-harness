@@ -6,6 +6,7 @@ import { Badge } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { NEED_KEY_PARAM, NEED_PARAM, OPEN_NEED, type Need } from "../needActions";
 import { GOAL_TABS } from ".";
+import { resetCards, showAllCards } from "../boardLimit";
 import type { GoalTab } from "./types";
 
 // What on a goal's page needs the operator, tab by tab. The list is the planner's one list (GET /v1/needs, kept
@@ -65,7 +66,7 @@ function showCard(card: HTMLElement): void {
 // Scrolls to what the tab holds for a need, once its tab has shown: the need's own card when the tab draws one with
 // its key, else the top of the tab's section. A card drawn after a slow read is scrolled to when it appears, within
 // CARD_WAIT_MS, unless the person moved first. Returns what stops it, for a page that goes or a newer scroll.
-function scrollSoon(tab: GoalTab | undefined, key?: string | null): () => void {
+function scrollSoon(tab: GoalTab | undefined, key?: string | null, goalId?: string): () => void {
   if (!tab?.needAt) return () => undefined;
   const section = tab.needAt;
   let watch: MutationObserver | undefined;
@@ -81,6 +82,8 @@ function scrollSoon(tab: GoalTab | undefined, key?: string | null): () => void {
     if (card) return showCard(card);
     document.getElementById(section)?.scrollIntoView({ behavior: "smooth", block: "start" });
     if (!key) return;
+    // The card may be past a Board column's limit: show every card, and the watch below scrolls to it.
+    if (goalId) showAllCards(goalId);
     watch = new MutationObserver(() => {
       const late = cardOf(key);
       if (!late) return;
@@ -113,7 +116,7 @@ export function useTabNeeds(goalId: string, goTab: (id: string) => void, arrived
       if (!tab) return;
       goTab(tab.id);
       scrolling?.();
-      scrolling = scrollSoon(tab, detail.key);
+      scrolling = scrollSoon(tab, detail.key, goalId);
     };
     window.addEventListener(OPEN_NEED, open);
     return () => {
@@ -121,6 +124,9 @@ export function useTabNeeds(goalId: string, goTab: (id: string) => void, arrived
       scrolling?.();
     };
   }, [goalId, goTab]);
+
+  // Show all lasts until the goal's page is left.
+  useEffect(() => () => resetCards(goalId), [goalId]);
 
   const [search, setSearch] = useSearchParams();
   const setSearchRef = useRef(setSearch);
@@ -143,7 +149,7 @@ export function useTabNeeds(goalId: string, goTab: (id: string) => void, arrived
         return next;
       }, { replace: true });
       arriving.current?.();
-      arriving.current = scrollSoon(tab, askedKey);
+      arriving.current = scrollSoon(tab, askedKey, goalId);
     }, 300);
     return () => clearTimeout(timer);
   }, [asked, askedKey, arrived]);
