@@ -1228,6 +1228,12 @@ Each rule prevents a known way for work to stop or be wasted:
   `config/prompts/improve-goal.txt`). It writes no sentence about what a description leaves unsaid. The planner finds
   where the code is, writes each task's checks and asks its own questions on the plan, each with a button. On
   2026-12-29 a one-sentence description came back with eight questions, and the planner could settle each one.
+- **Ask a model only for what the call wants.** The schema of an answer holds the fields the call wants, each required,
+  and none the model is told to leave empty. A call that drafts what an issue lacks builds its schema from those parts
+  (`completing.schema_for`). When the model names no path, the paths the issue's own text names are taken
+  (`completing.named_paths`). On 2026-12-31 a call for an issue's paths alone also held its checks and its outcome,
+  each marked "Empty unless asked". The model left all three empty in 14 of 15 calls, and two issues that named their
+  files in prose were never planned.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 
@@ -2080,10 +2086,16 @@ step, which Fix with AI and the issue builder both call: it reads the paths the 
 default checks and, for paths, the repo's tree, then records `issue_fix_drafted` with the cost. A `FixError` says why
 apart from what to do (`what`, `do`), so each caller says its own next step: Fix with AI says to try again or write
 the parts in the tracker.
+The answer's schema is built from the parts the call asks for (`completing.schema_for`): it holds those and no other,
+each required. A draft with a part missing is a `FixError` that says which thing happened: the model left the part
+empty, or the repo has none of the paths it named.
 For a `Paths` part, the draft's input holds the repo's files read with `code_hosts.of(work).tree(repo)`, cut to the
 ones whose names share words with the ticket and to `issue_fixing.body_chars`. They travel in the `repo` value of
 `fix-issue-input` as `files_in_repo`, so the prompt keeps its values. A drafted path that is not in the tree is dropped
-before the draft is shown. A tree that cannot be read is logged, and the draft goes without the file list or the check.
+before the draft is shown. When an issue lacks its paths and no drafted path is left, its paths are the ones its title
+and text name that are in the tree, in that order and 20 at most (`completing.named_paths`). A doubted `Paths` part
+takes none from the text, which names the paths in doubt. A tree that cannot be read is logged. The draft then goes
+without the file list and the check, and takes no path from the text.
 
 **Later work.** A plan holds at most Most new tasks in one plan (`max_new_tasks`, Advanced, 5 by default): the ones that
 come first. The planning run names the rest among its gaps, one line each, starting `Later:`. `planning.gather` moves

@@ -1,6 +1,12 @@
 """Completing an issue (planner/completing.py): the drafting Fix with AI's routes use, without a model or a database.
-Each section's text is pinned as it was written before the drafting moved out of the routes (planner/fix_issue.py)."""
+Each section's text is pinned as it was written before the drafting moved out of the routes (planner/fix_issue.py).
+A draft's model call goes to a fake HTTP Gateway."""
 
+import itertools
+import json
+from typing import Any
+
+import httpx
 import pytest
 
 from meta_harness.planner import completing
@@ -79,3 +85,168 @@ def test_a_plan_adds_only_the_checks_and_paths_the_issue_does_not_hold():
     }
     assert completing.plan_adds(issue, ["make test"], ["src/a"]) == {}, "what it holds is added once"
     assert list(completing.plan_adds(_issue(), [], ["src/b"])) == ["paths"]
+
+
+# Files of a repo, and an issue that names five of them in prose with no `Paths:` line, as a person writes one. It
+# also names code that is no path, a file the repo does not have, and the `tests` and `console` folders as words.
+TREE = [
+    "Makefile",
+    "console/src/components/ui.tsx",
+    "console/src/features/goals/GoalBoard.tsx",
+    "console/src/features/goals/GoalTable.tsx",
+    "src/meta_harness/planner/board.py",
+    "tests/planner/test_board.py",
+]
+NAMES_FIVE = """The columns: `GoalBoard` in `console/src/features/goals/GoalBoard.tsx`.
+
+The table (console/src/features/goals/GoalTable.tsx) draws the Hide link with the shared `ScrollFold` in
+`console/src/components/ui.tsx`. The console reads src/meta_harness/planner/board.py:120, and `GoalLanes` goes in
+`console/src/features/goals/GoalLanes.tsx`.
+
+## Acceptance checks
+
+- `uv run pytest -q tests/planner/test_board.py`
+- The tests pass.
+"""
+FIVE = [
+    "console/src/features/goals/GoalBoard.tsx",
+    "console/src/features/goals/GoalTable.tsx",
+    "console/src/components/ui.tsx",
+    "src/meta_harness/planner/board.py",
+    "tests/planner/test_board.py",
+]
+
+
+class Gateway:
+    """A fake HTTP Gateway: it answers a draft's model call with ANSWER and keeps each request."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]) -> None:
+        monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+        monkeypatch.setenv("GATEWAY_API_KEY", "gw-key")
+        self.answer = answer
+        self.seen: list[dict[str, Any]] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": self.answer, "finish_reason": "complete", "usd_cost": "0.0021"})
+
+    async def draft(self, body: str, parts: dict[str, str], tree: list[str] | None) -> dict[str, str]:
+        """The text drafted for each of PARTS of an issue that says BODY, in a repo that holds TREE."""
+        drafts, _, _ = await completing.draft_fix(
+            _issue(body), parts, [], [], transport=httpx.MockTransport(self.handle), tree=tree
+        )
+        return drafts
+
+
+MIXES = [mix for count in range(1, 4) for mix in itertools.combinations(completing.PARTS, count)]
+
+
+@pytest.mark.parametrize("parts", MIXES, ids="+".join)
+def test_a_calls_schema_holds_the_parts_asked_for_and_never_says_to_leave_one_empty(parts: tuple[str, ...]) -> None:
+    schema = completing.schema_for(parts)
+
+    assert tuple(schema["properties"]) == parts and schema["required"] == list(parts)
+    assert schema["additionalProperties"] is False
+    assert "empty" not in json.dumps(schema).lower()
+
+
+async def test_a_call_that_asks_for_paths_alone_sends_a_schema_of_paths_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    gateway = Gateway(monkeypatch, {"paths": ["src/meta_harness/planner/"]})
+
+    drafts = await gateway.draft("Fix the board.", {"paths": ""}, TREE)
+
+    assert drafts == {"paths": "Paths: src/meta_harness/planner"}
+    [asked] = gateway.seen
+    assert list(asked["response_schema"]["properties"]) == asked["response_schema"]["required"] == ["paths"]
+
+
+@pytest.mark.parametrize("answered", [[], ["src/made_up.py"]], ids=["no path", "no path the repo has"])
+async def test_an_issue_with_no_drafted_path_gets_the_ones_its_text_names(
+    monkeypatch: pytest.MonkeyPatch, answered: list[str]
+) -> None:
+    gateway = Gateway(monkeypatch, {"paths": answered})
+
+    drafts = await gateway.draft(NAMES_FIVE, {"paths": ""}, TREE)
+
+    assert drafts == {"paths": f"Paths: {', '.join(FIVE)}"}
+
+
+async def test_a_drafted_path_the_repo_has_is_kept_over_the_ones_the_text_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gateway = Gateway(monkeypatch, {"paths": ["Makefile", "src/made_up.py"]})
+
+    assert await gateway.draft(NAMES_FIVE, {"paths": ""}, TREE) == {"paths": "Paths: Makefile"}
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        (NAMES_FIVE, FIVE),
+        ("Run the tests from the console, with the Makefile.", ["Makefile"]),
+        ("See [the board](src/meta_harness/planner/board.py#L12), then ./Makefile.", [TREE[4], "Makefile"]),
+        ("Everything under `tests/planner/`, and **tests/planner/test_board.py**.", ["tests/planner", TREE[5]]),
+        ("Makefile, then Makefile again.", ["Makefile"]),
+        ("The page https://example.com/tests/planner opens at /tests/planner.", []),
+        ("", []),
+    ],
+    ids=["prose", "words", "link", "folder", "once", "address", "nothing"],
+)
+def test_the_tree_tells_the_paths_a_text_names_from_its_words(text: str, named: list[str]) -> None:
+    assert completing.named_paths(text, TREE) == named
+
+
+def test_a_text_gives_no_path_without_a_tree_and_no_more_than_the_most_an_issue_takes() -> None:
+    many = [f"src/part_{number:02}.py" for number in range(completing.MAX_PATHS + 5)]
+
+    assert completing.named_paths(" ".join(many), None) == []
+    assert completing.named_paths(" ".join(many), many) == many[: completing.MAX_PATHS]
+
+
+NO_PATH_IN_REPO = "The repo has none of the paths the model named."
+
+
+@pytest.mark.parametrize(
+    ("parts", "answer", "tree", "said"),
+    [
+        ({"paths": ""}, {"paths": [" "]}, TREE, "The model left the paths empty."),
+        ({"paths": ""}, {"paths": []}, None, "The model left the paths empty."),
+        ({"paths": ""}, {"paths": ["src/made_up.py"]}, TREE, NO_PATH_IN_REPO),
+        (
+            {"acceptance_checks": "", "paths": ""},
+            {"acceptance_checks": [], "paths": []},
+            TREE,
+            "The model left the acceptance checks and paths empty.",
+        ),
+        (
+            {"acceptance_checks": "", "paths": ""},
+            {"acceptance_checks": [], "paths": ["src/made_up.py"]},
+            TREE,
+            f"The model left the acceptance checks empty. {NO_PATH_IN_REPO}",
+        ),
+        (
+            {"paths": "", "testable_outcome": ""},
+            {"paths": ["Makefile"], "testable_outcome": " "},
+            TREE,
+            "The model left the testable outcome empty.",
+        ),
+    ],
+    ids=["no path", "no path, no tree", "no path the repo has", "two parts", "both", "the other part"],
+)
+async def test_a_failed_draft_says_what_the_model_left_out(
+    monkeypatch: pytest.MonkeyPatch, parts: dict[str, str], answer: dict[str, Any], tree: list[str] | None, said: str
+) -> None:
+    gateway = Gateway(monkeypatch, answer)
+
+    with pytest.raises(completing.FixError) as failed:
+        await gateway.draft("Fix the board.", parts, tree)
+
+    assert failed.value.what == said
+
+
+async def test_doubted_paths_are_never_taken_from_the_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The text of an issue whose paths are doubted names the very paths the doubt is about."""
+    gateway = Gateway(monkeypatch, {"paths": []})
+
+    with pytest.raises(completing.FixError, match="The model left the paths empty."):
+        await gateway.draft(NAMES_FIVE, {"paths": "It names one file and changes two."}, TREE)
