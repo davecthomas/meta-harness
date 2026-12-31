@@ -72,7 +72,6 @@ async def revise(
     events: Any,
     issues_of: Callable[[dict], Awaitable[list]],
     before_start: Callable[[], Awaitable[None]] | None = None,
-    opens: bool = False,
 ) -> list[str]:
     """The steps Plan again and a saved change share: a goal whose approved plan may be planned again
     (goal_moves.replannable) goes back to planning, before_start runs (it may refuse), and the revising run
@@ -83,11 +82,9 @@ async def revise(
     note: the change the run is for, saved on the goal (goal_changes.add) before the run starts; None for Plan
     again with no note. A start refused once before_start is done raises nothing when a change was saved: the
     change stays, and the answer is why no run started, for the route to say. A resend of that change saves
-    nothing twice. Returns no lines when the run started, or when no change was saved and nothing failed.
-
-    opens: the goal's intake opens for the run whether or not a plan of the goal was approved yet (applier)."""
+    nothing twice. Returns no lines when the run started, or when no change was saved and nothing failed."""
     goal_id = goal["id"]
-    moved = opens or goal_moves.replannable(goal)
+    moved = goal_moves.replannable(goal)
     if moved:
         goal = await plan_again(goal_id, who)
     ready = False
@@ -113,33 +110,22 @@ def applier(
     issues_of: Callable[[dict], Awaitable[list]],
     tasks: TaskClient,
     events: Any,
-) -> Callable[..., Awaitable[list[str]]]:
-    """Returns apply(goal_id, who, text, one_issue=False), which starts the revising run a saved change asks for, when
-    one is due, and returns why no run started when its start was refused (revise). one_issue: the change is to plan one
-    issue again (plan_issue_again.py), so an active goal that takes in its issues opens its intake for it, even before
-    its first plan is approved. plan_again(goal_id, who, back=False) is
+) -> Callable[[str, str, str], Awaitable[list[str]]]:
+    """Returns apply(goal_id, who, text), which starts the revising run a saved change asks for, when one is due,
+    and returns why no run started when its start was refused (revise). plan_again(goal_id, who, back=False) is
     the planner's move of a goal under way, or of one that only planned, back to planning."""
 
-    async def apply(goal_id: str, who: str, text: str, one_issue: bool = False) -> list[str]:
+    async def apply(goal_id: str, who: str, text: str) -> list[str]:
         goal = await asyncio.to_thread(load, goal_id)
         if goal["status"] == goal_types.REVIEWING:
             # It has no plan yet: its plan, once its review passes, takes the change in.
             return [unstarted(plain_words.REVIEW_FIRST)]
-        opens = one_issue and goal["status"] == "active" and goal_types.takes_in(goal)
-        if not (opens or goal["status"] == "planning" or goal_moves.replannable(goal)):
+        if not (goal["status"] == "planning" or goal_moves.replannable(goal)):
             return []
         if goal.get("plan_task_id"):
             return []
         return await revise(
-            goal,
-            who,
-            text,
-            plan_again=plan_again,
-            load=load,
-            tasks=tasks,
-            events=events,
-            issues_of=issues_of,
-            opens=opens,
+            goal, who, text, plan_again=plan_again, load=load, tasks=tasks, events=events, issues_of=issues_of
         )
 
     return apply

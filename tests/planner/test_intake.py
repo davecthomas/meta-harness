@@ -24,6 +24,7 @@ from meta_harness.planner import (
     plans,
     review_run,
     store,
+    stuck,
     watch,
 )
 from meta_harness.planner.service import create_app
@@ -684,7 +685,7 @@ def test_a_watching_goal_goes_on_without_an_issue_whose_task_a_person_canceled(c
     held = list(tasks.tasks.values())
     with db.session(autocommit=True) as conn:
         links = store.links(conn, goal["id"])
-    for at in (now, now + 4 * actions.STUCK_AFTER):
+    for at in (now, now + 4 * stuck.AFTER):
         assert actions.for_goal(_goal(goal["id"]), links, held, now=at) == [], "nothing asks about it again"
 
     # A person's Retry takes it back.

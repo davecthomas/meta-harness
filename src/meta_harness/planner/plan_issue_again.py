@@ -27,7 +27,6 @@ from meta_harness import access_levels, db, errors
 from meta_harness.planner import (
     goal_changes,
     goal_moves,
-    goal_types,
     link_changes,
     person_steps,
     plan_holds,
@@ -63,7 +62,7 @@ def takes(goal: dict[str, Any], link: dict[str, Any], task: dict[str, Any] | Non
     """Whether Plan again can plan the issue: the goal may be planned again, no hold keeps the issue from a run
     (NOT_PLANNED), and it has no task, or one that ended with its work not done, which is made over (tasks renew). task:
     the issue's, when it has one. A task that is only stopped has steps of its own."""
-    if not (goal_types.takes_in(goal) or plan_pass.planning(goal) or goal_moves.replannable(goal)):
+    if not (plan_pass.planning(goal) or goal_moves.replannable(goal)):
         return False
     if failures.hold_of(link) in NOT_PLANNED or link.get("split_into"):
         return False
@@ -137,8 +136,8 @@ def _refused(ref: str) -> errors.NotNow:
 def planner(
     load: store.Load, tasks: Any, events: Any, apply_change: Callable[..., Awaitable[list[str]]]
 ) -> Callable[[str, str, str], Awaitable[dict[str, Any]]]:
-    """Returns plan(goal_id, ref, who). apply_change(goal_id, who, text, one_issue=True) starts the planning run the
-    saved change asks for and returns why none started (goal_changes_apply.applier)."""
+    """Returns plan(goal_id, ref, who). apply_change(goal_id, who, text) starts the planning run the saved change asks
+    for and returns why none started (goal_changes_apply.applier)."""
 
     def waiting(goal: dict[str, Any], ref: str) -> dict[str, Any]:
         """The issue's link when it waits for Plan again. Raises NotNow for any other."""
@@ -201,7 +200,7 @@ def planner(
             raise errors.NotNow(
                 f"this goal is {goal['status']}, so nothing in it can be planned again. Reopen it first"
             )
-        if not (goal_types.takes_in(goal) or plan_pass.planning(goal) or goal_moves.replannable(goal)):
+        if not (plan_pass.planning(goal) or goal_moves.replannable(goal)):
             raise errors.NotNow(
                 f"this goal is {goal['status']}, so it cannot be planned again now. Reload the page to see what it can do"
             )
@@ -211,7 +210,7 @@ def planner(
             raise _refused(ref)
         try:
             asked = await asyncio.to_thread(goal_changes.add, goal_id, note(ref, link.get("held_kind")), who, events)
-            said = await apply_change(goal_id, who, asked["text"], one_issue=True)
+            said = await apply_change(goal_id, who, asked["text"])
         except Exception:
             await asyncio.to_thread(settle, goal_id, ref, lifted, freed, who, True)
             raise

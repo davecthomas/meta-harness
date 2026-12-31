@@ -1,13 +1,14 @@
 # Created by the meta-harness in run t-91252669fd45:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""Plan again on one issue held for a step only a person can take (planner/person_hold_api.py)."""
+"""Plan again on one issue: one held for a step only a person can take, and one that nothing moves
+(planner/person_hold_api.py, planner/plan_issue_again.py)."""
 
 import asyncio
 
 import pytest
 
 from meta_harness import db
-from meta_harness.planner import store
+from meta_harness.planner import planning, store
 
 from .test_intake import CHECKS, _approve, _ends, _joins, _made, _planning, _turn_of_plan  # noqa: F401
 from .test_intake import client, parts, budgets_stop, yolo_offered  # noqa: F401
@@ -181,6 +182,90 @@ def test_plan_again_on_a_watching_goal_lifts_the_hold_and_runs_its_intake_again(
     assert _link(ref)["held_kind"] is None
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
     assert db_goal_intake(goal), "its intake is open again"
+
+
+# What can be recorded on an issue that nothing moves (planner/stuck.py): why no plan or task of the goal has it.
+STILL = {
+    "a hold for a plan that no intake makes": {"held_reason": "it joined after the plan", "held_kind": "after_plan"},
+    "a hold Muxxy could not lift": {"held_reason": "no checks", "held_kind": "gaps", "planned_at": "2026-12-31"},
+    "a plan's decision that gave it no task": {"planned_at": "2026-12-31"},
+    "a reason it was refused for": {"refused_reason": "the issue has no acceptance checks"},
+}
+
+
+def _stuck(client, parts, monkeypatch, **recorded) -> tuple[dict, str]:
+    """A watching goal with an issue that nothing moves, and what is recorded on it."""
+    _, tracker, _ = parts
+
+    async def fails(*args, **more):
+        raise planning.PlanError("no model answered")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(planning, "start", fails)
+        goal = _made(client, label := _label())
+        ref = _joins(client, tracker, label)
+    fields = {"held_reason": None, "held_kind": None, "still_since": "2026-12-31", **recorded}
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            f"UPDATE planner.issue_link SET {', '.join(f'{name} = %s' for name in fields)} WHERE ref = %s",
+            (*fields.values(), ref),
+        )
+    return goal, ref
+
+
+@pytest.mark.parametrize("recorded", STILL.values(), ids=STILL)
+def test_plan_again_on_an_issue_nothing_moves_starts_an_intake_that_plans_it(client, parts, monkeypatch, recorded):
+    _, _, tasks = parts
+    goal, ref = _stuck(client, parts, monkeypatch, **recorded)
+    assert _planning(tasks, goal) == []
+
+    again = client.post(_url(goal, ref), headers=OPERATOR)
+
+    assert (again.status_code, again.json().get("lifted")) == (200, True), again.text
+    [run] = _planning(tasks, goal)
+    assert f"## {ref} " in run["description"]
+    assert db_goal_intake(goal) and _link(ref)["refused_reason"] is None
+
+
+def test_plan_again_on_an_issue_whose_task_was_canceled_plans_it_and_leaves_the_task(client, parts, monkeypatch):
+    _, _, tasks = parts
+    goal, ref = _stuck(client, parts, monkeypatch, planned_at="2026-12-31")
+    task = tasks.create(goal_id=goal["id"], task_type="bug", external_ref=ref, description="Do it.")
+    tasks.tasks[task["id"]]["status"] = "canceled"
+    with db.session(autocommit=True) as conn:
+        conn.execute("UPDATE planner.issue_link SET task_id = %s WHERE ref = %s", (task["id"], ref))
+
+    again = client.post(_url(goal, ref), headers=OPERATOR)
+
+    assert (again.status_code, again.json().get("lifted")) == (200, True), again.text
+    [run] = _planning(tasks, goal)
+    assert f"## {ref} " in run["description"] and _link(ref)["task_id"] is None
+
+
+def test_plan_again_whose_run_cannot_start_leaves_the_issue_as_it_was_and_says_why(client, parts, monkeypatch):
+    goal, ref = _stuck(client, parts, monkeypatch, refused_reason="it has no checks", planned_at="2026-12-31")
+    before = _link(ref)
+
+    async def fails(*args, **more):
+        raise planning.PlanError("no model answered")
+
+    monkeypatch.setattr(planning, "start", fails)
+    again = client.post(_url(goal, ref), headers=OPERATOR)
+
+    assert (again.status_code, again.json()["lifted"]) == (200, False), again.text
+    assert "no model answered" in " ".join(again.json()["said"])
+    assert _link(ref) == before, "its reason and its button stay"
+
+
+def test_plan_again_on_an_issue_with_no_known_repo_says_to_name_it(client, parts, monkeypatch):
+    """Its link has a stand-in repo, which a planning run would work in."""
+    _, _, tasks = parts
+    goal, ref = _stuck(client, parts, monkeypatch, held_reason="no repo", held_kind=store.NO_REPO)
+
+    refused = client.post(_url(goal, ref), headers=OPERATOR)
+
+    assert refused.status_code == 409 and "Name the repo in the issue" in refused.text
+    assert _held(ref) == store.NO_REPO and _planning(tasks, goal) == []
 
 
 def db_goal_intake(goal: dict) -> bool:
