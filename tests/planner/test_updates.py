@@ -23,7 +23,7 @@ from meta_harness import db
 from meta_harness.config import kinds
 from meta_harness.costs import call_source, model_source
 from meta_harness.events.types import CHANGES
-from meta_harness.planner import planning, store, updates
+from meta_harness.planner import issue_standing, planning, store, updates
 from meta_harness.planner.service import create_app
 
 from costs.test_costs import Events as CostEvents
@@ -504,8 +504,12 @@ def test_the_facts_say_where_each_task_stands_and_whether_it_waits_on_the_operat
     )
     for_a_sandbox = updates.stage(link, {"status": "running", "waiting_on": "sandbox"}, False)
     assert for_a_sandbox.endswith("when a task sandbox is free. Nothing is needed from the operator")
-    assert updates.stage({**link, "held_reason": "large"}, None, False).endswith("It waits on the operator")
-    assert updates.stage(link, None, False).startswith("not started yet")
+    # An issue with no task: what moves it next (issue_standing.of), and whether that is a person.
+    goal, held = {"id": "g-1", "status": "active"}, {**link, "ref": "mh:i-1", "held_reason": "large"}
+    asked = updates.stage(held, None, False, issue_standing.of(goal, {**held, "held_kind": "size"}))
+    assert asked.startswith("not started: This issue is too large") and asked.endswith("It waits on the operator")
+    next_up = updates.stage(link, None, False, issue_standing.of(goal, {**link, "ref": "mh:i-1"}))
+    assert next_up == "not started: Muxxy starts this issue next. Nothing is needed from the operator"
     assert updates.stage({**link, "state": "closed"}, {"status": "closed"}, False) == "done: its issue is closed"
     assert "never for something a fact says needs nothing from them" in prompts.source("goal-update")
 

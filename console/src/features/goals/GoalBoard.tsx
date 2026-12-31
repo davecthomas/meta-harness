@@ -255,9 +255,14 @@ function IssueCard(props: {
                 <ol style={{ margin: "2px 0 0", paddingLeft: 16 }}>{issue.split!.map((s) => <li key={s}>{s}</li>)}</ol>
               </Text>
             )}
-            <Text size="xs">
-              {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} makes one larger pull request, which is more likely to need fixes after review.
-            </Text>
+            {/* What its buttons do, while it offers them. With none, its hold's sentence says what comes next. */}
+            {heldButtons(issue).length > 0 ? (
+              <Text size="xs">
+                {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} makes one larger pull request, which is more likely to need fixes after review.
+              </Text>
+            ) : (
+              <Text size="xs"><Said served={issue.held_said} raw={held} inline /></Text>
+            )}
           </Stack>
         ) : held && !(issue.set_aside && !issue.task_id && !props.system && !props.need) ? (
           // The hold in its one served sentence. The reason as recorded, with its author and its files, opens from

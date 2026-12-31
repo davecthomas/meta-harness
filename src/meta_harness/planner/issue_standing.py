@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import db
+from meta_harness import db, outside
 from meta_harness import said as plain_words
 from meta_harness.planner import (
     aside,
@@ -140,7 +140,10 @@ def of(goal: dict[str, Any], link: dict[str, Any], records: Records | None = Non
     if goal_moves.planned_only(goal):
         return _next(BUILD, link, held, "build")
     if held == OUTSIDE:
-        return _held(OUTSIDE, link, system=failures.system_of(link))
+        # One that names no system Muxxy knows is only tried again at the planner's next pass.
+        system = failures.system_of(link)
+        says = outside.waits(system) if system else ""
+        return _held(OUTSIDE, link, says=says, system=system, next_pass=not system)
     if goal.get("status") not in ("active", plan_pass.PLANNING_STATUS):
         return _goal(goal, link, held)
     if held == ISSUES:

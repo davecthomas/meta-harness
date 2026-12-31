@@ -9,11 +9,13 @@ import { ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { IssueLink } from "../../components/ui";
 import { useData } from "../../data";
+import { useNeedsYou } from "../overview/needsYou";
 import type { MovedIssue } from "./api";
 import { ISSUE_PARAM } from "./issueAddress";
+import { NeedButton } from "./needActions";
 
 // What a box opens is the planner's rule, served as `opens` on each issue (planner/board.py): its task, its
-// parts, or why it has no task yet. The Board, the Graph and the Table read that field and nothing else.
+// parts, or what moves it next while it has no task. The Board, the Graph and the Table read that field and nothing else.
 export type Opener = {
   // Opens the panel for an issue, by its ref.
   show: (ref: string) => void;
@@ -23,6 +25,14 @@ export type Opener = {
 
 const NONE: Opener = { show: () => undefined, of: () => undefined };
 const Opens = createContext<Opener>(NONE);
+
+// The button of the need that moves an issue with no task, found by its key in the one list every page reads. It is
+// drawn away from the goal's page: what it opens takes the panel's place.
+function PanelNeed({ needKey }: { needKey: string }) {
+  const need = useNeedsYou().items?.find((item) => item.need.key === needKey)?.need;
+  if (!need) return null;
+  return <NeedButton need={need} planning={false} goalId={need.goal_id} label={need.label} onDone={() => undefined} away onIssue />;
+}
 
 // A direct link opens the issue itself even when its card would open a task.
 function Panel({ issue, by, onClose, linked = false }: { issue: IssueProgress; by: Opener["of"]; onClose: () => void; linked?: boolean }) {
@@ -35,15 +45,16 @@ function Panel({ issue, by, onClose, linked = false }: { issue: IssueProgress; b
       opened
       onClose={onClose}
       transitionProps={{ duration: 0 }}
-      title={linked ? refLabel(issue.ref) : opens?.kind === "parts" ? `The parts of ${refLabel(issue.ref)}` : `${refLabel(issue.ref)} has no task yet`}
+      title={linked ? refLabel(issue.ref) : opens?.kind === "parts" ? `The parts of ${refLabel(issue.ref)}` : task ? refLabel(issue.ref) : `${refLabel(issue.ref)} has no task yet`}
     >
       {linked && (
         <Stack gap="xs" mb="sm" style={{ overflowWrap: "anywhere" }}>
           {issue.title && <Text fw={600}>{issue.title}</Text>}
           <Text size="sm">{issue.ref} · {issue.tracker_status || issue.state}</Text>
-          {task && <Anchor component={Link} to={task} size="sm">Open task</Anchor>}
         </Stack>
       )}
+      {/* An issue that gets its task while its panel is open links it here. */}
+      {task && <Anchor component={Link} to={task} size="sm">Open task</Anchor>}
       {opens?.kind === "parts" ? (
         <Stack gap="xs" data-testid="opens-parts">
           <Text size="sm"><TicketText>{inPlace}</TicketText></Text>
@@ -60,7 +71,9 @@ function Panel({ issue, by, onClose, linked = false }: { issue: IssueProgress; b
         </Stack>
       ) : opens?.kind === "waiting" ? (
         <Stack gap="xs" data-testid="opens-waiting">
-          <Text size="sm" component="div"><Said raw={opens.why || "Muxxy has not made a task for this issue yet."} /></Text>
+          <Text size="sm" component="div"><Said served={opens.said} raw={opens.why || "Muxxy has not made a task for this issue yet."} /></Text>
+          {opens.run && <Anchor component={Link} to={`/tasks/${opens.run}`} size="sm">Open its planning run</Anchor>}
+          {opens.need_key && <PanelNeed needKey={opens.need_key} />}
           {opens.waits_for.length > 0 && (
             <>
               <Text size="sm" fw={600}>It waits for:</Text>

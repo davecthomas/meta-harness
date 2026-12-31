@@ -75,12 +75,12 @@ _FIXING_CHECKS = ("fixing_checks", *failures.BASE_KINDS)
 
 
 def held_by_system(row: dict, task: dict | None) -> str | None:
-    """The id of the outside system that holds the issue: its task's, or for an issue with no task, the system
-    its hold was marked with. None when none holds it."""
+    """The id of the outside system that holds the issue: its task's, or for an issue with no task, the one its
+    standing names. None when none holds it."""
     if task:
         return all_needs.held_by(task)
-    system = failures.system_of(row)
-    return system if system and row.get("state") == "open" else None
+    standing = row.get("standing")
+    return (standing.system if standing else "") or None
 
 
 def replaced(row: dict, task: dict | None = None) -> bool:

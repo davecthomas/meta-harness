@@ -293,8 +293,8 @@ def stage(link: dict, task: dict | None, auto_merge: bool, standing: issue_stand
     if task is None:
         if standing is None:
             return "not started yet. Nothing is needed from the operator"
-        waits = standing.mover == issue_standing.PERSON
-        return f"not started: {standing.said['text']} {'It waits on the operator' if waits else 'Nothing is needed from the operator'}"
+        next_step = "It waits on" if standing.mover == issue_standing.PERSON else "Nothing is needed from"
+        return f"not started: {standing.says.rstrip('.')}. {next_step} the operator"
     status = task.get("status")
     if waits := shown.waits_on_person(task):
         return f"waits on the operator: {waits}"
