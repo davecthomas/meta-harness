@@ -13,6 +13,9 @@ planning run decides on it and fills in what it lacks. So does one whose tracker
 drafted text a check stopped. The builder then leaves it alone until its text changes (issue_builder.take_in).
 
 One too large whose split failed, or that Muxxy may not split, waits (`size`) for a person's Split or Run as one task.
+A split fails when the model cannot draft it, or when a part of it cannot be filed: the tracker did not accept it, or
+a check stopped its text. The parts filed before that stay on the issue (splits.unfinished). Muxxy's next try (`finish`)
+or a person's Split (`split_on`) files the ones that are missing.
 Muxxy splits an issue itself at most the task policy's `remedies.auto_split` tries (supervisor/too_large.py), each one
 recorded in the supervisor's ledger and as `remedy_applied`.
 
@@ -22,11 +25,22 @@ anyway or whose split they undid.
 
 import asyncio
 import logging
+from dataclasses import replace
 from typing import Any
 
 from meta_harness import db, outbound
-from meta_harness.planner import assignees, copies, filings, issue_builder, link_changes, sizing, splits, store
-from meta_harness.planner.split_issue import record, recorder, told
+from meta_harness.planner import (
+    assignees,
+    copies,
+    filings,
+    issue_builder,
+    link_changes,
+    remedy_permission,
+    sizing,
+    splits,
+    store,
+)
+from meta_harness.planner.split_issue import SplitRefused, check_complete, record, recorder, told
 from meta_harness.planner.tracker import Issue
 from meta_harness.said import capped
 from meta_harness.supervisor import too_large
@@ -66,9 +80,10 @@ async def _no_size(_: Issue) -> sizing.Sized | None:
     return None
 
 
-def _draft(goal: dict, issue: Issue, known: dict | None = None) -> issue_builder.Draft:
+def _draft(goal: dict, issue: Issue, known: dict | None = None, by: str = BY) -> issue_builder.Draft:
     """The issue as the builder reads it. Its parts, if it is split, go where it is: under its parent, with the goal's
-    label. KNOWN: the sizing the goal's link keeps for its words, which the builder uses rather than pay again."""
+    label. KNOWN: the sizing the goal's link keeps for its words, which the builder uses rather than pay again. BY: who
+    splits it."""
     return issue_builder.Draft(
         key(goal["id"], issue.ref),
         issue.repo,
@@ -77,7 +92,7 @@ def _draft(goal: dict, issue: Issue, known: dict | None = None) -> issue_builder
         (goal["label"],) if goal.get("label") else (),
         parent=issue.parent or "",
         goal_id=goal["id"],
-        by=BY,
+        by=by,
         where=issue.ref,
         goal=goal,
         sized=_sized_of(known),
@@ -137,15 +152,15 @@ async def made_ready(
     result: Any,
 ) -> Issue | None:
     """Makes ready an issue no plan of the goal decided on, as the module says. Returns the issue as it reads now,
-    for the goal to go on with, also when it could not be completed or sized; None when it is held, split, its split
-    was cut short, or it is no longer the goal's, and its turn ends here. RESULT (sweep.SweepResult) gets the issue
-    among those held or split, and an error that cut its split short."""
+    for the goal to go on with, also when it could not be completed or sized; None when it is held, split, or no
+    longer the goal's, and its turn ends here. RESULT (sweep.SweepResult) gets the issue among those held or split."""
     link = link or {}
     known = link.get("sizing") if link.get("size") and not edited_since(link.get("sizing") or {}, issue) else None
     if known is not None and not await _split_due(link, issue):
         if known.get("size") == issue_builder.LARGE:
             # Too large, and Muxxy splits it no more: it waits for a person's Split or Run as one task.
-            await _too_large(goal, issue, None, events, result)
+            await _too_large(goal, issue, None, [], events)
+            result.held.append(issue.ref)
             return None
         return issue
     if not link.get("size") and (
@@ -163,8 +178,6 @@ async def made_ready(
 
     async def claim() -> bool:
         claimed.append(await asyncio.to_thread(_claim, goal["id"], issue.ref))
-        if claimed[-1] and goal.get("label"):
-            await tracker.ensure_label(issue.repo, goal["label"])
         return claimed[-1]
 
     filed_by = recorder(goal, issue.ref, issue.repo, issue.parent or "", events, BY, created)
@@ -177,24 +190,21 @@ async def made_ready(
         if err.paid:
             _not_ready(goal, issue, err)
         return issue
-    except (TrackerError, outbound.Blocked) as err:
-        # Its split was cut short: the next sweep goes on with it.
-        await _let_go(goal, issue, claimed, created, events)
-        _not_ready(goal, issue, err)
-        result.errors.append(f"{issue.ref}: {err}")
-        return None
     except BaseException:
         # Any other stop, a planner's restart too: what was created is the split, and with none the claim is let go.
-        await asyncio.shield(_let_go(goal, issue, claimed, created, events))
+        await asyncio.shield(_let_go(goal, issue, bool(claimed and claimed[-1]), created, events))
         raise
     if taken.parts:
-        await _split_done(goal, issue, created, tracker, events, result)
+        await _split_done(goal, issue, created, tracker, events)
+        result.split.append(issue.ref)
         result.held.append(issue.ref)
         return None
     if claimed and not claimed[-1]:
         # A person split it as the builder made its parts: theirs stands.
         result.held.append(issue.ref)
         return None
+    if taken.unsplit is not None:
+        await _let_go(goal, issue, bool(claimed), created, events)
     if taken.unwritten is not None:
         _not_ready(goal, issue, taken.unwritten)
     # What it says now: the sections it was given, as the tracker wrote them.
@@ -203,33 +213,90 @@ async def made_ready(
     if saved is None:
         return None
     if taken.unsplit is not None or (taken.large and not may_split):
-        await _too_large(goal, issue, taken.unsplit, events, result)
+        await _too_large(goal, issue, taken.unsplit, created, events)
+        result.held.append(issue.ref)
         return None
     return issue
 
 
 async def finish(goal: dict, issue: Issue, link: dict, tracker: Any, events: Any, result: Any) -> None:
-    """Files the rest of a split the builder began on the goal's issue, whose parts are recorded as its split so far:
-    a tracker that refused a part, or a restart, cut it short. Nothing when the builder began none."""
-    kept = await asyncio.to_thread(filings.kept, key(goal["id"], issue.ref))
-    split = kept["drafted"].get(issue_builder.SPLIT) or {}
-    if not split.get("filing") or split.get("filed"):
+    """Goes on with the builder's split of the goal's issue while parts of it are missing: one a restart cut short,
+    and one a part of which could not be filed, while Muxxy has a try left on it (`_split_due`). Any other split is
+    done, or waits for a person. The parts are filed as they were made, whatever the issue says now: with one filed,
+    its split stands, as a finished one does when its issue is edited."""
+    mine, unfinished = key(goal["id"], issue.ref), splits.unfinished(link)
+    if not unfinished and not await issue_builder.cut_short(mine):
         return
+    with issue_builder.filing_here(mine):
+        if unfinished and not (
+            await _split_due(link, issue) and await asyncio.to_thread(_claim_rest, goal["id"], link, events)
+        ):
+            return
+        created, unsplit = await _file_rest(goal, issue, link, tracker, events, BY)
+    if unsplit is not None:
+        await _too_large(goal, issue, unsplit, created, events)
+        return
+    await _split_done(goal, issue, created, tracker, events)
+    result.split.append(issue.ref)
+
+
+async def unfiled(goal: dict, issue: Issue, link: dict) -> list[dict[str, str]]:
+    """The parts of the builder's split of the issue that are still to file, {title, body} each, for a person's Split to
+    go on with (`split_on`), so none is drafted, paid for or filed a second time. None when the builder has no split of
+    it, or its text changed before any part was filed: it is split anew."""
+    from meta_harness.supervisor import failures
+
+    done = len(link.get("split_into") or [])
+    if failures.hold_of(link) != "size" or (not done and edited_since(link.get("sizing") or {}, issue)):
+        return []
+    return await issue_builder.unfiled(key(goal["id"], issue.ref), done)
+
+
+async def split_on(
+    goal: dict, issue: Issue, link: dict, parts: list[tuple[str, str]], tracker: Any, events: Any, who: str
+) -> list[str]:
+    """A person's Split of an issue whose split the builder could not file: files PARTS, (title, body) each, in place of
+    the ones that are missing (`unfiled`). Returns the refs of the parts filed now. It counts as no try of Muxxy's.
+
+    Raises:
+        SplitRefused: A part lacks what the planner needs, the issue was split meanwhile, or a part could not be filed
+            again. The issue is then held as before, with the parts filed so far.
+    """
+    check_complete(parts)
+    issue = replace(issue, repo=link["repo"])
+    before = list(link.get("split_into") or [])
+    mine = key(goal["id"], issue.ref)
+    async with remedy_permission.remedy(issue.ref, goal):
+        with issue_builder.filing_here(mine):
+            if not await asyncio.to_thread(_claim_rest, goal["id"], link, events):
+                raise SplitRefused(409, f"{issue.ref} was split already. Reload the page to see its parts")
+            own = [(title.strip(), splits.with_origin(body, issue.ref)) for title, body in parts]
+            await issue_builder.change_unfiled(mine, len(before), own)
+            created, unsplit = await _file_rest(goal, issue, link, tracker, events, who)
+        if unsplit is not None:
+            await asyncio.to_thread(_hold_size, issue.ref, _why_unsplit(unsplit, created), False, created, events)
+            raise SplitRefused(
+                502,
+                f"Muxxy could not file every part of {issue.ref}: {unsplit.reason}. Press Split again, or Run as one task",
+            ) from unsplit
+        await _announced(goal, issue, created, tracker, events, who)
+    return [ref for ref in created if ref not in before]
+
+
+async def _file_rest(
+    goal: dict, issue: Issue, link: dict, tracker: Any, events: Any, who: str
+) -> tuple[list[str], issue_builder.Incomplete | None]:
+    """Files the parts still missing of the issue's split, whose claim the caller holds. Returns every part it has, and
+    what kept the others from being filed; the claim is then let go when it has none. A planner's restart leaves the
+    split to the next sweep (`finish`)."""
     created = list(link.get("split_into") or [])
-
-    async def held() -> bool:
-        return True
-
-    filed_by = recorder(goal, issue.ref, issue.repo, issue.parent or "", events, BY, created)
+    filed_by = recorder(goal, issue.ref, issue.repo, issue.parent or "", events, who, created)
     try:
-        taken = await issue_builder.take_in(_draft(goal, issue), tracker, events, filed_by, claim=held)
-    except (TrackerError, outbound.Blocked) as err:
-        told(events, goal["id"], issue.ref, created, BY)
-        _not_ready(goal, issue, err)
-        result.errors.append(f"{issue.ref}: {err}")
-        return
-    if taken.parts:
-        await _split_done(goal, issue, created, tracker, events, result)
+        await issue_builder.finish_split(_draft(goal, issue, by=who), tracker, events, filed_by)
+    except issue_builder.Incomplete as err:
+        await _let_go(goal, issue, True, created, events, who)
+        return created, err
+    return created, None
 
 
 def _not_ready(goal: dict, issue: Issue, err: TrackerError | outbound.Blocked) -> None:
@@ -255,16 +322,16 @@ async def _split_due(link: dict, issue: Issue) -> bool:
 
 
 async def _too_large(
-    goal: dict, issue: Issue, unsplit: issue_builder.Incomplete | None, events: Any, result: Any
+    goal: dict, issue: Issue, unsplit: issue_builder.Incomplete | None, created: list[str], events: Any
 ) -> None:
     """Holds an issue too large for one run that the builder did not split, with Split and Run as one task: its
-    split failed, Muxxy has no try left on it, or it is a part of a split already. A failed try is recorded."""
-    result.held.append(issue.ref)
+    split failed, Muxxy has no try left on it, or it is a part of a split already. A failed try is recorded. CREATED:
+    the parts that were filed before its split failed, which it keeps."""
     if unsplit is None:
         why = "it is a part of a split already" if splits.is_part(issue.body) else "Muxxy splits an issue only so often"
         reason = f"it is too large for one run, and {why}. Press Split, or Run as one task"
     else:
-        reason = f"it is too large for one run, and Muxxy could not split it: {unsplit.reason}. Press Split, or Run as one task"
+        reason = _why_unsplit(unsplit, created)
     if unsplit is not None and unsplit.paid:
         _not_ready(goal, issue, unsplit)
         remedy = _remedy(goal, issue, await asyncio.to_thread(_tried, issue.ref))
@@ -280,15 +347,27 @@ async def _too_large(
             },
         )
     # A hold that says it already stays as it is, unless a try failed now: its tracker is told once for each.
-    await asyncio.to_thread(_hold_size, issue.ref, reason, unsplit is None or not unsplit.paid, events)
+    keep = unsplit is None or not unsplit.paid
+    await asyncio.to_thread(_hold_size, issue.ref, reason, keep, created, events)
 
 
-async def _split_done(goal: dict, issue: Issue, created: list[str], tracker: Any, events: Any, result: Any) -> None:
-    """Tells the goal and the original's readers of a split the builder finished, assigns the original, and records
-    the try. The original stays held as split (splits.reason)."""
-    told(events, goal["id"], issue.ref, created, BY)
-    await splits.announce(tracker, issue.ref, created, goal_id=goal["id"], by=BY)
-    await assignees.assign_original(goal, tracker, issue.ref, events, BY)
+def _why_unsplit(unsplit: issue_builder.Incomplete, created: list[str]) -> str:
+    """Why an issue too large for one run waits after its split failed, with what a person does. CREATED: its parts
+    that were filed."""
+    large = "it is too large for one run, and Muxxy could not"
+    if not created:
+        return f"{large} split it: {unsplit.reason}. Press Split, or Run as one task"
+    names = ", ".join(splits.short(ref) for ref in created)
+    return (
+        f"{large} file all its parts, only {names}: {unsplit.reason}. Press Split to file the rest, or Run as one task "
+        f"to take back {names}"
+    )
+
+
+async def _split_done(goal: dict, issue: Issue, created: list[str], tracker: Any, events: Any) -> None:
+    """Tells of a split the builder finished (`_announced`), and records the try. The original stays held as split
+    (splits.reason)."""
+    await _announced(goal, issue, created, tracker, events, BY)
     names = ", ".join(splits.short(r) for r in created)
     await too_large.recorded(
         events,
@@ -300,16 +379,22 @@ async def _split_done(goal: dict, issue: Issue, created: list[str], tracker: Any
             "error": None,
         },
     )
-    result.split.append(issue.ref)
 
 
-async def _let_go(goal: dict, issue: Issue, claimed: list[bool], created: list[str], events: Any) -> None:
-    """After a split cut short: what was created is the split, and with none the claim is let go, so the issue may be
-    split again. Left claimed, it never could be."""
+async def _announced(goal: dict, issue: Issue, created: list[str], tracker: Any, events: Any, who: str) -> None:
+    """Tells the goal and the original's readers of a split whose parts are all filed, and assigns the original."""
+    told(events, goal["id"], issue.ref, created, who)
+    await splits.announce(tracker, issue.ref, created, goal_id=goal["id"], by=who)
+    await assignees.assign_original(goal, tracker, issue.ref, events, who)
+
+
+async def _let_go(goal: dict, issue: Issue, claimed: bool, created: list[str], events: Any, who: str = BY) -> None:
+    """After a split that stopped before its last part: tells the goal of the parts that were filed, which stay the
+    issue's. With none, the claim is let go, so the issue may be held and split again. Left claimed, it never could be."""
     if created:
-        told(events, goal["id"], issue.ref, created, BY)
-    elif claimed and claimed[-1]:
-        await asyncio.to_thread(record, goal, issue.ref, issue.repo, [], events, BY)
+        told(events, goal["id"], issue.ref, created, who)
+    elif claimed:
+        await asyncio.to_thread(record, goal, issue.ref, issue.repo, [], events, who)
 
 
 def _remedy(goal: dict, issue: Issue, tried: int) -> dict[str, Any]:
@@ -355,13 +440,32 @@ def _link_to(goal: dict, issue: Issue, events: Any) -> None:
 
 
 def _claim(goal_id: str, ref: str) -> bool:
-    with db.session(autocommit=True) as conn:
-        return store.claim_split(conn, goal_id, ref, taken_in=True)
+    """Claims the issue for the builder's split of it. The same step keeps that its parts are being filed
+    (issue_builder.begun): a planner that stops right after it leaves a split the next sweep finishes (`finish`)."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        claimed = store.claim_split(conn, goal_id, ref, taken_in=True)
+        if claimed:
+            issue_builder.begun(conn, key(goal_id, ref))
+    return claimed
 
 
-def _hold_size(ref: str, reason: str, keep: bool, events: Any) -> None:
+def _claim_rest(goal_id: str, link: dict, events: Any) -> bool:
+    """Claims the issue for the parts of its split that are missing: all of them, or the rest of an unfinished one.
+    Claimed, it reads as split, so the same step keeps that the rest is being filed, as `_claim` does."""
+    if not splits.unfinished(link):
+        return _claim(goal_id, link["ref"])
+    changed: list[link_changes.Change] = []
+    with db.session(autocommit=True) as conn, conn.transaction():
+        claimed = store.claim_rest(conn, goal_id, link["ref"], splits.reason(link["split_into"]), changed)
+        if claimed:
+            issue_builder.begun(conn, key(goal_id, link["ref"]))
+    link_changes.record(events, changed, BY)
+    return claimed
+
+
+def _hold_size(ref: str, reason: str, keep: bool, created: list[str], events: Any) -> None:
     """Holds the issue for its size with REASON, unless it is held so already. KEEP: a hold for its size with another
-    reason stays too."""
+    reason stays too. CREATED: the parts of its split that were filed, which it is held with (splits.unfinished)."""
     changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
         found = store.link(conn, ref) or {}
@@ -369,5 +473,8 @@ def _hold_size(ref: str, reason: str, keep: bool, events: Any) -> None:
             found.get("held_reason") == reason or keep and found.get("held_reason")
         ):
             return
-        store.set_link_held(conn, ref, reason, "size", None, changed=changed)
+        if created:
+            store.record_split(conn, ref, created, reason, changed, unfinished=True)
+        else:
+            store.set_link_held(conn, ref, reason, "size", None, changed=changed)
     link_changes.record(events, changed, BY)

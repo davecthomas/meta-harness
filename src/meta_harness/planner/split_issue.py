@@ -40,6 +40,19 @@ class SplitRefused(errors.NotNow):
         return self.status
 
 
+def check_complete(parts: list[tuple[str, str]]) -> None:
+    """Whether each part (title, body) of a person's split is a complete issue.
+
+    Raises:
+        SplitRefused: One is not (422), naming what each lacks.
+    """
+    short = [f"{title}: needs {' and '.join(lack)}" for title, body in parts if (lack := splits.lacking(body))]
+    if short:
+        raise SplitRefused(
+            422, f"each part must be a complete issue. Add what each lacks, then split again: {'; '.join(short)}"
+        )
+
+
 async def split_issue(
     goal: dict,
     link: dict,
@@ -65,11 +78,7 @@ async def _split(
     failed_task: str | None,
 ) -> list[str]:
     ref, goal_id = link["ref"], goal["id"]
-    short = [f"{title}: needs {' and '.join(lack)}" for title, body in parts if (lack := splits.lacking(body))]
-    if short:
-        raise SplitRefused(
-            422, f"each part must be a complete issue. Add what each lacks, then split again: {'; '.join(short)}"
-        )
+    check_complete(parts)
     repo, label = link["repo"], goal["label"]
 
     def claim() -> bool:

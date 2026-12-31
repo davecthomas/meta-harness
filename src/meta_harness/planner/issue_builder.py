@@ -47,7 +47,10 @@ task (epics.without).
 lacks is drafted as in (a) and written into the issue, it is sized as in (b), and one too large for one run is split
 as in (c) into parts filed as above, each recorded by the caller before its move. Once it could not be completed or
 sized, or a section could not be written into it, its goal's planning run fills in what it lacks, and `take_in` pays
-for no other try and writes nothing into it while its text is the same.
+for no other try and writes nothing into it while its text is the same. A split one of whose parts could not be filed
+is a failed split, as one the model could not draft is: the parts filed before that stay, and `finish_split` files
+the rest once the split goes on. `unfiled` gives them to a person who splits the issue, and `change_unfiled` keeps
+what they made of them.
 `take_in` with `complete=False` only sizes it, for an issue whose plan decided on it.
 
 `write` raises only when no issue was made for the part it was at. Once the tracker has made one, nothing after raises
@@ -63,11 +66,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Awaitable, Callable
-from contextlib import nullcontext
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+import psycopg
 
 from meta_harness import ai, errors, issue_text, logins, outbound, retrying, spend
 from meta_harness.health import authorization, settings as health_settings
@@ -102,6 +107,29 @@ LARGE = "large"
 SPLIT = "split"
 # The steps of making a draft ready, as a filing's `not_completed` names the one that failed.
 COMPLETE, SIZE, SPLITTING, WRITE = "complete", "size", "split", "write"
+# The filing keys of the issues whose parts this process files now, so a sweep that finds a split half filed does not
+# file it a second time beside the work that is at it (`cut_short`).
+_filing_now: dict[str, int] = {}
+
+
+@contextmanager
+def filing_here(key: str) -> Iterator[None]:
+    """While this process claims and files the split on the filing KEY names, no sweep of its own takes it for one a
+    planner that stopped left (`cut_short`). Counted, so one answer that loses the claim does not end another's."""
+    _filing_now[key] = _filing_now.get(key, 0) + 1
+    try:
+        yield
+    finally:
+        _filing_now[key] -= 1
+        if not _filing_now[key]:
+            del _filing_now[key]
+
+
+def begun(conn: psycopg.Connection, key: str) -> None:
+    """Keeps that the split on the filing KEY names is being filed, on the connection that claims its issue: with the
+    claim, or not at all. A planner that stops right after the claim so leaves a split the next sweep finishes
+    (`cut_short`), never an issue that reads as split with parts missing and nothing to press."""
+    filings.keep_with(conn, key, SPLIT, "filing", True)
 
 
 class Incomplete(TrackerError):
@@ -464,7 +492,8 @@ class TakenIn:
     unwritten: TrackerError | outbound.Blocked | None = None
     # The issues it was split into, in order, when it was too large for one run.
     parts: tuple[Any, ...] = ()
-    # Why an issue too large for one run was not split, when its split failed.
+    # Why an issue too large for one run was not split, when its split failed: in its drafting, or as its parts were
+    # filed, some of which may be then.
     unsplit: Incomplete | None = None
 
     @property
@@ -487,7 +516,8 @@ async def take_in(
     sized. One too large for one run is split into parts filed as `write` files a split's, each recorded by FILED
     before its move, and nothing is written into it. CLAIM, called once every part is ready and before the first is
     filed, claims the split for the builder; with None it is not split, and a claim that answers False leaves it to
-    whoever split it. A split whose parts began to be filed is finished as it was made, once CLAIM answers True.
+    whoever split it. A split that failed, as it was drafted or as its parts were filed, is returned (`unsplit`),
+    with the sizing. The parts filed before that stay, and `finish_split` files the rest.
     SIZER sizes it (sizing.size_issue by default). With COMPLETE False it is only sized: a plan decided on it, and
     wrote into it what the plan added. What the builder paid for is kept on the draft's filing, so a later try pays
     for nothing twice.
@@ -499,9 +529,6 @@ async def take_in(
     Raises:
         Incomplete: What the issue lacks could not be drafted, a check stopped the draft, or the issue could not be
             sized, now or on an earlier try. Nothing was written.
-        TrackerError: The tracker refused a part of its split. The parts before it stay, and the next try goes on
-            from there.
-        outbound.Blocked: A check stopped a text of its split.
     """
     permit = await _permit(draft)
     with authorization.working(permit) if permit else nullcontext():
@@ -521,28 +548,72 @@ async def _take_in(
     await asyncio.to_thread(filings.begin, draft.key, draft.repo, draft.goal_id)
     kept = await _kept(draft.key)
     where = outbound.destination_of(getattr(writer, "scheme", "") or draft.where or "github")
-    if (split := kept.values["drafted"].get(SPLIT)) and split.get("filing") and not split.get("filed"):
-        # Its parts began to be filed: the rest are filed as they were made.
-        await authorization.before(draft.key)
-        if claim is None or not await claim():
-            return TakenIn()
-        return TakenIn(parts=await _file_split(draft, split, kept, writer, events, filed))
     done = await _completed(draft, kept, where, events, _named(draft), sizer, complete)
-    sized = None if done.sized is None else _as_linked(done.sized)
-    unsplit = None
-    if done.sized is not None and done.sized["size"] == LARGE and claim is not None:
+    taken = TakenIn(None if done.sized is None else _as_linked(done.sized), done.paid)
+    if done.sized is not None and taken.large and claim is not None:
         try:
             await _split(draft, done.body, done.sized, kept, where, events, sizer)
-        except Incomplete as err:
-            unsplit = err
-        else:
             await authorization.before(draft.key)
-            if await claim():
-                await _filing(kept)
-                parts = await _file_split(draft, kept.values["drafted"][SPLIT], kept, writer, events, filed)
-                return TakenIn(sized, done.paid, parts=parts)
-            return TakenIn(sized, done.paid)
-    return await _completed_in_place(draft, done.added, TakenIn(sized, done.paid, unsplit=unsplit), kept, writer)
+            with filing_here(draft.key):
+                if not await claim():
+                    return taken
+                return replace(taken, parts=await _file_split(draft, kept, writer, events, filed))
+        except (TrackerError, outbound.Blocked) as err:
+            taken = replace(taken, unsplit=await _split_failed(draft, kept, err))
+    return await _completed_in_place(draft, done.added, taken, kept, writer)
+
+
+async def finish_split(draft: Draft, writer: Any, events: Any, filed: Filed) -> tuple[Any, ...]:
+    """Files the parts that are missing of the split of an issue a goal took in (DRAFT, as `take_in` takes it), as each
+    was made ready. Each has a key of its own, so none is filed twice. Its caller claimed the split. Returns every part
+    of it, in order, each recorded by FILED before its move.
+
+    Raises:
+        Incomplete: A part could not be filed. The parts before it stay.
+    """
+    permit = await _permit(draft)
+    with authorization.working(permit) if permit else nullcontext():
+        await authorization.before(draft.key)
+        kept = await _kept(draft.key)
+        try:
+            return await _file_split(draft, kept, writer, events, filed)
+        except (TrackerError, outbound.Blocked) as err:
+            raise await _split_failed(draft, kept, err) from err
+
+
+async def cut_short(key: str) -> bool:
+    """Whether a planner that stopped left the split on the filing KEY names with parts still to file. Not while this
+    process files them."""
+    split = (await _kept(key)).values["drafted"].get(SPLIT) or {}
+    return bool(split.get("filing") and not split.get("filed")) and key not in _filing_now
+
+
+async def unfiled(key: str, done: int) -> list[dict[str, str]]:
+    """The parts still to file of the split the builder kept on the filing KEY names, {title, body} each, when its
+    first DONE are filed. None when it kept no split, or not every part of it was made ready. None either when no part
+    is filed and it is a split of other words than those last sized: those are split anew."""
+    kept = (await _kept(key)).values
+    split = kept["drafted"].get(SPLIT) or {}
+    parts = split.get("parts") or []
+    stale = split.get("words") != (kept["sizing"] or {}).get(filings.SIZED_WORDS)
+    if split.get("filed") or (stale and not done) or not all("ready" in one for one in parts):
+        return []
+    return [{"title": one["title"], "body": one["ready"]["body"]} for one in parts[done:]]
+
+
+async def change_unfiled(key: str, done: int, parts: list[tuple[str, str]]) -> None:
+    """Keeps PARTS, (title, body) each as a person left them, as what is still to file of the split on the filing KEY
+    names, after its first DONE. One they changed is filed unsized, and sized as its goal takes it in."""
+    kept = await _kept(key)
+    split = kept.values["drafted"][SPLIT]
+    made = {(one["title"], one["ready"]["body"]): one for one in split["parts"][done:]}
+    rest = [
+        made.get((title, body)) or {"title": title, "body": body, "ready": {"body": body, "sizing": None}}
+        for title, body in parts
+    ]
+    # Its caller claimed the issue, which kept the split as being filed (`begun`): that stays.
+    split = {**split, "parts": [*split["parts"][:done], *rest]}
+    await kept.keep(drafted={**kept.values["drafted"], SPLIT: split})
 
 
 async def _completed_in_place(draft: Draft, parts: dict[str, str], taken: TakenIn, kept: _Kept, writer: Any) -> TakenIn:
@@ -599,14 +670,35 @@ async def _filing(kept: _Kept) -> None:
     await kept.keep(drafted={**kept.values["drafted"], SPLIT: {**split, "filing": True}}, not_completed=None)
 
 
-async def _file_split(
-    draft: Draft, split: dict[str, Any], kept: _Kept, writer: Any, events: Any, filed: Filed
-) -> tuple[Any, ...]:
-    """Files the parts of the issue a goal took in, as `write` files a split's, and keeps that they all were."""
-    made = _Made(draft.body, None, _parts_of(split), split["model"])
-    written = await _write_parts(draft, made, writer, events, filed)
-    await kept.keep(drafted={**kept.values["drafted"], SPLIT: {**split, "filed": True}})
-    return written.issues
+async def _file_split(draft: Draft, kept: _Kept, writer: Any, events: Any, filed: Filed) -> tuple[Any, ...]:
+    """Files the parts of the issue a goal took in, as `write` files a split's, and keeps that they all were. While it
+    does, the split is kept as being filed, so one a restart cuts short is found (`cut_short`)."""
+    with filing_here(draft.key):
+        await _filing(kept)
+        split = kept.values["drafted"][SPLIT]
+        if draft.labels:
+            await authorization.before(draft.key)
+            await writer.ensure_label(draft.repo, draft.labels[0])
+        made = _Made(draft.body, None, _parts_of(split), split["model"])
+        written = await _write_parts(draft, made, writer, events, filed)
+        await kept.keep(drafted={**kept.values["drafted"], SPLIT: {**split, "filed": True}})
+        return written.issues
+
+
+async def _split_failed(draft: Draft, kept: _Kept, err: TrackerError | outbound.Blocked) -> Incomplete:
+    """The failed split of an issue a goal took in, for its caller: the one a step before kept (`Incomplete`), or one a
+    part of which the tracker did not accept or a check stopped, kept now. The split stays kept, no longer as being
+    filed: it goes on when its goal or a person splits the issue again."""
+    if isinstance(err, Incomplete):
+        return err
+    drafted, now = dict(kept.values["drafted"]), datetime.now(UTC)
+    if split := drafted.get(SPLIT):
+        drafted[SPLIT] = {**split, "filing": False}
+    text = copies.text_hash(draft.title, draft.body)
+    failed = await _failed(kept, SPLITTING, text, err.what, err.do, now, drafted=drafted)
+    unsplit = _not_filed(_named(draft), _unsplit(err.what), err.do, failed["next_at"], now, err.what)
+    unsplit.__cause__ = err
+    return unsplit
 
 
 def _as_linked(record: dict[str, Any]) -> dict[str, Any]:
@@ -999,10 +1091,20 @@ def _for_model(draft: Draft, body: str) -> Issue:
     """The draft as a model reads it to complete, size or split it, by the ref a draft goes by until it is an issue
     (`draft:`, as draft_sizes names a plan's task), or the ref of the issue a goal took in. Its credentials are
     taken out wherever outbound's redact stage takes them out of the tracker's text: System health's text, made from
-    what the services logged, always."""
+    what the services logged, always.
+
+    Raises:
+        outbound.Blocked: The text could not be checked for credentials, so no model is given it.
+    """
     title = draft.title
     if draft.redact or credentials.enabled():
-        title, body = credentials.redact(title)[0], credentials.redact(body)[0]
+        try:
+            title, body = credentials.redact(title)[0], credentials.redact(body)[0]
+        except Exception as err:  # noqa: BLE001 - as outbound.prepare stops a text its check fails on
+            raise outbound.Blocked(
+                "Muxxy could not check the text for credentials, so no model read it.",
+                "Try again. If it keeps failing, read the service's log for the check's error",
+            ) from err
     return Issue(
         ref=draft.ref or f"draft:{draft.key}",
         repo=draft.repo,

@@ -17,7 +17,7 @@ from fastapi import Depends, FastAPI
 
 from meta_harness import passes, spoken
 from meta_harness import access_levels, db
-from meta_harness.planner import issue_words, ready, store
+from meta_harness.planner import issue_words, ready, store, undo_split
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.supervisor import failures, rules
 from meta_harness.tasks.client import StartRefused, TaskApiError
@@ -113,18 +113,7 @@ def register(
                 # As Run anyway does: to its pick-up status first, unless the goal's plan took it in.
                 if not any(link.get(key) for key in ready.SETTLED):
                     await ready.move_in(goal_tracker(tracker, goal), ref)
-
-                def release() -> dict:
-                    with db.session(autocommit=True) as conn:
-                        return store.run_anyway(conn, goal_id, ref)
-
-                was = await asyncio.to_thread(release)
-                events.emit(
-                    "issue_released",
-                    {"ref": ref, "goal_id": goal_id, "held_reason": was["held_reason"]},
-                    actor=who,
-                    tags={"goal_id": goal_id},
-                )
+                await undo_split.run_as_one(goal, link, tracker, tasks, events, who)
                 did = "released it to run"
             else:
                 did = "looks at it again now"
