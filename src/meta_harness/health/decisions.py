@@ -27,6 +27,7 @@ class Step:
 
 
 REASSESS = Step("muxxy", "recheck", "assessment")
+CHECK_ISSUE = Step("muxxy", "assess", "existing_issue")
 REGRESSION = Step("muxxy", "assess", "regression")
 
 
@@ -146,14 +147,31 @@ def _next(
         ):
             return REGRESSION
         return Step("muxxy", "recheck", "evidence")
+    at = reading.at({"time_utc": check.get("at")})
+    current = at is not None and opened <= at <= now
+    issue = row.get("issue")
+    eligible_issue = (
+        confirmed
+        and filing != "off"
+        and answer.priority in (rules.HIGH, policy.CRITICAL)
+        and not row.get("pattern")
+        and issue
+        and not issue.get("missing")
+        and not issue.get("closed_as")
+        and not issue.get("held_by")
+    )
+    bug = current and check.get("verdict") == rules.BUG
+    if issue and row.get("state") in (rules.FILED, rules.FIXING) and not bug:
+        # The switch links the issue, not the unscoped verdict. Follow permits work, so wait for a new bug.
+        if not eligible_issue or row.get("held"):
+            return Step("muxxy", "recheck", "evidence")
+        return REASSESS if current else CHECK_ISSUE
     if row.get("goal_id") or row.get("state") in (rules.FIXING, rules.FIX_MERGED):
         # Following a repair permits intake and dispatch. An existing goal cannot supply missing evidence.
         if not confirmed:
             return Step("muxxy", "recheck", "evidence")
         return Step("muxxy", "follow", "existing_work")
-    at = reading.at({"time_utc": check.get("at")})
-    current = at is not None and opened <= at <= now
-    if row.get("issue"):
+    if issue:
         # A hold is not a request to retry. Only a later failure can justify asking about a different repair.
         stopped = [
             reading.at({"time_utc": (row.get(name) or {}).get("at")})
@@ -162,20 +180,13 @@ def _next(
         changed = max((at for at in stopped if at), default=None)
         latest = answer.sample.last_slow if answer.sample else answer.last_failure
         if (
-            confirmed
-            and current
-            and check.get("verdict") == rules.BUG
-            and not row.get("pattern")
-            and not row["issue"].get("missing")
-            and not row["issue"].get("closed_as")
-            and not row["issue"].get("held_by")
-            and filing != "off"
+            eligible_issue
+            and bug
             and "send" in (row.get("buttons") or ())
             and changed
             and latest
             and changed < latest <= now
             and latest >= opened
-            and answer.priority in (rules.HIGH, policy.CRITICAL)
         ):
             return Step("person", "send", "new_failure_after_repair")
         if row.get("held") or not confirmed or row.get("pattern"):

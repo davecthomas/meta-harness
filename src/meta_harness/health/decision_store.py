@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 from psycopg.rows import class_row
@@ -14,6 +15,7 @@ from meta_harness.health.decisions import GENERATION, STALL, Record
 
 _RECORD = TypeAdapter(Record)
 _SIGNAL = TypeAdapter(policy.SignalEvidence)
+ROLLBACK = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -23,13 +25,26 @@ class Generation:
     reader_at: datetime | None
     delivery_ok: bool
     complete_since: datetime | None
+    run_id: UUID | None = None
+    switched_at: datetime | None = None
+
+    def can_roll_back(self, now: datetime) -> bool:
+        """Keep the old rules available for seven days after the switch."""
+        at = self.switched_at
+        return self.live == GENERATION and at is not None and at <= now < at + ROLLBACK
+
+    @property
+    def rolled_back(self) -> bool:
+        """Only a reviewed rollback keeps safety decisions live under the old rules."""
+        return self.live == "legacy" and self.run_id is not None
 
 
 def generation(conn: psycopg.Connection, *, lock: bool = False) -> Generation:
     """Hold the generation across the pass, or across a command that depends on it."""
     with conn.cursor(row_factory=class_row(Generation)) as cur:
         row = cur.execute(
-            "SELECT live, completed_at, reader_at, delivery_ok, complete_since FROM planner.health_generation "
+            "SELECT live, completed_at, reader_at, delivery_ok, complete_since, run_id, switched_at "
+            "FROM planner.health_generation "
             "WHERE singleton" + (" FOR UPDATE" if lock else "")
         ).fetchone()
         assert row is not None
@@ -111,7 +126,15 @@ def invalidate(conn: psycopg.Connection, keys: list[str], at: datetime) -> None:
         )
 
 
-def save(conn: psycopg.Connection, record: Record, inputs: dict[str, Any], prior: Record | None, *, live: bool) -> None:
+def save(
+    conn: psycopg.Connection,
+    record: Record,
+    inputs: dict[str, Any],
+    prior: Record | None,
+    *,
+    live: bool,
+    safety_only: bool = False,
+) -> None:
     """Save the new evidence position and queue a change atomically. Only live changes may leave the database."""
     decision = record.decision
     expired = decision.end if decision.status == "expired" else None
@@ -135,6 +158,10 @@ def save(conn: psycopg.Connection, record: Record, inputs: dict[str, Any], prior
     )
     if prior and record.revision == prior.revision:
         return
+    from meta_harness.health import delivery
+
+    # A release invalidates the safety card too, even when a routine symptom remains.
+    pending = live or (safety_only and (delivery.safety(record) or delivery.safety(prior)))
     conn.execute(
         "INSERT INTO planner.health_transition (generation, scoped_key, episode, revision, occurred_at, kind, "
         "source, version, status, priority, reason, action, owner, prior_ask, pending) "
@@ -154,29 +181,26 @@ def save(conn: psycopg.Connection, record: Record, inputs: dict[str, Any], prior
             record.step.action,
             record.step.owner,
             record.prior_ask,
-            live,
+            pending,
         ),
     )
-    if not live or decision.status != "active":
+    if not pending:
         return
-    actions = []
-    if record.step.owner == "person" and record.step.action and record.targets()[:1] == (record.key,):
-        actions.append(record.step.action)
-    if decision.priority == "critical":
-        actions.append("safety")
-    for action in actions:
-        episode = record.permission_episode if action == "settings" and record.permission_episode else record.episode
+
+    for episode, action, peak in delivery.alerts(record):
+        if not live and action != "safety":
+            continue
         conn.execute(
             "INSERT INTO planner.health_notice (generation, scoped_key, episode, action, peak, occurred_at) "
             "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-            (GENERATION, record.key, episode, action, record.peak, record.evaluated_at),
+            (GENERATION, record.key, episode, action, peak, record.evaluated_at),
         )
 
 
 def finish(
     conn: psycopg.Connection, now: datetime, reader_at: datetime | None, delivery_ok: bool, complete: bool
 ) -> None:
-    """Only uninterrupted, complete comparison time counts toward the rollout trial."""
+    """Record the latest pass and whether the Health brief has complete evidence."""
     conn.execute(
         "UPDATE planner.health_generation SET completed_at = %s, reader_at = %s, delivery_ok = %s, "
         "complete_since = CASE WHEN NOT %s THEN NULL WHEN completed_at > %s THEN COALESCE(complete_since, %s) "
@@ -184,6 +208,7 @@ def finish(
         (now, reader_at, delivery_ok, complete, now - STALL, now, now),
     )
     keep = now - timedelta(days=30)
+    conn.execute("DELETE FROM planner.health_switch WHERE COALESCE(applied_at, approved_at) < %s", (keep,))
     conn.execute(
         "DELETE FROM planner.health_notice n WHERE occurred_at < %s AND NOT EXISTS ("
         "SELECT 1 FROM planner.health_decision d WHERE d.generation = n.generation "

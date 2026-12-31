@@ -569,6 +569,21 @@ def current_document(kind: str) -> dict[str, Any]:
     return KINDS[kind].seed()
 
 
+def snapshot(conn: psycopg.Connection, kind: str, *, lock: bool) -> dict[str, Any]:
+    """Read a saved document in the caller's snapshot without seeding a version on a preview."""
+    _known(kind)
+    if not from_database():
+        return KINDS[kind].seed()
+    row = conn.execute(
+        "SELECT v.document FROM config.active a JOIN config.config_version v USING (kind, version) "
+        "WHERE a.kind = %s" + (" FOR SHARE OF a" if lock else ""),
+        (kind,),
+    ).fetchone()
+    if row is None and lock:
+        raise ConfigError([f"Check {kind} in Configuration before switching."])
+    return row[0] if row else KINDS[kind].seed()
+
+
 def settled_document(kind: str) -> dict[str, Any]:
     """A kind's document as a service would read it, for another kind's first version: the committed active
     version where services read the database, else (or while it has none) the deployment's file. It seeds
@@ -577,13 +592,7 @@ def settled_document(kind: str) -> dict[str, Any]:
     _known(kind)
     if from_database():
         with db.session(autocommit=True) as conn:
-            row = conn.execute(
-                "SELECT v.document FROM config.active a JOIN config.config_version v USING (kind, version) "
-                "WHERE a.kind = %s",
-                (kind,),
-            ).fetchone()
-        if row is not None:
-            return row[0]
+            return snapshot(conn, kind, lock=False)
     return KINDS[kind].seed()
 
 

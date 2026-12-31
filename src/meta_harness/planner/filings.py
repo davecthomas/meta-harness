@@ -73,6 +73,11 @@ def belongs_to(issue: Issue, key: str) -> bool:
         return any(ref == issue.ref or not ref and _marked(issue.body, part) for part, ref in rows)
 
 
+def guarded(permit: authorization.Permit | None) -> bool:
+    """After a switch in either direction, a retry must respect work already started or closed."""
+    return permit is not None and (permit.record is not None or permit.run_id is not None)
+
+
 async def once(
     key: str,
     writer: Any,
@@ -105,17 +110,17 @@ async def once(
     """
     await authorization.before(key)
     row = await asyncio.to_thread(_row, key)
-    guarded = (permit := authorization.active()) is not None and permit.record is not None
+    protected = guarded(authorization.active())
     found = None
     if row is None:
         await asyncio.to_thread(_start, key, repo, goal_id)
     elif row["ref"]:
-        found = await (still_open(writer, row["ref"]) if again and not guarded else _still_there(writer, row["ref"]))
-        if guarded and not found:
+        found = await (still_open(writer, row["ref"]) if again and not protected else _still_there(writer, row["ref"]))
+        if protected and not found:
             raise authorization.Stale()
     else:
         # A person may have removed the label after the tracker accepted a create whose reply was lost.
-        found = await _marked_among(writer, [repo, *look_in], None if guarded else label, key)
+        found = await _marked_among(writer, [repo, *look_in], None if protected else label, key)
         if found is not None:
             await asyncio.to_thread(_filed, key, found.ref)
     if found is not None:
@@ -309,6 +314,8 @@ def unmoved(events: Any, states: Sequence[str] = ASKED) -> list[dict[str, str]]:
 
 def _repairs(refs: list[str]) -> set[str]:
     """A health move has to follow its own decision, not the generic move button."""
+    from meta_harness.health import repair_inventory
+
     with db.session(LIST_READER) as conn:
         repairs = authorization.repair_refs(conn, refs)
         if repairs is None:
@@ -320,7 +327,7 @@ def _repairs(refs: list[str]) -> set[str]:
                 (refs, authorization.PREFIX),
             )
         )
-    return repairs
+        return {ref for ref in repairs if not repair_inventory.unrelated(conn, ref=ref)}
 
 
 def waiting_refs(events: Any) -> set[str]:
@@ -372,6 +379,9 @@ async def recheck(tracker: Any, events: Any) -> list[str]:
         try:
             permit = await asyncio.to_thread(permit_for, ref)
             issue = await still_open(tracker, ref)
+            if issue and not permit and not {health_settings.LABEL, health_settings.OLD_LABEL}.isdisjoint(issue.labels):
+                # A label alone needs review. A confirmed unrelated issue keeps its ordinary retry.
+                permit = await asyncio.to_thread(permit_for, ref, health=True)
         except (authorization.Stale, TrackerError, ValueError):
             # Not read now; the next turn asks again.
             continue
@@ -379,9 +389,7 @@ async def recheck(tracker: Any, events: Any) -> list[str]:
             _record(events, ref, CLOSED, "")
             changed.append(ref)
             continue
-        if permit and permit.record and issue.in_progress:
-            continue
-        if not permit and health_settings.LABEL in issue.labels and not await asyncio.to_thread(authorization.legacy):
+        if guarded(permit) and issue.in_progress:
             continue
         with authorization.working(permit) if permit else nullcontext():
             tried = await move(tracker, ref, was, events)

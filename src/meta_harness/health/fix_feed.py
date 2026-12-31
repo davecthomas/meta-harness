@@ -271,6 +271,21 @@ def observe(
     return results
 
 
+def same_fix(row: dict[str, Any], problem: dict[str, Any]) -> bool:
+    """A deploy lookup or verification must still belong to the repair the sweep read."""
+    fields = ("signature", "state", "issue_ref", "fix_task_id", "fix_sha", "deployed_at")
+    return all(row.get(k) == problem.get(k) for k in fields)
+
+
+def current_fix(conn: psycopg.Connection, problem: dict[str, Any]) -> dict[str, Any] | None:
+    """Lock the repair if it still matches. A wait alone cannot distinguish it from a replacement."""
+    try:
+        row = store._row(conn, problem["signature"])
+    except store.NotFound:
+        return None
+    return row if same_fix(row, problem) else None
+
+
 def gate(
     conn: psycopg.Connection, problem: dict[str, Any], now: datetime, *, claimed: datetime | None = None
 ) -> Literal["legacy", "wait", "verify", "assess", "regress"]:
@@ -280,11 +295,7 @@ def gate(
         return "legacy"
     if generation.live != decisions.GENERATION or not generation.completed_at or not generation.delivery_ok:
         return "wait"
-    try:
-        row = store._row(conn, problem["signature"])
-    except store.NotFound:
-        return "wait"
-    if any(row.get(k) != problem.get(k) for k in ("state", "issue_ref", "fix_task_id", "fix_sha", "deployed_at")):
+    if not (row := current_fix(conn, problem)):
         return "wait"
     deployed = _deployment(store._fix(row) or {}, now)
     if (

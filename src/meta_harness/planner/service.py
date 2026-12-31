@@ -133,6 +133,7 @@ from meta_harness.planner import (
     github_api,
     health_api,
     health_dispatch_api,
+    health_switch_api,
     cancel_issues,
     cancel_tasks_api,
     cost_facts,
@@ -4785,6 +4786,7 @@ def create_app(
 
     health_api.register(app, operator, tracker, events, tasks, apps=apps)
     health_dispatch_api.register(app, calling)
+    health_switch_api.register(app, calling, events)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()

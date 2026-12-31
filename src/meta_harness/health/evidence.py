@@ -14,6 +14,7 @@ from meta_harness.health import (
     deploys,
     event_checks,
     impact_feed,
+    legacy_sources,
     policy,
     reading,
     report_feed,
@@ -84,6 +85,33 @@ def _checks(
     return results, delivery_ok
 
 
+def _retained(
+    rows: dict[str, dict[str, Any]],
+    reports: list[report_feed.Report],
+    previous: dict[str, Record],
+    coverage: dict[str, report_feed.Coverage],
+) -> list[report_feed.Report]:
+    """Keep a last sighting when the raw log is gone. It cannot prove a count or an independent failure."""
+    known = {report.signature for report in reports} | {record.signature for record in previous.values()}
+    retained = []
+    for signature, row in rows.items():
+        logger = row.get("logger") or ""
+        if signature in known or slow.hourly(logger):
+            continue
+        last = reading.at({"time_utc": row.get("last_seen")})
+        kind = row.get("kind")
+        source = problem.source_id(row.get("service", ""))
+        span = coverage.get(source)
+        # A missing report inside the measured interval is a gap, not a new occurrence.
+        if not last or kind not in rules.KINDS or not span or last >= span.since:
+            continue
+        place = row.get("fix_at") if kind == rules.SETUP else None
+        key = report_feed.scope({**row, "signature": signature, "source_id": source}, kind, place)
+        if key not in previous:
+            retained.append(report_feed.Report(key, signature, source, kind, last, None, place))
+    return retained
+
+
 def _reports(
     reports: list["report_feed.Report"],
     coverage: dict[str, "report_feed.Coverage"],
@@ -94,7 +122,7 @@ def _reports(
     rows: dict[str, dict[str, Any]],
 ) -> dict[str, Signal]:
     by_key: dict[str, list[report_feed.Report]] = defaultdict(list)
-    for report in reports:
+    for report in reports + _retained(rows, reports, previous, coverage):
         by_key[report.key].append(report)
     signals: dict[str, Signal] = {}
     for source, span in coverage.items():
@@ -264,6 +292,18 @@ def gather(
     signals = _reports(reports + errors, {**spans, "console": console}, setup, windows, now, previous, rows)
     checks = scheduled.coverage(conn)
     scheduled_signals, delivery_ok = _checks(checks, now, previous)
+    for row in rows.values():
+        key = legacy_sources.check(row)
+        if not key or key not in scheduled_signals:
+            continue
+        signal = scheduled_signals[key]
+        at = reading.at({"time_utc": row.get("last_seen")})
+        if at and at <= now:
+            check = signal.evidence
+            scheduled_signals[key] = replace(
+                signal,
+                evidence=replace(check, since=min(check.since, at), failures=(*check.failures, policy.Occurrence(at))),
+            )
     signals.update(scheduled_signals)
     for key, at in scheduled.retired(conn).items():
         for name in (key, f"monitor:{key}"):
@@ -283,7 +323,15 @@ def gather(
         for key, item in previous.items()
         if key.startswith(("GET /", "availability:GET /")) and item.decision.status != "expired"
     )
-    routes = edge_collection.read(conn, now, retained=retained)
+    signatures = {
+        "/" + name.removeprefix(slow.PAGES + "."): signature
+        for signature, row in rows.items()
+        if (name := row.get("logger") or "").startswith(slow.PAGES + ".")
+    }
+    warnings = legacy_sources.warnings(rows)
+    routes = edge_collection.read(
+        conn, now, retained=tuple(sorted(set(retained) | signatures.keys() | warnings.keys()))
+    )
     unavailable = edge_collection.availability(conn, now)
     for route, (recent, settled) in routes.items():
         key = f"availability:GET {route}"
@@ -300,11 +348,6 @@ def gather(
                     quiet_through=settled.end if recent.available is not None else recent.since,
                 ),
             )
-    signatures = {
-        "/" + name.removeprefix(slow.PAGES + "."): signature
-        for signature, row in rows.items()
-        if (name := row.get("logger") or "").startswith(slow.PAGES + ".")
-    }
     ready = (
         at is not None
         and edge_ok is True
@@ -313,5 +356,12 @@ def gather(
         and all(not check.missed(now) and check.passed is not None for check in checks)
     )
     return Inputs(
-        signals, rows, min((span.end for span in spans.values()), default=None), delivery_ok, ready, routes, signatures
+        signals,
+        rows,
+        min((span.end for span in spans.values()), default=None),
+        delivery_ok,
+        ready,
+        routes,
+        signatures,
+        route_warnings=warnings,
     )

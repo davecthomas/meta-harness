@@ -1,4 +1,4 @@
-"""Observe both Health readers on the same pass. Only the trial audit changes here."""
+"""Compare both Health readers on the same pass without changing live decisions."""
 
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from meta_harness.health import causes, decision_store, impact_feed, policy, presentation, rules
 from meta_harness.health.decisions import GENERATION, STALL, Record
 from meta_harness.planner import actions
+from meta_harness.tasks import health_impact
 
 if TYPE_CHECKING:
     from meta_harness.health.service import Inputs
@@ -299,7 +300,14 @@ def observe(
     facts = _readers(inputs, current, mode) if mode else {}
     checked_at, snapshot = decision_store.owner(conn, impact_feed.SOURCE, now)
     blocks = impact_feed.BLOCKS.validate_python(snapshot) if checked_at else []
-    facts["blocks"] = _blocks(blocks, current) if checked_at else None
+    # The collector and the decision may have missed the same block. Check the writer's records too.
+    observed = _blocks(blocks, current)
+    observed.update(_blocks(impact_feed.current(conn), current))
+    if last:
+        ended = impact_feed.BLOCKS.validate_python(health_impact.between(conn, last[1], now))
+        for identity, block in _blocks(ended, {}).items():
+            observed.setdefault(identity, block)
+    facts["blocks"] = observed if checked_at else None
     facts["overdue_rechecks"] = _overdue(inputs)
     nearby = last if last and now - last[1] < STALL else None
     if (

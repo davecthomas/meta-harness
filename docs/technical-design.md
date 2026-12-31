@@ -5666,9 +5666,11 @@ both raises an error.
   family.
 - **A failed activity:** `run_service/errors_interceptor.py` logs each failed attempt once. The line names the
   activity, the workflow id (the task id for RunTask), the try against the retry policy's limit, and the error. An
-  attempt Temporal will try again is a warning that says it "will retry", so it is not reported. A final or
-  non-retryable failure is an error that takes the mark of its error, else `work`. A family error's line gives no
-  mark of its own, so its kind decides, and a person's refusal is never reported. A cancelled activity logs no
+  attempt Temporal will try again is a warning that says it "will retry", so it is not reported.
+  The activity logs a final or non-retryable failure as an error. A family error keeps its own mark.
+  System health never reports a person's refusal. When the activity and `RunTask` share a failure ID,
+  System health keeps the first report. For errors outside the family, the activity marks a linked outage
+  as `outside` and a linked unexpected crash as `defect`. Other failures keep the `work` mark. A canceled activity logs no
   failure. The SDK's own line for the same failure (`temporalio.activity`, "Completing activity as failed") names
   no activity, task or cause, so `problems.SAID_AGAIN` stops `problems.py` from reporting it.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
@@ -5692,21 +5694,36 @@ both raises an error.
   The workflow gets the revision from each status write, including a budget hold or a new pull request.
   On a lost reply it checks for the same block at the expected revision before accepting the write.
 
-  **[Freshness trial](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
+  **[Freshness checks](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
   The planner runs `health/service.py` every 30 seconds. Separate passes collect reports, task blocks,
   permissions and request times. `health/evidence.py` joins those records with check results and deploy windows.
   `health/policy.py` decides whether each problem is active, worth watching, expired or unknown.
   `health/decisions.py` chooses the next step and who can take it. A high priority alone never asks a person.
   `health/decision_store.py` saves each decision and records changes in the same transaction.
   `health/comparison.py` compares those decisions with the live list. A missing check cannot prove recovery.
-  A gap in coverage interrupts the four-week trial. No timer switches policies.
-
-  `planner.health_generation.live` starts at `legacy`. During the trial the current policy below still controls
-  the console and all repairs. The trial cannot notify anyone, pay for a code check or start work.
+  `planner.health_generation.live` starts at `legacy`. Until the switch, the current policy below controls
+  the console and all repairs. Comparing the rules cannot notify anyone, pay for a code check or start work.
   Under the new policy, `health/presentation.py` supplies the same decisions to Health, Needs you and goal pages.
   `health/selection.py` checks the whole selection before a command. `health/authorization.py` checks each
   tracker step. `health/dispatch.py` checks the task and attempt again before a repair starts.
   `health/delivery.py` retries changes under the original event ID and gives each recipient a stable notice ID.
+
+  **Review and switch.** A signed-in sysadmin previews the change with `GET /v1/sysadmin/health-switch`.
+  This read-only preview lists problems, repairs and
+  notices, including older names, split issues and items beyond the first Inbox page. The response includes a
+  `digest` of the rules, direction and decisions. The following calls use that same path with a suffix:
+
+  - `POST /resolve` takes the `digest`, a repair row's `identity` (its `id`) and the problem's `key`.
+    An explicit `null` key means the work is unrelated. Review the new preview after each choice.
+  - `POST /approve` takes the `digest` and a new UUID as `run_id`. The same request resumes an interrupted
+    preparation. Approval needs current evidence and no unresolved records. There is no waiting period.
+  - `POST /apply` takes `run_id`. The same sysadmin must apply the change. Under the switch lock,
+    `health/switch.py` checks the evidence and choices again. A change to the reviewed decisions requires another
+    preview. The transaction saves repair links and notification receipts, changes the live rules and invalidates
+    old commands. Replaying history cannot start work. Only a later failure or a new, valid command can do that.
+
+  For seven days the same preview offers rollback. It needs a new review and run ID. Rollback keeps recent
+  choices, repair links and receipts. The planner keeps the review record for 30 days.
 
   Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
   signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each

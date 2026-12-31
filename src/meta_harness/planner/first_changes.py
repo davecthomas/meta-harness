@@ -30,7 +30,8 @@ from typing import Any
 
 from meta_harness import db, errors, passes, prompts, spend
 from meta_harness.config.kinds import remedy_tries
-from meta_harness.planner import goal_issue, muxxy_devs, splits, store
+from meta_harness.health import authorization
+from meta_harness.planner import goal_issue, muxxy_devs, remedy_permission, splits, store
 from meta_harness.planner.auto_split import as_approved, stopped
 from meta_harness.planner.sweep import goal_tracker, is_open
 from meta_harness.run_service import routing
@@ -97,27 +98,31 @@ async def _look_at(goal: dict, link: dict, task: dict, source: Any, tracker: Any
     """Works out what one stopped task waits on, and writes it on the task (tasks/store.py set_waits_on). Returns the
     issue found or filed for it now, or ""."""
     try:
-        issue = await as_approved(goal, link, source)
-        if issue is None:
-            return ""
-        before = task.get("waits_on")
-        ref = link["ref"]
-        named = [each for each in store.waits_of(issue.depends_on, link) if each != ref]
-        waits: list[str] | None = [each for each in named if await is_open(each, source)]
-        made = ""
-        if not waits:
-            # What it waited for closed, or is no longer named: only a close says the change is made.
-            if before is None:
-                closed = await _closed_while_it_worked(task, ref, named, source, events)
-            else:
-                closed = all([not await is_open(each, source) for each in before])
-            waits = [] if closed else None
-            if await asyncio.to_thread(due, goal, {**task, "waits_on": waits}):
-                made = await _find_or_file(goal, link, task, issue, source, tracker, events)
-                waits = [made] if made else None
-        if waits != task.get("waits_on"):
-            await asyncio.to_thread(tasks.set_waits_on, task["id"], waits)
-        return made
+        async with remedy_permission.remedy(link["ref"], goal, task["id"], task):
+            issue = await as_approved(goal, link, source)
+            if issue is None:
+                return ""
+            before = task.get("waits_on")
+            ref = link["ref"]
+            named = [each for each in store.waits_of(issue.depends_on, link) if each != ref]
+            waits: list[str] | None = [each for each in named if await is_open(each, source)]
+            made = ""
+            if not waits:
+                # What it waited for closed, or is no longer named: only a close says the change is made.
+                if before is None:
+                    closed = await _closed_while_it_worked(task, ref, named, source, events)
+                else:
+                    closed = all([not await is_open(each, source) for each in before])
+                waits = [] if closed else None
+                if await asyncio.to_thread(due, goal, {**task, "waits_on": waits}):
+                    made = await _find_or_file(goal, link, task, issue, source, tracker, events)
+                    waits = [made] if made else None
+            if waits != before:
+                await authorization.before()
+                await asyncio.to_thread(tasks.set_waits_on, task["id"], waits)
+            return made
+    except authorization.Stale:
+        return ""
     except errors.OutsideError as err:
         _could_not(goal, f"work out what {link['ref']} waits on", err)
         return ""
@@ -185,14 +190,26 @@ async def _find_or_file(
     try:
         others = await asyncio.to_thread(_others, goal["id"], ref)
         others += await _named(goal, ref, change_of(task), source)
+        await authorization.before()
         made, body, title = await _answer(goal, task, issue, others, events)
         filed = not made
         if filed:
             key = hashlib.sha256(change_of(task).encode()).hexdigest()[:12]
+            await authorization.before()
             made = await goal_issue.file(
-                goal, tracker, events, task["repo"], f"{FILED_AS}{goal['id']}:{ref}:{key}", title, body, "planner"
+                goal,
+                tracker,
+                events,
+                task["repo"],
+                f"{FILED_AS}{goal['id']}:{ref}:{key}",
+                title,
+                body,
+                "planner",
+                prerequisite_for=ref,
             )
         await asyncio.to_thread(_waits_for, goal["id"], ref, made)
+    except authorization.Stale:
+        raise
     except Exception as err:
         await recorded(
             events,
@@ -241,6 +258,7 @@ async def _answer(goal: dict, task: dict, issue: Any, others: list[dict], events
         return made, "", ""
     if made or not str(data.get("title") or "").strip() or not str(data.get("what") or "").strip():
         raise NotAnIssue("no open issue makes the change, and the model drafted none that would")
+    await authorization.before()
     ((title, what, outcome),) = await splits.plain([data])
     paths, checks = splits.named(data, "paths", issue.paths), splits.named(data, "checks", [])
     return "", splits.compose(what, outcome, paths, checks, issue.ref, origin=origin(issue.ref)), title
@@ -307,7 +325,9 @@ def _elsewhere(goal_id: str, ref: str, other: str) -> tuple[dict | None, bool]:
 
 
 def _waits_for(goal_id: str, ref: str, made: str) -> None:
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
+        if permit := authorization.active():
+            permit.require(conn)
         store.add_plan_wait(conn, goal_id, ref, made)
 
 

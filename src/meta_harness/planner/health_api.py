@@ -36,6 +36,7 @@ from meta_harness.health import (
     brief,
     causes,
     destination,
+    dispatch,
     event_checks,
     filing,
     moves,
@@ -125,7 +126,10 @@ def _retry_ended(tasks: Any, ref: str, who: str) -> tuple[str, list[str]]:
     retried = []
     for task_id, status in found.tasks:
         if status in RETRIED:
-            aside_api.restart(tasks, tasks.get(task_id), who)
+            task = tasks.get(task_id)
+            with Work.for_deployment("the repair a sysadmin sent back").run():
+                dispatch.sent_retry(task, ref)
+            aside_api.restart(tasks, task, who)
             retried.append(task_id)
     return watching["id"], retried
 
@@ -404,7 +408,7 @@ def register(
                 # A cause's card is dismissed whole: every line that logged the cause, or none of them.
                 with conn.transaction():
                     moved = [
-                        store.dismiss(conn, member, body.held_for, body.reason, who)
+                        store.dismiss(conn, member, body.held_for, body.reason, who, selected=bool(body.selection))
                         for member in _card(conn, signature, body, "dismiss")
                     ]
             except store.NotFound:
@@ -487,15 +491,16 @@ def _refusal() -> str:
 
 def _sendable(signature: str) -> dict:
     """store.sendable, as the deployment."""
-    with Work.for_deployment("the problems System health lists").run(), db.session(autocommit=True) as conn:
-        return store.sendable(conn, signature)
+    with Work.for_deployment("the problems System health lists").run(), db.session() as conn:
+        permit = authorization.active()
+        return store.sendable(conn, signature, selected=bool(permit and permit.record))
 
 
 def _send(signature: str, command: selection.Command | None) -> tuple[store.Moved, dict]:
     """store.send, as the deployment: another person's goal may hold the problem's issue."""
     with Work.for_deployment("the problems System health lists").run(), db.session() as conn, conn.transaction():
-        selection.require(conn, signature, command, "send")
-        return store.send(conn, signature)
+        selected = selection.require(conn, signature, command, "send")
+        return store.send(conn, signature, selected=bool(selected))
 
 
 def _summaries_wait() -> dict[str, str]:

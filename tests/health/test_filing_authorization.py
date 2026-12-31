@@ -7,11 +7,13 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import psycopg
 import pytest
 
 from meta_harness.health import authorization, decision_store, decisions, dispatch, filing, selection, settings, store
+from meta_harness.health import repair_inventory
 from meta_harness.planner import completing, filings, issue_builder, sizing, splits
 from meta_harness.trackers.base import Issue, Ready, TrackerError
 
@@ -232,13 +234,27 @@ def test_a_lost_reply_is_recovered_by_mark_even_after_a_person_removes_the_label
     assert conn.execute("SELECT state FROM planner.health_tracker_step WHERE step='create'").fetchall() == [("done",)]
 
 
-def test_a_label_without_a_filing_cannot_turn_a_retry_event_into_a_move(live: decisions.Record) -> None:
+@pytest.mark.parametrize("label", [settings.LABEL, settings.OLD_LABEL])
+def test_a_label_without_a_filing_cannot_turn_a_retry_event_into_a_move(
+    conn: psycopg.Connection, live: decisions.Record, label: str
+) -> None:
     tracker = Tracker()
-    tracker.issues[REF] = Issue(REF, HEALTH.repo, 100, "An unrelated issue", "", [settings.LABEL], "open")
+    tracker.issues[REF] = Issue(REF, HEALTH.repo, 100, "An unrelated issue", "", [label], "open")
     events = Mock()
     events.read.return_value = {"events": [{"position": 1, "payload": {"ref": REF, "state": filings.REFUSED}}]}
     assert asyncio.run(filings.recheck(tracker, events)) == []
     assert tracker.ready == []
+    review = {"id": f"issue:{REF}", "reviewable": True, "evidence": uuid4().hex}
+    repair_inventory.resolve(conn, review, None, "pat", NOW)
+    try:
+        assert asyncio.run(filings.recheck(tracker, events)) == []
+        conn.execute(
+            "UPDATE planner.health_repair_review SET applied_by=%s WHERE evidence=%s", (uuid4(), review["evidence"])
+        )
+        assert asyncio.run(filings.recheck(tracker, events)) == [REF]
+        assert tracker.ready == [REF]
+    finally:
+        conn.execute("DELETE FROM planner.health_repair_review WHERE evidence=%s", (review["evidence"],))
 
 
 def test_follow_retries_failed_assignment_once_without_repeating_the_move(

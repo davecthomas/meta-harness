@@ -18,7 +18,8 @@ import logging
 from typing import Any
 
 from meta_harness.config.kinds import remedy_tries
-from meta_harness.planner import muxxy_devs, splits, store
+from meta_harness.health import authorization
+from meta_harness.planner import muxxy_devs, remedy_permission, splits, store
 from meta_harness.planner.split_issue import SplitRefused, close_replaced, split_issue
 from meta_harness.planner.sweep import as_read, goal_tracker
 from meta_harness.run_service import routing
@@ -86,11 +87,11 @@ async def as_approved(goal: dict, link: dict, source: Any) -> Any | None:
     return issue
 
 
-def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, str]]:
+def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, dict]]:
     """Each open issue of the goal whose failed task is too large for one run (supervisor.too_large),
-    and that no one has split. With the task's id."""
+    and that no one has split. Keep the attempt and revision that stopped."""
     return [
-        (link, task["id"])
+        (link, task)
         for link, task in stopped(goal_id, tasks, ["failed"])
         # A person undid its split: it runs as one, and Muxxy does not split it again by itself.
         if link.get("split_undone") is None and too_large(task, events, link["ref"])
@@ -115,7 +116,8 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             extra={"problem": "outside"},
         )
         return []
-    for link, failed_task in candidates:
+    for link, task in candidates:
+        failed_task = task["id"]
         tried = await asyncio.to_thread(ledger.tries_for_issue, link["ref"], REMEDY)
         if tried >= most:
             continue
@@ -129,19 +131,27 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             "because": "its task ran out of turns or time, so the issue is split into smaller ones",
         }
         try:
-            issue = await as_approved(goal, link, goal_tracker(tracker, goal))
-            if issue is None:
-                continue
-            drafts, model, cost = await splits.draft(issue, list((link.get("sizing") or {}).get("split") or []))
-            events.emit(
-                "split_drafted",
-                {"goal_id": goal["id"], "ref": link["ref"], "parts": len(drafts), "model": model, "usd_cost": cost},
-                actor="planner",
-                tags={"goal_id": goal["id"]},
-            )
-            created = await split_issue(
-                goal, link, [(d["title"], d["body"]) for d in drafts], tracker, events, "planner", failed_task
-            )
+            async with remedy_permission.remedy(link["ref"], goal, failed_task, task):
+                issue = await as_approved(goal, link, goal_tracker(tracker, goal))
+                if issue is None:
+                    continue
+                await authorization.before()
+                drafts, model, cost = await splits.draft(issue, list((link.get("sizing") or {}).get("split") or []))
+                events.emit(
+                    "split_drafted",
+                    {"goal_id": goal["id"], "ref": link["ref"], "parts": len(drafts), "model": model, "usd_cost": cost},
+                    actor="planner",
+                    tags={"goal_id": goal["id"]},
+                )
+                await authorization.before()
+                created = await split_issue(
+                    goal, link, [(d["title"], d["body"]) for d in drafts], tracker, events, "planner", failed_task
+                )
+                await authorization.before()
+                await close_replaced(tasks, goal["id"], link["ref"], failed_task, created)
+        except authorization.Stale:
+            # Losing permission is not a failed split and does not use up a try.
+            continue
         except SplitRefused as err:
             if err.status != 409:
                 await _failed(events, goal, link, record, tried, most, err)
@@ -154,7 +164,6 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             await _failed(events, goal, link, record, tried, most, err)
             continue
         names = ", ".join(splits.short(r) for r in created)
-        await close_replaced(tasks, goal["id"], link["ref"], failed_task, created)
         await too_large_record(
             events,
             {

@@ -1,5 +1,6 @@
 """The task owner's evidence of blocked work. Only a status writer can supply the operation that failed."""
 
+from datetime import datetime
 from typing import Annotated, Any
 
 import psycopg
@@ -106,6 +107,16 @@ def tell(events: Events, task: dict[str, Any]) -> None:
             task_id=task["id"],
             event_id=stable_event_id("task_impact_changed", task["id"], revision),
         )
+
+
+def between(conn: psycopg.Connection, after: datetime, through: datetime) -> list[dict[str, Any]]:
+    """Include blocks that began and ended between two Health passes, even if neither snapshot saw them."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT task_id, attempt, revision, cause, blocked_at, failure_id, scoped_key FROM tasks.health_impact "
+            "WHERE blocked_at > %s AND released_at <= %s",
+            (after, through),
+        ).fetchall()
 
 
 def current(conn: psycopg.Connection, ids: list[str] | None) -> list[dict[str, Any]]:

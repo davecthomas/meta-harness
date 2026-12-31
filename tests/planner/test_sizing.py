@@ -1208,6 +1208,7 @@ def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_o
 
 
 async def test_a_split_draft_names_for_each_part_the_earlier_parts_it_waits_for(monkeypatch):
+    monkeypatch.setattr(splits.remedy_permission, "_permit", lambda *_: None)
     monkeypatch.setenv("GATEWAY_URL", "http://gateway")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw-key")
 

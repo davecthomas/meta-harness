@@ -26,6 +26,7 @@ async def file(
     who: str,
     *,
     of_repo: bool = False,
+    prerequisite_for: str = "",
 ) -> str:
     """Files the issue for the goal in repo, once for key, and takes it into the goal's plan. Returns its ref: for
     an issue the builder split, the ref of its last part, which what waited for the issue waits for.
@@ -43,8 +44,6 @@ async def file(
     # Kept in Muxxy when the goal's tracker carries its own beside it: nobody asked for this in theirs.
     writer = getattr(writer, "own", None) or writer
     labels = (goal["label"],) if goal.get("label") else ()
-    if labels:
-        await writer.ensure_label(repo, labels[0])
 
     async def keep(made: Any, part: issue_builder.Part | None) -> None:
         def taken() -> None:
@@ -59,5 +58,16 @@ async def file(
 
         await asyncio.to_thread(taken)
 
-    draft = issue_builder.Draft(key, repo, title, body, labels, goal_id=goal["id"], by=who, of_repo=of_repo, goal=goal)
-    return (await issue_builder.write(draft, writer, events, keep)).issues[-1].ref
+    draft = issue_builder.Draft(
+        key,
+        repo,
+        title,
+        body,
+        labels,
+        goal_id=goal["id"],
+        by=who,
+        of_repo=of_repo,
+        goal=goal,
+        prerequisite_for=prerequisite_for,
+    )
+    return (await issue_builder.write(draft, writer, events, keep, ensure_label=True)).issues[-1].ref

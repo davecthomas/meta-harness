@@ -24,6 +24,7 @@ from typing import Any
 
 from meta_harness import db, owners, shown
 from meta_harness.events.client import stable_event_id
+from meta_harness.health import authorization
 from meta_harness.trackers.base import ASSIGNEE, TrackerError, scheme_of
 
 log = logging.getLogger("meta_harness.planner.assignees")
@@ -220,6 +221,7 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
     if not who.person:
         log.info("goal %s: %s is assigned to no one: %s", goal["id"], ref, who.why)
         return False
+    await authorization.before()
     try:
         changed = bool(await tracker.assign(ref, who.person))
         if changed:
@@ -240,15 +242,14 @@ async def _assign(goal: dict, tracker: Any, ref: str, events: Any, actor: str) -
 
 
 async def assign_new(goal: dict, tracker: Any, ref: str, events: Any, actor: str = "planner") -> bool:
-    """Assigns an issue the meta-harness just created. Returns whether it was assigned. Never raises: a person
-    the tracker refuses is reported (`report`), and the issue stays as created."""
+    """Assign a new issue unless its repair changed. Report a tracker refusal and keep the issue as created."""
     return bool(await _assign(goal, tracker, ref, events, actor))
 
 
 async def assign_original(goal: dict, tracker: Any, ref: str, events: Any, actor: str = "planner") -> bool:
     """Assigns a split issue that has no assignee to the goal's person, as each of its parts is. Its own task
     never starts, so neither `assign_new` nor `assign_started` reaches it. One with an assignee keeps it.
-    Returns whether it was assigned. Never raises: a person the tracker refuses is reported (`report`)."""
+    Returns whether it was assigned. A stale repair stops the split before assignment."""
     try:
         if await tracker.assignee(ref):
             return False

@@ -1989,6 +1989,8 @@ def _decided_health(found: list[dict], filing: str) -> list[dict]:
 
 def for_health(found: list[dict], filing: str) -> list[dict]:
     """Group the Health page's requests for Needs you, using the same rows and filing permissions."""
+    # After rollback, read-only safety cards must not switch the rest of the page to the new action rules.
+    found = [row for row in found if not row.get("safety_only")]
     if any("freshness" in row for row in found):
         return _decided_health(found, filing)
     own, high, to_file, to_send = [], 0, [], []
@@ -2035,11 +2037,14 @@ def for_health(found: list[dict], filing: str) -> list[dict]:
                 "signature": f"health:{min(str(p.get('signature')) for p in about)}",
             }
         )
-    return (
-        [health_need(**need) for need in out]
-        + [file_need(problem) for problem in to_file]
-        + [send_need(problem) for problem in to_send]
-    )
+    asks = [health_need(**need) for need in out]
+    for build, problems in ((file_need, to_file), (send_need, to_send)):
+        for problem in problems:
+            ask = build(problem)
+            if "selection" in problem:
+                ask["selection"] = problem["selection"]
+            asks.append(ask)
+    return asks
 
 
 # How far apart two services' log lines of one failure may be last seen.

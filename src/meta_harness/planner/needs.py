@@ -427,10 +427,9 @@ def _health_needs() -> list[dict]:
     """System health's needs, read from its rows and settings. The caller keeps them."""
     from meta_harness.health import filing as health_filing, presentation
     from meta_harness.health import settings as health_settings
-    from meta_harness.health import store as health_store
 
     with db.session(autocommit=True) as conn:
-        rows = presentation.listed(conn, health_store.listed(conn))
+        rows = presentation.listed(conn)
     try:
         how = health_filing.mode(health_settings.current())
     except Exception as err:  # noqa: BLE001 - the problems' needs still show, as with filing off

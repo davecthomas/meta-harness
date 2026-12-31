@@ -1,6 +1,7 @@
 # ruff: noqa: F811 - the conn and api fixtures come from the health store and task service tests.
 """A repair needs a live decision and one dispatch per attempt, even when Temporal loses the reply."""
 
+import asyncio
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime
@@ -10,13 +11,14 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from click.testing import CliRunner
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 from temporalio.service import RPCError, RPCStatusCode
 
-from meta_harness import clients, errors, inbound, said
-from meta_harness.health import authorization, decision_store, decisions, dispatch, settings
+from meta_harness import cli, clients, errors, inbound, said
+from meta_harness.health import authorization, decision_store, decisions, dispatch, repair_inventory, settings
 from meta_harness.planner import health_dispatch_api
 from meta_harness.planner.client import GoalsClient
 from meta_harness.run_service import start
@@ -61,7 +63,7 @@ def linked(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
         confirmed=True,
     )
     conn.execute(
-        "UPDATE planner.health_problem SET issue_ref = %s, assessment = %s WHERE signature = %s",
+        "UPDATE planner.health_problem SET state='filed', issue_ref = %s, assessment = %s WHERE signature = %s",
         (record.issue, Jsonb({"verdict": "bug", "episode": str(record.episode), "key": record.key}), record.signature),
     )
     try:
@@ -75,7 +77,9 @@ def linked(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
             dispatch.attach_task(conn, task["id"], [task["external_ref"]])
         yield task
     finally:
-        conn.execute("UPDATE planner.health_generation SET live = 'legacy', completed_at = NULL")
+        conn.execute(
+            "UPDATE planner.health_generation SET live='legacy', completed_at=NULL, run_id=NULL, switched_at=NULL"
+        )
         conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (task["id"],))
         slots.drop_kept(task["id"])
 
@@ -125,6 +129,65 @@ def test_only_a_service_can_claim_or_reconcile(routes: TestClient) -> None:
     assert routes.get("/v1/health-start", headers=_as("operator")).status_code == 403
     browser = _as("key") | {"X-MH-Role": "admin", "X-MH-Actor": "user@example.org"}
     assert routes.get("/v1/health-start", headers=browser).status_code == 403
+
+
+def test_a_second_start_can_wait_when_the_scheduler_already_started_the_task(
+    conn: psycopg.Connection, linked: dict, temporal: Mock
+) -> None:
+    task_id = linked["id"]
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    temporal.start_workflow.side_effect = None
+    temporal.start_workflow.return_value.id = task_id
+    assert asyncio.run(start.start(task_id)) == task_id
+    store.set_status(conn, task_id, "running")
+    with pytest.raises(start.AlreadyStarted):
+        asyncio.run(start.start(task_id))
+    temporal.start_workflow.assert_awaited_once()
+
+
+def test_run_start_wait_joins_a_running_workflow_without_starting_another(
+    conn: psycopg.Connection, linked: dict, temporal: Mock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id = linked["id"]
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    store.set_status(conn, task_id, "running")
+    wait = AsyncMock(return_value=(Mock(attempts=[], spent_usd="0"), "completed"))
+    monkeypatch.setattr(start, "wait", wait)
+    tasks = Mock()
+    tasks.get.return_value = {"status": "ready", "pr_url": None}
+    monkeypatch.setattr(clients, "tasks", Mock(return_value=tasks))
+    result = CliRunner().invoke(cli.main, ["run", "start", task_id, "--wait"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert f"task {task_id} is ready" in result.output
+    wait.assert_awaited_once_with(task_id)
+    temporal.start_workflow.assert_not_awaited()
+
+
+def test_a_canceled_queue_entry_is_not_an_existing_workflow(
+    conn: psycopg.Connection, linked: dict, temporal: Mock
+) -> None:
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    conn.execute("UPDATE tasks.task SET cancel_requested=true WHERE id=%s", (linked["id"],))
+    with pytest.raises(errors.NotNow, match="repair changed"):
+        asyncio.run(start.start(linked["id"]))
+    temporal.start_workflow.assert_not_awaited()
+
+
+def test_a_lost_legacy_reply_holds_the_switch_until_the_repair_leaves_the_queue(
+    conn: psycopg.Connection, linked: dict, temporal: Mock
+) -> None:
+    task_id = linked["id"]
+    conn.execute("UPDATE planner.health_generation SET live='legacy'")
+    with pytest.raises(TimeoutError):
+        asyncio.run(start.start(task_id))
+    temporal.start_workflow.assert_awaited_once()
+    records = decision_store.load(conn)
+    rows = {row["id"]: row for row in repair_inventory.inventory(conn, records, NOW)}
+    assert rows[f"task:{task_id}"]["blocked"]
+    assert "queued repair" in rows[f"task:{task_id}"]["reason"]
+    store.set_status(conn, task_id, "running")
+    rows = {row["id"]: row for row in repair_inventory.inventory(conn, records, NOW)}
+    assert not rows[f"task:{task_id}"]["blocked"]
 
 
 def test_a_receipt_cannot_move_to_another_task_scope_or_episode(conn: psycopg.Connection, linked: dict) -> None:
@@ -300,6 +363,23 @@ async def test_a_confirmed_non_start_reauthorizes_the_same_workflow_id(
         (linked["id"], "absent"),
         (linked["id"], "accepted"),
     ]
+
+
+@pytest.mark.parametrize("status", ["queued", "blocked"])
+async def test_a_replayed_expired_split_retires_even_without_a_later_failure(
+    conn: psycopg.Connection, scheduler: admission.Admission, temporal: Mock, linked: dict, status: str
+) -> None:
+    conn.execute("UPDATE planner.health_generation SET run_id=%s, switched_at=%s", (uuid4(), NOW))
+    store.set_status(conn, linked["id"], status)
+    linked.update(store.get(conn, linked["id"]))
+    scheduler.tasks.list.side_effect = lambda statuses, *_: [linked] if status in statuses else []
+    item = decision_store.load(conn)["scope"]
+    decision_store.save(conn, replace(item, decision=replace(HIGH, status="expired")), {}, item, live=False)
+    assert dispatch.check(conn, linked["id"], 0, linked["status_revision"], "check")["state"] == "expired"
+    await scheduler.pass_once()
+    scheduler.tasks.set_status.assert_called_once()
+    assert scheduler.tasks.set_status.call_args.args == (linked["id"], "canceled", dispatch.EXPIRED)
+    temporal.start_workflow.assert_not_awaited()
 
 
 async def test_a_non_start_after_expiry_retires_the_task_without_a_second_attempt(

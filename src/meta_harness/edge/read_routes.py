@@ -109,6 +109,7 @@ READS = (
     "/v1/sysadmin/health-assignee",
     "/v1/sysadmin/health-brief",
     "/v1/sysadmin/health-preview",
+    "/v1/sysadmin/health-switch",
     "/v1/sysadmin/health/events",
     "/v1/sysadmin/self-healing",
     "/v1/sysadmin/users",

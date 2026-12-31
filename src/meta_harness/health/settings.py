@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Any, Callable
 
+import psycopg
+
 from meta_harness import fallback
 from meta_harness.health import rules
 from meta_harness.run_service.paths import REPO_ROOT
@@ -454,6 +456,30 @@ def _takes_project(document: dict[str, Any]) -> bool:
     return bool(spec) and any(s.name == "project" for s in spec.goal_settings)
 
 
+def _effective(
+    document: dict[str, Any],
+    others: dict[str, dict[str, Any]],
+    defaulted: Callable[..., Any],
+    off: Callable[[str, Any, str], None],
+) -> Settings:
+    listed = {
+        name: why
+        for name, (given, why) in _LISTED.items()
+        if isinstance(document, dict) and document.get(name) == given
+    }
+    matched = _MATCHED.get(_match_key(document), ("", 0.0))[0]
+    return read(document, others, defaulted, off, listed, matched)
+
+
+def snapshot(conn: psycopg.Connection, *, lock: bool) -> Settings:
+    """Use the replay's snapshot without updating Needs you or reporting a setting again."""
+    from meta_harness.config import store
+
+    documents = {kind: store.snapshot(conn, kind, lock=lock) for kind in (KIND, "trackers", "repos")}
+    document = documents.pop(KIND)
+    return _effective(document, documents, lambda name, value, default, rule: default, lambda name, value, why: None)
+
+
 def current() -> Settings:
     """The settings in use: the active version where services read the database, else the deployment's file.
     Never raises for a bad setting: it turns System health off. Needs you follows what it turned off."""
@@ -470,14 +496,7 @@ def current() -> Settings:
         marked.add(f"{KIND}.{name}")
         _turned_off(name, value, why)
 
-    document = store.current_document(KIND)
-    listed = {
-        name: why
-        for name, (given, why) in _LISTED.items()
-        if isinstance(document, dict) and document.get(name) == given
-    }
-    matched = _MATCHED.get(_match_key(document), ("", 0.0))[0]
-    settings = read(document, _others(), defaulted, off, listed, matched)
+    settings = _effective(store.current_document(KIND), _others(), defaulted, off)
     # A setting fixed since it was recorded leaves Needs you.
     for key in set(before) - marked:
         fallback.DEFAULTED.pop(key, None)

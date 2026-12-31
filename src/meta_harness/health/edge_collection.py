@@ -211,6 +211,22 @@ def coverage(conn: psycopg.Connection, now: datetime) -> bool | None:
     return _state(conn, now)[2]
 
 
+def reconciled(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
+    """A switch needs a published boundary that the retained probe receipts still support."""
+    boundary, _, complete = _state(conn, now)
+    if complete is not True:
+        return None
+    checked = datetime.fromisoformat(boundary["checked"])
+    ready = conn.execute(
+        "SELECT FROM planner.health_edge_cursor WHERE checked = %s "
+        "AND NOT EXISTS (SELECT FROM planner.health_edge_pending) AND EXISTS (SELECT FROM planner.health_edge_probe)",
+        (checked,),
+    ).fetchone()
+    if ready is None or _boundary(conn, checked, boundary) != boundary:
+        return None
+    return boundary
+
+
 def console(conn: psycopg.Connection, now: datetime) -> tuple[report_feed.Coverage, list[report_feed.Report]]:
     """Use request coverage, not a process heartbeat. The event and stdout copies share one operation."""
     boundary, _, complete = _state(conn, now)

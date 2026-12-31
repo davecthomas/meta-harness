@@ -56,14 +56,18 @@ def app_grants(
     return found
 
 
-def owner_grants(grants: Mapping[str, dict[str, str] | None], message: str) -> dict[str, str] | None:
-    """The grants of the App a problem is about: the one configured for an owner whose repo its message names,
-    else the only one. None when several are configured and the message names none of their owners."""
+def app_owner(grants: Mapping[str, dict[str, str] | None], message: str) -> str | None:
+    """Identify the installation even if GitHub did not answer for the named owner."""
     owners = set(re.findall(r"(?<![\w.-])([a-z0-9-]+)(?=/[\w.-]+)", message.lower()))
-    named = [found for owner, found in grants.items() if owner.lower() in owners]
-    if owners:
-        return named[0] if len(named) == 1 else None
-    return next(iter(grants.values())) if len(grants) == 1 else None
+    if len(owners) == 1:
+        return owners.pop()
+    matches = [owner.lower() for owner in grants if not owners or owner.lower() in owners]
+    return matches[0] if len(matches) == 1 else None
+
+
+def grants_for(grants: Mapping[str, dict[str, str] | None], owner: str | None) -> dict[str, str] | None:
+    """Only the App for the matched owner can answer a permission check."""
+    return next((found for name, found in grants.items() if name.lower() == owner), None)
 
 
 def lacks(wanted: dict[str, str], granted: dict[str, str]) -> bool:
@@ -94,7 +98,7 @@ def own_repo(repo: str, grants: dict[str, dict[str, str]] | None) -> dict[str, s
     is said when GitHub could not be asked, or no App is set up for the repo's owner."""
     global _lacked
     owner = repo.split("/", 1)[0].lower()
-    granted = next((found for name, found in (grants or {}).items() if name.lower() == owner), None)
+    granted = grants_for(grants or {}, owner)
     if not owner or granted is None:
         return {}
     missing = {name: level for name, level in asked().items() if lacks({name: level}, granted)}
@@ -149,8 +153,8 @@ def checker(
         place = str(problem.get("fix_at") or "")
         wanted = permissions(place)
         if wanted:
-            found = once("grants", grants)
-            granted = owner_grants(found, str(problem.get("message") or "")) if found is not None else None
+            found = once("grants", grants) or {}
+            granted = grants_for(found, app_owner(found, str(problem.get("message") or "")))
             return rules.CauseCheck(None if granted is None else lacks(wanted, granted), GRANTED)
         name = setting(problem)
         if name:

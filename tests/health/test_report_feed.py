@@ -10,7 +10,15 @@ import pytest
 
 from meta_harness import migrations, passes, problems
 from meta_harness.events import problem
-from meta_harness.health import event_checks, evidence, policy, reading, report_feed as feed, rules, store
+from meta_harness.health import (
+    event_checks,
+    evidence,
+    policy,
+    reading,
+    report_feed as feed,
+    rules,
+    store,
+)
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 31, 15, tzinfo=UTC)
@@ -166,6 +174,47 @@ def test_a_hole_resets_covered_time_until_replayed_even_when_a_copy_is_healthy(c
     events.rows.insert(1, interval(2, before + MINUTE, START))
     feed._collect(events, NOW)
     assert feed.coverage(conn, NOW)["planner"].since == before
+
+
+@pytest.mark.parametrize("sent", [END - timedelta(seconds=1), END + timedelta(seconds=1)])
+def test_expiring_one_side_of_a_match_does_not_create_a_gap(conn: psycopg.Connection, sent: datetime) -> None:
+    events = Events(
+        {**report(1, START), "time_utc": sent.isoformat()},
+        {**interval(2, observations=[str(UUID(int=1))]), "time_utc": max(sent, END).isoformat()},
+    )
+    feed._collect(events, NOW + MINUTE)
+    floor = min(sent, END)
+    later = floor + store.WEEK
+    events.rows.append(interval(3, END, later - reading.SETTLED))
+    feed._collect(events, later)
+    span = feed.coverage(conn, later)["planner"]
+    assert span.complete and span.since == floor
+
+
+def test_a_missing_receipt_on_the_oldest_retained_interval_still_breaks_coverage(conn: psycopg.Connection) -> None:
+    floor = NOW - store.WEEK
+    after = floor + timedelta.resolution
+    events = Events(interval(1, floor - MINUTE, after, observations=[str(UUID(int=2))]), interval(3, after, END))
+    feed._collect(events, NOW)
+    assert feed.coverage(conn, NOW)["planner"].since == after
+
+
+def test_a_restart_straddling_the_retention_floor_is_not_a_hole(conn: psycopg.Connection) -> None:
+    floor = NOW - store.WEEK
+    feed._collect(Events(interval(1, floor + MINUTE, END)), NOW)
+    conn.execute(
+        "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at) VALUES ('restart', 'abc', %s, %s)",
+        (floor - MINUTE, floor),
+    )
+    assert feed.coverage(conn, NOW)["planner"].since == floor
+
+
+def test_a_gap_and_recovery_in_one_collection_keep_only_the_new_coverage(conn: psycopg.Connection) -> None:
+    restart = END + MINUTE / 2
+    events = Events(interval(1), interval(2, END, restart, incomplete=True), interval(3, restart, NOW))
+    feed._collect(events, NOW + MINUTE)
+    coverage = feed.coverage(conn, NOW + MINUTE)["planner"]
+    assert coverage.complete and coverage.since == restart
 
 
 def test_a_failed_read_revokes_coverage_until_the_next_complete_read(conn: psycopg.Connection) -> None:

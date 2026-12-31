@@ -77,6 +77,12 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
     return read
 
 
+def started(payload: dict[str, Any], at: datetime) -> datetime:
+    """A boot reports its start only after the services answer."""
+    since = reading.at({"time_utc": payload.get("since")})
+    return min(since, at) if since else at
+
+
 def _record(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> None:
     payload = event.get("payload") or {}
     deploy_id = str(payload.get("deploy_id") or "")
@@ -84,12 +90,10 @@ def _record(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> No
         return
     commit, outcome = str(payload.get("commit") or ""), str(payload.get("outcome") or "")
     if payload.get("state") == STARTED:
-        # A boot sends its start once the services answer, saying when it began.
-        since = reading.at({"time_utc": payload.get("since")}) if payload.get("since") else None
         conn.execute(
             "INSERT INTO planner.health_deploy (deploy_id, commit, started_at) VALUES (%s, %s, %s) "
             "ON CONFLICT DO NOTHING",
-            (deploy_id, commit, min(since, at) if since else at),
+            (deploy_id, commit, started(payload, at)),
         )
     elif payload.get("state") == ENDED:
         # Only the deploy that sent it: an end whose start never arrived closes nothing.
