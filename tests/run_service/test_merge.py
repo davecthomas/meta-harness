@@ -383,6 +383,78 @@ async def test_a_check_a_later_merge_canceled_is_judged_by_the_same_check_on_the
     assert result.state == "failed" and [f.name for f in result.failed] == ["deploy"]
 
 
+@pytest.mark.parametrize("repair_on", [True, False])
+@pytest.mark.parametrize("status", ["major_outage", "partial_outage"])
+async def test_a_merges_check_that_failed_in_an_actions_outage_is_left_to_the_bases_repair(
+    monkeypatch, status, repair_on
+):
+    """Another merge landed first, so nothing runs the check again on this one, and it fails on both commits. No fix
+    run is paid for what the outage may have caused: the base's repair runs the check again once Actions is back. With
+    that repair off nobody would, so the failure stays the task's."""
+    from meta_harness import outside
+    from meta_harness.code_hosts import CheckRun
+    from meta_harness.run_service import base_repair
+    from meta_harness.run_service.shared import MergeChecksRequest
+
+    page = {"Actions": status}
+    looked: list[str] = []
+
+    def failed(ended: str) -> list[CheckRun]:
+        return [CheckRun("deploy", "completed", FAILED, "apply failed", 7, completed_at=ended)]
+
+    runs = {"m0": [], "m1": failed("2026-12-30T20:00:00Z"), "m2": failed("2026-12-30T20:05:00Z")}
+
+    async def status_page() -> dict[str, str]:
+        return page
+
+    async def check_runs(repo: str, sha: str) -> list[CheckRun]:
+        return runs[sha]
+
+    async def newest(repo: str, base: str, sha: str = "") -> str:
+        return "m2"
+
+    async def parent_of(repo: str, sha: str) -> str:
+        return "m0"
+
+    async def nobody(task_id: str) -> None:
+        return None
+
+    async def look(repo: str, base: str, task_id: str, goal_id: str) -> base_repair.Base:
+        looked.append(repo)
+        return base_repair.Base(base_repair.RUNNING, "m2")
+
+    monkeypatch.setattr(outside, "_status_page", status_page)
+    for name, read in (("check_runs", check_runs), ("newest_containing", newest), ("branch_head", newest)):
+        monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(read))
+    monkeypatch.setattr(code_hosts.GitHub, "parent_of", staticmethod(parent_of))
+    monkeypatch.setattr(base_repair, "watch", lambda *args: None)
+    monkeypatch.setattr(base_repair, "merged_by", lambda repo, sha: "")
+    monkeypatch.setattr(activities, "look_at_base", look)
+    monkeypatch.setattr(activities, "merge_wait_minutes", lambda: 60 if repair_on else 0)
+    monkeypatch.setattr(activities, "_who_pays", nobody)
+    monkeypatch.setattr(activities, "_live", lambda repo, result, skipped=(): {})
+    monkeypatch.setattr(activities.events, "emit", lambda *args, **kwargs: None)
+    request = MergeChecksRequest(repo="o/r", merge_sha="m1", base="main", task_id="t-1")
+
+    async def ends() -> tuple[str, str, list[str], list[str]]:
+        found = await ActivityEnvironment().run(activities.wait_merge_checks, request)
+        return found.state, found.cause, [f.name for f in found.failed], [s.name for s in found.stopped]
+
+    if not repair_on:
+        assert await ends() == ("failed", "", ["deploy"], []) and looked == []
+        return
+    held = ("passed", "checks_stopped_outside", [], ["deploy"])
+    assert await ends() == held and looked == ["o/r"], "and its repair is started"
+
+    # Actions is back and the check has not run again yet, so what it said is still the outage's.
+    page.clear()
+    assert await ends() == held
+
+    # It ran again and failed: now it is the work's.
+    runs["m2"] = failed("2999-01-01T00:00:00Z")
+    assert await ends() == ("failed", "", ["deploy"], [])
+
+
 async def test_a_wait_for_a_merges_checks_ends_there_once_its_worker_stops(monkeypatch):
     """A deploy stops the worker while a merge's checks run. The wait does not hold the worker until they end: it
     sends how long it has waited and ends, for its next attempt."""

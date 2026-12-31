@@ -846,10 +846,10 @@ KINDS: dict[str, Kind] = {
         "The review of {pr} stopped on an error.",
         "The Task Manager sends it back to review if the cause was outside the task.",
     ),
-    # The review loop ended on a pull request's check that stopped while GitHub Actions was down, or failed then with
-    # its run again still due (supervisor/failures.py of_check): no review ran, and no fix run started.
+    # The review loop ended on a pull request's check that stopped while GitHub Actions had trouble, or failed in an
+    # outage or a partial one (supervisor/failures.py of_check): no review ran, and no fix run started.
     "checks_stopped_outside": Kind(
-        "{check} stopped while GitHub Actions was down.",
+        "{check} did not pass while GitHub Actions was having trouble.",
         "The Task Manager sends it back to review once Actions is back.",
     ),
     "unreviewed": Kind("No model could review {pr}.", "Press Merge if the change is what you want."),
@@ -1144,7 +1144,9 @@ def _sentence(text: str) -> str:
     return text if text[-1] in ".?!…" else text + "."
 
 
-_OUTSIDE = frozenset(outside.says(system) for system in outside.SYSTEMS)
+_OUTSIDE = frozenset(
+    sentence for system in outside.SYSTEMS for sentence in (outside.says(system), outside.waits(system))
+) | frozenset(outside.says_trouble(system) for system in outside.SYSTEMS if system.slows)
 
 
 # What stopped a failed task, by its diagnosis (supervisor/explain.py): one entry per diagnosis, read by every page,
@@ -1359,6 +1361,8 @@ _FOUND = {
     "inherited": "passed, apart from checks that were already failing on the default branch",
     # A merge commit's checks that stopped, where no failure was the work's: the default branch's repair has them.
     "stopped": "passed, apart from checks that stopped before they finished",
+    # A merge commit's checks that stopped or failed during trouble at GitHub Actions: they run again once it is over.
+    "outside": "passed, apart from checks that did not pass while GitHub Actions was having trouble",
     # A task that only reviews runs its review on failed checks too (run_service/workflows.py REVIEWED).
     "failed": "failed",
 }
@@ -1555,7 +1559,7 @@ class _Facts(dict):
         if key == "Pr":
             return f"Pull request #{number}" if number else "Its pull request"
         if key == "outside":
-            return outside.says(str(self.get("system") or "temporal"))
+            return outside.waits(str(self.get("system") or "temporal"))
         if key in ("stopped", "goes_on"):
             words = self._stop()
             return words[0] if key == "stopped" else words[1]

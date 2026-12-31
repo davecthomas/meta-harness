@@ -565,6 +565,8 @@ export interface OutsideSystem {
 
 export interface Outside {
   down: OutsideSystem[];
+  // Those whose status page reports less than a full outage: work goes on, and only what is itself stuck waits.
+  trouble: OutsideSystem[];
   checked_at: string;
 }
 
@@ -637,14 +639,13 @@ export const api = {
     ),
   killSwitch: () =>
     read<KillSwitch>("/v1/kill-switch", { on: ["config"], every: { ms: 15_000, why: "it counts the tasks still running, which no event of the switch says" } }),
-  // The outside systems that are down now; an empty list when all is well. The planner tells each outage's start
-  // and end as an event (outside.py watch), so no pace is needed.
+  // The outside systems that are down now, and those that have trouble; empty lists when all is well. The planner
+  // tells each start and end as an event (outside.py watch), so no pace is needed.
   outside: () =>
-    read<OutsideSystem[]>(
-      "/v1/outside",
-      { on: ["outside"] },
-      (found: Outside) => (Array.isArray(found?.down) ? found.down.filter((d) => typeof d?.id === "string") : []),
-    ),
+    read<Pick<Outside, "down" | "trouble">>("/v1/outside", { on: ["outside"] }, (found: Outside) => {
+      const listed = (systems: unknown) => (Array.isArray(systems) ? (systems as OutsideSystem[]).filter((d) => typeof d?.id === "string") : []);
+      return { down: listed(found?.down), trouble: listed(found?.trouble) };
+    }),
   // Each answers the switch as it now stands, which every page shows at once.
   setKillSwitch: (engaged: boolean, reason: string) =>
     send<KillSwitch>("/v1/kill-switch", { method: "POST", body: JSON.stringify({ engaged, reason }) }, { changes: [{ kinds: ["config"] }], shows: shows(api.killSwitch(), (now: KillSwitch) => now) }),

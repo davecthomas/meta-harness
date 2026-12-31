@@ -168,7 +168,7 @@ def of(
     asked = needs()
     if system and not asked:
         # All that is left waits on a system that is down: said in the one sentence about it, and asked of nobody.
-        return _standing("outside", outside.says(system), "", 0, system)
+        return _standing("outside", outside.waits(system), "", 0, system)
     if asked:
         return _standing(
             "needs_you",

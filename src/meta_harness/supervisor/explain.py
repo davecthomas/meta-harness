@@ -195,7 +195,7 @@ def of_reason(
 # The summary of a review loop that ended on a pull request's check that stopped, where no failure was the work's
 # (failures.of_check), by its cause. No review has findings, so none of these speaks of one.
 CHECK_SUMMARIES = {
-    "checks_stopped_outside": "A check stopped while GitHub Actions was down",
+    "checks_stopped_outside": "A check did not pass while GitHub Actions was having trouble",
     "check_limit_low": "A check's time limit is too low",
     "check_limit_unknown": "A check stopped at its time limit",
     "check_stopped": "A check stopped before it finished",

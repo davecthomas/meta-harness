@@ -56,6 +56,14 @@
     "text": "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers. Nothing is needed from you."
   },
   {
+    "raw": "GitHub Actions is having trouble, so this waits. Muxxy picks up when it recovers. Nothing is needed from you.",
+    "voice": {
+      "tone": "casual",
+      "detail": "low"
+    },
+    "text": "GitHub Actions is having trouble, so this waits. Muxxy picks up when it recovers. Nothing is needed from you."
+  },
+  {
     "raw": "Muxxy's database is not answering, so tasks and pages are waiting. Muxxy picks up when it is back. Nothing is needed from you.",
     "voice": {
       "tone": "casual",

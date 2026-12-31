@@ -314,7 +314,7 @@ def line(
     if need and not held:
         return Line(f"Needs you: {need.get('asks') or need.get('what') or ''}")
     if held:
-        return Line(outside.says(held))
+        return Line(outside.waits(held))
     if task and all_actions.held_by_muxxy(task):
         return Line(waits_said(task), more=True)
     return Line(*_where(row, where, by_ref, ended, task, needed, paused, planned))

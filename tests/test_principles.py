@@ -641,9 +641,13 @@ def _goal_texts():
 
 
 def _outside_texts():
-    """The one sentence about each outside system that is down (outside.py)."""
+    """The one sentence about each outside system that is down, about a thing that waits on it, and about its trouble
+    short of an outage (outside.py)."""
     for system in outside.SYSTEMS:
         yield system.id, outside.says(system)
+        yield system.id, outside.waits(system)
+        if system.slows:
+            yield system.id, outside.says_trouble(system)
 
 
 def _remedy_texts():

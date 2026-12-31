@@ -314,6 +314,9 @@ class Facts:
     # Whether the system the task's stop was caused by has come back since: it is tried once more, which is
     # none of its tries, and its clocks start from the recovery.
     after_outside: bool = False
+    # The system the task's stop was caused by, or its merge waits on, while it has trouble short of an outage
+    # (outside.State.trouble). Work goes on then, but nobody is asked about it (_waits_out_trouble).
+    trouble: str = ""
     # What only a person can give that the task's failure lacked (failures.PERMISSIONS), or empty.
     permission: str = ""
     # For a run the agent ended with its blocked tool: what stopped it and what it needed, in its words.
@@ -395,6 +398,9 @@ class Facts:
     # request with a check that stopped too (mergeable checks_stopped).
     missing_checks: tuple[str, ...] = ()
     actions_down: bool = False
+    # GitHub Actions has trouble short of an outage: a check of this pull request that is still stuck after Muxxy
+    # started it again waits for Actions, and asks nobody.
+    actions_trouble: bool = False
     missing_long: bool = False
     checks_restarted: bool = False
     # For a failed or review_unresolved task: the cause its record names that the table knows (failures.of; for a
@@ -624,7 +630,10 @@ def decide(facts: Facts) -> Decision:
     """Who has the task, what the supervisor does when it is the supervisor, and what an operator is offered
     when it is an operator's."""
     # Before the outage check, so a move Muxxy takes at YOLO waits out a system a run needs, as its own steps do.
-    decision = _first_move(_went_stale(_decide(facts), facts), facts)
+    decision = _went_stale(_decide(facts), facts)
+    if facts.trouble and _waits_out_trouble(decision, facts):
+        return waiting_on(facts.trouble, saw=moves.account(facts))
+    decision = _first_move(decision, facts)
     waits = _waits_on(decision, facts)
     if waits:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
@@ -753,11 +762,11 @@ def _stale(wait: Decision, facts: Facts, why: str = "that has not changed in a d
 
 def waiting_on(system: str, saw: str = "") -> Decision:
     """The decision for a task that waits on this outside system: nothing is done, and the reason is the one
-    sentence a person reads about it (outside.says)."""
+    sentence a person reads about what waits on it (outside.waits)."""
     return Decision(
         "outside",
         WAITS_ON_OUTSIDE,
-        outside.says(system),
+        outside.waits(system),
         action="wait",
         saw=saw,
         system=system,
@@ -784,6 +793,19 @@ def _waits_on(decision: Decision, facts: Facts) -> str:
     if decision.action in SPENDS or decision.owner == "scheduler":
         return facts.needs_down[0]
     return ""
+
+
+def _waits_out_trouble(decision: Decision, facts: Facts) -> bool:
+    """Whether the task waits for a system that has trouble short of an outage (Facts.trouble). Work goes on during
+    trouble, so only two things wait: what a person would be asked, since no person can end GitHub's trouble and YOLO
+    spends no move on it, and a check that stopped again after Muxxy started it again, which would only use up the
+    task's tries. The task is tried once more when the trouble ends (after_outside)."""
+    if decision.situation in NOT_OUTSIDE:
+        return False
+    if decision.owner == "operator":
+        return facts.status in ("failed", "review_unresolved") or decision.situation == GOES_STALE["merge_waiting"]
+    stuck = facts.cause == failures.CHECKS_STOPPED_OUTSIDE and not facts.after_outside
+    return stuck and decision.situation in ("review_stopped", "retry_waiting")
 
 
 def _permission(facts: Facts) -> Decision:
@@ -1710,7 +1732,7 @@ def _check_stopped(facts: Facts) -> Decision:
     cause = facts.cause if facts.cause in failures.CHECK_ASKS else failures.CHECK_STOPPED
     named = {**dict(facts.cause_facts), **_named(facts)}
     if facts.cause == failures.CHECKS_STOPPED_OUTSIDE:
-        named["reason"] = "GitHub Actions was down"
+        named["reason"] = "GitHub Actions had trouble"
     return Decision("operator", cause, said.happened(cause, named), ask=said.KINDS[cause].next, kind=cause, facts=named)
 
 
@@ -1923,6 +1945,10 @@ def _to_merge(facts: Facts) -> Decision:
         return _start_over(
             "merge_conflict", f"{what[1]}, and the fix runs did not resolve the conflict", "start_over_conflict", facts
         )
+    if not facts.drives_left and how == "checks_failed" and facts.after_outside:
+        # It waited for GitHub Actions, whose outage may be what failed it: it goes back once more, which is none of
+        # its drives.
+        return _back_after_actions(_named(facts))
     if not facts.drives_left:
         return Decision(
             "operator",
@@ -1942,6 +1968,18 @@ def _to_merge(facts: Facts) -> Decision:
     )
 
 
+def _back_after_actions(named: dict[str, Any]) -> Decision:
+    """A ready task that waited for GitHub Actions goes back to run its checks again, now that Actions is back."""
+    return Decision(
+        "supervisor",
+        "retry_after_outside",
+        "GitHub Actions is back, so the Task Manager sends the task back to run its checks again",
+        action="review",
+        kind="retry_after_outside_review",
+        facts=named,
+    )
+
+
 def _stopped_check(facts: Facts, sends: bool) -> Decision:
     """A ready task whose pull request has a check that stopped before it finished, after its review passed
     (mergeable checks_stopped). A stop is no failure of the change, so no model fixes anything: at every level of
@@ -1949,7 +1987,8 @@ def _stopped_check(facts: Facts, sends: bool) -> Decision:
     The loop's wait starts the check again, and the review that passed stands at the same commit, so it merges once
     the check passes when its goal merges by itself, and is ready again when a person does. While GitHub Actions is
     down it waits for Actions. Each send-back is one of the task's drives: once they are used, a person is asked,
-    with Retry first. sends: whether the Task Manager may send it back at all; a task whose goal does not run has a
+    with Retry first, or the task waits while Actions has trouble. Once Actions is back it goes back once more, which
+    is none of its drives. sends: whether the Task Manager may send it back at all; a task whose goal does not run has a
     person asked at once."""
     named = {**dict(facts.cause_facts), **_named(facts)}
     checks = ", ".join(dict(facts.cause_facts).get("check") or ()) or "the check"
@@ -1964,6 +2003,10 @@ def _stopped_check(facts: Facts, sends: bool) -> Decision:
             kind="merge_check_stopped",
             facts=named,
         )
+    if facts.actions_trouble:
+        return waiting_on("github_actions")
+    if sends and facts.after_outside:
+        return _back_after_actions(named)
     if sends:
         return Decision(
             "operator",
@@ -1992,10 +2035,13 @@ class UnknownMergeable(errors.Fault):
 def _checks_missing(facts: Facts) -> Decision:
     """A pull request whose base requires checks that never started on its head: GitHub has not run them, which
     no person can fix by approving anything. During a GitHub Actions outage the task waits on it, as any task
-    stopped by an outside system does (waiting_on). Once Actions is up and the checks have been missing for a while, it restarts them, once per commit. Only if they still
-    have not started after that, and another wait, is a person asked, with the restart as a button."""
+    stopped by an outside system does (waiting_on). Once Actions is up and the checks have been missing for a while, it
+    restarts them, once per commit. While Actions has trouble short of an outage it restarts them too, and then waits
+    for Actions. A restart from before Actions came back does not count (checks_again.restarted_at), so they start
+    once more. Only if they still have not started after that, and another wait, is a person asked, with the restart
+    as a button."""
     names = ", ".join(facts.missing_checks) or "its required checks"
-    if facts.actions_down:
+    if facts.actions_down or (facts.actions_trouble and facts.checks_restarted):
         return waiting_on("github_actions")
     if not facts.missing_long:
         return Decision(

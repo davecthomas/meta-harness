@@ -43,6 +43,7 @@ import asyncio
 import contextlib
 import hashlib
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -2266,7 +2267,11 @@ async def _settle(
     whose = await base_failures.of_head(request.repo, request.base, request.head_sha, [r.name for r in failed])
     on_base = set(whose.inherited)
     # Only what of_check reads for a check the base does not fail is read.
-    down = any(r.name not in on_base for r in others) and (await outside.health()).is_down("github_actions")
+    systems = await outside.health() if any(r.name not in on_base for r in others) else outside.Health()
+    actions = checks_again.of_actions(systems)
+    down, unsure = actions["actions_down"], systems.fails("github_actions")
+    # What was started before Actions came back does not count: it was started into the outage or the trouble.
+    back = systems.recovered_after("github_actions", None)
     head = await _head_now(request) if stopped else ""
     moved = bool(head) and head != request.head_sha
     if not moved and failures.replaced_without_newer(runs):
@@ -2278,16 +2283,16 @@ async def _settle(
             return None
     most = remedy_tries(routing.task_policy(), "rerun_checks")
     # A check is run again only while GitHub Actions is up: during an outage a re-run starts nothing, or stops as the
-    # first did, and uses up the try. A stop then waits for Actions, and so does a failed check whose re-run is not
-    # used (failures.of_check): it is re-run once Actions is back.
+    # first did, and uses up the try. A stop then waits for Actions, and so does a failed check, in a partial outage
+    # too (failures.of_check): it is re-run once Actions is back.
     can = bool(most) and not down
-    # Whether a failed check's re-run is used is read during an outage too: it decides between the wait and a fix run.
     may_rerun = bool(most) and any(r.actions_run and r.name not in on_base | wait.rerun for r in failed)
     may_start = can and not moved and any(r.actions_run and r.name not in wait.started for r in stopped)
     # A check gets one re-run for a task, until a person retries it: one that failed again after its re-run fails for
     # a reason, and goes straight to the fix run on later commits too. On 2026-12-05 one task re-ran the same failing
     # checks on each of its 13 runs. A stopped check gets one start at each commit, apart from that re-run.
-    read = await asyncio.to_thread(_earlier, request.task_id, request.head_sha) if may_rerun or may_start else None
+    reads = may_rerun or may_start
+    read = await asyncio.to_thread(_earlier, request.task_id, request.head_sha, back) if reads else None
     earlier = read or checks_again.Earlier()
     # The failed checks a fix run that changed nothing asked to run once more at this commit (ChecksRequest.again),
     # which this wait and no earlier one at this commit has: each runs once more although its re-run for the task is
@@ -2299,7 +2304,10 @@ async def _settle(
     # none of its re-runs for the task did; one that fails as before goes to the fix run, as on 2026-12-05.
     # Read only where they may decide: a failed check this wait has not re-run, while Actions can run it again.
     judged = [r for r in failed if r.actions_run and r.name not in on_base | wait.rerun]
-    marks = await _marks(request.repo, judged, wait) if most and not down and judged else {}
+    marks = await _marks(request.repo, judged, wait) if most and not unsure and judged else {}
+    # The failed checks that ended before Actions came back. Each runs again however often it did before, since that
+    # failure, and its re-run's, may be the outage's. The new run ends after Actions came back, so this is once.
+    outages = {r.name for r in failed if checks_again.ended_before(r, back)} - wait.rerun
 
     def new_failure(name: str) -> bool:
         seen = earlier.marks.get(name, set()) | wait.marks.get(name, set())
@@ -2307,25 +2315,17 @@ async def _settle(
 
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
-            # Whether its re-run is left, whatever the outage: of_check weighs that against actions_down.
             left = bool(most and run.actions_run) and (
-                run.name in once or run.name not in earlier.rerun | wait.rerun or new_failure(run.name)
+                run.name in once | outages or run.name not in earlier.rerun | wait.rerun or new_failure(run.name)
             )
-            return checks_again.of_run(
-                run, on_base=run.name in on_base, rerun_left=left, actions_down=down, again=run.name in once
-            )
+            return checks_again.of_run(run, on_base=run.name in on_base, rerun_left=left, **actions)
         count = 1 if run.name in earlier.started | wait.started else 0
         startable = can and bool(run.actions_run) and run.name not in wait.refused
         # How long it usually takes is read only when of_check will weigh its limit against it.
         usual = await _usual(request.repo, wait, run) if run.limit_seconds and (count or not startable) else None
         # A newer commit holds the check once the head moved, whatever failures.unpassed read its stop as.
         return checks_again.of_run(
-            run,
-            actions_down=down,
-            newer_commit=moved,
-            starts=count,
-            startable=startable,
-            usual_seconds=usual,
+            run, newer_commit=moved, starts=count, startable=startable, usual_seconds=usual, **actions
         )
 
     answers = [(run, await ask(run)) for run in others]
@@ -2333,10 +2333,16 @@ async def _settle(
     held = any(run.ended == code_hosts.FAILED and found.step == failures.WAIT_FOR_ACTIONS for run, found in answers)
     if held and not wait.warned:
         wait.warned = True
-        activity.logger.warning(
-            "wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again",
-            extra={"problem": "outside"},
-        )
+        if down:
+            activity.logger.warning(
+                "wait_checks: GitHub Actions is down, so no failed check is re-run; it is tried again",
+                extra={"problem": "outside"},
+            )
+        else:
+            activity.logger.warning(
+                "wait_checks: GitHub Actions has a partial outage, so no failed check is judged; it is tried again",
+                extra={"problem": "outside"},
+            )
     state, cause = failures.of_checks(found for _, found in answers)
     if state == "stopped" and cause == failures.CHECK_LIMIT_LOW and not moved:
         # A check stopped at a time limit that is too low after its start here. The base may have changed a workflow
@@ -2345,7 +2351,7 @@ async def _settle(
         # (supervisor/rules.py check_limit_raised). A re-run would run the old ones, so nothing else starts it.
         low = [run for run, found in answers if found.cause == cause]
         if not earlier.read:
-            earlier = await asyncio.to_thread(_earlier, request.task_id, request.head_sha)
+            earlier = await asyncio.to_thread(_earlier, request.task_id, request.head_sha, back)
         restarted = await _restart(request, low, earlier, wait, head, for_limit=True)
         if wait.left_closed:
             return _left_closed(passed, answers)
@@ -2366,7 +2372,7 @@ async def _settle(
             return _left_closed(passed, answers)
         rest = [r for r in again if r not in restarted]
         made = {r.name for r in restarted} | (
-            await _run_again(request, rest, most, earlier, once, marks) if rest else set()
+            await _run_again(request, rest, most, earlier, once, marks, outages) if rest else set()
         )
         # A failed check re-run, or one the code host would not re-run, has used its re-run. A stopped check that
         # could not be started goes to its "stopped again" row.
@@ -2482,6 +2488,7 @@ async def _run_again(
     earlier: checks_again.Earlier,
     once: Collection[str] = (),
     marks: Mapping[str, set[str]] | None = None,
+    outages: Collection[str] = (),
 ) -> set[str]:
     """Runs checks again on a pull request's head (checks_again.run_again): a failed check's one re-run for the task,
     which a check that failed by chance passes, and a stopped check's start at this commit. Each is recorded under
@@ -2490,12 +2497,15 @@ async def _run_again(
     once: the failed checks run once more after a fix run that changed nothing (ChecksRequest.again), whose workflow
     run may be one attempt further, and whose record says why. Returns the checks run again; none when the code host
     refuses (what they said stands). marks: by failed check, what its log said failed, which its row keeps
-    (checks_again.earlier)."""
+    (checks_again.earlier). outages: the failed checks that ended before GitHub Actions came back, which run again
+    whatever attempt their workflow run is at."""
     had: dict[int | None, int] = {}
     for run in runs:
         had[run.actions_run] = max(had.get(run.actions_run, 0), earlier.started_ever.get(run.name, 0))
 
     def bound(run: code_hosts.CheckRun) -> int | None:
+        if run.name in outages:
+            return None
         if run.ended == code_hosts.FAILED:
             return most + had.get(run.actions_run, 0) + int(run.name in once)
         return None if earlier.read else most + 1
@@ -2749,11 +2759,11 @@ async def _marks(repo: str, runs: list[code_hosts.CheckRun], wait: _Wait) -> dic
     return found
 
 
-def _earlier(task_id: str, sha: str) -> checks_again.Earlier:
+def _earlier(task_id: str, sha: str, since: datetime | None = None) -> checks_again.Earlier:
     """What the task ran again before (checks_again.earlier). When the ledger cannot be read, nothing: a failed check
     is then re-run, as it was before the count, and the code host's count of a workflow run's attempts bounds a
     stopped check's start."""
-    found = checks_again.earlier(task_id, sha)
+    found = checks_again.earlier(task_id, sha, since)
     if found.error is not None:
         activity.logger.warning(
             "the checks re-run for %s could not be read: %s", task_id, found.error, extra={"problem": "work"}
@@ -3124,7 +3134,12 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
     does. A failure of the work's goes to a fix run, as before. A stop that is not the work's is the base's, as a
     failure the base has too is: it is left out of failed and listed in stopped with its cause, so a merge whose
     every other check passed has passed, and the base's repair asks a person about it (planner/base_fix.py). The run
-    workflow takes the same steps for a passed answer as before, so this needs no patch."""
+    workflow takes the same steps for a passed answer as before, so this needs no patch.
+
+    A failure an outage of GitHub Actions may have caused, a partial one too, is left to the base's repair the same
+    way: it holds the check, runs it again on the base's newest commit once Actions is back, and what the check says
+    then decides. So no fix run is paid for GitHub's own failure. With that repair off (repairs is False) nobody would
+    run it again, so the failure stays the work's."""
     passed = sorted({r.name for r in runs if r.ended == code_hosts.PASSED})
     # As every reader of a commit's own checks counts them (failures.unpassed): a replaced check whose newer run is
     # here too is that run's, and one whose newer run is not here is a stop, which the base's repair has too.
@@ -3132,7 +3147,9 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
     failed = [r.name for r in others if r.ended == code_hosts.FAILED]
     stopped = [r for r in others if r.ended != code_hosts.FAILED]
     on_base = set(await _not_this_merges(request, failed)) if failed and repairs else set()
-    down = bool(stopped) and (await outside.health()).is_down("github_actions")
+    systems = await outside.health() if others else outside.Health()
+    actions = checks_again.of_actions(systems)
+    back = systems.recovered_after(checks_again.ACTIONS, None)
     attempts, unread = await checks_again.attempts(request.repo, stopped)
     for run_id, _, err in unread:
         activity.logger.warning(
@@ -3146,13 +3163,15 @@ async def _merge_answer(request: MergeChecksRequest, runs: list[code_hosts.Check
 
     async def ask(run: code_hosts.CheckRun) -> failures.CheckFailure:
         if run.ended == code_hosts.FAILED:
-            return checks_again.of_run(run, on_base=run.name in on_base)
+            # One that ended before Actions came back is the outage's too, until it has run again.
+            held = {**actions, "actions_partial": True} if checks_again.ended_before(run, back) else actions
+            return checks_again.of_run(run, on_base=run.name in on_base, **(held if repairs else {}))
         usual = await _usual(request.repo, wait, run) if run.limit_seconds else None
-        return checks_again.of_run(
-            run, actions_down=down, starts=starts[run.name], startable=False, usual_seconds=usual
-        )
+        return checks_again.of_run(run, starts=starts[run.name], startable=False, usual_seconds=usual, **actions)
 
     answers = [(run, await ask(run)) for run in others]
+    if any(run.ended == code_hosts.FAILED and found.step == failures.WAIT_FOR_ACTIONS for run, found in answers):
+        await _repair_starts(request)
     state, _ = failures.of_checks(found for _, found in answers)
     # Each stop that goes to a person or waits for Actions; together they have the first cause of_checks names.
     left = [(run, found) for run, found in answers if found.cause]
@@ -3236,6 +3255,18 @@ async def _not_this_merges(request: MergeChecksRequest, failed: Collection[str])
         )
         return []
     return sorted(found)
+
+
+async def _repair_starts(request: MergeChecksRequest) -> None:
+    """Looks at the base, so that its repair has the checks this merge leaves to it whichever goal's sweep comes next.
+    A look that fails is made again by that sweep (planner/base_fix.py)."""
+    try:
+        await look_at_base(request.repo, request.base, request.task_id, "")
+    except Exception as err:  # noqa: BLE001 - what the merge's checks come to does not wait on the look
+        # These steps ask the code host and the database; their failing is most often one of those.
+        activity.logger.warning(
+            "wait_merge_checks: the base could not be looked at for its repair: %s", err, extra={"problem": "outside"}
+        )
 
 
 async def _rerunning_merge(request: MergeChecksRequest) -> bool:

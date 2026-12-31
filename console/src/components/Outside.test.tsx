@@ -129,6 +129,13 @@ test("what waits on a system names it as a person knows it, and never by its id"
   expect(document.body.textContent).not.toContain("some_other_system");
 });
 
+test("a system with trouble short of an outage names what waits on it, and no page says it is down", async () => {
+  answer = () => respond({ down: [], trouble: [ACTIONS], checked_at: "" });
+  show(<><OutsideNotice /><WaitsOnOutside system="github_actions" /></>);
+  await screen.findByText("Waiting on GitHub Actions. Nothing needed from you.");
+  expect(screen.queryByTestId("outside-notice")).toBeNull();
+});
+
 test("every string the notice and the waiting state can show is plain words", () => {
   // What a service could send as a system's sentence, at its worst: written for a log.
   const logged: OutsideSystem = { ...ACTIONS, says: "GitHub GET /repos/o/r/actions/runs answered 503: {\"message\": \"Service Unavailable\"} at 06daae279d3d (github_actions outage_detected)" };

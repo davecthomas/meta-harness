@@ -704,8 +704,41 @@ def test_required_checks_that_never_started_in_an_actions_outage_are_waited_out_
     for long, restarted in itertools.product((False, True), (False, True)):
         waits = decide(_missing(actions_down=True, missing_long=long, checks_restarted=restarted, autonomy=autonomy))
         assert (waits.owner, waits.action, waits.situation) == ("outside", "wait", "waits_on_outside")
-        assert waits.system == "github_actions" and waits.reason == outside.says("github_actions")
+        assert waits.system == "github_actions" and waits.reason == outside.waits("github_actions")
         assert not waits.ask and not waits.moves
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
+def test_required_checks_that_never_started_during_actions_trouble_are_restarted_and_then_wait(autonomy):
+    trouble = {"actions_trouble": True, "autonomy": autonomy}
+    assert decide(_missing(**trouble)).situation == "checks_missing_waiting", "a late start gets its while"
+    restart = decide(_missing(missing_long=True, **trouble))
+    assert restart.action == "restart_checks" or restart.moves[0] == "restart_checks"
+    for long in (False, True):
+        waits = decide(_missing(missing_long=long, checks_restarted=True, **trouble))
+        assert (waits.owner, waits.system, waits.ask, waits.moves) == ("outside", "github_actions", "", ())
+
+
+@pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
+def test_what_githubs_trouble_stopped_asks_nobody_and_every_other_ask_stays(autonomy):
+    """GitHub's trouble is no person's to end. A merge, a goal's own ask and a person's decision are still theirs."""
+    used = {"failure": "transient", "drives_left": False, "autonomy": autonomy}
+    failed = Facts("failed", goal="active", **used)
+    assert decide(failed).owner in ("operator", "planner")
+    waits = decide(_with(failed, trouble="github_api"))
+    assert (waits.owner, waits.system, waits.ask) == ("outside", "github_api", "")
+    assert waits.reason == outside.waits("github_api")
+
+    stale = decide(_ready("checks_pending", stale=True, trouble="github_actions", autonomy=autonomy))
+    assert (stale.owner, stale.system) == ("outside", "github_actions"), "a day of waiting on it is not theirs either"
+    going = decide(_ready("checks_pending", trouble="github_actions", autonomy=autonomy))
+    assert going.situation == "merge_waiting", "within the day the merge waits for its checks as usual"
+    for facts in (
+        Facts("ready", pull="open", goal="none", mergeable="checks_pending", autonomy=autonomy),
+        Facts("failed", goal="active", permission="model_key", autonomy=autonomy),
+        Facts("running", workflow="running", waiting_on="approval", goal="active", autonomy=autonomy),
+    ):
+        assert decide(_with(facts, trouble="github_actions")) == decide(facts), facts.status
 
 
 def test_required_checks_that_never_started_are_waited_for_then_restarted_once_then_a_persons():

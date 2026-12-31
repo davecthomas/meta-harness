@@ -34,9 +34,10 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness import code_hosts, db
+from meta_harness import code_hosts, db, outside
 from meta_harness.run_service import events
 from meta_harness.supervisor import failures, ledger
 from meta_harness.tasks import store as task_store
@@ -49,6 +50,8 @@ START = "start_checks"
 # A pull request closed and reopened to start its checks again, whoever did it (`restart`, and the Task Manager's
 # remedy of the same name). The task policy's remedies.restart_checks turns off the wait's and the Task Manager's.
 RESTART = "restart_checks"
+# The outside system that runs the checks (outside.py).
+ACTIONS = "github_actions"
 # The situation of a failed check's re-run made once more at a commit because a fix run asked only for it changed
 # nothing (run_service/shared.py ChecksRequest.again). Its row is a re-run (RERUN) whose finding is marked ONCE_MORE.
 UNCHANGED = "fix_changed_nothing"
@@ -86,9 +89,13 @@ class Earlier:
     error: Exception | None = None
 
 
-def earlier(task_id: str, sha: str) -> Earlier:
+def earlier(task_id: str, sha: str, since: datetime | None = None) -> Earlier:
     """What the task ran again before, read in one database session. Nothing for a run outside the Task API, which
-    has no ledger rows, and nothing with the error when the ledger cannot be read."""
+    has no ledger rows, and nothing with the error when the ledger cannot be read.
+
+    since: when GitHub Actions last came back from an outage or from trouble (outside.Health.recovered_after). A
+    stopped check started before that was started into the trouble, so that start is not its one at this commit, and
+    neither is a restart of the pull request's checks."""
     if not task_id:
         return Earlier()
     try:
@@ -99,9 +106,11 @@ def earlier(task_id: str, sha: str) -> Earlier:
     except Exception as err:  # noqa: BLE001 - the caller logs it, and goes on as with nothing run again
         return Earlier(error=err)
     found = Earlier(retries=retries, read=True)
-    for remedy, finding, outcome in rows:
-        if restarted_at({"remedy": remedy, "finding": finding, "outcome": outcome}, sha):
-            found.restarted = True
+    for remedy, finding, outcome, made_at in rows:
+        row = {"remedy": remedy, "finding": finding, "outcome": outcome, "created_at": made_at}
+        counts = not _before(row, since)
+        if restarted_at(row, sha):
+            found.restarted = found.restarted or counts
             found.restarted_for.add(restarted_for(finding))
         said = _finding(finding)
         now = said.get("retries") == retries
@@ -114,14 +123,14 @@ def earlier(task_id: str, sha: str) -> Earlier:
         elif remedy == START and said.get("commit") == sha:
             for name in _names(said, "checks"):
                 found.started_ever[name] = found.started_ever.get(name, 0) + 1
-            if now:
+            if now and counts:
                 found.started.update(_names(said, "checks"))
         elif remedy == RESTART and outcome != "failed" and now:
             # The restart was the re-run of the failed checks its reopen started again for the task, and the start of
             # the stopped ones at its commit (`reopened`). It started new workflow runs and added no attempt to any, so
             # started_ever, which bounds a run's attempts (activities._run_again), leaves it out.
             found.rerun.update(_names(said, "rerun"))
-            if said.get("commit") == sha:
+            if said.get("commit") == sha and counts:
                 found.started.update(_names(said, "started"))
     return found
 
@@ -163,13 +172,22 @@ def restarted_for(finding: str | None) -> str:
     return str(_finding(finding).get("workflows") or "")
 
 
-def restarted_at(row: Mapping[str, Any], head: str) -> bool:
+def _before(row: Mapping[str, Any], since: datetime | None) -> bool:
+    """Whether a ledger row was made before that time. False with no time, or for a row that holds none."""
+    made_at = row.get("created_at")
+    if since is None or not made_at:
+        return False
+    return (made_at if isinstance(made_at, datetime) else datetime.fromisoformat(str(made_at))) < since
+
+
+def restarted_at(row: Mapping[str, Any], head: str, since: datetime | None = None) -> bool:
     """Whether a ledger row is a restart of a pull request's checks at this head commit that was made: the wait's
     for its checks, the Task Manager's or a person's. The one rule for it: the Task Manager restarts checks that
     never started once per head by it (supervisor/loop.py), and the wait never restarts twice at one head
-    (earlier)."""
+    (earlier). since: leaves out a restart made before then (`earlier`)."""
     return (
         bool(head)
+        and not _before(row, since)
         and row.get("remedy") == RESTART
         and row.get("outcome") != "failed"
         and restart_head(row.get("finding")) == head
@@ -220,10 +238,14 @@ def of_run(
     starts: int = 0,
     startable: bool = True,
     usual_seconds: int | None = None,
-    again: bool = False,
+    actions_trouble: bool = False,
+    actions_partial: bool = False,
 ) -> failures.CheckFailure:
     """failures.of_check's answer for a check that did not pass, as failures.unpassed or the code host gave it, with
-    what the caller counted of it (the keywords are of_check's)."""
+    what the caller counted of it (the keywords are of_check's). A failed check that some other system ran, such as a
+    scan of an app's, did not fail for GitHub Actions' reasons, so it never waits for Actions."""
+    if run.ended == code_hosts.FAILED and not run.actions_run:
+        actions_down = actions_partial = False
     return failures.of_check(
         run.ended,
         run.stop,
@@ -235,8 +257,27 @@ def of_run(
         startable=startable,
         limit_seconds=run.limit_seconds,
         usual_seconds=usual_seconds,
-        again=again,
+        actions_trouble=actions_trouble,
+        actions_partial=actions_partial,
     )
+
+
+def of_actions(systems: outside.Health) -> dict[str, bool]:
+    """How GitHub Actions stands, as of_check's keywords: read in one place, so no caller leaves one out."""
+    return {
+        "actions_down": systems.is_down(ACTIONS),
+        "actions_trouble": systems.has_trouble(ACTIONS),
+        "actions_partial": systems.fails(ACTIONS) and not systems.is_down(ACTIONS),
+    }
+
+
+def ended_before(run: code_hosts.CheckRun, back: datetime | None) -> bool:
+    """Whether a check ended before GitHub Actions last came back (outside.Health.recovered_after), so what it said may
+    be the outage's: it runs again before anything is judged by it. False when either time is not known."""
+    if back is None or not run.completed_at:
+        return False
+    ended = datetime.fromisoformat(run.completed_at)
+    return (ended if ended.tzinfo else ended.replace(tzinfo=UTC)) < back
 
 
 def at_limit(run: code_hosts.CheckRun) -> bool:

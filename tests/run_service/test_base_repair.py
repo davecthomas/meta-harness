@@ -527,15 +527,16 @@ def _actions(monkeypatch, down: dict) -> None:
     from meta_harness import outside
 
     async def page() -> dict[str, str]:
-        return {"Actions": "major_outage"} if down["now"] else {}
+        return {"Actions": down.get("as", "major_outage")} if down["now"] else {}
 
     monkeypatch.setattr(outside, "_status_page", page)
 
 
+@pytest.mark.parametrize("status", ["major_outage", "partial_outage"])
 async def test_checks_that_fail_in_an_actions_outage_are_held_not_rerun_and_count_only_after_they_run_again(
-    host, repo, monkeypatch
+    host, repo, monkeypatch, status
 ):
-    down = {"now": True}
+    down = {"now": True, "as": status}
     _actions(monkeypatch, down)
     host.checks("passed", "failed")
 
@@ -555,12 +556,27 @@ async def test_checks_that_fail_in_an_actions_outage_are_held_not_rerun_and_coun
     assert (await base_repair.look(repo, "main", "g-1")).state == "failed", "failing again after the outage counts"
 
 
+async def test_a_bases_check_that_failed_in_a_partial_outage_stays_held_while_the_outage_eases(host, repo, monkeypatch):
+    """GitHub most often says "degraded performance" before it says all is well. The failure is still the outage's."""
+    down = {"now": True, "as": "partial_outage"}
+    _actions(monkeypatch, down)
+    host.checks("failed")
+    await base_repair.look(repo, "main", "g-1")
+    down["as"] = "degraded_performance"
+    assert (await base_repair.look(repo, "main", "g-1")).state == "running"
+    assert host.reran == [] and base_repair.held_by(repo) == "github_actions"
+
+    down["now"] = False
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning" and host.reran == [7]
+
+
+@pytest.mark.parametrize("status", ["major_outage", "partial_outage"])
 async def test_a_base_that_failed_before_the_outage_was_known_starts_no_fix_task_while_it_lasts(
-    host, repo, monkeypatch
+    host, repo, monkeypatch, status
 ):
     from meta_harness.planner import base_fix
 
-    down = {"now": False}
+    down = {"now": False, "as": status}
     _actions(monkeypatch, down)
     host.checks("failed")
     await base_repair.look(repo, "main", "g-1")
@@ -575,7 +591,10 @@ async def test_a_base_that_failed_before_the_outage_was_known_starts_no_fix_task
     assert base_repair.held_by(repo) == "github_actions" and errors == []
 
 
-async def test_a_pull_requests_failed_check_waits_out_an_actions_outage_and_is_rerun_after_it(host, repo, monkeypatch):
+@pytest.mark.parametrize("status", ["major_outage", "partial_outage"])
+async def test_a_pull_requests_failed_check_waits_out_an_actions_outage_and_is_rerun_after_it(
+    host, repo, monkeypatch, status
+):
     """As the base's repair holds its failed checks (above): no fix run is paid for a failure the outage may have
     caused, and a rerun now would use up its one."""
     from meta_harness.run_service.shared import ChecksRequest
@@ -584,7 +603,7 @@ async def test_a_pull_requests_failed_check_waits_out_an_actions_outage_and_is_r
         return None
 
     monkeypatch.setattr(activities.asyncio, "sleep", no_wait)
-    down = {"now": True}
+    down = {"now": True, "as": status}
     _actions(monkeypatch, down)
     host.runs["c0"] = [CheckRun("console", "completed", FAILED, "", 7)]
     request = ChecksRequest(repo=repo, head_sha="c0")
@@ -608,6 +627,31 @@ async def test_a_check_that_stops_during_an_actions_outage_is_held_and_started_a
     down["now"] = False
     again = await base_repair.look(repo, "main", "g-1")
     assert again.state == "rerunning" and host.reran == [7] and [r.name for r in again.started] == ["check-1"]
+
+
+async def test_a_bases_check_that_stops_again_during_actions_trouble_is_held_and_asks_nobody(host, repo, monkeypatch):
+    """Trouble short of an outage: the check is started again as usual, and only when it stops again is it held."""
+    trouble = {"now": True, "as": "partial_outage"}
+    _actions(monkeypatch, trouble)
+    host.checks("passed", "canceled")
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning" and host.reran == [7]
+    _rerun_shown(repo)
+
+    assert (await base_repair.look(repo, "main", "g-1")).state == "running", "GitHub's trouble, and no person's"
+    assert base_repair.held_by(repo) == "github_actions" and host.reran == [7]
+
+    trouble["now"] = False
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning" and host.reran == [7, 7]
+    assert base_repair.held_by(repo) == ""
+
+
+async def test_a_bases_failed_check_during_actions_trouble_counts_as_failing(host, repo, monkeypatch):
+    _actions(monkeypatch, {"now": True, "as": "degraded_performance"})
+    host.checks("failed")
+    assert (await base_repair.look(repo, "main", "g-1")).state == "rerunning"
+    _rerun_shown(repo)
+    assert (await base_repair.look(repo, "main", "g-1")).state == "failed", "the code's, so a fix task starts"
+    assert base_repair.held_by(repo) == ""
 
 
 async def test_a_tasks_look_at_the_base_records_a_start_in_words_true_for_a_stop(host, repo, monkeypatch):

@@ -37,8 +37,8 @@ const KNOWN: [RegExp, string][] = [
   [/required status checks? (?:is|are) expected/i, "GitHub hasn't run this pull request's required checks yet, so it can't merge. Muxxy starts them again once GitHub Actions is running."],
 ];
 
-// The shape of every sentence outside.py `says` writes: kept as it is.
-const OUTSIDE = /^[^{}/]+ (?:is having an outage|is not answering), so [^{}/]+ Muxxy picks up when it (?:recovers|is back)\. Nothing is needed from you\.$/;
+// The shape of every sentence outside.py writes (says, waits and says_trouble): kept as it is.
+const OUTSIDE = /^[^{}/]+ (?:is having an outage|is having trouble|is not answering), so [^{}/]+ Muxxy (?:picks up when it (?:recovers|is back)|keeps working)\. Nothing is needed from you\.$/;
 
 // Words whose own stop ends no sentence (`sentences`), as said.py ABBREVIATIONS.
 const ABBREVIATIONS = ["e.g.", "i.e.", "etc.", "vs."];

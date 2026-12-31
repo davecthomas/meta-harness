@@ -55,7 +55,8 @@ from meta_harness.run_service.shared import (
     StoppedCheck,
 )
 from meta_harness.run_service.workflows import RunTask
-from meta_harness import prompts
+from meta_harness import prompts, said
+from meta_harness.supervisor import failures
 
 QUEUE = "test-review-loop"
 REPO = "owner/repo"
@@ -387,6 +388,9 @@ class Script:
             failed = [FailedCheck("deploy", "terraform apply failed")] if state in ("failed", "pending") else []
             if state == "silent":
                 state, failed = "failed", [FailedCheck("deploy", "")]
+            if state == "held":
+                cause = failures.CHECKS_STOPPED_OUTSIDE
+                return ChecksResult(state="passed", cause=cause, stopped=[StoppedCheck("deploy")])
             return ChecksResult(state=state, failed=failed)
 
         @activity.defn(name="review_policy")
@@ -689,7 +693,7 @@ async def test_a_check_stopped_while_github_actions_is_down_names_actions_and_st
     assert result.outcome == "review_unresolved" and _kinds(result) == ["standard"]
     assert (
         result.outcome_reason
-        == "Console web app stopped while GitHub Actions was down. (outside_system github_actions)"
+        == "Console web app did not pass while GitHub Actions was having trouble. (outside_system github_actions)"
     )
 
 
@@ -867,6 +871,20 @@ async def test_failures_are_logged_as_warnings_that_name_the_task_and_the_run(en
     assert any("checks on the merge commit m1 failed: deploy" in w for w in warned)
 
 
+async def test_a_merge_whose_check_an_actions_outage_failed_ends_merged_and_claims_no_cause(env):
+    """Nobody knows yet whether the merge broke it: the default branch's repair runs it again once Actions is back."""
+    script = Script(verdicts=[CLEAN], auto_merge=True, merge_checks=["held"])
+
+    result = await _run(env, script, goal_id="g-1")
+
+    assert result.outcome == "merged" and script.publishes == 1, "no fix run"
+    why = "passed, except deploy, which did not pass while GitHub Actions was having trouble"
+    assert result.outcome_reason.endswith(f"the merge commit's checks: {why}")
+    assert said.next_of("merged", {"number": 7, "found": "outside"}).endswith(
+        "passed, apart from checks that did not pass while GitHub Actions was having trouble."
+    )
+
+
 async def test_a_merge_commit_with_no_checks_ends_merged(env):
     script = Script(verdicts=[CLEAN], auto_merge=True, merge_checks=["none"])
 
@@ -943,8 +961,6 @@ async def test_a_merge_refused_for_required_checks_says_so_in_plain_words(env, c
     for leaked in ("/repos/", "{", "mergeable_state", "harness:", "c0"):
         assert leaked not in result.outcome_reason
     assert not re.search(r"\b[0-9a-f]{7,40}\b", result.outcome_reason)
-    from meta_harness.supervisor import failures
-
     assert failures.from_words(result.outcome_reason).merge_waits_on_checks, (
         "the Task Manager reads it as a wait on checks"
     )

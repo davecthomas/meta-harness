@@ -21,7 +21,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import code_hosts, errors, said
+from meta_harness import code_hosts, errors, outside, said
 from meta_harness.code_hosts import CodeHostError, PullRequest, WorkflowRun
 from meta_harness.planner import actions, restart_checks_api, sweep
 from meta_harness.run_service import activities, checks_again, workflows
@@ -303,7 +303,7 @@ def _press(monkeypatch, task: dict, host: _Host) -> tuple[int, list[dict], list[
 
 
 async def _healthy():
-    return SimpleNamespace(is_down=lambda system: False)
+    return outside.Health()
 
 
 def test_the_button_reopens_the_pull_request_and_sends_the_task_back(monkeypatch):

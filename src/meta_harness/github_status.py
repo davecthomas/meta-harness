@@ -24,6 +24,10 @@ ACTIONS = "Actions"
 # The parts of GitHub the status page lists that Muxxy works through.
 COMPONENTS = ("Actions", "Pull Requests", "API Requests", "Git Operations", "Issues")
 OPERATIONAL = "operational"
+# The one status that says a part is down. Any other that is not operational is trouble (outside.py State.trouble).
+MAJOR_OUTAGE = "major_outage"
+# The trouble in which some of the work a part runs fails for its own reasons (outside.py State.partial).
+PARTIAL_OUTAGE = "partial_outage"
 # How long one reading of the status page stands, so a pass over many tasks reads it once.
 FRESH_SECONDS = 60.0
 
@@ -42,9 +46,9 @@ async def components(transport: httpx.AsyncBaseTransport | None = None) -> dict[
 
 
 async def actions_down(transport: httpx.AsyncBaseTransport | None = None) -> bool:
-    """Whether GitHub's status page says GitHub Actions is not operational. False when the page cannot be read
-    or does not list Actions."""
-    return ACTIONS in await components(transport)
+    """Whether GitHub's status page says GitHub Actions has a major outage. False for anything less, and when the
+    page cannot be read or does not list Actions."""
+    return (await components(transport)).get(ACTIONS) == MAJOR_OUTAGE
 
 
 def forget() -> None:

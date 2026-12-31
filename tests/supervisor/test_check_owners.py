@@ -2,6 +2,7 @@
 Failures). One test for each row of its table, in its order."""
 
 import dataclasses
+import itertools
 
 import pytest
 
@@ -16,22 +17,17 @@ MINUTE = 60
 def test_a_failed_check_the_base_fails_too_is_the_bases():
     found = of_check(ends.FAILED, on_base=True, rerun_left=True)
     assert found == CheckFailure(failures.BASE, failures.BASE_REPAIR)
-    during = of_check(ends.FAILED, on_base=True, actions_down=True, rerun_left=True, again=True)
-    assert during == found, "during an outage too: the base's repair holds it"
+    for actions in ("actions_down", "actions_partial"):
+        during = of_check(ends.FAILED, on_base=True, rerun_left=True, **{actions: True})
+        assert during == found, f"{actions}: the base's repair holds it"
 
 
-def test_a_failed_check_due_to_run_again_waits_for_github_actions_while_it_is_down():
-    """A re-run during an outage starts nothing or fails as the first run did: no fix run is paid for a failure that
-    may be the outage's. Its re-run for the task, or its run once more after a fix that changed nothing, waits."""
+@pytest.mark.parametrize("actions", [{"actions_down": True}, {"actions_trouble": True, "actions_partial": True}])
+@pytest.mark.parametrize("rerun_left", [True, False])
+def test_a_failed_check_waits_for_github_actions_while_it_is_down_or_partly_down(actions, rerun_left):
+    """The failure may be the outage's, and so may its re-run's: no fix run is paid for it, and no re-run is used."""
     outage = CheckFailure(failures.OUTSIDE, failures.WAIT_FOR_ACTIONS, failures.CHECKS_STOPPED_OUTSIDE)
-    assert of_check(ends.FAILED, actions_down=True, rerun_left=True) == outage
-    assert of_check(ends.FAILED, actions_down=True, again=True) == outage
-    assert of_check(ends.FAILED, actions_down=True, rerun_left=True, again=True) == outage
-
-
-def test_a_failed_check_whose_re_run_is_used_gets_a_fix_run_during_an_outage_too():
-    """It failed for a reason on its re-run, before the outage."""
-    assert of_check(ends.FAILED, actions_down=True) == CheckFailure(failures.WORK, failures.FIX_RUN)
+    assert of_check(ends.FAILED, rerun_left=rerun_left, **actions) == outage
 
 
 def test_a_failed_check_with_its_re_run_left_is_re_run_once():
@@ -52,6 +48,28 @@ def test_a_check_stopped_while_github_actions_is_down_waits_for_it():
     for starts in (0, 1):
         found = of_check(ends.STOPPED, ends.TIME_LIMIT, actions_down=True, starts=starts)
         assert found == CheckFailure(failures.OUTSIDE, failures.WAIT_FOR_ACTIONS, failures.CHECKS_STOPPED_OUTSIDE)
+
+
+def test_while_github_actions_has_trouble_a_check_that_stops_again_waits_and_the_rest_is_judged_as_usual():
+    """Checks run during trouble, and a slow Actions stops one at its time limit too: nobody is asked or paid."""
+    waits = CheckFailure(failures.OUTSIDE, failures.WAIT_FOR_ACTIONS, failures.CHECKS_STOPPED_OUTSIDE)
+    for given in (
+        {"stop": ends.CANCELED, "starts": 1},
+        {"stop": ends.LOST_RUNNER, "startable": False},
+        {"stop": ends.TIME_LIMIT, "starts": 1, "limit_seconds": 10 * MINUTE},
+        {"stop": ends.TIME_LIMIT, "starts": 1, "limit_seconds": 10 * MINUTE, "usual_seconds": 8 * MINUTE},
+        {"stop": ends.TIME_LIMIT, "starts": 1, "limit_seconds": 30 * MINUTE, "usual_seconds": 8 * MINUTE},
+    ):
+        assert of_check(ends.STOPPED, **given) != waits, given
+        assert of_check(ends.STOPPED, actions_trouble=True, **given) == waits, given
+    for ended, given in (
+        (ends.FAILED, {"rerun_left": True}),
+        (ends.FAILED, {}),
+        (ends.FAILED, {"on_base": True}),
+        (ends.STOPPED, {"stop": ends.CANCELED}),
+        (ends.STOPPED, {"stop": ends.REPLACED, "newer_commit": True}),
+    ):
+        assert of_check(ended, actions_trouble=True, **given) == of_check(ended, **given), (ended, given)
 
 
 def test_a_check_not_yet_started_again_at_this_commit_is_started_again():
@@ -244,6 +262,18 @@ def test_a_check_stopped_while_github_actions_is_down_waits_for_it_and_goes_back
         assert (decision.owner, decision.system, decision.moves) == ("outside", "github_actions", ()), level
     back = decide(dataclasses.replace(down, outside="", after_outside=True))
     assert (back.owner, back.action, back.kind) == ("supervisor", "review", "retry_after_outside_review")
+
+
+def test_a_check_stuck_while_github_actions_has_trouble_waits_and_goes_back_once_the_trouble_ends():
+    """It used its start at this commit, so another try now would only use up the task's own."""
+    stuck = _parked(failures.CHECKS_STOPPED_OUTSIDE, failure=failures.TRANSIENT, lift=failures.WAIT)
+    for level, due, left in itertools.product(LEVELS, (True, False), (True, False)):
+        facts = dataclasses.replace(stuck, autonomy=level, retry_due=due, drives_left=left)
+        found = decide(dataclasses.replace(facts, trouble="github_actions"))
+        assert (found.owner, found.system, found.ask, found.moves) == ("outside", "github_actions", "", ()), level
+        # It came back since the stop, and has trouble again: the one more try is the task's.
+        back = decide(dataclasses.replace(facts, autonomy="full", trouble="github_actions", after_outside=True))
+        assert (back.action, back.kind) == ("review", "retry_after_outside_review")
 
 
 def test_the_model_that_reads_an_unknown_failure_is_never_asked_about_a_check_that_stopped():

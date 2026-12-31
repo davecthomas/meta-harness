@@ -20,7 +20,7 @@ import { SplitNote } from "./SplitNote";
 import { NeedButton } from "./needActions";
 import type { ServerNeed } from "../overview/needsYou";
 import { originals } from "./splits";
-import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../../components/Outside";
+import { heldBy, systemName, useHolding, waitsWords, WaitsOnOutside } from "../../components/Outside";
 import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
@@ -460,9 +460,9 @@ export function GoalGraph(props: GraphProps) {
 
 function Graph(props: GraphProps) {
   const need = servedNeed(props.needs ?? []);
-  const down = useOutside();
+  const holding = useHolding();
   const held: HeldOf = (issue) => heldBy(issue, props.tasks);
-  const waitsOn = (issue: IssueProgress) => (held(issue) ? waitsWords(systemName(held(issue)!, down)) : "");
+  const waitsOn = (issue: IssueProgress) => (held(issue) ? waitsWords(systemName(held(issue)!, holding)) : "");
   const { column, depth } = layout(props.issues);
   const byRef = new Map(props.issues.map((i) => [i.ref, i]));
   const waits = props.issues.some((i) => i.depends_on.some((d) => byRef.has(d)));

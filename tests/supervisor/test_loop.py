@@ -15,7 +15,7 @@ import starts
 from temporalio.service import RPCError, RPCStatusCode
 
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
-from meta_harness import db, migrations, remote
+from meta_harness import db, migrations, outside, remote
 from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError, PullRequest
@@ -1021,7 +1021,7 @@ async def test_required_checks_github_never_started_are_waited_out_in_an_outage_
             "waits_on_outside",
             "github_actions",
         )
-        assert outage["reason"].startswith("GitHub Actions is having an outage") and not outage["ask"]
+        assert outage["reason"] == outside.waits("github_actions") and not outage["ask"]
     assert host.restarted == [] and tasks.driven == []
 
     down["now"] = False
@@ -1044,6 +1044,70 @@ async def test_required_checks_github_never_started_are_waited_out_in_an_outage_
     assert asked["moves"][0] == "restart_checks" and "pull request #903" in asked["ask"]
     assert "console, control-plane, e2e, harness-pi, image-checks" in asked["ask"]
     assert not asked["ask"].startswith("Open") and "approv" not in asked["ask"]
+
+
+async def test_required_checks_that_never_start_during_actions_trouble_wait_and_restart_once_more_after_it(world):
+    """GitHub reports trouble, not an outage: the checks are restarted as usual, then wait for Actions, and nobody is
+    asked. A restart made into the trouble does not count once Actions is back."""
+    _, tasks, events, workflows, host = world
+    now = {"actions": outside.State("github_actions", trouble=True, since=0.0)}
+
+    async def health() -> outside.Health:
+        return outside.Health(github_actions=now["actions"])
+
+    supervisor = Supervisor(tasks, events, workflows, host, health=health)
+    goal_id = _auto_merge_goal()
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET autonomy = 'standard' WHERE id = %s", (goal_id,))
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/904", goal_id=goal_id)
+    host.pulls = {904: "open"}
+    host.raw = {904: {"mergeable": True, "mergeable_state": "blocked", "base": {"ref": "main"}}}
+    host.checks = {904: [CheckRun("GitGuardian Security Checks", "completed", PASSED, "")]}
+    host.required = {"main": ["console"]}
+    start = datetime.now(UTC)
+
+    await supervisor.pass_once(start)
+    assert _standing(task["id"])["situation"] == "checks_missing_waiting"
+    await supervisor.pass_once(start + timedelta(minutes=20))
+    assert host.restarted == [904]
+    for minutes in (21, 60, 300):
+        await supervisor.pass_once(start + timedelta(minutes=minutes))
+        waits = _standing(task["id"])
+        assert (waits["owner"], waits["system"]) == ("outside", "github_actions") and not waits["ask"], minutes
+    assert host.restarted == [904], "one restart while the trouble lasts"
+
+    back = start + timedelta(minutes=301)
+    now["actions"] = outside.State("github_actions", recovered_at=back.timestamp())
+    await supervisor.pass_once(back + timedelta(minutes=1))
+    await supervisor.pass_once(back + timedelta(minutes=25))
+    assert host.restarted == [904, 904], "once more now that Actions is back"
+
+
+async def test_a_ready_tasks_failed_check_waits_out_a_partial_outage_and_goes_back_once_it_is_over(world):
+    """The failure may be GitHub's, so the task is not sent back into the outage and uses none of its tries."""
+    _, tasks, events, workflows, host = world
+    now = {"actions": outside.State("github_actions", trouble=True, partial=True, since=0.0)}
+
+    async def health() -> outside.Health:
+        return outside.Health(github_actions=now["actions"])
+
+    supervisor = Supervisor(tasks, events, workflows, host, health=health)
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/905", goal_id=_auto_merge_goal())
+    host.pulls = {905: "open"}
+    host.raw = {905: {"mergeable": True, "mergeable_state": "unstable", "base": {"ref": "main"}}}
+    host.checks = {905: [CheckRun("console", "completed", FAILED, "")]}
+    start = datetime.now(UTC)
+
+    for minutes in (0, 60):
+        await supervisor.pass_once(start + timedelta(minutes=minutes))
+        waits = _standing(task["id"])
+        assert (waits["owner"], waits["system"]) == ("outside", "github_actions") and not waits["ask"], minutes
+    assert tasks.driven == []
+
+    back = start + timedelta(minutes=61)
+    now["actions"] = outside.State("github_actions", recovered_at=back.timestamp())
+    await supervisor.pass_once(back + timedelta(minutes=1))
+    assert [(t, a) for t, a, _, _ in tasks.driven] == [(task["id"], "review")]
 
 
 async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):
