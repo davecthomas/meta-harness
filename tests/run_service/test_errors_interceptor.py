@@ -8,14 +8,17 @@ activity as one problem. These drive the interceptor with a fake next intercepto
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError, CancelledError
 
 from meta_harness import errors, problems
+from meta_harness.events import problem
 from meta_harness.run_service import errors_interceptor
 
 TASK = "t-0123456789ab"
@@ -36,7 +39,9 @@ class _Next:
 def _info(attempt: int = 1, most: int = 5, policy: RetryPolicy | None = None) -> SimpleNamespace:
     return SimpleNamespace(
         activity_type="run_task",
+        activity_id="57",
         workflow_id=TASK,
+        workflow_run_id="first-execution",
         attempt=attempt,
         retry_policy=policy or RetryPolicy(maximum_attempts=most),
     )
@@ -104,6 +109,43 @@ async def test_a_family_error_keeps_its_kind_s_mark_and_leaves_as_its_applicatio
     assert problems.reportable(record) is True
 
 
+async def test_the_activity_and_its_report_name_the_same_final_operation(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    info = _info(attempt=5)
+    with pytest.raises(ApplicationError) as raised:
+        await _run(monkeypatch, errors.Fault("No result."), info)
+    [record] = _loud(caplog)
+    failure = raised.value.details[0]["health_failure"]
+    assert failure["final_attempt"] == 5
+    emit = Mock()
+    reporter = problems.Reporter("run service", emit)
+    reporter.emit(record)
+    reporter.emit(record)
+    assert emit.call_count == 2
+    payload = emit.call_args.args[1]
+    assert payload["failure"] == failure
+    assert payload["count"] == 1
+    assert payload["observation_id"] == failure["failure_id"] == emit.call_args.kwargs["event_id"]
+    assert emit.call_args_list[0].kwargs["event_id"] == emit.call_args_list[1].kwargs["event_id"]
+    assert problem.interval(payload, datetime.now(UTC), "worker") is not None
+
+
+async def test_only_a_new_execution_gets_a_new_failure_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ApplicationError) as first:
+        await _run(monkeypatch, errors.SettingError("No key."), _info())
+    with pytest.raises(ApplicationError) as repeated:
+        await _run(monkeypatch, errors.SettingError("Still no key."), _info(attempt=2))
+    changed = _info()
+    changed.workflow_run_id = "after-restart"
+    with pytest.raises(ApplicationError) as restarted:
+        await _run(monkeypatch, errors.SettingError("No key."), changed)
+    original = first.value.details[0]["health_failure"]
+    assert repeated.value.details[0]["health_failure"]["failure_id"] == original["failure_id"]
+    assert restarted.value.details[0]["health_failure"]["failure_id"] != original["failure_id"]
+    assert restarted.value.details[0]["health_failure"]["scoped_key"] == original["scoped_key"]
+
+
 async def test_a_person_s_refusal_that_stops_an_activity_keeps_its_mark_and_is_not_reported(monkeypatch, caplog):
     err = errors.YoursToFix("The goal names no repo.")
     with pytest.raises(ApplicationError) as raised:
@@ -112,6 +154,7 @@ async def test_a_person_s_refusal_that_stops_an_activity_keeps_its_mark_and_is_n
     [record] = _loud(caplog)
     assert record.levelno == logging.ERROR and TASK in record.getMessage()
     assert not hasattr(record, "problem")
+    assert not raised.value.details
     assert problems.mark(record) == problems.PERSON
     assert problems.reportable(record) is False
 

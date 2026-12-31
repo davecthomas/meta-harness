@@ -423,9 +423,8 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
             # Caught up: every event that has settled is read.
             through = now - SETTLED
             break
-        through = max((at for _, at in settled if at is not None), default=through)
     if through is not None:
-        # How far the sightings are read: a fix is verified only once its quiet day is (health/verifying.py).
+        # A full page cannot establish a boundary: a later position may hold an earlier occurrence.
         conn.execute(
             "UPDATE planner.health_cursor SET read_through = GREATEST(COALESCE(read_through, %s), %s) WHERE id = 1",
             (through, through),
@@ -434,9 +433,9 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
 
 
 def read_through(conn: psycopg.Connection) -> datetime | None:
-    """The time up to which service_problem events have been read into sightings; None before the first read."""
+    """Leave room for the reporter's last batch before verification counts a quiet day."""
     row = conn.execute("SELECT read_through FROM planner.health_cursor WHERE id = 1").fetchone()
-    return row[0] if row else None
+    return row[0] - timedelta(seconds=problems.REPORT_SECONDS) if row and row[0] else None
 
 
 def _sightings(conn: psycopg.Connection, since: datetime, only: str | None = None) -> dict[str, list[rules.Sighting]]:

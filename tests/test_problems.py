@@ -1,13 +1,17 @@
 """A service's errors reach the sysadmin as something that needs them (meta_harness/problems.py)."""
 
+import asyncio
 import logging
 import time
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import jsonschema
+import pytest
 
-from meta_harness import problems, remote
-from meta_harness.events import types
+from meta_harness import cli, passes, problems, remote
+from meta_harness.events import problem, store, types
 
 
 def _reporter(clock=None):
@@ -100,7 +104,16 @@ class Log:
 
     def emit(self, kind: str, payload: dict, **fields: object) -> None:
         at = datetime.fromtimestamp(self.wall[0], UTC).isoformat()
-        self.events.append({"position": len(self.events) + 1, "event_type": kind, "payload": payload, "time_utc": at})
+        self.events.append(
+            {
+                "position": len(self.events) + 1,
+                "event_type": kind,
+                "payload": payload,
+                "time_utc": at,
+                "source": payload["source_id"],
+                **fields,
+            }
+        )
 
     def read(self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str):
         since = datetime.fromisoformat(filters["since"]) if "since" in filters else None
@@ -117,7 +130,10 @@ class Log:
         return True
 
     def sent(self) -> list[dict]:
-        return [e["payload"] for e in self.events]
+        return [e["payload"] for e in self.events if e["event_type"] == problems.EVENT]
+
+    def intervals(self) -> list[dict]:
+        return [e["payload"] for e in self.events if e["event_type"] == problem.INTERVAL]
 
 
 def _restarted(log: Log, clock: list[float], wall: list[float], service: str = "planner") -> problems.Reporter:
@@ -169,18 +185,27 @@ def test_closing_a_reporter_sends_what_it_held_so_a_deploy_loses_no_count():
         reporter.emit(_record(logging.WARNING, "task %s could not be read", f"t-00000000000{n}"))
     assert len(log.events) == 1
 
+    wall[0] += 3 * 86400
     reporter.close()
 
     assert len(log.events) == 2, "one event for what the problem held"
     held = log.sent()[1]
     assert held["count"] == 2 and held["named"] == ["t-000000000001", "t-000000000002"]
     assert held["held_since"].startswith("1970-01-12T13:47:40")
+    assert held["first_at"] == held["held_since"]
+    assert held["last_at"] == "1970-01-12T13:48:40+00:00"
+    assert held["earlier_named"] == ["t-000000000001"] and held["last_named"] == ["t-000000000002"]
+    assert held["observation_id"] == log.events[1]["event_id"] != log.events[0]["event_id"]
+    assert held["source_id"] == log.sent()[0]["source_id"] == "planner"
     assert held["signature"] == log.sent()[0]["signature"] and held["level"] == "WARNING"
     jsonschema.validate(held, types.by_key()[(problems.EVENT, problems.VERSION)].json_schema)
     assert log.flushed == 1, "it is sent before the process ends"
 
     reporter.close()
     assert len(log.events) == 2, "closing again sends nothing more"
+    assert problems.recent(log, now=wall[0]) == []
+    _restarted(log, clock, wall).emit(_record(logging.WARNING, "task %s could not be read", "t-000000000003"))
+    assert len(log.events) == 3, "a delayed shutdown delivery does not start a fresh hold"
 
 
 def test_a_reporter_whose_event_read_fails_starts_empty_and_still_sends():
@@ -193,6 +218,132 @@ def test_a_reporter_whose_event_read_fails_starts_empty_and_still_sends():
     reporter.emit(_record(logging.ERROR, "could not read %s", "g-1"))
 
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize("lead", [False, True])
+async def test_each_scheduler_copy_reports_pending_records_every_minute(
+    monkeypatch: pytest.MonkeyPatch, lead: bool
+) -> None:
+    from meta_harness.scheduler.service import create_app
+
+    clock, wall = [0.0], [1_000_000.0]
+    log = Log(wall)
+    reporter = _restarted(log, clock, wall, "scheduler")
+    monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
+    every = Mock(return_value=None)
+    monkeypatch.setattr(passes, "every", every)
+    monkeypatch.setattr(passes, "_bids", AsyncMock())
+    app = create_app(Mock(), interval=0, operator_keys={}, service_keys={}, lead=lead)
+    cli._served(app)
+    async with app.router.lifespan_context(app):
+        every.assert_called_once()
+        name, seconds, turn = every.call_args.args
+        assert (name, seconds) == ("problem reports", 60)
+        assert every.call_args.kwargs["everywhere"] and every.call_args.kwargs["why"]
+        reporter.emit(_record(logging.ERROR, "failed %s", "first"))
+        clock[0], wall[0] = 15, 1_000_015
+        reporter.emit(_record(logging.ERROR, "failed %s", "second"))
+        clock[0], wall[0] = 60, 1_000_060
+        await turn()
+        await turn()
+        assert [p["count"] for p in log.sent()] == [1, 1]
+        assert log.sent()[1]["last_at"] == datetime.fromtimestamp(1_000_015, UTC).isoformat()
+        assert log.flushed == 0
+        clock[0], wall[0] = 3600, 1_003_600
+        reporter.emit(_record(logging.ERROR, "failed %s", "third"))
+        assert [p["count"] for p in log.sent()] == [1, 1, 1], "the timer did not extend the hourly hold"
+        reporter.emit(_record(logging.ERROR, "failed %s", "held at stop"))
+    assert log.sent()[-1]["message"] == "failed held at stop"
+    assert reporter not in logging.getLogger().handlers
+    assert log.flushed == 1
+    reporter.close()
+    assert len(log.sent()) == 4 and log.flushed == 1
+    started, busy, idle, stopped = log.intervals()
+    assert started["observations"] == idle["observations"] == []
+    assert busy["since"] == started["through"] and busy["through"] == idle["since"]
+    assert set(busy["observations"]) == {log.sent()[0]["observation_id"], log.sent()[1]["observation_id"]}
+    assert stopped["stopped"] and not stopped["incomplete"]
+    assert stopped["process_id"] == started["process_id"]
+    assert set(stopped["observations"]) == {log.sent()[2]["observation_id"], log.sent()[3]["observation_id"]}
+    store.validate(store.NewEvent(uuid.uuid4(), problem.INTERVAL, 1, datetime.now(UTC), "scheduler", payload=busy))
+
+
+async def test_interval_overflow_records_a_gap_and_a_restart_has_a_new_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wall = [1_000_000.0]
+    log = Log(wall)
+    reporter = _restarted(log, [0.0], wall)
+    monkeypatch.setattr(problem, "MAX_RECEIPTS", 1)
+    reporter.emit(_record(logging.ERROR, "first"))
+    reporter.emit(_record(logging.ERROR, "another"))
+    await reporter.report()
+    reporter.close()
+    restarted = _restarted(log, [0.0], wall)
+    await restarted.report()
+    busy, stopped, started = log.intervals()
+    assert len(log.sent()) == 2
+    assert busy["incomplete"] and len(busy["observations"]) == 1
+    assert stopped["stopped"] and stopped["process_id"] != started["process_id"]
+    assert not started["incomplete"]
+    restarted.close()
+
+
+async def test_worker_flushes_records_logged_while_temporal_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    from meta_harness.run_service import worker
+
+    wall = [1_000_000.0]
+    log = Log(wall)
+    reporter = _restarted(log, [0.0], wall, "run service")
+    monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
+    monkeypatch.setattr(worker, "_configure_logging", lambda: None)
+    monkeypatch.setattr(worker.routing, "validate", lambda: [])
+    monkeypatch.setattr(worker, "events", Mock())
+    monkeypatch.setattr(worker.fallback, "install_resend", lambda send: None)
+    monkeypatch.setattr(worker.Client, "connect", AsyncMock())
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", lambda sig, stop: stop())
+    monkeypatch.setattr(passes, "every", Mock(return_value=None))
+    running = MagicMock()
+    running.__aenter__.side_effect = lambda: reporter.emit(_record(logging.ERROR, "failed %s", "first"))
+    running.__aexit__.side_effect = lambda *exc: reporter.emit(_record(logging.ERROR, "failed %s", "at stop"))
+    monkeypatch.setattr(worker, "Worker", Mock(return_value=running))
+
+    await worker.main()
+
+    assert [p["message"] for p in log.sent() if p["logger"] == "meta_harness.planner"] == [
+        "failed first",
+        "failed at stop",
+    ]
+    assert log.flushed == 1
+
+
+def test_a_busy_batch_stays_bounded_and_starts_the_next_one_with_fresh_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(problems, "BATCH_RECORDS", 2)
+    reporter, sent, _ = _reporter()
+    reporter.emit(_record(logging.ERROR, "failed %s", "first"))
+    reporter.emit(_record(logging.ERROR, "failed %s", "t-111111111111"))
+    reporter.emit(_record(logging.ERROR, "failed %s", "t-111111111111"))
+    assert [p["count"] for p in sent] == [1, 2]
+    assert sent[1]["earlier_named"] == sent[1]["last_named"] == ["t-111111111111"]
+    reporter.emit(_record(logging.ERROR, "failed %s", "t-222222222222"))
+    reporter.close()
+    assert sent[2]["named"] == ["t-222222222222"]
+    assert len({p["observation_id"] for p in sent}) == 3
+
+
+def test_out_of_order_records_keep_creation_times_and_the_newest_message() -> None:
+    reporter, sent, _ = _reporter()
+    reporter.emit(_record(logging.ERROR, "failed %s", "first"))
+    newer = _record(logging.ERROR, "failed %s", "t-222222222222")
+    older = _record(logging.ERROR, "failed %s", "t-111111111111")
+    newer.created, older.created = 200, 100
+    reporter.emit(newer)
+    reporter.emit(older)
+    reporter.close()
+    held = sent[1]
+    assert held["first_at"] == datetime.fromtimestamp(100, UTC).isoformat()
+    assert held["last_at"] == datetime.fromtimestamp(200, UTC).isoformat()
+    assert held["last_named"] == ["t-222222222222"] and held["message"] == newer.getMessage()
 
 
 def test_installing_again_sends_what_the_first_reporter_held():
@@ -273,7 +424,8 @@ def test_version_2_says_where_it_was_logged_its_mark_and_the_tasks_and_goals_it_
     reporter.emit(record)
 
     payload, fields = sent[0]
-    assert fields["schema_version"] == problems.VERSION == 6
+    assert fields["schema_version"] == problems.VERSION == 7
+    assert payload["first_at"] == payload["last_at"]
     assert "frames" not in payload, "a record that carries no exception names no frames"
     assert payload["logger"] == "meta_harness.planner"
     assert (payload["path"], payload["line"]) == ("src/meta_harness/planner/updates.py", 42)
@@ -303,6 +455,60 @@ def test_a_held_hour_sends_every_id_it_named_and_when_it_began():
     held = sent[1]
     assert held["count"] == 3 and held["named"] == ["t-000000000001", "t-000000000002", "t-000000000009"]
     assert held["held_since"].startswith("1970-01-12T13:47:40")
+    assert held["earlier_named"] == ["t-000000000001", "t-000000000002"]
+    assert held["last_named"] == ["t-000000000009"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"count": 0},
+        {"count": problems.BATCH_RECORDS + 1},
+        {"count": True},
+        {"count": 1.5},
+        {"observation_id": "bad"},
+        {"source_id": "tasks"},
+        {"signature": " "},
+        {"last_at": "2026-02-30T00:00:00Z"},
+        {"first_at": "2026-01-01T01:00:00"},
+        {"first_at": "2026-01-01T01:00:00Z", "count": 2},
+        {"last_at": "2026-01-01T02:00:00Z", "count": 2},
+        {"last_at": "2026-01-01T00:01:00Z"},
+        {"last_named": ["t-000000000001"]},
+    ],
+)
+def test_the_event_service_validates_new_observations_beside_old_reports(change: dict) -> None:
+    when = datetime(2026, 1, 1, tzinfo=UTC)
+    wall = [when.timestamp()]
+    log = Log(wall)
+    _restarted(log, [0.0], wall, "run service").emit(_record(logging.ERROR, "failed"))
+    [payload] = log.sent()
+    assert payload["source_id"] == "worker"
+    event = store.NewEvent(uuid.uuid4(), problems.EVENT, 7, when + timedelta(minutes=5), "worker", payload=payload)
+    store.validate(event)
+    event.payload = {**payload, **change}
+    with pytest.raises(store.RejectedEvent):
+        store.validate(event)
+
+
+def test_a_version_6_writer_still_needs_no_observation_fields() -> None:
+    payload = dict(
+        service="tasks",
+        level="ERROR",
+        signature="sig",
+        template_signature="tmpl",
+        logger="l",
+        message="failed",
+        count=1,
+        named=[],
+        path="p",
+        line=1,
+    )
+    event = store.NewEvent(uuid.uuid4(), problems.EVENT, 6, datetime.now(UTC), "tasks", payload=payload)
+    store.validate(event)
+    event.schema_version = 7
+    with pytest.raises(store.RejectedEvent):
+        store.validate(event)
 
 
 def test_two_files_logging_the_same_words_under_one_logger_are_two_problems():

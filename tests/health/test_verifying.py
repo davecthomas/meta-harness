@@ -392,12 +392,32 @@ def test_a_fix_under_way_outlives_its_problems_quiet_week(conn) -> None:
 
 
 def test_the_ingest_says_how_far_the_sightings_are_read(conn) -> None:
+    from meta_harness import problems
     from .test_store import Events as Reported
     from .test_store import problem
 
     conn.execute("UPDATE planner.health_cursor SET read_through = NULL")
     store.ingest(conn, Reported([problem(1, 3)]), NOW)
-    assert store.read_through(conn) == NOW - store.SETTLED
+    assert store.read_through(conn) == NOW - store.SETTLED - timedelta(seconds=problems.REPORT_SECONDS)
+
+
+def test_a_failure_in_the_last_batch_cannot_let_verification_close_the_issue(conn) -> None:
+    from .test_store import Events as Reported
+    from .test_store import batch
+
+    deadline = NOW - timedelta(seconds=65)
+    deployed = deadline - timedelta(days=1)
+    _merged(conn, "a" * 24, deployed_at=deployed, deploy_check="Deploy")
+    occurred = deadline - timedelta(seconds=5)
+    report = batch(1, 1, occurred, occurred)
+    report["time_utc"] = (deadline + timedelta(seconds=30)).isoformat()
+    conn.execute("UPDATE planner.health_cursor SET position = 0, read_through = NULL")
+    tracker = Tracker(state="open")
+    assert store.ingest(conn, Reported([report]), NOW) == 0
+    _advance(tracker, Events(), Host())
+    assert _row(conn, "a" * 24)["state"] == rules.FIX_MERGED and tracker.moves == []
+    assert store.ingest(conn, Reported([report]), NOW + timedelta(minutes=1)) == 1
+    assert store.seen_after(conn, "a" * 24, deployed)[0].at == occurred
 
 
 def test_the_state_rules_leave_a_fixs_states_to_verification() -> None:

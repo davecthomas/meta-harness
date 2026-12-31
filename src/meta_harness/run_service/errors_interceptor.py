@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import asdict
 from typing import Any
 
 from temporalio import activity
@@ -24,6 +25,7 @@ from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.worker import ActivityInboundInterceptor, ExecuteActivityInput, Interceptor
 
 from meta_harness import errors
+from meta_harness.run_service import health_failure
 
 log = logging.getLogger("meta_harness.run_service")
 
@@ -32,11 +34,12 @@ NOT_RETRIED = "a retry cannot help this error"
 NO_TRIES_LEFT = "it used every try"
 
 
-def as_activity(err: errors.MuxxyError) -> ApplicationError:
+def as_activity(err: errors.MuxxyError, failure: dict[str, Any] | None = None) -> ApplicationError:
     """The failure an activity ends with for an error of the family: its text, its type as histories know it, the
     facts the task's stop keeps (workflows._error_facts), and no retry for a kind that a retry cannot help."""
     err = errors.deciding(err)  # type: ignore[assignment]
-    details = [err.facts] if err.facts else []
+    facts = {**err.facts, "health_failure": failure} if failure else err.facts
+    details = [facts] if facts else []
     return ApplicationError(str(err), *details, type=err.code(), non_retryable=err.retried is False)
 
 
@@ -53,7 +56,7 @@ def _never_retried(leaving: BaseException, info: activity.Info) -> bool:
     return bool(policy and sent.type and sent.type in (policy.non_retryable_error_types or ()))
 
 
-def _report(err: Exception, leaving: BaseException, info: activity.Info) -> None:
+def _report(err: Exception, leaving: BaseException, info: activity.Info) -> dict[str, Any] | None:
     """Log one failed attempt of `err`, which leaves the activity as `leaving`: a warning when the SDK tries it
     again, an error when it was the last."""
     most = info.retry_policy.maximum_attempts if info.retry_policy else 0
@@ -69,20 +72,27 @@ def _report(err: Exception, leaving: BaseException, info: activity.Info) -> None
             info.activity_type, task, tries, type(err).__name__, err,
             extra={"problem": "work"},
         )  # fmt: skip
-        return
+        return None
+    failure = None
+    if info.workflow_run_id and info.activity_id and not isinstance(errors.deciding(err), errors.YoursToFix):
+        cause = getattr(leaving, "type", None) or type(leaving).__name__
+        link = health_failure.Failure.of(info.workflow_run_id, info.activity_id, info.activity_type, cause)
+        failure = {**asdict(link), "final_attempt": info.attempt}
     if isinstance(err, errors.MuxxyError):
         # No mark of its own: the family's error it carries marks it (errors.problem_of), so a person's refusal
         # stays theirs and never reaches System health.
         log.error(
             "Activity %s for %s stopped on try %s, since %s: %s: %s",
             info.activity_type, task, tries, reason, type(err).__name__, err,
+            extra={"health_failure": failure},
         )  # fmt: skip
-        return
+        return failure
     log.error(
         "Activity %s for %s failed on try %s and stops, since %s: %s: %s",
         info.activity_type, task, tries, reason, type(err).__name__, err,
-        extra={"problem": "work"},
+        extra={"problem": "work", "health_failure": failure},
     )  # fmt: skip
+    return failure
 
 
 class _Inbound(ActivityInboundInterceptor):
@@ -93,7 +103,8 @@ class _Inbound(ActivityInboundInterceptor):
             raise
         except errors.MuxxyError as err:
             leaving = as_activity(err)
-            _report(err, leaving, activity.info())
+            if failure := _report(err, leaving, activity.info()):
+                leaving = as_activity(err, failure)
             raise leaving from err
         except Exception as err:
             _report(err, err, activity.info())

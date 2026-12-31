@@ -2,15 +2,21 @@
 deploy restarts each service, and uvicorn answers a request still running after its grace with a 500."""
 
 import asyncio
+import logging
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import httpx
 import uvicorn
 from fastapi import FastAPI
 
-from meta_harness import inbound, retrying
+from meta_harness import cli, inbound, passes, problems, retrying
 
 
 def _free_port() -> int:
@@ -70,3 +76,33 @@ def test_every_service_is_served_with_its_stop_answered():
     assert cli.count("    _run(") == 6, (
         "the event, task and planner services, the edge, the sandbox agent and the scheduler"
     )
+
+
+def test_uvicorn_flushes_the_edge_before_it_raises_sigterm_again() -> None:
+    """A child runs the real signal handler: neither an atexit hook nor a finally around serve can save it."""
+    stopped = subprocess.run([sys.executable, __file__], capture_output=True, text=True, timeout=20)
+    assert stopped.returncode == -signal.SIGTERM, stopped.stderr
+    assert stopped.stdout.splitlines() == ["failure first", "failure at shutdown", "flushed"]
+
+
+if __name__ == "__main__":
+    # No requests or background timer: the last log line comes from the app's own teardown.
+    problems.install(
+        "console",
+        lambda kind, payload, **fields: print(payload["message"], flush=True),
+        flush=lambda timeout: print("flushed", flush=True),
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        logging.warning("failure %s", "first")
+        yield
+        assert not passes.statuses()
+        logging.warning("failure %s", "at shutdown")
+
+    class Stopping(uvicorn.Server):
+        async def main_loop(self) -> None:
+            signal.raise_signal(signal.SIGTERM)
+
+    uvicorn.Server = Stopping
+    cli._run(FastAPI(lifespan=lifespan), "127.0.0.1", 0, None)

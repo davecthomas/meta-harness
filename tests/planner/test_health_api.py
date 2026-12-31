@@ -137,6 +137,30 @@ def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_a
     assert found["summaries_wait"] == {"why": "", "config": ""}
 
 
+def test_the_health_page_and_preview_ignore_deploy_noise_for_priority_but_keep_history(client: TestClient) -> None:
+    # The seeded problem spans two hours ago through one hour ago. Only the last record is outside the restart.
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at) "
+            "SELECT 'mixed', 'abc', first_seen, first_seen + interval '1 minute' "
+            "FROM planner.health_problem WHERE signature = 'sig-err'"
+        )
+        conn.execute("UPDATE planner.health_sighting SET count = 1 WHERE signature = 'sig-err'")
+        conn.execute(
+            "INSERT INTO planner.health_sighting (signature, position, at, service, level, count) "
+            "SELECT signature, -1, first_seen, service, level, 19 FROM planner.health_problem WHERE signature = 'sig-err'"
+        )
+        store.refresh(conn)
+
+    page = client.get("/v1/sysadmin/health", headers=ROOT).json()
+    row = next(p for p in page["problems"] if p["signature"] == "sig-err")
+    assert (row["priority"], row["counts"]["day"]) == (rules.NORMAL, 20)
+    preview = "/v1/sysadmin/health-preview?spread=3&hours=6&per_day="
+    assert client.get(preview + "2", headers=ROOT).json()["high"] == []
+    [high] = client.get(preview + "1", headers=ROOT).json()["high"]
+    assert (high["signature"], high["high_now"]) == ("sig-err", False)
+
+
 def test_the_page_finds_a_problem_by_the_titles_of_what_it_names(client: TestClient) -> None:
     goal, task = "g-" + uuid.uuid4().hex[:12], "t-" + uuid.uuid4().hex[:12]
     with db.connect(autocommit=True) as conn:

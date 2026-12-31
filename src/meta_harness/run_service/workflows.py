@@ -114,6 +114,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError, TimeoutError
 
 with workflow.unsafe.imports_passed_through():
+    from meta_harness.run_service import health_failure
     from meta_harness.said import capped, happened, kind_text, stopped_facts
     from meta_harness.run_service.document_fix import HELD_WORDS
     from meta_harness.run_service.activities import (
@@ -209,6 +210,7 @@ with workflow.unsafe.imports_passed_through():
         Candidate,
         PublishedRecord,
         RouteRecord,
+        StatusReceipt,
         TaskStatusRequest,
         HarnessRequest,
         HarnessResult,
@@ -496,6 +498,7 @@ class RunTask:
         self._slot_said = False
         self._slot_saying = False
         self._status_said = _Said("")
+        self._status_revision: int | None = None
         # Each run from when it is named until _try returns: "" until its run_harness starts, then its kind (only a
         # coding or fix run pauses). A message for one of them waits for its harness server to take it; a message
         # for any other run is for one that ended. Data only: set where the run starts and ends.
@@ -759,12 +762,16 @@ class RunTask:
                 await self._end_canceled()
             else:
                 kind, facts = _error_kind(err.cause or err)
-                self._log_failed(kind, err.cause or err)
+                facts["_health_failure"] = health_failure.from_activity(workflow.info().run_id, err)
+                self._log_failed(kind, err.cause or err, facts["_health_failure"])
                 await self._task_status("failed", capped(str(err.cause or err)), kind=kind, facts=facts)
             raise
         except ApplicationError as err:
             kind, facts = self._why or _error_kind(err)
-            self._log_failed(kind, err)
+            if not _own_outcome(kind) and "_health_failure" not in facts:
+                failure = health_failure.Failure.of(workflow.info().run_id, f"workflow:{kind}", kind, err.type or kind)
+                facts = {**facts, "_health_failure": vars(failure)}
+            self._log_failed(kind, err, facts.get("_health_failure"))
             await self._task_status("failed", capped(str(err)), kind=kind, facts=facts)
             raise
         pr_url = result.published.pr_url if result.published else ""
@@ -976,12 +983,13 @@ class RunTask:
     async def _hold(self, waiting: bool, reason: str, on: str) -> None:
         """Marks the running task as waiting on an operator (for budget, or for its review), or as waiting no
         longer, with why."""
-        await self._activity(
+        receipt = await self._activity(
             budget_hold,
-            BudgetHold(task_id=self._task_id, waiting=waiting, reason=reason, on=on),
+            BudgetHold(task_id=self._task_id, waiting=waiting, reason=reason, on=on, attempt=self._task_attempt),
             start_to_close_timeout=TASK_API_TIMEOUT,
             retry_policy=TASK_API_RETRY,
         )
+        self._remember_status(receipt)
         self._status_said = _Said(reason)
 
     async def _hold_paused(self, pr_url: str = "") -> None:
@@ -1143,7 +1151,7 @@ class RunTask:
         run = run_id or self._current_run_id
         return f"task {task} run {run}" if run else f"task {task}"
 
-    def _log_failed(self, kind: str, said: object) -> None:
+    def _log_failed(self, kind: str, said: object, failure: dict | None = None) -> None:
         """Logs a failed run under the line for its kind. A run that failed on its own work is the task's state:
         INFO, and no System health problem. The other two are Muxxy's errors. A problem's mark is its newest
         sighting's, so each of those has its own words, which makes it its own problem."""
@@ -1151,22 +1159,39 @@ class RunTask:
             workflow.logger.info("%s failed: %s", self._where(), said)
         elif kind == UNKNOWN_ERROR:
             # An error none of the run's kinds names: Muxxy's own code did not expect it.
-            workflow.logger.error("%s failed unexpectedly: %s", self._where(), said, extra={"problem": "defect"})
+            workflow.logger.error(
+                "%s failed unexpectedly: %s",
+                self._where(),
+                said,
+                extra={"problem": "defect", "health_failure": failure},
+            )
         else:
             # A system the run needs was down: Muxxy waits it out.
-            workflow.logger.error("%s could not run: %s", self._where(), said, extra={"problem": "outside"})
+            workflow.logger.error(
+                "%s could not run: %s", self._where(), said, extra={"problem": "outside", "health_failure": failure}
+            )
 
     async def _task_status(
         self, status: str, reason: str, pr_url: str = "", *, kind: str, facts: dict | None = None
     ) -> None:
         """Moves the task, with the kind of change and its facts (said.py KINDS) beside the reason for the log."""
-        self._status_said = _Said(reason, pr_url, kind, {**_pr_facts(pr_url), **(facts or {})})
-        await self._set_status(status, self._status_said, TASK_API_RETRY)
+        details = {**_pr_facts(pr_url), **(facts or {})}
+        failure = details.pop("_health_failure", None)
+        self._status_said = _Said(reason, pr_url, kind, details)
+        await self._set_status(status, self._status_said, TASK_API_RETRY, failure=failure)
 
-    async def _set_status(self, status: str, said: "_Said", retry: RetryPolicy, waiting_on: str | None = None) -> None:
+    async def _set_status(
+        self,
+        status: str,
+        said: "_Said",
+        retry: RetryPolicy,
+        waiting_on: str | None = None,
+        *,
+        failure: dict | None = None,
+    ) -> None:
         """Writes the task's status. waiting_on: what it waits on from now, "" for nothing, None to leave that."""
         head, work = (self._loop.head, self._loop.work) if self._loop is not None else self._closed_at
-        await self._activity(
+        result = await self._activity(
             set_task_status,
             TaskStatusRequest(
                 task_id=self._task_id,
@@ -1178,10 +1203,35 @@ class RunTask:
                 waiting_on=waiting_on,
                 pull_head=head,
                 work_sha=work,
+                health_failure=failure,
+                status_revision=self._status_revision,
+                attempt=self._task_attempt,
             ),
             start_to_close_timeout=TASK_API_TIMEOUT,
             retry_policy=retry,
         )
+        self._remember_status(result)
+
+    @property
+    def _task_attempt(self) -> int | None:
+        return self._origin.retries if self._origin is not None else None
+
+    def _remember_status(self, result: StatusReceipt | str | None) -> None:
+        """An older worker returns no revision. Never reuse a revision from before that write."""
+        if not isinstance(result, StatusReceipt) or result.attempt != self._task_attempt:
+            self._status_revision = None
+            return
+        self._status_revision = max(self._status_revision or 0, result.revision)
+
+    async def _record_published(self, published: PublishResult) -> None:
+        """Opening a pull request also writes the running task's status."""
+        receipt = await self._activity(
+            record_published,
+            PublishedRecord(self._task_id, published, self._task_attempt),
+            start_to_close_timeout=RECORD_TIMEOUT,
+            retry_policy=RECORD_RETRY,
+        )
+        self._remember_status(receipt)
 
     async def _record(self, activity_fn, record) -> None:
         await self._activity(activity_fn, record, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=RECORD_RETRY)
@@ -1635,7 +1685,7 @@ class RunTask:
             self._because("nothing_changed", run=attempt)
             raise _failed(nothing, attempts)
         if self._task_id and published is not None:
-            await self._record(record_published, PublishedRecord(self._task_id, published))
+            await self._record_published(published)
         outcome, reason = "", ""
         if published is not None and request.review:
             thinking = route_result.thinking if route_result is not None and not prepared.pinned else None
@@ -2823,7 +2873,12 @@ class RunTask:
                 await workflow.sleep(WORKER_RESTART_WAIT)
                 # The loop brings the base in first, which finds a conflict that is still there.
                 return await self._review_loop(loop, False, standing, asked_for, restarts + 1)
-            self._because("review_loop_stopped", cause=stopped_by, **_error_facts(err.cause))
+            self._because(
+                "review_loop_stopped",
+                cause=stopped_by,
+                _health_failure=health_failure.from_activity(workflow.info().run_id, err),
+                **_error_facts(err.cause),
+            )
             return "review_unresolved", capped(f"the review loop stopped: {err.cause or err}")
 
     async def _after_merge(self, loop: "_Loop", reason: str) -> tuple[str, str]:
@@ -2983,7 +3038,7 @@ class RunTask:
                     f"{reason}; {names} failed on the merge commit, and its fix changed nothing",
                 )
             if self._task_id:
-                await self._record(record_published, PublishedRecord(self._task_id, published))
+                await self._record_published(published)
             loop.published = published
             loop.move(published.commit)
             loop.merge_sha = ""
@@ -3921,7 +3976,13 @@ class RunTask:
             self._live.pop(run_id, None)
             err = failed
             detail = f"run_harness failed ({kind}): {err.cause}"
-            self._cause, self._cause_facts = kind, {kind: _error_facts(err.cause)}
+            self._cause = kind
+            self._cause_facts = {
+                kind: {
+                    **_error_facts(err.cause),
+                    "_health_failure": health_failure.from_activity(workflow.info().run_id, err),
+                }
+            }
             self._ends[run_id] = kind or ""
             try:
                 cleanup = await self._cleanup(run_id)

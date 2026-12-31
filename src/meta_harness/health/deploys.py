@@ -37,6 +37,20 @@ class Window:
     end: datetime
 
 
+def covered_since(end: datetime, duration: timedelta, excluded: tuple[Window, ...]) -> datetime:
+    """Start of the last duration of covered time. Overlapping restarts pause the clock only once."""
+    start = end - duration
+    through = end
+    for window in sorted(excluded, key=lambda item: item.end, reverse=True):
+        stop = min(through, window.end)
+        if stop <= start:
+            break
+        if window.start < stop:
+            start -= stop - window.start
+            through = window.start
+    return start
+
+
 def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -> int:
     """Reads the deploy_window events after the last one read, each once, and records each deploy's start and end,
     paired by the deploy's id. Returns how many it read. It stops at the first event too new to have settled

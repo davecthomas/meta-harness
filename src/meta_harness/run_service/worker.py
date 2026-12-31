@@ -27,7 +27,7 @@ from meta_harness.config import advanced
 from meta_harness.config import skills as shipped_skills
 from meta_harness.outbound import findings
 from meta_harness.outbound import rules as writing_rules
-from meta_harness import passes
+from meta_harness import passes, problems
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
 from meta_harness import logs
 from meta_harness.logs import JournalFormatter
@@ -92,8 +92,6 @@ def _configure_logging() -> None:
     """
     logs.configure(formatter=_TagFormatter("%(message)s"))
     # The worker's errors reach the sysadmin too (problems.py).
-    from meta_harness import problems
-
     client = clients.events("worker")
     problems.install("run service", client.emit, client.read, client.flush)
     # What the worker sees of the systems outside Muxxy is shared with the other services (outside.py).
@@ -267,7 +265,7 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(signum, stop.set)
-    async with worker:
+    async with problems.reporting(), worker:
         print(f"[worker] polling task queue {TASK_QUEUE} on {TEMPORAL_ADDRESS}", flush=True)
         sweeping = passes.every(
             "run-folders",
@@ -275,8 +273,10 @@ async def main() -> None:
             run_folders.sweep_async,
             why="It reads the disk, which sends no events.",
         )
-        await stop.wait()
-        sweeping.cancel()
+        try:
+            await stop.wait()
+        finally:
+            await passes.ended(sweeping)
         print("[worker] shutting down", flush=True)
     # Send the events still in the outbox before the process ends.
     events.close()
