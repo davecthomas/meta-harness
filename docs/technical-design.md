@@ -2812,6 +2812,10 @@ checks and the paths of each issue the plan keeps that states none, and approvin
 and writes nothing into it, so the planning run reads the text its author wrote. It tries new words at once. The
 filing's `not_completed` record keeps the failed try, with its step and a hash of the text (`issue_builder._waiting`).
 
+The builder checks an issue's own text for credentials before a model reads it. When that check fails, the step that
+needed the text fails in the same way (`issue_builder._read_for`): no model reads the issue, it waits for its plan,
+and the sweep takes in the goal's other issues.
+
 The sweep holds an issue too large for one run that was not split (`size`): its split failed, Muxxy has no try left on
 it, or it is a part of a split already. Its card offers Split and Run as one task, and the needs list asks its owner
 (`split_or_run`). Run as one task keeps it whole, and the plan then takes it in.

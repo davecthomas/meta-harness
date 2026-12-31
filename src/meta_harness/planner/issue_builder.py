@@ -836,8 +836,9 @@ async def _drafted(
     await authorization.before(draft.key)
     try:
         with spend.recorded_on("issue_fix_drafted"):
+            read = await _read_for(draft, body, kept, COMPLETE, name, lambda why: f"{because} {why}")
             drafted = await completing.complete(
-                _for_model(draft, body), dict.fromkeys(asked, ""), draft.goal_id, events, draft.by or "planner"
+                read, dict.fromkeys(asked, ""), draft.goal_id, events, draft.by or "planner"
             )
     except completing.FixError as err:
         failed = await _failed(kept, COMPLETE, text, err.what, err.do, now)
@@ -894,7 +895,7 @@ async def _sized(
     words = copies.words_hash(draft.title, body)
     if (known := kept.values["sizing"]) and known.get(filings.SIZED_WORDS) == words:
         return known, None
-    issue = _for_model(draft, body)
+    issue = await _read_for(draft, body, kept, SIZE, name, _unsized, planned)
     sized = draft.sized
     paid = None
     if sized is None:
@@ -1085,6 +1086,32 @@ def _unsized(reason: str) -> str:
 
 def _unsplit(reason: str) -> str:
     return f"it is too large for one run. Muxxy could not split it: {reason.rstrip('.')}."
+
+
+async def _read_for(
+    draft: Draft, body: str, kept: _Kept, step: str, name: str, because: Callable[[str], str], planned: bool = True
+) -> Issue:
+    """The draft as a model reads it for STEP (`_for_model`). An issue a goal took in whose own text could not be
+    checked for credentials fails the step, kept as a failed model call is: its goal sends it on to its plan and logs
+    it once, and takes in its other issues. BECAUSE: the step's sentence for the failure's words. PLANNED: as `_waiting`
+    says.
+
+    Raises:
+        outbound.Blocked: The text of any other draft could not be checked, so it is not filed.
+        Incomplete: The text of an issue a goal took in could not be checked, now or on the try kept for its words.
+    """
+    try:
+        return _for_model(draft, body)
+    except outbound.Blocked as err:
+        if not draft.ref:
+            raise
+        text, now = copies.text_hash(draft.title, body), datetime.now(UTC)
+        if failed := _waiting(kept, step, text, now, planned):
+            raise _not_filed(
+                name, because(failed["reason"]), failed["do"], failed["next_at"], now, failed["reason"], False
+            ) from err
+        failed = await _failed(kept, step, text, err.what, err.do, now)
+        raise _not_filed(name, because(err.what), err.do, failed["next_at"], now, err.what) from err
 
 
 def _for_model(draft: Draft, body: str) -> Issue:
