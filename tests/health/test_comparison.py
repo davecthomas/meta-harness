@@ -70,10 +70,13 @@ EXPIRED = replace(ITEM, decision=policy.Decision(1, "expired", "quiet", NOW), st
 
 @pytest.fixture
 def trial(conn: psycopg.Connection) -> psycopg.Connection:
+    """No comparison yet, and no task: a comparison also reads every blocked task there is, so one that another test
+    left in this worker's database would count as a blocker Health missed."""
     migrations.apply(conn)
     conn.execute(
         "TRUNCATE planner.health_comparison, planner.health_followup, planner.health_owner_snapshot, "
-        "planner.health_decision, planner.health_transition, planner.health_notice, planner.health_check_run"
+        "planner.health_decision, planner.health_transition, planner.health_notice, planner.health_check_run, "
+        "tasks.task CASCADE"
     )
     return conn
 
