@@ -1183,6 +1183,10 @@ Each rule prevents a known way for work to stop or be wasted:
 - **Plan a large goal a few tasks at a time.** A plan holds five new tasks by default and names the rest as later work.
   Muxxy plans that work when those tasks have ended, from the repository as it then is (`planner/later_work.py`). A
   plan of 20 to 53 tasks went through eight versions without becoming one a person could approve.
+- **Plan an issue whatever happened before its plan.** No step before planning may keep an issue from planning. An
+  issue whose missing parts the model could not draft, or whose size it could not check, goes to its planning run as
+  it reads, and that run fills in what it lacks (`taking_in.made_ready`). On 2026-12-31 the model gave an empty draft
+  for each of two ready issues, and the goal that took them in planned neither.
 - **Ask for a repo, never for a step, when the code is elsewhere.** A Jira issue whose code is in a repo its goal
   lacks is held for its repo, with the goal's Repos field as its first button, and a change there plans it
   (`planner/issue_repo.py`). A plan once left such an issue for a person, whose Done button closes the issue as
@@ -1268,7 +1272,7 @@ wait reason Muxxy recorded), `outside` (an outside system's error) or `person` (
 mark is Muxxy's. A task's `reason_author` column holds it for a status reason: `request_cancel` stores `person`,
 and `set_status` clears it unless given one. The mark is a new optional field in `said`, which the event schemas
 already allow, so no event version changed. `said.py` decides no button. `moves.served` offers no take-over of a running review at `full` and
-`yolo`, and `planner/actions.py` offers no need for an issue held for its gaps there, since Muxxy runs it as it is.
+`yolo`.
 
 `said.py` `breaks` finds what a sentence leaks, and each prediction or promise of a time on `said.REFUSED`. "As soon
 as" passes: it states a condition. `tests/test_principles.py` `CHANNELS` lists every channel whose texts the code can
@@ -2596,10 +2600,10 @@ whether or not the tracker then creates the issue. The model reads the draft wit
 A draft the builder cannot make ready is not filed: `write` raises `Incomplete`, a `TrackerError`, saying why, and
 each creator goes on past it as it goes on past a tracker that refused the issue. That is a draft the model cannot
 complete, size or split, and one still too large after its split. The filing keeps when the next paid try is due: 10
-minutes after the first failure, doubled for each failure in a row, up to a day. Until then a try raises without a
-call, and only a paid try logs a warning. A draft whose text changed does not wait. A creator a person waits on says
-when to try again: Approve again, File issue again, or Split it again. A draft that is itself a part and too large
-does not wait: it says to change it to do less.
+minutes after the first failure, doubled for each failure in a row, up to a day. Until then a try of the same step
+raises without a call, and only a paid try logs a warning. A draft whose text changed does not wait. A creator a
+person waits on says when to try again: Approve again, File issue again, or Split it again. A draft that is itself a
+part and too large does not wait: it says to change it to do less.
 
 `write` returns every issue it filed (`Written`): the one issue, or the parts in order. Each creator takes the parts:
 
@@ -2685,8 +2689,8 @@ Before making a task, a sweep holds an issue if:
   in. A watching goal takes it in with an intake ("The intake", above). For any other goal, at Assertive and
   YOLO the sweep presses Plan again itself; YOLO approves the new plan as it approves any,
   and an Assertive goal's plan waits for its owner.
-- Its goal's plan never decided on it, and the issue builder could not make it ready, or it is too large for one run
-  and was not split ([Taking in an issue](#taking-in-an-issue)). The builder runs before the hold for a plan.
+- Its goal's plan never decided on it, and it is too large for one run and was not split
+  ([Taking in an issue](#taking-in-an-issue)). The builder runs before the hold for a plan.
 
 Run anyway (`POST /v1/goals/{id}/issues/run-anyway`) lets the next sweep make the task, but can't lift the first two
 holds or one the plan doesn't cover, except one held for its size: Run as one task keeps it whole, and the plan then
@@ -2734,21 +2738,28 @@ autonomy level and with no button to press (`taking_in.made_ready`, `planner/tak
 The builder keeps what it paid for on a filing of its own, keyed `taken-in:`, the goal and the issue's ref
 (`filings.begin`), so a later sweep pays for nothing twice while the words are the same. The next sweep finishes a
 split that a refused part or a restart cut short (`taking_in.finish`). Then the goal goes on as with any issue
-that joined after its plan: it waits for a plan.
+that joined after its plan: it waits for a plan, held as `after_plan`.
 
-A step that fails holds the issue:
+An issue the model could not complete or size waits for its plan in the same way, as it reads. Muxxy logs each paid
+try that failed as a warning. The planning run then fills in what the issue lacks. The planning prompt asks for the
+checks and the paths of each issue the plan keeps that states none, and approving the plan writes them into the issue
+(`Fixer.add_planned` in `planner/fix_issue.py`). While the issue's text is the same, the builder pays for no other try
+and writes nothing into it, so the planning run reads the text its author wrote. It tries new words at once. The
+filing's `not_completed` record keeps the failed try, with its step and a hash of the text (`issue_builder._waiting`).
 
-- **Not made ready** (`gaps`): the model could not draft a part, or the sizing failed. The reason says why and when
-  Muxxy tries again: at the builder's next paid try, 10 minutes after the first failure, doubled for each failure in
-  a row, up to a day. Muxxy lifts this hold itself at every level, so no one is asked (`actions.LIFTED_BY_MUXXY`).
-  Its author can edit the issue meanwhile, and Muxxy tries new words at once. The reason changes only after a paid
-  try, so the issue's tracker hears of each try once.
-- **Too large and not split** (`size`): its split failed, Muxxy has no try left on it, or it is a part of a split
-  already. Its card offers Split and Run as one task, and the needs list asks its owner (`split_or_run`). Run as one
-  task keeps it whole, and the plan then takes it in.
+The sweep holds an issue too large for one run that was not split (`size`): its split failed, Muxxy has no try left on
+it, or it is a part of a split already. Its card offers Split and Run as one task, and the needs list asks its owner
+(`split_or_run`). Run as one task keeps it whole, and the plan then takes it in.
+
+When the tracker refuses a section or a part, or a check stops its text (`outbound.Blocked`), the issue's turn ends
+there, and the next sweep tries again.
+
+An earlier release held an issue it could not complete or size with the kind `gaps`. The next sweep replaces that hold
+with the one for a plan, and Muxxy asks nobody about it meanwhile (`actions.LIFTED_BY_MUXXY`).
 
 The planning run completed each issue its plan decided on, so the sweep only sizes one, with the builder's sizing
-step (`taking_in.sized`). A large one runs as one task, since its plan already judged what one task can do. A failed
+step (`taking_in.sized`). A failed draft does not hold that sizing back. After a failed sizing the next one waits, as
+[Filing an issue](#filing-an-issue) says. A large one runs as one task, since its plan already judged what one task can do. A failed
 sizing leaves it unsized. The builder leaves as written an outsider's issue an operator read, and one a person ran as
 one or whose split they undid (`taking_in.builds`). A card offers no Fix with AI on an issue no plan decided on
 (`board.fix_offer`).

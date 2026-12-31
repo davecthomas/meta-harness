@@ -1,18 +1,19 @@
 """An issue a person wrote is made ready by the issue builder as its goal takes it in (planner/taking_in.py): what
 it lacks is drafted and written into it, it is sized once for its words, and one too large for one run is split into
-parts the builder files, at every autonomy level, with no button to press. A step that fails holds the issue.
+parts the builder files, at every autonomy level, with no button to press. One that could not be completed or sized
+waits for its plan as it reads (tests/planner/test_intake.py plans one).
 
 The goal and its sweep run against Postgres with a fake tracker, a fake Task API and a fake event service. No model
 is called: the builder's calls are answered by tests/conftest.py (no_model_for_issues), and sizing by the fake sizer.
 """
 
-import re
+import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness import db, display
-from meta_harness.planner import completing, issue_builder, splits, store
+from meta_harness import db
+from meta_harness.planner import completing, filings, splits, store, taking_in
 from meta_harness.supervisor import ledger
 
 from .test_fix_issue import world  # noqa: F401
@@ -22,6 +23,10 @@ from .test_sizing import CHECKS, REPO, _goal, _payloads, _shown, _sized, _sweep,
 
 COMPLETE = f"Fix the card.\n\nPaths: console\n\n{CHECKS}"
 LEVELS = ("ask", "standard", "full", "yolo")
+# What completing.draft_fix raises for an answer that holds none of the parts asked for.
+NONE_DRAFTED = "The model drafted none of the parts."
+# The hold of an issue that joined a goal whose owner is asked to plan again (sweep.py).
+PLAN_AGAIN = "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
 
 
 @pytest.fixture
@@ -106,70 +111,123 @@ def test_an_issue_a_plan_decided_on_is_sized_and_never_completed_again(world):  
     assert sorted(sizer.calls) == sorted([gap, large])
 
 
-def test_a_failed_draft_holds_the_issue_with_when_muxxy_tries_again_and_an_edit_is_tried_at_once(
+@pytest.fixture
+def drafts(monkeypatch) -> dict:
+    """The builder's calls that draft what an issue lacks: the refs asked about, and whether the model answers with
+    none of the parts, which completing.draft_fix raises as a FixError."""
+    state = {"asked": [], "fail": False}
+    draft_fix = completing.draft_fix
+
+    async def asked(issue, parts, *args, **kwargs):
+        state["asked"].append(issue.ref)
+        if state["fail"]:
+            raise completing.FixError(NONE_DRAFTED)
+        return await draft_fix(issue, parts, *args, **kwargs)
+
+    monkeypatch.setattr(completing, "draft_fix", asked)
+    return state
+
+
+def _wait_over(goal: dict, ref: str) -> None:
+    """The wait after the builder's failed try is over, as it is ten minutes later."""
+    key = taking_in.key(goal["id"], ref)
+    past = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+    filings.keep(key, not_completed={**filings.kept(key)["not_completed"], "next_at": past})
+
+
+@pytest.mark.parametrize("step", ["completing", "sizing"])
+def test_an_issue_the_builder_could_not_make_ready_waits_for_its_plan_and_its_words_are_paid_for_once(
     world,  # noqa: F811
     unplanned,
-    monkeypatch,
+    drafts,
+    caplog,
+    step,
 ):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    body = "Fix the card.\n\nPaths: console" if step == "completing" else COMPLETE
+    ref = tracker.add(REPO, _number(), body=body, labels=[goal["label"]])
+    unplanned.add(ref)
+    drafts["fail"], sizer.fail = step == "completing", step == "sizing"
+    paid = drafts["asked"] if step == "completing" else sizer.calls
+
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
+        swept = _sweep(client, goal)
+
+        # It waits for a plan as any issue that joined after one, with that hold's reason and button.
+        assert ref in swept["held"] and swept["unplanned"] == [ref]
+        link = _link(ref)
+        assert (link["held_kind"], link["held_reason"]) == ("after_plan", PLAN_AGAIN)
+        assert link["task_id"] is None and tracker.sections == [] and paid == [ref]
+        card = _shown(client, goal)[ref]
+        assert card["held_buttons"] == ["replan"] and card["fixable"] is False
+
+        # Its planning run fills in what it lacks: nothing more is paid for these words, however long it waits.
+        _wait_over(goal, ref)
+        assert _sweep(client, goal)["unplanned"] == [ref]
+        assert paid == [ref] and _link(ref)["held_reason"] == PLAN_AGAIN
+
+    why = NONE_DRAFTED if step == "completing" else "the HTTP Gateway is unreachable"
+    said = [r.getMessage() for r in caplog.records if "could not make" in r.getMessage()]
+    assert said == [f"could not make {ref} ready as goal {goal['id']} took it in: {why.rstrip('.')}"], "once a try"
+
+    # Its author edits it: the new words are tried at once.
+    drafts["fail"] = sizer.fail = False
+    tracker.issues[ref].body += "\n\nOnly the sizing card."
+    _sweep(client, goal)
+    assert paid == [ref, ref] and _link(ref)["held_kind"] == "after_plan" and _link(ref)["size"] == "small"
+    completed = [(ref, "Acceptance checks")] if step == "completing" else []
+    assert [(r, heading) for r, heading, _ in tracker.sections] == completed
+
+
+def test_an_issue_a_release_before_held_as_not_made_ready_is_listed_for_planning_by_the_next_sweep(
+    world,  # noqa: F811
+    unplanned,
+    drafts,
+):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=f"Fix the card.\n\n{CHECKS}", labels=[goal["label"]])
+    unplanned.add(ref)
+    drafts["fail"] = True
+    _sweep(client, goal)
+    # As that release left it: its hold, and the failed try, which named no step, with hours of its wait to go.
+    held = "Muxxy could not fill in what it lacks: busy. It tries again at 10:20 UTC, or you can add it yourself"
+    key = taking_in.key(goal["id"], ref)
+    failed = filings.kept(key)["not_completed"]
+    due = (datetime.now(UTC) + timedelta(hours=6)).isoformat()
+    filings.keep(key, not_completed={**{k: v for k, v in failed.items() if k != "step"}, "next_at": due})
+    with db.connect(autocommit=True) as conn:
+        store.set_link_held(conn, ref, held, "gaps")
+    assert _link(ref)["held_kind"] == "gaps"
+
+    swept = _sweep(client, goal)
+
+    assert swept["unplanned"] == [ref]
+    assert (_link(ref)["held_kind"], _link(ref)["held_reason"]) == ("after_plan", PLAN_AGAIN)
+    assert drafts["asked"] == [ref], "nothing more is paid for the words it failed on"
+
+
+def test_an_issue_that_could_not_be_completed_is_sized_as_soon_as_its_plan_decided_on_it(
+    world,  # noqa: F811
+    unplanned,
+    drafts,
+):
+    """The wait after a failed draft holds back no sizing: with no size, an issue with no checks starts no task."""
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
     ref = tracker.add(REPO, _number(), body="Fix the card.\n\nPaths: console", labels=[goal["label"]])
     unplanned.add(ref)
-    tries: list[str] = []
-    draft_fix = completing.draft_fix
-
-    async def failing(issue, parts, known_paths, checks, transport=None, tree=None):
-        tries.append(issue.body)
-        raise completing.FixError("The model did not finish (length).")
-
-    monkeypatch.setattr(completing, "draft_fix", failing)
-    before = datetime.now(UTC)
-
-    assert ref in _sweep(client, goal)["held"]
-
-    link = _link(ref)
-    assert link["held_kind"] == "gaps" and link["task_id"] is None and tracker.sections == []
-    assert link["held_reason"].startswith("Muxxy could not fill in what it lacks: The model did not finish (length).")
-    # The issue's tracker is told, so the time is in the display setting's time zone, which it names.
-    at = re.search(r"It tries again at (.+), or you can add it yourself$", link["held_reason"])
-    due = before + issue_builder.COMPLETE_WAIT
-    assert at and at[1] in {display.time(due, zone_name=True), display.time(due + timedelta(minutes=1), zone_name=True)}
+    drafts["fail"] = True
+    _sweep(client, goal)
     assert sizer.calls == [], "nothing is sized before it is complete"
-    # Muxxy tries again itself, so no one is asked, and its card offers no Fix with AI. Its author may edit it.
-    assert ref not in _asked(client)
-    card = _shown(client, goal)[ref]
-    assert card["held_buttons"] == [] and card["fixable"] is False
 
-    # Within its wait nothing is paid for again, and the reason, which its tracker is told, stays as it was.
-    _sweep(client, goal)
-    assert len(tries) == 1 and _link(ref)["held_reason"] == link["held_reason"]
-
-    # Its author edits it: the new words are tried at once, and drafted now.
-    monkeypatch.setattr(completing, "draft_fix", draft_fix)
-    tracker.issues[ref].body += "\n\nOnly the sizing card."
-    _sweep(client, goal)
-    assert [(r, heading) for r, heading, _ in tracker.sections] == [(ref, "Acceptance checks")]
-    assert _link(ref)["held_kind"] == "after_plan" and sizer.calls == [ref]
-
-
-def test_an_issue_that_cannot_be_sized_waits_and_is_sized_once_it_can(world, unplanned):  # noqa: F811
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=COMPLETE, labels=[goal["label"]])
-    unplanned.add(ref)
-    sizer.fail = True
-
+    # Its plan keeps it and adds nothing, before the wait after the failed try is over.
+    unplanned.discard(ref)
     _sweep(client, goal)
 
-    link = _link(ref)
-    assert link["held_kind"] == "gaps" and link["held_reason"].startswith("Muxxy could not check its size")
-    assert re.search(r"It tries again at \d{1,2}:\d{2} [AP]M [A-Z]{3}$", link["held_reason"])
-    sizer.fail = False
-    _sweep(client, goal)
-    assert sizer.calls == [ref], "not paid for again within its wait"
-    tracker.issues[ref].body += "\n\nEdited."
-    _sweep(client, goal)
-    assert sizer.calls == [ref, ref] and _link(ref)["held_kind"] == "after_plan"
+    assert sizer.calls == [ref] and _link(ref)["size"] == "small"
+    assert _task(tasks, ref) is not None and drafts["asked"] == [ref]
 
 
 def test_an_issue_too_large_for_one_run_is_split_and_each_part_is_recorded_before_its_move(
