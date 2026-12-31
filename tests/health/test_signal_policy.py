@@ -50,6 +50,8 @@ def test_every_signal_declares_its_contract() -> None:
         ((LAST,), "watching"),
         ((FIRST, replace(LAST, operation="a")), "watching"),
         ((Occurrence(END), Occurrence(END - SECOND)), "watching"),
+        ((Occurrence(END - 4 * HOUR), Occurrence(END - 2 * HOUR), Occurrence(END)), "active"),
+        ((Occurrence(END - 4 * HOUR), Occurrence(END - 2 * HOUR), Occurrence(END - HOUR)), "watching"),
         ((FIRST, Occurrence(END)), "watching"),
         ((FIRST, LAST), "active"),
         ((replace(FIRST, at=END - HOUR), LAST), "watching"),
@@ -126,6 +128,14 @@ def test_latest_run_uses_elapsed_failure_time_with_no_gap_over_two_hours() -> No
     shorter = replace(evidence, failures=(replace(old, at=old.at + SECOND), middle, recent, LAST))
     later = replace(shorter, end=END + SECOND)
     assert decide(later, None, LINES, later.end).priority == "normal"
+
+
+def test_batches_can_prove_hours_of_failure_but_not_a_daily_count() -> None:
+    batches = (Occurrence(END - 4 * HOUR), Occurrence(END - 2 * HOUR), Occurrence(END))
+    evidence = replace(DEFECT, failures=batches)
+    assert decide(evidence, None, replace(LINES, per_day=3), END).priority == "normal"
+    sustained = replace(evidence, failures=(Occurrence(END - 6 * HOUR), *batches))
+    assert decide(sustained, None, LINES, END).priority == "high"
 
 
 def test_work_needs_ten_confirmed_units_across_episodes_and_a_current_defect() -> None:

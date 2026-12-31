@@ -272,6 +272,18 @@ def test_regrouping_a_permission_does_not_notify_again(trial: psycopg.Connection
     assert trial.execute("SELECT count(*) FROM planner.health_notice").fetchone() == (1,)
 
 
+def test_three_hours_of_unnamed_batches_open_a_defect_without_asking_a_person() -> None:
+    last = report_feed.Report("planner:sig", "sig", "planner", rules.DEFECT, NOW, None, None)
+    batches = [replace(last, at=NOW - 240 * MINUTE), replace(last, at=NOW - 120 * MINUTE), last]
+    coverage = {"planner": report_feed.Coverage(NOW - rules.DAY, NOW, NOW + MINUTE, True)}
+    signals = evidence._reports(batches, coverage, {}, (), NOW, {}, {})
+    inputs = service.Inputs(signals, {}, NOW, True, True)
+    results = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "ask", NOW)}
+    item = results[last.key]
+    assert item.decision.status == "active" and item.decision.priority == rules.NORMAL
+    assert item.step.owner != "person"
+
+
 def test_a_direct_check_can_open_and_clear_a_setup_problem_without_a_log() -> None:
     row = {
         "service": "planner",

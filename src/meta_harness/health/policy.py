@@ -434,13 +434,13 @@ def _high(signal: _Signal) -> bool:
     day = signal.evidence.end - rules.DAY
     if len(_independent(signal.current, day)) >= lines.per_day or len(_units(signal.current, day)) >= lines.spread:
         return True
-    independent = [f.at for f in signal.current if f.operation]
-    last = independent[-1]
-    if (last - independent[0]) // _HOUR < lines.hours:
+    last = signal.current[-1].at
+    if (last - signal.current[0].at) // _HOUR < lines.hours:
         return False
     start = deploys.covered_since(last, timedelta(hours=lines.hours), signal.evidence.excluded)
     newer = last
-    for at in reversed(independent):
+    for failure in reversed(signal.current):
+        at = failure.at
         if newer - at > rules.GAP:
             break
         if at <= start:
@@ -452,19 +452,20 @@ def _high(signal: _Signal) -> bool:
 def _defect_level(signal: _Signal) -> str | None:
     """A shared work pattern still needs a current defect. A weekly investigation is separate."""
     end, policy = signal.evidence.end, signal.policy
-    recent = _independent(signal.current, end - policy.recent)
-    if not recent:
+    if not signal.current or signal.current[-1].at <= end - policy.recent:
         return None
-    if len(recent) < policy.failures:
+    # A batch without operation IDs proves when a failure happened, not how many failed.
+    if len(_independent(signal.current, end - policy.recent)) < policy.failures:
         hours = {
             f.at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
-            for f in _independent(signal.current, end - policy.window)
+            for f in signal.current
+            if f.at > end - policy.window
         }
         if len(hours) < policy.intervals:
             return None
     level = rules.HIGH if _high(signal) else rules.NORMAL
     previous = signal.previous
-    if previous and recent[-1].at <= previous.end:
+    if previous and signal.current[-1].at <= previous.end:
         # A settings edit or a late report cannot promote an old failure.
         if level == rules.HIGH or previous.signal_priority is None:
             return previous.signal_priority
