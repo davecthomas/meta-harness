@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2432" height="1248" viewBox="0 0 3040 1560"><path fill="#0c0c0e" d="M0 0h3040v1560H0z"/><g xml:space="preserve" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="38"><text x="60" y="39" fill="#e6edf3">$ gh pr checks 2216 --watch</text>
+<text x="1580" y="39" fill="#e6edf3">$ gh pr checks 2216 --watch</text>
+<text x="60" y="143" fill="#d29922">●</text><text x="250" y="143" fill="#d29922">GitGuardian Security Checks</text>
+<text x="1580" y="143" fill="#3fb950">✓ 1s</text><text x="1770" y="143" fill="#3fb950">GitGuardian Security Checks</text>
+<text x="60" y="195" fill="#d29922">●</text><text x="250" y="195" fill="#d29922">which checks this change needs</text>
+<text x="1580" y="195" fill="#3fb950">✓ 6s</text><text x="1770" y="195" fill="#3fb950">which checks this change needs</text>
+<text x="60" y="247" fill="#d29922">●</text><text x="250" y="247" fill="#d29922">which control plane checks this change needs</text>
+<text x="1580" y="247" fill="#3fb950">✓ 7s</text><text x="1770" y="247" fill="#3fb950">which control plane checks this change needs</text>
+<text x="60" y="299" fill="#d29922">●</text><text x="250" y="299" fill="#d29922">what this change adds unchecked</text>
+<text x="1580" y="299" fill="#3fb950">✓ 24s</text><text x="1770" y="299" fill="#3fb950">what this change adds unchecked</text>
+<text x="60" y="351" fill="#d29922">●</text><text x="250" y="351" fill="#d29922">type errors this change adds</text>
+<text x="1580" y="351" fill="#3fb950">✓ 1m5s</text><text x="1770" y="351" fill="#3fb950">type errors this change adds</text>
+<text x="60" y="403" fill="#d29922">●</text><text x="250" y="403" fill="#d29922">harness server tests</text>
+<text x="1580" y="403" fill="#3fb950">✓ 1m5s</text><text x="1770" y="403" fill="#3fb950">harness server tests</text>
+<text x="60" y="455" fill="#d29922">●</text><text x="250" y="455" fill="#d29922">console web app part (browser)</text>
+<text x="1580" y="455" fill="#3fb950">✓ 3m2s</text><text x="1770" y="455" fill="#3fb950">console web app part (browser)</text>
+<text x="60" y="507" fill="#d29922">●</text><text x="250" y="507" fill="#d29922">console web app part (types and unit tests 1 of 2)</text>
+<text x="1580" y="507" fill="#3fb950">✓ 4m18s</text><text x="1770" y="507" fill="#3fb950">console web app part (types and unit tests 1 of 2)</text>
+<text x="60" y="559" fill="#d29922">●</text><text x="250" y="559" fill="#d29922">zero-cost end-to-end check part (services)</text>
+<text x="1580" y="559" fill="#3fb950">✓ 4m24s</text><text x="1770" y="559" fill="#3fb950">zero-cost end-to-end check part (services)</text>
+<text x="60" y="611" fill="#d29922">●</text><text x="250" y="611" fill="#d29922">control plane tests part (the rest)</text>
+<text x="1580" y="611" fill="#3fb950">✓ 5m19s</text><text x="1770" y="611" fill="#3fb950">control plane tests part (the rest)</text>
+<text x="60" y="663" fill="#d29922">●</text><text x="250" y="663" fill="#d29922">console web app part (unit tests 2 of 2 and build)</text>
+<text x="1580" y="663" fill="#3fb950">✓ 6m15s</text><text x="1770" y="663" fill="#3fb950">console web app part (unit tests 2 of 2 and build)</text>
+<text x="60" y="715" fill="#d29922">●</text><text x="250" y="715" fill="#d29922">control plane tests part (planner 1 of 2, runs and even</text>
+<text x="1580" y="715" fill="#3fb950">✓ 6m18s</text><text x="1770" y="715" fill="#3fb950">control plane tests part (planner 1 of 2, runs and even</text>
+<text x="60" y="767" fill="#d29922">●</text><text x="250" y="767" fill="#d29922">zero-cost end-to-end check part (worker-restart)</text>
+<text x="1580" y="767" fill="#3fb950">✓ 6m38s</text><text x="1770" y="767" fill="#3fb950">zero-cost end-to-end check part (worker-restart)</text>
+<text x="60" y="819" fill="#d29922">●</text><text x="250" y="819" fill="#d29922">zero-cost end-to-end check part (runs)</text>
+<text x="1580" y="819" fill="#3fb950">✓ 7m51s</text><text x="1770" y="819" fill="#3fb950">zero-cost end-to-end check part (runs)</text>
+<text x="60" y="871" fill="#d29922">●</text><text x="250" y="871" fill="#d29922">control plane tests part (planner 2 of 2)</text>
+<text x="1580" y="871" fill="#3fb950">✓ 8m36s</text><text x="1770" y="871" fill="#3fb950">control plane tests part (planner 2 of 2)</text>
+<text x="1580" y="975" fill="#3fb950">✓</text><text x="1770" y="975" fill="#3fb950">All checks were successful</text>
+<text x="1580" y="1027" fill="#a371f7">✓</text><text x="1770" y="1027" fill="#a371f7">#2216 merged into main</text>
+<text x="60" y="1131" fill="#d29922">●</text><text x="250" y="1131" fill="#d29922">deploy to Google Cloud</text>
+<text x="1580" y="1131" fill="#3fb950">✓ 4m39s</text><text x="1770" y="1131" fill="#3fb950">deploy to Google Cloud</text>
+<text x="1580" y="1183" fill="#39c5cf">✓</text><text x="1770" y="1183" fill="#39c5cf">v1.179.1 is live</text></g></svg>

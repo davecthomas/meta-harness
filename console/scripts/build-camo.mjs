@@ -1,7 +1,7 @@
-// Draws the pages the octopus wears as camouflage (src/brand/pages): Muxxy's work from an idea to a merged pull request.
-// A requirements document, an editor open on the workflow that runs a task, and a pull request's diff. All three are
-// snapshots of this repository (src/brand/pages/README.md). Shiki colors the code, so the sign-in page loads three small
-// pictures and no highlighter. Run it by hand when a page should change:
+// Draws the pages the octopus wears as camouflage (src/brand/pages): Muxxy's work from an idea to a live change. A
+// requirements document, an editor open on the workflow that runs a task, a pull request's diff, and its checks in a
+// terminal. All are snapshots of this repository (src/brand/pages/README.md). Shiki colors the code, so the sign-in page
+// loads small pictures and no highlighter. Run it by hand when a page should change:
 //   node scripts/build-camo.mjs
 import { readFileSync, writeFileSync } from "node:fs";
 import { codeToTokensBase } from "shiki";
@@ -17,8 +17,8 @@ const MONO = "Menlo, Consolas, 'DejaVu Sans Mono', monospace", SANS = "Helvetica
 const safe = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const text = (x, y, color, words, more = "") => `<text x="${+x.toFixed(1)}" y="${y}" fill="${color}"${more}>${safe(words)}</text>`;
 const band = (y, height, color, x = 0, width = WIDTH) => `<path fill="${color}" d="M${x} ${y}h${width}v${height}H${x}z"/>`;
-function save(name, height, back, font, size, body) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH * SHOWN}" height="${height * SHOWN}" viewBox="0 0 ${WIDTH} ${height}">${band(0, height, back)}<g xml:space="preserve" font-family="${font}" font-size="${size}">${body.join("\n")}</g></svg>\n`;
+function save(name, height, back, font, size, body, width = WIDTH) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width * SHOWN}" height="${height * SHOWN}" viewBox="0 0 ${width} ${height}">${band(0, height, back, 0, width)}<g xml:space="preserve" font-family="${font}" font-size="${size}">${body.join("\n")}</g></svg>\n`;
   writeFileSync(new URL(name, PAGES), svg);
 }
 
@@ -104,6 +104,24 @@ function coded(tokens, x, y, letter) {
     body.push(coded(withNames(colored[i], "#E6EDF3", colors), CODE, y, LETTER));
   });
   save("diff.svg", TOP + lines.length * LINE, "#0d1117", MONO, 34, body);
+}
+
+// The terminal, with the pull request's checks, its merge and its deploy. It is two pages side by side: every line still
+// to come, and every line done. The skin goes from the first to the second one line at a time (skin.frag.glsl), so its
+// lines are LINE apart from the top, with nothing between them.
+{
+  const LETTER = 22.8, TIME = 60, NAME = 250, BLANK = 7;
+  const RUNS = "#d29922", PASSED = "#3fb950", WORDS = { $: "#e6edf3", passed: PASSED, merged: "#a371f7", live: "#39c5cf" };
+  const lines = read("checks.txt").map((line) => line.split("\t"));
+  const fits = Math.floor((WIDTH - NAME) / LETTER);
+  const row = (x, y, color, time, name) => text(x + TIME, y, color, time) + text(x + NAME, y, color, name.slice(0, fits));
+  save("checks.svg", (lines.length + BLANK) * LINE, "#0c0c0e", MONO, 38, lines.flatMap(([kind, name], i) => {
+    const y = i * LINE + 39;
+    if (!name) return [];
+    if (kind === "$") return [0, WIDTH].map((x) => text(x + TIME, y, WORDS.$, `$ ${name}`));
+    if (kind in WORDS) return [row(WIDTH, y, WORDS[kind], "✓", name)];
+    return [row(0, y, RUNS, "●", name), row(WIDTH, y, PASSED, `✓ ${kind}`, name)];
+  }), 2 * WIDTH);
 }
 
 // The requirements document, black on white, its paragraphs filled out to the page's width.

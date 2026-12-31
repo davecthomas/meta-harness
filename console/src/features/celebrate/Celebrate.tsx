@@ -20,7 +20,7 @@ export const LANDS_SECONDS = 0.9;
 export const STAYS_SECONDS = 8;
 // How his skin changes (brand/skin.ts): from the moment he lands, one whole round of his camouflage, over before he
 // leaves. He is drawn small, so the pattern is coarse.
-export const SKIN = { grain: 0.5, pace: { first: LANDS_SECONDS, every: 0.95, run: 0.8, read: 0 } };
+export const SKIN = { grain: 0.5, pace: { first: LANDS_SECONDS, every: 0.82, run: 0.7, read: 0 } };
 // The animations that end a celebration: flying back up, or fading out with reduced motion (celebrate.css).
 const LEAVES = new Set(["celebrate-leave", "celebrate-fade"]);
 

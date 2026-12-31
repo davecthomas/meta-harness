@@ -1,12 +1,15 @@
-// When the octopus's skin changes, and into what. A round goes from its own purple through four photographs and three
+// When the octopus's skin changes, and into what. A round goes from its own purple through photographs and
 // pages of Muxxy's work and back: at each change a charge runs from its crown to its arm tips, and the new look follows
 // just behind it.
 
 // What it wears, in the order of a round. "" is its own purple. The pages come in the order of
-// the work: a requirements document, an editor open on code, and a pull request's diff (pages/README.md).
-export const LOOKS = ["", "coral", "prd", "code", "diff", "moss", "anemone", "sand"] as const;
-const PAGES: readonly string[] = ["prd", "code", "diff"];
-export const isPage = (look: number): boolean => PAGES.includes(LOOKS[look]);
+// the work: a requirements document, an editor open on code, a pull request's diff, and its checks (pages/README.md).
+export const LOOKS = ["", "coral", "prd", "code", "diff", "checks", "moss", "anemone", "sand"] as const;
+// What a look is, as the shader knows it (skin.frag.glsl): 0 a photograph, 1 a page, and 2 a page whose lines are done
+// one after another while the octopus wears it.
+const PAGES: Partial<Record<(typeof LOOKS)[number], 1 | 2>> = { prd: 1, code: 1, diff: 1, checks: 2 };
+export const kindOf = (look: number): 0 | 1 | 2 => PAGES[LOOKS[look]] ?? 0;
+export const isPage = (look: number): boolean => kindOf(look) > 0;
 // A page scrolls while the octopus wears it, this many of its units a second.
 export const SCROLL = 70;
 // When the first change starts, how often they come, how long one takes to cross it, and how far behind the charge

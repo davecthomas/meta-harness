@@ -1,8 +1,8 @@
 #version 300 es
 // mask: red is the purple that shows, green the cyan line round it, blue the purple blurred, for its shape.
 // flow: how far each place is from where the charge enters. charges: how far each has run and how strong it is.
-// wears: whether it wears a picture ahead of the change and behind it, and pages: whether that is a page, which has
-// scrolled this far. glow: only the light, for the halo. name: how far across the drawing the name starts.
+// wears: whether it wears a picture ahead of the change and behind it, and pages: whether that is a page (skinClock.ts
+// kindOf), which has scrolled this far. glow: only the light, for the halo. name: how far across the drawing the name starts.
 precision highp float;
 in vec2 p; out vec4 color;
 uniform sampler2D mask, flow, was, next;
@@ -50,11 +50,15 @@ vec3 photo(float after, vec2 q) {
   return after > 0.5 ? texture(next, at).rgb : texture(was, at).rgb;
 }
 // A page of Muxxy's work, one page over the whole drawing, from its left edge. across and down: how far apart two pixels are
-// on it.
-const float PAGE = 1520.0;
+// on it. One whose lines are done in turn is two pages wide, with every line done on the second. A line, LINE tall,
+// moves over to it as the page scrolls: DONE units of lines for each unit scrolled, from WAIT units on.
+const float PAGE = 1520.0, LINE = 52.0, DONE = 6.0, WAIT = 300.0;
 vec3 page(float after, vec2 q, vec2 across, vec2 down) {
   ivec2 size = after > 0.5 ? textureSize(next, 0) : textureSize(was, 0);
-  vec2 units = vec2(PAGE, PAGE * float(size.y) / float(size.x)), at = (q - view.xy * grain + vec2(0.0, after > 0.5 ? scroll.y : scroll.x)) / units;
+  float gone = after > 0.5 ? scroll.y : scroll.x, wide = after > 0.5 ? pages.y : pages.x;
+  vec2 units = vec2(PAGE, PAGE * float(size.y) / float(size.x)) * wide, at = q - view.xy * grain + vec2(0.0, gone);
+  if (wide > 1.5 && floor(at.y / LINE) * LINE < gone * DONE - WAIT) at.x += PAGE;
+  at /= units;
   return after > 0.5 ? textureGrad(next, at, across / units, down / units).rgb : textureGrad(was, at, across / units, down / units).rgb;
 }
 bool isPage(float after) { return (after > 0.5 ? pages.y : pages.x) > 0.5; }

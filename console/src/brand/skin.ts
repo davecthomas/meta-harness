@@ -9,6 +9,7 @@ import anemone from "./photos/anemone.jpg";
 import coral from "./photos/coral.jpg";
 import moss from "./photos/moss.jpg";
 import sand from "./photos/sand.jpg";
+import checks from "./pages/checks.svg";
 import code from "./pages/code.svg";
 import diff from "./pages/diff.svg";
 import prd from "./pages/prd.svg";
@@ -16,10 +17,10 @@ import { cssPercent } from "../display";
 import { flowOf } from "./flow";
 import FRAGMENT from "./skin.frag.glsl?raw";
 import VERTEX from "./skin.vert.glsl?raw";
-import { isPage, LOOKS, skinAt, type Pace } from "./skinClock";
+import { isPage, kindOf, LOOKS, skinAt, type Pace } from "./skinClock";
 import "./skin.css";
 
-const PICTURES: Record<(typeof LOOKS)[number], string> = { "": "", coral, prd, code, diff, moss, anemone, sand };
+const PICTURES: Record<(typeof LOOKS)[number], string> = { "": "", coral, prd, code, diff, checks, moss, anemone, sand };
 
 // The masks' longer side and the flow's, in pixels, and the halo's, which is blurred.
 const MASK = 1024;
@@ -337,7 +338,7 @@ export async function wear({ host, art, width, enters, grain, name = Infinity, r
     gl.uniform4f(framed, frame.x, frame.y, frame.width, frame.height);
     gl.uniform4f(charges, ...skin.charge, ...skin.second);
     gl.uniform2f(wears, skin.was ? 1 : 0, skin.next ? 1 : 0);
-    gl.uniform2f(pages, isPage(skin.was) ? 1 : 0, isPage(skin.next) ? 1 : 0);
+    gl.uniform2f(pages, kindOf(skin.was), kindOf(skin.next));
     gl.uniform2f(scroll, ...skin.scroll);
     gl.uniform1f(front, skin.front);
     gl.uniform1f(time, t);

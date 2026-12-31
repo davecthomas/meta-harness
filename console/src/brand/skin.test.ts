@@ -1,10 +1,11 @@
 import { expect, test } from "vitest";
 import { flowOf } from "./flow";
 import { asMask, boxOf, sideReach, wear } from "./skin";
-import { EVERY, FIRST, isPage, LOOKS, READ, roundSeconds, RUN, skinAt, SPARK, startsOf } from "./skinClock";
+import { EVERY, FIRST, isPage, kindOf, LOOKS, READ, roundSeconds, RUN, skinAt, SPARK, startsOf } from "./skinClock";
 import { createOctopus } from "./octopus";
 import { placed } from "./camo";
 import lockup from "./muxxy-lockup.svg?raw";
+import checks from "./pages/checks.svg?raw";
 import small from "./muxxy-symbol.svg?raw";
 import symbol from "./octopus.svg?raw";
 import { spawner } from "./spawn";
@@ -28,7 +29,7 @@ test("a round goes from its own purple through each look and back, with a charge
 
 test("the pages come in the order of the work, and stay long enough to read except in the header", () => {
   const stays = (read: number) => LOOKS.slice(1).map((_, n) => startsOf({ read })[n + 1] - startsOf({ read })[n]);
-  expect(LOOKS.filter((_, look) => isPage(look))).toEqual(["prd", "code", "diff"]);
+  expect(LOOKS.filter((_, look) => isPage(look))).toEqual(["prd", "code", "diff", "checks"]);
   stays(READ).forEach((stay, n) => expect(stay).toBe(isPage(n + 1) ? EVERY + READ : EVERY));
   expect(new Set(stays(0))).toEqual(new Set([EVERY]));
   // The clock keeps the same times: well into the longer stay, it still wears the page.
@@ -36,6 +37,17 @@ test("the pages come in the order of the work, and stay long enough to read exce
   const settled = FIRST + startsOf()[page - 1] + EVERY + 1;
   expect(skinAt(settled)).toMatchObject({ next: page, front: 1, charge: [0, 0] });
   expect(skinAt(settled, { read: 0 }).next).not.toBe(page);
+});
+
+test("the checks are two pages side by side with the same lines, so each can turn in its own place", () => {
+  const { width, height } = boxOf(checks);
+  expect([width, height % 52]).toEqual([2 * 1520, 0]);
+  const rows = (from: number) => new Set([...checks.matchAll(/<text x="([\d.]+)" y="(\d+)"/g)].filter(([, x]) => Number(x) >= from && Number(x) < from + 1520).map(([, , y]) => Number(y)));
+  const [running, done] = [rows(0), rows(1520)];
+  expect(running.size).toBeGreaterThan(10);
+  for (const y of running) expect(done.has(y), `line ${y}`).toBe(true);
+  expect(done.size).toBeGreaterThan(running.size);
+  expect(LOOKS.filter((_, look) => kindOf(look) === 2)).toEqual(["checks"]);
 });
 
 test("each page starts at its top when the octopus puts it on, and scrolls on without a jump as the next covers it", () => {
