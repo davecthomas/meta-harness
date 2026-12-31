@@ -8,11 +8,13 @@ builder files, each recorded on the goal before it is moved (issue_builder.take_
 ready, as it takes in any issue that joined after it. An issue a plan decided on was completed by its planning run,
 and is only sized (`sized`).
 
-A step that fails holds the issue. One that could not be completed or sized waits (`gaps`) until the builder's next
-paid try, which this says the time of; its author may edit it meanwhile, and an edit is tried at once. One too large
-whose split failed, or that Muxxy may not split, waits (`size`) for a person's Split or Run as one task. Muxxy splits
-an issue itself at most the task policy's `remedies.auto_split` tries (supervisor/too_large.py), each one recorded in
-the supervisor's ledger and as `remedy_applied`.
+An issue the builder could not complete or size goes on as it reads, and waits for a plan like any other: the
+planning run decides on it and fills in what it lacks. The builder then leaves it alone until its text changes
+(issue_builder.take_in).
+
+One too large whose split failed, or that Muxxy may not split, waits (`size`) for a person's Split or Run as one task.
+Muxxy splits an issue itself at most the task policy's `remedies.auto_split` tries (supervisor/too_large.py), each one
+recorded in the supervisor's ledger and as `remedy_applied`.
 
 Left as written: an issue its author has no write access to (an operator read it as it is), and one a person ran
 anyway or whose split they undid.
@@ -22,7 +24,7 @@ import asyncio
 import logging
 from typing import Any
 
-from meta_harness import db, display, outbound
+from meta_harness import db, outbound
 from meta_harness.planner import assignees, copies, filings, issue_builder, link_changes, sizing, splits, store
 from meta_harness.planner.split_issue import record, recorder, told
 from meta_harness.planner.tracker import Issue
@@ -135,8 +137,9 @@ async def made_ready(
     result: Any,
 ) -> Issue | None:
     """Makes ready an issue no plan of the goal decided on, as the module says. Returns the issue as it reads now,
-    for the goal to go on with; None when it is held, split, or no longer the goal's, and its turn ends here. RESULT
-    (sweep.SweepResult) gets the issue among those held or split, and an error that stopped it."""
+    for the goal to go on with, also when it could not be completed or sized; None when it is held, split, or no
+    longer the goal's, and its turn ends here. RESULT (sweep.SweepResult) gets the issue among those held or split,
+    and an error that stopped it."""
     link = link or {}
     known = link.get("sizing") if link.get("size") and not edited_since(link.get("sizing") or {}, issue) else None
     if known is not None and not await _split_due(link, issue):
@@ -170,8 +173,16 @@ async def made_ready(
             _draft(goal, issue, known), tracker, events, filed_by, sizer or _no_size, claim if may_split else None
         )
     except issue_builder.Incomplete as err:
-        await _not_ready(goal, issue, link, err, events, result)
-        return None
+        # Its planning run fills in what it lacks, so it goes on to its plan as it reads.
+        if err.paid:
+            log.warning(
+                "could not make %s ready as goal %s took it in: %s",
+                issue.ref,
+                goal["id"],
+                err.reason,
+                extra={"problem": "outside"},
+            )
+        return issue
     except (TrackerError, outbound.Blocked) as err:
         await _let_go(goal, issue, claimed, created, events)
         log.warning(
@@ -244,32 +255,6 @@ async def _split_due(link: dict, issue: Issue) -> bool:
     if failures.hold_of(link) != "size" or splits.is_part(issue.body):
         return False
     return await asyncio.to_thread(too_large.tries_left, issue.ref)
-
-
-async def _not_ready(
-    goal: dict, issue: Issue, link: dict, err: issue_builder.Incomplete, events: Any, result: Any
-) -> None:
-    """Holds an issue the builder could not complete or size, saying why and when it tries again. The reason is
-    written again only for a paid try, so the issue's tracker is told once for each, not at every sweep."""
-    result.held.append(issue.ref)
-    if err.paid:
-        log.warning(
-            "could not make %s ready as goal %s took it in: %s",
-            issue.ref,
-            goal["id"],
-            err.reason,
-            extra={"problem": "outside"},
-        )
-    held = link.get("held_reason") and link.get("held_kind") == "gaps"
-    if held and not err.paid:
-        return
-    if err.step == issue_builder.SIZE:
-        why, then = "check its size", f"It tries again at {_at(err.due)}"
-    else:
-        why, then = "fill in what it lacks", f"It tries again at {_at(err.due)}, or you can add it yourself"
-    # A failure that names its own next step (a setting, a spend limit) says that instead.
-    reason = f"Muxxy could not {why}: {err.reason}. {err.do.rstrip('.') if err.do else then}"
-    await asyncio.to_thread(_hold, issue.ref, reason, "gaps", events)
 
 
 async def _too_large(
@@ -358,12 +343,6 @@ def _tried(ref: str) -> int:
     return ledger.tries_for_issue(ref, too_large.REMEDY)
 
 
-def _at(due: str) -> str:
-    """When the builder's next paid try is due, as a person reads it. The issue's tracker is told, and its reader
-    may be in any time zone, so the zone is named."""
-    return display.time(due, zone_name=True) if due else "its next look"
-
-
 def _link_to(goal: dict, issue: Issue, events: Any) -> None:
     """Links the issue to the goal, so its hold, sizing and split have a row to be kept on."""
     changed: list[link_changes.Change] = []
@@ -387,13 +366,6 @@ def _link_to(goal: dict, issue: Issue, events: Any) -> None:
 def _claim(goal_id: str, ref: str) -> bool:
     with db.session(autocommit=True) as conn:
         return store.claim_split(conn, goal_id, ref, taken_in=True)
-
-
-def _hold(ref: str, reason: str, kind: str, events: Any) -> None:
-    changed: list[link_changes.Change] = []
-    with db.session(autocommit=True) as conn:
-        store.set_link_held(conn, ref, reason, kind, None, changed=changed)
-    link_changes.record(events, changed, BY)
 
 
 def _hold_size(ref: str, reason: str, keep: bool, events: Any) -> None:

@@ -16,8 +16,9 @@ That starts no stopped task.
 An issue no plan of the goal decided on is made ready by the issue builder
 first, once it is in its pick-up status (taking_in.py): what it lacks is
 written into it, it is sized, and one too large for one run is split into
-parts, which the goal takes in. One it could not make ready is held, saying
-why. Then it waits for a plan, as below. An issue a plan decided on is sized
+parts, which the goal takes in. Then it waits for a plan, as below, and so
+does one the builder could not complete or size: its planning run fills in
+what it lacks. An issue a plan decided on is sized
 with the builder's sizing step, once, when the sweep first sees it: one cheap
 model call, recorded as `issue_sized`. It runs with what it lacks on its card:
 one with no acceptance checks, its own or the repo's defaults, runs with none,
@@ -896,7 +897,8 @@ async def _take_in_one(
     # (intake.py). Any other goal that asks nobody plans again itself (service.sweep_one); any other asks its owner to.
     covered = await asyncio.to_thread(_plan_covers, goal["id"], issue.ref)
     # First the issue builder makes it ready, as it makes ready every issue Muxxy writes: completed, sized, and split
-    # when it is too large for one run (taking_in.py). A plan's run completed the issues it decided on.
+    # when it is too large for one run (taking_in.py). One it could not complete or size goes on to its plan as it
+    # reads: a plan's run completes the issues it decides on.
     from meta_harness.planner import taking_in  # not at module level: it reads goal_tracker from here
 
     if not covered and taking_in.builds(issue, existing, outsider):
