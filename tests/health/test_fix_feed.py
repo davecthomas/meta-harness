@@ -240,12 +240,16 @@ def test_no_verification_without_covered_time_and_release(
 def test_a_later_release_needs_proof_that_it_contains_the_merge(
     trial: psycopg.Connection, inputs: service.Inputs, item: decisions.Record
 ) -> None:
+    trial.execute("UPDATE planner.health_problem SET fix_repo='o/muxxy'")
     trial.execute(
         "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at, outcome) "
-        "VALUES ('another', 'unknown', %s, %s, 'updated')",
-        (DEPLOYED + MINUTE, DEPLOYED + 2 * MINUTE),
+        "VALUES ('another', %s, %s, %s, 'updated')",
+        ("b" * 40, DEPLOYED + MINUTE, DEPLOYED + 2 * MINUTE),
     )
+    trial.execute("UPDATE planner.health_deploy SET fix_checks=%s", (Jsonb({f"o/other:{SHA}": True}),))
     assert fix_feed.observe(trial, inputs, [item], NOW)[KEY].reason == "coverage"
+    trial.execute("UPDATE planner.health_deploy SET fix_checks=%s", (Jsonb({f"o/muxxy:{SHA}": True}),))
+    assert fix_feed.observe(trial, inputs, [item], NOW)[KEY].verified
 
 
 def test_route_uses_only_the_matched_settled_path_and_a_newer_failure_vetoes_it(

@@ -5563,8 +5563,9 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
-| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check checks whether the next step changed. | Nobody. |
-| A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check checks the current blocks with the task service. | Nobody. |
+| A deploy starts or ends | `deploy_window` | The health release check confirms which fixes the release still contains. | Nobody. |
+| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. | Nobody. |
+| A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check asks the task service which tasks are still blocked. | Nobody. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |

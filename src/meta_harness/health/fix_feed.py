@@ -5,6 +5,7 @@ proof of ancestry cannot supply observations for that fix. A tracker link identi
 the work, not the version, a passing test or permission to act.
 """
 
+import asyncio
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import psycopg
 
+from meta_harness import code_hosts, db
 from meta_harness.health import (
     authorization,
     decision_store,
@@ -66,13 +68,58 @@ def _deployment(facts: dict[str, Any], now: datetime) -> tuple[str, datetime] | 
     return ":".join((facts["sha"], deployed.isoformat())), deployed
 
 
-def _changed(conn: psycopg.Connection, sha: str, deployed: datetime, now: datetime) -> bool:
-    """A different commit, failed update or rollback needs a new containment receipt."""
+def _pending(now: datetime) -> list[tuple[str, str, str]]:
+    """Bound code host reads per pass. Check only immutable commit IDs from completed releases."""
+    with db.session() as conn:
+        return conn.execute(
+            "SELECT p.fix_repo, d.commit, p.fix_sha FROM planner.health_problem p "
+            "JOIN planner.health_deploy d ON d.started_at > p.deployed_at AND d.commit <> p.fix_sha "
+            "WHERE p.state = ANY(%s) AND p.deploy_check IS NOT NULL AND NOT p.deploy_assumed "
+            "AND p.fix_repo <> '' AND p.fix_sha ~ '^[0-9a-f]{40}$' AND d.commit ~ '^[0-9a-f]{40}$' "
+            "AND d.ended_at <= %s AND d.outcome IN ('updated', 'booted') "
+            "AND NOT (d.fix_checks ? (p.fix_repo || ':' || p.fix_sha)) "
+            # An unreadable repo must not take every slot on every pass.
+            "GROUP BY p.fix_repo, d.commit, p.fix_sha ORDER BY random() LIMIT 10",
+            ([rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED], now),
+        ).fetchall()
+
+
+def _record_check(repo: str, commit: str, sha: str, contains: bool) -> None:
+    with db.session() as conn:
+        conn.execute(
+            "UPDATE planner.health_deploy SET fix_checks = fix_checks || jsonb_build_object(%s::text, %s::boolean) "
+            "WHERE commit = %s AND outcome IN ('updated', 'booted')",
+            (f"{repo}:{sha}", contains, commit),
+        )
+
+
+async def check_releases(now: datetime) -> None:
+    """Check ancestry off the decision pass. A failed read leaves the release unproven for retry."""
+    pending = await asyncio.to_thread(_pending, now)
+    if not pending:
+        return
+    host = code_hosts.of()
+    failure = None
+    for repo, commit, sha in pending:
+        try:
+            contains = await host.contains(repo, commit, sha)
+        except code_hosts.CodeHostError as err:
+            failure = err
+            continue
+        await asyncio.to_thread(_record_check, repo, commit, sha, contains)
+    if failure:
+        raise failure
+
+
+def _changed(conn: psycopg.Connection, signature: str, sha: str, deployed: datetime, now: datetime) -> bool:
+    """Pause for any unproven release, incomplete update or rollback since the fix deployed."""
     return bool(
         conn.execute(
-            "SELECT 1 FROM planner.health_deploy WHERE started_at > %s AND started_at <= %s "
-            "AND (commit <> %s OR ended_at IS NULL OR coalesce(outcome, '') NOT IN ('updated', 'booted')) LIMIT 1",
-            (deployed, now, sha),
+            "SELECT 1 FROM planner.health_deploy d LEFT JOIN planner.health_problem p ON p.signature = %s "
+            "WHERE d.started_at > %s AND d.started_at <= %s AND (d.ended_at IS NULL OR d.ended_at > %s "
+            "OR coalesce(d.outcome, '') NOT IN ('updated', 'booted') OR (d.commit <> %s AND "
+            "d.fix_checks -> (p.fix_repo || ':' || %s) IS DISTINCT FROM 'true'::jsonb)) LIMIT 1",
+            (signature, deployed, now, now, sha, sha),
         ).fetchone()
     )
 
@@ -198,7 +245,7 @@ def observe(
         )
         fix = previous.fix if previous else Fix(item.key, deployment, at, item.kind, registered)
         evidence = Evidence(now, now, now)
-        if fix.kind == item.kind and not _changed(conn, facts["sha"], at, now):
+        if fix.kind == item.kind and not _changed(conn, item.signature, facts["sha"], at, now):
             if item.kind == "latency":
                 route = item.key.removeprefix("GET ")
                 if inputs.route_signatures.get(route) == item.signature and route in inputs.routes:
@@ -239,7 +286,11 @@ def gate(
     if any(row.get(k) != problem.get(k) for k in ("state", "issue_ref", "fix_task_id", "fix_sha", "deployed_at")):
         return "wait"
     deployed = _deployment(store._fix(row) or {}, now)
-    if not deployed or row.get("issue_missing_at") or _changed(conn, row["fix_sha"], deployed[1], now):
+    if (
+        not deployed
+        or row.get("issue_missing_at")
+        or _changed(conn, row["signature"], row["fix_sha"], deployed[1], now)
+    ):
         return "wait"
     link = conn.execute(
         "SELECT scoped_key FROM planner.health_repair_issue WHERE ref = %s AND generation = %s",

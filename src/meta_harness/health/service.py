@@ -222,7 +222,7 @@ async def _indicators() -> None:
 
 def start(tasks: Any, events: Any, apps: Any) -> list[asyncio.Task[Any]]:
     """Keep slow sources off the deadline pass. Only the leader starts the comparison."""
-    from meta_harness.health import edge_collection, report_feed, setup_feed
+    from meta_harness.health import edge_collection, fix_feed, report_feed, setup_feed
 
     return [
         passes.every(
@@ -236,6 +236,12 @@ def start(tasks: Any, events: Any, apps: Any) -> list[asyncio.Task[Any]]:
             10,
             lambda: asyncio.to_thread(delivery.publish, events),
             why="A deadline can change a decision without any incoming event.",
+        ),
+        passes.every(
+            "health release check",
+            60,
+            lambda woken: fix_feed.check_releases(datetime.now(UTC)),
+            on=("deploy_window",),
         ),
         passes.every(
             "health task impact",

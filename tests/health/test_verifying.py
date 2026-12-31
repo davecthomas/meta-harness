@@ -7,11 +7,13 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 
+import psycopg
 import pytest
 
-from meta_harness import db
-from meta_harness.health import decisions, rules, store, verifying
+from meta_harness import code_hosts, db
+from meta_harness.health import decisions, fix_feed, rules, store, verifying
 from meta_harness.health.settings import LABEL
 from meta_harness.planner import actions, repos
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun
@@ -156,6 +158,31 @@ def _row(conn, signature: str = "sig-a") -> dict[str, Any]:
 
 def _advance(tracker: Tracker, events: Events, host: Host, now: datetime = NOW) -> None:
     asyncio.run(verifying.advance(tracker, events, host, now))
+
+
+@pytest.mark.parametrize(("contains", "paused"), [(True, False), (False, True)])
+def test_only_a_confirmed_descendant_resumes_verification_after_a_release(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch, contains: bool, paused: bool
+) -> None:
+    deployed = NOW - timedelta(days=1)
+    signature = _merged(conn, deployed_at=deployed, deploy_check="Deploy")
+    conn.execute(
+        "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at, outcome) "
+        "VALUES ('next', %s, %s, %s, 'updated')",
+        (NEWEST, NOW - timedelta(hours=3), NOW - timedelta(hours=2)),
+    )
+    compare = AsyncMock(side_effect=[code_hosts.CodeHostError("unavailable"), contains])
+    monkeypatch.setattr(code_hosts.GitHub, "contains", compare)
+    with pytest.raises(code_hosts.CodeHostError):
+        asyncio.run(fix_feed.check_releases(NOW))
+    assert fix_feed._changed(conn, signature, SHA, deployed, NOW)
+    asyncio.run(fix_feed.check_releases(NOW))
+    assert fix_feed._changed(conn, signature, SHA, deployed, NOW) is paused
+    asyncio.run(fix_feed.check_releases(NOW))
+    assert compare.await_count == 2
+    compare.assert_awaited_with(REPO, NEWEST, SHA)
+    conn.execute("UPDATE planner.health_deploy SET outcome='rolled_back'")
+    assert fix_feed._changed(conn, signature, SHA, deployed, NOW)
 
 
 def test_a_merge_waits_for_its_deploy_check_to_succeed_on_a_commit_that_holds_it(conn, monkeypatch) -> None:

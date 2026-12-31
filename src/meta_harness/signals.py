@@ -212,14 +212,19 @@ ROWS = (
     ),
     Row("System health files an issue", ("health_issue_filed",)),
     Row(
+        "A deploy starts or ends",
+        ("deploy_window",),
+        {"health release check": "confirms which fixes the release still contains"},
+    ),
+    Row(
         "A problem changes or its code check finishes",
         ("health_problem_changed", "health_problem_checked"),
-        {"health decisions": "checks whether the next step changed"},
+        {"health decisions": "reassesses the next step"},
     ),
     Row(
         "A fault blocks a task or the task can continue",
         ("task_impact_changed",),
-        {"health task impact": "checks the current blocks with the task service"},
+        {"health task impact": "asks the task service which tasks are still blocked"},
     ),
     Row(
         "A server stops or is removed, and a run on it starts again on another",
