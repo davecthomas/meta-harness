@@ -7,6 +7,7 @@ import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import { Facts } from "../../components/ui";
 import { adminApi } from "../admin/api";
+import { problemCard } from "../admin/healthQuery";
 import { changed, droppingRemoved, type Staging } from "./ConfigViews";
 import { FixingRow } from "./FixingRow";
 import { useData } from "../../data";
@@ -43,7 +44,7 @@ function HighPreview({ high }: { high?: Record<string, unknown> }) {
         </Text>
       )}
       {found.high.slice(0, 5).map((p) => (
-        <Anchor key={p.signature} component={Link} to="/sysadmin/health" size="sm" lineClamp={1}>
+        <Anchor key={p.signature} component={Link} to={problemCard(p.signature)} size="sm" lineClamp={1}>
           {p.service}: <Said raw={p.says} inline />
         </Anchor>
       ))}

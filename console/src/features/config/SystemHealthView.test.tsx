@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -222,6 +222,7 @@ test("the lines for a high defect show what they would make high this week, befo
   const preview = await screen.findByTestId("high-preview");
   expect(preview.textContent).toContain("With these values, 1 of this week's 4 defects are high:");
   expect(preview.textContent).toContain("planner: Could not write its update.");
+  expect(within(preview).getByRole("link").getAttribute("href"), "the problem's own card").toBe("/sysadmin/health?q=s-1&view=all");
 });
 
 test("the settings have no schedule: fixes merge as soon as they are ready", async () => {

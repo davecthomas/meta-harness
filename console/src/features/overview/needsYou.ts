@@ -3,7 +3,8 @@ import { api, type Goal, type Task } from "../../api";
 import { forget, readNow, useData } from "../../data";
 import { number } from "../../display";
 import type { Served } from "../../said";
-import { needLink, raisesGoalBudget, type Need } from "../goals/needActions";
+import { raisesGoalBudget, type Need } from "../goals/needActions";
+import { needPage } from "../goals/needLink";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
 // (planner/needs.py). The Overview, the header's inbox and the goal's page
@@ -92,8 +93,7 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
     key: need.task_id ? `task-${need.task_id}` : raisesGoalBudget(need.action) ? `goal-${need.goal_id}` : need.key,
     action: need.asks,
     title: need.title || need.goal,
-    // A need about a goal opens its page at the need: in the tab it belongs to, at its own card when it has one.
-    to: need.task_id ? `/tasks/${need.task_id}` : needLink(need.goal_id, need.action ?? "", need.key),
+    to: needPage(need),
     detail: need.what,
     said: need.said,
     href: pr,

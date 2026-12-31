@@ -9,7 +9,7 @@ import { StateLabel, type State } from "../../components/StateLabel";
 import { useData } from "../../data";
 import { dateTimeWithZone, number, quickDuration, timeOrDay } from "../../display";
 import type { EventCheck, HealthEvents as Events, PassStatus } from "./api";
-import { DEFAULTS, writeFilters } from "./healthQuery";
+import { problemCard } from "./healthQuery";
 
 // The Health page's Events part: whether Muxxy's own events arrive, whether any was lost and whether each change had
 // one, a line each, and each background pass of the planner once opened. The planner decides how each line stands
@@ -33,9 +33,6 @@ const arrival = (seconds: number | null): Words => ({
 // What puts a problem's words under its line's label, past the icon (StateLabel: an icon of 16 px and a gap of 4).
 const UNDER_LABEL = 20;
 
-// The page at one problem's card, whatever its state.
-const cardOf = (signature: string) => `/sysadmin/health?${new URLSearchParams(writeFilters({ ...DEFAULTS, view: "all", q: signature }))}`;
-
 // One check: how it stands, when it looked, and for one that is not good its problem's own words and card.
 function Check({ check, words, name }: { check: EventCheck; words: Words; name: string }) {
   // A check that cannot tell says why, and one that has not run yet has nothing to say.
@@ -50,7 +47,7 @@ function Check({ check, words, name }: { check: EventCheck; words: Words; name: 
             {check.good === false ? "Last seen" : "Checked"} {timeOrDay(check.at)}
           </Text>
         )}
-        {check.signature && <Anchor component={Link} to={cardOf(check.signature)} size="sm">See the problem</Anchor>}
+        {check.signature && <Anchor component={Link} to={problemCard(check.signature)} size="sm">See the problem</Anchor>}
       </Group>
       {check.good === false && check.says && <Text size="sm" ml={UNDER_LABEL} style={{ overflowWrap: "anywhere" }}>{check.says}</Text>}
     </Stack>

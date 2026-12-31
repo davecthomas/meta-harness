@@ -402,11 +402,27 @@ def test_a_health_need_says_the_plain_summary_and_counts_a_quiet_problem_by_the_
     )
     back = actions.send_need({**told, "refiled": "regressed", "regressed": {"seen": 2}})["what"]
     assert back == (
-        f"{summary}. The tasks logged it 2 times after its fix was deployed. Its issue is open again, without System "
-        "health's label."
+        "The task waits for a person. The tasks logged it 2 times after its fix was deployed. Its issue is open again, "
+        "without System health's label."
     )
     for need in (actions.file_need(told), actions.send_need(told)):
         assert line not in need["what"], "the log line stays on the Health page, under Details"
+
+
+def test_a_health_needs_title_is_a_long_first_sentence_whole_and_no_row_says_it_twice() -> None:
+    """On 2026-12-31 a title ended "in `app/node_modules/ws/package.json`, be": it was cut at 120 characters."""
+    summary = (
+        "Muxxy could not file the issue for code scanning alert 285, 4 high advisories in "
+        "`app/node_modules/ws/package.json`, because the drafted `paths` part came out empty."
+    )
+    problem = {"service": "planner", "signature": "s-3", "summary": summary, "held": FAILED}
+    back = {**problem, "refiled": "regressed", "regressed": {"seen": 1}}
+    stale = {**problem, "refiled": "stale"}
+    for need in (actions.file_need(problem), *(actions.send_need(each) for each in (problem, back, stale))):
+        assert need["title"] == summary.rstrip(".")
+        assert "could not file the issue for" not in need["what"], "the title says it"
+    assert actions.send_need(back)["what"].startswith("The planner logged it once after its fix was deployed. ")
+    assert actions.send_need(stale)["what"].startswith("Its fix merged, and its deploy did not pass within 7 days. ")
 
 
 def test_one_failure_several_services_logged_is_asked_about_once() -> None:

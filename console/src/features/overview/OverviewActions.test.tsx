@@ -105,6 +105,20 @@ test("Needs you puts approval and merge beside the steps they resolve", async ()
   expect(sends).not.toHaveBeenCalled();
 });
 
+test("a System health problem's title and Open lead to its own card, and a row whose button opens its page has no Open", async () => {
+  const none = { ...goal, goal_id: "", goal: "", label: "" };
+  draw([
+    { ...none, key: "send_to_self_healing:s-1", asks: "Send to the self-healing goal", action: "send_to_self_healing", signature: "s-1", title: "The sweep stopped", what: "It logged this twice." },
+    { ...none, key: "send_invite:pat@example.com", asks: "Email the invite", action: "send_invite", email: "pat@example.com", title: "pat@example.com", what: "The invite has not gone out." },
+  ]);
+  const problem = within(await screen.findByTestId("needs-you-send_to_self_healing:s-1"));
+  const card = "/sysadmin/health?q=s-1&view=all";
+  expect(["The sweep stopped", "Open"].map((name) => problem.getByRole("link", { name }).getAttribute("href"))).toEqual([card, card]);
+  const invite = within(screen.getByTestId("needs-you-send_invite:pat@example.com"));
+  expect(invite.getByRole("link", { name: "Email invite" }).getAttribute("href")).toBe("/sysadmin/users?invite=pat%40example.com");
+  expect(invite.queryByRole("link", { name: "Open" })).toBeNull();
+});
+
 test("a plan fix offers Update the plan, then Dismiss", async () => {
   draw([{ ...goal, key: "accept_fix:g-2", asks: "Update the plan", what: "The planner drafted a fix.", action: "accept_fix", changes: ["Adds: track compaction after release"] }]);
   const step = await screen.findByTestId("needs-you-accept_fix:g-2");

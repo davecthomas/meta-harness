@@ -35,6 +35,21 @@ test("a row is what the planner's list says: what it asks, what it is about, why
   expect(rows[0].href).toBeUndefined();
 });
 
+test("a need about no goal opens the page that shows what it is about, never the list of goals", () => {
+  const to = (action: string, more: Partial<ServerNeed> = {}) => needsYouItems([need({ action: action as ServerNeed["action"], ...more })])[0].to;
+  const card = "/sysadmin/health?q=planner%3Asweep+a1&view=all";
+  expect([to("send_to_self_healing", { signature: "planner:sweep a1" }), to("file_health_issue", { signature: "planner:sweep a1" })]).toEqual([card, card]);
+  expect(to("check_health", { signature: "health:high" })).toBe("/sysadmin/health");
+  expect([to("fix_setting"), to("check_events", { search: "could not read" })]).toEqual(["/sysadmin/logs", "/sysadmin/logs?minutes=1440&q=could%20not%20read"]);
+  expect([to("choose_pickup"), to("move_filed_issue", { ref: "github:o/r#7" })]).toEqual(["/config?kind=trackers", "/config?kind=trackers"]);
+  expect(to("send_invite", { email: "pat@example.com" })).toBe("/sysadmin/users?invite=pat%40example.com");
+  expect([to("servers_due", { add: 2 }), to("servers_limit"), to("servers_failed")]).toEqual(["/sysadmin/scale", "/sysadmin/scale", "/sysadmin/scale"]);
+  // A kind a newer planner serves.
+  expect(to("later_action")).toBe("/");
+  // The same kind about a goal opens that goal at the need.
+  expect(to("choose_pickup", { goal_id: "g-1" })).toBe("/goals/g-1?need=choose_pickup&key=k");
+});
+
 test("a watching goal's month budget need keys and links as a goal's budget need does", () => {
   const [row] = needsYouItems([need({ key: "raise_or_stop_watching:g-3", action: "raise_or_stop_watching", asks: "Raise the budget or stop watching", goal_id: "g-3", goal: "Issues labeled mh:fix" })]);
   expect([row.key, row.action, row.title, row.to]).toEqual(["goal-g-3", "Raise the budget or stop watching", "Issues labeled mh:fix", "/goals/g-3?need=raise_or_stop_watching&key=raise_or_stop_watching%3Ag-3"]);

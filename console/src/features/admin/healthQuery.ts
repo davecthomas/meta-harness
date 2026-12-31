@@ -53,6 +53,10 @@ export function writeFilters(f: Filters): Record<string, string> {
   return out;
 }
 
+// The page at one problem's card, whatever its state. The Health page itself for a link that names no problem.
+export const problemCard = (signature: string): string =>
+  signature ? `/sysadmin/health?${new URLSearchParams(writeFilters({ ...DEFAULTS, view: "all", q: signature }))}` : "/sysadmin/health";
+
 export const isDefault = (f: Filters) => Object.keys(writeFilters(f)).length === 0;
 
 // Whether a problem holds every word searched for, in what it logged, where, its signature, or the ids and

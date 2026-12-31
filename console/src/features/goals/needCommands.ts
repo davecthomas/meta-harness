@@ -8,7 +8,7 @@ import { TASK } from "../tasks/taskCommands";
 import { issueUrl } from "../trackers/refs";
 import { changeLink } from "./changeLink";
 import { GOAL } from "./goalCommands";
-import { REPLACE_MODEL, needLink } from "./needLink";
+import { REPLACE_MODEL, deploymentPage, needLink } from "./needLink";
 import { stopsOf } from "./needOwners";
 import { PLAN } from "./planCommands";
 
@@ -35,6 +35,8 @@ function need(given: Given): Needed {
 }
 const goal = (given: Given) => need(given).goal_id ?? "";
 const task = (given: Given) => need(given).task_id ?? "";
+// The page a need of the deployment is about.
+const atDeployment = (given: Given) => deploymentPage(need(given));
 // The goal's page, open at the need: the tab it belongs to, at its own card.
 const atNeed = (action: string) => (given: Given) => needLink(goal(given), action, need(given).key);
 
@@ -91,18 +93,13 @@ export const NEED = {
   rerun_base: forGoal("rerun_base", GOAL.rerun_base),
   fix_base: forGoal("fix_base", GOAL.fix_base),
   raise_check_limit: forGoal("raise_check_limit", GOAL.raise_check_limit),
-  open_logs: forNeed(
-    "open_logs",
-    "Open the logs",
-    "Opens the logs at what the need is about.",
-    opens((given) => (need(given).action === "fix_setting" ? "/sysadmin/logs" : `/sysadmin/logs?minutes=1440${need(given).search ? `&q=${encodeURIComponent(need(given).search ?? "")}` : ""}`)),
-  ),
-  open_health: forNeed("open_health", "Open Muxxy Health", "Opens the Muxxy Health page.", opens(() => "/sysadmin/health")),
+  open_logs: forNeed("open_logs", "Open the logs", "Opens the logs at what the need is about.", opens(atDeployment)),
+  open_health: forNeed("open_health", "Open Muxxy Health", "Opens the Muxxy Health page.", opens(atDeployment)),
   file_health_issue: forProblem("file_health_issue", HEALTH.file_issue, { label: "File an issue", says: "Files the System health problem as an issue." }),
   send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
-  open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
-  email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
-  replace_model: forNeed("replace_model", REPLACE_MODEL.label, "Opens AI models, where you choose a replacement.", opens(() => REPLACE_MODEL.to)),
+  open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(atDeployment)),
+  email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens(atDeployment)),
+  replace_model: forNeed("replace_model", REPLACE_MODEL.label, "Opens AI models, where you choose a replacement.", opens(atDeployment)),
   add_servers: asNeed("add_servers", SCALE.add_server, (given) => ({ count: need(given).add ?? 1 }), {}),
   remove_server: asNeed("remove_server", SCALE.remove_server, (given) => ({ server: need(given).server ?? "" }), { label: REMOVE_ONE }),
   raise_servers_limit: asNeed("raise_servers_limit", SCALE.raise_limit, (given) => ({ amount: need(given).limit }), {}),
@@ -223,6 +220,14 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
     default:
       return named(asked.ref && issueUrl(asked.ref) ? NEED.open_issue : NEED.show_issues);
   }
+}
+
+// Whether the first button of a need about no goal and no task opens the page its row links to, so the row offers that
+// page once.
+export function buttonOpensItsPage({ need: asked, to }: Pick<NeedsYouItem, "need" | "to">): boolean {
+  if (asked.goal_id || asked.task_id) return false;
+  const runs = firstButton(asked)?.command.runs;
+  return !!runs && "page" in runs && runs.page({ need: asked }) === to;
 }
 
 // An item of the needs list as a command that takes nothing more, labeled by its button and what the item is

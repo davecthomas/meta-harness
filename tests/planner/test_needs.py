@@ -5,6 +5,8 @@ console's own check (the console_source mark). The needs the planner serves, whi
 test_needs_served.py.
 """
 
+import ast
+import inspect
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -167,6 +169,57 @@ def test_every_action_the_planner_serves_is_one_the_console_knows():
     named = set(re.findall(r'"(\w+)"', page.split("export type NeedAction =", 1)[1].split(";", 1)[0]))
     missing = sorted(set(actions.ASKS) - named)
     assert not missing, f"the planner serves {missing}, which NeedAction in needActions.tsx does not name"
+
+
+def _kinds(value: ast.expr, within: ast.AST) -> set[str]:
+    """The actions an expression in a function of the planner's may give: a word, a name for one, a choice of two, or
+    a variable set to any of these."""
+    if isinstance(value, ast.Constant):
+        return {str(value.value)}
+    if isinstance(value, ast.IfExp):
+        return _kinds(value.body, within) | _kinds(value.orelse, within)
+    name = value.id if isinstance(value, ast.Name) else value.attr if isinstance(value, ast.Attribute) else ""
+    if isinstance(known := getattr(actions, name, None), str):
+        return {known}
+    given = [
+        node.value
+        for node in ast.walk(within)
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)
+    ]
+    assert given, f"cannot tell which action {ast.unparse(value)} is"
+    return set().union(*(_kinds(each, within) for each in given))
+
+
+def _served_about_no_goal() -> set[str]:
+    """The action of each need the planner writes with an empty `goal_id`, read from its source. A need of a goal not
+    yet saved (for_new_goal) shows on that goal's own form, never in the list."""
+    found: set[str] = set()
+    for module in (actions, needs):
+        for function in ast.walk(ast.parse(inspect.getsource(module))):
+            if not isinstance(function, ast.FunctionDef) or function.name == "for_new_goal":
+                continue
+            for made in ast.walk(function):
+                if not isinstance(made, ast.Dict):
+                    continue
+                fields = {
+                    k.value: v for k, v in zip(made.keys, made.values, strict=True) if isinstance(k, ast.Constant)
+                }
+                goal = fields.get("goal_id")
+                if isinstance(goal, ast.Constant) and goal.value == "" and "asks" in fields:
+                    found |= _kinds(fields["action"], function)
+    return found
+
+
+def test_every_need_about_no_goal_has_a_page_of_its_own_in_the_console():
+    """On 2026-12-31 a System health problem in Needs you opened the list of goals: its row's link was built as a
+    goal's, with no goal in it."""
+    source = (ROOT / "console" / "src" / "features" / "goals" / "needLink.ts").read_text()
+    pages = source.split("const DEPLOYMENT_PAGES", 1)[1].split("\n};", 1)[0]
+    placed = set(re.findall(r"^  (\w+):", pages, re.M))
+    served = _served_about_no_goal()
+    assert {"send_to_self_healing", "file_health_issue", "send_invite", "servers_due", "choose_pickup"} <= served
+    missing = sorted(served - placed)
+    assert not missing, f"the planner serves {missing} about no goal, and DEPLOYMENT_PAGES in needLink.ts has no page"
 
 
 # A decision made in the browser from a record's raw fields: a status compared, a wait compared, a standing's
