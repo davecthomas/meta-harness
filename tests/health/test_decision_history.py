@@ -17,6 +17,7 @@ from meta_harness.health import (
     evidence,
     policy,
     presentation,
+    report_feed,
     rules,
     service,
     setup_feed,
@@ -291,6 +292,35 @@ def test_a_direct_check_can_open_and_clear_a_setup_problem_without_a_log() -> No
     updated = evidence._reports([], {}, {"sig": passed}, (), NOW + MINUTE, prior, rows)
     [cleared] = service.evaluate(replace(inputs, signals=updated), prior, rules.Lines(), "off", NOW + MINUTE)
     assert cleared.decision.status == "expired" and cleared.step == decisions.Step()
+
+
+@pytest.mark.parametrize(
+    ("service_name", "setting", "passed"),
+    [("tasks", "environment:A", True), ("planner", "environment:B", False)],
+)
+def test_a_check_for_another_service_or_setting_cannot_decide_a_setup_problem(
+    service_name: str, setting: str, passed: bool
+) -> None:
+    report = report_feed.Report(
+        "planner:environment:A", "sig", "planner", rules.SETUP, NOW - MINUTE, None, "environment:A"
+    )
+    rows = {
+        "sig": {
+            "service": service_name,
+            "signature": "sig",
+            "kind": rules.SETUP,
+            "fix_at": setting,
+            "state": rules.SEEN,
+            "priority": rules.NORMAL,
+        }
+    }
+    coverage = {"planner": report_feed.Coverage(NOW - rules.DAY, NOW, NOW + MINUTE, True)}
+    checks = {"sig": setup_feed.Result(NOW, passed, NOW + MINUTE)}
+    signals = evidence._reports([report], coverage, checks, (), NOW, {}, rows)
+    inputs = service.Inputs(signals, rows, NOW, True, True)
+    decisions_by_key = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "ask", NOW)}
+    item = decisions_by_key[report.key]
+    assert item.decision.status == "unknown" and item.step == decisions.Step()
 
 
 @pytest.mark.db

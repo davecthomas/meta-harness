@@ -383,7 +383,7 @@ def _report_settings(events_client, service: str) -> None:
         supervisor_seconds()
         harvest_seconds()
     try:
-        events_client.emit("settings_checked", fallback.checked(service))
+        fallback.report_if_due(service, events_client.emit)
     except Exception as err:  # noqa: BLE001 - the report is a notice; the service still starts
         logging.getLogger("meta_harness.settings").warning("could not record %s's settings: %s", service, err)
     fallback.install_resend(lambda: events_client.emit("settings_checked", fallback.checked(service)))

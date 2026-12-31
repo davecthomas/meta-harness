@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import jsonschema
 import pytest
 
-from meta_harness import cli, passes, problems, remote
+from meta_harness import cli, fallback, passes, problems, remote
 from meta_harness.events import problem, store, types
 
 
@@ -229,6 +229,7 @@ async def test_each_scheduler_copy_reports_pending_records_every_minute(
     clock, wall = [0.0], [1_000_000.0]
     log = Log(wall)
     reporter = _restarted(log, clock, wall, "scheduler")
+    monkeypatch.setattr(fallback, "_next_report", {})
     monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
     every = Mock(return_value=None)
     monkeypatch.setattr(passes, "every", every)
@@ -246,6 +247,8 @@ async def test_each_scheduler_copy_reports_pending_records_every_minute(
         clock[0], wall[0] = 60, 1_000_060
         await turn()
         await turn()
+        [settings] = log.read(event_type="settings_checked")["events"]
+        assert settings["payload"] == fallback.checked("scheduler")
         assert [p["count"] for p in log.sent()] == [1, 1]
         assert log.sent()[1]["last_at"] == datetime.fromtimestamp(1_000_015, UTC).isoformat()
         assert log.flushed == 0
@@ -266,6 +269,21 @@ async def test_each_scheduler_copy_reports_pending_records_every_minute(
     assert stopped["process_id"] == started["process_id"]
     assert set(stopped["observations"]) == {log.sent()[2]["observation_id"], log.sent()[3]["observation_id"]}
     store.validate(store.NewEvent(uuid.uuid4(), problem.INTERVAL, 1, datetime.now(UTC), "scheduler", payload=busy))
+
+
+async def test_the_first_timer_turn_does_not_repeat_the_startup_settings_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wall = [1_000_000.0]
+    log = Log(wall)
+    monkeypatch.setattr(fallback, "_next_report", {})
+    monkeypatch.setattr(fallback, "_resend", None)
+    cli._report_settings(log, "scheduler")
+    reporter = _restarted(log, [0.0], wall, "scheduler")
+    await reporter.report()
+    reporter.close()
+    [settings] = log.read(event_type="settings_checked")["events"]
+    assert settings["payload"] == fallback.checked("scheduler")
 
 
 async def test_interval_overflow_records_a_gap_and_a_restart_has_a_new_identity(

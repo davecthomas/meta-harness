@@ -239,7 +239,7 @@ async def main() -> None:
     # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
     # falls back or is fixed, so a sysadmin's save clears it with no restart.
     try:
-        events.emit("settings_checked", fallback.checked("worker"))
+        fallback.report_if_due("worker", events.emit)
     except Exception as err:  # noqa: BLE001
         print(f"[worker] could not record its settings: {err}", flush=True)
     fallback.install_resend(lambda: events.emit("settings_checked", fallback.checked("worker")))

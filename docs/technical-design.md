@@ -5552,6 +5552,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. The health check looks again. The permission check looks again. | Nobody. |
+| A service reports the settings it uses | `settings_checked` | The permission check checks which settings still need a change. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
 | A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |

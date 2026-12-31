@@ -135,6 +135,10 @@ def _reports(
         end = min(now, span.end) if span else now
         deadline = span.valid_until if span and span.complete else now
         check = checks.get(signature) if kind == rules.SETUP else None
+        if check and (problem.source_id(row.get("service") or "") != source or row.get("fix_at") != place):
+            # A log call can report different settings. Its latest check cannot clear or confirm another one.
+            check = None
+            deadline = now
         if check is not None:
             deadline = check.valid_until
             end = max(end, min(check.checked_at, now))

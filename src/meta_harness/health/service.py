@@ -243,7 +243,12 @@ def start(tasks: Any, events: Any, apps: Any) -> list[asyncio.Task[Any]]:
             lambda woken: asyncio.to_thread(impact_feed.collect, tasks),
             on=("task_impact_changed",),
         ),
-        passes.every("health permissions", 300, lambda woken: setup_feed.collect(events, apps), on=("config_changed",)),
+        passes.every(
+            "health permissions",
+            setup_feed.SECONDS,
+            lambda woken: setup_feed.collect(events, apps),
+            on=("config_changed", "settings_checked"),
+        ),
         passes.every(
             "health reports",
             45,

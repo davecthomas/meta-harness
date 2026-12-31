@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness import errors
+from meta_harness import errors, fallback
 from meta_harness.events import problem
 
 log = logging.getLogger("meta_harness.problems")
@@ -450,6 +450,7 @@ class Reporter(logging.Handler):
     async def report(self) -> None:
         """List the batches the planner must see, even when this process has been quiet."""
         self._finish(stopped=False)
+        fallback.report_if_due(self.service, self._emit)
 
     def _finish(self, *, stopped: bool) -> None:
         """Serialize a timer or shutdown with log delivery. Only a running reporter sends a stop."""

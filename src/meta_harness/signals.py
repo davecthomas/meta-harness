@@ -163,6 +163,11 @@ ROWS = (
         },
     ),
     Row(
+        "A service reports the settings it uses",
+        ("settings_checked",),
+        {"health permissions": "checks which settings still need a change"},
+    ),
+    Row(
         "The gateway's model list changes",
         ("model_catalog_changed",),
         also="The planner checks the models in use against the new list",
