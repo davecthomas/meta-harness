@@ -180,6 +180,19 @@ _WHY = ("cause", "reason_kind", "reason_facts", "reason", "error_key")
 _NO_ATTEMPT = "no_attempt_finished"
 
 
+def parallel_causes(conn: psycopg.Connection, tasks: Iterable[dict[str, Any]]) -> dict[tuple[str, int], str]:
+    """The current stop knows how parallel runs ended. Never use its cause for a different task revision."""
+    ids = [task["id"] for task in tasks if task.get("reason_kind") == _NO_ATTEMPT]
+    if not ids:
+        return {}
+    rows = conn.execute(
+        f"SELECT t.id, t.status_revision, s.cause FROM ({task_rows.TASKS_TO_JOIN}) t "
+        f"JOIN tasks.stop s ON s.id = {_IN} WHERE t.id = ANY(%s) AND s.reason_kind = %s AND s.cause IS NOT NULL",
+        (ids, _NO_ATTEMPT),
+    )
+    return {(task_id, revision): cause for task_id, revision, cause in rows}
+
+
 def _why(task: dict[str, Any], ran: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """Why the task stopped, as its row records it. ran: the runs it ended, oldest first. The last of them, as many as
     the parallel attempts that stopped, say what those ended on. A cancel is no error, so it has no key."""
@@ -254,7 +267,7 @@ def _close_left(conn: psycopg.Connection, task_id: str, status: str, since: date
     )
 
 
-def record(conn: psycopg.Connection, task_id: str, since: datetime, *, ended: Ended | None = None) -> None:
+def record(conn: psycopg.Connection, task_id: str, since: datetime, *, ended: Ended | None = None) -> int | None:
     """Writes the stop the task has just made, in the transaction that moved it. Does nothing for a task that has not
     stopped.
 
@@ -262,17 +275,19 @@ def record(conn: psycopg.Connection, task_id: str, since: datetime, *, ended: En
     ended. ended: what ended a canceled task, when the writer knows."""
     task = task_rows.for_stop(conn, task_id)
     if task is not None and task["status"] in STOPPED:
-        _save_newest(conn, _built(task, _ran_since(conn, task, since), ended))
+        return _save_newest(conn, _built(task, _ran_since(conn, task, since), ended))
+    return None
 
 
-def revise(conn: psycopg.Connection, task_id: str) -> None:
+def revise(conn: psycopg.Connection, task_id: str) -> int | None:
     """Writes why the task is stopped again, on the stop it is in: its status stays and its reason changed, as when an
     approver sends a change back."""
     task = task_rows.for_stop(conn, task_id)
     if task is None or task["status"] not in STOPPED:
-        return
+        return None
     row = conn.execute(
-        f"SELECT runs FROM ({task_rows.TASKS_TO_JOIN}) t JOIN tasks.stop s ON s.id = {_IN} WHERE t.id = %s", (task_id,)
+        f"SELECT runs, s.id FROM ({task_rows.TASKS_TO_JOIN}) t JOIN tasks.stop s ON s.id = {_IN} WHERE t.id = %s",
+        (task_id,),
     ).fetchone()
     why = _why(task, row[0] if row else ())
     stop = Stop(task_id=task_id, at=task["status_changed_at"], status=task["status"], **why, pr_url=_pull_of(task))
@@ -289,6 +304,7 @@ def revise(conn: psycopg.Connection, task_id: str) -> None:
             task_id,
         ),
     )
+    return row[1] if row else None
 
 
 class Answered(NamedTuple):

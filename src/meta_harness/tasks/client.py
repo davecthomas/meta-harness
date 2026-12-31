@@ -154,6 +154,17 @@ class TaskClient:
         whoever the call is for may not read, is left out."""
         return self._named("ids", task_ids)
 
+    def health_impact(self, task_ids: builtins.list[str] | None = None) -> builtins.list[dict]:
+        """Every current block, or the named tasks' current revisions with cause None for released work."""
+        path = "/v1/tasks/health-impact"
+        if task_ids is None:
+            return self._call("GET", path)["tasks"]
+        found: builtins.list[dict] = []
+        for start in range(0, len(task_ids), NAMED_AT_ONCE):
+            ids = ",".join(task_ids[start : start + NAMED_AT_ONCE])
+            found += self._call("GET", path, params={"ids": ids})["tasks"]
+        return found
+
     def _named(self, by: str, ids: builtins.list[str]) -> builtins.list[dict]:
         """Every task the list's filter `by` keeps for these ids."""
         found: builtins.list[dict] = []

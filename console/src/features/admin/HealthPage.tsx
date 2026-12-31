@@ -7,6 +7,7 @@ import { Refreshing } from "../../components/Refreshing";
 import { Said } from "../../components/Said";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { NoticesFor } from "../../components/NoticesFor";
+import { counted as formatCount } from "../../display";
 import type { HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
 import { HealthEvents } from "./HealthEvents";
@@ -128,11 +129,11 @@ export function HealthPage() {
         </Stack>
       ))}
       {quietShowing.length > 0 && (
-        // Problems quiet for over a week are kept only for a choice a sysadmin made, which stays undoable here.
+        // Older problems can still have an open issue, a dismissal or a manually assigned kind.
         <Stack gap="xs" mb="lg" data-testid="health-quiet">
           <Group>
-            <Button size="xs" variant="subtle" onClick={() => setShowQuiet((open) => !open)}>
-              {showQuiet ? "Hide" : "Show"} {quietShowing.length} quiet {quietShowing.length === 1 ? "problem" : "problems"} with a choice kept
+            <Button size="xs" variant="subtle" aria-expanded={showQuiet} onClick={() => setShowQuiet((open) => !open)}>
+              {showQuiet ? "Hide" : "Show"} {formatCount(quietShowing.length, "older problem")}
             </Button>
           </Group>
           {showQuiet && quietShowing.map(card)}

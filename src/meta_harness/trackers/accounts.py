@@ -22,6 +22,7 @@ from datetime import timedelta
 from typing import Any
 
 from meta_harness import db
+from meta_harness.health import scheduled
 from meta_harness.trackers import registry
 from meta_harness.trackers.base import Account, FormerAccount, Login, TrackerError
 
@@ -109,12 +110,21 @@ async def check(trackers: Any, events: Any = None) -> None:
     set_up = (await asyncio.to_thread(registry.document)).get("trackers") or {}
     adapter_of = getattr(trackers, "adapter", None)
     for scheme, spec in registry.SUPPORTED.items():
+        sign_in = scheduled.Check("planner", f"tracker sign-in check:{scheme}", CHECK_SECONDS, 300.0)
         adapter = adapter_of(scheme) if adapter_of is not None and scheme in set_up else None
         if adapter is None:
+            if spec.credentials and scheme not in set_up:
+                await asyncio.to_thread(sign_in.retire)
             _found.pop(scheme, None)
             continue
         try:
-            found: Login = await adapter.login()
+            # A tracker that uses the goal's access has no sign-in to test. Its empty answer proves nothing.
+            if spec.credentials:
+                async with sign_in.observe(from_start=True) as outcome:
+                    found: Login = await adapter.login()
+                    outcome.passed = not (found.missing or found.unchecked)
+            else:
+                found = await adapter.login()
         except TrackerError as err:
             result: dict[str, Any] = {"account": None, "missing": [], "unchecked": [], "failed": str(err)}
             # Its error marks it: a sign-in the tracker refused is a setting, no answer another system's failure.

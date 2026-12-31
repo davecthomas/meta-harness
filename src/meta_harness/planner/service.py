@@ -1741,7 +1741,7 @@ def create_app(
         # Each registered repo's open security alerts become issues, once a day. The deployment's own work: the
         # GitHub App, never a user's token.
         await passes.when_due(
-            "security alerts", security_alerts.EVERY_SECONDS, lambda: security_alerts.file_all(tracker, events)
+            security_alerts.CHECK.name, security_alerts.CHECK.seconds, lambda: security_alerts.check(tracker, events)
         )
         # Each issue filed above that did not reach its pick-up status is tried again, so a workflow fixed or a
         # pick-up status chosen since moves it, and Needs you drops it once it moved or closed (filings.recheck).
@@ -1987,9 +1987,9 @@ def create_app(
             # Each change to what pages and passes act on that no event said, found and told (events/announced.py).
             started.append(
                 passes.every(
-                    "announced changes",
-                    announced.EVERY_SECONDS,
-                    lambda: asyncio.to_thread(announced.watch, events),
+                    announced.CHECK.name,
+                    announced.CHECK.seconds,
+                    lambda: announced.check(events),
                     why="It finds a change no event said.",
                 )
             )

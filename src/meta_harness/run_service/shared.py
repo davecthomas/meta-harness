@@ -487,6 +487,25 @@ class TaskStatusRequest:
     # the base in does not count. Empty before the workflow has a pull request, and in a request from before them.
     pull_head: str = ""
     work_sha: str = ""
+    # Only a workflow that has seen the task revision can tie a failure to it.
+    health_failure: dict[str, Any] | None = None
+    status_revision: int | None = None
+    attempt: int | None = None
+
+
+@dataclass(frozen=True)
+class StatusReceipt:
+    """The task version returned by the owner for this write, never a later lookup."""
+
+    attempt: int
+    revision: int
+
+    @classmethod
+    def for_write(cls, task: dict[str, Any], attempt: int | None) -> "StatusReceipt | None":
+        """Older workflows and task services keep their original activity results."""
+        if attempt is None or task.get("retries") != attempt or "status_revision" not in task:
+            return None
+        return cls(attempt, task["status_revision"])
 
 
 @dataclass
@@ -525,6 +544,7 @@ class AttemptRecord:
 class PublishedRecord:
     task_id: str
     published: PublishResult
+    attempt: int | None = None
 
 
 # --- The review loop --------------------------------------------------------------------------------

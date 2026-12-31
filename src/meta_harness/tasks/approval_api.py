@@ -624,6 +624,7 @@ def register(
             return task, added
 
         task, added = await asyncio.to_thread(keep)
+        emit_status(task, task["status"], who.actor)
         events.emit(
             "approval_sent_back",
             {"pr_url": change.shown.pr_url, "head_sha": change.head},

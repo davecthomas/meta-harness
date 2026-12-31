@@ -232,6 +232,22 @@ def _task(cause: str) -> dict:
     return {"status": "failed", "status_reason": reason, "reason_kind": kind, "reason_facts": facts}
 
 
+def test_only_a_recorded_muxxy_fault_confirms_a_block() -> None:
+    assert failures.blocking_cause(_task("SandboxUnavailable")) == "SandboxUnavailable"
+    assert failures.blocking_cause(_task("PlannerUnavailable")) == "PlannerUnavailable"
+    assert failures.blocking_cause(_task("sandbox_broke")) == "sandbox_broke"
+    assert failures.blocking_cause(_task("no_attempt_finished"), "harness_error") == "harness_error"
+    assert failures.blocking_cause(_task("no_attempt_finished"), "max_turns") == ""
+    assert failures.blocking_cause(_task("model_error")) == ""
+    assert failures.blocking_cause(_task("needs_work")) == ""
+    assert failures.blocking_cause(_task("max_turns")) == ""
+    assert failures.blocking_cause(_task("goal_budget_ended")) == ""
+    assert failures.blocking_cause({"status": "failed", "status_reason": "SandboxUnavailable"}) == ""
+    assert failures.blocking_cause({**_task("TimeoutError"), "reason_author": "person"}) == ""
+    assert failures.blocking_cause({**_task("TimeoutError"), "reason_kind": "held_for_approval"}) == ""
+    assert failures.blocking_cause({**_task("TimeoutError"), "status": "running"}) == ""
+
+
 def test_every_cause_has_a_record_here_and_names_only_what_exists():
     assert set(RECORDED) == set(failures.CAUSES), "a cause with no recorded example, or an example of no cause"
     kinds = {kind for kind, _ in explain.RULES}

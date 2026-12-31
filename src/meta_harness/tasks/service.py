@@ -8,6 +8,7 @@
     POST /v1/tasks/{id}/review/claim, /release, /verdict   an operator takes a review over, gives it back, or
                                          gives their verdict
     POST /v1/tasks/{id}/status           a control-plane service moves a task (service keys only)
+    GET  /v1/tasks/health-impact         current blocks or the state of named tasks (service keys only)
     POST /v1/tasks/{id}/pull_stands      the planner says where a parked task's pull request is (service keys only)
     POST /v1/tasks/{id}/pressed          note a step a person pressed on a stopped task, which starts it later
     POST /v1/tasks/{id}/splitting        the planner starts or ends a split of the task's issue (service keys only)
@@ -45,6 +46,7 @@ from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import (
     approval_api,
+    health_impact as impact,
     kinds,
     leaderboard,
     performance,
@@ -172,6 +174,7 @@ class StatusIn(BaseModel):
     only_from: str | None = None
     # The task as its sender read it: one that moved since is not moved (store.StatusChanged).
     seen: SeenIn | None = None
+    health_impact: impact.ImpactIn | None = None
     # The open issues a task that goes to blocked waits for.
     waits_on: list[str] | None = Field(default=None, max_length=200)
     # What canceled it, for a move to canceled by a service that knows.
@@ -672,6 +675,7 @@ def create_app(
         events.emit("task_stop_changed", {"stop": str(stop), "what": what}, task_id=task_id, actor=actor)
 
     def emit_status(task: dict, previous: str, actor: str) -> None:
+        impact.tell(events, task)
         if task["status"] != previous:
             if task["status"] in LOGGED_STATUSES:
                 # A task's state, which its page shows: INFO with no problem mark, so System health, which lists
@@ -999,6 +1003,12 @@ def create_app(
         # rows also leaves out the spend a reader may not see, so a brief task holds none (store.BRIEF).
         return {"tasks": tasks if brief else rows(tasks), "total": total, "offset": offset, "limit": limit}
 
+    @app.get("/v1/tasks/health-impact")
+    def impacts(ids: str | None = Query(None, max_length=8000), who: Caller = Depends(service_only)) -> dict:
+        """All current blocks, or named tasks including the revision that released a block."""
+        with app.state.pool.connection() as conn:
+            return {"tasks": impact.current(conn, ids.split(",") if ids is not None else None)}
+
     @app.get("/v1/tasks/unnamed")
     def unnamed(limit: int = Query(60, ge=1, le=200), who: Caller = Depends(service_only)) -> dict:
         """The newest tasks with no short name yet, for the planner to name, and the names their goals have."""
@@ -1070,9 +1080,8 @@ def create_app(
                 task, previous = store.request_cancel(conn, task_id, reason, asked.goal_ended, ended)
                 added = approving.left(conn, task_id, who.actor)
         trust.tell(events, added)
-        if task["status"] == "canceled":
-            emit_status(task, previous, who.actor)
-        else:
+        emit_status(task, previous, who.actor)
+        if task["status"] != "canceled":
             events.emit("task_cancel_requested", {"reason": reason}, task_id=task_id, actor=who.actor)
         return row(task)
 
@@ -1909,7 +1918,16 @@ def create_app(
                 ended = stops.Ended(body.ended_by) if body.ended_by else None
                 pull = stops.Commits(body.pull_head, body.work_sha) if body.pull_head and body.work_sha else None
                 task, previous = store.set_status(
-                    conn, task_id, body.status, body.reason, body.only_from, ended, pull, _seen(body.seen), **fields
+                    conn,
+                    task_id,
+                    body.status,
+                    body.reason,
+                    body.only_from,
+                    ended,
+                    pull,
+                    _seen(body.seen),
+                    health_impact=body.health_impact,
+                    **fields,
                 )
                 task, waits = approving.parked(conn, task)
                 # Its pull request was closed on GitHub, or its cancel ended its run.

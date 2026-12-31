@@ -12,6 +12,7 @@ import pytest
 from meta_harness import migrations, problems
 from meta_harness.events import announced
 from meta_harness.events.announced import GOAL, LINK, TASK
+from meta_harness.health import scheduled
 
 import goal_rows
 
@@ -88,6 +89,22 @@ def test_the_first_turn_only_takes_a_reading(conn, log, caplog):
     assert announced.watch(log) == [] and log.events == [] and log.reads == []
     assert announced.watch(log) == [] and log.reads == [], "nothing changed, so no event is looked for"
     assert _warnings(caplog) == []
+
+
+async def test_the_first_reading_after_a_restart_cannot_clear_a_missing_announcement(
+    conn: psycopg.Connection, log: _Log
+) -> None:
+    ref = _issue(conn, goal_rows.insert(conn, "dave"))
+    await announced.check(log)
+    _hold(conn, ref)
+    await announced.check(log)
+    await announced.check(log)
+    [failed] = [source for source in scheduled.coverage(conn) if source.name == announced.CHECK.name]
+    assert failed.passed is False and failed.failures == 1
+    announced.forget()
+    await announced.check(log)
+    assert failed in scheduled.coverage(conn)
+    assert len(log.found()) == 1
 
 
 def test_a_change_its_event_announced_reports_nothing(conn, log, caplog):

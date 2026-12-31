@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 
 import httpx
+import pytest
 
 from meta_harness import remote
 from meta_harness.events.client import EventClient
@@ -36,6 +37,38 @@ def test_close_sends_what_the_outbox_holds_and_returns_once_its_sender_has_stopp
 
     assert sent == [1]
     assert not made._sender.is_alive(), "close returned while the sender still ran"
+
+
+def test_a_previous_empty_read_cannot_finish_a_flush_while_the_next_post_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    empty, queued = threading.Event(), threading.Event()
+    posting, finish = threading.Event(), threading.Event()
+
+    def empty_read() -> list[dict]:
+        empty.set()
+        assert queued.wait(5)
+        return []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        posting.set()
+        assert finish.wait(5)
+        return httpx.Response(200, json={"positions": [1]})
+
+    made = _client(answer)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(made, "_next_batch", empty_read)
+            made._start_sender()
+            assert empty.wait(5)
+            made.emit("debug_ping", {"n": 1})
+        queued.set()
+        assert posting.wait(5)
+        assert not made.flush(timeout=0)
+        finish.set()
+        assert made.flush(timeout=5)
+    finally:
+        queued.set()
+        finish.set()
+        made.close()
 
 
 def test_close_wakes_a_sender_that_waits_to_try_again():
