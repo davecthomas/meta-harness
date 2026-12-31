@@ -1,6 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { flowOf } from "./flow";
-import { asMask, boxOf, sideReach, wear } from "./skin";
+import { asMask, boxOf, hasCard, sideReach, wear } from "./skin";
 import { EVERY, FIRST, isPage, kindOf, LOOKS, READ, roundSeconds, RUN, skinAt, SPARK, startsOf } from "./skinClock";
 import { createOctopus } from "./octopus";
 import { placed } from "./camo";
@@ -200,4 +200,42 @@ test("a browser that cannot draw the skin keeps the flat drawing", async () => {
   const host = document.createElement("div");
   expect(await wear({ host, art: symbol, width: 300, enters: null, grain: 1 })).toBeNull();
   expect(host.children).toHaveLength(0);
+});
+
+// A drawing context that says `renderer` draws it, as Chrome says it, and what giving it back calls.
+function drawnBy(renderer: string, loseContext = vi.fn()): WebGL2RenderingContext {
+  return {
+    RENDERER: 1,
+    getExtension: (name: string) => (name === "WEBGL_lose_context" ? { loseContext } : { UNMASKED_RENDERER_WEBGL: 2 }),
+    getParameter: (what: number) => (what === 2 ? renderer : "WebKit WebGL"),
+  } as unknown as WebGL2RenderingContext;
+}
+
+test.each([
+  ["ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)", false],
+  ["llvmpipe (LLVM 17.0.6, 256 bits)", false],
+  ["ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)", false],
+  ["ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)", true],
+  ["ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)", true],
+  ["Apple GPU", true],
+])("%s: a graphics card is %s", (renderer, card) => {
+  expect(hasCard(drawnBy(renderer))).toBe(card);
+});
+
+test("a computer with no graphics card keeps the flat drawing, and loads none of the skin's pictures", async () => {
+  const loseContext = vi.fn(), loaded = vi.fn();
+  vi.stubGlobal("WebGL2RenderingContext", class {});
+  vi.stubGlobal("Image", loaded);
+  const asked = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(((kind: string) => (kind === "2d" ? {} : drawnBy("SwiftShader driver", loseContext))) as never);
+  try {
+    const host = document.createElement("div");
+    expect(await wear({ host, art: symbol, width: 300, enters: null, grain: 1 })).toBeNull();
+    expect(host.children).toHaveLength(0);
+    expect(loaded).not.toHaveBeenCalled();
+    // The browser holds a few contexts at once, so the one that asked is given back.
+    expect(loseContext).toHaveBeenCalledOnce();
+  } finally {
+    asked.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

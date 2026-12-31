@@ -175,6 +175,16 @@ function squares(alpha: ArrayLike<number>, width: number, height: number, box: B
   return { xs, ys, triangles };
 }
 
+// The renderers that draw with the processor, on a computer with no graphics card. Each frame of the skin takes them so
+// long that the page under it stops answering the keyboard.
+const SOFTWARE = /swiftshader|llvmpipe|softpipe|software|basic render/i;
+
+/** Whether a graphics card draws this context. A browser that does not say what draws it counts as one with a card. */
+export function hasCard(gl: WebGL2RenderingContext): boolean {
+  const named = gl.getExtension("WEBGL_debug_renderer_info");
+  return !SOFTWARE.test(String(gl.getParameter(named ? named.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
+}
+
 /** Compiles the skin's two shaders into one program. */
 function programOf(gl: WebGL2RenderingContext): WebGLProgram {
   const program = gl.createProgram();
@@ -190,18 +200,23 @@ function programOf(gl: WebGL2RenderingContext): WebGLProgram {
   return program;
 }
 
-// Puts the skin on a drawing. Null where the browser cannot draw it: the drawing then stays the flat artwork.
+// Puts the skin on a drawing. Null where the browser cannot draw it, or has no graphics card to draw it with: the
+// drawing then stays the flat artwork, and none of the skin's pictures are loaded.
 export async function wear({ host, art, width, enters, grain, name = Infinity, reach = 0, sheet, pace }: Wear): Promise<Worn | null> {
   if (typeof WebGL2RenderingContext === "undefined") return null;
+  const canvas = document.createElement("canvas"), halo = document.createElement("canvas");
+  const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: true, failIfMajorPerformanceCaveat: true });
+  const soft = halo.getContext("2d");
+  if (!gl || !soft) return null;
+  if (!hasCard(gl)) {
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return null;
+  }
+
   const box = boxOf(art);
   const tall = (width * box.height) / box.width;
   const looks = await Promise.all([picture(`data:image/svg+xml,${encodeURIComponent(asMask(art, width, tall))}`), ...LOOKS.slice(1).map((name) => picture(PICTURES[name]))]);
   const [drawing, ...pictures] = looks;
-
-  const canvas = document.createElement("canvas"), halo = document.createElement("canvas");
-  const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: true });
-  const soft = halo.getContext("2d");
-  if (!gl || !soft) return null;
 
   // The masks, and how a charge runs through the drawing.
   const size = (longest: number): [number, number] => {
