@@ -477,7 +477,13 @@ export function TaskPage() {
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
           onOpenTab={(next, sha) => setParams(sha ? { tab: next, sha } : { tab: next })}
-          onShowRow={(name) => { setShowRow(name); setParams({ tab: "checks" }); }}
+          onShowRow={(name) => {
+            // The tab control sets this before it changes the address. Without it, that change scrolls the
+            // tabs to the top after this row, and the row is not where you land.
+            pickedHere.current = true;
+            setShowRow(name);
+            setParams({ tab: "checks" });
+          }}
           onPickRun={(run) => void fresh(api.runEvents(run)).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
         />
       ) : (
