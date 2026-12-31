@@ -2355,7 +2355,8 @@ hold that the sweep or Plan again lifts has an `issue_released` event (`plan_hol
 is saved, and never for a hold that was put back. A hold put back has an `issue_held` event, since a page may have read
 the issue while its hold was off. Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
-reruns the intake with the note and moves no status (`intake.again`). A Plan again whose run does not start
+reruns the intake with the note and moves no status (`intake.again`). An intake whose run never started opens anew,
+so its run plans the issues that joined since too. A Plan again whose run does not start
 closes an intake that has no plan of its own yet (`intake.back`). Every intake run counts against the budget, and
 `max_unasked_usd` counts from `intake_at` (`planning_spend.refusal`). `planning_spend.runaway` still applies.
 

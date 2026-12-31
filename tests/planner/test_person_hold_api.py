@@ -215,9 +215,10 @@ def _stuck(client, parts, monkeypatch, **recorded) -> tuple[dict, str]:
 
 @pytest.mark.parametrize("recorded", STILL.values(), ids=STILL)
 def test_plan_again_on_an_issue_nothing_moves_starts_an_intake_that_plans_it(client, parts, monkeypatch, recorded):
-    _, _, tasks = parts
+    events, _, tasks = parts
     goal, ref = _stuck(client, parts, monkeypatch, **recorded)
     assert _planning(tasks, goal) == []
+    before = _released(events)
 
     again = client.post(_url(goal, ref), headers=OPERATOR)
 
@@ -225,6 +226,7 @@ def test_plan_again_on_an_issue_nothing_moves_starts_an_intake_that_plans_it(cli
     [run] = _planning(tasks, goal)
     assert f"## {ref} " in run["description"]
     assert db_goal_intake(goal) and _link(ref)["refused_reason"] is None
+    assert _released(events)[len(before) :] == ([ref] if "held_kind" in recorded else []), "a hold's end is told once"
 
 
 def test_plan_again_on_an_issue_whose_task_was_canceled_plans_it_and_leaves_the_task(client, parts, monkeypatch):
@@ -242,9 +244,17 @@ def test_plan_again_on_an_issue_whose_task_was_canceled_plans_it_and_leaves_the_
     assert f"## {ref} " in run["description"] and _link(ref)["task_id"] is None
 
 
-def test_plan_again_whose_run_cannot_start_leaves_the_issue_as_it_was_and_says_why(client, parts, monkeypatch):
-    goal, ref = _stuck(client, parts, monkeypatch, refused_reason="it has no checks", planned_at="2026-12-31")
-    before = _link(ref)
+def _released(events) -> list[str]:
+    """The issues whose hold was said to be over, in order."""
+    return [body["ref"] for kind, body in events.events if kind == "issue_released"]
+
+
+@pytest.mark.parametrize("recorded", STILL.values(), ids=STILL)
+def test_plan_again_whose_run_cannot_start_leaves_the_issue_as_it_was_and_says_why(
+    client, parts, monkeypatch, recorded
+):
+    goal, ref = _stuck(client, parts, monkeypatch, **recorded)
+    before, released = _link(ref), _released(parts[0])
 
     async def fails(*args, **more):
         raise planning.PlanError("no model answered")
@@ -255,6 +265,7 @@ def test_plan_again_whose_run_cannot_start_leaves_the_issue_as_it_was_and_says_w
     assert (again.status_code, again.json()["lifted"]) == (200, False), again.text
     assert "no model answered" in " ".join(again.json()["said"])
     assert _link(ref) == before, "its reason and its button stay"
+    assert _released(parts[0]) == released, "no hold is said to be over"
 
 
 def test_plan_again_on_an_issue_with_no_known_repo_says_to_name_it(client, parts, monkeypatch):

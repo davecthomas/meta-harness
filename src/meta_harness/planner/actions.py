@@ -1236,6 +1236,17 @@ def canceled_need(refs: list[str]) -> dict:
     return {"what": ALL_CANCELED, "ref": "", "action": STUCK, "task_id": "", "pr_url": "", "issues": refs}
 
 
+def log_stuck(ref: str, goal_id: str) -> None:
+    """Logs a stuck issue as Muxxy's own error, for stuck.py. It is here because System health knows a problem by the
+    file that logs it and its words (problems.signature): from another file it would be a new problem."""
+    log.error(
+        "issue %s of goal %s is stuck: nothing in the goal is running, queued, asked of a person or waited on",
+        ref,
+        goal_id,
+        extra={"problem": "defect"},
+    )
+
+
 def asks_about(need: dict, ref: str, task_id: str | None = None) -> bool:
     """Whether the need asks about this issue: it names the issue or its task, or it lifts the hold of each issue it
     lists (SHARED_LIFTS), as the one for the GitHub permission does."""

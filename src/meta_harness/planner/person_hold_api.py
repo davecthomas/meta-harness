@@ -10,12 +10,15 @@ this is the other answer, that the plan was wrong or the step no longer stands. 
 get an error that says so. What the press does is plan_issue_again.py's, which Muxxy also uses itself.
 """
 
+import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI
 
 from meta_harness import spoken
+
+log = logging.getLogger(__name__)
 
 
 def register(
@@ -35,4 +38,13 @@ def register(
         """Free the issue and plan the goal again. 404 for a goal that is not there, 409 for an issue that does not wait
         to be planned again in this goal, a goal that has ended, or one that cannot be planned again now. Answers the
         ref, whether it stayed free and, when no planning run started, why."""
-        return await plan(goal_id, ref, who)
+        answer = await plan(goal_id, ref, who)
+        if said := answer.get("said"):
+            log.warning(
+                "goal %s: %s was freed to plan again, but no planning run started: %s",
+                goal_id,
+                ref,
+                " ".join(said),
+                extra={"problem": "work"},
+            )
+        return answer

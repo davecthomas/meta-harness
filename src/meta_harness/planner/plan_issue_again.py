@@ -16,7 +16,6 @@ The route is person_hold_api.py. stuck.py takes the same step itself, once, befo
 """
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -38,8 +37,6 @@ from meta_harness.planner import (
 from meta_harness.supervisor import failures
 from meta_harness.tasks import store as task_store
 
-log = logging.getLogger(__name__)
-
 # The holds no planning run settles. One with no repo has a stand-in on its link, which a run would work in. One from
 # somebody without write access is read by a person before Muxxy works from its words.
 NOT_PLANNED = (store.NO_REPO, "outsider", "reread")
@@ -58,6 +55,15 @@ class Freed(NamedTuple):
     held_repo: str | None
 
 
+class Lift(NamedTuple):
+    """What Plan again freed. holds: those of a plan's problem, the issue's own and its waiters'. freed: what else kept
+    the issue. changed: what freeing it changed, for its event once it stays free."""
+
+    holds: list[plan_holds.Lifted]
+    freed: Freed | None
+    changed: list[link_changes.Change]
+
+
 def takes(goal: dict[str, Any], link: dict[str, Any], task: dict[str, Any] | None = None) -> bool:
     """Whether Plan again can plan the issue: the goal may be planned again, no hold keeps the issue from a run
     (NOT_PLANNED), and it has no task, or one that ended with its work not done, which is made over (tasks renew). task:
@@ -69,10 +75,17 @@ def takes(goal: dict[str, Any], link: dict[str, Any], task: dict[str, Any] | Non
     return not link.get("task_id") or bool(task) and (task or {}).get("status") in task_store.RENEWABLE
 
 
-def free(conn: psycopg.Connection, goal_id: str, ref: str, task_id: str | None = None) -> Freed | None:
+def free(
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    task_id: str | None = None,
+    changed: list[link_changes.Change] | None = None,
+) -> Freed | None:
     """Clears what keeps the issue from its goal's next plan and returns it as it was. None, changing nothing, unless the
-    goal holds the issue open and it waits for a person or nothing moves it (stuck.py), with the task the caller read."""
-    with conn.transaction():
+    goal holds the issue open and it waits for a person or nothing moves it (stuck.py), with the task the caller read.
+    changed: as `store.add_refs` takes it."""
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         row = conn.execute(
             "SELECT task_id, planned_at, refused_reason, held_reason, held_kind, held_system, held_fix_at, held_repo "
             "FROM planner.issue_link WHERE ref = %s AND goal_id = %s AND state = 'open' AND NOT dropped "
@@ -157,34 +170,32 @@ def planner(
             raise _refused(ref)
         return link
 
-    def lift(goal_id: str, link: dict[str, Any]) -> tuple[list[plan_holds.Lifted], Freed | None]:
-        """Frees the issue. The holds of its plan's problem, with those that waited on it, or what else it was kept by."""
+    def lift(goal_id: str, link: dict[str, Any]) -> Lift:
+        """Frees the issue: of its plan's problem, with the issues that waited on it, or of what else kept it."""
+        changed: list[link_changes.Change] = []
         with db.session(autocommit=True) as conn:
             if link.get("held_kind") == plan_holds.HOLD:
-                return plan_holds.lift(conn, goal_id, link["ref"]), None
-            return [], free(conn, goal_id, link["ref"], link.get("task_id"))
+                return Lift(plan_holds.lift(conn, goal_id, link["ref"]), None, changed)
+            return Lift([], free(conn, goal_id, link["ref"], link.get("task_id"), changed), changed)
 
-    def settle(
-        goal_id: str, ref: str, lifted: list[plan_holds.Lifted], freed: Freed | None, who: str, failed: bool
-    ) -> bool:
+    def settle(goal_id: str, ref: str, done: Lift, who: str, failed: bool) -> bool:
         """Puts back what the issue was freed of, unless the planning run now under way was given it. A hold whose own
         issue that run was given stays lifted. Then says which stayed lifted and which are back, one event for each.
         Returns whether the issue is as it was."""
         changed: list[link_changes.Change] = []
         with db.session(autocommit=True) as conn:
             given = not failed and plan_holds.in_run(conn, goal_id, ref)
-            if freed is not None:
-                back = [ref] if not given and put_back(conn, goal_id, ref, freed, changed) else []
+            if done.freed is not None:
+                back = [ref] if not given and put_back(conn, goal_id, ref, done.freed, changed) else []
+                changed = changed if back else [*done.changed, *changed]
             elif failed:
-                back = plan_holds.restore(conn, goal_id, lifted, changed)
+                back = plan_holds.restore(conn, goal_id, done.holds, changed)
             elif given:
                 back = []
             else:
-                left = [hold for hold in lifted if not plan_holds.in_run(conn, goal_id, hold.ref)]
+                left = [hold for hold in done.holds if not plan_holds.in_run(conn, goal_id, hold.ref)]
                 back = plan_holds.restore(conn, goal_id, left, changed)
-        if freed is not None and freed.held_reason:
-            lifted = [plan_holds.Lifted(ref, freed.held_reason, None, False)]
-        plan_holds.record(events, goal_id, [hold for hold in lifted if hold.ref not in back], who)
+        plan_holds.record(events, goal_id, [hold for hold in done.holds if hold.ref not in back], who)
         link_changes.record(events, changed, who)
         return ref in back
 
@@ -205,26 +216,18 @@ def planner(
                 f"this goal is {goal['status']}, so it cannot be planned again now. Reload the page to see what it can do"
             )
         link = await asyncio.to_thread(waiting, goal, ref)
-        lifted, freed = await asyncio.to_thread(lift, goal_id, link)
-        if not lifted and freed is None:
+        done = await asyncio.to_thread(lift, goal_id, link)
+        if not done.holds and done.freed is None:
             raise _refused(ref)
         try:
             asked = await asyncio.to_thread(goal_changes.add, goal_id, note(ref, link.get("held_kind")), who, events)
             said = await apply_change(goal_id, who, asked["text"])
         except Exception:
-            await asyncio.to_thread(settle, goal_id, ref, lifted, freed, who, True)
+            await asyncio.to_thread(settle, goal_id, ref, done, who, True)
             raise
-        restored = await asyncio.to_thread(settle, goal_id, ref, lifted, freed, who, bool(said))
+        restored = await asyncio.to_thread(settle, goal_id, ref, done, who, bool(said))
         if restored:
             said = [*said, kept(ref, bool(link.get("held_reason")))]
-        if said:
-            log.warning(
-                "goal %s: %s was freed to plan again, but no planning run started: %s",
-                goal_id,
-                ref,
-                " ".join(said),
-                extra={"problem": "work"},
-            )
         return {"ref": ref, "lifted": not restored, **({"said": said} if said else {})}
 
     return plan

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from meta_harness import db
+from meta_harness import db, problems
 from meta_harness.planner import actions, intake, issue_standing, needs, planning, store, stuck
 
 from .test_intake import _approve, _ends, _goal, _joins, _link, _made, _planning, _sweep, _turn_of_plan, _work_tasks
@@ -107,6 +107,10 @@ def test_an_issue_is_logged_and_said_to_be_stuck_once_however_often_it_is_looked
     assert logged.getMessage() == (
         f"issue {ref} of goal {goal['id']} is stuck: "
         "nothing in the goal is running, queued, asked of a person or waited on"
+    )
+    known = problems.hashed("meta_harness.planner", str(logged.msg))
+    assert problems.signature(logged) == problems.with_path(known, "src/meta_harness/planner/actions.py"), (
+        "System health keeps one problem for it: its name holds the file that logs it"
     )
     [body] = [body for kind, body in _said(events) if kind == "issue_stuck"]
     assert body == {"ref": ref, "goal_id": goal["id"], "cause": "Muxxy did not start a planning run for it."}

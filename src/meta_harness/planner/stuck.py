@@ -18,7 +18,6 @@ the issue again, as the need's first button does (plan_issue_again.py). The need
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -41,8 +40,6 @@ from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
 
 # actions.py, needs.py, board.py and planning.py are imported where they are used: they read this module.
-
-log = logging.getLogger("meta_harness.planner")
 
 # How long nothing moves an issue before it is stuck: longer than a sweep (sweep.py) or a Task Manager pass takes to
 # give it its next step, so an issue between two steps is never called stuck.
@@ -233,7 +230,7 @@ def _over(conn: psycopg.Connection, goal_id: str, ref: str) -> None:
 def _mark(goal_id: str, tasks: Any, events: Any, at: datetime | None) -> str | None:
     """Notes what the goal's records say of each of its issues now, and says each change. Returns the issue Muxxy takes
     its own step on next, with that step claimed, or None."""
-    from meta_harness.planner import membership
+    from meta_harness.planner import actions, membership
     from meta_harness.planner import needs as all_needs
 
     with db.session(autocommit=True) as conn:
@@ -258,12 +255,7 @@ def _mark(goal_id: str, tasks: Any, events: Any, at: datetime | None) -> str | N
             elif _passed(link["still_since"], now):
                 if _found_stuck(conn, goal_id, ref, now):
                     link = {**link, "stuck_at": now.isoformat()}
-                    log.error(
-                        "issue %s of goal %s is stuck: nothing in the goal is running, queued, asked of a person or waited on",
-                        ref,
-                        goal_id,
-                        extra={"problem": "defect"},
-                    )
+                    actions.log_stuck(ref, goal_id)
                     _say(events, "issue_stuck", goal_id, ref, cause=cause(now_still[ref])[0])
                 stuck.append(link)
         # A plan of the goal that is being written, or that waits for its decision, is not started over for one issue.
