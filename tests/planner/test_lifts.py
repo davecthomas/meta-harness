@@ -30,7 +30,8 @@ REASONS = {
     "plan_problem": 'Muxxy could not plan it: "Fix the login page" waits on something that isn\'t in the plan.',
 }
 # A person's answer lifts these: each gets one need, about the issue, with the action that lifts it. Muxxy lifts the
-# rest itself, or no answer of a person's does (gaps: the issue builder tries again).
+# rest itself, or no answer of a person's does (gaps, which an earlier release wrote: the next sweep holds the issue for
+# a plan instead).
 ASKED = {
     "size": "split_or_run",
     "reread": "read_then_run",

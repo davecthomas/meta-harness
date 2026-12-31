@@ -1224,8 +1224,8 @@ Each rule prevents a known way for work to stop or be wasted:
   Muxxy plans that work when those tasks have ended, from the repository as it then is (`planner/later_work.py`). A
   plan of 20 to 53 tasks went through eight versions without becoming one a person could approve.
 - **Plan an issue whatever happened before its plan.** No step before planning may keep an issue from planning. An
-  issue whose missing parts the model could not draft, or whose size it could not check, goes to its planning run as
-  it reads, and that run fills in what it lacks (`taking_in.made_ready`). On 2026-12-31 the model gave an empty draft
+  issue whose missing parts the model could not draft or the tracker did not accept, or whose size could not be
+  checked, goes to its planning run as it reads. That run fills in what it lacks (`taking_in.made_ready`). On 2026-12-31 the model gave an empty draft
   for each of two ready issues, and the goal that took them in planned neither.
 - **Ask for a repo, never for a step, when the code is elsewhere.** A Jira issue whose code is in a repo its goal
   lacks is held for its repo, with the goal's Repos field as its first button, and a change there plans it
@@ -2801,8 +2801,13 @@ The sweep holds an issue too large for one run that was not split (`size`): its 
 it, or it is a part of a split already. Its card offers Split and Run as one task, and the needs list asks its owner
 (`split_or_run`). Run as one task keeps it whole, and the plan then takes it in.
 
-When the tracker refuses a section or a part, or a check stops its text (`outbound.Blocked`), the issue's turn ends
-there, and the next sweep tries again.
+An issue also waits for its plan as it reads when its tracker does not accept a section, or a check stops the drafted
+text (`outbound.Blocked`). The builder keeps the drafted parts that passed the check, and the sizing it paid for, whose
+gaps then name each part that was not written. It leaves the issue alone until its text changes, by the same record.
+Once the text changes, the builder sends the kept parts and pays only for what it still lacks and for a new sizing.
+
+When the tracker does not accept a part of a split, or a check stops a part's text, the issue's turn ends there, and
+the next sweep goes on with the split.
 
 An earlier release held an issue it could not complete or size with the kind `gaps`. The next sweep replaces that hold
 with the one for a plan, and Muxxy asks nobody about it meanwhile (`issue_standing.TRIED_AGAIN`).

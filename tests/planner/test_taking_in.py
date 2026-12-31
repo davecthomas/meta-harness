@@ -1,7 +1,7 @@
 """An issue a person wrote is made ready by the issue builder as its goal takes it in (planner/taking_in.py): what
 it lacks is drafted and written into it, it is sized once for its words, and one too large for one run is split into
-parts the builder files, at every autonomy level, with no button to press. One that could not be completed or sized
-waits for its plan as it reads (tests/planner/test_intake.py plans one).
+parts the builder files, at every autonomy level, with no button to press. One that could not be completed or sized,
+or that a section could not be written into, waits for its plan as it reads (tests/planner/test_intake.py plans one).
 
 The goal and its sweep run against Postgres with a fake tracker, a fake Task API and a fake event service. No model
 is called: the builder's calls are answered by tests/conftest.py (no_model_for_issues), and sizing by the fake sizer.
@@ -12,9 +12,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness import db
-from meta_harness.planner import completing, filings, splits, store, taking_in
+from meta_harness import db, errors
+from meta_harness.outbound import credentials
+from meta_harness.planner import completing, filings, issue_builder, splits, store, taking_in
 from meta_harness.supervisor import ledger
+from meta_harness.trackers import TrackerError
+
 
 from .test_fix_issue import world  # noqa: F401
 from .test_issue_builder import PICKUP, muxxy  # noqa: F401
@@ -23,8 +26,15 @@ from .test_sizing import CHECKS, REPO, _goal, _payloads, _shown, _sized, _sweep,
 
 COMPLETE = f"Fix the card.\n\nPaths: console\n\n{CHECKS}"
 LEVELS = ("ask", "standard", "full", "yolo")
+# What the builder's model drafts (tests/conftest.py, no_model_for_issues).
+CHECKS_DRAFTED, PATHS_DRAFTED = "- `make test`", "Paths: src"
 # What completing.draft_fix raises for an answer that holds none of the parts asked for.
 NONE_DRAFTED = "The model drafted none of the parts."
+# What outbound.prepare raises when the check for credentials fails.
+NOT_CHECKED = (
+    "the redact stage could not check the text, so it was not posted. Try again; if it keeps failing, read the "
+    "service's log for the stage's error"
+)
 # The hold of an issue that joined a goal whose owner is asked to plan again (sweep.py).
 PLAN_AGAIN = "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
 
@@ -113,19 +123,59 @@ def test_an_issue_a_plan_decided_on_is_sized_and_never_completed_again(world):  
 
 @pytest.fixture
 def drafts(monkeypatch) -> dict:
-    """The builder's calls that draft what an issue lacks: the refs asked about, and whether the model answers with
-    none of the parts, which completing.draft_fix raises as a FixError."""
-    state = {"asked": [], "fail": False}
+    """The builder's calls that draft what an issue lacks: the refs asked about, the parts each asked for, and the
+    parts the model answers with none of, which completing.draft_fix raises as a FixError."""
+    state = {"asked": [], "parts": [], "fail": ()}
     draft_fix = completing.draft_fix
 
     async def asked(issue, parts, *args, **kwargs):
         state["asked"].append(issue.ref)
-        if state["fail"]:
+        state["parts"].append(list(parts))
+        if set(state["fail"]) & set(parts):
             raise completing.FixError(NONE_DRAFTED)
         return await draft_fix(issue, parts, *args, **kwargs)
 
     monkeypatch.setattr(completing, "draft_fix", asked)
     return state
+
+
+@pytest.fixture
+def stopped(monkeypatch) -> list[str]:
+    """The words the check for credentials fails on, so the text that holds them is not posted (outbound.Blocked)."""
+    words: list[str] = []
+    redact = credentials.redact
+
+    def check(text):
+        if any(each in text for each in words):
+            raise RuntimeError("bad pattern")
+        return redact(text)
+
+    monkeypatch.setattr(credentials, "enabled", lambda: True)
+    monkeypatch.setattr(credentials, "redact", check)
+    return words
+
+
+@pytest.fixture
+def rejects(world, monkeypatch) -> dict:  # noqa: F811
+    """The headings of the sections the tracker does not accept, and every heading it was sent."""
+    tracker = world[2]
+    state = {"headings": (), "sent": []}
+    add_section = tracker.add_section
+
+    async def add(ref, heading, text):
+        state["sent"].append(str(heading))
+        if heading in state["headings"]:
+            raise TrackerError("403: Muxxy may not edit it", retryable=False, status=403)
+        await add_section(ref, heading, text)
+
+    monkeypatch.setattr(tracker, "add_section", add)
+    return state
+
+
+def _could_not(caplog) -> list[tuple[str, type]]:
+    """What was logged of issues the builder could not make ready, each with the kind of error its record carries."""
+    said = [r for r in caplog.records if "could not make" in r.getMessage()]
+    return [(r.getMessage(), type(errors.carried(r))) for r in said]
 
 
 def _wait_over(goal: dict, ref: str) -> None:
@@ -135,21 +185,26 @@ def _wait_over(goal: dict, ref: str) -> None:
     filings.keep(key, not_completed={**filings.kept(key)["not_completed"], "next_at": past})
 
 
-@pytest.mark.parametrize("step", ["completing", "sizing"])
+@pytest.mark.parametrize("step", ["completing", "checking", "sizing"])
 def test_an_issue_the_builder_could_not_make_ready_waits_for_its_plan_and_its_words_are_paid_for_once(
     world,  # noqa: F811
     unplanned,
     drafts,
+    stopped,
     caplog,
     step,
 ):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
-    body = "Fix the card.\n\nPaths: console" if step == "completing" else COMPLETE
+    body = COMPLETE if step == "sizing" else "Fix the card.\n\nPaths: console"
     ref = tracker.add(REPO, _number(), body=body, labels=[goal["label"]])
     unplanned.add(ref)
-    drafts["fail"], sizer.fail = step == "completing", step == "sizing"
-    paid = drafts["asked"] if step == "completing" else sizer.calls
+    sizer.fail = step == "sizing"
+    if step == "completing":
+        drafts["fail"] = ("acceptance_checks",)
+    elif step == "checking":
+        stopped.append(CHECKS_DRAFTED)
+    paid = sizer.calls if step == "sizing" else drafts["asked"]
 
     with caplog.at_level(logging.WARNING, "meta_harness.planner"):
         swept = _sweep(client, goal)
@@ -167,17 +222,134 @@ def test_an_issue_the_builder_could_not_make_ready_waits_for_its_plan_and_its_wo
         assert _sweep(client, goal)["unplanned"] == [ref]
         assert paid == [ref] and _link(ref)["held_reason"] == PLAN_AGAIN
 
-    why = NONE_DRAFTED if step == "completing" else "the HTTP Gateway is unreachable"
-    said = [r.getMessage() for r in caplog.records if "could not make" in r.getMessage()]
-    assert said == [f"could not make {ref} ready as goal {goal['id']} took it in: {why.rstrip('.')}"], "once a try"
+    why = {"completing": NONE_DRAFTED, "checking": NOT_CHECKED, "sizing": "the HTTP Gateway is unreachable"}[step]
+    said = f"could not make {ref} ready as goal {goal['id']} took it in: {why.rstrip('.')}"
+    assert _could_not(caplog) == [(said, issue_builder.Incomplete)], "once a try"
 
     # Its author edits it: the new words are tried at once.
-    drafts["fail"] = sizer.fail = False
+    drafts["fail"], sizer.fail = (), False
+    stopped.clear()
     tracker.issues[ref].body += "\n\nOnly the sizing card."
     _sweep(client, goal)
     assert paid == [ref, ref] and _link(ref)["held_kind"] == "after_plan" and _link(ref)["size"] == "small"
-    completed = [(ref, "Acceptance checks")] if step == "completing" else []
+    completed = [] if step == "sizing" else [(ref, "Acceptance checks")]
     assert [(r, heading) for r, heading, _ in tracker.sections] == completed
+
+
+def test_a_part_that_passed_its_check_beside_one_that_did_not_is_not_paid_for_again(
+    world,  # noqa: F811
+    unplanned,
+    drafts,
+    stopped,
+):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body="Fix the card.", labels=[goal["label"]])
+    unplanned.add(ref)
+    stopped.append(CHECKS_DRAFTED)
+    _sweep(client, goal)
+    assert drafts["parts"] == [["acceptance_checks", "paths"]] and tracker.sections == []
+    kept = filings.kept(taking_in.key(goal["id"], ref))["drafted"]
+    assert kept == {"paths": PATHS_DRAFTED}, "the words that were stopped may hold a credential"
+
+    stopped.clear()
+    tracker.issues[ref].body += "\n\nOnly the sizing card."
+    _sweep(client, goal)
+
+    assert drafts["parts"][1:] == [["acceptance_checks"]]
+    assert [heading for _, heading, _ in tracker.sections] == ["Acceptance checks", "Paths"]
+
+
+@pytest.mark.parametrize("sizes", [True, False], ids=["sized", "sizing off"])
+def test_an_issue_whose_tracker_rejects_a_section_waits_for_its_plan_and_is_written_into_again_once_it_changed(
+    world,  # noqa: F811
+    unplanned,
+    drafts,
+    rejects,
+    caplog,
+    sizes,
+):
+    client, events, tracker, tasks, sizer = world
+    sizer.off = not sizes
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body="Fix the card.", labels=[goal["label"]])
+    unplanned.add(ref)
+    rejects["headings"] = ("Paths",)
+
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
+        swept = _sweep(client, goal)
+
+        assert swept["unplanned"] == [ref] and swept["errors"] == []
+        assert (_link(ref)["held_kind"], _link(ref)["held_reason"]) == ("after_plan", PLAN_AGAIN)
+        assert [heading for _, heading, _ in tracker.sections] == ["Acceptance checks"], "the one it took stays"
+        sized = [(goal["id"], "0.0002")] if sizes else []
+        assert _sized(events, ref) == sized, "the sizing paid for before the section was sent is recorded"
+        if sizes:
+            assert _shown(client, goal)[ref]["missing"] == ["paths"], "it was sized with the section it has not got"
+
+        # Its planning run reads the issue as it is now: nothing is written into it or paid for, however long it waits.
+        _wait_over(goal, ref)
+        calls = len(sizer.calls)
+        assert _sweep(client, goal)["unplanned"] == [ref]
+        assert rejects["sent"] == ["Acceptance checks", "Paths"] and drafts["asked"] == [ref]
+        assert _sized(events, ref) == sized and (not sizes or len(sizer.calls) == calls)
+
+    said = f"could not make {ref} ready as goal {goal['id']} took it in: 403: Muxxy may not edit it"
+    assert _could_not(caplog) == [(said, TrackerError)], "once a try"
+
+    # Its author edits it: the section is sent again at once, as it was drafted.
+    rejects["headings"] = ()
+    tracker.issues[ref].body += "\n\nOnly the sizing card."
+    _sweep(client, goal)
+    assert rejects["sent"][2:] == ["Paths"] and drafts["asked"] == [ref]
+    assert tracker.issues[ref].paths == ["src"] and _link(ref)["held_kind"] == "after_plan"
+
+
+def test_a_too_large_issue_whose_tracker_rejects_a_section_is_still_held_for_its_size(
+    world,  # noqa: F811
+    unplanned,
+    drafts,
+    rejects,
+    monkeypatch,
+):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body="Fix the card.\n\nPaths: console", labels=[goal["label"]])
+    unplanned.add(ref)
+    rejects["headings"] = ("Acceptance checks",)
+    sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": ["One", "Two"]}
+
+    async def failing(issue, titles, transport=None, origin=""):
+        raise splits.SplitError("the HTTP Gateway answered 503: busy")
+
+    monkeypatch.setattr(splits, "draft", failing)
+
+    swept = _sweep(client, goal)
+
+    assert rejects["sent"] == ["Acceptance checks"] and tracker.sections == []
+    assert _link(ref)["held_kind"] == "size" and swept["unplanned"] == [] and ref in _asked(client)
+
+
+def test_a_sizing_paid_for_before_the_outcome_could_not_be_drafted_is_recorded_once(
+    world,  # noqa: F811
+    unplanned,
+    drafts,
+):
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=COMPLETE, labels=[goal["label"]])
+    unplanned.add(ref)
+    sizer.answers[ref] = {"size": "small", "reasons": [], "missing": ["testable_outcome"], "split": []}
+    drafts["fail"] = ("testable_outcome",)
+
+    assert _sweep(client, goal)["unplanned"] == [ref]
+    assert drafts["parts"] == [["testable_outcome"]] and _sized(events, ref) == [(goal["id"], "0.0002")]
+
+    # Its plan keeps it: the sizing kept is the one the goal goes on with.
+    unplanned.discard(ref)
+    _sweep(client, goal)
+    assert _link(ref)["size"] == "small" and _task(tasks, ref) is not None
+    assert sizer.calls == [ref] and _sized(events, ref) == [(goal["id"], "0.0002")]
 
 
 def test_an_issue_a_release_before_held_as_not_made_ready_is_listed_for_planning_by_the_next_sweep(
@@ -189,7 +361,7 @@ def test_an_issue_a_release_before_held_as_not_made_ready_is_listed_for_planning
     goal = _goal(client)
     ref = tracker.add(REPO, _number(), body=f"Fix the card.\n\n{CHECKS}", labels=[goal["label"]])
     unplanned.add(ref)
-    drafts["fail"] = True
+    drafts["fail"] = ("paths", "acceptance_checks")
     _sweep(client, goal)
     # As that release left it: its hold, and the failed try, which named no step, with hours of its wait to go.
     held = "Muxxy could not fill in what it lacks: busy. It tries again at 10:20 UTC, or you can add it yourself"
@@ -218,7 +390,7 @@ def test_an_issue_that_could_not_be_completed_is_sized_as_soon_as_its_plan_decid
     goal = _goal(client)
     ref = tracker.add(REPO, _number(), body="Fix the card.\n\nPaths: console", labels=[goal["label"]])
     unplanned.add(ref)
-    drafts["fail"] = True
+    drafts["fail"] = ("paths", "acceptance_checks")
     _sweep(client, goal)
     assert sizer.calls == [], "nothing is sized before it is complete"
 
