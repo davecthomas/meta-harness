@@ -147,6 +147,7 @@
  "plan-goal-draft": ["draft_id", "repo", "title", "waits"],
  "plan-goal-held": ["paths"],
  "plan-goal-issue-empty": ["ref", "repo", "title"],
+ "plan-goal-issue-lacks": ["fields", "missing", "plan_issue"],
  "plan-goal-issue": ["body", "ref", "repo", "title"],
  "plan-goal-issues-cut": ["shown"],
  "plan-goal-later": ["most", "opening"],

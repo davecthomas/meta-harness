@@ -2131,6 +2131,13 @@ sizing them, the writing pass), and the Plan tab's decision says it in place of 
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
 
+**What a planning run is told of each issue.** The prompt lists the goal's open issues, each with its ref, repo, title
+and text (`planning._issues`). When an issue has no acceptance checks or no `Paths:` line, a note from Muxxy stands
+under its heading. The note names what is missing and the `plan_issue` fields that give it (`plan-goal-issue-lacks`).
+Muxxy reads both parts by their exact form (`issue_text.lacking`), so an issue that names its files in a sentence still
+gets the note. An issue with both parts gets none. A revising run gets the same list. A plan may keep an issue and
+leave a part missing.
+
 **What a kept issue gains.** A planning run may add to a kept issue the commands that prove it done and the files it
 touches: `issue_planned` v2 carries `checks` and `paths` beside v1's fields, and `plans.clean_item` keeps them for a
 `keep` only. A v1 event reads as before. `plan_view.added` lists them for each kept issue, and every page that draws a
@@ -2873,10 +2880,11 @@ issue.
 The planner reads an issue's acceptance checks as the list items under a heading named Acceptance checks, More
 acceptance checks, Acceptance criteria, Tests, Checks, Done when or Definition of done, in any case and with or without
 a trailing colon (`issue_text.checks_as_written`). With none, `issue_text.lacking` marks the checks missing, and with
-no `Paths:` line, the paths. It is the one reading of what an issue lacks, for the sizer, a split's parts and a plan's
-new tasks (`plans.problems`) alike; each says it in its own words. A part the planner writes into an issue goes under `Acceptance
-checks`. Every creator writes that section and the `Paths:` line with the same writers (`issue_text.checks_section`,
-`check_items`, `paths_line`), so what it writes reads back as written.
+no `Paths:` line, the paths. It is the one reading of what an issue lacks, for the sizer, a split's parts, a plan's
+new tasks (`plans.problems`) and the planning run's list of issues alike; each says it in its own words. A part the
+planner writes into an issue goes under `Acceptance checks`. Every creator writes that section and the `Paths:` line
+with the same writers (`issue_text.checks_section`, `check_items`, `paths_line`), so what it writes reads back as
+written.
 
 An issue whose task stopped at a turn or time limit, with no pull request, is split the same way when the task is
 larger than one run (`supervisor/too_large.py`, `larger_than_a_run`). Muxxy splits it itself while it has an
