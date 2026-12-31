@@ -26,6 +26,7 @@ import logging
 from typing import Any
 
 from meta_harness import db, errors, fallback, outbound
+from meta_harness.health import scheduled
 from meta_harness.planner import filings, issue_builder, repos, themes
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
@@ -34,6 +35,7 @@ from meta_harness.trackers.base import TrackerError
 log = logging.getLogger("meta_harness.planner")
 # How often the alerts are read: once a day.
 EVERY_SECONDS = fallback.seconds("MH_SECURITY_ALERTS_SECONDS", 86400.0)
+CHECK = scheduled.Check("planner", "security alerts", EVERY_SECONDS, 3600.0)
 # The severities filed. A lower one stays on the code host.
 FILED = ("critical", "high")
 # How many issues are filed or added to for a repo in one pass: a first read of a repo with a long list is not a
@@ -229,12 +231,11 @@ async def _file_group(
     return [issue.ref for issue in (await issue_builder.write(draft, writer, events)).issues]
 
 
-async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
+async def file_for(repo: str, tracker: Any, events: Any, result: scheduled.Result | None = None) -> list[str]:
     """Files the repo's new open alerts of high or critical severity: on the open issue for what they fix, or as a
     new issue. Returns the refs of the issues filed or added to.
 
-    A kind that could not be read for a reason other than a missing grant has the other kind's alerts filed, then
-    raises.
+    If one read fails, file the other kind's alerts before reporting the failure.
 
     Raises:
         code_hosts.CodeHostError: The alerts could not be read.
@@ -264,6 +265,8 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
         try:
             went = await _file_group(repo, alerts, tracker, writer, refs, events)
         except (TrackerError, ValueError) as err:
+            if result is not None:
+                result.passed = False
             # A setting error that names no place asks for a goal's own setting, and this filing is for no goal:
             # no sysadmin page fixes it, so it is Muxxy's own fault. Said as text, so the error's kind does not
             # mark the line a setting. A tracker that did not answer still marks it another system's.
@@ -302,12 +305,20 @@ async def file_for(repo: str, tracker: Any, events: Any) -> list[str]:
     return filed
 
 
-async def file_all(tracker: Any, events: Any) -> list[str]:
+async def check(tracker: Any, events: Any) -> list[str]:
+    """Measure only the daily pass that claimed the work, including failures it handles per repo."""
+    async with CHECK.observe(from_start=True) as result:
+        return await file_all(tracker, events, result)
+
+
+async def file_all(tracker: Any, events: Any, result: scheduled.Result | None = None) -> list[str]:
     """One pass over every registered repo. A repo that cannot be read is logged, and the rest are read."""
     filed: list[str] = []
     try:
         names = [entry.name for entry in repos.registry().values()]
     except Exception as err:  # noqa: BLE001 - with no registry to read there is no repo to ask about
+        if result is not None:
+            result.passed = False
         # The repo registry is checked when it is saved, so a failed read is most often the database's.
         log.error("security alerts: the repo registry could not be read: %s", err, extra={"problem": "outside"})
         return filed
@@ -315,13 +326,17 @@ async def file_all(tracker: Any, events: Any) -> list[str]:
         if code_hosts.is_local(repo):
             continue
         try:
-            filed += await file_for(repo, tracker, events)
+            filed += await file_for(repo, tracker, events, result)
         except code_hosts.CodeHostError as err:
-            # A kind refused for the setup was logged as setup where it was read (code_hosts.of().security_alerts). What
-            # is left is an outage or a bug, each kind logged with its own error.
-            errors = err.errors if isinstance(err, code_hosts.AlertsPartlyRead) else [("", err)]
-            filed += err.filed if isinstance(err, code_hosts.AlertsPartlyRead) else []
-            for kind, failed in errors:
+            if result is not None:
+                result.passed = False
+            # The adapter already logged each denied read with its remedy. Count it once without a second warning.
+            if isinstance(err, code_hosts.AlertsPartlyRead):
+                filed += err.filed
+                unread = [(kind, e) for kind, e in err.errors if not isinstance(e, code_hosts.CodeHostSettingError)]
+            else:
+                unread = [("", err)]
+            for kind, failed in unread:
                 said = f"{kind.replace('_', ' ')} alerts: {failed}" if kind else str(failed)
                 # A refusal for the setup is logged where it was read: what is left is most often an outage.
                 log.warning(

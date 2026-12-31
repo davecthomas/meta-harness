@@ -35,6 +35,7 @@ import psycopg
 from psycopg import sql
 
 from meta_harness import access_levels, db, migrations, owners
+from meta_harness.tasks import rows as task_rows
 
 GOAL = "planner.goal"
 TASK = "tasks.task"
@@ -77,12 +78,9 @@ BY_TASK = (
     "scheduler.sandbox_slot",
     "scheduler.task_hold",
     "supervisor.standing",
-    "tasks.approval",
-    "tasks.pushed",
+    *task_rows.by_task(),
     "tasks.security_review",
     "tasks.stop",
-    "tasks.task_message",
-    "tasks.workflow_change",
 )
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
 BY_OWNER = (

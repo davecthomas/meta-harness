@@ -48,8 +48,8 @@ SPREAD_WEEK = 3
 # Past it, one template that every task shares (its earlier rounds could not be read, its guidance could not be
 # recorded) is Muxxy's. A task's state is never logged as a problem, so no such line is a failed or stuck task.
 WORK_SPREAD = 10
-# The longest gap between two sightings of a problem that goes on: the reporter holds a problem an hour, then
-# sends at its next record, so a problem every fifty minutes is sent about every hundred.
+# The longest gap between two sightings of a problem that goes on. Older reporters and the edge can hold
+# repeats until the next record after an hour.
 GAP = timedelta(hours=2)
 DAY = timedelta(days=1)
 
@@ -73,7 +73,7 @@ class Sighting:
     level: str
     count: int
     named: tuple[str, ...] = ()
-    # For records the reporter held, when it sent them: they happened between `at` and then (store._sighted).
+    # For records the reporter held, the end of their batch's occurrence interval (store._sighted).
     until: datetime | None = None
 
 

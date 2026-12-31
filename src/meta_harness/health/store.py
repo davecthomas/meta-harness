@@ -21,6 +21,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
+from meta_harness.events import problem as reports
 from meta_harness.health import deploys, policy, reading, rules, trend
 from meta_harness.health.reading import SETTLED
 from meta_harness.planner import store as planner_store
@@ -74,11 +75,30 @@ def shape(message: str) -> str:
     return " ".join(NUMBER.sub("#", ID.sub("#", message)).split())
 
 
-def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> None:
+def _sighted(conn: psycopg.Connection, event: dict[str, Any], sent: datetime, now: datetime) -> None:
     """Records one service_problem event: its sighting, and its problem's row as the newest event says it.
     A version 1 event names its tasks and goals from its message, says nothing of where it was logged, and
     leaves a problem's mark as it was; a version 2 event's mark, or none, replaces it."""
-    payload = event.get("payload") or {}
+    times = reports.observed(event, sent)
+    if times is None or times[1] < now - WEEK:
+        return
+    first, at = times
+    payload = event["payload"]
+    position = reading.position(event)
+    current_version = event.get("schema_version") == reports.VERSION
+    if current_version:
+        # Claim the batch before updating even the description. A retry can arrive under a new position.
+        failure = payload.get("failure") or {}
+        source = payload["source_id"]
+        key = failure.get("scoped_key") or f"{source}:{payload['signature']}"
+        receipt = conn.execute(
+            "INSERT INTO planner.health_observation "
+            "(observation_id, source_id, scoped_key, final_attempt, position, first_at, last_at, reported_at, received_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING position",
+            (payload["observation_id"], source, key, failure.get("final_attempt"), position, first, at, sent, now),
+        ).fetchone()
+        if receipt is None:
+            return
     name, template = signed(payload)
     if not name:
         return
@@ -112,7 +132,11 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         # A row kept past its quiet week for a sysadmin's choice starts again when the problem comes back.
         "first_seen = CASE WHEN health_problem.last_seen < EXCLUDED.first_seen - interval '7 days' "
         "THEN EXCLUDED.first_seen ELSE LEAST(health_problem.first_seen, EXCLUDED.first_seen) END, "
-        "last_seen = GREATEST(health_problem.last_seen, EXCLUDED.last_seen), updated_at = now() "
+        # Preserve the last known bound on legacy frames before a newer message advances last_seen.
+        "frames_at = CASE WHEN health_problem.frames IS NOT NULL "
+        "THEN COALESCE(health_problem.frames_at, health_problem.last_seen) END, "
+        "last_seen = EXCLUDED.last_seen, updated_at = now() "
+        "WHERE health_problem.last_seen <= EXCLUDED.last_seen "
         # Whether the row is new: xmax is 0 on a row this statement inserted.
         "RETURNING (xmax = 0)",
         (
@@ -126,38 +150,47 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
             message,
             mark,
             fix_at,
-            at,
+            first,
             at,
             message,
             SAMPLES,
             second,
         ),
     ).fetchone()
-    if made and made[0] and template and template != name:
+    if made is None:
+        # A late report corrects history without replacing the newest description or mark.
+        conn.execute(
+            "UPDATE planner.health_problem SET first_seen = %s WHERE signature = %s AND first_seen > %s",
+            (first, name, first),
+        )
+    elif made[0] and template and template != name:
         _inherit(conn, name, template)
     raised = payload.get("frames")
     if isinstance(raised, list) and raised:
         # Where the exception the record carried was raised (problems.frames), kept from the newest report that
         # carried one: a filed issue names a cause from these alone (health/filing.py).
         kept = [str(frame)[: problems.FRAME_CHARS] for frame in raised[-problems.FRAMES :]]
-        conn.execute("UPDATE planner.health_problem SET frames = %s WHERE signature = %s", (kept, name))
+        conn.execute(
+            "UPDATE planner.health_problem SET frames = %s, frames_at = %s WHERE signature = %s "
+            "AND (frames IS NULL OR COALESCE(frames_at, last_seen) <= %s)",
+            (kept, at, name, at),
+        )
     count = max(1, int(payload.get("count") or 1))
-    held = reading.at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
     # The reporter sends its newest message alone, so the records it held take that message's shape.
     shaped = shape(message)
-    if held is not None and count > 1 and held < at:
-        # The records the reporter held since its last send happened from held_since on, not when this was sent:
-        # they count then, so a burst days ago does not count as today's. Their row is the event's position, negated.
+    if current_version and count > 1:
+        # The earlier records count from the start of their interval. Only the last one's IDs belong at its end.
         conn.execute(
             "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-            (name, -int(event["position"]), held, service, level, count - 1, named, shaped),
+            (name, -position, first, service, level, count - 1, payload["earlier_named"], shaped),
         )
-        count = 1
+        count, named = 1, payload["last_named"]
+    held_through = sent if not current_version and count > 1 and first < sent else None
     conn.execute(
-        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-        (name, int(event["position"]), at, service, level, count, named, shaped),
+        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape, held_through) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (name, position, at, service, level, count, named, shaped, held_through),
     )
 
 
@@ -206,6 +239,10 @@ def _merged(old: dict[str, Any], kept: dict[str, Any]) -> dict[str, Any]:
     merged = {column: base[column] if base[column] is not None else other[column] for column in kept}
     newer = kept if kept["last_seen"] >= old["last_seen"] else old
     merged.update({column: newer[column] for column in NEWEST})
+    exceptions = [row for row in (kept, old) if row.get("frames")]
+    if exceptions:
+        latest = max(exceptions, key=lambda row: row["frames_at"] or row["last_seen"])
+        merged.update(frames=latest["frames"], frames_at=latest["frames_at"] or latest["last_seen"])
     for column, pick in (
         ("first_seen", min), ("last_seen", max), ("first_dismissed_at", min), ("auto_failed_at", min),
         ("regressed_count", max),
@@ -273,8 +310,8 @@ def _move(
     row.update(signature=new, **named)
     _write(conn, row, insert=kept is None)
     cur.execute(
-        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape) "
-        "SELECT %s, position, at, service, level, count, named, shape FROM planner.health_sighting "
+        "INSERT INTO planner.health_sighting (signature, position, at, service, level, count, named, shape, held_through) "
+        "SELECT %s, position, at, service, level, count, named, shape, held_through FROM planner.health_sighting "
         "WHERE signature = %s ON CONFLICT DO NOTHING",
         (new, signature),
     )
@@ -377,7 +414,7 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
             for event, at in settled:
                 # An event older than the week a problem is read over, or with no time, counts for nothing.
                 if at is not None and now - at <= WEEK:
-                    _sighted(conn, event, at)
+                    _sighted(conn, event, at, now)
             if settled:
                 last = reading.position(settled[-1][0])
                 conn.execute("UPDATE planner.health_cursor SET position = %s WHERE id = 1", (last,))
@@ -403,13 +440,15 @@ def read_through(conn: psycopg.Connection) -> datetime | None:
 
 
 def _sightings(conn: psycopg.Connection, since: datetime, only: str | None = None) -> dict[str, list[rules.Sighting]]:
-    """The sightings since a time, by problem. Records the reporter held (a negative position, _sighted) carry when
-    it sent them: the row of the event that sent them."""
+    """The sightings since a time, by problem. A single earlier record occurred exactly at the first time.
+    Several earlier records (negative position) span an interval bounded by the last occurrence.
+    A legacy batch has only its send time as an upper bound, never as a new sighting."""
     found: dict[str, list[rules.Sighting]] = {}
     rows = conn.execute(
-        "SELECT s.signature, s.at, s.service, s.level, s.count, s.named, sent.at FROM planner.health_sighting s "
-        "LEFT JOIN planner.health_sighting sent ON s.position < 0 AND sent.signature = s.signature "
-        "AND sent.position = -s.position WHERE s.at >= %s AND (%s::text IS NULL OR s.signature = %s)",
+        "SELECT s.signature, s.at, s.service, s.level, s.count, s.named, COALESCE(s.held_through, final.at) "
+        "FROM planner.health_sighting s "
+        "LEFT JOIN planner.health_sighting final ON s.position < 0 AND s.count > 1 AND final.signature = s.signature "
+        "AND final.position = -s.position WHERE s.at >= %s AND (%s::text IS NULL OR s.signature = %s)",
         (since, only, only),
     ).fetchall()
     for signature, at, service, level, count, named, until in rows:
@@ -561,6 +600,7 @@ def refresh(
             (now - WEEK, list(rules.KEPT), rules.VERIFIED, now - WEEK),
         )
         conn.execute("DELETE FROM planner.health_sighting WHERE at < %s", (now - WEEK,))
+        conn.execute("DELETE FROM planner.health_observation WHERE last_at < %s", (now - WEEK,))
         deploys.forget(conn, now - WEEK)
         with conn.cursor(row_factory=dict_row) as cur:
             found = cur.execute("SELECT * FROM planner.health_problem ORDER BY signature FOR UPDATE").fetchall()

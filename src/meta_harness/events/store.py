@@ -7,7 +7,7 @@ event service's HTTP interface, through `meta_harness.events.client`.
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, LiteralString, cast
 
 import jsonschema
@@ -16,7 +16,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import call_provenance, owners
-from meta_harness.events import types
+from meta_harness.events import problem, types
 from meta_harness.tasks import rows as task_rows
 from meta_harness import errors
 
@@ -92,6 +92,14 @@ def validate(event: NewEvent) -> None:
     event_type = types.by_key().get((event.event_type, event.schema_version))
     if event_type is None:
         raise RejectedEvent(f"unknown event type `{event.event_type}` v{event.schema_version}")
+    if (event.event_type, event.schema_version) == (problem.INTERVAL, 1):
+        if not problem.valid_interval(event.payload, event.time_utc, event.source):
+            raise RejectedEvent("Check the source, times and report IDs for this reporting interval.")
+        return
+    if (event.event_type, event.schema_version) == (problem.EVENT, problem.VERSION):
+        if problem.interval(event.payload, event.time_utc, event.source) is None:
+            raise RejectedEvent("Invalid service_problem observation. Check the source, times, count and IDs.")
+        return
     try:
         jsonschema.validate(event.payload, event_type.json_schema)
     except jsonschema.ValidationError as err:
@@ -104,7 +112,12 @@ def append(conn: psycopg.Connection, events: list[NewEvent]) -> list[int]:
     Returns each event's position, the stored one for an event_id seen before.
     The whole batch is refused when any event is invalid.
     """
+    latest = datetime.now(UTC) + problem.CLOCK_SKEW
     for event in events:
+        if event.event_type in (problem.EVENT, problem.INTERVAL) and (
+            event.time_utc.utcoffset() is None or event.time_utc > latest
+        ):
+            raise RejectedEvent("Check the reporting service's clock and send the time in UTC.")
         validate(event)
     positions: list[int] = []
     with conn.transaction():

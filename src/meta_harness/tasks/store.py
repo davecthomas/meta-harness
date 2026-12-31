@@ -16,7 +16,7 @@ from meta_harness.stop_steps import steps, stops
 from meta_harness.stop_steps.checked import Checked, Seen
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
-from meta_harness.tasks import kinds
+from meta_harness.tasks import health_impact as impact, kinds
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import standing
 from meta_harness import display
@@ -68,7 +68,7 @@ COLUMNS = (
     "id, caller, external_ref, repo, task_type, parent_task_id, goal_id, depends_on, priority, title, description, "
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
-    "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
+    "status_changed_at, status_revision, recoveries, spent_carried_usd, drives, name, resume_by, "
     "stopped_by_switch, goal_ended, restart_retries, reason_kind, reason_facts, reads, reason_author, "
     "work_began_at, waits_on, "
     "kind"
@@ -465,7 +465,7 @@ def _remake(
         f"reason_author = NULL, resume = %s, resume_by = NULL, {carries}"
         f"retries = retries + 1, person_retries = person_retries + 1, {NOT_CANCELED}"
         "stopped_by_switch = false, goal_ended = '', waiting_on = NULL, updated_at = now(), "
-        "status_changed_at = now(), "
+        "status_changed_at = now(), status_revision = status_revision + 1, "
         "spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, "
         "title = %s, description = %s, acceptance_checks = %s, paths = %s, goal_id = %s, repo = %s, task_type = %s, "
         "priority = %s, complexity = coalesce(%s, complexity), max_usd = coalesce(%s, max_usd), depends_on = %s, "
@@ -492,6 +492,7 @@ def _remake(
     )
     updated = cur.fetchone()
     assert updated is not None
+    impact.record(cur.connection, updated)
     return _jsonable(updated)
 
 
@@ -901,6 +902,7 @@ def set_status(
     ended: stops.Ended | None = None,
     pull: stops.Commits | None = None,
     seen: Seen | None = None,
+    health_impact: impact.ImpactIn | None = None,
     **fields: Any,
 ) -> tuple[dict, str]:
     """Move a task to a new status, with any of pr_url, head_sha, owner and waiting_on ("" clears it; a task
@@ -934,17 +936,22 @@ def set_status(
     elif status != "running":
         fields["waiting_on"] = None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        row = _moving(conn, task_id, "status, status_changed_at, retries, pr_url, resume")
+        row = _moving(conn, task_id, "status, status_changed_at, status_revision, retries, pr_url, resume")
         if row is None:
             raise NotFound(task_id)
         previous = row["status"]
+        if health_impact and (health_impact.attempt, health_impact.revision) != (
+            row["retries"],
+            row["status_revision"],
+        ):
+            raise StatusChanged("The task changed after this failure. Check the task again.")
         if only_from and previous != only_from:
             raise StatusChanged(f"the task is {previous} now, not {only_from}, so it was not made {status}")
         if seen is not None and seen.moved(Seen.of(row)):
             raise StatusChanged(f"the task moved after it was read, so it was not made {status}")
         if status != previous and status not in TRANSITIONS[previous]:
             raise TaskError(f"a {previous.replace('_', ' ')} task cannot become {status.replace('_', ' ')}")
-        sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
+        sets = ["status = %s", "status_reason = %s", "updated_at = now()", "status_revision = status_revision + 1"]
         replaced = bool(fields.get("pr_url")) and fields["pr_url"] != row["pr_url"]
         if replaced and pulls.starting_over(row):
             # The run of a task started over opened its new pull request: the start over is done.
@@ -985,10 +992,12 @@ def set_status(
             [*params, task_id],
         )
         moved = cur.fetchone()
+        stop_id = None
         if status == previous and status in stops.STOPPED:
-            stops.revise(conn, task_id)
+            stop_id = stops.revise(conn, task_id)
         elif status in stops.STOPPED:
-            stops.record(conn, task_id, row["status_changed_at"], ended=ended)
+            stop_id = stops.record(conn, task_id, row["status_changed_at"], ended=ended)
+        impact.record(conn, moved, stop_id, health_impact)
         return _jsonable(moved), previous
 
 
@@ -1024,10 +1033,12 @@ def request_cancel(
             ended = stops.Ended(asked, row["cancel_who"])
         cur.execute(
             "UPDATE tasks.task SET cancel_requested = true, cancel_by = %s, cancel_who = %s, goal_ended = %s, "
-            f"updated_at = now() WHERE id = %s RETURNING {COLUMNS}",
+            f"updated_at = now(), status_revision = status_revision + 1 WHERE id = %s RETURNING {COLUMNS}",
             (ended.by, ended.who, goal_ended, task_id),
         )
-        return _jsonable(cur.fetchone()), status
+        requested = cur.fetchone()
+        impact.record(conn, requested)
+        return _jsonable(requested), status
 
 
 def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int) -> bool:
@@ -1224,7 +1235,7 @@ def requeue(
         cur.execute(
             "UPDATE tasks.task SET status = %s, waits_on = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'operator', "
             f"{carries}"
-            "retries = retries + 1, person_retries = person_retries + 1, stopped_by_switch = false, "
+            "retries = retries + 1, status_revision = status_revision + 1, person_retries = person_retries + 1, stopped_by_switch = false, "
             f"goal_ended = '', {NOT_CANCELED}waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, complexity = coalesce(%s, complexity) "
             f"WHERE id = %s RETURNING {COLUMNS}",
@@ -1233,6 +1244,7 @@ def requeue(
         sent = cur.fetchone()
         # Its own limit, or the one a task with none runs with.
         more = limits is not None and max_usd is not None and max_usd > Decimal(task_activities.limit_of(row, limits))
+        impact.record(conn, sent)
         stops.answer(conn, task_id, _answers(resume, complexity, more), actor, row)
         return _jsonable(sent), row["status"]
 
@@ -1294,7 +1306,7 @@ def drive(
         cur.execute(
             "UPDATE tasks.task SET status = %s, waits_on = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'supervisor', "
             f"{carries}"
-            "retries = retries + 1, "
+            "retries = retries + 1, status_revision = status_revision + 1, "
             "drives = CASE WHEN %s THEN 0 ELSE drives + %s END, "
             f"restart_retries = CASE WHEN %s THEN 0 ELSE restart_retries + %s END, {NOT_CANCELED}waiting_on = NULL, "
             "spent_carried_usd = %s, "
@@ -1321,6 +1333,7 @@ def drive(
             ),
         )
         sent = cur.fetchone()
+        impact.record(conn, sent)
         stops.answer(conn, task_id, _answers(resume, complexity), start.who, row)
         return _jsonable(sent), row["status"]
 
@@ -1371,13 +1384,14 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
             "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = NULL, "
             f"{carries}waiting_on = NULL, "
             "retries = retries + %s, recoveries = recoveries + %s, spent_carried_usd = %s, "
-            "cancel_requested = false, updated_at = now(), status_changed_at = now() "
+            "cancel_requested = false, updated_at = now(), status_changed_at = now(), status_revision = status_revision + 1 "
             f"WHERE id = %s RETURNING {COLUMNS}",
             (status, reason, resume, recovered, recovered, spent_usd, task_id),
         )
         moved = cur.fetchone()
         # One that failed or was canceled: a task sent back to the queue has made no stop.
-        stops.record(conn, task_id, row["status_changed_at"])
+        stop_id = stops.record(conn, task_id, row["status_changed_at"])
+        impact.record(conn, moved, stop_id)
         return _jsonable(moved), row["status"]
 
 

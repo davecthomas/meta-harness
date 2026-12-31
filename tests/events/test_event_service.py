@@ -1,3 +1,4 @@
+import logging
 import socket
 import threading
 import time
@@ -9,7 +10,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from meta_harness import cli, db, migrations, remote
+from meta_harness import cli, db, migrations, problems, remote
 from meta_harness.events import store
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.service import create_app
@@ -67,6 +68,22 @@ def test_append_is_idempotent_on_event_id(run_id):
         assert first == again
         stored = http.get("/v1/events", params={"run_id": run_id}).json()["events"]
         assert len(stored) == 1
+
+
+def test_the_reader_rollout_keeps_the_old_writer_and_refuses_future_reports(run_id: str) -> None:
+    reports: list[dict] = []
+
+    def emit(kind: str, payload: dict, **fields: Any) -> None:
+        reports.append(new_event(kind, "worker", payload, run_id=run_id, **fields))
+
+    reporter = problems.Reporter("run service", emit)
+    reporter.emit(logging.LogRecord("worker", logging.WARNING, "p", 1, "failed", (), None))
+    [report] = reports
+    assert report["schema_version"] == 6
+    with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
+        future = {**report, "time_utc": "2099-12-31T00:00:00Z"}
+        assert http.post("/v1/events", json={"events": [future]}).status_code == 422
+        assert http.post("/v1/events", json={"events": [report]}).status_code == 200
 
 
 def test_an_unknown_type_or_bad_payload_is_rejected_whole(run_id):

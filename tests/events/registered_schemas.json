@@ -2232,6 +2232,19 @@
     ],
     "type": "object"
   },
+  "task_impact_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "revision": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "revision"
+    ],
+    "type": "object"
+  },
   "task_names_written v1": {
     "additionalProperties": true,
     "properties": {
@@ -5709,6 +5722,208 @@
     "required": [
       "app",
       "connection"
+    ],
+    "additionalProperties": true
+  },
+  "service_problem v7": {
+    "type": "object",
+    "properties": {
+      "service": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*(?: [a-z0-9_-]+)*$",
+        "maxLength": 100
+      },
+      "source_id": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*(?: [a-z0-9_-]+)*$",
+        "maxLength": 100
+      },
+      "observation_id": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+        "maxLength": 36
+      },
+      "failure": {
+        "type": "object",
+        "properties": {
+          "failure_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+            "maxLength": 36
+          },
+          "scoped_key": {
+            "type": "string",
+            "pattern": "^worker:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+            "maxLength": 43
+          },
+          "cause": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "final_attempt": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        },
+        "required": [
+          "failure_id",
+          "scoped_key",
+          "cause"
+        ],
+        "additionalProperties": false
+      },
+      "first_at": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,6})?(?:Z|\\+00:00)$"
+      },
+      "last_at": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,6})?(?:Z|\\+00:00)$"
+      },
+      "level": {
+        "type": "string"
+      },
+      "signature": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{24}$"
+      },
+      "template_signature": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{16}$"
+      },
+      "message": {
+        "type": "string"
+      },
+      "count": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+      },
+      "logger": {
+        "type": "string"
+      },
+      "path": {
+        "type": "string"
+      },
+      "line": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "mark": {
+        "enum": [
+          "setup",
+          "work",
+          "defect",
+          "outside"
+        ]
+      },
+      "fix_at": {
+        "type": "string"
+      },
+      "frames": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "named": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[tg]-[0-9a-f]{12}$"
+        },
+        "uniqueItems": true
+      },
+      "earlier_named": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[tg]-[0-9a-f]{12}$"
+        },
+        "uniqueItems": true
+      },
+      "last_named": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[tg]-[0-9a-f]{12}$"
+        },
+        "uniqueItems": true
+      },
+      "held_since": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,6})?(?:Z|\\+00:00)$"
+      }
+    },
+    "required": [
+      "service",
+      "source_id",
+      "observation_id",
+      "first_at",
+      "last_at",
+      "level",
+      "signature",
+      "template_signature",
+      "message",
+      "count",
+      "logger",
+      "path",
+      "line",
+      "named",
+      "earlier_named",
+      "last_named"
+    ],
+    "additionalProperties": true
+  },
+  "service_problem_interval v1": {
+    "type": "object",
+    "properties": {
+      "source_id": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*(?: [a-z0-9_-]+)*$",
+        "maxLength": 100
+      },
+      "process_id": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+        "maxLength": 36
+      },
+      "since": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,6})?(?:Z|\\+00:00)$"
+      },
+      "through": {
+        "type": "string",
+        "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(?:\\.\\d{1,6})?(?:Z|\\+00:00)$"
+      },
+      "observations": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+          "maxLength": 36
+        },
+        "uniqueItems": true,
+        "maxItems": 1000
+      },
+      "incomplete": {
+        "type": "boolean"
+      },
+      "stopped": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "source_id",
+      "process_id",
+      "since",
+      "through",
+      "observations",
+      "incomplete",
+      "stopped"
     ],
     "additionalProperties": true
   },
