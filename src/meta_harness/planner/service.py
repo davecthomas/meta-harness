@@ -124,6 +124,7 @@ from meta_harness.planner import (
     document_review,
     stage_deps,
     stages,
+    stuck,
     base_fix,
     check_limits,
     first_changes,
@@ -151,6 +152,7 @@ from meta_harness.planner import (
     merge_checks,
     naming,
     narratives,
+    plan_issue_again,
     plan_pass,
     plan_review,
     review_run,
@@ -890,6 +892,19 @@ def create_app(
                     )
                 except (errors.NotNow, planning.PlanError, TrackerError, TaskApiError, store.GoalError) as err:
                     result.errors.append(f"the goal's later work could not be planned: {err}")
+            # Last, once everything above had its chance to move each issue: which ones nothing moves.
+            try:
+                if failed := await stuck.look(goal["id"], tasks, events, app.state.plan_issue_again):
+                    result.errors.append(failed)
+            except Exception as err:  # noqa: BLE001 - logged; the next sweep looks again
+                # look handles the task service's, a tracker's and a run's failures itself: what reaches here is unexpected.
+                log.error(
+                    "goal %s: its stuck issues could not be looked for: %s: %s",
+                    goal["id"],
+                    type(err).__name__,
+                    err,
+                    extra={"problem": "defect"},
+                )
             return result
 
     name = titler or drafting.title_goal
@@ -4782,7 +4797,8 @@ def create_app(
         ),
     )
     close_removed.register(app, operator, load, tracker, events)
-    person_hold_api.register(app, operator, load, events, plan_again, apply_change)
+    app.state.plan_issue_again = plan_issue_again.planner(load, tasks, events, apply_change)
+    person_hold_api.register(app, operator, app.state.plan_issue_again)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
     pull_request_goal.register(app, operator, readable)

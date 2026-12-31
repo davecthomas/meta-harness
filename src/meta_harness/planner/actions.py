@@ -6,13 +6,11 @@ must work. So every place resolves its actions here, against the goal's records:
 from `ACTIONS`, and `actionable` checks the pick and turns one the records do not support into the nearest one
 they do. A task's or an issue's own state overrides the pick (`STATE_ACTIONS`).
 
-This module reads only what it is given: it calls nothing outside it. It keeps one record of its own: when it
-first found each goal standing still, and which of that goal's stuck issues it has logged (`StandingStill`).
+This module reads only what it is given: it calls nothing outside it, and keeps no record.
 """
 
 import logging
 import re
-import threading
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -35,6 +33,7 @@ from meta_harness.planner import (
     issue_standing,
     person_steps,
     plan_holds,
+    plan_issue_again,
     plan_view,
     plan_pass,
     plan_questions,
@@ -42,6 +41,7 @@ from meta_harness.planner import (
     ready,
     review_run,
     splits,
+    stuck,
     watch,
     yolo,
 )
@@ -191,6 +191,8 @@ LIFT_BUTTONS = {
     "choose_repo": ("goal_repos", "remove_issue", "open_issue"),
     "grant_github": (),
     "open_issue": ("open_issue",),
+    # An issue that nothing moves, whatever holds it (stuck_buttons).
+    "stuck_issue": ("plan_again_issue", "open_issue", "remove_issue"),
     "": (),
 }
 # The buttons of a kind of hold whose lift draws others: Plan again lifts a plan_problem hold too.
@@ -972,6 +974,7 @@ def for_goal(
     startable: bool = True,
     *,
     now: datetime | None = None,
+    records: "issue_standing.Records | None" = None,
     limits: list[dict] | None = None,
     stage: list[dict] | None = None,
     app_page: str | None = None,
@@ -988,7 +991,8 @@ def for_goal(
     startable: whether Start on this waiting goal would find something to plan (start_after.startable). Start now
     is offered only then: a start that finds nothing is refused.
 
-    now: the time of the read, which decides how long the goal has stood still (stuck_issues).
+    now: the time of the read, which decides how long nothing has moved an issue. records: what the goal's records say
+    of its planning (stuck.records_of), which decides whether anything moves it.
 
     limits: the repos whose time limit this goal's operator is asked to have raised (check_limits.for_goal), each as
     its need.
@@ -1072,10 +1076,10 @@ def for_goal(
         found.insert(0, {"what": "", "ref": "", "task_id": "", "pr_url": "", **need})
     # A waiting goal whose awaited goal stopped: it would wait on a goal that is not moving. It may start now when
     # its start finds something to plan. Otherwise the step is the stopped goal's, and the need opens that goal.
-    if stuck := stuck_awaited(goal, awaited or []):
-        start = {"what": waits_said(goal, stuck, startable), "ref": "", "task_id": "", "pr_url": ""}
+    if stopped := stuck_awaited(goal, awaited or []):
+        start = {"what": waits_said(goal, stopped, startable), "ref": "", "task_id": "", "pr_url": ""}
         found.insert(
-            0, {**start, "action": "resume"} if startable else {**start, "action": AWAITED, "awaited_id": stuck["id"]}
+            0, {**start, "action": "resume"} if startable else {**start, "action": AWAITED, "awaited_id": stopped["id"]}
         )
     # Muxxy asked a model for the goal's repos and none of the owner's listed repos fit (repo_pick.py).
     if (
@@ -1121,9 +1125,8 @@ def for_goal(
     for link in links:
         if link["ref"] not in asked and edit_waits(goal, link, by_id.get(link.get("task_id") or "")):
             found.append({"what": "", "ref": link["ref"], "action": LIFTS["reread"], "task_id": "", "pr_url": ""})
-    # Open issues that nothing moves on, in a goal that asks nothing: Muxxy has no next step for them.
-    if stuck := stuck_issues(goal, links, tasks, found, plan, now or datetime.now(UTC)):
-        found.append(stuck_need(stuck, tasks))
+    # Each open issue that nothing moves and nothing above asks about.
+    found += stuck.needs(goal, links, tasks, found, records, now or datetime.now(UTC))
     # What a sysadmin alone gives is theirs, whoever owns the goal. Until it is given, no merge or retry works.
     theirs = {task["id"]: task for task in tasks if for_sysadmin(goal, task)}
     found = [{**need, "action": "open_task"} if need["task_id"] in theirs else need for need in found]
@@ -1137,7 +1140,7 @@ def for_goal(
             "title": _title(by_ref.get(need["ref"]), by_id.get(need["task_id"]))
             or ("GitHub permission" if need["action"] == "grant_github" else "")
             or (need["title"] if need["action"] == plan_questions.NEED else ""),
-            "since": ((by_id.get(need["task_id"]) or {}).get("standing") or {}).get("since") or "",
+            "since": need.get("since") or ((by_id.get(need["task_id"]) or {}).get("standing") or {}).get("since") or "",
             "goal_id": goal["id"],
             "label": goal.get("label") or "",
             **({"fix_field": field} if (field := stop_field(by_id.get(need["task_id"]))) else {}),
@@ -1162,8 +1165,8 @@ def stuck_awaited(goal: dict, awaited: list[dict]) -> dict | None:
     the waiting goal waits to take comes first: its step is the one that lets that issue go."""
     if goal.get("status") != "paused" or not goal.get("start_after"):
         return None
-    stuck = [other for other in awaited if other.get("status") in STUCK_AWAITED]
-    return next((other for other in stuck if other.get("holds")), next(iter(stuck), None))
+    stopped = [other for other in awaited if other.get("status") in STUCK_AWAITED]
+    return next((other for other in stopped if other.get("holds")), next(iter(stopped), None))
 
 
 def waits_said(goal: dict, other: dict, startable: bool = True) -> str:
@@ -1185,13 +1188,10 @@ def waits_said(goal: dict, other: dict, startable: bool = True) -> str:
     )
 
 
-# The need of an active goal that stands still: it has open issues, and none of its tasks runs or waits its turn,
-# nothing in it is asked of a person, and nothing in it waits on a system or a cause Muxxy watches. Muxxy has no
-# next step for those issues, which is its own fault, so each is logged as a defect and System health lists it.
+# The one need of a goal whose every task was canceled (canceled_need).
 STUCK = "stuck_goal"
-# How long a goal stands still before its issues are stuck: longer than a sweep (sweep.py) or a Task Manager pass
-# takes to give an issue its next step, so work between two steps is never called stuck.
-STUCK_AFTER = timedelta(minutes=15)
+# The need of an open issue that nothing moves (stuck.py): one for each such issue, whatever the rest of its goal does.
+STUCK_ISSUE = "stuck_issue"
 
 
 def moving(task: dict) -> bool:
@@ -1225,116 +1225,7 @@ def moving(task: dict) -> bool:
     return COUNTS_AS.get(owner) in ("moving", "outside")
 
 
-def standing_still(
-    goal: dict, links: list[dict], tasks: list[dict], found: list[dict], plan: dict | None
-) -> list[dict]:
-    """The goal's open issues when nothing in it moves, from its records alone; empty while anything does. found:
-    the goal's needs, any of which is a person's step. An issue a need names is already asked about, so it is not
-    stuck, and a need that names none of the goal's issues or tasks (a plan to approve) is what the goal waits on.
-    What moves an issue with no task, and which issues are open work, is issue_standing.py's to say."""
-    if not goal.get("id") or goal.get("status") != "active":
-        return []
-    if any(not need.get("ref") and not need.get("task_id") for need in found):
-        return []
-    asked_refs = {need["ref"] for need in found if need.get("ref")}
-    asked_tasks = {need["task_id"] for need in found if need.get("task_id")}
-    if goal.get("plan_task_id") or intake.starting(goal, plan) or any(moving(task) for task in tasks):
-        return []
-    records = issue_standing.Records({link["ref"]: link for link in links})
-    still = []
-    for link in links:
-        if link["ref"] in asked_refs or link.get("task_id") in asked_tasks:
-            continue
-        if not issue_standing.open_work(goal, link):
-            continue
-        standing = issue_standing.of(goal, link, records)
-        if standing is not None and standing.moves:
-            return []
-        # One with a task has no standing here: its task was found to move nothing.
-        if standing is None or standing.still:
-            still.append(link)
-    return still
-
-
-def _at(value: object) -> datetime | None:
-    """A recorded time, or None when there is none."""
-    try:
-        found = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return found if found.tzinfo else found.replace(tzinfo=UTC)
-
-
-def last_change(goal: dict, links: list[dict], tasks: list[dict]) -> datetime | None:
-    """When the goal's records last changed: the goal, a task's status, or an issue joining. None with no times."""
-    times = [_at(goal.get("updated_at")), *(_at(link.get("first_seen_at")) for link in links)]
-    times += [_at(task.get("status_changed_at") or task.get("updated_at")) for task in tasks]
-    known = [at for at in times if at is not None]
-    return max(known) if known else None
-
-
-class StandingStill:
-    """When this process first found each goal standing still, and which of its stuck issues it logged. A change
-    such as Run anyway lifts an issue's hold with no time recorded, and the next sweep gives it its task: the
-    first sight counts as a change, so that wait is never called stuck."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._since: dict[str, datetime] = {}
-        self._logged: dict[str, set[str]] = {}
-
-    def stuck(self, goal_id: str, still: list[dict], changed: datetime | None, now: datetime) -> list[dict]:
-        """The issues stuck now, once the goal has stood still STUCK_AFTER since it was first found so and since its
-        records last changed, and empty before. A goal with no recorded time is never stuck. Each stuck issue is
-        logged once while its goal stands still, and again if it stands still again after moving."""
-        with self._lock:
-            if not still:
-                self._since.pop(goal_id, None)
-                self._logged.pop(goal_id, None)
-                return []
-            since = self._since.setdefault(goal_id, now)
-            if changed is None or now - max(since, changed) < STUCK_AFTER:
-                return []
-            logged = self._logged.setdefault(goal_id, set())
-            new = [link["ref"] for link in still if link["ref"] not in logged]
-            logged.update(new)
-        for ref in new:
-            log.error(
-                "issue %s of goal %s is stuck: nothing in the goal is running, queued, asked of a person or waited on",
-                ref,
-                goal_id,
-                extra={"problem": "defect"},
-            )
-        return still
-
-
-_still = StandingStill()
-
-
-def stuck_issues(
-    goal: dict, links: list[dict], tasks: list[dict], found: list[dict], plan: dict | None, now: datetime
-) -> list[dict]:
-    """The goal's stuck issues (standing_still), once it has stood still STUCK_AFTER; each is logged once."""
-    still = standing_still(goal, links, tasks, found, plan)
-    return _still.stuck(str(goal.get("id") or ""), still, last_change(goal, links, tasks), now)
-
-
-def stuck_need(stuck: list[dict], tasks: list[dict]) -> dict:
-    """The need that names each stuck issue, with every one's ref under `issues`. Its button shows the goal's
-    issues, where each offers what moves it."""
-    by_id = {task["id"]: task for task in tasks}
-    names = [_title(link, by_id.get(link.get("task_id") or "")) or link["ref"] for link in stuck]
-    return {
-        "what": stuck_said(names),
-        "ref": "",
-        "action": STUCK,
-        "task_id": "",
-        "pr_url": "",
-        "issues": [link["ref"] for link in stuck],
-    }
-
-
-# The same need's sentence for a goal whose every task was canceled: a person did that, so it is no error of Muxxy's.
+# Its sentence. A person canceled the tasks, so it is no error of Muxxy's.
 ALL_CANCELED = "Every task in this goal was canceled, and none was finished. Run one again, or cancel the goal."
 
 
@@ -1344,10 +1235,20 @@ def canceled_need(refs: list[str]) -> dict:
     return {"what": ALL_CANCELED, "ref": "", "action": STUCK, "task_id": "", "pr_url": "", "issues": refs}
 
 
-def stuck_said(names: list[str]) -> str:
-    """The stuck goal's sentence, naming each stuck issue."""
-    which = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names) or "its open issues"
-    return f"This goal is stuck: Muxxy has no next step for {which}. Muxxy logged this as its own error."
+def asks_about(need: dict, ref: str, task_id: str | None = None) -> bool:
+    """Whether the need asks about this issue: it names the issue or its task, or it lifts the hold of each issue it
+    lists (SHARED_LIFTS), as the one for the GitHub permission does."""
+    if need.get("ref") == ref or (task_id and need.get("task_id") == task_id):
+        return True
+    return need.get("action") in SHARED_LIFTS and ref in (need.get("issues") or [])
+
+
+def stuck_buttons(goal: dict, link: dict, task: dict | None) -> list[str]:
+    """What the need of a stuck issue offers, whatever holds it: Plan again, Open the issue, Remove from the goal. Less
+    Plan again for one no planning run would take (plan_issue_again.takes), such as an issue whose repo Muxxy does not
+    know."""
+    again = plan_issue_again.takes(goal, link, task)
+    return [button for button in LIFT_BUTTONS[STUCK_ISSUE] if again or button != "plan_again_issue"]
 
 
 def for_scopes(missing: list[str], held: list[str], who: str) -> list[dict]:
@@ -2287,8 +2188,10 @@ ASKS = {
     "resume": "Start now",
     # The same, when its Start would find nothing to plan: the step is the stopped goal's, and its button opens it.
     AWAITED: "Decide on the goal it waits for",
-    # Open issues in a goal where nothing moves (stuck_issues): its button shows the goal's issues.
+    # A goal whose every task was canceled (canceled_need): its button shows the goal's issues.
     STUCK: "Decide on stuck issues",
+    # An open issue that nothing moves (stuck.py): plan it again, open it, or remove it from the goal.
+    STUCK_ISSUE: "Decide on this stuck issue",
 }
 
 
@@ -2433,7 +2336,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             "This goal waits for a goal that has stopped. Starting this goal now would find nothing to plan."
         )
     if action == STUCK:
-        return need.get("what") or stuck_said([])
+        return need.get("what") or ALL_CANCELED
+    if action == STUCK_ISSUE:
+        return need.get("what") or plain_words.stuck(name)
     if action == "no_repo_found":
         return (
             need.get("what") or "Muxxy found no repo for this goal among the repos you can push to. Choose its repos."

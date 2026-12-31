@@ -2648,6 +2648,28 @@ def issue_next(words: str, facts: dict[str, Any] | None = None) -> tuple[str, st
     return what.rstrip("."), f"{what} {after}".strip()
 
 
+# Why nothing moves a stuck issue (planner/stuck.py) that no hold explains, by the step that never came: the mover of
+# its standing, or `done` for one whose task ended with its work done. "" for any other.
+STUCK_STEPS = {
+    "planning": "Muxxy did not start a planning run for it.",
+    "start": "Muxxy did not make a task for it.",
+    "issues": "Muxxy did not make a task for it.",
+    "done": "Its task is done, but the issue is still open.",
+    "": "Muxxy has no next step for it.",
+}
+
+
+def stuck(name: str, why: str = STUCK_STEPS[""], tried: bool = False, ours: bool = True) -> str:
+    """What the need of a stuck issue says: which issue it is, why nothing moves it (one sentence), that Muxxy tried to
+    plan it again, and that this is Muxxy's own error when it is."""
+    parts = [f"{name.rstrip('.')} is stuck.", why]
+    if tried:
+        parts.append("Muxxy tried to plan it again, and that did not help.")
+    if ours:
+        parts.append("This is Muxxy's own error.")
+    return " ".join(parts)
+
+
 def sysadmin_stopped(reason: str) -> str:
     """The one sentence that says a sysadmin stopped a goal, with the reason in their own words: the notice its owner
     gets (planner/notices.py) and the line at the top of the goal's page while it stays paused (goal_standing.py)."""
