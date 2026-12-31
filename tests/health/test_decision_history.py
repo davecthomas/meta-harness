@@ -15,6 +15,7 @@ from meta_harness.health import (
     delivery,
     event_checks,
     evidence,
+    impact_feed,
     policy,
     presentation,
     report_feed,
@@ -270,6 +271,37 @@ def test_regrouping_a_permission_does_not_notify_again(trial: psycopg.Connection
     store.save(trial, other, {}, first, live=True)
     assert delivery.notices(trial, "ana", NOW) == [original]
     assert trial.execute("SELECT count(*) FROM planner.health_notice").fetchone() == (1,)
+
+
+def test_releasing_one_operation_keeps_every_task_blocked_by_another() -> None:
+    key = "worker:timeout"
+    link = {
+        "attempt": 1,
+        "revision": 2,
+        "cause": "TimeoutError",
+        "blocked_at": NOW,
+        "scoped_key": key,
+        "failure_id": "execution:1",
+    }
+    a, b, c = impact_feed.BLOCKS.validate_python(
+        [{**link, "task_id": "a"}, {**link, "task_id": "b"}, {**link, "task_id": "c", "failure_id": "execution:2"}]
+    )
+    failures = (policy.Occurrence(NOW, "execution:1"), policy.Occurrence(NOW, "execution:2"))
+    facts = policy.SignalEvidence("defect", NOW, NOW - rules.DAY, NOW + MINUTE, failures)
+    original = service.Signal("worker", facts)
+    signals = {key: original}
+    evidence._impact(signals, [a, b, c], NOW, NOW, {})
+    inputs = service.Inputs(signals, {}, NOW, True, True)
+    prior = {r.key: r for r in service.evaluate(inputs, {}, rules.Lines(), "ask", NOW)}
+    assert prior[key].decision.priority == "critical"
+
+    later = {key: original}
+    evidence._impact(later, [a, b], NOW, NOW, prior)
+    current = {r.key: r for r in service.evaluate(replace(inputs, signals=later), prior, rules.Lines(), "ask", NOW)}
+    assert current[key].blocked == ("a", "b")
+    assert current[key].decision.priority == "high"
+    assert later[key].evidence.failures == (replace(failures[0], units=("a", "b")), failures[1])
+    assert later[key].evidence.passed is None
 
 
 def test_three_hours_of_unnamed_batches_open_a_defect_without_asking_a_person() -> None:

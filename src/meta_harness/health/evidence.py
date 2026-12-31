@@ -224,9 +224,13 @@ def _impact(
         ids = tuple(sorted({b.task_id for b in by_key[key]}))
         if linked:
             evidence = linked.evidence
-            affected = {str(b.failure_id): b.task_id for b in by_key[key] if b.failure_id}
+            affected: dict[str, set[str]] = defaultdict(set)
+            for block in by_key[key]:
+                if block.failure_id:
+                    affected[block.failure_id].add(block.task_id)
             failures = tuple(
-                replace(f, units=(affected[f.operation],)) if f.operation in affected else f for f in evidence.failures
+                replace(f, units=tuple(sorted(affected[f.operation]))) if f.operation in affected else f
+                for f in evidence.failures
             )
             signals[key] = replace(linked, evidence=replace(evidence, blocked=ids, failures=failures))
         else:

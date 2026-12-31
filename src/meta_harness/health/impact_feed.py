@@ -2,12 +2,12 @@
 
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter
 
 from meta_harness import db, errors
 from meta_harness.health import decision_store
+from meta_harness.tasks.health_impact import FailureId, ScopedKey
 
 
 class Block(BaseModel):
@@ -18,8 +18,8 @@ class Block(BaseModel):
     revision: int = Field(ge=0, strict=True)
     cause: str = Field(min_length=1)
     blocked_at: AwareDatetime
-    failure_id: UUID | None = None
-    scoped_key: str | None = None
+    failure_id: FailureId | None = None
+    scoped_key: ScopedKey | None = None
 
     @property
     def key(self) -> str:
