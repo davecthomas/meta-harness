@@ -8,10 +8,12 @@ recorded on the task (`pull_request_opened`, `pull_request_checks`,
 summary is from `pull_request_summary`.
 """
 
+from __future__ import annotations
+
 from collections.abc import Collection
 from typing import Any, Protocol
 
-from meta_harness.planner import actions, ready, splits
+from meta_harness.planner import actions, issue_standing, ready, splits
 from meta_harness.supervisor import explain, pulls
 
 PR_EVENT_TYPES = (
@@ -116,11 +118,19 @@ def pull_request_view(task: dict | None, events: list[dict]) -> dict[str, Any]:
 
 
 def issues_progress(
-    links: list[dict], tasks: list[dict], events: list[dict], outgrown: Collection[str] = (), goal: dict | None = None
+    links: list[dict],
+    tasks: list[dict],
+    events: list[dict],
+    outgrown: Collection[str] = (),
+    goal: dict | None = None,
+    records: issue_standing.Records | None = None,
 ) -> list[dict]:
     """Each issue link with its task's status, pull request URL, pull request state and checks. outgrown: the
     refs whose card offers Split for a failed task that stopped larger than one run (auto_split.offers_split).
-    goal: the issues' goal, which says what Muxxy lifts by itself (actions.lifts_itself)."""
+    goal: the issues' goal, which says what Muxxy lifts by itself (actions.lifts_itself). records: what its records say
+    of its planning (issue_standing.read). An issue with no task gets its `standing` from them, which board.place
+    reads and takes off the row."""
+    records = records or issue_standing.Records({link["ref"]: link for link in links})
     by_id = {task["id"]: task for task in tasks}
     by_task: dict[str, list[dict]] = {}
     for event in events:
@@ -151,6 +161,7 @@ def issues_progress(
                 "task_waiting_on": task.get("waiting_on") if task else None,
                 # What went wrong with it, said for a person (supervisor/explain.py); None when nothing did.
                 "diagnosis": explain.for_issue(link, task),
+                "standing": issue_standing.of(goal, link, records) if goal else None,
                 **view,
             }
         )

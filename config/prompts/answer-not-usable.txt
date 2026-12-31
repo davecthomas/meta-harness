@@ -1,0 +1,4 @@
+Your last answer to this request could not be used. What was wrong:
+$wrong
+
+Answer the whole request again and put this right. Everything the request asks for still holds.

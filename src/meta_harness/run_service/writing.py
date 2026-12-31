@@ -572,11 +572,7 @@ async def rewrite(
         )
     except errors.MuxxyError as err:
         raise WritingError(str(err)) from err
-    result = answer.raw
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise WritingError(f"the model did not finish ({result.get('finish_reason')})")
-    written = str(data.get("text") or "").strip()
+    written = str(answer.data.get("text") or "").strip()
     if not written:
         raise WritingError("the model wrote nothing")
     return written, answer.usd

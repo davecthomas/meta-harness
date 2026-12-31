@@ -1,6 +1,7 @@
 {
  "already-done-said-nothing": [],
  "already-done-v2": ["answer", "base", "checks", "description", "repo", "title", "writing_rules"],
+ "answer-not-usable": ["wrong"],
  "checks-none": [],
  "checks-none-own": [],
  "clean-up-candidates": ["candidates"],

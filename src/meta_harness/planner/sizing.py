@@ -301,15 +301,18 @@ def size_prompt(issue: Issue, body_chars: int) -> prompts.Prompt:
     return prompts.render("size-issue-input", title=issue.title, body=body or prompts.render("no-description"))
 
 
+def _unsized(data: dict[str, Any]) -> str | None:
+    """What is wrong with a sizing (ai.Check): a size Muxxy does not use."""
+    size = data.get("size")
+    return None if size in SIZES else f"Its size is {str(size)[:40]!r}, which is not one of {', '.join(SIZES)}."
+
+
 def parse(data: dict[str, Any], issue: Issue, model: str, usd_cost: str) -> Sized:
-    """The model's answer as a Sized. SizingError for a bad size.
+    """The model's answer as a Sized.
 
     Whether checks or paths are missing is what `issue_text.lacking` reads; the model decides only a testable
     outcome. Checks or paths the model calls missing that the issue has become doubts, with its reason.
     """
-    size = data.get("size")
-    if size not in SIZES:
-        raise SizingError(f"the model named size {size!r}")
     said = [str(m) for m in data.get("missing") or [] if str(m) in MISSING]
     known = issue_text.lacking(issue.checks, issue.paths)
     missing = [m for m in MISSING if m in known or (m in said and m not in READ_BY_PLANNER)]
@@ -317,7 +320,7 @@ def parse(data: dict[str, Any], issue: Issue, model: str, usd_cost: str) -> Size
     doubts = [{"part": m, "reason": reason} for m in READ_BY_PLANNER if m in said and m not in known]
     split = [" ".join(str(t).split())[:SPLIT_TITLE_CHARS] for t in data.get("split") or []]
     return Sized(
-        size=size,
+        size=data["size"],
         reasons=[str(r).strip() for r in data.get("reasons") or [] if str(r).strip()][:5],
         missing=missing,
         split=[t for t in split if t][:MAX_SPLIT],
@@ -361,6 +364,7 @@ async def size_issue(
                 max_tokens=most,
                 transport=transport,
                 policy=policy,
+                check=_unsized,
             )
         except ai.AiError as err:
             if err.finish == "length" and most == limit:

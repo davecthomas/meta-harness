@@ -2082,11 +2082,14 @@ HELD_APART = Kind(
     "This issue's work is in {repo}, and a goal on Muxxy's own repo works on no other repo.",
     "Remove the issue from this goal, then pick it in a new goal for {repo}.",
 )
-# What a hold says instead on a goal that plans its new issues by an intake (planner/intake.py): its issue that
-# waits for a plan is being planned at every level, whether or not a plan was approved before.
+# What a hold says instead while Muxxy lifts it itself (planner/issue_standing.py lifter): its goal's planning run
+# decides on an issue that waits for a plan, and Muxxy splits a large one while it has a try left.
 HELD_WATCHING: dict[str, Kind] = {
     "after_plan": Kind("Muxxy is planning this issue.", "It runs once its plan is approved."),
+    "size": Kind("This issue is too large for one pull request.", "Muxxy splits it into smaller issues next."),
 }
+# What a hold says comes next when the records hold the time of Muxxy's own next try.
+HELD_DUE = {"gaps": "It tries again at {at}, or you can edit the issue to add what it lacks."}
 
 
 def held_text(
@@ -2096,11 +2099,12 @@ def held_text(
     watching: bool = False,
     repo: str | None = None,
     cause: str | None = None,
+    due: str = "",
 ) -> str:
     """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
-    the step its `reason` holds, when it names one. watching: the issue's goal takes in its new issues by an
-    intake (HELD_WATCHING). repo: the repo a hold for one recorded, which the goal cannot add (HELD_APART). cause: the
-    cause a plan_problem hold recorded, which says what ends it (`_plan_problem_next`)."""
+    the step its `reason` holds, when it names one. watching: Muxxy lifts the hold itself (HELD_WATCHING). repo: the
+    repo a hold for one recorded, which the goal cannot add (HELD_APART). cause: the cause a plan_problem hold
+    recorded, which says what ends it (`_plan_problem_next`). due: when Muxxy tries again itself (HELD_DUE)."""
     known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
@@ -2116,6 +2120,8 @@ def held_text(
     after = known.next
     if hold == "plan_problem":
         after = _plan_problem_next(cause) or after
+    if due and hold in HELD_DUE:
+        after = HELD_DUE[hold].format(at=display.utc_time(due))
     text = " ".join(_sentence(part) for part in (what, after) if part)
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
@@ -2143,27 +2149,29 @@ def held_served(
     watching: bool = False,
     repo: str | None = None,
     cause: str | None = None,
+    due: str = "",
 ) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
-    cleaned. None when nothing holds it. watching, repo, cause: as `held_text` says."""
+    cleaned. None when nothing holds it. watching, repo, cause, due: as `held_text` says."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo, cause)
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo, cause, due)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold, None, raw, watching, repo, cause),
+        "text": held_text(hold, None, raw, watching, repo, cause, due),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",
         "wordings": every,
-        "until": None,
+        # The sentence names this time in UTC, and a page shows the reader's own in its place.
+        "until": due if due and hold in HELD_DUE else None,
         "refs": [],
     }
 
@@ -2619,6 +2627,32 @@ AFTER_REVIEW = {
 
 # What a reviewing goal says while Muxxy works on its document and no stage of it is known: its review's words.
 REVIEWING_HELD = STAGE_STANDING[("review", "works")]
+
+# What moves an open issue with no task next, where its hold's own sentence (HELD) does not say it
+# (planner/issue_standing.py MOVERS): what its card's line says, then what comes after, which its panel adds.
+ISSUE_NEXT: dict[str, Kind] = {
+    "planning": HELD_WATCHING["after_plan"],
+    "plan_ready": Kind("This issue's plan waits for a decision.", "It runs after someone approves the plan."),
+    "plan_first": Kind("This issue is not in the plan that waits for a decision.", "Muxxy plans it after that one."),
+    "choice": Kind("Some issues aren't ready.", "Planning starts after you choose which of them to include."),
+    "start": Kind("Muxxy starts this issue next.", "Nothing is needed from you."),
+    "issues": Kind("This issue waits on {issues}.", "It starts after that work finishes."),
+    "build": Kind("Waits for Build this plan.", "Press it on the goal's page to start this issue."),
+    "paused": Kind("Paused with its goal.", "Resume the goal to start it."),
+    "goal": WAITS["goal_status"],
+    "budget": WAITS["goal_budget"],
+    "reviewing": Kind(*(_sentence(part) for part in REVIEWING_HELD)),
+    "refused": Kind("Not started, see why above.", ""),
+    "nobody": Kind("Muxxy has no next step for this issue.", ""),
+}
+
+
+def issue_next(words: str, facts: dict[str, Any] | None = None) -> tuple[str, str]:
+    """What moves an issue with no task next (ISSUE_NEXT): the line its card and node show, which is the first part
+    without its stop, and the whole sentence."""
+    known = ISSUE_NEXT[words]
+    what, after = _filled(known.what, facts or {}), _filled(known.next, facts or {})
+    return what.rstrip("."), f"{what} {after}".strip()
 
 
 def sysadmin_stopped(reason: str) -> str:

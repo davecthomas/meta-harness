@@ -35,7 +35,7 @@ import httpx
 from fastapi import Depends, FastAPI, Query
 
 from meta_harness.config import ai_models
-from meta_harness import db, display, outbound, owners
+from meta_harness import ai, db, display, outbound, owners
 from meta_harness import prompts
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import assignees, drafting, overview, planning, plans, store, updates, voice
@@ -273,10 +273,10 @@ async def write(
     decides what to leave out (a product manager's leaves out code), and an instruction buried under the rules
     was ignored: the Product narrative talked about code. Returns (text, model, cost)."""
     config = settings()
-    answer = await overview._structured(system, prompt, SCHEMA, transport, SPEND, config, last=reader)
-    text = str(answer.data.get("narrative") or "").strip()
-    if not text:
-        raise NarrativeError("the model wrote nothing")
+    answer = await overview._structured(
+        system, prompt, SCHEMA, transport, SPEND, config, last=reader, check=lambda data: ai.empty(data, "narrative")
+    )
+    text = str(answer.data["narrative"]).strip()
     where = outbound.for_console()
     return str(await outbound.prepare(text, where)), str(config["model"]), answer.usd
 

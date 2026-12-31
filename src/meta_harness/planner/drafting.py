@@ -65,7 +65,7 @@ TITLE_SCHEMA = {
 
 
 class DraftError(errors.OutsideError, RuntimeError):
-    pass
+    """A goal's title or its draft could not be written. `what` says why, for a caller that says its own next step."""
 
 
 @dataclass
@@ -174,9 +174,13 @@ def draft_prompt(label: str, issues: list[Issue], body_chars: int) -> prompts.Pr
 
 
 async def _structured(
-    system_prompt: prompts.Prompt, prompt: prompts.Prompt, schema: dict, transport: httpx.AsyncBaseTransport | None
+    system_prompt: prompts.Prompt,
+    prompt: prompts.Prompt,
+    schema: dict,
+    transport: httpx.AsyncBaseTransport | None,
+    check: ai.Check,
 ) -> ai.Answer:
-    """One /v1/structured call on goal_drafting's model."""
+    """One /v1/structured call on goal_drafting's model. check: what makes an answer one a goal can take (ai.ask)."""
     config = settings()
     try:
         answer = await ai.ask(
@@ -188,13 +192,10 @@ async def _structured(
             schema,
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
+            check=check,
         )
     except errors.MuxxyError as err:
-        raise DraftError(str(err)) from err
-    result = answer.raw
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise DraftError(f"the model did not finish ({result.get('finish_reason')})")
+        raise DraftError(err.what, err.do) from err
     return answer
 
 
@@ -216,17 +217,35 @@ async def cleaned(title: str, *texts: str) -> list[str]:
     return [str(new).strip() or old for new, old in zip([made, *bodies], [title, *texts], strict=True)]
 
 
+def title_of(data: dict[str, Any]) -> str:
+    """The title in a model's answer, on one line and with no full stop: "" for none."""
+    return " ".join(str(data.get("title") or "").split()).rstrip(".")
+
+
+def _untitled(data: dict[str, Any]) -> str | None:
+    """What is wrong with a goal's title (ai.Check)."""
+    return ai.empty({"title": title_of(data)}, "title")
+
+
+def _undrafted(data: dict[str, Any]) -> str | None:
+    """What is wrong with a goal's draft (ai.Check): a modality no goal has, or a text left empty."""
+    if (modality := data.get("modality")) not in MODALITIES:
+        return f"Its modality is {str(modality)[:40]!r}, which is not one of {', '.join(MODALITIES)}."
+    return ai.empty(data, "title", "statement", "theme")
+
+
 async def title_goal(statement: str, transport: httpx.AsyncBaseTransport | None = None) -> Title:
     """One model call that names a goal from its statement, for the lists that show it."""
     config = settings()
     text = statement.strip()[: int(config["body_chars"])]
     answer = await _structured(
-        prompts.render("name-goal"), prompts.render("name-goal-description", description=text), TITLE_SCHEMA, transport
+        prompts.render("name-goal"),
+        prompts.render("name-goal-description", description=text),
+        TITLE_SCHEMA,
+        transport,
+        _untitled,
     )
-    title = " ".join(str(answer.data.get("title") or "").split()).rstrip(".")
-    if not title:
-        raise DraftError("the model wrote an empty title")
-    [title] = await cleaned(title)
+    [title] = await cleaned(title_of(answer.data))
     return Title(
         title=title[:TITLE_CHARS],
         model=f"{config['engine']}:{config['model']}",
@@ -242,11 +261,13 @@ async def draft_goal(label: str, issues: list[Issue], transport: httpx.AsyncBase
     config = settings()
     chosen = issues[: int(config["max_issues"])]
     answer = await _structured(
-        prompts.render("draft-goal"), draft_prompt(label, chosen, int(config["body_chars"])), DRAFT_SCHEMA, transport
+        prompts.render("draft-goal"),
+        draft_prompt(label, chosen, int(config["body_chars"])),
+        DRAFT_SCHEMA,
+        transport,
+        _undrafted,
     )
     data = answer.data
-    if data.get("modality") not in MODALITIES:
-        raise DraftError(f"the model named modality {data.get('modality')!r}")
     title, statement, theme = await cleaned(str(data["title"]), str(data["statement"]), str(data["theme"]))
     return Draft(
         title=title[:TITLE_CHARS],

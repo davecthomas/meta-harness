@@ -25,7 +25,7 @@ import httpx
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import goal_repos, outbound, spoken, work
+from meta_harness import ai, goal_repos, outbound, spoken, work
 from meta_harness.planner import drafting, enrich, spec_files, specs
 
 SCHEMA = {
@@ -70,6 +70,11 @@ def prompt(name: str, text: str) -> prompts.Prompt:
     return prompts.render("draft-goal-from-spec-input", name=name, specification=body)
 
 
+def _unusable(data: dict[str, Any]) -> str | None:
+    """What is wrong with a draft (ai.Check): the form takes a title and a description."""
+    return ai.empty({**data, "title": drafting.title_of(data)}, "title", "statement")
+
+
 async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None = None) -> SpecDraft:
     """One model call that names and describes the goal a specification asks for, then the writing pass.
 
@@ -78,12 +83,10 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
             answer. The message says why.
     """
     config = drafting.settings()
-    answer = await drafting._structured(prompts.render("draft-goal-from-spec"), prompt(name, text), SCHEMA, transport)
-    data = answer.data
-    title = " ".join(str(data.get("title") or "").split()).rstrip(".")
-    statement = str(data.get("statement") or "").strip()
-    if not title or not statement:
-        raise drafting.DraftError("the model left the title or the description empty")
+    answer = await drafting._structured(
+        prompts.render("draft-goal-from-spec"), prompt(name, text), SCHEMA, transport, _unusable
+    )
+    title, statement = drafting.title_of(answer.data), str(answer.data["statement"]).strip()
     # Shown on the console and posted nowhere, and still model-written text for a person to read.
     try:
         checked = await asyncio.gather(
@@ -166,7 +169,9 @@ def register(
             with work.current().about(goal_repos.item_repo(body.repos)).run():
                 made = await write(name, text)
         except drafting.DraftError as err:
-            raise errors.OutsideError(f"could not draft the goal from {name}: {err}. {REMEDY}") from err
+            raise errors.OutsideError(
+                f"could not draft the goal from {name}: {err.what.rstrip('.')}. {REMEDY}"
+            ) from err
         return {
             "title": made.title,
             "statement": made.statement,

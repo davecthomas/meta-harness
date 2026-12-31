@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, errors, work
+from meta_harness import ai, db, errors, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import (
     actions,
@@ -236,7 +236,9 @@ def test_an_issue_the_builder_could_not_make_ready_starts_an_intake_whose_plan_f
 
     ref = _joins(client, tracker, label, body=body)
 
-    assert (len(gateway["seen"]), len(sizer.calls)) == ((1, 0) if fails == "completing" else (0, 1)), "it was tried"
+    # A draft the builder cannot use is asked for again within the one call (ai.ASKS).
+    tried = (ai.ASKS, 0) if fails == "completing" else (0, 1)
+    assert (len(gateway["seen"]), len(sizer.calls)) == tried, "it was tried"
     [run] = _planning(tasks, goal)
     assert _plan_issues(goal) == [ref] and _goal(goal["id"])["plan_task_id"] == run["id"]
     assert (_link(ref)["held_kind"], _link(ref)["held_reason"]) == ("after_plan", intake.HELD)
@@ -244,7 +246,7 @@ def test_an_issue_the_builder_could_not_make_ready_starts_an_intake_whose_plan_f
 
     # A sweep while the run reads the issue pays for nothing more and writes nothing into it.
     _sweep(client, goal)
-    assert len(gateway["seen"]) + len(sizer.calls) == 1 and tracker.issues[ref].body == body
+    assert (len(gateway["seen"]), len(sizer.calls)) == tried and tracker.issues[ref].body == body
 
     _ends(events, run, [("issue_planned", {"ref": ref, "decision": "keep", "reason": "Ready.", **adds})])
     _turn_of_plan(client, goal)
@@ -512,6 +514,61 @@ def test_an_intake_leaves_out_an_issue_held_for_its_repo(client, parts, monkeypa
     assert _link(held)["held_kind"] == "no_repo"
     with db.session(autocommit=True) as conn:
         assert intake.refs(conn, _goal(goal["id"]), intake.most()) == [other]
+
+
+def test_each_issue_links_the_planning_run_that_decides_on_it_and_its_task_the_one_that_planned_it(client, parts):
+    """VL-17096: a card with no task once said "Queued" while a run planned its issue, and linked no run. Its page now
+    links the run that has the issue, never the goal's newest one."""
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+
+    def cards() -> tuple[dict, dict]:
+        read = client.get(f"/v1/goals/{goal['id']}/issues", headers=OPERATOR).json()["issues"]
+        served = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+        return {i["ref"]: i for i in read}, served
+
+    first = _joins(client, tracker, label)
+    [run] = _planning(tasks, goal)
+    second = _joins(client, tracker, label, title="Fix this")
+
+    on_board, served = cards()
+    for ref, planned_in in ((first, run["id"]), (second, None)):
+        card = on_board[ref]
+        assert (card["column"], card["shown"], card["says"]) == ("running", "planning", "Muxxy is planning this issue")
+        assert (card["opens"]["run"], card["opens"]["need_key"]) == (planned_in, None), "each names only its own run"
+        assert "standing" not in card
+    assert served["standing"]["state"] == "moving", served["standing"]
+    assert [i["planning_run"] for i in served["issues"]] == [None, None], "no plan has decided on either yet"
+
+    _ends(events, run)
+    _turn_of_plan(client, goal)
+    waits = needs.plan_need(needs.of_goal(_goal(goal["id"]), []))
+    on_board, served = cards()
+    assert on_board[first]["opens"]["run"] == run["id"]
+    assert on_board[first]["opens"]["said"]["text"].startswith("This issue's plan waits for a decision.")
+    assert on_board[second]["opens"]["said"]["text"].startswith("This issue is not in the plan")
+    assert {on_board[ref]["opens"]["need_key"] for ref in (first, second)} == {needs.key_of(waits)}
+    assert served["standing"]["state"] == "needs_you"
+
+    # An edit of the plan comes from the run that wrote it.
+    with db.session(autocommit=True) as conn:
+        plan = plans.latest(conn, goal["id"])
+        plans.save(
+            conn, goal["id"], plan["drafts"], [], plans.EDITED, "dave", items=plan["items"], issues=plan["issues"]
+        )
+    assert cards()[0][first]["opens"]["run"] == run["id"]
+
+    _approve(client, goal)
+    _sweep(client, goal)
+    [later] = [t for t in _planning(tasks, goal) if t["id"] != run["id"]]
+    on_board, served = cards()
+    assert on_board[second]["opens"]["run"] == later["id"]
+    assert {i["ref"]: i["planning_run"] for i in served["issues"]} == {first: run["id"], second: None}
+    _ends(events, later)
+    _turn_of_plan(client, goal)
+    _approve(client, goal)
+    assert {i["ref"]: i["planning_run"] for i in cards()[1]["issues"]} == {first: run["id"], second: later["id"]}
 
 
 def test_an_intake_run_is_given_only_the_new_issues_and_their_repos(client, parts):

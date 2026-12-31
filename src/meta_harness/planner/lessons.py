@@ -161,10 +161,7 @@ async def _ask(
         max_tokens=int(config["max_response_tokens"]),
         purpose="lessons",
     )
-    data = answer.raw.get("data")
-    if answer.raw.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise RuntimeError(f"the model did not finish ({answer.raw.get('finish_reason')})")
-    return data
+    return answer.data
 
 
 def _session() -> Any:

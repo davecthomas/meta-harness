@@ -202,6 +202,8 @@ class Ledger:
             "response_id": call.response_id or None,
             # Only an answer says whether another model than the one asked gave it.
             "fell_back": call.fell_back if tried.status == ANSWERED else None,
+            # Only an answer can be one the gateway kept.
+            "cache_hit": call.cache_hit if tried.status == ANSWERED else None,
             "event": identifier(tried.event) or None,
             "goal_id": identifier(tried.goal_id) or None,
             "task_id": identifier(tried.task_id) or None,
@@ -213,10 +215,10 @@ class Ledger:
                 row["goal_id"] = (task_rows.goal_and_caller(conn, tried.task_id) or {}).get("goal_id")
             conn.execute(
                 "INSERT INTO planner.model_spend (purpose, payer, model, usd, prompts, status, request_id, provider, "
-                "model_version, served_by, response_id, fell_back, event, goal_id, task_id, repo) VALUES "
+                "model_version, served_by, response_id, fell_back, cache_hit, event, goal_id, task_id, repo) VALUES "
                 "(%(purpose)s, %(payer)s, %(model)s, %(usd)s, %(prompts)s, %(status)s, %(request_id)s, %(provider)s, "
-                "%(model_version)s, %(served_by)s, %(response_id)s, %(fell_back)s, %(event)s, %(goal_id)s, "
-                "%(task_id)s, %(repo)s)",
+                "%(model_version)s, %(served_by)s, %(response_id)s, %(fell_back)s, %(cache_hit)s, %(event)s, "
+                "%(goal_id)s, %(task_id)s, %(repo)s)",
                 row,
             )
 

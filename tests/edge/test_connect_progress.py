@@ -103,7 +103,7 @@ def test_a_task_that_stopped_or_never_started_says_why(tmp_path):
                 2, "stopped", "Not started, see why above", shown="refused", task_id=None,
                 refused_reason="no repo", diagnosis=refused,
             ),
-            row(3, "queued", "Queued: waiting for its turn", shown=None, task_id=None, held_said={"text": "Too large."}),
+            row(3, "queued", "It is too large", shown=None, task_id=None, held_said={"text": "It is too large. Split it."}),
         ]
     )  # fmt: skip
 
@@ -113,7 +113,8 @@ def test_a_task_that_stopped_or_never_started_says_why(tmp_path):
     assert failed["why"] == "It ran out of money. The run hit its limit. Raise it, then retry."
     assert unstarted["says"] == "Not started" and unstarted["link"] is None
     assert unstarted["why"] == "The issue names no repo. Muxxy cannot tell where to work. Name one."
-    assert held["why"] == "Too large." and held["status"] is None
+    assert held["why"] == "It is too large. Split it." and held["status"] is None
+    assert said["text"].count("It is too large") == 1, "a hold's line starts its sentence, which is written once"
     assert failed["why"] in said["text"] and held["why"] in said["text"] and "see why above" not in said["text"]
 
 

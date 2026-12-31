@@ -186,6 +186,14 @@ def fitted(statement: str) -> str:
     return (head[:cut] if cut > 0 else head).rstrip()
 
 
+def _unusable(data: dict[str, Any]) -> str | None:
+    """What is wrong with a proposal (ai.Check): no statement, or a list that is none."""
+    if wrong := ai.empty(data, "statement"):
+        return wrong
+    odd = [name for name in ("added", "questions") if not isinstance(data.get(name) or [], list)]
+    return f"Each of these must be a list: {', '.join(odd)}." if odd else None
+
+
 async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tuple[dict, str]:
     """One /v1/structured call on goal_enrich's model. Returns (the data, what it cost)."""
     config = settings()
@@ -201,9 +209,10 @@ async def _ask(known: Known, transport: httpx.AsyncBaseTransport | None) -> tupl
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
             repeat=True,
+            check=_unusable,
         )
     except errors.MuxxyError as err:
-        raise EnrichError(str(err)) from err
+        raise EnrichError(err.what, err.do) from err
     return answer.data, answer.usd
 
 
@@ -216,19 +225,14 @@ async def propose(known: Known, transport: httpx.AsyncBaseTransport | None = Non
     """
     config = settings()
     data, usd = await _ask(known, transport)
-    statement = str(data.get("statement") or "").strip()
-    if not statement:
-        raise EnrichError("the model wrote an empty statement. Try again")
-    raw_added, raw_questions = data.get("added") or [], data.get("questions") or []
-    if not isinstance(raw_added, list) or not isinstance(raw_questions, list):
-        raise EnrichError("Muxxy could not read the added or questions field of the model's answer. Try again")
+    statement = str(data["statement"]).strip()
     added = [
         {"what": " ".join(str(item.get("what") or "").split()), "why": " ".join(str(item.get("why") or "").split())}
-        for item in raw_added
+        for item in data.get("added") or []
         if isinstance(item, dict)
     ]
     added = [item for item in added if item["what"]][:MAX_ADDED]
-    questions = [" ".join(str(q).split()) for q in raw_questions]
+    questions = [" ".join(str(q).split()) for q in data.get("questions") or []]
     questions = [q for q in questions if q][:MAX_QUESTIONS]
     # Shown on the console and posted nowhere, and still model-written text for a person to read.
     body = outbound.for_console(outbound.BODY, reader=drafting.STATEMENT_READER)
@@ -330,7 +334,7 @@ def register(
                 proposal = await propose(known)
         except EnrichError as err:
             raise errors.OutsideError(
-                f"could not propose a statement: {err}. Try again, or write the statement yourself"
+                f"could not propose a statement: {err.what.rstrip('.')}. Try again, or write the statement yourself"
             ) from err
         return {
             "goal_id": body.goal_id,

@@ -853,6 +853,13 @@ class Supervisor:
             log.info("task %s: its failure could not be read, since its goal's owner has no model key", task["id"])
             return NO_KEY
         except diagnose.DiagnoseError as err:
+            if errors.meaning(err).kind == errors.FAULT:
+                # The model answered, and Muxxy could use no answer: no system is down, and Muxxy's own request is at
+                # fault.
+                log.error(
+                    "task %s: no answer said whose failure it was: %s", task["id"], err, extra={"problem": "defect"}
+                )
+                return UNREAD
             # The model that reads failures did not answer. That says nothing about the task: it is read again
             # next pass, and the system that keeps failing is counted as down (outside.py): the provider when the
             # gateway's answer names a provider's failure, else the gateway.

@@ -247,6 +247,36 @@ def test_a_setting_error_a_handler_wrapped_still_says_setup_and_answers_as_a_set
     assert errors.deciding(outage) is outage
 
 
+def test_a_fault_a_handler_wrapped_as_an_outage_is_still_muxxys_and_answers_in_the_handlers_words(caplog):
+    """A feature wraps whatever its model call failed with. A request no answer satisfied (ai.UnusableAnswer) read as
+    an outage of another system, while the fault was in Muxxy's own request."""
+    app = FastAPI()
+    said.install_scrubber(app)
+
+    @app.post("/draft")
+    def draft():
+        try:
+            raise errors.Fault("No answer could be used.", "Try again.")
+        except errors.Fault as err:
+            raise errors.OutsideError("The goal could not be drafted. Write it yourself.") from err
+
+    with caplog.at_level(logging.WARNING):
+        answered = TestClient(app, raise_server_exceptions=False).post("/draft")
+
+    assert (answered.status_code, answered.json()["kind"]) == (500, errors.FAULT)
+    assert answered.json()["detail"] == "The goal could not be drafted. Write it yourself."
+    [line] = [r for r in caplog.records if r.name == "meta_harness.errors"]
+    assert (line.levelno, problems.mark(line)) == (logging.ERROR, "defect")
+    wrapped = line.exc_info[1]
+    assert errors.deciding(wrapped) is wrapped, "its words, and the type an activity's history knows, stay its own"
+    # A setting under the fault still decides, and a person's own request is theirs whatever is under it.
+    wrapped.__cause__.__cause__ = errors.SettingError("No key.", "Add one.")
+    assert errors.meaning(wrapped).kind == errors.SETTING
+    refused = errors.NotNow("This goal has no plan.")
+    refused.__cause__ = errors.Fault("No answer could be used.")
+    assert errors.meaning(refused) is refused
+
+
 def test_a_person_the_tracker_cannot_assign_is_a_setting():
     from meta_harness.trackers.base import unknown_person
 

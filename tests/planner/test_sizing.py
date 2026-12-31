@@ -15,7 +15,7 @@ from meta_harness import db
 from fastapi.testclient import TestClient
 
 from meta_harness.config import kinds
-from meta_harness.planner import copies, progress, sizing, splits
+from meta_harness.planner import copies, needs, progress, sizing, splits
 from meta_harness.planner.service import create_app
 from meta_harness.planner.sizing import size_issue  # as it is, before conftest.py turns it off with no gateway
 from meta_harness.planner.tracker import Issue
@@ -53,8 +53,6 @@ def test_the_answer_adds_what_the_planner_sees_missing_and_drops_what_it_does_no
     assert sized.size == "medium" and sized.reasons == ["two modules"]
     assert sized.missing == ["paths", "testable_outcome"], "no Paths: line is missing whatever the model said"
     assert (sized.model, sized.usd_cost) == ("openai-decisions:m", "0.0004")
-    with pytest.raises(sizing.SizingError, match="huge"):
-        sizing.parse({**data, "size": "huge"}, _issue(), "m", "0")
 
 
 def test_checks_the_issue_has_that_the_model_calls_missing_are_a_doubt_with_its_reason():
@@ -270,6 +268,25 @@ def held_large(world, unplanned, monkeypatch):
         return ref
 
     return add
+
+
+def test_a_large_issue_muxxy_still_splits_itself_is_running_and_asks_for_nothing(world, held_large, monkeypatch):
+    """VL-17096: while a split try is left, the next sweep splits it. Its card offered Split and Run as one task."""
+    from meta_harness.supervisor import too_large
+
+    client, _, _, tasks, _ = world
+    goal = _goal(client)
+    ref = held_large(goal)
+    _sweep(client, goal)
+    assert ref in [need.get("ref") for need in needs.by_id(goal["id"], tasks)[1]]
+
+    monkeypatch.setattr(too_large, "tries_left", lambda ref: True)
+
+    card = _shown(client, goal)[ref]
+    assert (card["column"], card["held_buttons"]) == ("running", [])
+    assert card["held_said"]["text"] == card["opens"]["said"]["text"]
+    assert card["held_said"]["text"].endswith("Muxxy splits it into smaller issues next.")
+    assert ref not in [need.get("ref") for need in needs.by_id(goal["id"], tasks)[1]]
 
 
 def test_a_large_issue_muxxy_does_not_split_is_held_with_its_split_until_an_operator_runs_it_as_one(

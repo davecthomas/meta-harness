@@ -1,10 +1,11 @@
 """Where a goal stands: moving, waiting on a person, waiting on a system outside Muxxy, held, idle or done.
 
 A goal's status says what a person set it to, or what the planner found. It does not say whether the goal is
-getting anywhere. This reads that from two things, each decided in one place: whether any of its current tasks
-moves (`actions.moving`, the rule the goal's needs use too) and what it needs from a person (the needs list,
-planner/needs.py). So the goal's banner and its list of needs never disagree: the banner says the goal waits on
-you exactly when nothing moves and the list asks for something.
+getting anywhere. This reads that from three things, each decided in one place: whether any of its current tasks
+moves (`actions.moving`, the rule the goal's needs use too), what moves each of its issues with no task
+(issue_standing.py) and what it needs from a person (the needs list, planner/needs.py). So the goal's banner and its
+list of needs never disagree: the banner says the goal waits on you exactly when nothing moves and the list asks for
+something.
 
 `of_goal` reads both for one goal. The goal's page and the planner's updates (updates.py) take the standing from it, so
 an update says no more than the banner beside it does.
@@ -15,11 +16,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from meta_harness import access_levels, outside, owners, said
-from meta_harness.planner import actions, goal_moves, muxxy_devs, needs as needs_list, plan_pass, splits
+from meta_harness.planner import actions, goal_moves, issue_standing, muxxy_devs, needs as needs_list, plan_pass, splits
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
 # What a goal's standing can be.
-#   moving      at least one of its tasks is being worked, or will be, with no one's help
+#   moving      at least one of its tasks is being worked, or will be, with no one's help, or a planning run decides
+#               on one of its issues
 #   needs_you   nothing in it moves, and its list of needs asks a person for something
 #   outside     nothing in it moves, and what is left waits on a system outside Muxxy that is down
 #   held        the goal itself is not running: paused, reviewing, planning, stalled or stopped by its budget
@@ -102,6 +104,7 @@ def of(
     resumes: bool = True,
     left_to_sysadmin: Callable[[], str] = lambda: "",
     watch_links: list[dict] | None = None,
+    unstarted: Callable[[list[dict]], list[issue_standing.Standing]] = lambda asked: [],
 ) -> dict[str, Any]:
     """The goal's standing: {state, reason, ask, moving, outside, stage, need, said}, from its status, its current
     tasks (membership.current) and its needs. needs is called only when nothing moves, since reading them costs more
@@ -117,7 +120,8 @@ def of(
     whether the reader may resume the goal; the line offers that step only to one who may (owners.may_change), so a
     sysadmin reading another user's goal is told no step they cannot take. left_to_sysadmin: what the goal waits for a
     sysadmin to give, whom its needs do not name to this reader (needs.left_to_sysadmin), read only when nothing moves
-    and nothing is asked. watch_links: the issues a running watch holds, including those without a task."""
+    and nothing is asked. watch_links: the issues a running watch holds, including those without a task. unstarted: what
+    moves each open issue that has no task and that none of these needs names, asked only when no task moves."""
     if status in ("met", "canceled"):
         return _standing("done", f"it is {status}", "")
     system = waits_on(tasks)
@@ -179,6 +183,11 @@ def of(
             system,
         )
     asked = needs()
+    without_task = unstarted(asked)
+    if planned := sum(1 for each in without_task if each.mover == issue_standing.PLANNING):
+        # A planning run is work on the goal, as a task's run is, whatever else the goal asks.
+        return _standing("moving", f"Muxxy is planning {_count(planned, 'issue', 'issues')}", "", planned, system)
+    system = system or next((each.system for each in without_task if each.system), None)
     if system and not asked:
         # All that is left waits on a system that is down: said in the one sentence about it, and asked of nobody.
         return _standing("outside", outside.waits(system), "", 0, system)
@@ -212,10 +221,10 @@ def of_goal(
     # The stages import this module for what they say of a standing (OfStage, Stopped).
     from meta_harness.planner import label_watch, stages
 
-    # A watch between issues reads its links once, together with the records its needs already read. A moving
-    # goal never pays for that read.
-    rows = None
-    if (
+    # Read once, and only when no task moves: a moving goal never pays for it.
+    rows = functools.cache(functools.partial(needs_list.goal_rows, goal))
+    # A watch between issues says so, once its last sweep and its records show that nothing is left.
+    watches = (
         goal["status"] == "active"
         and goal_moves.watching(goal)
         and not sweep_failed
@@ -224,18 +233,26 @@ def of_goal(
         and not goal.get("start_after")
         and all(task.get("status") in FINISHED for task in tasks)
         and (watch_interval or label_watch.every_seconds)()
-    ):
-        rows = needs_list.goal_rows(goal)
+    )
+
+    def unstarted(asked: list[dict]) -> list[issue_standing.Standing]:
+        links = rows().links
+        named = {ref for need in asked for ref in (need.get("ref"), *(need.get("issues") or []))}
+        records = issue_standing.read(goal, links)
+        found = [issue_standing.of(goal, link, records) for link in links if link["ref"] not in named]
+        return [standing for standing in found if standing is not None]
+
     return of(
         goal["status"],
         tasks,
-        functools.partial(needs_list.of_goal, goal, tasks, rows=rows),
+        lambda: needs_list.of_goal(goal, tasks, rows=rows()),
         stages.standing(goal, tasks),
         stages.stopped(goal),
         goal.get("sysadmin_stop_reason"),
         owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
         functools.partial(needs_list.left_to_sysadmin, goal, tasks),
-        watch_links=rows.links if rows else None,
+        watch_links=rows().links if watches else None,
+        unstarted=unstarted,
     )
 
 

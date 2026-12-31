@@ -5,6 +5,7 @@ import ast
 import contextlib
 import dataclasses
 import json
+import logging
 import re
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -17,7 +18,7 @@ import pytest
 from psycopg.rows import dict_row
 
 import goal_rows
-from meta_harness import ai, db, errors, migrations, outside, prompts, retrying, spend
+from meta_harness import ai, db, errors, migrations, outside, problems, prompts, retrying, spend
 from meta_harness.call_provenance import CallProvenance
 from meta_harness.tasks import store as tasks
 from meta_harness.work import Work
@@ -41,6 +42,12 @@ COST_READS = {
     ("tasks/spend.py", "payload"),
     # The gateway's answer to the router's classifier call, which ai.py does not make: `task_routed` counts it.
     ("run_service/owner_route.py", "found"),
+}
+# Every read of whether a model finished, outside ai.py: the file, and what it reads it from.
+FINISH_READS = {
+    # The Gateway's own protocol, spoken by the fake one, and the harness's, whose events the client prints.
+    ("run_service/fake_gateway.py", "result"),
+    ("run_service/harness_client.py", "d"),
 }
 # An answer each kind of call can read.
 ANSWERED = {
@@ -99,7 +106,7 @@ async def test_a_call_is_signed_sent_once_and_its_cost_recorded():
     done = {"finish_reason": "complete", "data": {"name": "x"}, "usd_cost": "0.0125"}
     answer = await _ask(_answers(done, seen))
     assert (answer.data, answer.model, answer.usd) == ({"name": "x"}, "openai:gpt-test", "0.0125")
-    assert len(seen) == 1
+    assert len(seen) == 1 and "cache" not in json.loads(seen[0].content)
     assert str(seen[0].url) == "http://gateway.test/v1/structured"
     assert seen[0].headers["Authorization"] == "Bearer gw"
     assert spend.spent((), spend.day(__import__("datetime").datetime.now(__import__("datetime").UTC))) == Decimal(
@@ -158,6 +165,7 @@ SERVED = {
     "provider_reported_model": "gpt-fallback-2026-11-02",
     "provider_response_id": "resp_1",
     "served_by_fallback": True,
+    "cache_hit": True,
 }
 KEPT = {
     "request_id": GATEWAYS_ID,
@@ -166,6 +174,7 @@ KEPT = {
     "served_by": "openai:gpt-fallback",
     "response_id": "resp_1",
     "fell_back": True,
+    "cache_hit": True,
 }
 NOT_KNOWN = dict.fromkeys(KEPT)
 
@@ -177,14 +186,18 @@ def _kept(conn: psycopg.Connection) -> list[dict]:
     return [{k: v for k, v in row.items() if k not in ("id", "at", "payer", "prompts")} for row in rows]
 
 
-def _in_turn(*answers: httpx.Response | Exception, sent: list[str] | None = None) -> httpx.MockTransport:
+def _in_turn(
+    *answers: httpx.Response | Exception, sent: list[str] | None = None, bodies: list[dict] | None = None
+) -> httpx.MockTransport:
     """A gateway that gives these answers one after another. sent: the id each request came under, read as it comes,
-    since each try of a call is the same request."""
+    since each try of a call is the same request. bodies: what each request asked."""
     left = iter(answers)
 
     def handler(request: httpx.Request) -> httpx.Response:
         if sent is not None:
             sent.append(request.headers[ai.REQUEST_ID])
+        if bodies is not None:
+            bodies.append(json.loads(request.content))
         answer = next(left)
         if isinstance(answer, Exception):
             raise answer
@@ -214,7 +227,7 @@ def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
             httpx.Response(200, json={"finish_reason": "complete", "data": {}}),
             spend.ANSWERED,
             "0",
-            {"fell_back": False},
+            {"fell_back": False, "cache_hit": False},
         ),
         (
             httpx.Response(502, json={"error": "provider_error", "request_id": GATEWAYS_ID, "usd_total": "0.01"}),
@@ -277,6 +290,110 @@ async def test_an_answer_names_the_try_that_gave_it_and_its_cost_alone(at_once: 
     answer = await _ask(_in_turn(refused, httpx.Response(200, json={**ANSWERED, **SERVED, "usd_total": "0.02"})))
     assert answer.usd == "0.02"
     assert {k: v for k, v in dataclasses.asdict(answer.call).items() if k != "at"} == KEPT
+
+
+def _named(name: str, **more: object) -> httpx.Response:
+    """A finished answer with this name."""
+    return httpx.Response(200, json={**ANSWERED, "data": {"name": name}, "usd_total": "0.01", **more})
+
+
+def _good(data: dict) -> str | None:
+    """A caller's check: the only name it can use is "good"."""
+    return None if data["name"] == "good" else f"Its name is {data['name']}."
+
+
+async def _ask_for_good(*answers: httpx.Response | Exception, bodies: list[dict] | None = None) -> ai.Answer:
+    told, transport = prompts.render("hello-v1"), _in_turn(*answers, bodies=bodies)
+    return await ai.ask(
+        MINE, "report", "openai:gpt-test", "system", told, SCHEMA, max_tokens=50, transport=transport, check=_good
+    )
+
+
+async def test_a_rejected_answer_is_asked_for_again_with_what_was_wrong_past_the_cache(
+    conn: psycopg.Connection,
+) -> None:
+    bodies: list[dict] = []
+    answer = await _ask_for_good(_named("bad"), _named("worse", usd_total="0.02"), _named("good"), bodies=bodies)
+
+    first, second, third = bodies
+    assert "cache" not in first and [second["cache"], third["cache"]] == ["bypass", "bypass"]
+    assert first["prompt"] == prompts.render("hello-v1").text
+    assert second["prompt"].startswith(first["prompt"]) and "- Its name is bad." in second["prompt"]
+    assert "- Its name is bad.\n- Its name is worse." in third["prompt"], "an answer must put every problem right"
+    asked_the_same = [{k: v for k, v in body.items() if k not in ("prompt", "cache")} for body in bodies]
+    assert asked_the_same == [asked_the_same[0]] * 3
+    # The call cost what its asks cost together, and each ask left its own row, with the prompts it used.
+    assert (answer.data, answer.usd) == ({"name": "good"}, "0.04")
+    rows = conn.execute("SELECT usd, prompts FROM planner.model_spend ORDER BY at").fetchall()
+    assert [usd for usd, _ in rows] == [Decimal("0.01"), Decimal("0.02"), Decimal("0.01")]
+    names = [[use.partition("@")[0] for use in used] for _, used in rows]
+    assert names == [["hello-v1"], ["hello-v1", "answer-not-usable"], ["hello-v1", "answer-not-usable"]]
+
+
+async def test_a_rejected_answer_the_cache_gave_is_replaced_and_uses_no_ask(conn: psycopg.Connection) -> None:
+    """2026-12-31: the gateway gave a kept answer Muxxy could not use to every later try for an hour."""
+    bodies: list[dict] = []
+    kept = _named("bad", cache_hit=True, usd_total="0")
+    with pytest.raises(ai.UnusableAnswer) as raised:
+        await _ask_for_good(kept, *[_named("bad")] * ai.ASKS, bodies=bodies)
+
+    assert len(bodies) == ai.ASKS + 1
+    assert bodies[1] == {**bodies[0], "cache": "bypass"}, "the same request, sent to the model"
+    assert bodies[2]["prompt"] != bodies[0]["prompt"]
+    assert raised.value.answer.usd == "0.03"
+    assert [row["cache_hit"] for row in _kept(conn)] == [True, False, False, False]
+
+
+async def test_a_kept_answer_the_check_accepts_is_used() -> None:
+    bodies: list[dict] = []
+    answer = await _ask_for_good(_named("good", cache_hit=True), bodies=bodies)
+    assert answer.data == {"name": "good"} and answer.call.cache_hit and len(bodies) == 1
+
+
+async def test_a_call_whose_asks_run_out_is_muxxys_fault_however_a_feature_wraps_it() -> None:
+    bodies: list[dict] = []
+    with pytest.raises(ai.UnusableAnswer) as raised:
+        await _ask_for_good(_named("bad"), _named("bad"), _named("worse"), _named("good"), bodies=bodies)
+
+    unusable = raised.value
+    assert len(bodies) == ai.ASKS == 3
+    assert (unusable.kind, unusable.wrong) == (errors.FAULT, "Its name is worse.")
+    assert (unusable.answer.data, unusable.answer.usd) == ({"name": "worse"}, "0.03")
+    assert unusable.what == "Muxxy could not use the model's answer after 3 tries. Its name is worse."
+    assert ai.then(unusable, "Write it yourself.") == f"{unusable.what} Write it yourself."
+    # A feature's own error over it, logged as an outage, still says whose fault it was.
+    wrapped = errors.OutsideError("The goal could not be named.")
+    wrapped.__cause__ = unusable
+    record = logging.LogRecord("meta_harness.x", logging.WARNING, "x.py", 1, "no name: %s", (wrapped,), None)
+    record.problem = "outside"
+    assert problems.mark(record) == "defect" and outside.classify(wrapped) is None
+
+
+async def test_a_spend_limit_reached_between_two_asks_stops_the_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    bodies: list[dict] = []
+    with pytest.raises(spend.OverLimit):
+        await _ask_for_good(_named("bad", usd_total="1.00"), _named("good"), bodies=bodies)
+    assert len(bodies) == 1
+
+
+async def test_an_answer_the_model_did_not_finish_never_reaches_the_check() -> None:
+    bodies: list[dict] = []
+    with pytest.raises(ai.AiError, match="did not finish") as raised:
+        await _ask_for_good(_named("bad", finish_reason="length"), bodies=bodies)
+    assert raised.value.finish == "length" and len(bodies) == 1, "asked the same way it would be cut again"
+
+
+@pytest.mark.parametrize(
+    ("data", "said"),
+    [
+        ({"title": "Fix it", "what": "All of it"}, None),
+        ({"title": " ", "what": "All of it"}, "It has no title."),
+        ({"what": None}, "It has no title and no what."),
+    ],
+)
+def test_an_empty_text_is_named(data: dict, said: str | None) -> None:
+    assert ai.empty(data, "title", "what") == said
 
 
 @pytest.mark.parametrize("kind", ROWS)
@@ -560,8 +677,8 @@ def test_only_ai_calls_the_gateways_structured_route():
     assert not sorted(NOT_MOVED - found), "take what has moved out of NOT_MOVED"
 
 
-def _cost_reads(tree: ast.AST) -> set[str]:
-    """What the code reads the gateway's `usd_cost` or `usd_total` from, by key or with `get`."""
+def _reads(tree: ast.AST, *keys: str) -> set[str]:
+    """What the code reads one of these keys of the gateway's answer from, by key or with `get`."""
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
@@ -570,7 +687,7 @@ def _cost_reads(tree: ast.AST) -> set[str]:
             read, key = node.func.value, node.args[0] if node.args else None
         else:
             continue
-        if isinstance(key, ast.Constant) and key.value in ("usd_cost", "usd_total"):
+        if isinstance(key, ast.Constant) and key.value in keys:
             found.add(ast.unparse(read))
     return found
 
@@ -580,11 +697,23 @@ def test_only_ai_reads_the_cost_from_a_models_raw_answer() -> None:
         (str(path.relative_to(SRC)), read)
         for path in SRC.rglob("*.py")
         if path.name != "ai.py"
-        for read in _cost_reads(ast.parse(path.read_text(encoding="utf-8")))
+        for read in _reads(ast.parse(path.read_text(encoding="utf-8")), "usd_cost", "usd_total")
     }
     added = sorted(found - COST_READS)
     assert not added, f"take what a model call cost from ai.Answer.usd: {added}"
     assert not sorted(COST_READS - found), "take what no longer reads a cost out of COST_READS"
+
+
+def test_only_ai_reads_whether_a_model_finished() -> None:
+    found = {
+        (str(path.relative_to(SRC)), read)
+        for path in SRC.rglob("*.py")
+        if path.name != "ai.py"
+        for read in _reads(ast.parse(path.read_text(encoding="utf-8")), "finish_reason")
+    }
+    added = sorted(found - FINISH_READS)
+    assert not added, f"ai.ask answers only when the model finished. Give it a check for anything more: {added}"
+    assert not sorted(FINISH_READS - found), "take what no longer reads it out of FINISH_READS"
 
 
 async def test_a_call_names_its_job_or_the_event_that_records_its_cost_as_its_workflow():

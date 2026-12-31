@@ -83,7 +83,8 @@ is. Its Classes section lists the main classes.
 - A service calls an AI model through `ai.ask` (`src/meta_harness/ai.py`) and nothing else. It takes the `Work`
   the call is for, refuses work that named nobody to pay, checks the spend limits (`src/meta_harness/spend.py`),
   makes the call under the payer's keys and records its cost. A feature builds no gateway request and holds no
-  spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` fails code that
+  spend limit of its own: a limit is a rule registered with `spend.limit`. A feature that cannot use every finished
+  answer passes its `check`, and `ai.ask` asks again with what was wrong. `tests/test_ai.py` fails code that
   calls one another way. A spoken conversation is `ai.converse`, under the same rules.
 - A call that runs more than one skill gives their names, in the order they run, to `skill_chain.ask`
   (`src/meta_harness/skill_chain.py`), which composes them after the caller's prompt and calls `ai.ask`.

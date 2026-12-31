@@ -112,6 +112,7 @@ async def ask(
     policy: retrying.Policy | None = None,
     extra: dict[str, Any] | None = None,
     purpose: str | None = None,
+    check: ai.Check | None = None,
 ) -> ai.Answer:
     """One structured answer whose words went through the chain's skills, from one `ai.ask` call. chain: the skills in
     the order they run. Every other argument, and what this raises, is as `ai.ask` says."""
@@ -130,4 +131,5 @@ async def ask(
         policy=policy,
         extra=extra,
         purpose=purpose,
+        check=check,
     )

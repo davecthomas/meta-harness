@@ -5,11 +5,13 @@ model that sorts a plan's gaps is a fake assessor; no model is called.
 """
 
 import asyncio
+import functools
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import db, errors
 from meta_harness.planner import plans, planning, suggestions, updates
 from meta_harness.planner.service import create_app
 
@@ -186,6 +188,23 @@ def test_no_fix_is_drafted_when_none_is_needed_or_fixes_are_off(world, monkeypat
     monkeypatch.setattr(planning, "settings", lambda: {**shipped, "suggest_fixes": False})
     goal3, plan3 = _planned(client, events, tasks)
     assert _start(goal3, plan3, tasks, events, never) is None and never.calls == 0
+
+
+def test_gaps_no_model_sorts_leave_the_plan_as_it_is_and_the_error_says_whose_fault_it_was(world, monkeypatch):
+    """SuggestionError is a person's to act on, so System health never heard of a model call that failed."""
+    client, events, tasks = world
+    goal, plan = _planned(client, events, tasks)
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    monkeypatch.setenv("GATEWAY_API_KEY", "k")
+    down = httpx.MockTransport(lambda request: httpx.Response(400, json={"detail": "bad schema"}))
+    assess = functools.partial(suggestions.assess, transport=down)
+
+    with pytest.raises(suggestions.AssessError, match="answered 400") as raised:
+        _start(goal, plan, tasks, events, assess)
+
+    assert errors.meaning(raised.value).kind == errors.OUTSIDE
+    assert _start(goal, plan, tasks, events, never := Assessor()) is None and never.calls == 0, "asked once per version"
+    assert not [t for t in tasks.tasks.values() if str(t["external_ref"]).startswith("plan-fix:")]
 
 
 def test_the_changes_a_fix_makes_read_a_line_each():

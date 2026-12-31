@@ -3,7 +3,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
 import { GoalBoard } from "./GoalBoard";
@@ -69,6 +69,58 @@ test("a part's Split from link opens the parts panel, with a link to each part's
   expect(link.getAttribute("href")).toBe("/tasks/t-2");
   fireEvent.click(link);
   expect(await screen.findByText("task page")).toBeTruthy();
+});
+
+// What moves an issue with no task next is the planner's one answer (planner/issue_standing.py), served in `opens`.
+const PLANNED = "Muxxy is planning this issue. It runs once its plan is approved.";
+// A sentence as the planner serves it (said.py stated).
+const served = (text: string) => ({ text, raw: text, raw_by: "muxxy", kind: null, wordings: { "casual.low": text }, refs: [] });
+const planned = (n: number, opens: object, fields: Partial<IssueProgress> = {}) =>
+  row(n, {
+    task_id: null, task_status: null, column: "running", shown: "planning", says: "Muxxy is planning this issue",
+    opens: { kind: "waiting", said: served(PLANNED), why: "The card's line", run: null, waits_for: [], need_key: null, ...opens }, ...fields,
+  } as Partial<IssueProgress>);
+const openPanel = (n: number) => {
+  fireEvent.click(screen.getByRole("button", { name: `Show why there is no task for Issue ${n}` }));
+  return within(screen.getByRole("dialog"));
+};
+
+test("the panel of an issue being planned says the hold's own sentence and links the run that plans it", () => {
+  // #7 was given to an earlier planning run, #8 to a later one and #9 to none yet.
+  renderIn(<GoalBoard issues={[planned(7, { run: "t-plan-1" }), planned(8, { run: "t-plan-2" }), planned(9, {})]} tasks={{}} spend={{}} />);
+  expect(within(screen.getByTestId("column-running")).getAllByTestId("issue-card")).toHaveLength(3);
+
+  const panel = openPanel(7);
+  expect(panel.getByText(PLANNED)).toBeTruthy();
+  expect(panel.getByRole("link", { name: "Open its planning run" }).getAttribute("href")).toBe("/tasks/t-plan-1");
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(openPanel(8).getByRole("link", { name: "Open its planning run" }).getAttribute("href")).toBe("/tasks/t-plan-2");
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(openPanel(9).queryByRole("link", { name: "Open its planning run" })).toBeNull();
+});
+
+test("the panel offers the button of the need its issue waits on, from the one list of needs", async () => {
+  const need = { key: "approve_plan:g-1", action: "approve_plan", what: "The plan waits for you.", asks: "Approve the plan", title: "", ref: "", since: "", goal_id: "g-1", goal: "", label: "" };
+  vi.stubGlobal("fetch", (url: string) =>
+    Promise.resolve(new Response(JSON.stringify(url === "/v1/needs" ? { needs: [need], waiting: [], informs: [] } : { goals: [], tasks: [] }), { status: 200, headers: { "Content-Type": "application/json" } })),
+  );
+  renderIn(<GoalBoard issues={[planned(7, { need_key: need.key }), planned(8, { need_key: "another" })]} tasks={{}} spend={{}} />);
+
+  expect(await openPanel(7).findByRole("button", { name: "Approve the plan" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  // A need the list no longer holds offers nothing.
+  expect(openPanel(8).queryByRole("button", { name: "Approve the plan" })).toBeNull();
+  vi.unstubAllGlobals();
+});
+
+test("a large issue Muxxy splits itself says so on its card, and explains no button it does not offer", () => {
+  const text = "This issue is too large for one pull request. Muxxy splits it into smaller issues next.";
+  const large = { size: "large", size_reasons: ["22 files"], split: ["Titles", "Labels"], held_reason: "sized large", held_said: served(text) } as Partial<IssueProgress>;
+  renderIn(<GoalBoard issues={[planned(7, {}, { ...large, held_buttons: [] }), planned(8, {}, { ...large, held_buttons: ["split", "run_anyway"] })]} tasks={{}} spend={{}} />);
+  const [itself, asks] = screen.getAllByTestId("held-reason").map((held) => held.textContent);
+  expect(itself).toContain(text);
+  expect(itself).not.toContain("Split creates those");
+  expect(asks).toContain("Split creates those");
 });
 
 test("a split note without a panel keeps its tracker links", () => {

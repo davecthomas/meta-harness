@@ -299,6 +299,8 @@ export interface IssueLink {
   state: string;
   depends_on: string[];
   refused_reason: string | null;
+  // The planning run that planned the issue (planner/plans.py planned_by), on a goal's own read. Null when none is recorded.
+  planning_run?: string | null;
 }
 
 // A budget hold as a request (the Task API's budget_request). For the task's own spend limit it carries the

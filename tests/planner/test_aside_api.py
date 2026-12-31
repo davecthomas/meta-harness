@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.planner import actions, aside, store, updates
-from meta_harness.planner.updates import UpdateError, Written
+from meta_harness.planner.updates import Written
 from meta_harness.supervisor import standing
 from meta_harness.supervisor.rules import SET_ASIDE, Decision
 
@@ -232,10 +232,8 @@ def test_what_is_set_aside_asks_nothing_until_the_goal_has_nothing_to_show():
 def test_the_last_report_may_say_the_goal_finished_and_never_that_all_its_work_did():
     issues = [{"ref": "a", "state": "open", "set_aside": "every try failed"}, {"ref": "b", "state": "closed"}]
     ended = {"goal": {"done": True, "open_issues": 1}, "issues": issues}
-    updates.written_true(Written("The goal is finished. One task was set aside.", "Every try failed."), ended)
+    assert updates.untrue(Written("The goal is finished. One task was set aside.", "Every try failed."), ended) is None
     for said in ("All the tasks are done.", "All tasks merged.", "All the work is complete."):
-        with pytest.raises(UpdateError):
-            updates.written_true(Written("The goal is finished.", said), ended)
+        assert updates.untrue(Written("The goal is finished.", said), ended), said
     still = {"goal": {"done": False, "open_issues": 1}, "issues": issues}
-    with pytest.raises(UpdateError):
-        updates.written_true(Written("The goal is finished.", ""), still)
+    assert updates.untrue(Written("The goal is finished.", ""), still)

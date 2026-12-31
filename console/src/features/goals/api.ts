@@ -498,7 +498,9 @@ export interface IssueProgress {
   opens?:
     | { kind: "task"; task_id: string }
     | { kind: "parts"; parts: { ref: string; task_id: string | null }[] }
-    | { kind: "waiting"; why: string; waits_for: string[] };
+    // said: what moves the issue next, in one served sentence, with the planning run that decides on it and the key of
+    // the need that moves it (planner/issue_standing.py). why is the same sentence as plain text.
+    | { kind: "waiting"; said?: Partial<Served>; why: string; run?: string | null; waits_for: string[]; need_key?: string | null };
   // For a split issue whose part needs a person: that part's ref. The part's card offers that need.
   need_ref?: string | null;
   // The key of the need its card offers, as GET /v1/needs serves it (planner/board.py): a page finds the need by

@@ -904,7 +904,7 @@ def _why(err: BaseException) -> tuple[str, str]:
     "" for a failure Muxxy tries again on its own."""
     cause = err.__cause__
     if isinstance(cause, errors.MuxxyError):
-        return cause.what, "" if isinstance(cause, ai.AiError) else cause.do
+        return cause.what, "" if isinstance(cause, ai.CALL_FAILED) else cause.do
     return (err.what if isinstance(err, errors.MuxxyError) else str(err)), ""
 
 

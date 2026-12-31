@@ -57,6 +57,7 @@ from meta_harness.planner import (
     filings,
     goal_moves,
     informs,
+    issue_standing,
     plan_pass,
     plan_questions,
     planning,
@@ -232,7 +233,8 @@ class GoalRows:
 def _goal_records(conn: Any, goal: dict) -> tuple[list[dict], dict | None, list[dict], bool]:
     """The goal's links, latest plan, the goals it waits for and whether its Start would find something to plan,
     read on one connection."""
-    links, plan = store.links(conn, goal["id"]), plans.latest(conn, goal["id"])
+    links = issue_standing.with_tries(goal, store.links(conn, goal["id"]))
+    plan = plans.latest(conn, goal["id"])
     waits = bool(goal.get("start_after"))
     awaited = start_after.standing(conn, goal) if waits else []
     # Whether its Start would find something to plan, which decides whether Start now is its need.

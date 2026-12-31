@@ -669,10 +669,11 @@ async def _structured(
     purpose: str | None = None,
     config: dict[str, Any] | None = None,
     last: prompts.Piece = "",
+    check: ai.Check | None = None,
 ) -> ai.Answer:
     """One model call for the Overview, a narrative or next steps (meta_harness/ai.py), with the writing rules
     after its prompt and then `last`, and its answer when the model finished. config: the caller's model and its
-    max_response_tokens, the Overview's by default."""
+    max_response_tokens, the Overview's by default. check: what makes an answer one the caller can use (ai.ask)."""
     config = config or settings()
     try:
         answer = await ai.ask(
@@ -685,6 +686,7 @@ async def _structured(
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
             purpose=purpose,
+            check=check,
         )
     except errors.MuxxyError as err:
         raise OverviewError(str(err)) from err
@@ -734,7 +736,13 @@ async def write_report(
         last=json.dumps(last, indent=1) if last else prompts.render("no-last-update"),
     )
     # The planner's whole voice: tone, detail, and the length its detail allows a report.
-    answer = await _structured(prompts.render("overview-report", voice=voiced("report")), prompt, SCHEMA, transport)
+    answer = await _structured(
+        prompts.render("overview-report", voice=voiced("report")),
+        prompt,
+        SCHEMA,
+        transport,
+        check=lambda data: ai.empty(data, "headline"),
+    )
     data = answer.data
 
     def items(name: str, keys: tuple[str, ...]) -> list[dict[str, str]]:
@@ -803,7 +811,7 @@ def spend_line(found: dict[str, Any]) -> str:
 
 def spend_true(written: Written, found: dict[str, Any]) -> list[str]:
     """Takes out of the report each line that says nothing is spent while the facts show spend above 0, as
-    updates.written_true keeps an update from calling an open goal done. Spend is above 0 when what every task
+    updates.untrue keeps an update from calling an open goal done. Spend is above 0 when what every task
     spent today is (the figure the page shows beside the report) or what the running goals spent is.
 
     The spend line becomes spend_line, from the facts. Any other line loses the sentences that say so, and one
@@ -1140,8 +1148,6 @@ class Overview:
             else:
                 # No goal runs and nothing finished: there is nothing for a model to say.
                 written = Written(headline=_running(found))
-            if not written.headline:
-                raise OverviewError("the model wrote an empty report")
             spend_true(written, found)
             passed = await _checked(written)
         except OverviewError as err:
