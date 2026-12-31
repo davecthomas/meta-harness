@@ -135,6 +135,10 @@ def test_a_user_reads_only_their_own_goals_and_what_was_made_for_them(conn, migr
             "INSERT INTO tasks.task_message (task_id, actor, body, deliver) VALUES (%s, 'planner', 'hi', 'next')",
             (task,),
         )
+        conn.execute(
+            "INSERT INTO tasks.health_impact (task_id, attempt, cause, revision) VALUES (%s, 0, 'TimeoutError', 1)",
+            (task,),
+        )
     ids = [mine, theirs, system]
     tasks = [my_task, their_task, loose]
 
@@ -145,6 +149,9 @@ def test_a_user_reads_only_their_own_goals_and_what_was_made_for_them(conn, migr
             said = {
                 r[0] for r in held.execute("SELECT task_id FROM tasks.task_message WHERE task_id = ANY(%s)", (tasks,))
             }
+            assert {
+                r[0] for r in held.execute("SELECT task_id FROM tasks.health_impact WHERE task_id = ANY(%s)", (tasks,))
+            } == said
         return goals, found, said
 
     assert seen(Work.from_request(ana, "user")) == ({mine}, {my_task}, {my_task})

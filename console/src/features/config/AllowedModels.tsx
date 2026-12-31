@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Alert, Button, Checkbox, Group, Paper, Stack, Switch, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { Button, Checkbox, Group, Paper, Stack, Switch, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconSearch } from "@tabler/icons-react";
 import { useNow } from "../../clock";
 import { SectionTitle } from "../../components/ui";
@@ -14,6 +14,7 @@ import { ProviderModels } from "./ProviderModels";
 import { ReassignModel } from "./ReassignModel";
 import { UnavailableProvider } from "./UnavailableProvider";
 import "./models.css";
+import { Notice } from "../../components/Notice";
 
 const VOICE = "This provider has all your allowed voice models. Muxxy needs at least one, even when Talk with Muxxy is off.";
 const NEED: Record<ModelKind, string> = {
@@ -54,7 +55,7 @@ function AddName({ engine, allowed, add }: { engine?: string; allowed: string[];
 function LastRead({ at }: { at: string }) {
   const now = useNow(true, 60_000);
   if (now - Date.parse(at) <= 86_400_000) return null;
-  return <Alert color="yellow">Muxxy last read the gateway's list on {dateTimeWithZone(at)}. Prices and availability may have changed.</Alert>;
+  return <Notice tone="warning">Muxxy last read the gateway's list on {dateTimeWithZone(at)}. Prices and availability may have changed.</Notice>;
 }
 
 function ModelRow({ row, showDescription, catalog, jobs, checked, readOnly, toggle }: {
@@ -214,9 +215,9 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
         <Reasons reasons={reason} />
         {expanded && <>
           {!count && !s.readOnly && notice?.provider === provider && !notice.names && (
-            <Alert color="blue" mx="sm" mb="sm" withCloseButton closeButtonLabel="Dismiss" onClose={() => setNotice(null)}>
+            <Notice tone="info" mx="sm" mb="sm" withCloseButton closeButtonLabel="Dismiss" onClose={() => setNotice(null)}>
               To turn on {label}, {listed.length ? "check a model below or press Select all." : "enter a classifier name below."}
-            </Alert>
+            </Notice>
           )}
           {!!listed.length && <ProviderModels provider={label} rows={listed}>
             {(row, showDescription) => (
@@ -259,9 +260,9 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
             </ModelHelp>
           </Group>
           <Text size="sm" c="dimmed">Keep at least one usable model of each type. A model can serve more than one type.</Text>
-          {KINDS.filter((k) => !choices(selected, k).length).map((k) => <Alert key={k} color="yellow">No usable {NEED[k]} selected. Allow a replacement.</Alert>)}
+          {KINDS.filter((k) => !choices(selected, k).length).map((k) => <Notice key={k} tone="warning">No usable {NEED[k]} selected. Allow a replacement.</Notice>)}
         </> : <>
-          <Alert color="yellow">Muxxy needs the gateway's model list to check changes. You can draft names now and save once the list arrives.</Alert>
+          <Notice tone="warning">Muxxy needs the gateway's model list to check changes. You can draft names now and save once the list arrives.</Notice>
           {!s.readOnly && <AddName allowed={allowed} add={(name) => stage([...allowed, name])} />}
         </>}
         {blocks.some(Boolean) ? <Paper withBorder>{blocks}</Paper> : filtered && (

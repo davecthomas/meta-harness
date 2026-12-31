@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Alert, Anchor, Stack, Text } from "@mantine/core";
+import { Anchor, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { AUTONOMY, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
@@ -9,6 +9,7 @@ import { isChanged, setIn, type Path } from "./staging";
 import { decimal, money, moneyWhole, percent } from "../../display";
 import { TASK_SANDBOX_INFO } from "./advanced";
 import type { SpendCeilings } from "./api";
+import { Notice } from "../../components/Notice";
 
 // A kind's view edits in place against a staged copy of its document. Every commit stages; nothing saves
 // until the operator reviews the changes and saves them as one version.
@@ -66,9 +67,9 @@ export function ownChoices(deployment: boolean | null | undefined): { value: Own
 export function Reasons({ reasons }: { reasons: string[] }) {
   if (!reasons.length) return null;
   return (
-    <Alert color="red" p="xs">
+    <Notice tone="error" p="xs">
       <Stack gap={2}>{reasons.map((r) => <Text key={r} size="xs">{r}</Text>)}</Stack>
-    </Alert>
+    </Notice>
   );
 }
 

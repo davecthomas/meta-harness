@@ -1,0 +1,140 @@
+"""A scheduled check answers for its own run only, even if another copy leads by the time it ends."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import psycopg
+import pytest
+
+from meta_harness import migrations, passes
+from meta_harness.health import scheduled
+
+pytestmark = pytest.mark.db
+MONDAY = datetime(2026, 12, 7, tzinfo=UTC)
+WEEK = timedelta(days=7)
+WAIT = timedelta(minutes=2)
+
+
+@pytest.fixture(autouse=True)
+def fresh(conn: psycopg.Connection) -> None:
+    migrations.apply(conn)
+    conn.execute("TRUNCATE planner.health_check, planner.health_check_run")
+
+
+def test_a_stalled_first_run_and_a_restart_cannot_push_out_the_deadline(conn: psycopg.Connection) -> None:
+    check = scheduled.Check("planner", "review", WEEK.total_seconds(), WAIT.total_seconds())
+    check.start(MONDAY)
+    check.start(MONDAY + WEEK)
+    [status] = scheduled.coverage(conn)
+    assert status.last_run is status.passed is status.last_good_at is None
+    assert status.failures == 0
+    assert status.missed(MONDAY + WAIT - timedelta(microseconds=1)) == 0
+    assert status.missed(MONDAY + WAIT) == 1
+    assert status.missed(MONDAY + WEEK + WAIT) == 2
+
+
+def test_weekly_failures_survive_raw_retention_and_a_miss_is_no_result(conn: psycopg.Connection) -> None:
+    check = scheduled.Check("planner", "review", WEEK.total_seconds(), WAIT.total_seconds())
+    first = check.start(MONDAY)
+    check.finish(first, MONDAY, False, from_start=True)
+    conn.execute("DELETE FROM planner.health_check_run")
+    [failed] = scheduled.coverage(conn)
+    assert failed.last_run == first and failed.failures == 1
+    assert failed.missed(MONDAY + timedelta(days=6)) == 0
+    assert failed.missed(MONDAY + WEEK + WAIT) == 1
+
+    restarted = scheduled.Check("planner", "review", WEEK.total_seconds(), WAIT.total_seconds())
+    second = restarted.start(MONDAY + 2 * WEEK)
+    restarted.finish(second, MONDAY + 2 * WEEK + timedelta(seconds=30), False, from_start=True)
+    [again] = scheduled.coverage(conn)
+    assert again.failures == 2 and again.passed is False
+    assert again.expected_at == MONDAY + 3 * WEEK
+    assert conn.execute("SELECT deadline, missed FROM planner.health_check_run").fetchone() == (failed.deadline, 1)
+
+    third = restarted.start(MONDAY + 3 * WEEK)
+    restarted.finish(third, MONDAY + 3 * WEEK, True)
+    [passed] = scheduled.coverage(conn)
+    assert passed.failures == 0 and passed.passed is True and passed.last_good_at == MONDAY + 3 * WEEK
+
+
+def test_overlapping_runs_keep_both_answers_but_a_late_pass_cannot_clear_a_new_failure(
+    conn: psycopg.Connection,
+) -> None:
+    check = scheduled.Check("planner", "ping", 60, 30)
+    older = check.start(MONDAY)
+    newer = check.start(MONDAY)
+    check.finish(newer, MONDAY + timedelta(seconds=5), False)
+    check.finish(newer, MONDAY + timedelta(seconds=6), False)
+    check.finish(older, MONDAY + timedelta(seconds=7), True)
+    [kept] = scheduled.coverage(conn)
+    assert kept.last_run == newer and kept.failures == 1 and kept.last_good_at is None
+    assert kept.expected_at == MONDAY + timedelta(seconds=65)
+    assert conn.execute("SELECT id, passed FROM planner.health_check_run ORDER BY id").fetchall() == [
+        (older, True),
+        (newer, False),
+    ]
+
+
+def test_a_removed_schedule_keeps_its_history_but_cannot_answer_for_its_replacement(conn: psycopg.Connection) -> None:
+    check = scheduled.Check("planner", "sign-in", 3600, 30)
+    old = check.start(MONDAY)
+    check.retire()
+    assert scheduled.coverage(conn) == []
+    new = check.start(MONDAY + WAIT)
+    check.finish(old, MONDAY + 2 * WAIT, False)
+    [fresh] = scheduled.coverage(conn)
+    assert fresh.first_run == new and fresh.last_run is None and fresh.failures == 0
+    assert conn.execute("SELECT passed FROM planner.health_check_run WHERE id = %s", (old,)).fetchone() == (False,)
+
+
+async def test_two_services_run_the_same_check_and_a_cancellation_is_no_pass(conn: psycopg.Connection) -> None:
+    planner = scheduled.Check("planner", "ping", 60, 30)
+    task = scheduled.Check("task service", "ping", 60, 30)
+    with pytest.raises(RuntimeError, match="lost"):
+        async with planner.observe():
+            raise RuntimeError("lost")
+    async with task.observe():
+        pass
+    with pytest.raises(asyncio.CancelledError):
+        async with planner.observe():
+            raise asyncio.CancelledError
+    failed, passed = scheduled.coverage(conn)
+    assert failed.service == "planner" and failed.failures == 1 and failed.passed is False
+    assert passed.service == "task service" and passed.failures == 0 and passed.passed is True
+    assert passed.started_at <= passed.ended_at == passed.last_good_at
+
+
+async def test_a_second_turn_before_the_check_is_due_records_nothing(conn: psycopg.Connection) -> None:
+    check = scheduled.Check("planner", "weekly review", WEEK.total_seconds(), 30)
+    conn.execute("DELETE FROM planner.pass_due WHERE name = %s", (check.name,))
+
+    async def review() -> None:
+        async with check.observe(from_start=True):
+            raise RuntimeError("the review failed")
+
+    await passes.when_due(check.name, check.seconds, review)
+    await passes.when_due(check.name, check.seconds, review)
+    [status] = scheduled.coverage(conn)
+    assert status.failures == 1 and status.expected_at == status.started_at + WEEK
+    assert conn.execute("SELECT count(*) FROM planner.health_check_run").fetchone() == (1,)
+
+
+async def test_a_failed_receipt_leaves_the_old_deadline_and_the_pass_goes_on(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check = scheduled.Check("planner", "receipt", 60, 30)
+
+    def down(*args: object, **kwargs: object) -> None:
+        raise psycopg.OperationalError("database offline")
+
+    async def turn() -> str:
+        async with check.observe():
+            return "done"
+
+    monkeypatch.setattr(scheduled.Check, "finish", down)
+    assert await passes.part(check.name, turn) == "done"
+    [status] = scheduled.coverage(conn)
+    assert status.passed is None
+    monkeypatch.setattr(scheduled.Check, "start", down)
+    assert await passes.part(check.name, turn) == "done"
+    assert scheduled.coverage(conn) == [status]

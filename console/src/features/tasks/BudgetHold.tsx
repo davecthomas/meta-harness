@@ -1,7 +1,7 @@
 import { ConfigLink } from "../../components/ConfigLink";
 import { Said } from "../../components/Said";
 import { useEffect, useState } from "react";
-import { Alert, Anchor, Group, NumberInput, Stack, Text } from "@mantine/core";
+import { Anchor, Group, NumberInput, Stack, Text } from "@mantine/core";
 import { IconCoin } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type Task } from "../../api";
@@ -17,6 +17,7 @@ import { useBudgetAnswer } from "./budgetAnswer";
 import { offers } from "./TaskManagerPanel";
 import { dollarInput, money } from "../../display";
 import { TASK } from "./taskCommands";
+import { Notice } from "../../components/Notice";
 
 // A running task held for budget says so at the top of its page and asks: raise the limit and carry on, or
 // end the task. A hold for the goal's budget has a field for the goal's new budget, which raises it and tells
@@ -106,8 +107,8 @@ export function BudgetHold({ task }: { task: Task }) {
   };
 
   return (
-    <Alert
-      color="orange"
+    <Notice
+      tone="ask"
       title={asked ? `Waiting on you: this task needs ${money(asked.add_usd)} more` : "Waiting on you: this task is out of budget"}
       icon={<IconCoin size={18} />}
       mb="md"
@@ -175,6 +176,6 @@ export function BudgetHold({ task }: { task: Task }) {
         {telling.failed && <Failed failure={telling.failed} />}
         <Text size="sm" c="dimmed">If you do not answer, the task waits up to a day and then ends. While it waits, it still counts as a running task.</Text>
       </Stack>
-    </Alert>
+    </Notice>
   );
 }

@@ -188,7 +188,7 @@ test("picking the rules' own kind pins it, and a chosen kind is given back to th
   await waitFor(() => expect(sent.at(-1)).toEqual({ url: "/v1/sysadmin/health/sig-work/kind", method: "PUT", body: { kind: null } }));
 });
 
-test("a dismissal is undone with a button that says what it is doing, and quiet problems with a choice are one press away", async () => {
+test("a dismissal can be undone and older problems can be shown and hidden", async () => {
   const sent: { url: string; method: string; body: unknown }[] = [];
   const dismissed = problem({ state: "dismissed", buttons: ["undismiss", "open_logs"], dismissed: { for: "good", until: null, reason: "not ours", by: "root@example.com" } });
   serve(sent, () => ({ ...LIST, problems: [dismissed], quiet: [problem({ signature: "sig-quiet", kind_chosen: true, state: "seen", buttons: ["open_logs"] })] }));
@@ -199,8 +199,10 @@ test("a dismissal is undone with a button that says what it is doing, and quiet 
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/sysadmin/health/sig-a/undismiss", method: "POST", body: null }]));
   const quiet = screen.getByTestId("health-quiet");
   expect(within(quiet).queryByTestId("health-problem")).toBeNull();
-  fireEvent.click(within(quiet).getByRole("button", { name: "Show 1 quiet problem with a choice kept" }));
+  fireEvent.click(within(quiet).getByRole("button", { name: "Show 1 older problem", expanded: false }));
   expect(within(quiet).getByTestId("health-problem").getAttribute("data-signature")).toBe("sig-quiet");
+  fireEvent.click(within(quiet).getByRole("button", { name: "Hide 1 older problem", expanded: true }));
+  expect(within(quiet).queryByTestId("health-problem")).toBeNull();
 });
 
 test("with suggestions off the page says so and links to where they are turned on; an empty week says so", async () => {
@@ -644,10 +646,9 @@ test("the search and filters narrow the quiet problems too", async () => {
   serve([], () => ({ ...MIXED, quiet }));
   draw();
   const fold = await screen.findByTestId("health-quiet");
-  expect(fold.textContent).toContain("Show 2 quiet problems");
+  expect(within(fold).getByRole("button", { name: "Show 2 older problems" })).toBeTruthy();
   fireEvent.change(screen.getByRole("textbox", { name: "Search problems" }), { target: { value: "webhook" } });
-  await waitFor(() => expect(screen.getByTestId("health-quiet").textContent).toContain("Show 1 quiet problem with"));
-  fireEvent.click(within(screen.getByTestId("health-quiet")).getByRole("button"));
+  fireEvent.click(await within(fold).findByRole("button", { name: "Show 1 older problem" }));
   expect(signatures()).toEqual(["sig-q2"]);
 });
 

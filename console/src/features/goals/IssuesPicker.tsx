@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Anchor, Badge, Button, Checkbox, Group, Loader, Modal, MultiSelect, Stack, Table, Text, Tooltip, type ComboboxItem } from "@mantine/core";
+import { Anchor, Badge, Button, Checkbox, Group, Loader, Modal, MultiSelect, Stack, Table, Text, Tooltip, type ComboboxItem } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { api, issueUrl, type IssueProgress, type IssueSource } from "../../api";
 import { ErrorAlert } from "../../components/ui";
@@ -13,6 +13,7 @@ import { PAUSE_MS, finder, useDescriptions, useOpenIssues, useReadKeys, type Fou
 import { holderLabel, holderName, isSystemHolder } from "./holder";
 import { READS_AGAIN, useData } from "../../data";
 import { ago } from "../../display";
+import { Notice } from "../../components/Notice";
 
 const PAGE = 50;
 // How many issues the field suggests at once. The table has the rest.
@@ -338,13 +339,13 @@ export function IssuesPicker(props: {
           rightSection={busyFinding ? <Loader size="xs" aria-label="Searching" /> : undefined}
         />
         {failed && (
-          <Alert color="yellow" title="The issues could not be read">
+          <Notice tone="warning" title="The issues could not be read">
             <Stack gap="xs" align="flex-start">
               <Text size="sm">{failed}</Text>
               {list && <Text size="sm">{`These were read ${ago(Date.now() - list.age_seconds * 1000)}.`}</Text>}
               <Button size="xs" variant="default" onClick={again}>Try again</Button>
             </Stack>
-          </Alert>
+          </Notice>
         )}
         <div role="status">
           {described.failed && <Text size="sm" c="dimmed">{`Descriptions were not searched: ${described.failed}`}</Text>}

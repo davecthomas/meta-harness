@@ -85,6 +85,9 @@ describe("an outside system's sentence", () => {
     for (const sentence of [
       "GitHub Actions is having trouble, so this waits. Muxxy picks up when it recovers. Nothing is needed from you.",
       "GitHub Actions is having trouble, so some checks may be late. Muxxy keeps working. Nothing is needed from you.",
+      // As a page's notice says it (outside.notice), beside other work that may need the reader.
+      "GitHub Actions is having trouble, so some checks may be late. Muxxy keeps working.",
+      "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers.",
     ]) expect(say(sentence, { tone: "casual", detail: "low" })).toBe(sentence);
   });
 });

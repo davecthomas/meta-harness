@@ -1,8 +1,9 @@
-import { Alert, Text } from "@mantine/core";
+import { Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import type { IssueProgress, Task } from "../../api";
 import { asked, hasCard, NO_NEEDS, type NeedOf } from "./GoalBoard";
 import { FAILED_NEEDS, FailureGroups, groupFailures, type FailureGroup } from "../tasks/FailureGroups";
+import { Notice } from "../../components/Notice";
 
 const FAILED = ["failed", "review_unresolved"];
 
@@ -40,9 +41,9 @@ export function GoalFailures({ issues, tasks, need = NO_NEEDS, onChanged, ended 
     const total = leftUnfinished(issues).length;
     if (!total) return null;
     return (
-      <Alert color="gray" variant="light" title={`${total} ${total === 1 ? "issue was" : "issues were"} left unfinished when the goal ended`} mb="md" data-testid="goal-left-unfinished">
+      <Notice tone="quiet" title={`${total} ${total === 1 ? "issue was" : "issues were"} left unfinished when the goal ended`} mb="md" data-testid="goal-left-unfinished">
         Nothing here needs you. To work on {total === 1 ? "it" : "them"} again, reopen the goal. Then you can retry each one from here.
-      </Alert>
+      </Notice>
     );
   }
   const yours = asked(issues, need);
@@ -52,9 +53,9 @@ export function GoalFailures({ issues, tasks, need = NO_NEEDS, onChanged, ended 
   const rest = total - found.reduce((n, g) => n + g.items.length, 0);
   const count = `${total} ${total === 1 ? "issue needs" : "issues need"} you`;
   return (
-    <Alert color="red" title={count} icon={<IconAlertTriangle size={18} />} mb="md" role="alert" data-testid="goal-failures">
+    <Notice tone="error" title={count} icon={<IconAlertTriangle size={18} />} mb="md" role="alert" data-testid="goal-failures">
       <FailureGroups groups={found} onChanged={onChanged} />
       {rest > 0 && <Text size="sm" mt={found.length ? "sm" : 0} data-testid="goal-failures-rest">{found.length ? `${rest} more ${rest === 1 ? "is" : "are"}` : total === 1 ? "It is" : "They are"} on the Board under Needs attention, each with its button.</Text>}
-    </Alert>
+    </Notice>
   );
 }

@@ -14,12 +14,13 @@ import { aiWriting } from "../../components/AiWriting";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
 import { useState } from "react";
-import { Alert, Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
+import { Button, Group, Modal, SimpleGrid, Stack, Text, Textarea } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
 import { api, ApiError, type FixAccepted, type FixDraft, type IssueGap, type IssueProgress } from "../../api";
 import { doubtText } from "./sizing";
 import { refusedAs } from "../../client";
 import { useAction, type Run } from "../../action";
+import { Notice } from "../../components/Notice";
 
 const PART_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "Acceptance checks",
@@ -136,12 +137,12 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
           <Stack gap="md" data-testid="fix-draft">
             {issue.title && <Text size="sm" fw={500}>{issue.title}</Text>}
             {kept && (
-              <Alert color="blue" variant="light" data-testid="fix-kept">
+              <Notice tone="info" data-testid="fix-kept">
                 <Group justify="space-between" align="flex-start" gap="xs">
                   <Text size="sm">Muxxy saved this draft while the task ran. Accept it to add it to the issue before the next run.</Text>
                   <ActionButton size="compact-xs" variant="default" action={drafter} doing="Drafting…" run={draft(true)}>Draft again</ActionButton>
                 </Group>
-              </Alert>
+              </Notice>
             )}
             <Text size="sm" c="dimmed">
               Each part is added to the end of the issue's description under its heading. Edit or empty a part before you accept; an empty part is left out.
@@ -176,9 +177,9 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
               );
             })}
             {waiting && (
-              <Alert color="orange" variant="light" data-testid="fix-waiting">
+              <Notice tone="ask" data-testid="fix-waiting">
                 {waiting.replace(/\.$/, "")}.
-              </Alert>
+              </Notice>
             )}
             {accepter.failed && <Failed failure={accepter.failed} />}
             <Group justify="flex-end" gap="xs">

@@ -1,7 +1,7 @@
 import { through } from "../connect/through";
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { TicketText } from "../../components/TicketText";
-import { Alert, Anchor, Badge, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, Timeline, UnstyledButton } from "@mantine/core";
+import { Anchor, Badge, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, Timeline, UnstyledButton } from "@mantine/core";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanGlance, type PlanQuestion, type PlanVersion } from "../../api";
 import { planApi } from "./api";
@@ -27,6 +27,7 @@ import { dateTimeWithZone, moneyShort } from "../../display";
 import { QuestionSays } from "../goals/QuestionButtons";
 import { GoalFinding, ReviewFindings } from "./ReviewFindings";
 import { Questions, questionsOf, type Answers } from "./questions";
+import { Notice } from "../../components/Notice";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
 // laid out for that decision: what is being asked, with its buttons; a few figures; what changed and why, as
@@ -460,13 +461,13 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
   // with the button that runs it again.
   const again = changes ? decision?.review_again ?? null : null;
   const reviewAgain = again ? (
-    <Alert color="yellow" variant="light" p="sm" data-testid="plan-review-failed">
+    <Notice tone="warning" p="sm" data-testid="plan-review-failed">
       <Group justify="space-between" wrap="wrap" gap="sm">
         {/* Left out when the decision's own sentence already says it. */}
         {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm"><TicketText>{again.says}</TicketText></Text>}
         <CommandButton command={PLAN.review} given={{ goal: goalId }} label={again.label} size="xs" variant="default" action={action} doing="Asking for the review…" />
       </Group>
-    </Alert>
+    </Notice>
   ) : null;
   const findingsHere = aboutFindings ? (
     <Stack gap="xs" data-testid="decision-findings">

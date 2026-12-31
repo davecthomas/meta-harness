@@ -9,6 +9,8 @@ schema_version; the old version stays, so stored events keep their schema.
 from dataclasses import dataclass
 from typing import Any
 
+from meta_harness.events import problem
+
 
 @dataclass(frozen=True)
 class EventType:
@@ -923,6 +925,9 @@ REGISTRY: list[EventType] = [
             ],
         ),
     ),
+    # When the records occurred and which ones named each task or goal, independent of delivery time.
+    EventType(problem.EVENT, problem.VERSION, _object(problem.PROPERTIES, problem.REQUIRED)),
+    EventType(problem.INTERVAL, 1, _object(problem.INTERVAL_FIELDS, list(problem.INTERVAL_FIELDS)), "short"),
     # A person pressed Restart checks: the task's pull request was closed and reopened so GitHub starts its
     # checks again (planner/restart_checks_api.py)
     EventType(
@@ -1149,6 +1154,8 @@ REGISTRY: list[EventType] = [
         1,
         _object({"stop": {"type": "string"}, "what": {"type": "string"}}, ["stop", "what"]),
     ),
+    # A task's block changed. Readers check the task service for the cause and any release.
+    EventType("task_impact_changed", 1, _object({"revision": {"type": "integer", "minimum": 1}}, ["revision"])),
     # A post to a tracker or a code host that the writing pass left with no sentence: withheld, with its text as written
     EventType(
         "post_withheld",
@@ -2762,6 +2769,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "vm_size_planned": ("config", "needs"),
     "server_state_changed": ("config",),
     "service_problem": ("health", "needs"),
+    problem.INTERVAL: (),
     # The planner sends its report again when the tracker's lists turn System health off or on, which the Health
     # page and System health's needs read (health/settings.py current).
     "settings_checked": ("needs", "health"),
@@ -2782,6 +2790,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "task_routed": (),
     "task_standing": ("task", "needs"),
     "task_status_changed": ("task", "issue", "needs"),
+    "task_impact_changed": (),
     "task_stop_changed": ("task", "needs"),
     # Every sysadmin's Inbox tells of one in another user's goal. Its owner's pages read the standing.
     "task_stopped": ("needs",),

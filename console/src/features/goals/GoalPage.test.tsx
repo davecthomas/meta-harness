@@ -75,6 +75,29 @@ function renderAt(path: string, element: ReactElement) {
   );
 }
 
+// The planner's own answers for one task held by GitHub Actions during trouble short of an outage.
+test("a goal that stands still in partial trouble says that it waits, and never that Muxxy keeps working", async () => {
+  const trouble = { id: "github_actions", name: "GitHub Actions", since: "2026-12-30T20:00:00Z", says: "", held: 1 };
+  const about = (system: string, says: string) => ({ key: `outside_trouble:${system}`, kind: "outside_trouble", tone: "info", says, since: null, url: null, label: null, system, affects: { everything: false, tasks: ["t-1"], goals: ["g-1"], repos: [] } });
+  const standing = { state: "outside", reason: "GitHub Actions is having trouble, so this waits.", ask: "", moving: 0, outside: "github_actions", need: null };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/goals/g-1") return respond(servedGoal({ ...SAVED, status: "active", started_at: "2026-11-08T20:45:00Z", standing, issues: [] }));
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url === "/v1/outside") return respond({ down: [], trouble: [trouble] });
+    if (url === "/v1/conditions") return respond({ conditions: [
+      about("github_actions", "GitHub Actions is having trouble, so some checks may be late. Muxxy keeps working."),
+      about("github_pulls", "GitHub's pull requests service is having trouble, so pull requests and merges may be slow. Muxxy keeps working."),
+    ] });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+
+  // Another system's notice still shows: nothing else on the page says it.
+  expect((await screen.findByTestId("condition")).getAttribute("data-condition")).toBe("outside_trouble:github_pulls");
+  await waitFor(() => expect(screen.getByTestId("goal-waits-outside").textContent).toBe("Waiting on GitHub Actions. Nothing needed from you."));
+  expect(screen.queryByText(/some checks may be late/)).toBeNull();
+});
+
 test("a saved goal shows Not started with its label's open issues, and Start resumes it", async () => {
   const posted: string[] = [];
   let goal: Record<string, unknown> = SAVED;

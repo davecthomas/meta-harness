@@ -6,7 +6,7 @@ import { withTasks } from "../issueTasks";
 import { type ReactNode, useMemo } from "react";
 import { useChosenOnce } from "../chosenOnce";
 import { Link } from "react-router-dom";
-import { Alert, Anchor, Badge, Button, Group, Loader, SegmentedControl, Table, Text } from "@mantine/core";
+import { Anchor, Badge, Button, Group, Loader, SegmentedControl, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, hasCard, servedNeed } from "../GoalBoard";
@@ -31,6 +31,7 @@ import type { GoalTabProps } from "./types";
 import { changeLink } from "../changeLink";
 import { noTasksSaid, useTakesByLabel } from "../noTasks";
 import { dateTimeWithZone, duration } from "../../../display";
+import { Notice } from "../../../components/Notice";
 
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
 function Refreshed({ at, error }: { at: number | null; error: string | null }) {
@@ -137,9 +138,9 @@ export function WorkTab(props: GoalTabProps) {
         Issues and tasks
       </SectionTitle>
       {needsError && (
-        <Alert color="yellow" title="What needs you could not be read" mb="sm">
+        <Notice tone="warning" title="What needs you could not be read" mb="sm">
           <Group gap="sm"><Text size="sm">{`Until Muxxy can read that list, no issue shows under Needs attention: ${needsError}`}</Text><Button size="xs" variant="default" onClick={readNeedsAgain}>Try again</Button></Group>
-        </Alert>
+        </Notice>
       )}
       {changes && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}

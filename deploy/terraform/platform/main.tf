@@ -70,6 +70,7 @@ locals {
   server_sa      = google_service_account.server.email
   edge_sa        = google_service_account.edge.email
   deploy_sa      = google_service_account.deploy.email
+  log_bucket     = "projects/${var.project}/locations/global/buckets/_Default"
   services = [
     "compute.googleapis.com", "run.googleapis.com", "iap.googleapis.com", "secretmanager.googleapis.com",
     "artifactregistry.googleapis.com", "iam.googleapis.com", "iamcredentials.googleapis.com",
@@ -361,10 +362,30 @@ resource "google_project_iam_member" "deploy" {
     "roles/artifactregistry.admin", "roles/serviceusage.serviceUsageAdmin", "roles/firebase.admin",
     # The billing_export dataset and who may read it.
     "roles/bigquery.dataOwner",
+    # A later deploy sets up independent alerts when System health stops reporting.
+    "roles/monitoring.alertPolicyEditor", "roles/monitoring.notificationChannelEditor",
   ])
   project = var.project
   role    = each.value
   member  = "serviceAccount:${local.deploy_sa}"
+}
+
+# Cloud Logging checks the bucket when a deploy creates a view and the view when it reads or updates one.
+# The bucket grant also allows changes to its configuration. It grants no access to log entries.
+# This grant must reach the deploy account before the next change creates the edge's views.
+resource "google_project_iam_member" "deploy_edge_log_views" {
+  project = var.project
+  role    = "roles/logging.configWriter"
+  member  = "serviceAccount:${local.deploy_sa}"
+
+  condition {
+    title      = "edge-log-views"
+    expression = <<-EOT
+      resource.name == "${local.log_bucket}" ||
+      resource.name == "${local.log_bucket}/views/mh-edge-measurements" ||
+      resource.name == "${local.log_bucket}/views/mh-edge-requests"
+    EOT
+  }
 }
 
 # A deploy makes each machine and the edge run as an account of its own, and signs in to a machine over SSH. Google

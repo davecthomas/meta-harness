@@ -280,6 +280,7 @@ def test_a_path_with_dot_segments_or_a_service_only_call_is_refused_before_it_is
             assert client.post(f"/v1/tasks/t-1/{call}", json={}).status_code == 403
         assert client.get("/v1/tasks/t-1/seed").status_code == 403
         assert client.get("/v1/tasks/unnamed").status_code == 403
+        assert client.get("/v1/tasks/health-impact").status_code == 403
     assert forwarded == []
 
     assert pat.get("/v1/events").status_code == 200

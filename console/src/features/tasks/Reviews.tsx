@@ -1,7 +1,7 @@
 import { AsWritten, Said } from "../../components/Said";
 import { useEffect, useState, type ReactNode } from "react";
 import { offers } from "./TaskManagerPanel";
-import { Alert, Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
 import { ModelCall } from "../../components/ModelCall";
@@ -15,6 +15,7 @@ import { Offered } from "../../access";
 import { dateTimeWithZone } from "../../display";
 import { briefly } from "../../plainLines";
 import { PullFinding, repoOf } from "./PullFinding";
+import { Notice } from "../../components/Notice";
 
 function nextLine(round: ReviewRound, taskId: string) {
   const n = round.next;
@@ -65,7 +66,7 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
   return (
     <Stack gap="md">
       {held !== null && (
-        <Alert color="orange" title={`Round ${held} is waiting for you before its fix run starts`} role="alert">
+        <Notice tone="ask" title={`Round ${held} is waiting for you before its fix run starts`} role="alert">
           <Stack gap="xs">
             <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
             <Text size="sm">Dismiss any wrong finding and say why. The fix run handles the rest; if none are left, the round counts as clean.</Text>
@@ -74,7 +75,7 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
               <Offered><CommandButton command={TASK.proceed_review} given={{ task: task.id, round: held }} size="xs" doing="Sending…" /></Offered>
             </Group>
           </Stack>
-        </Alert>
+        </Notice>
       )}
       {rounds.map((r) => (
         <Card

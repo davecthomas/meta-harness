@@ -438,6 +438,100 @@ async def test_the_file_decides_kept_and_removed(repo, goal_id):
     assert len([prompt for prompt in asked if "Always run `make check` first." in prompt]) == 1, "unchanged: no call"
 
 
+def _add_rules(repo: str, goal_id: str, rules: list[tuple[str, str]]) -> dict[str, int]:
+    """Adds (text, status) rules, a proposed one with task t-9, and returns each one's id by its text."""
+    with db.connect(autocommit=True) as conn:
+        for text, status in rules:
+            conn.execute(
+                "INSERT INTO planner.repo_rule (repo, text, status, proposed_task, goal_id) VALUES (%s, %s, %s, %s, %s)",
+                (repo, text, status, "t-9" if status == "proposed" else None, goal_id),
+            )
+        rows = conn.execute("SELECT text, id FROM planner.repo_rule WHERE repo = %s", (repo,)).fetchall()
+    return dict(rows)
+
+
+class CutModel:
+    """The keep-rules model for one repo's file: an answer about more than `fits` rules is cut at its length limit.
+    Prompts about other repos' files are answered with no rule said."""
+
+    def __init__(self, marker: str, rules: dict[str, int], said: set[str], fits: int) -> None:
+        self.marker, self.rules, self.said, self.fits = marker, rules, said, fits
+        self.asked: list[list[str]] = []
+
+    async def __call__(self, asking: work.Work, system: str, prompt: Any, schema: dict) -> dict:
+        if self.marker not in prompt.text:
+            return {"said": []}
+        listed = [text for text in self.rules if f'"rule": "{text}"' in prompt.text]
+        self.asked.append(listed)
+        if len(listed) > self.fits:
+            raise ai.AiError("The model did not finish (length).", finish="length")
+        return {"said": [self.rules[text] for text in listed if text in self.said]}
+
+
+@pytest.mark.db
+async def test_an_answer_cut_at_its_length_limit_is_asked_again_in_two_halves(repo, goal_id):
+    ids = _add_rules(
+        repo,
+        goal_id,
+        [(t, "kept") for t in ("Run make check.", "Never edit VERSION.", "Use uv.", "Write docstrings.", "Be brief.")],
+    )
+    marker = f"# The rules of {repo}"
+    lessons.seen(repo, "b2", f"{marker}\n- Be brief.\n- Always run `make check` first.\n- Install with uv.")
+    model = CutModel(marker, ids, said={"Run make check.", "Use uv."}, fits=2)
+
+    await lessons.check_kept(Tasks({}), model)
+
+    assert [len(listed) for listed in model.asked] == [4, 2, 2], "the rule said word for word is not asked about"
+    assert [r[:2] for r in _rules(repo)] == [
+        ("Run make check.", "kept"),
+        ("Never edit VERSION.", "removed"),
+        ("Use uv.", "kept"),
+        ("Write docstrings.", "removed"),
+        ("Be brief.", "kept"),
+    ]
+
+
+@pytest.mark.db
+async def test_rules_a_cut_answer_left_unjudged_stay_as_they_are_and_wait_a_day(repo, goal_id):
+    ids = _add_rules(
+        repo,
+        goal_id,
+        [
+            ("Run make check.", "kept"),
+            ("Never edit VERSION.", "kept"),
+            ("Use uv.", "proposed"),
+            ("Write docstrings.", "proposed"),
+            ("Be brief.", "proposed"),
+        ],
+    )
+    merged_at = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+    tasks = Tasks({"t-9": {"status": "closed", "updated_at": merged_at}})
+    marker = f"# The rules of {repo}"
+    lessons.seen(repo, "b2", f"{marker}\n- Be brief.")
+    model = CutModel(marker, ids, said=set(), fits=0)
+
+    await lessons.check_kept(tasks, model)
+
+    assert [len(listed) for listed in model.asked] == [4, 2, 2]
+    assert [r[:2] for r in _rules(repo)] == [
+        ("Run make check.", "kept"),
+        ("Never edit VERSION.", "kept"),
+        ("Use uv.", "proposed"),
+        ("Write docstrings.", "proposed"),
+        ("Be brief.", "kept"),
+    ], "the rule said word for word is kept, and no unjudged rule is removed or sent back to wait"
+    assert _misses(repo) == [0] * 5
+
+    await lessons.check_kept(tasks, model)
+    assert len(model.asked) == 3, "the same file: the unjudged rules wait a day"
+
+    lessons.seen(repo, "b3", f"{marker}\n- Be brief.\n")
+    await lessons.check_kept(tasks, model)
+    assert model.asked[3] == ["Run make check.", "Never edit VERSION.", "Use uv.", "Write docstrings."], (
+        "a changed file is checked again at once"
+    )
+
+
 def _misses(repo: str) -> list[int]:
     with db.connect() as conn:
         rows = conn.execute(

@@ -100,6 +100,7 @@ from meta_harness.planner import (
     aside,
     goals,
     pull_request_goal,
+    conditions,
     outside_api,
     restart_checks_api,
     acts_as_api,
@@ -1740,7 +1741,7 @@ def create_app(
         # Each registered repo's open security alerts become issues, once a day. The deployment's own work: the
         # GitHub App, never a user's token.
         await passes.when_due(
-            "security alerts", security_alerts.EVERY_SECONDS, lambda: security_alerts.file_all(tracker, events)
+            security_alerts.CHECK.name, security_alerts.CHECK.seconds, lambda: security_alerts.check(tracker, events)
         )
         # Each issue filed above that did not reach its pick-up status is tried again, so a workflow fixed or a
         # pick-up status chosen since moves it, and Needs you drops it once it moved or closed (filings.recheck).
@@ -1986,9 +1987,9 @@ def create_app(
             # Each change to what pages and passes act on that no event said, found and told (events/announced.py).
             started.append(
                 passes.every(
-                    "announced changes",
-                    announced.EVERY_SECONDS,
-                    lambda: asyncio.to_thread(announced.watch, events),
+                    announced.CHECK.name,
+                    announced.CHECK.seconds,
+                    lambda: announced.check(events),
                     why="It finds a change no event said.",
                 )
             )
@@ -4794,6 +4795,7 @@ def create_app(
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
     needs.register(app, operator, tasks, events)
     outside_api.register(app, operator, tasks)
+    conditions.register(app, operator, tasks, lambda goal: goal_tracker(tracker, goal))
     gateway_version_api.register(app, operator, gateway_transport)
 
     async def start_goal(fields: dict, who: str, record: start_items.Record) -> dict:

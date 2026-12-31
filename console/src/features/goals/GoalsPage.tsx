@@ -24,6 +24,7 @@ import { useSort, type Direction } from "../../components/sort";
 import { counted, dateTimeWithZone, money, share } from "../../display";
 import { may } from "./moves";
 import { Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, usePageTitle } from "../../components/ui";
+import { NoticesFor } from "../../components/NoticesFor";
 import { OnlyMine, useOnlyMine } from "../../components/OnlyMine";
 import { useAccess } from "../../access";
 
@@ -211,6 +212,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
         </Group>
       </Group>
       <ErrorAlert error={goals.error} next={searching ? "To search again, press Enter in the search box." : undefined} retry={!searching} />
+      <NoticesFor goals={shown.map((g) => g.id)} />
       {goals.items.length ? (
         <>
         <ColumnTable

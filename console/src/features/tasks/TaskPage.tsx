@@ -41,6 +41,7 @@ import { SideScroll } from "../../components/SideScroll";
 import { ErrorAlert, Facts, IssueLink, PageHeader, PrLink, SectionTitle, StatusBadge, usePageTitle } from "../../components/ui";
 import { statusLabel } from "../../components/status";
 import { sayServed } from "../../said";
+import { NoticesFor } from "../../components/NoticesFor";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { statusOf, useNeededTasks } from "./shownStatus";
 import { NoSuchRecord, readNotFound } from "../../components/NoSuchRecord";
@@ -362,6 +363,8 @@ export function TaskPage() {
       <BudgetHold task={{ ...task, status }} />
       <WorkflowApproval task={{ ...task, status }} />
       <WaitingToStart task={{ ...task, status }} />
+      {/* A task an outside system holds says so in the panel below. */}
+      <NoticesFor tasks={[task.id]} waitsOn={system} />
       <TaskManagerPanel task={task} status={status}>
         {TITLES[status] && !system && !ownedByManager(task) && <TaskFailure task={task} status={status} events={events} />}
       </TaskManagerPanel>

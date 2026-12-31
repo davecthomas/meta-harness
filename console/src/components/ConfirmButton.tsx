@@ -1,8 +1,9 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
-import { Alert, Button, Group, Modal, Stack, Text, type ButtonProps } from "@mantine/core";
+import { Button, Group, Modal, Stack, Text, type ButtonProps } from "@mantine/core";
 import { useMayChange } from "../access";
 import { useAction, type Run } from "../action";
 import { Details } from "./Said";
+import { Notice } from "./Notice";
 
 // The dialog that asks first: what will happen, in full, and the action runs only on its own button (action.ts).
 // While it runs the button shows it; if it fails the dialog stays open and says so: that nothing changed when the
@@ -38,13 +39,13 @@ export function ConfirmDialog(props: {
       <Stack gap="md">
         <Text size="sm" component="div">{says}</Text>
         {failed && (
-          <Alert color="red" title={failed.partly ? "Only part of it happened" : failed.answered ? "That did not happen" : "No answer came back"} data-testid="confirm-failed">
+          <Notice tone="error" title={failed.partly ? "Only part of it happened" : failed.answered ? "That did not happen" : "No answer came back"} data-testid="confirm-failed">
             <Text size="sm">{failed.said}</Text>
             {failed.more && <Details>{failed.more}</Details>}
             <Text size="sm" mt={4}>
               {failed.answered ? "Nothing changed. Try again, or close this and fix what the message names." : failed.next}
             </Text>
-          </Alert>
+          </Notice>
         )}
         <Group justify="flex-end">
           <Button variant="default" disabled={busy} onClick={onClose}>{cancel ?? "Not now"}</Button>

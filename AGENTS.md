@@ -301,6 +301,12 @@ from colliding:
   names `needs` among the kinds it changes. The store reads the list again, and
   every page showing it changes together. `tests/planner/test_needs.py` fails a page that reads the
   list by itself or a copy that decides anything.
+- Every notice is drawn by `Notice` (`console/src/components/Notice.tsx`), which takes what kind it is (`tone`), never a
+  color. No other file draws a Mantine `Alert`. What is true for more than one page and ends by itself, such as an
+  outage, is a condition: a finder in `src/meta_harness/planner/conditions.py` says it and names the tasks, goals and
+  repos it affects. A page that shows work draws `<NoticesFor tasks={…} />` (`console/src/components/NoticesFor.tsx`)
+  with what it shows, and gets each notice that affects any of it. A page never decides that itself, and a new notice
+  changes no page. `console/src/components/Notice.test.tsx` fails a file that does either.
 - Every list of tasks is drawn by `TaskList` (`console/src/features/tasks/TaskList.tsx`). A new column goes there, so it
   shows on every page. A page picks its optional columns and fills the select and actions slots; it keeps no table of
   tasks of its own. `console/src/data.test.tsx` fails a file that does.

@@ -126,8 +126,7 @@ class AlertsOff(CodeHostSettingError):
 
 
 class AlertsPartlyRead(CodeHostError):
-    """A kind of security alert could not be read for a reason other than the setup, as an outage. `errors` holds
-    each such kind with its error, and `found` the alerts of the kinds that were read, so they are still filed."""
+    """At least one alert read failed. `errors` names each failed read and `found` holds alerts to file."""
 
     def __init__(self, errors: list[tuple[str, CodeHostError]], found: list[dict[str, Any]]) -> None:
         first = errors[0][1]
@@ -553,7 +552,7 @@ class CodeHost(Protocol):
     # (code_scanning or dependency), number, severity (critical, high, medium or low), a one-line summary, where
     # it is, the version that fixes it when one does, and its address. Each also has its advisory, a CVE or GHSA
     # id ("" for none), and a code scanning alert its rule. A repo with a kind of alert turned off has none of that
-    # kind.
+    # kind. AlertsPartlyRead carries failed reads, including denied access, alongside any alerts found.
     async def security_alerts(self, repo: str) -> list[dict[str, Any]]: ...
 
     # The newest commit of the repo's default branch: the base a task's run starts from.

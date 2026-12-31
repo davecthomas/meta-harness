@@ -8,6 +8,8 @@ first event too new to have settled, and read it at the next sweep.
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from meta_harness.events import problem
+
 # How old an event must be before it is read.
 SETTLED = timedelta(minutes=1)
 
@@ -17,7 +19,7 @@ def at(event: dict[str, Any]) -> datetime | None:
     text = str(event.get("time_utc") or event.get("created_at") or "")
     try:
         return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
@@ -31,6 +33,9 @@ def settled(page: list[dict[str, Any]], now: datetime) -> list[tuple[dict[str, A
     found: list[tuple[dict[str, Any], datetime | None]] = []
     for event in sorted(page, key=position):
         happened = at(event)
+        if happened is not None and happened > now + problem.CLOCK_SKEW:
+            # Older producers could write an impossible timestamp. It proves no occurrence.
+            happened = None
         if happened is not None and now - happened < SETTLED:
             break
         found.append((event, happened))

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Group, Loader, Paper, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
+import { Group, Loader, Paper, Stack, Text, Title, VisuallyHidden } from "@mantine/core";
 import { Splash } from "../../brand/Splash";
 import { Footer } from "../../components/Footer";
 import { ErrorAlert, usePageTitle } from "../../components/ui";
@@ -8,6 +8,7 @@ import { SIGNED_OUT } from "../../client";
 import { Failed } from "../../components/Failed";
 import { useAction, type Run } from "../../action";
 import { useData } from "../../data";
+import { Notice } from "../../components/Notice";
 
 // Google Identity Services: Google's sign-in button, which hands this page an ID token for the console's
 // OAuth client. The edge verifies the token and sets the session (src/meta_harness/edge/app.py).
@@ -89,9 +90,9 @@ export function SignIn({ onSignedIn, expired = false }: { onSignedIn: (identity:
       <Paper withBorder radius="lg" p="xl" w={380} maw="92vw">
         <Stack align="center" gap="md">
           {expired && (
-            <Alert color="yellow" title="Your session ended" w="100%" data-testid="session-ended">
+            <Notice tone="warning" title="Your session ended" w="100%" data-testid="session-ended">
               Sessions last 36 hours. Sign in again and you come back to the page you were on.
-            </Alert>
+            </Notice>
           )}
           <Text c="dimmed" size="sm" ta="center">
             Sign in with the Google account on the console's access list.

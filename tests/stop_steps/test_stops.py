@@ -22,7 +22,7 @@ from meta_harness.stop_steps import stops
 from meta_harness.stop_steps.checked import NotOffered
 from meta_harness.stop_steps.stops import Commits, Ended, Stop
 from meta_harness.supervisor import pulls
-from meta_harness.tasks import store
+from meta_harness.tasks import health_impact, store
 
 pytestmark = pytest.mark.db
 
@@ -511,6 +511,27 @@ def test_a_stop_ended_the_runs_its_failure_names(conn):
     _run(conn, empty, -10, -5, route_tier="review")
     store.set_status(conn, empty, "failed", "nothing", reason_kind="nothing_changed", reason_facts={"run": 1})
     assert [run["id"] for run in _stops(conn, empty)[0].runs] == [coding]
+
+
+def test_a_shared_infrastructure_failure_blocks_parallel_work_even_without_a_link(conn: psycopg.Connection) -> None:
+    task_id = _running(conn)
+    _since(conn, task_id, -60)
+    _run(conn, task_id, -30, -20, end_reason="harness_error")
+    _run(conn, task_id, -30, -19, end_reason="harness_error")
+    store.set_status(
+        conn,
+        task_id,
+        "failed",
+        "none",
+        reason_kind="no_attempt_finished",
+        reason_facts={"count": 2, "attempts": [1, 2]},
+    )
+    [stop] = _stops(conn, task_id)
+    [block] = health_impact.current(conn, [task_id])
+    assert block["cause"] == stop.cause == "harness_error" and block["stop_id"] is not None
+    conn.execute("DELETE FROM tasks.health_impact WHERE task_id = %s", (task_id,))
+    [unlinked] = [row for row in health_impact.current(conn, None) if row["task_id"] == task_id]
+    assert unlinked["cause"] == "harness_error" and unlinked["failure_id"] is None
 
 
 def test_older_parallel_attempts_are_the_last_that_many_and_share_a_cause(conn):

@@ -3,6 +3,7 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
 
 from meta_harness import db, migrations, problems
@@ -60,7 +61,9 @@ def problem(position: int, hours_ago: float, signature: str = "sig-a", **payload
 @pytest.fixture
 def conn():
     with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy")
+        conn.execute(
+            "TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy, planner.health_observation"
+        )
         conn.execute("UPDATE planner.health_cursor SET position = 0, deploy_position = 0")
         # Each problem's filing key (filing.FILING_KEY): the tests use the same signatures, each with a new tracker.
         conn.execute("DELETE FROM planner.filing WHERE key LIKE 'system-health:%'")
@@ -129,6 +132,17 @@ def test_an_event_too_new_to_have_settled_waits_for_the_next_sweep(conn):
     assert store.ingest(conn, events, now=NOW + timedelta(minutes=5)) == 2
 
 
+def test_a_bad_clock_cannot_stall_the_page_or_hide_a_real_failure(conn: psycopg.Connection) -> None:
+    future = {**problem(1, 0), "time_utc": "2099-12-31T00:00:00Z"}
+    bad_id = batch(2, 1, NOW - timedelta(hours=1), NOW - timedelta(hours=1))
+    bad_id["payload"]["observation_id"] += "\n"
+    events = Events([future, bad_id, problem(3, 1), problem(4, -1 / 60)])
+    assert store.ingest(conn, events, now=NOW) == 3
+    assert conn.execute("SELECT position FROM planner.health_sighting").fetchall() == [(3,)]
+    assert store.ingest(conn, events, now=NOW + timedelta(minutes=2)) == 1
+    assert conn.execute("SELECT position FROM planner.health_sighting ORDER BY position").fetchall() == [(3,), (4,)]
+
+
 def test_an_event_older_than_a_week_or_with_no_time_counts_for_nothing_and_is_passed(conn):
     unreadable = {**problem(2, 1, "sig-b"), "time_utc": "not a time"}
     events = Events([problem(1, 24 * 9, "sig-a"), unreadable, problem(3, 1, "sig-c")])
@@ -158,9 +172,30 @@ def test_a_problem_unseen_for_a_week_is_over(conn):
     assert store.refresh(conn, now=NOW + timedelta(days=1)) == []
 
 
+def batch(position: int, count: int, first: datetime, last: datetime) -> dict:
+    """A version 7 report, delivered ten minutes ago."""
+    event = problem(
+        position,
+        1 / 6,
+        "a" * 24,
+        template_signature="b" * 16,
+        logger="l",
+        path="p",
+        line=1,
+        named=[],
+        observation_id=str(uuid.uuid4()),
+        source_id="planner",
+        first_at=first.isoformat(),
+        last_at=last.isoformat(),
+        count=count,
+        earlier_named=[],
+        last_named=[],
+    )
+    return {**event, "schema_version": 7, "source": "planner"}
+
+
 def test_a_held_burst_counts_when_it_happened_not_when_it_was_sent(conn):
-    burst = problem(1, 1, count=30, logger="l", path="p", line=1, named=[])
-    burst["payload"]["held_since"] = (NOW - timedelta(days=5)).isoformat()
+    burst = batch(1, 30, NOW - timedelta(days=5), NOW - timedelta(hours=1))
     store.ingest(conn, Events([burst]), now=NOW)
     rows = conn.execute("SELECT at, count FROM planner.health_sighting ORDER BY at").fetchall()
     assert [(at.date(), count) for at, count in rows] == [
@@ -168,7 +203,96 @@ def test_a_held_burst_counts_when_it_happened_not_when_it_was_sent(conn):
         ((NOW - timedelta(hours=1)).date(), 1),
     ]
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
-    assert found["sig-a"]["priority"] == rules.NORMAL
+    assert found["a" * 24]["priority"] == rules.NORMAL
+
+
+@pytest.mark.parametrize("count", [1, 5])
+def test_an_old_writer_s_held_batch_proves_no_occurrence_at_delivery(conn, count: int) -> None:
+    first = NOW - timedelta(days=3)
+    old = {**problem(1, 0.5, count=count, held_since=first.isoformat()), "schema_version": 6}
+    store.ingest(conn, Events([old]), now=NOW)
+    assert conn.execute("SELECT at, count FROM planner.health_sighting").fetchall() == [(first, count)]
+    assert store.seen_after(conn, "sig-a", NOW - timedelta(days=1)) == []
+
+
+def test_a_shutdown_three_days_later_and_a_retry_add_no_occurrence(conn) -> None:
+    first, last = NOW - timedelta(days=3, minutes=1), NOW - timedelta(days=3)
+    delivered = NOW - timedelta(minutes=5)
+    held = batch(1, 2, first, last)
+    held["time_utc"] = delivered.isoformat()
+    held["payload"].update(
+        held_since=first.isoformat(),
+        named=["t-111111111111", "t-222222222222"],
+        earlier_named=["t-111111111111"],
+        last_named=["t-222222222222"],
+    )
+    events = Events([held])
+    assert store.ingest(conn, events, now=NOW) == 1
+    events.events.append({**held, "position": 2, "event_id": str(uuid.uuid4())})
+    assert store.ingest(conn, events, now=NOW) == 1
+    assert conn.execute("SELECT at, count, named FROM planner.health_sighting ORDER BY at").fetchall() == [
+        (first, 1, ["t-111111111111"]),
+        (last, 1, ["t-222222222222"]),
+    ]
+    assert conn.execute(
+        "SELECT source_id, position, reported_at, received_at FROM planner.health_observation"
+    ).fetchall() == [("planner", 1, delivered, NOW)]
+    [row] = store.refresh(conn, now=NOW)
+    assert (row["first_seen"], row["last_seen"], row["applies"]) == (first, last, False)
+    assert store.seen_after(conn, row["signature"], NOW - timedelta(days=1)) == []
+
+
+def test_late_evidence_cannot_replace_a_newer_report_from_an_old_writer(conn) -> None:
+    last = NOW - timedelta(days=3)
+    held = batch(2, 1, last, last)
+    held["payload"].update(message="old", mark="defect", frames=["old"])
+    newer = problem(1, 1, "a" * 24, message="new", mark="setup", logger="l", frames=["new"])
+    store.ingest(conn, Events([newer, held]), now=NOW)
+    assert conn.execute(
+        "SELECT first_seen, last_seen, message, mark, frames FROM planner.health_problem"
+    ).fetchone() == (last, NOW - timedelta(hours=1), "new", "setup", ["new"])
+
+
+def test_late_exceptions_follow_their_own_clock_when_the_newest_message_has_no_frames(conn: psycopg.Connection) -> None:
+    newest = problem(1, 1, "a" * 24, message="latest message")
+    old = problem(2, 4, "a" * 24, frames=["old"])
+    later = NOW - timedelta(hours=2)
+    raised = batch(3, 1, later, later)
+    raised["payload"]["frames"] = ["latest exception"]
+    out_of_order = problem(4, 3, "a" * 24, frames=["older exception"])
+    store.ingest(conn, Events([newest, old, raised, out_of_order]), now=NOW)
+    assert conn.execute("SELECT message, frames, frames_at FROM planner.health_problem").fetchone() == (
+        "latest message",
+        ["latest exception"],
+        later,
+    )
+
+
+def test_a_frameless_message_cannot_redate_frames_from_before_the_upgrade(conn: psycopg.Connection) -> None:
+    legacy = problem(1, 4, "a" * 24, frames=["legacy"])
+    store.ingest(conn, Events([legacy]), now=NOW)
+    conn.execute("UPDATE planner.health_problem SET frames_at = NULL")
+    latest = problem(2, 1, "a" * 24, message="latest")
+    late = problem(3, 2, "a" * 24, frames=["newer frames"])
+    store.ingest(conn, Events([latest, late]), now=NOW)
+    assert conn.execute("SELECT message, frames, frames_at FROM planner.health_problem").fetchone() == (
+        "latest",
+        ["newer frames"],
+        NOW - timedelta(hours=2),
+    )
+
+
+def test_invalid_unknown_and_expired_observations_do_not_block_the_next_report(conn) -> None:
+    old, last = NOW - timedelta(days=8), NOW - timedelta(hours=1)
+    bad = batch(1, 1, last, last)
+    bad["payload"]["count"] = 0
+    unknown = {**batch(2, 1, last, last), "schema_version": 8}
+    events = Events([bad, unknown, batch(3, 1, old, old), batch(4, 1, last, last)])
+    assert store.ingest(conn, events, now=NOW) == 4
+    assert conn.execute("SELECT position FROM planner.health_sighting").fetchall() == [(4,)]
+    assert conn.execute("SELECT position FROM planner.health_observation").fetchall() == [(4,)]
+    store.refresh(conn, now=NOW + store.WEEK)
+    assert conn.execute("SELECT count(*) FROM planner.health_observation").fetchone() == (0,)
 
 
 def test_a_sweep_works_out_priority_with_the_sysadmins_lines_and_suggestions(conn, monkeypatch):
@@ -604,20 +728,65 @@ def test_a_problem_that_goes_on_for_hours_still_goes_on_across_a_deploy():
     assert sum(s.count for s in deploys.bridged(seen, found)) == len(seen) - 1
 
 
-def test_held_records_sent_after_a_window_count_outside_it():
-    found = [deploys.Window(NOW - timedelta(hours=3), NOW - timedelta(hours=2.5))]
-    held = rules.Sighting(NOW - timedelta(hours=2.9), "planner", "ERROR", 9, until=NOW - timedelta(hours=1.9))
+@pytest.mark.parametrize(("start", "end"), [(180, 140), (160, 100), (180, 100), (180, 170), (130, 100)])
+def test_held_records_overlapping_a_restart_cannot_count_outside_it(start: int, end: int) -> None:
+    found = [deploys.Window(NOW - timedelta(minutes=170), NOW - timedelta(minutes=130))]
+    held = rules.Sighting(
+        NOW - timedelta(minutes=start), "planner", "ERROR", 9, ("t-111111111111",), until=NOW - timedelta(minutes=end)
+    )
+    assert deploys.outside([held], found) == []
+    [bridge] = deploys.bridged([held], found)
+    assert (bridge.at, bridge.count, bridge.named) == (held.at, 0, ())
 
-    assert deploys.outside([held], found) == [held]
-    assert deploys.outside([rules.Sighting(held.at, "planner", "ERROR", 1)], found) == []
+
+def test_a_legacy_batch_across_a_restart_keeps_its_count_and_ids_only_in_history(conn: psycopg.Connection) -> None:
+    first = NOW - timedelta(hours=4)
+    names = ["t-111111111111", "t-222222222222", "t-333333333333"]
+    old = problem(1, 2.95, count=20, held_since=first.isoformat(), named=names, mark="defect")
+    old["schema_version"] = 6
+    # The window can arrive after the problem report.
+    store.ingest(conn, Events([old]), now=NOW)
+    deploys.ingest(conn, Events([], [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)]), NOW)
+    [row] = store.refresh(conn, now=NOW)
+    assert (row["kind"], row["priority"], row["last_seen"]) == (rules.DEPLOY, rules.NORMAL, first)
+    assert store.seen_after(conn, "sig-a", NOW - timedelta(hours=5)) == []
+    history = store.one(conn, "sig-a", NOW)
+    assert history["counts"]["day"] == 20 and history["tasks"] == names
 
 
-def test_a_held_record_keeps_when_it_was_sent(conn):
-    burst = problem(1, 1, "sig-held", level="ERROR", count=5, mark="defect")
-    burst["payload"]["held_since"] = (NOW - timedelta(hours=2)).isoformat()
+def test_only_the_last_record_after_a_restart_counts_for_priority_and_verification(conn: psycopg.Connection) -> None:
+    last = NOW - timedelta(hours=1)
+    held = batch(1, 20, NOW - timedelta(hours=2.95), last)
+    earlier = ["t-111111111111"]
+    held["payload"].update(mark="defect", named=earlier, earlier_named=earlier)
+    events = Events([held], [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)])
+    deploys.ingest(conn, events, NOW)
+    store.ingest(conn, events, NOW)
+    [row] = store.refresh(conn, now=NOW)
+    assert (row["kind"], row["priority"]) == (rules.DEFECT, rules.NORMAL)
+    assert store.preview(conn, rules.Lines(), NOW) == {"high": [], "defects": 1, "earlier": 0}
+    assert store.seen_after(conn, row["signature"], NOW - timedelta(hours=4)) == [
+        rules.Sighting(last, "planner", "WARNING", 1)
+    ]
+    assert store.one(conn, row["signature"], NOW)["counts"]["day"] == 20, "history keeps the full batch"
+
+
+def test_two_individually_timed_records_can_be_split_at_a_deploy(conn: psycopg.Connection) -> None:
+    first = NOW - timedelta(hours=4)
+    held = batch(1, 2, first, NOW - timedelta(hours=2.95))
+    events = Events([held], [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)])
+    deploys.ingest(conn, events, NOW)
+    store.ingest(conn, events, NOW)
+    assert store.seen_after(conn, held["payload"]["signature"], NOW - timedelta(hours=5)) == [
+        rules.Sighting(first, "planner", "WARNING", 1)
+    ]
+
+
+def test_a_held_record_keeps_when_it_last_happened(conn):
+    burst = batch(1, 5, NOW - timedelta(hours=2), NOW - timedelta(hours=1))
     store.ingest(conn, Events([burst]), now=NOW)
 
-    seen = store.seen_after(conn, "sig-held", NOW - timedelta(hours=3))
+    seen = store.seen_after(conn, "a" * 24, NOW - timedelta(hours=3))
 
     assert sorted((s.at, s.until, s.count) for s in seen) == [
         (NOW - timedelta(hours=2), NOW - timedelta(hours=1), 4),

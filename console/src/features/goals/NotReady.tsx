@@ -1,13 +1,14 @@
 import { IssueLink } from "../../components/ui";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Alert, Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
+import { Button, Checkbox, Group, List, Loader, Modal, Paper, Stack, Text } from "@mantine/core";
 import { api, type IssueProgress } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
 import { Said } from "../../components/Said";
 import { fresh, useData } from "../../data";
 import { useAction } from "../../action";
+import { Notice } from "../../components/Notice";
 
 // The goal's issues that stay where they are because they are not in the status their project needs. The
 // planner decides which those are (planner/ready.py).
@@ -87,7 +88,7 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
           </>
         )}
         {notMoved.length > 0 && (
-          <Alert color="red" variant="light" role="alert" data-testid="not-moved">
+          <Notice tone="error" role="alert" data-testid="not-moved">
             <Text size="sm">These didn't move, so they still wait:</Text>
             <List size="sm" spacing={2}>
               {notMoved.map((item) => (
@@ -96,12 +97,12 @@ function ChooseDialog({ goalId, onClose, onDone }: { goalId: string; onClose: ()
                 </List.Item>
               ))}
             </List>
-          </Alert>
+          </Notice>
         )}
         {unplanned && (
-          <Alert color="yellow" variant="light">
+          <Notice tone="warning">
             Your choice is saved. The goal has no issues left to plan, so it hasn't started. Add issues to it, then start it.
-          </Alert>
+          </Notice>
         )}
         {failed && <Failed failure={failed} />}
         <Group justify="flex-end">

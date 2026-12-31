@@ -1,14 +1,10 @@
 import { useMemo } from "react";
-import { Alert, Anchor, Stack, Text } from "@mantine/core";
-import { IconCloudOff } from "@tabler/icons-react";
+import { Text } from "@mantine/core";
 import { api, goalStatus, type Goal, type OutsideSystem } from "../api";
 import { forget as forgetData, readNow, useData } from "../data";
-import { say } from "../said";
-import { dateTimeWithZone } from "../display";
 
-// A system outside Muxxy that is down (GitHub Actions, a model provider): one notice over every page, and one
-// calm state for whatever waits on it. The scheduler's kill switch has the same shape (KillSwitch.tsx): one
-// reading, shared, and kept when a read fails.
+// A system outside Muxxy that is down (GitHub Actions, a model provider): what waits on it says so in one calm line,
+// wherever it shows. The notice about the outage itself is a condition's (NoticesFor.tsx).
 //
 // What waits on an outside system is decided by the services and served: a task's standing names the owner
 // "outside" and the system, a goal's standing names the system, a repo's health names what held its base. Every
@@ -85,35 +81,5 @@ export function WaitsOnOutside({ system, size = "sm" }: { system: string; size?:
     <Text size={size} c={size === "lg" ? undefined : "dimmed"} fw={size === "lg" ? 650 : undefined} data-testid="waits-on-outside">
       {waitsWords(systemName(system, holding))}
     </Text>
-  );
-}
-
-// How many things wait on a system, in words.
-export function heldWords(held: number): string {
-  return `${held} ${held === 1 ? "item waits" : "items wait"} on it.`;
-}
-
-// One line for a system that is down: what that means here, since when, and where its own status is.
-export function noticeWords(system: OutsideSystem): string {
-  return `${say(system.says)} Since ${dateTimeWithZone(system.since)}.${system.held > 0 ? ` ${heldWords(system.held)}` : ""}`;
-}
-
-// Over every page while an outside system is down: one calm line for each. Nothing while all are up.
-export function OutsideNotice() {
-  const down = useOutside();
-  if (!down.length) return null;
-  return (
-    <Alert color="blue" variant="light" mb="md" icon={<IconCloudOff size={18} />} data-testid="outside-notice" role="status">
-      <Stack gap={4}>
-        {down.map((system) => (
-          <Text key={system.id} size="sm" data-testid={`outside-${system.id}`}>
-            {noticeWords(system)}
-            {system.url && /^https?:/.test(system.url) && (
-              <> <Anchor href={system.url} target="_blank" rel="noreferrer" size="sm">{system.name} status</Anchor></>
-            )}
-          </Text>
-        ))}
-      </Stack>
-    </Alert>
   );
 }

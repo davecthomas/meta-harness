@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
+import { Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Decisions } from "./Decisions";
 import { ModelProviders } from "./ModelProviders";
 import { api, type MhEvent } from "../../api";
@@ -8,6 +8,7 @@ import { Details } from "../../components/Said";
 import { Refreshing } from "../../components/Refreshing";
 import { useData } from "../../data";
 import { dateTimeWithZone } from "../../display";
+import { Notice } from "../../components/Notice";
 
 const REPO_URL = "https://github.com/davecthomas/meta-harness";
 
@@ -109,7 +110,7 @@ export function CloudPage() {
     <>
       <PageHeader title="Google Cloud" />
       <ErrorAlert error={error} />
-      {where && !p && <Alert color="yellow" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Alert>}
+      {where && !p && <Notice tone="warning" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Notice>}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {links.map(([title, href, what]) => (
           <Paper key={title} p="md" withBorder>

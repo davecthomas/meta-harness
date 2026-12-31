@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Checkbox, Group, NumberInput, Stack, Text, Textarea } from "@mantine/core";
+import { Button, Checkbox, Group, NumberInput, Stack, Text, Textarea } from "@mantine/core";
 import { IconUserCheck } from "@tabler/icons-react";
 import { api, type ReviewRound, type Task } from "../../api";
 import { PickedName, Unreadable } from "../../components/PickedName";
@@ -9,6 +9,7 @@ import { useData } from "../../data";
 import { offers } from "./TaskManagerPanel";
 import { Offered } from "../../access";
 import { PullFinding, repoOf } from "./PullFinding";
+import { Notice } from "../../components/Notice";
 
 // An operator's own review of a task's pull request, in place of leaving the round to the agent.
 //
@@ -85,7 +86,7 @@ export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRou
   // Its verdict and its release are served moves: drawn for whoever may approve the task's changes (access.ts Offered).
   return (
     <Offered>
-    <Alert color="violet" title={waiting ? `This review is waiting for ${who}'s verdict` : `${who} took over this review`} icon={<IconUserCheck size={18} />} mb="md" role="alert" data-testid="operator-review">
+    <Notice tone="review" title={waiting ? `This review is waiting for ${who}'s verdict` : `${who} took over this review`} icon={<IconUserCheck size={18} />} mb="md" role="alert" data-testid="operator-review">
       <Stack gap="sm">
         {!waiting ? (
           <Text size="sm">The agent's review is still running. When it finishes, {who} gives the verdict, starting from the agent's findings.</Text>
@@ -156,7 +157,7 @@ export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRou
           </ActionButton>
         </Group>
       </Stack>
-    </Alert>
+    </Notice>
     </Offered>
   );
 }

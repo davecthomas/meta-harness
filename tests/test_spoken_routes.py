@@ -49,7 +49,7 @@ ADMIN_MODULES = frozenset(
         *(
             f"meta_harness.planner.{name}"
             for name in (
-                "github_api health_api invite_email lessons_api outside_api public_pages reach repo_health "
+                "conditions github_api health_api invite_email lessons_api outside_api public_pages reach repo_health "
                 "speech_api sysadmin user_keys_api users"
             ).split()
         ),

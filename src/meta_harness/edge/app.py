@@ -115,6 +115,9 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/needs", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # Which systems outside Muxxy are down, and what of the caller's work each holds (planner/outside_api.py).
     ("/v1/outside", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
+    # What is true now and what of the caller's work it affects, which every page's notices are drawn from
+    # (planner/conditions.py).
+    ("/v1/conditions", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # The HTTP Gateway's version, which only the server can read (planner/gateway_version_api.py). The edge answers
     # /v1/version itself.
     ("/v1/version/gateway", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
@@ -219,8 +222,8 @@ def service_only(method: str, path: str) -> bool:
     # Submitting a task names its repo, which the run service clones and pushes to. Only the planner does it.
     if path == "/v1/tasks":
         return method in WRITE_METHODS
-    # The tasks still to be named, which only the planner's naming reads.
-    if path == "/v1/tasks/unnamed":
+    # The planner reads tasks that need names and checks which tasks a fault blocks.
+    if path in ("/v1/tasks/unnamed", "/v1/tasks/health-impact"):
         return True
     parts = path.split("/")
     return len(parts) == 5 and parts[1:3] == ["v1", "tasks"] and parts[4] in SERVICE_ONLY_TASK_CALLS

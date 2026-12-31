@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { StateLabel } from "../../components/StateLabel";
-import { Alert, Anchor, Autocomplete, Badge, Button, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
+import { Anchor, Autocomplete, Badge, Button, Group, Paper, Stack, Text, Tooltip } from "@mantine/core";
 import { getIn } from "../config/staging";
 import { api, type Tracker, type TrackerSetting } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -12,6 +12,7 @@ import { useData } from "../../data";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
 import { everyWords } from "../../display";
+import { Notice } from "../../components/Notice";
 
 // The Issue trackers configuration: every tracker the meta-harness supports, as its adapter describes it. One
 // is set up by filling in its settings, and one of those set up is the default, which a new goal uses unless it
@@ -101,13 +102,13 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
               )}
             </Group>
             {isSetUp && tracker.credentials.length > 0 && !tracker.signed_in && (
-              <Alert color="orange" mt="sm" p="xs" title={`${tracker.title} has no sign-in yet`}>
+              <Notice tone="ask" mt="sm" p="xs" title={`${tracker.title} has no sign-in yet`}>
                 <Text size="sm">
                   Missing: <Text span ff="monospace">{tracker.missing_credentials.join(", ")}</Text>. A sign-in is a secret, so you set it
                   outside this page: add each as a secret of the deployment (Secret Manager), then deploy. Until then a goal that
                   uses {tracker.title} can't read its issues.
                 </Text>
-              </Alert>
+              </Notice>
             )}
             {isSetUp && tracker.signed_in && tracker.login && <SignIn tracker={tracker} />}
             <Reasons reasons={s.reasons(`tracker:${tracker.scheme}`)} />
@@ -153,14 +154,14 @@ function SignIn({ tracker }: { tracker: Tracker }) {
       )}
       {login.failed && <Text size="sm" c="dimmed">Muxxy couldn't check its sign-in: {login.failed}</Text>}
       {login.missing.length > 0 && (
-        <Alert color="orange" p="xs" title={`Muxxy's ${tracker.title} account can't do everything Muxxy needs`}>
+        <Notice tone="ask" p="xs" title={`Muxxy's ${tracker.title} account can't do everything Muxxy needs`}>
           <Stack gap={4}>
             {login.missing.map((line) => (
               <Text key={line} size="sm">{line}</Text>
             ))}
             <Text size="sm">A {tracker.title} admin grants these.</Text>
           </Stack>
-        </Alert>
+        </Notice>
       )}
       {login.unchecked.map((line) => (
         <Text key={line} size="sm" c="dimmed">{line}</Text>

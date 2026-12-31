@@ -5621,6 +5621,20 @@ both raises an error.
 - **System health** (`health/`): version 2 of `service_problem` also says where the
   problem was logged, what its log call says it means (`extra={"problem": "setup"}`) and the tasks and goals it named.
   Version 5 lets that mark say `outside`.
+  The event service and planner accept version 7 before services start sending it. Reporters still send
+  version 6 during this release. If the next release rolls back, this planner can read any remaining
+  version 7 reports without moving a failure to its delivery time or mixing up the tasks it affected.
+  Version 7 names the source, observation ID and first and last occurrence times. The planner records
+  each ID once in `planner.health_observation`. It keeps the last record's task and goal IDs separate
+  from earlier ones. Older held batches only prove when the first record occurred.
+  `health/scheduled.py` records each check's deadline, result and failure count outside the event stream.
+  It covers event delivery, missing announcements, tracker sign-ins and security alerts. A missed check
+  supplies no result. Removing a tracker ends its schedule without erasing past runs.
+  `tasks/health_impact.py` records when a fault blocks a task and when work can resume. Only services can
+  read `GET /v1/tasks/health-impact`. The read includes blocked tasks even when no report identifies the fault.
+  The task service checks the attempt and status revision before it accepts a link to a failed operation.
+  The worker can read `StatusReceipt` results before workflows start requesting them, so rollback can replay
+  either result format. These records do not change priorities or ask anyone to act.
   Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
   signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
   ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version
@@ -5643,7 +5657,8 @@ both raises an error.
   restart cannot cause it and a person fixes it, so its sightings inside a window count as any other and it shows in
   Needs attention while it applies (`own_repo` and `fallback.py` log only as a service starts). The sweep judges a problem also seen outside every window by those
   sightings: the ones inside count nothing, but keep their time, so a problem that goes on for hours still goes on
-  across a deploy (`deploys.bridged`). A held record counts outside a window when the reporter sent it after the window ended.
+  across a deploy (`deploys.bridged`). Judge the last record at its own time. If several earlier records
+  share an interval that overlaps a restart, exclude their counts and IDs from priority and verification.
   A fix's 24 quiet hours and a closed issue's follow-up leave the windows out too (`store.seen_after`). A sysadmin's
   chosen kind wins, and the kinds a sysadmin picks from leave out `deploy`.
   The cause decides the kind. Every warning and error log call says what it means (`problems.MARKS`,

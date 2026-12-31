@@ -993,6 +993,30 @@ PROVIDER_END_REASONS = frozenset({"model_error"})
 # Words of a detail that name the model provider's failure, for a record with no end reason.
 _PROVIDER_WORDS = re.compile(r"model_error|every candidate failed|none of the \d+ attempts finished", re.IGNORECASE)
 
+# A task may wait without a stop. A running task needs an actual wait, not just a report
+# of an earlier failure. The other waits on a running task are decisions for a person.
+BLOCKABLE = ("failed", "review_unresolved", "blocked", "queued", "ready", "running")
+
+
+def blocking_cause(task: dict[str, Any], stop_cause: str | None = None) -> str:
+    """Return the recorded Muxxy fault that still blocks this task. Words alone never confirm a block."""
+    if task["status"] not in BLOCKABLE or task.get("reason_author") == "person" or task.get("cancel_requested"):
+        return ""
+    if task["status"] == "running":
+        from meta_harness import shown
+
+        if task.get("waiting_on") != shown.FOR_SANDBOX:
+            return ""
+    kind = task.get("reason_kind")
+    if stop_cause:
+        task = {**task, "reason_facts": {**(task.get("reason_facts") or {}), "cause": stop_cause}}
+    if kind in NOT_STOPS or kind in REVIEW_KINDS or not cause_of(kind, task.get("reason_facts")):
+        return ""
+    found = of(task)
+    if found.diagnosis == "infrastructure" or found.cause in NEW_SANDBOX_ERROR_TYPES or found.cause == SANDBOX_BROKE:
+        return found.cause
+    return ""
+
 
 @dataclass(frozen=True)
 class RunFailure:

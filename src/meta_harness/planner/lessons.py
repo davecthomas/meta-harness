@@ -48,6 +48,9 @@ log = logging.getLogger("meta_harness.planner")
 # How often the pass looks, and how often a repo's evidence is learned from.
 EVERY_SECONDS = 60 * 60.0
 LEARN_EVERY = timedelta(hours=24)
+# How long the rules a cut answer left unjudged wait before the model is asked about them again, while the file's
+# blob stays the same: the same request would be cut the same way next hour.
+CUT_WAIT = timedelta(hours=24)
 # A candidate becomes a rule once seen in this many events across this many tasks.
 MIN_EVENTS = 3
 MIN_TASKS = 2
@@ -458,21 +461,28 @@ async def check_kept(tasks: Any, ask: Ask = _ask) -> None:
     changed since the last check, or when a task that proposed rules has merged."""
     with _session() as conn:
         repos = conn.execute(
-            "SELECT g.repo, g.blob, g.text, g.checked_blob, g.seen_at FROM planner.repo_guidance g WHERE EXISTS (SELECT 1 FROM "
-            "planner.repo_rule r WHERE r.repo = g.repo AND r.status IN ('proposed', 'kept'))"
+            "SELECT g.repo, g.blob, g.text, g.checked_blob, g.seen_at, g.cut_rules, g.cut_at FROM planner.repo_guidance g "
+            "WHERE EXISTS (SELECT 1 FROM planner.repo_rule r WHERE r.repo = g.repo AND r.status IN ('proposed', 'kept'))"
         ).fetchall()
-    for repo, blob, text, checked, seen_at in repos:
+    for repo, blob, text, checked, seen_at, cut_rules, cut_at in repos:
+        # The rules the last check could not judge wait a day, unless the file changed since.
+        waits = blob == checked and cut_at is not None and datetime.now(UTC) - cut_at < CUT_WAIT
+        held = {int(n) for n in cut_rules or []} if waits else set()
         try:
-            await _check_repo(repo, blob, text, checked, seen_at, tasks, ask)
+            await _check_repo(repo, blob, text, checked, seen_at, held, tasks, ask)
         except Exception as err:  # noqa: BLE001 - checked again next pass
             log.warning("lessons: could not check %s's AGENTS.md: %s", repo, err, extra={"problem": "work"})
 
 
 async def _check_repo(
-    repo: str, blob: str, text: str, checked: str | None, seen_at: datetime, tasks: Any, ask: Ask
+    repo: str, blob: str, text: str, checked: str | None, seen_at: datetime, held: set[int], tasks: Any, ask: Ask
 ) -> None:
     """Judges the repo's kept rules, and the rules of each merged task once a coding run has read the file since
-    that merge: a copy read before it cannot hold the task's lines yet."""
+    that merge: a copy read before it cannot hold the task's lines yet.
+
+    A rule the model could not judge, since its answer was cut at its length limit, stays as it is: it is not
+    missed or removed. It is saved with the check, and `held` (the ones still waiting) leaves it out of the next
+    checks for a day, so the same request is not sent again each hour."""
     with _session() as conn:
         rules = [r for r in repo_rules.every(conn, repo) if r["status"] in ("proposed", "kept")]
     merged: list[dict[str, Any]] = []
@@ -488,36 +498,76 @@ async def _check_repo(
                 # A standard rule names no goal until a task adds it: that task's goal pays for checking it.
                 with _session() as conn:
                     repo_rules.paid_by(conn, rule["id"], str(task["goal_id"]))
-    judged = [r for r in rules if r["status"] == "kept"] + merged
+    merged = [r for r in merged if r["id"] not in held]
+    judged = [r for r in rules if r["status"] == "kept" and r["id"] not in held] + merged
     if not judged or (blob == checked and not merged):
         return
     # A rule the file says word for word needs no model to find it, and no model's miss takes it back.
     said = {r["id"] for r in judged if repo_rules.says(text, r["text"])}
+    unjudged: set[int] = set()
     if unclear := [r for r in judged if r["id"] not in said]:
-        said |= await _said_otherwise(repo, text, unclear, ask)
+        found, unjudged = await _said_otherwise(repo, text, unclear, ask)
+        said |= found
     waiting = {r["id"] for r in merged}
     with _session() as conn:
         repo_rules.keep(conn, [r["id"] for r in judged if r["id"] in said])
         for rule in judged:
-            if rule["id"] in said:
+            if rule["id"] in said or rule["id"] in unjudged:
                 continue
             if rule["id"] in waiting:
                 repo_rules.miss(conn, rule["id"])
             else:
                 repo_rules.remove(conn, [rule["id"]])
-        conn.execute("UPDATE planner.repo_guidance SET checked_blob = %s WHERE repo = %s", (blob, repo))
+        # A new cut starts a new day's wait for every rule still unjudged; the rules held from before keep theirs.
+        conn.execute(
+            "UPDATE planner.repo_guidance SET checked_blob = %s, cut_rules = %s, "
+            "cut_at = CASE WHEN %s THEN now() WHEN %s THEN cut_at END WHERE repo = %s",
+            (blob, sorted(unjudged | held) or None, bool(unjudged), bool(held), repo),
+        )
 
 
-async def _said_otherwise(repo: str, text: str, rules: list[dict[str, Any]], ask: Ask) -> set[int]:
-    """The rules the file says in other words, by the model's reading. The goal whose work taught or added the newest
-    rule pays."""
+async def _said_otherwise(repo: str, text: str, rules: list[dict[str, Any]], ask: Ask) -> tuple[set[int], set[int]]:
+    """The rules the file says in other words, by the model's reading, and the rules it could not judge. The goal
+    whose work taught or added the newest rule pays.
+
+    An answer cut at its length limit is asked for once more, in two calls of half the rules each, since a shorter
+    list asks for a shorter answer. The rules of a half still cut, or a lone rule, come back unjudged."""
     goal_id = next((r for r in _goal_rows(repo) if r), "")
     with _session() as conn:
         goal = store.get(conn, goal_id) if goal_id else None
     asking = work.Work.for_goal(goal) if goal else work.Work.for_deployment("checking the rules in a repo's AGENTS.md")
+    said: set[int] = set()
+    # A lone rule cannot be split, so a cut answer leaves it unjudged.
+    unjudged: set[int] = set() if len(rules) > 1 else {r["id"] for r in rules}
     with asking.run():
-        answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, rules), KEEP_SCHEMA)
-    return {n for n in answer.get("said") or [] if isinstance(n, int)}
+        try:
+            return await _said_of(text, rules, ask), set()
+        except ai.AiError as err:
+            if err.finish != "length":
+                raise
+        halves = [rules[: len(rules) // 2], rules[len(rules) // 2 :]] if len(rules) > 1 else []
+        for half in halves:
+            try:
+                said |= await _said_of(text, half, ask)
+            except ai.AiError as err:
+                if err.finish != "length":
+                    raise
+                unjudged |= {r["id"] for r in half}
+    if unjudged:
+        log.warning(
+            "lessons: the answer about %s's AGENTS.md was cut at its length limit; %d rules wait a day",
+            repo,
+            len(unjudged),
+            extra={"problem": "work"},
+        )
+    return said, unjudged
+
+
+async def _said_of(text: str, rules: list[dict[str, Any]], ask: Ask) -> set[int]:
+    """One call: the rules of these the model reads the file to say. A number it made up is ignored."""
+    answer = await ask(work.current(), prompts.render("keep-rules"), _keep_prompt(text, rules), KEEP_SCHEMA)
+    asked = {r["id"] for r in rules}
+    return {n for n in answer.get("said") or [] if isinstance(n, int) and n in asked}
 
 
 def _after(seen_at: datetime, ended: Any) -> bool:
