@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from "react";
-import { ActionIcon, Alert, Anchor, Badge, Button, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Anchor, Badge, Button, Group, Modal, Paper, ScrollArea, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core";
 import { IconDownload, IconLock, IconTrash } from "@tabler/icons-react";
 import { api, type SkillEntry } from "../../api";
 import { CodeBlock } from "../../code/Code";
@@ -11,6 +11,7 @@ import type { Staging } from "./ConfigViews";
 import { RemovedRows, removedEntries } from "./RemovedRows";
 import type { Run } from "../../action";
 import { useData } from "../../data";
+import { Notice } from "../../components/Notice";
 
 // The skills a harness profile's runs may load. An admin imports one from a git repository or from files on
 // their machine, reads all of it, and stages it like any other change; the save makes it a new version.
@@ -181,9 +182,9 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
             </Group>
             <Text size="sm">{read.skill.description}</Text>
             <Text size="xs" c="dimmed">{sourceLine(read.skill.source)}</Text>
-            <Alert color="yellow">
+            <Notice tone="warning">
               Read all of it before adding it. A run that loads this skill follows its instructions and may run its scripts, inside its task sandbox.
-            </Alert>
+            </Notice>
             <SkillFiles skill={read.skill} />
             <Group justify="flex-end">
               <Button variant="default" onClick={() => setRead(null)}>Back</Button>
@@ -235,12 +236,12 @@ export function SkillsView({ staging: s, profiles }: { staging: Staging; profile
   const names = Object.keys(skills);
   return (
     <Stack gap="md">
-      <Alert variant="light" color="blue" title="How a skill is used" data-testid="skills-how">
+      <Notice tone="info" title="How a skill is used" data-testid="skills-how">
         <Text size="sm">
           A skill works through a profile. Muxxy tells every run on that profile the skill's name and what it is for, and the run reads the rest when it needs it. Muxxy loads skills from this page only. A skill with a lock ships with Muxxy. Muxxy uses it too, and it changes only through a pull request.
         </Text>
         <Anchor href="/config?kind=profiles" size="sm">Choose which profiles load which skills</Anchor>
-      </Alert>
+      </Notice>
       {names.length ? (
         <DataTable head={SKILL_HEAD} minWidth={860}>
           {names.map((name) => {

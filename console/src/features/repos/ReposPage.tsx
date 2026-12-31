@@ -11,6 +11,7 @@ import { Activity } from "./Activity";
 import { BaseBadge } from "./RepoMarker";
 import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
+import { NoticesFor } from "../../components/NoticesFor";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { READS_AGAIN, useData } from "../../data";
 import { dateTimeWithZone, duration } from "../../display";
@@ -193,7 +194,12 @@ function Health() {
       </Paper>
     );
   }
-  return <Stack gap="md">{health.repos.map((repo) => <RepoBox key={repo.repo} repo={repo} />)}</Stack>;
+  return (
+    <Stack gap="md">
+      <NoticesFor repos={health.repos.map((repo) => repo.repo)} goals={health.repos.flatMap((repo) => repo.goals.map((goal) => goal.id))} />
+      {health.repos.map((repo) => <RepoBox key={repo.repo} repo={repo} />)}
+    </Stack>
+  );
 }
 
 // The repositories' settings: the Configuration kind, with its review, its save as a version and its history.

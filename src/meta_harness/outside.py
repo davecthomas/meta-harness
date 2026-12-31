@@ -190,30 +190,32 @@ def get(system: "str | System | None") -> System | None:
     return BY_ID.get(str(system or ""))
 
 
-def says(system: "str | System") -> str:
-    """The one sentence a person reads while the system is down: what waits, that Muxxy picks it up, and that
-    nothing is theirs to do."""
+def notice(system: "str | System", *, trouble: bool = False) -> str:
+    """What a page's notice says of the system: what waits, or in trouble short of an outage what may be slow, and
+    what Muxxy does about it. It does not say that nothing is needed from the reader, since the page may show other
+    work that does need them (planner/conditions.py)."""
     found = get(system)
     if found is None:
         raise ValueError(f"no outside system is named {system!r}: the registry lists {', '.join(IDS)}")
+    if trouble:
+        if not found.slows:
+            raise ValueError(f"{system!r} has no status page that reports trouble")
+        return f"{found.called} is having trouble, so {found.slows}. Muxxy keeps working."
     if found.ours:
-        return (
-            f"{found.called} is not answering, so {found.holds}. Muxxy picks up when it is back. "
-            "Nothing is needed from you."
-        )
-    return (
-        f"{found.called} is having an outage, so {found.holds}. Muxxy picks up when it recovers. "
-        "Nothing is needed from you."
-    )
+        return f"{found.called} is not answering, so {found.holds}. Muxxy picks up when it is back."
+    return f"{found.called} is having an outage, so {found.holds}. Muxxy picks up when it recovers."
+
+
+def says(system: "str | System") -> str:
+    """The one sentence about work the system holds while it is down: what waits, that Muxxy picks it up, and that
+    nothing is the reader's to do."""
+    return f"{notice(system)} Nothing is needed from you."
 
 
 def says_trouble(system: "str | System") -> str:
-    """The one sentence a person reads while the system has trouble short of an outage: what may be slow, and that
-    Muxxy goes on."""
-    found = get(system)
-    if found is None or not found.slows:
-        raise ValueError(f"{system!r} has no status page that reports trouble")
-    return f"{found.called} is having trouble, so {found.slows}. Muxxy keeps working. Nothing is needed from you."
+    """The one sentence about the system while it has trouble short of an outage: what may be slow, that Muxxy goes
+    on, and that nothing is the reader's to do."""
+    return f"{notice(system, trouble=True)} Nothing is needed from you."
 
 
 def waits(system: "str | System") -> str:

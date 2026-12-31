@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ActionIcon, Alert, Anchor, Badge, Breadcrumbs, Button, Center, Group, Loader, Stack, Text, Textarea, TextInput, Title, VisuallyHidden } from "@mantine/core";
+import { ActionIcon, Anchor, Badge, Breadcrumbs, Button, Center, Group, Loader, Stack, Text, Textarea, TextInput, Title, VisuallyHidden } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
 import { api, goalTitle, type Goal, type Tracker } from "../../api";
 import { aiWriting } from "../../components/AiWriting";
@@ -30,6 +30,7 @@ import type { IssueSource } from "../../api";
 import type { GoalChange, GoalSave } from "./api";
 import { may } from "./moves";
 import { whoChanges } from "../../access";
+import { Notice } from "../../components/Notice";
 
 // What a goal keeps once it is made: its source, its tracker and its settings, and these values. Its stop shows as
 // Stop after, as New goal shows it, and no save sends it.
@@ -73,10 +74,10 @@ function Unchangeable({ goal, says, testId }: { goal: Goal; says: string; testId
     <>
       <Trail goal={goal} />
       <Title order={1} size="h2" mb="lg">{goalTitle(goal)}</Title>
-      <Alert color="gray" data-testid={testId}>
+      <Notice tone="quiet" data-testid={testId}>
         <Text size="sm" mb={6}>{says}</Text>
         <Anchor component={Link} to={`/goals/${goal.id}`} size="sm">Open the goal's page</Anchor>
-      </Alert>
+      </Notice>
     </>
   );
 }
@@ -359,10 +360,10 @@ function ChangeForm({ goal }: { goal: Goal }) {
           <Button variant="default" disabled={saver.busy} onClick={() => unsaved.confirm(() => navigate(`/goals/${goal.id}`))}>Cancel</Button>
         </Group>
         {saver.failed && (
-          <Alert color="red" title="The goal was not changed" data-testid="goal-not-changed" maw={960}>
+          <Notice tone="error" title="The goal was not changed" data-testid="goal-not-changed" maw={960}>
             <Failed failure={saver.failed} />
             <CeilingRefused said={saver.failed.said} />
-          </Alert>
+          </Notice>
         )}
       </Stack>
     </>

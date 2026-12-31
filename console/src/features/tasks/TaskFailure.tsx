@@ -1,9 +1,10 @@
-import { Alert, Anchor, List, Stack, Text } from "@mantine/core";
+import { Anchor, List, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import type { MhEvent, Task } from "../../api";
 import { useAccess } from "../../access";
 import { handedOver } from "./handover";
+import { Notice } from "../../components/Notice";
 
 export const TITLES: Record<string, string> = {
   failed: "This task failed",
@@ -29,7 +30,7 @@ export function TaskFailure({ task, status, events }: { task: Task; status: stri
   const diagnosis = task.standing?.diagnosis ?? null;
   const heading = status === "review_unresolved" && diagnosis?.summary ? diagnosis.summary : title;
   return (
-    <Alert color={status === "failed" ? "red" : "orange"} title={heading} icon={<IconAlertTriangle size={18} />} role="alert">
+    <Notice tone={status === "failed" ? "error" : "ask"} title={heading} icon={<IconAlertTriangle size={18} />} role="alert">
       <Stack gap="xs">
         {runs.length > 0 && (
           <List size="sm" spacing={2}>
@@ -51,6 +52,6 @@ export function TaskFailure({ task, status, events }: { task: Task; status: stri
           <Text size="sm" c="dimmed">An admin can read the warnings and errors logged for this task, on the Logs page.</Text>
         )}
       </Stack>
-    </Alert>
+    </Notice>
   );
 }

@@ -100,6 +100,7 @@ from meta_harness.planner import (
     aside,
     goals,
     pull_request_goal,
+    conditions,
     outside_api,
     restart_checks_api,
     acts_as_api,
@@ -4794,6 +4795,7 @@ def create_app(
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
     needs.register(app, operator, tasks, events)
     outside_api.register(app, operator, tasks)
+    conditions.register(app, operator, tasks, lambda goal: goal_tracker(tracker, goal))
     gateway_version_api.register(app, operator, gateway_transport)
 
     async def start_goal(fields: dict, who: str, record: start_items.Record) -> dict:

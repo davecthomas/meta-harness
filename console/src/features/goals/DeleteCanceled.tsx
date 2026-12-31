@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Group, Text } from "@mantine/core";
+import { Button, Group, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconTrash } from "@tabler/icons-react";
 import { described } from "../../commands";
@@ -7,6 +7,7 @@ import { GOAL } from "./goalCommands";
 import { ActionButton } from "../../components/ActionButton";
 import { changed } from "../../data";
 import { useAction, type Run } from "../../action";
+import { Notice } from "../../components/Notice";
 
 const NOTICE = "deleted-goals";
 
@@ -58,7 +59,7 @@ export function DeleteCanceled({ ids, titles, onChanged }: { ids: string[]; titl
       <ActionButton size="xs" variant="default" color="red" leftSection={<IconTrash size={14} />} disabled={!ids.length} doing="Deleting…" run={remove}>
         Delete {ids.length} {ids.length === 1 ? "goal" : "goals"}
       </ActionButton>
-      {kept && <Alert color="red" variant="light" mt="xs">{kept}</Alert>}
+      {kept && <Notice tone="error" mt="xs">{kept}</Notice>}
       {/* The notice's Undo closes as it is pressed: while that Undo runs, and after it failed, this one stands in for it. */}
       {deleted.length > 0 && (restoring.busy || restoring.failed) && (
         <span data-testid="undo-delete">

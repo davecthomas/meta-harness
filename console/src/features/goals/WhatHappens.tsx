@@ -1,13 +1,14 @@
 // Created by the meta-harness in run t-a25650f6ffbe:run-5 on harness:pi-careful/claude:claude-opus-5-5.
 
 import { useState } from "react";
-import { Alert, Checkbox, Group, Loader, Paper, Radio, Stack, Text, Title } from "@mantine/core";
+import { Checkbox, Group, Loader, Paper, Radio, Stack, Text, Title } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { useData, type Data } from "../../data";
 import { say } from "../../said";
 import { approvesItself, type Autonomy } from "./autonomy";
 import type { ChangePreview, GoalChange } from "./api";
+import { Notice } from "../../components/Notice";
 
 // What happens to the started tasks in a removed repo: canceled with their pull requests closed, or left to finish.
 export type RunningChoice = "cancel" | "finish";
@@ -150,12 +151,12 @@ function NotStarted({ preview, close, onClose, tracker }: { preview: ChangePrevi
 export function Refused({ reasons }: { reasons: string[] | undefined }) {
   if (!reasons?.length) return null;
   return (
-    <Alert color="red" data-testid="save-refused" maw={960}>
+    <Notice tone="error" data-testid="save-refused" maw={960}>
       <Stack gap={4}>
         {reasons.map((reason) => (
           <Text key={reason} size="sm">{say(reason)}</Text>
         ))}
       </Stack>
-    </Alert>
+    </Notice>
   );
 }

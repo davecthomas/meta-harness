@@ -4,7 +4,6 @@ import { useChanges } from "./changes";
 import { NavLink as RouterLink, Route, Routes, useLocation } from "react-router-dom";
 import {
   ActionIcon,
-  Alert,
   Anchor,
   AppShell,
   Avatar,
@@ -36,9 +35,8 @@ import { CommandPalette } from "./components/CommandPalette";
 import { TalkButton } from "./features/speech/TalkButton";
 import { AdminMenu } from "./components/AdminMenu";
 import { loadTrackers } from "./features/trackers/refs";
-import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
-import { Late } from "./components/Late";
-import { OutsideNotice } from "./components/Outside";
+import { KillSwitchButton } from "./components/KillSwitch";
+import { EveryPage } from "./components/NoticesFor";
 import { NavResizeHandle, useNavWidth } from "./components/NavResize";
 import { TreeItem } from "./components/NavTree";
 import { NewVersion } from "./components/NewVersion";
@@ -58,6 +56,7 @@ import { forget, readNow, shown, useData } from "./data";
 import { ActionIconButton } from "./components/ActionIconButton";
 import { ActionButton } from "./components/ActionButton";
 import { ActionMenu } from "./components/ActionMenu";
+import { Notice } from "./components/Notice";
 
 // The navigation's entries, from the features, in order; an entry that names an area of the access table only for
 // someone who reads it (access.ts). The Admin section's entries go in one menu at the bottom of the pane.
@@ -308,7 +307,7 @@ function Console() {
       <AppShell.Main id={MAIN_ID} tabIndex={-1} style={{ display: "flex", flexDirection: "column", outline: "none" }}>
         <Box style={{ flex: 1 }}>
         {refused ? (
-          <Alert color="red" title={notAllowed ? "This account may not open the console" : "The console could not be reached"} maw={640} data-testid="refused">
+          <Notice tone="error" title={notAllowed ? "This account may not open the console" : "The console could not be reached"} maw={640} data-testid="refused">
             <Text size="sm" mb="sm">{refused}</Text>
             {notAllowed ? (
               <Group gap="sm">
@@ -321,14 +320,12 @@ function Console() {
                 <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Try again</Button>
               </Group>
             )}
-          </Alert>
+          </Notice>
         ) : who === null ? (
           <Center h={240}><Loader /></Center>
         ) : (
           <>
-          <Late />
-          <KillSwitchBanner />
-          <OutsideNotice />
+          <EveryPage />
           <Routes>
             {FEATURES.flatMap((f) => f.routes).map((r) => (
               <Route key={r.path} path={r.path} element={r.area && !access.reads(r.area) ? <AdminOnly viewing={viewing} /> : r.element} />
@@ -352,7 +349,7 @@ function Console() {
 // refused. A sysadmin viewing the console as another role is offered the way back.
 function AdminOnly({ viewing }: { viewing: OtherView | null }) {
   return (
-    <Alert color="yellow" title="This page is for admins" maw={640} data-testid="admin-only">
+    <Notice tone="warning" title="This page is for admins" maw={640} data-testid="admin-only">
       {viewing ? (
         <Group gap="sm">
           <Text size="sm">You are viewing Muxxy as {VIEWED_AS[viewing]}, who cannot open this page.</Text>
@@ -364,7 +361,7 @@ function AdminOnly({ viewing }: { viewing: OtherView | null }) {
           <Anchor component={RouterLink} to="/" size="sm">Overview</Anchor>
         </>
       )}
-    </Alert>
+    </Notice>
   );
 }
 

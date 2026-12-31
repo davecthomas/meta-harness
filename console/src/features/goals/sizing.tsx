@@ -8,7 +8,7 @@ import { LabelTip } from "../../components/ui";
 import { TIPS } from "../help/tips";
 import { AiTyping, aiWriting } from "../../components/AiWriting";
 import { createContext, useCallback, useContext, useLayoutEffect, useState, type ReactNode } from "react";
-import { Alert, Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
+import { Badge, Button, Group, Modal, Stack, Text, TextInput, Textarea, Tooltip } from "@mantine/core";
 import { IconPlayerPlay, IconPlus, IconScissors, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, issueUrl, refLabel, type Goal, type HeldButton, type IssueDoubt, type IssueGap, type IssueProgress, type IssueSize, type SplitDraft } from "../../api";
@@ -23,6 +23,7 @@ import { useAction, type Run } from "../../action";
 import { buttonLabel, described } from "../../commands";
 import { ISSUE } from "./issueCommands";
 import { useLatestAction } from "./useLatestAction";
+import { Notice } from "../../components/Notice";
 
 const GAP_WORDS: Record<IssueGap, string> = {
   acceptance_checks: "acceptance checks",
@@ -141,7 +142,7 @@ export function SplitModal(props: {
           Muxxy works on these parts in place of the issue you split, and closes that issue once they are all done. {SIGNED_ISSUES}
         </Text>
         {drafting && <AiTyping>AI is drafting each part</AiTyping>}
-        {draftError && <Alert color="orange" variant="light">The planner could not draft the parts: {draftError}. Fill each one in below.</Alert>}
+        {draftError && <Notice tone="ask">The planner could not draft the parts: {draftError}. Fill each one in below.</Notice>}
         {drafts.map((d, n) => (
           <Stack key={n} gap={6} data-testid={`split-draft-${n}`}>
             <Group align="flex-end" gap="xs">
@@ -175,10 +176,10 @@ export function SplitModal(props: {
           </Group>
         </Group>
         {failed && (
-          <Alert color="red" variant="light" data-testid="split-failed">
+          <Notice tone="error" data-testid="split-failed">
             <Failed failure={failed} />
             <Text size="xs" mt={4}>{NOT_SAVED}</Text>
-          </Alert>
+          </Notice>
         )}
       </Stack>
     </Modal>

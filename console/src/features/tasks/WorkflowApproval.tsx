@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Group, ScrollArea, Stack, Text } from "@mantine/core";
+import { Button, Group, ScrollArea, Stack, Text } from "@mantine/core";
 import { IconShieldCheck } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { CodeBlock } from "../../code/Code";
@@ -12,6 +12,7 @@ import { readNow, useData } from "../../data";
 import { offers } from "./TaskManagerPanel";
 import { TASK } from "./taskCommands";
 import { Offered } from "../../access";
+import { Notice } from "../../components/Notice";
 
 // At the top of the page of a task whose push changes a workflow file: the whole change, with the buttons that
 // push it or end the task. Nothing is approved that is not on the page: the approval names the change by its
@@ -44,7 +45,7 @@ export function WorkflowApproval({ task }: { task: Task }) {
   // A served move: drawn for whoever may approve the task's changes (access.ts Offered).
   return (
     <Offered>
-    <Alert color="yellow" mb="md" icon={<IconShieldCheck size={18} />} title="Approve this workflow change" data-testid="workflow-approval">
+    <Notice tone="warning" mb="md" icon={<IconShieldCheck size={18} />} title="Approve this workflow change" data-testid="workflow-approval">
       <Stack gap="sm">
         <Text size="sm">GitHub runs this change with the repository's secrets as soon as Muxxy pushes it. Muxxy has not pushed it yet.</Text>
         {change && (
@@ -73,7 +74,7 @@ export function WorkflowApproval({ task }: { task: Task }) {
           />
         </Group>
       </Stack>
-    </Alert>
+    </Notice>
     </Offered>
   );
 }

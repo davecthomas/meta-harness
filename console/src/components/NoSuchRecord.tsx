@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
-import { Alert, Anchor, Group, Text } from "@mantine/core";
+import { Anchor, Group, Text } from "@mantine/core";
 import { PageHeader, usePageTitle } from "./ui";
+import { Notice } from "./Notice";
 
 // A read through the store (data.ts) that the service answered with "no such": nothing failed, the id is not
 // one. The store keeps the status its last failed read was answered with.
@@ -15,7 +16,7 @@ export function NoSuchRecord({ kind, id }: { kind: "page" | "goal" | "task"; id:
   return (
     <>
       <PageHeader title={`No such ${kind}`} />
-      <Alert color="yellow" maw={640} data-testid="no-such-page">
+      <Notice tone="warning" maw={640} data-testid="no-such-page">
         <Text size="sm" mb="xs">
           {kind === "page" ? <>Nothing is at {at}.</> : <>No {kind} has the id {at}.</>} The link may be old, or the address mistyped.
         </Text>
@@ -24,7 +25,7 @@ export function NoSuchRecord({ kind, id }: { kind: "page" | "goal" | "task"; id:
           <Anchor component={Link} to="/goals" size="sm">Goals</Anchor>
           <Anchor component={Link} to="/tasks" size="sm">Tasks</Anchor>
         </Group>
-      </Alert>
+      </Notice>
     </>
   );
 }

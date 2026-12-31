@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useData } from "../../data";
-import { Alert, Button, Group, Paper, Stack, Text } from "@mantine/core";
+import { Button, Group, Paper, Stack, Text } from "@mantine/core";
 import { IconEye } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type MhEvent, type Task } from "../../api";
@@ -8,6 +8,7 @@ import { PrLink, TitleLink } from "../../components/ui";
 import { TakeOverReview } from "./OperatorReview";
 import { runsGoing } from "./runsGoing";
 import { ago } from "../../display";
+import { Notice } from "../../components/Notice";
 
 // An agent's review of a pull request, while it runs. The operator stays in the loop: the console says a review
 // is under way wherever they are (the Overview, the task's page, the inbox), and one click opens the diff, where
@@ -97,7 +98,7 @@ export function ReviewBanner({ task, events }: { task: Task; events: MhEvent[] }
   const review = reviewsInProgress(events).find((r) => r.task_id === task.id);
   if (!review) return null;
   return (
-    <Alert color="violet" title="An agent is reviewing this pull request now" icon={<IconEye size={18} />} mb="md" data-testid="review-banner">
+    <Notice tone="review" title="An agent is reviewing this pull request now" icon={<IconEye size={18} />} mb="md" data-testid="review-banner">
       <Stack gap="sm" align="flex-start">
         <Text size="sm">
           The review started {ago(review.since)}. If you take it over, you give the verdict once the agent's review finishes. You can also comment
@@ -109,6 +110,6 @@ export function ReviewBanner({ task, events }: { task: Task; events: MhEvent[] }
           {task.pr_url && <PrLink url={task.pr_url} />}
         </Group>
       </Stack>
-    </Alert>
+    </Notice>
   );
 }

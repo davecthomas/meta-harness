@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { StateLabel } from "../../components/StateLabel";
-import { Alert, Anchor, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Group, Loader, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconBrandGithub } from "@tabler/icons-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
@@ -12,6 +12,7 @@ import { Details } from "../../components/Said";
 import { anyUnsaved } from "../../components/UnsavedChanges";
 import { useAction, type Run } from "../../action";
 import { useData } from "../../data";
+import { Notice } from "../../components/Notice";
 
 // Where the operator was when they pressed Connect, kept in the tab's session storage across the trip to GitHub
 // and back: a path in this tab, or ANOTHER_TAB when the tab was opened for the trip and the work waits in the tab
@@ -96,7 +97,7 @@ export function GitHubSection() {
       <Text size="sm" c="dimmed" mb="md">A goal you create works in any repo you can push to.</Text>
       <ErrorAlert error={error} />
       {!found && !error && <Loader size="sm" />}
-      {found && !found.enabled && <Alert color="gray" variant="light">{found.why_off}</Alert>}
+      {found && !found.enabled && <Notice tone="quiet">{found.why_off}</Notice>}
       {found?.enabled && found.state === "none" && <ConnectButton />}
       {found?.enabled && found.state === "broken" && (
         <Stack gap="xs">

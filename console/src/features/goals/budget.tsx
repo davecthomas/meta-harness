@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { LabelTip } from "../../components/ui";
 import { TIPS } from "../help/tips";
-import { Alert, Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } from "@mantine/core";
+import { Anchor, Badge, Button, Group, Modal, NumberInput, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { IconCoin, IconPlayerPlay } from "@tabler/icons-react";
 import { api, type BudgetAlertServed, type Goal } from "../../api";
@@ -16,6 +16,7 @@ import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
 import { dollarInput, money, moneyShort, percent } from "../../display";
 import { Offered, useAccess } from "../../access";
+import { Notice, type Tone } from "../../components/Notice";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
@@ -81,6 +82,8 @@ export function budgetOf(goal: Pick<Goal, "budget_alert">): BudgetAlertServed {
 }
 
 export const budgetColor = (standing: Standing) => (standing === "blocked" ? "red" : standing === "over" ? "orange" : "blue");
+// The same, for the notice that says it (components/Notice.tsx).
+const BUDGET_TONES: Partial<Record<Standing, Tone>> = { blocked: "error", over: "ask" };
 
 // In a list: nothing for a goal within its budget, else how it stands.
 const MARK: Record<Standing, string> = { ok: "", over: "over budget", blocked: "stopped by budget" };
@@ -266,12 +269,12 @@ export function BudgetAlert({ goal, onResumed }: { goal: Goal; onResumed: () => 
   const alert = budgetOf(goal);
   if (!alert.says) return null;
   return (
-    <Alert color={budgetColor(alert.state)} title={alert.title} icon={<IconCoin size={18} />} mb="md" role="alert" data-testid="budget-alert">
+    <Notice tone={BUDGET_TONES[alert.state] ?? "info"} title={alert.title} icon={<IconCoin size={18} />} mb="md" role="alert" data-testid="budget-alert">
       <Stack gap="sm" align="flex-start">
         <Text size="sm">{alert.says}</Text>
         {/* A served move, drawn for whoever the server serves it (access.ts Offered). */}
         {goal.moves?.includes("raise_budget") && <Offered><ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" /></Offered>}
       </Stack>
-    </Alert>
+    </Notice>
   );
 }

@@ -115,6 +115,9 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/needs", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # Which systems outside Muxxy are down, and what of the caller's work each holds (planner/outside_api.py).
     ("/v1/outside", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
+    # What is true now and what of the caller's work it affects, which every page's notices are drawn from
+    # (planner/conditions.py).
+    ("/v1/conditions", "MH_PLANNER_URL", "http://127.0.0.1:8303"),
     # The HTTP Gateway's version, which only the server can read (planner/gateway_version_api.py). The edge answers
     # /v1/version itself.
     ("/v1/version/gateway", "MH_PLANNER_URL", "http://127.0.0.1:8303"),

@@ -1,10 +1,10 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { AccessProvider, accessOf } from "../../access";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import type { RepoHealth } from "../../api";
+import type { Condition, RepoHealth } from "../../api";
 import { ReposPage } from "./ReposPage";
 import { FailingCount, RepoMarker } from "./RepoMarker";
 import { forgetRepoHealth } from "./health";
@@ -30,9 +30,9 @@ function Where() {
   return <div data-testid="where">{at.pathname + at.search}</div>;
 }
 
-function serve(repos: RepoHealth[]) {
+function serve(repos: RepoHealth[], conditions: Condition[] = []) {
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url.startsWith("/v1/repos/health")
+    const body = url === "/v1/conditions" ? { conditions } : url.startsWith("/v1/repos/health")
       ? { repos, failing: repos.filter((r) => r.base?.state === "failing").length }
       : url.startsWith("/v1/config")
         ? { kinds: [], source: "db" }
@@ -55,6 +55,24 @@ function show(at = "/repos") {
 
 beforeEach(forgetRepoHealth);
 afterEach(() => vi.unstubAllGlobals());
+
+test("an outage that affects a goal listed here shows its notice, though every default branch is fine", async () => {
+  const outage = (goal: string): Condition => ({
+    key: "outside_down:github_actions", kind: "outside_down", tone: "info", says: "GitHub Actions is having an outage, so checks and merges are waiting. Muxxy picks up when it recovers.",
+    since: null, url: null, label: null, system: "github_actions", affects: { everything: false, tasks: ["t-5"], goals: [goal], repos: [] },
+  });
+  serve([GREEN], [outage("g-2")]);
+  show();
+  await screen.findByTestId("condition");
+  cleanup();
+
+  forgetRepoHealth();
+  serve([GREEN], [outage("g-of-another-page")]);
+  show();
+  await screen.findByTestId("repo-health-acme/web");
+  await act(async () => undefined);
+  expect(screen.queryByTestId("condition")).toBeNull();
+});
 
 test("each repo shows its checks on the main branch, what last went live and its open goals as a list", async () => {
   serve([RED, GREEN, IDLE]);

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Alert, Button, Center, Grid, Group, Loader, Paper, Stack, Text, ThemeIcon, Title, UnstyledButton } from "@mantine/core";
+import { Button, Center, Grid, Group, Loader, Paper, Stack, Text, ThemeIcon, Title, UnstyledButton } from "@mantine/core";
 import { IconArrowLeft, IconArrowRight, IconCheck } from "@tabler/icons-react";
 import { api, type UserSettings } from "../../api";
 import { ReadFailed } from "../../components/ReadFailed";
@@ -15,6 +15,7 @@ import { finishLater, usePickup, useSetup, type Place, type Setup as Found, type
 import { fresh, useData } from "../../data";
 import type { Pickup } from "./api";
 import { NotSent, useAction, type Run } from "../../action";
+import { Notice } from "../../components/Notice";
 
 // What a goal can start from, each with the New goal address that has it chosen.
 export const STARTS = [
@@ -116,10 +117,10 @@ function WorkspaceStep({ found, place }: { found: Found; place: Place | null }) 
               <Text size="sm" fw={500} mb={4}>{place.title} project</Text>
               <TrackerChoice scheme={place.scheme} setting="project" label={`${place.title} project`} value={mine?.project ?? null} fallback={place.fallback} onCommit={saveTracker("project")} />
               {pickup?.state === "unset" && (
-                <Alert color="yellow" mt="xs" data-testid="no-pickup-status">
+                <Notice tone="warning" mt="xs" data-testid="no-pickup-status">
                   <Text size="sm">{pickup.said}</Text>
                   <Text size="sm">Ask a sysadmin to choose one.</Text>
-                </Alert>
+                </Notice>
               )}
             </div>
             <div>

@@ -5,7 +5,7 @@ import { Failed } from "../../components/Failed";
 import { useState } from "react";
 import { useNow } from "../../clock";
 import type { Served } from "../../said";
-import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
+import { Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
 import { VoiceMark } from "../../components/Voice";
 import { api, type GoalStanding } from "../../api";
@@ -20,6 +20,7 @@ import { AiTyping } from "../../components/AiWriting";
 import { useData } from "../../data";
 import { useAction } from "../../action";
 import { ago, dateTimeWithZone } from "../../display";
+import { Notice } from "../../components/Notice";
 
 // The need's shape, its actions and the events a need's button sends live with the buttons (needActions.tsx).
 // They are named here too, for the pages that have always read them from the planner's panel.
@@ -97,7 +98,7 @@ export function FixFacts({ need }: { need: Pick<Need, "fixes" | "changes"> }) {
 function NeedsYou({ needs, planning, goalId, label, onDone }: { needs: Need[]; planning: boolean; goalId: string; label: string | null; onDone: () => void }) {
   if (!needs.length) return null;
   return (
-    <Alert color="yellow" variant="light" p="sm" title={needs.length === 1 ? "Needs you" : `Needs you: ${needs.length} things`} data-testid="planner-needs-you">
+    <Notice tone="warning" p="sm" title={needs.length === 1 ? "Needs you" : `Needs you: ${needs.length} things`} data-testid="planner-needs-you">
       <Stack gap="xs">
         {needs.map((need, i) => (
           <Group key={i} justify="space-between" wrap="wrap" gap="sm" data-testid="planner-need">
@@ -109,7 +110,7 @@ function NeedsYou({ needs, planning, goalId, label, onDone }: { needs: Need[]; p
           </Group>
         ))}
       </Stack>
-    </Alert>
+    </Notice>
   );
 }
 
@@ -261,7 +262,7 @@ export function PlannerUpdates({ goalId, open, changes, planning = false, label 
           )}
         </Stack>
       )}
-      {failed && <Alert color="red" variant="light" mt="sm" p="xs" data-testid="planner-update-refused"><Failed failure={failed} /></Alert>}
+      {failed && <Notice tone="error" mt="sm" p="xs" data-testid="planner-update-refused"><Failed failure={failed} /></Notice>}
       {read.error && !failed && (
         <Text size="sm" c="dimmed" mt="sm" pl={50} component="div">
           The planner could not write its latest update. It tries again every minute. Press Ask for an update to try now.

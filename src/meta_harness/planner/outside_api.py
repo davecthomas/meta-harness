@@ -10,66 +10,44 @@ A page that shows a task, a goal or a repo held by an outage reads the system's 
 no page works out for itself whether GitHub Actions or a model provider is down, or words it its own way
 (meta_harness/outside.py holds the registry and the sentences). Every signed-in user may read it. `held` counts
 only what the caller can see: their tasks that wait on the system, their queued tasks the scheduler holds for
-it, their goals' issues held for it and their goals' repos whose default-branch checks it holds.
+it, their goals' issues held for it and their goals' repos whose default-branch checks it holds. It is null when
+that work could not be read: which systems are down is still the answer.
 """
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import Depends, FastAPI
 
-from meta_harness import db, outside, shown, spoken
-from meta_harness.planner import needs, store
-from meta_harness.run_service import base_repair
-from meta_harness.supervisor import failures
+from meta_harness import outside, spoken
+from meta_harness.planner import outside_work
+
 
 log = logging.getLogger("meta_harness.planner")
 
-# The tasks an outage can hold: every one that is not over, and a failed one, which waits for the system that
-# failed it to come back (shown.of_task).
-WAITING = [*shown.NOT_OVER, "failed"]
 
-
-def held(tasks: Any) -> dict[str, int]:
-    """How much of the caller's work each outside system holds, by system id. tasks: the Task API client, which
-    lists only what the caller may see. What cannot be read counts as nothing: the list of what is down stands."""
-    counts: dict[str, int] = {}
-
-    def add(system: str | None) -> None:
-        if system:
-            counts[system] = counts.get(system, 0) + 1
-
+def held(tasks: Any) -> dict[str, int] | None:
+    """How much of the caller's work each outside system holds, by system id (outside_work.pieces). None when the work
+    could not be read."""
     try:
-        for task in tasks.list(WAITING, None, None):
-            add(needs.held_by(task))
-    except Exception as err:  # noqa: BLE001 - the systems that are down are still the answer
-        log.info("the tasks an outage holds could not be counted, and are counted again at the next read: %s", err)
-    try:
-        with db.session(autocommit=True) as conn:
-            # The goals whose work an outage can hold: every one that runs.
-            goals = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES))
-            repos = sorted({str(name).lower() for goal in goals for name in goal.get("repos") or []})
-            for goal in goals:
-                for link in store.links(conn, goal["id"]):
-                    if link.get("state") == "open" and not link.get("task_id"):
-                        add(failures.system_of(link) or None)
-        for repo in repos:
-            add(base_repair.held_by(repo))
-    except Exception as err:  # noqa: BLE001 - the systems that are down are still the answer
-        log.info("the issues and repos an outage holds could not be counted, and are counted again: %s", err)
-    return counts
+        return dict(Counter(piece.held for piece in outside_work.pieces(tasks) if piece.held))
+    except outside_work.UNREAD as err:
+        log.info("the work an outage holds could not be read, and is read again at the next read: %s", err)
+        return None
 
 
 def view(
     down: list[outside.Down],
-    counts: dict[str, int],
+    counts: dict[str, int] | None,
     now: datetime | None = None,
     trouble: list[outside.Down] | None = None,
 ) -> dict[str, Any]:
-    """The endpoint's answer from the systems that are down, those that have trouble, and what each holds."""
+    """The endpoint's answer from the systems that are down, those that have trouble, and what each holds. counts:
+    None when that could not be read."""
 
     def row(found: outside.Down, says: Callable[[outside.System], str]) -> dict[str, Any]:
         return {
@@ -80,7 +58,7 @@ def view(
             "url": found.system.url or None,
             "source": found.source,
             "ours": found.system.ours,
-            "held": counts.get(found.system.id, 0),
+            "held": None if counts is None else counts.get(found.system.id, 0),
         }
 
     return {

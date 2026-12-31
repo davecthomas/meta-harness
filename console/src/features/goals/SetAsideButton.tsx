@@ -1,10 +1,11 @@
 // Created by the meta-harness in run t-1b6f95b4bbc5:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { Alert, Button, Stack } from "@mantine/core";
+import { Button, Stack } from "@mantine/core";
 import { refLabel, type IssueProgress } from "../../api";
 import { buttonLabel, described } from "../../commands";
 import { ISSUE } from "./issueCommands";
 import { useAction } from "../../action";
+import { Notice } from "../../components/Notice";
 
 // The button a set-aside issue offers, as the planner names it from why the issue was set aside
 // (planner/actions.py). It shows nothing when the planner offers none. onDone runs once the send is answered.
@@ -29,7 +30,7 @@ export function SetAsideButton({ goalId, issue, onDone }: { goalId: string; issu
       >
         {label}
       </Button>
-      {action.failed && <Alert color="red" variant="light">{action.failed.said} {action.failed.next}</Alert>}
+      {action.failed && <Notice tone="error">{action.failed.said} {action.failed.next}</Notice>}
     </Stack>
   );
 }

@@ -6,6 +6,7 @@ import { api } from "../../api";
 import { Refreshing } from "../../components/Refreshing";
 import { Said } from "../../components/Said";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
+import { NoticesFor } from "../../components/NoticesFor";
 import { counted as formatCount } from "../../display";
 import type { HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
@@ -64,6 +65,7 @@ export function HealthPage() {
     <Holds area="health">
       <PageHeader title="Muxxy Health" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
+      <NoticesFor all="any" />
       {list && !list.suggestions && (
         <Group gap="sm" mb="sm" data-testid="health-suggestions-off">
           <Text size="sm">Suggestions are off, so Muxxy suggests no fixes.</Text>

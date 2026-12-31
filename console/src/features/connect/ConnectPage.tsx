@@ -1,4 +1,4 @@
-import { Alert, Group, List, Loader, Paper, Stack, Text } from "@mantine/core";
+import { Group, List, Loader, Paper, Stack, Text } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { useAction, type Run } from "../../action";
@@ -6,6 +6,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useData } from "../../data";
 import { AUTONOMY, autonomyOf, mergesItself } from "../goals/autonomy";
+import { Notice } from "../../components/Notice";
 
 // What the edge answers a request it cannot read: one that expired, was changed, or was never its own.
 const NOT_READABLE = 422;
@@ -35,11 +36,11 @@ export function ConnectPage() {
   let shown;
   if (!request || (!found && status === NOT_READABLE)) {
     shown = (
-      <Alert color="gray" variant="light" maw={720} title="Start again from the app" data-testid="connect-start-again">
+      <Notice tone="quiet" maw={720} title="Start again from the app" data-testid="connect-start-again">
         <Text size="sm">
           {request ? "This request to connect an app has expired or was changed." : "This address holds no request to connect an app."} Go back to the app and connect it again.
         </Text>
-      </Alert>
+      </Notice>
     );
   } else if (!found) {
     shown = error ? <ErrorAlert error={error} more={more} /> : <Loader size="sm" />;
@@ -51,9 +52,9 @@ export function ConnectPage() {
           <Text size="sm">Your browser goes back to <b>{found.host}</b> once you choose.</Text>
           <Text size="sm" c="dimmed">The app gave the name {found.app} itself. Muxxy cannot check it.</Text>
           {found.this_computer && (
-            <Alert color="yellow" variant="light" data-testid="connect-this-computer">
+            <Notice tone="warning" data-testid="connect-this-computer">
               <Text size="sm">This app runs on this computer. Go on only if you started connecting it just now.</Text>
-            </Alert>
+            </Notice>
           )}
           <div>
             <Text size="sm">If you allow it, {found.app} can:</Text>

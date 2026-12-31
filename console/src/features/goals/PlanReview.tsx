@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { IssueLink, PrLink, StatusBadge } from "../../components/ui";
-import { Alert, Anchor, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
+import { Anchor, Badge, Card, Code, Group, MultiSelect, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { IconArrowRight } from "@tabler/icons-react";
 import type { PlanDecision, PlanDraft, PlanItem } from "../../api";
 import type { IssueProgress } from "./api";
 import { Said } from "../../components/Said";
 import { refLabel } from "../trackers/refs";
 import { opening, reasonShown } from "./planReasons";
+import { Notice } from "../../components/Notice";
 
 // The parts of a goal's plan that are about the whole of it: what the planner says of it, the order its tasks
 // can be worked in, and its decisions on the issues the goal already had. GoalPlan puts them on the page with
@@ -253,11 +254,11 @@ export function IssueDecisions(props: {
                 )}
               </Group>
               {offer?.ref === issue.ref && (
-                <Alert color="yellow" variant="light" data-testid={`plan-replaced-${issue.ref}`}>
+                <Notice tone="warning" data-testid={`plan-replaced-${issue.ref}`}>
                   <Text size="sm">
                     {offer.count === 1 ? "Switching removes the 1 new task that replaced this issue." : `Switching removes the ${offer.count} new tasks that replaced this issue.`} Discard brings {offer.count === 1 ? "it" : "them"} back.
                   </Text>
-                </Alert>
+                </Notice>
               )}
               {onChange ? (
                 <TextInput size="xs" label={opening(item) || undefined} aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />

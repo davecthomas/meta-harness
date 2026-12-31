@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Alert, Anchor, List, Text } from "@mantine/core";
+import { Anchor, List, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { api } from "../../api";
 import type { SupervisorState } from "../tasks/api";
@@ -8,6 +8,7 @@ import { useData } from "../../data";
 import { useOutside } from "../../components/Outside";
 import { Said } from "../../components/Said";
 import { ago } from "../../display";
+import { Notice } from "../../components/Notice";
 
 // The Needs you list is the supervisor's: what it found an operator to have. So the Overview says when the
 // supervisor itself is not keeping up (off, late, or failing), and when a goal's sweep cannot finish, since
@@ -38,7 +39,7 @@ export function SupervisorHealth() {
   const failedPass = state.every_seconds !== 0 && !!state.last_pass?.error;
   if (!trouble.length && !sweeps.length && !failedPass) return null;
   return (
-    <Alert color="yellow" icon={<IconAlertTriangle size={18} />} mb="md" title="This list may be missing something" data-testid="supervisor-health">
+    <Notice tone="warning" icon={<IconAlertTriangle size={18} />} mb="md" title="This list may be missing something" data-testid="supervisor-health">
       <List size="sm" spacing={2}>
         {failedPass && <List.Item key="pass-failed"><Said served={state.said} raw={state.last_pass?.error} /></List.Item>}
         {trouble.map((line) => <List.Item key={line}>{line}</List.Item>)}
@@ -54,6 +55,6 @@ export function SupervisorHealth() {
         </Text>
       )}
       <Text size="sm" c="dimmed" mt={4}>An admin can find the cause in the planner's log on the Logs page. Until the planner's check works again, a goal it could not check takes in no new issues and ends no tasks.</Text>
-    </Alert>
+    </Notice>
   );
 }

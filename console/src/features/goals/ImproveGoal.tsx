@@ -3,11 +3,12 @@
 import { useAction, type Action, type Failure, type Run } from "../../action";
 import { Failed } from "../../components/Failed";
 import { useState } from "react";
-import { Alert, Anchor, Button, Group, List, Stack, Text } from "@mantine/core";
+import { Anchor, Button, Group, List, Stack, Text } from "@mantine/core";
 import { IconSparkles } from "@tabler/icons-react";
 import { api } from "../../api";
 import type { EnrichRequest, GoalProposal } from "./api";
 import { SubTitle } from "../../components/ui";
+import { Notice } from "../../components/Notice";
 
 // "Improve with AI" beside a goal's description. A model rewrites the statement so it reads one way, and it
 // replaces the description at once: the operator asked for it, so there is no proposal to compare and accept.
@@ -100,8 +101,8 @@ export function ImproveGoal({ statement, improve }: { statement: string; improve
         )}
       </Group>
       {failed && (
-        <Alert
-          color="orange"
+        <Notice
+          tone="ask"
           title={improving.failed ? "The description was not improved" : "Undo did not put the earlier description back"}
           data-testid="improve-failed"
           withCloseButton
@@ -111,7 +112,7 @@ export function ImproveGoal({ statement, improve }: { statement: string; improve
           }}
         >
           <Failed failure={failed} />
-        </Alert>
+        </Notice>
       )}
       {done && done.questions.length > 0 && (
         <Stack gap={4} data-testid="improve-questions">
