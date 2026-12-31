@@ -45,8 +45,9 @@ task (epics.without).
 
 `take_in` runs the same steps, in place, on an issue a person wrote that a goal takes in (taking_in.py): what it
 lacks is drafted as in (a) and written into the issue, it is sized as in (b), and one too large for one run is split
-as in (c) into parts filed as above, each recorded by the caller before its move. `take_in` with `complete=False` only
-sizes it, for an issue whose plan decided on it.
+as in (c) into parts filed as above, each recorded by the caller before its move. Once it could not be completed or
+sized, its goal's planning run fills in what it lacks, and `take_in` pays for no other try while its text is the same.
+`take_in` with `complete=False` only sizes it, for an issue whose plan decided on it.
 
 `write` raises only when no issue was made for the part it was at. Once the tracker has made one, nothing after raises
 but what `filed` raises: a move or an assignment the tracker refuses is logged and recorded, and the person can
@@ -98,7 +99,7 @@ LARGE = "large"
 # Where a filing's `drafted` keeps the split of a draft too large for one run: the words it split, the model, and
 # each part's title, body and what was kept as it was made ready; `filing` once its parts are being filed.
 SPLIT = "split"
-# The steps of making a draft ready, as an Incomplete names the one that failed.
+# The steps of making a draft ready, as a filing's `not_completed` names the one that failed.
 COMPLETE, SIZE, SPLITTING = "complete", "size", "split"
 
 
@@ -108,16 +109,13 @@ class Incomplete(TrackerError):
     `do` is the failure's own next step (a setting, a spend limit) or "", and `later` when the next paid try is due,
     for a creator a person waits on to say its own next step.
 
-    For an issue a goal took in (`take_in`), which says it its own way: `step` is the step that failed (COMPLETE,
-    SIZE or SPLIT), `reason` the failure's own words, `due` when the next paid try is due (ISO, "" for none), and
-    `paid` False when no try was paid for now, since the last one's wait is not over."""
+    For an issue a goal took in (`take_in`), which says it its own way: `reason` is the failure's own words, and
+    `paid` False when no try was paid for now, since none is due after the last one (`_waiting`)."""
 
-    def __init__(
-        self, what: str, do: str, later: str, step: str = "", reason: str = "", due: str = "", paid: bool = True
-    ) -> None:
+    def __init__(self, what: str, do: str, later: str, reason: str = "", paid: bool = True) -> None:
         super().__init__(f"{what} {do or f'Muxxy tries again {later}.'}")
         self.what, self.do, self.later = what, do, later
-        self.step, self.reason, self.due, self.paid = step, reason.strip().rstrip("."), due, paid
+        self.reason, self.paid = reason.strip().rstrip("."), paid
 
 
 @dataclass(frozen=True)
@@ -492,7 +490,9 @@ async def take_in(
     for nothing twice.
 
     Raises:
-        Incomplete: What the issue lacks could not be drafted, or it could not be sized. Nothing was written.
+        Incomplete: What the issue lacks could not be drafted, or it could not be sized, now or on an earlier try.
+            Nothing was written, and with COMPLETE nothing more is paid for while the issue's text is the same: its
+            goal's planning run completes it, and reads the text the builder leaves alone.
         TrackerError: The tracker refused a section or a part. What was written stays, and the next try goes on
             from there.
         outbound.Blocked: A text could not be checked for credentials.
@@ -651,7 +651,7 @@ async def _completed(
     lacks = issue_text.lacking(acceptance_checks(draft.body), issue_paths(draft.body)) if complete else []
     added = await _drafted(draft, draft.body, lacks, kept, where, events, name)
     body = _with(draft.body, added)
-    sized, paid = await _sized(draft, body, kept, events, name, sizer)
+    sized, paid = await _sized(draft, body, kept, events, name, sizer, planned=complete and bool(draft.ref))
     if complete and sized is not None and OUTCOME in sized.get("missing", []):
         outcome = await _drafted(draft, body, [OUTCOME], kept, where, events, name)
         body, added = _with(body, outcome), {**added, **outcome}
@@ -665,7 +665,7 @@ async def _drafted(
     drafted gets the writing pass a model's words get.
 
     Raises:
-        Incomplete: The model could not draft them, now or on a try that failed less than its wait ago.
+        Incomplete: The model could not draft them, now or on a failed try after which none is due (`_waiting`).
     """
     have = kept.values["drafted"]
     parts = {part: have[part] for part in lacks if part in have}
@@ -675,16 +675,10 @@ async def _drafted(
     lacking = " and ".join(sizing.MISSING_WORDS.get(part, part) for part in asked)
     because = f"it could not write what the issue lacks: {lacking}."
     text, now = copies.text_hash(draft.title, body), datetime.now(UTC)
-    if failed := _waiting(kept, text, now):
+    # Only an issue a goal took in has a ref here, and its planning run fills in what it lacks.
+    if failed := _waiting(kept, COMPLETE, text, now, planned=bool(draft.ref)):
         raise _not_filed(
-            name,
-            f"{because} {failed['reason']}",
-            failed["do"],
-            failed["next_at"],
-            now,
-            COMPLETE,
-            failed["reason"],
-            False,
+            name, f"{because} {failed['reason']}", failed["do"], failed["next_at"], now, failed["reason"], False
         )
     await authorization.before(draft.key)
     try:
@@ -693,7 +687,7 @@ async def _drafted(
                 _for_model(draft, body), dict.fromkeys(asked, ""), draft.goal_id, events, draft.by or "planner"
             )
     except completing.FixError as err:
-        failed = await _failed(kept, text, err.what, err.do, now)
+        failed = await _failed(kept, COMPLETE, text, err.what, err.do, now)
         # An issue a goal took in is logged by its caller (taking_in.py), which says what it was doing.
         if not draft.ref:
             log.warning(
@@ -702,7 +696,7 @@ async def _drafted(
                 err,
                 extra={"problem": "outside"},
             )
-        raise _not_filed(name, f"{because} {err.what}", err.do, failed["next_at"], now, COMPLETE, err.what) from err
+        raise _not_filed(name, f"{because} {err.what}", err.do, failed["next_at"], now, err.what) from err
     for part, said in drafted.items():
         # A model's words get the writing pass. A draft of a model's words gets it as a whole when it is prepared.
         generated = draft.written == outbound.GENERATED
@@ -714,16 +708,22 @@ async def _drafted(
 
 
 async def _sized(
-    draft: Draft, body: str, kept: _Kept, events: Any, name: str, sizer: sizing.Sizer | None = None
+    draft: Draft,
+    body: str,
+    kept: _Kept,
+    events: Any,
+    name: str,
+    sizer: sizing.Sizer | None = None,
+    planned: bool = False,
 ) -> tuple[dict[str, Any] | None, sizing.Sized | None]:
     """The sizing of the completed body: the one an earlier try kept while the words it sized are the same, the
     size draft_sizes gave a plan's task, else one sizing call (SIZER, sizing.size_issue by default), recorded as
     `issue_sized` and kept. None when sizing is off: the issue is filed unsized, and the sweep sizes it as a goal
     takes it in. With it, the sizing paid for now when the draft is an issue a goal took in: its caller records it
-    once its link keeps it.
+    once its link keeps it. PLANNED: as `_waiting` says.
 
     Raises:
-        Incomplete: The sizing failed, now or on a try that failed less than its wait ago.
+        Incomplete: The sizing failed, now or on a failed try after which none is due (`_waiting`).
     """
     words = copies.words_hash(draft.title, body)
     if (known := kept.values["sizing"]) and known.get(filings.SIZED_WORDS) == words:
@@ -733,16 +733,16 @@ async def _sized(
     paid = None
     if sized is None:
         text, now = copies.text_hash(draft.title, body), datetime.now(UTC)
-        if failed := _waiting(kept, text, now):
+        if failed := _waiting(kept, SIZE, text, now, planned):
             raise _not_filed(
-                name, _unsized(failed["reason"]), failed["do"], failed["next_at"], now, SIZE, failed["reason"], False
+                name, _unsized(failed["reason"]), failed["do"], failed["next_at"], now, failed["reason"], False
             )
         await authorization.before(draft.key)
         try:
             sized = await (sizer or sizing.size_issue)(issue)
         except Exception as err:  # noqa: BLE001 - the draft is not filed, and its creator tries again later
             reason, do = _why(err)
-            failed = await _failed(kept, text, reason, do, now)
+            failed = await _failed(kept, SIZE, text, reason, do, now)
             # Most often the sizer's model call failed.
             if not draft.ref:
                 log.warning(
@@ -751,7 +751,7 @@ async def _sized(
                     err,
                     extra={"problem": "outside"},
                 )
-            raise _not_filed(name, _unsized(reason), do, failed["next_at"], now, SIZE, reason) from err
+            raise _not_filed(name, _unsized(reason), do, failed["next_at"], now, reason) from err
         if sized is None:
             return None, None
         if draft.ref:
@@ -791,7 +791,8 @@ async def _split(
             reason = f'its part "{one["title"]}" is still too large for one run.'
             now = datetime.now(UTC)
             rest = {k: v for k, v in kept.values["drafted"].items() if k != SPLIT}
-            failed = await _failed(kept, copies.text_hash(draft.title, body), reason, "", now, drafted=rest)
+            text = copies.text_hash(draft.title, body)
+            failed = await _failed(kept, SPLITTING, text, reason, "", now, drafted=rest)
             if not draft.ref:
                 log.warning(
                     "the planner did not file the issue %s: a part of its split is still too large: %s",
@@ -799,7 +800,7 @@ async def _split(
                     one["title"],
                     extra={"problem": "outside"},
                 )
-            raise _not_filed(_named(draft), _unsplit(reason), "", failed["next_at"], now, SPLITTING, reason)
+            raise _not_filed(_named(draft), _unsplit(reason), "", failed["next_at"], now, reason)
         one["ready"] = {"body": done.body, "sizing": done.sized}
     await kept.keep(drafted={**kept.values["drafted"], SPLIT: split}, not_completed=None)
     return _Made(body, sized, _parts_of(split), split["model"])
@@ -813,16 +814,9 @@ async def _drafted_split(draft: Draft, body: str, sized: dict[str, Any], kept: _
         Incomplete: The model could not draft them, now or on a try that failed less than its wait ago.
     """
     text, now = copies.text_hash(draft.title, body), datetime.now(UTC)
-    if failed := _waiting(kept, text, now):
+    if failed := _waiting(kept, SPLITTING, text, now):
         raise _not_filed(
-            _named(draft),
-            _unsplit(failed["reason"]),
-            failed["do"],
-            failed["next_at"],
-            now,
-            SPLITTING,
-            failed["reason"],
-            False,
+            _named(draft), _unsplit(failed["reason"]), failed["do"], failed["next_at"], now, failed["reason"], False
         )
     # What the draft waits for is not the parts' to divide: each part waits for it (`_write_parts`).
     issue = _for_model(draft, splits.take_depends(body)[0])
@@ -834,7 +828,7 @@ async def _drafted_split(draft: Draft, body: str, sized: dict[str, Any], kept: _
             drafts, model, cost = await splits.draft(issue, list(sized.get("split") or []), origin=origin)
     except splits.SplitError as err:
         reason, do = _why(err)
-        failed = await _failed(kept, text, reason, do, now)
+        failed = await _failed(kept, SPLITTING, text, reason, do, now)
         if not draft.ref:
             log.warning(
                 "the planner did not file the issue %s: it could not split it: %s",
@@ -842,7 +836,7 @@ async def _drafted_split(draft: Draft, body: str, sized: dict[str, Any], kept: _
                 err,
                 extra={"problem": "outside"},
             )
-        raise _not_filed(_named(draft), _unsplit(reason), do, failed["next_at"], now, SPLITTING, reason) from err
+        raise _not_filed(_named(draft), _unsplit(reason), do, failed["next_at"], now, reason) from err
     events.emit(
         "split_drafted",
         {"goal_id": draft.goal_id, "ref": issue.ref, "parts": len(drafts), "model": model, "usd_cost": cost},
@@ -880,21 +874,27 @@ def _parts_of(split: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"title": one["title"], **one["ready"]} for one in split["parts"]]
 
 
-def _waiting(kept: _Kept, text: str, now: datetime) -> dict[str, Any] | None:
-    """The paid try for TEXT that failed last, while its wait is not over; None to pay now."""
+def _waiting(kept: _Kept, step: str, text: str, now: datetime, planned: bool = False) -> dict[str, Any] | None:
+    """The paid try of STEP for TEXT that failed last, while no other is due; None to pay now. Another is due once its
+    wait is over. PLANNED: the draft is an issue a goal is taking in, whose planning run fills in what it lacks, so no
+    other is due while its text is the same. A try of one step holds back no other step: an issue that could not be
+    completed is sized as soon as its plan decided on it. A record with no step, which an earlier release kept, holds
+    back every step."""
     failed = kept.values["not_completed"]
-    if failed and failed.get("text") == text and now < datetime.fromisoformat(failed["next_at"]):
-        return failed
-    return None
+    if not failed or failed.get("text") != text or failed.get("step", step) != step:
+        return None
+    return failed if planned or now < datetime.fromisoformat(failed["next_at"]) else None
 
 
-async def _failed(kept: _Kept, text: str, reason: str, do: str, now: datetime, **more: Any) -> dict[str, Any]:
-    """Keeps a paid try for TEXT that failed, with when the next is due: COMPLETE_WAIT after it, doubled for each
-    failed try in a row for the same text, up to COMPLETE_WAIT_MOST. MORE: what else to keep with it."""
+async def _failed(
+    kept: _Kept, step: str, text: str, reason: str, do: str, now: datetime, **more: Any
+) -> dict[str, Any]:
+    """Keeps a paid try of STEP for TEXT that failed, with when the next is due: COMPLETE_WAIT after it, doubled for
+    each failed try in a row for the same text, up to COMPLETE_WAIT_MOST. MORE: what else to keep with it."""
     before = kept.values["not_completed"]
     tries = int(before["tries"]) + 1 if before and before.get("text") == text else 1
     due = (now + retrying.wait_after(tries, COMPLETE_WAIT, COMPLETE_WAIT_MOST)).isoformat()
-    failed = {"reason": reason, "do": do, "tries": tries, "text": text, "next_at": due}
+    failed = {"step": step, "reason": reason, "do": do, "tries": tries, "text": text, "next_at": due}
     await kept.keep(not_completed=failed, **more)
     return failed
 
@@ -951,23 +951,15 @@ def _with(body: str, parts: dict[str, str]) -> str:
 
 
 def _not_filed(
-    name: str,
-    because: str,
-    do: str,
-    due: str,
-    now: datetime,
-    step: str = "",
-    reason: str = "",
-    paid: bool = True,
+    name: str, because: str, do: str, due: str, now: datetime, reason: str = "", paid: bool = True
 ) -> Incomplete:
-    """Why the draft NAME was not filed, with the failure's own next step, and when the next paid try is due. STEP
-    and REASON: the step that failed and the failure's own words. PAID: False when this try paid for nothing, since
-    the last one's wait is not over."""
+    """Why the draft NAME was not filed, with the failure's own next step, and when the next paid try is due. REASON:
+    the failure's own words. PAID: False when this try paid for nothing, since none is due (`_waiting`)."""
     later = ""
     if due:
         minutes = max(1, math.ceil((datetime.fromisoformat(due) - now).total_seconds() / 60))
         later = f"in {minutes} minutes" if minutes < 120 else f"in {round(minutes / 60)} hours"
-    return Incomplete(f"Muxxy did not file {name} because {because}", do, later, step, reason, due, paid)
+    return Incomplete(f"Muxxy did not file {name} because {because}", do, later, reason, paid)
 
 
 def _said(ref: str, settled: filings.Settled) -> None:

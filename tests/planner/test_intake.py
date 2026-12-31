@@ -27,10 +27,12 @@ from meta_harness.planner import (
 )
 from meta_harness.planner.service import create_app
 
+from .test_fix_issue import gateway  # noqa: F401
 from .test_goal_changes_waiting import OFF, python_clock_off
 from .test_label_watch import OTHER, Tasks, Tracker, _goal, _link, _owner_can_push_to, _places, _turn
 from .test_planner import OPERATOR, REPO, Events, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planner import look_ended, looks
+from .test_sizing import FakeSizer
 
 pytestmark = pytest.mark.db
 CHECKS = "Do it.\n\n## Acceptance checks\n\n- make test"
@@ -62,11 +64,23 @@ def parts(real_plans):
 
 @pytest.fixture
 def client(parts):
+    """The planner, with sizing turned off. A test turns it on through the client's own `sizer`: other files use this
+    fixture, so it asks for none they would have to import."""
     events, tracker, tasks = parts
+    sizer = FakeSizer()
+    sizer.off = True
     app = create_app(
-        events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0, titler=_no_title
+        events,
+        tracker,
+        tasks,
+        operator_keys={"op-key": "dave"},
+        service_keys={},
+        sweep_seconds=0,
+        titler=_no_title,
+        sizer=sizer,
     )
     with TestClient(app) as made:
+        made.sizer = sizer
         yield made
     work.Work.from_request(None).begin()
 
@@ -88,9 +102,9 @@ def _made(client, label, autonomy="standard", repos=(REPO,)):
     return made.json()
 
 
-def _joins(client, tracker, label, repo=REPO, title="Fix it"):
+def _joins(client, tracker, label, repo=REPO, title="Fix it", body=CHECKS):
     """An issue labeled now, which the label watch takes in and sweeps the goal for."""
-    ref = tracker.add(repo, _number(), body=CHECKS, labels=[label], title=title)
+    ref = tracker.add(repo, _number(), body=body, labels=[label], title=title)
     _turn(client.app)
     return ref
 
@@ -192,6 +206,54 @@ def test_an_issue_that_joins_starts_an_intake_with_no_press_and_the_goal_stays_a
     _sweep(client, goal)
     assert ref in _work_tasks(tasks, goal), "after approval the issue becomes a task"
     assert len(_planning(tasks, goal)) == 1, "no second intake for an issue a plan decided on"
+
+
+@pytest.mark.parametrize(
+    ("body", "fails", "adds"),
+    [
+        ("Do it.\n\n## Acceptance checks\n\n- make test", "completing", {"paths": ["src/card.py"]}),
+        ("Do it.\n\nPaths: src/card.py", "completing", {"checks": ["make test"]}),
+        ("Do it.\n\nPaths: src/card.py\n\n## Acceptance checks\n\n- make test", "sizing", {}),
+    ],
+    ids=["no paths", "no checks", "not sized"],
+)
+def test_an_issue_the_builder_could_not_make_ready_starts_an_intake_whose_plan_fills_in_what_it_lacks(
+    client,
+    parts,
+    gateway,  # noqa: F811
+    body,
+    fails,
+    adds,
+):
+    """No step before planning may keep an issue from planning: here each model call the issue builder makes first
+    fails, the completing one with an empty draft, for which completing.draft_fix raises its FixError."""
+    events, tracker, tasks = parts
+    sizer = client.sizer
+    gateway["answer"] = {"acceptance_checks": [], "paths": [], "testable_outcome": ""}
+    sizer.off, sizer.fail = False, fails == "sizing"
+    label = _label()
+    goal = _made(client, label)
+
+    ref = _joins(client, tracker, label, body=body)
+
+    assert (len(gateway["seen"]), len(sizer.calls)) == ((1, 0) if fails == "completing" else (0, 1)), "it was tried"
+    [run] = _planning(tasks, goal)
+    assert _plan_issues(goal) == [ref] and _goal(goal["id"])["plan_task_id"] == run["id"]
+    assert (_link(ref)["held_kind"], _link(ref)["held_reason"]) == ("after_plan", intake.HELD)
+    assert body in run["description"], "the run reads the issue as its author wrote it"
+
+    # A sweep while the run reads the issue pays for nothing more and writes nothing into it.
+    _sweep(client, goal)
+    assert len(gateway["seen"]) + len(sizer.calls) == 1 and tracker.issues[ref].body == body
+
+    _ends(events, run, [("issue_planned", {"ref": ref, "decision": "keep", "reason": "Ready.", **adds})])
+    _turn_of_plan(client, goal)
+    _approve(client, goal)
+
+    issue = tracker.issues[ref]
+    assert (issue.checks, issue.paths) == (["make test"], ["src/card.py"]), "the approved plan wrote what it lacked"
+    _sweep(client, goal)
+    assert ref in _work_tasks(tasks, goal)
 
 
 def test_a_plan_turn_while_the_intake_reads_its_issues_offers_no_approval_of_the_plan_before(
