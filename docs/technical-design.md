@@ -2860,8 +2860,8 @@ next pays for no draft and files no part twice:
 Once the issue's text changes, the builder splits it anew if no part was filed. If one was, the split stands as it was
 made, as a finished split does when its issue is edited.
 
-An earlier release held an issue it could not complete or size with the kind `gaps`. The next sweep replaces that hold
-with the one for a plan.
+An `issue_held` event of the kind `gaps` is an earlier release's, for an issue it could not complete or size. No issue
+is held so now, and Overview's activity says such an event with the kind's sentence in `said.HELD`.
 
 The planning run completed each issue its plan decided on, so the sweep only sizes one, with the builder's sizing
 step (`taking_in.sized`). A failed draft does not hold that sizing back. After a failed sizing the next one waits, as
