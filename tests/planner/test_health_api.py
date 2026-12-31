@@ -121,8 +121,9 @@ def test_the_current_selection_works_once_and_an_old_client_cannot_choose_for_it
     assert card["freshness"] == "active" and card["attention"] is False
     assert card["blocked"] == ["t-111111111111"]
     url = "/v1/sysadmin/health/sig-err/dismiss"
-    assert comparison.post(url, headers=ROOT, json={"for": "day"}).status_code == 409
-    body = {"for": "day", "reason": "The team is checking it.", "selection": card["selection"]}
+    dismissal = {"for": "day", "reason": "The team is checking it."}
+    assert comparison.post(url, headers=ROOT, json=dismissal).status_code == 409
+    body = {**dismissal, "selection": card["selection"]}
     assert comparison.post(url, headers=ROOT, json=body).status_code == 200
     assert comparison.post(url, headers=ROOT, json=body).status_code == 409
 
