@@ -21,6 +21,8 @@ READS = (
     "/v1/admin/pages",
     "/v1/admin/users",
     "/v1/admin/users/{id}/trust",
+    "/v1/conditions",
+    "/v1/conditions/everywhere",
     "/v1/config",
     "/v1/config/ai-models",
     "/v1/config/catalog",

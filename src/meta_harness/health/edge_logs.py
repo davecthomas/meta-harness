@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
-from meta_harness import console_links, environment, errors, remote, retrying
+from meta_harness import clients, environment, errors, remote, retrying
 from meta_harness.edge import logs, measurements, read_routes, slow
 
 ALLOWANCE = timedelta(minutes=5)
@@ -14,10 +14,6 @@ WEEK = timedelta(days=7)
 _HEX = re.compile("[0-9a-f]{32}")
 _CLOUD = re.compile("[a-z0-9-]{1,63}")
 _ROUTES = frozenset(read_routes.READS[: slow.MOST_PAGES])
-_AUDIT_ONLY = re.compile(
-    r'NOT\s+LOG_ID\("(?:cloud|external)audit\.googleapis\.com/(?:activity|system_event|access_transparency)"\)',
-    re.I,
-)
 
 
 class Excluded(errors.OutsideError):
@@ -37,17 +33,21 @@ class _Receipt:
 
 
 async def probe() -> str | None:
-    """Only a successful call through the console's public address can prove we saw our own request."""
-    origin = console_links.address()
-    if not origin:
-        return None
+    """Only a matched probe with a fresh sink check can bound an interval of complete traffic."""
     receipt = _Receipt()
+    client = clients.edge_probe(receipt)
+    if client is None:
+        return None
     try:
-        async with remote.connect("google cloud", each_try=receipt, timeout=10) as edge:
-            status, answer = await edge.answered("GET", f"{origin}/health")
+        async with client as edge:
+            status, answer = await edge.answered("GET", "/health")
     except (remote.Unreachable, remote.Refused):
         return None
-    if status == 200 and answer == {"status": "ok"} and _HEX.fullmatch(receipt.observation or ""):
+    if status != 200 or not isinstance(answer, dict) or answer.get("status") != "ok":
+        return None
+    if answer.get("logs_complete") is not True:
+        raise Excluded("Cloud Logging may have left out edge requests.")
+    if _HEX.fullmatch(receipt.observation or ""):
         return receipt.observation
     return None
 
@@ -126,16 +126,6 @@ def _record(entry: dict[str, Any], measured: bool, now: datetime) -> dict[str, A
     }
 
 
-def _complete(sink: dict[str, Any], bucket: str) -> bool:
-    """A probe cannot detect a sink that silently samples traffic. Accept only the default audit exclusions."""
-    return (
-        sink.get("destination") == f"logging.googleapis.com/{bucket}"
-        and not sink.get("disabled")
-        and all(item.get("disabled") is True for item in sink.get("exclusions", []))
-        and all(_AUDIT_ONLY.fullmatch(term.strip()) for term in re.split(r"\s+AND\s+", sink.get("filter", "")) if term)
-    )
-
-
 async def records(started: datetime, checked: datetime, now: datetime) -> list[dict[str, Any]]:
     """Read all pages, including empty ones. Re-read by start time at settlement and by receipt for late records."""
     project = environment.MH_PROJECT().strip()
@@ -157,9 +147,6 @@ async def records(started: datetime, checked: datetime, now: datetime) -> list[d
         token = await cloud.get(logs.METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
         _require(isinstance(token, dict) and re.fullmatch(r"[!-~]+", token.get("access_token", "")))
         auth = remote.bearer(token["access_token"])
-        sink = await cloud.get(f"https://logging.googleapis.com/v2/projects/{project}/sinks/_Default", headers=auth)
-        if not _complete(sink, bucket):
-            raise Excluded("Cloud Logging may have left out edge requests.")
         for view, measured in (("mh-edge-measurements", True), ("mh-edge-requests", False)):
             body: dict[str, Any] = {
                 "resourceNames": [f"{bucket}/views/{view}"],

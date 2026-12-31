@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from meta_harness import environment, errors
 
 if TYPE_CHECKING:
+    from meta_harness import remote
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
     from meta_harness.retrying import Policy
@@ -65,6 +66,17 @@ def key() -> str:
 def has_key() -> bool:
     """Whether this service can call the others: for work that goes without them when it cannot."""
     return bool(environment.MH_SERVICE_KEY().strip())
+
+
+def edge_probe(receipt: remote.EachTry) -> remote.Remote | None:
+    """Ask the public edge to check its log coverage without granting the planner access to project logs."""
+    from meta_harness import console_links, remote
+    from meta_harness.edge import log_coverage
+
+    origin = console_links.address()
+    if not origin or not has_key():
+        return None
+    return remote.connect("google cloud", origin, log_coverage.headers(key()), each_try=receipt, timeout=10)
 
 
 def planner(strict: bool = False) -> GoalsClient:

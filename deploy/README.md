@@ -93,6 +93,12 @@ bucket. Both cover every revision of `mh-edge` in the deployment's region.
 label. `mh-edge-requests` shows Cloud Run's request logs. Those can include
 private URLs. Keep raw entries out of reports and tickets.
 
+Every two minutes the planner sends a signed probe to `/health`. The edge
+uses its existing Logs Viewer role to check the `_Default` sink. It returns
+only whether the sink keeps both feeds. A missing check, sampling or an
+exclusion breaks coverage. The VM needs no project-wide access to logs
+or sink settings.
+
 Each minute the planner writes `custom.googleapis.com/muxxy/health` with
 its VM account. The `indicator` label names `pass_age_seconds`,
 `reader_age_seconds` or `delivery_ok`. A negative age means unknown.

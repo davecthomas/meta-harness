@@ -10,7 +10,7 @@ import psycopg
 import pytest
 
 from meta_harness import errors, migrations, remote
-from meta_harness.edge import logs, measurements, slow
+from meta_harness.edge import log_coverage, logs, measurements, slow
 from meta_harness.health import edge_collection as edge
 from meta_harness.health import edge_logs
 
@@ -20,6 +20,7 @@ MINUTE = timedelta(minutes=1)
 END = START + 67 * MINUTE
 TASKS = "/v1/tasks/{id}"
 BUCKET = "projects/test-project/locations/global/buckets/_Default"
+KEY = "test-service-key-for-log-coverage"
 
 
 class Clock(datetime):
@@ -80,7 +81,7 @@ class Feeds:
         self.probes = 0
         self.denied = False
         self.lost = False
-        self.sink: dict[str, Any] = {"destination": f"logging.googleapis.com/{BUCKET}"}
+        self.health: dict[str, Any] = {"status": "ok", "logs_complete": True}
         self.events: list[dict[str, Any]] = []
 
     def add(self, *pairs: tuple[dict[str, Any], dict[str, Any]]) -> None:
@@ -90,16 +91,15 @@ class Feeds:
     def answer(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) == "https://edge.test/health":
             assert "Authorization" not in request.headers
+            assert KEY not in request.headers[log_coverage.HEADER]
             self.probes += 1
             measured, platform = pair(1000 + self.probes, Clock.at, "/health")
             self.add((measured, platform))
             headers = {measurements.PROBE_HEADER: measured["jsonPayload"]["observation_id"]}
-            return httpx.Response(200, json={"status": "ok"}, headers=headers)
+            return httpx.Response(200, json=self.health, headers=headers)
         if str(request.url) == logs.METADATA_TOKEN:
             return httpx.Response(200, json={"access_token": "fake"})
         assert request.headers["Authorization"] == "Bearer fake"
-        if request.url.path.endswith("/sinks/_Default"):
-            return httpx.Response(200, json=self.sink)
         assert str(request.url) == logs.ENTRIES_LIST
         page = json.loads(request.content)
         self.pages.append(page)
@@ -132,6 +132,7 @@ def feeds(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Feeds:
         "planner.health_edge_minute, planner.health_edge_pending, planner.health_deploy"
     )
     monkeypatch.setenv("MH_PROJECT", "test-project")
+    monkeypatch.setenv("MH_SERVICE_KEY", KEY)
     monkeypatch.setenv("MH_CONSOLE_ORIGIN", "https://edge.test")
     monkeypatch.setattr(edge, "datetime", Clock)
     Clock.at = START
@@ -373,14 +374,20 @@ async def test_a_failed_second_page_cannot_advance_either_clock(conn: psycopg.Co
     assert edge.coverage(conn, Clock.at) is True
 
 
-@pytest.mark.parametrize("change", [{"filter": "sample(insertId, 0.5)"}, {"exclusions": [{"filter": "x"}]}])
-async def test_sink_sampling_and_exclusions_are_not_idle(
-    conn: psycopg.Connection, history: Feeds, change: dict[str, Any]
+@pytest.mark.parametrize("answer", [{}, {"logs_complete": False}, {"logs_complete": 1}])
+async def test_missing_or_failed_sink_check_breaks_previous_coverage(
+    conn: psycopg.Connection, history: Feeds, answer: dict[str, Any]
 ) -> None:
-    history.sink.update(change)
-    with pytest.raises(errors.OutsideError):
+    await edge.collect(history)
+    assert edge.coverage(conn, END) is True
+    Clock.at += MINUTE
+    history.health = {"status": "ok", **answer}
+    with pytest.raises(edge_logs.Excluded):
         await edge.collect(history)
-    assert edge.coverage(conn, END) is False
+    assert edge.coverage(conn, Clock.at) is False
+    Clock.at += MINUTE
+    await edge.collect(history)
+    assert edge.coverage(conn, Clock.at) is False
 
 
 @pytest.mark.parametrize(

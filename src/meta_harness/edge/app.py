@@ -74,7 +74,7 @@ from starlette.background import BackgroundTask
 
 from meta_harness import access_levels, auth, console_links, fallback, said, spoken
 from meta_harness import __version__, remote, retrying
-from meta_harness.edge import added_servers, measurements
+from meta_harness.edge import added_servers, log_coverage, measurements
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.slow import SlowReads
 from meta_harness.edge.logs import (
@@ -711,8 +711,9 @@ def create_app(
     @app.get(
         "/health", openapi_extra=spoken.route(spoken.Unspoken("Only probes call it, to see that the edge answers."))
     )
-    def health() -> dict:
-        return {"status": "ok"}
+    async def health(request: Request) -> dict:
+        complete = await log_coverage.check(request.headers.get(log_coverage.HEADER, ""), key, logs_transport)
+        return {"status": "ok"} if complete is None else {"status": "ok", "logs_complete": complete}
 
     @app.get("/v1/me", openapi_extra=_unspoken(NO_EDGE_CLIENT))
     def me(request: Request) -> Response:
