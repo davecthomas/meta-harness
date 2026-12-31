@@ -113,7 +113,7 @@ LINK_COLUMNS = (
     # What the planner last told the issue's tracker about its task (tracker_progress.py).
     "progress, "
     # The reason the planner last gave the issue's tracker for not starting it (tracker_replies.py).
-    "replied, "
+    "replied, replied_hold, "
     # When an approved plan, or an operator after it, took the issue into the goal, and what the plan says it
     # waits on beside what its own text names.
     "planned_at, plan_depends_on, "
@@ -1327,9 +1327,12 @@ def repos_of_earlier(conn: psycopg.Connection, prefix: str, titles: int = 3) -> 
     return [{"repo": repo, "issues": count, "latest_titles": list(latest or [])} for repo, count, latest in rows]
 
 
-def set_link_replied(conn: psycopg.Connection, ref: str, reason: str) -> None:
-    """Note the reason the issue's tracker was last given for the issue not being started."""
-    conn.execute("UPDATE planner.issue_link SET replied = %s WHERE ref = %s", (reason, ref))
+def set_link_replied(conn: psycopg.Connection, ref: str, reason: str, hold: str = "") -> None:
+    """Note the reason the issue's tracker was last given for the issue not being started, and the kind of hold it was
+    given for, "" when nothing held the issue."""
+    conn.execute(
+        "UPDATE planner.issue_link SET replied = %s, replied_hold = %s WHERE ref = %s", (reason, hold or None, ref)
+    )
 
 
 def set_link_closing_said(conn: psycopg.Connection, ref: str, said: str) -> None:

@@ -2002,6 +2002,11 @@ def served(
     }
 
 
+def first(line: str) -> str:
+    """The first sentence of a line, with its stop (`sentences`); "" for a line with none."""
+    return next(iter(sentences(line)), "")
+
+
 # What a person reads for each kind of hold on an issue (supervisor/failures.py HOLDS): why it has not started, and
 # what lifts it (planner/actions.py LIFTS). The hold's recorded reason names authors, paths and errors for the log,
 # and is served only as `raw`, which a page shows under Details. tests/planner/test_lifts.py fails a hold missing here.

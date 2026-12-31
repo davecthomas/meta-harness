@@ -24,7 +24,7 @@ of that hold a plan finds, and what a person's change to the goal's repos does f
   them. When a person changes the goal's repos, `lift_person_holds` lifts the hold of each such open issue with no
   task that is not dropped or split and is in a repo the goal still has. The next plan or intake decides on the
   issue again, and holds it again if it still finds a person's step (planning.py). An issue in a removed repo
-  that the person chose to keep stays held. `lift_person_hold` lifts one issue, for a card's button.
+  that the person chose to keep stays held. `lift_person_hold` lifts one.
 
 Muxxy never guesses where work runs: `place` moves an issue only when one repo is left.
 """

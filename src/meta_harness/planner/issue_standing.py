@@ -253,12 +253,12 @@ def why_held(link: dict[str, Any], standing: Standing) -> str:
     if not (link.get("held_reason") or link.get("refused_reason")):
         return ""
     said = _held(MUXXY, link).said if standing.mover == MUXXY else standing.said
-    return next(iter(plain_words.sentences(said["text"])), "")
+    return plain_words.first(said["text"])
 
 
 def _line(text: str) -> str:
     """The first sentence of a text without its stop, as a card's line and a graph node's say it."""
-    return next(iter(plain_words.sentences(text)), "").rstrip(".")
+    return plain_words.first(text).rstrip(".")
 
 
 def with_tries(links: list[dict[str, Any]]) -> list[dict[str, Any]]:

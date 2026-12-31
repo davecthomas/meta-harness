@@ -163,7 +163,7 @@ def cause(each: Still) -> tuple[str, bool]:
         return steps[""], True
     if task.get("status") == "closed":
         return steps["done"], False
-    return next(iter(plain_words.sentences(board.waits_said(task))), steps[""]), True
+    return plain_words.first(board.waits_said(task)) or steps[""], True
 
 
 def _need(goal: dict[str, Any], each: Still) -> dict[str, Any]:

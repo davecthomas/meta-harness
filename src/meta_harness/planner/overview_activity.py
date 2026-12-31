@@ -10,9 +10,10 @@ from fastapi import Depends, FastAPI, Query
 from psycopg.rows import dict_row
 
 from meta_harness import code_hosts, db, shown, spend, spoken
+from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.events.client import Events
-from meta_harness.planner import goal_types, store, user_activity
+from meta_harness.planner import goal_types, plan_holds, store, user_activity
 from meta_harness.tasks import performance
 from meta_harness.tasks import store as task_store
 from meta_harness.trackers import refs
@@ -53,12 +54,16 @@ ISSUES = {
     "issue_reopened": "Issue reopened: ",
     "issue_split": "Muxxy split ",
 }
+# What holds an issue or moves nothing on it, after its name (_stands).
+STANDS = ("issue_held", "issue_released", "issue_stuck", "issue_planned_again", "issue_unstuck")
+# The holds of an issue whose parts do its work: `issue_split` has said so.
+SPLIT_HOLDS = ("split", "by_plan")
 GOALS = {
     "goal_created": "Goal created: ",
     "goal_met": "Goal met: ",
     "plan_approved": "Plan approved for ",
 }
-EVENT_TYPES = (*PULLS, *TASKS, *ISSUES, *GOALS, "task_status_changed", "goal_watch_set")
+EVENT_TYPES = (*PULLS, *TASKS, *ISSUES, *STANDS, *GOALS, "task_status_changed", "goal_watch_set")
 
 
 def _when(event: Row) -> datetime | None:
@@ -178,6 +183,25 @@ def _goal_action(kind: str, payload: Row, goal: Row) -> tuple[str, str]:
     return kind, GOALS[kind]
 
 
+def _stands(kind: str, payload: Row, issue: Link, goal: Row) -> list[Part]:
+    """What holds an issue now, whether nothing moves it, and what Muxxy did about that (stuck.py). A hold is said in the
+    words its card has (said.HELD): one for a plan, in a goal whose issues Muxxy plans itself, says that it does."""
+    if kind == "issue_held":
+        hold = payload["held_kind"]
+        planning = hold == plan_holds.UNPLANNED and goal_types.takes_in(goal)
+        why = plain_words.first(plain_words.held_text(hold, watching=planning, cause=payload.get("held_cause")))
+        return [issue, f" is on hold: {why}" if why else " is on hold."]
+    if kind == "issue_released":
+        return [issue, " is no longer on hold."]
+    if kind == "issue_stuck":
+        return [issue, f" is stuck: {payload['cause']}"]
+    if kind == "issue_unstuck":
+        return [issue, " is no longer stuck."]
+    if payload["started"]:
+        return ["Muxxy is planning ", issue, " again."]
+    return ["Muxxy tried to plan ", issue, " again, but no planning run started."]
+
+
 def _item(event: Row, records: Records) -> Row | None:
     """Keep only resolved subjects. A task's current PR never replaces the one named by a past event."""
     kind, payload = event["event_type"], event["payload"]
@@ -208,6 +232,11 @@ def _item(event: Row, records: Records) -> Row | None:
         action, words = STATUS[payload["to"]] if kind == "task_status_changed" else TASKS[kind]
         line = ["Task ", task_link, words]
         context = _joined((issue, pull, goal_link))
+    elif kind in STANDS:
+        if not issue or payload.get("held_kind") in SPLIT_HOLDS:
+            return None
+        action, line = kind, _stands(kind, payload, issue, goal)
+        context = _joined((task_link, pull, goal_link))
     elif kind in ISSUES:
         if not issue:
             return None

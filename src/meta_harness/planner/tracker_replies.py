@@ -3,9 +3,11 @@
 A person hands an issue over where they work: they give it the goal's label, or assign it to the meta-harness's
 account. When the issue is then held or refused, nothing in the tracker says so, and the person waits on work
 that is not coming. So each sweep comments on each of the goal's open issues that has no task and a reason for
-it (`held_reason`, else `refused_reason`), with the reason and what to do. It comments once for each reason: the
-reason last given is kept (`issue_link.replied`), so a sweep that finds the same reason writes nothing, and a
-comment that failed is tried again by the next sweep. Every tracker is told, GitHub too: a held issue shows
+it (`held_reason`, else `refused_reason`), with the reason and what to do. It comments once for each kind of hold
+(supervisor/failures.py HOLDS) and once for each reason an issue was refused for. The kind and the reason last given
+are kept (`issue_link.replied_hold`, `replied`), so a sweep that finds the same one writes nothing: a new try, a new
+time or a new count in the reason of the same hold is no news to the tracker. A comment that failed is tried again by
+the next sweep. Every tracker is told, GitHub too: a held issue shows
 nothing there either, so the comment is not a progress update and the router does not skip it. The reason is
 kept only after the tracker took the comment, and is kept with POSTED. A reason kept without it, by a version
 that saved it while the router skipped the comment, is posted once more where the router skips progress.
@@ -18,6 +20,7 @@ from meta_harness import outbound
 from meta_harness import db
 from meta_harness.planner import person_steps, store
 from meta_harness.run_service.provenance import COMMENT, Provenance
+from meta_harness.supervisor import failures
 from meta_harness.trackers.base import Tracker, TrackerError, post_decision
 
 log = logging.getLogger(__name__)
@@ -33,9 +36,11 @@ def _skips_progress(tracker: Tracker, ref: str) -> bool:
 
 
 def _done(tracker: Tracker, link: dict, reason: str) -> bool:
-    """Whether the reason was already posted."""
+    """Whether the tracker was already told: of this kind of hold, whatever its reason says now, or of this reason."""
     replied = link.get("replied")
     if replied == reason + POSTED:
+        return True
+    if (hold := failures.hold_of(link)) and link.get("replied_hold") == hold:
         return True
     return replied == reason and not _skips_progress(tracker, link["ref"])
 
@@ -86,7 +91,7 @@ async def write(goal: dict, tracker: Tracker, errors: list[str]) -> list[str]:
                 extra={"problem": "defect"},
             )
             continue
-        await asyncio.to_thread(_save, link["ref"], reason + POSTED)
+        await asyncio.to_thread(_save, link["ref"], reason + POSTED, failures.hold_of(link))
         written.append(link["ref"])
     return written
 
@@ -96,6 +101,6 @@ def _links(goal_id: str) -> list[dict]:
         return store.links(conn, goal_id)
 
 
-def _save(ref: str, reason: str) -> None:
+def _save(ref: str, reason: str, hold: str) -> None:
     with db.session(autocommit=True) as conn:
-        store.set_link_replied(conn, ref, reason)
+        store.set_link_replied(conn, ref, reason, hold)

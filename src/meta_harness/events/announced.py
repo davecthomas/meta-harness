@@ -104,6 +104,8 @@ FIELDS = (
             "planner/plan_holds.py:_lift",
             "planner/plan_holds.py:hold",
             "planner/plan_holds.py:restore",
+            "planner/plan_issue_again.py:free",
+            "planner/plan_issue_again.py:put_back",
             "planner/store.py:_add_ref",
             "planner/store.py:hold_for_repo",
             "planner/store.py:place_link",
