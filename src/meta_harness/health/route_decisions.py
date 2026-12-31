@@ -19,6 +19,7 @@ def _advance(
             previous.end,
             last_known=previous.last_known if previous.status == "unknown" else previous,
         )
+    original = previous
     if now < evidence.valid_until:
         if previous and previous.status == "unknown" and previous.pending is None:
             # An unknown boundary never counted the minutes that arrived while the feed was missing.
@@ -34,7 +35,8 @@ def _advance(
         )
         for end in ends:
             previous = policy.decide(replace(evidence, end=end, settled=False), previous, limits, now)
-    return policy.decide(evidence, previous, limits, now)
+    # A gap with no last-known incident still needs to finish on a covered, healthy window.
+    return policy.decide(evidence, previous or original, limits, now)
 
 
 def evaluate(
@@ -48,8 +50,12 @@ def evaluate(
     if not prior and not any(m.slow for m in recent.minutes) and not any(m.slow for m in settled.minutes):
         # A missing feed has its own warning. Do not create an unknown episode for every fast route.
         return None, None, False
-    confirmed = _advance(settled, prior.settled if prior else None, limits, now)
     previous = prior.decision if prior else None
+    baseline = prior.settled if prior else None
+    if baseline is None and previous and previous.status == "unknown" and previous.last_known is None:
+        # Nothing settled before the first gap. Never carry a provisional failure into the settled sample.
+        baseline = policy.Decision(limits.version, "unknown", "coverage", settled.end)
+    confirmed = _advance(settled, baseline, limits, now)
     if confirmed and confirmed.status == "expired":
         # A newer observation vetoes the earlier all-clear, even if it is still below the active threshold.
         newer = any(confirmed.end <= m.start < recent.end and (m.slow or m.failures) for m in recent.minutes)

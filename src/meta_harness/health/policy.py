@@ -289,6 +289,7 @@ def _route(
     ):
         raise errors.Fault("The route measurements are out of order.")
     pending = previous.pending if previous else None
+    initial = previous is None
     if previous and previous.status == "unknown":
         previous = previous.last_known
     if as_of >= evidence.valid_until:
@@ -316,9 +317,16 @@ def _route(
         and sample.last_slow >= end - timedelta(minutes=1)
         and (previous is None or previous.end < end)
     )
-    if previous is None and not fresh and pending is None:
+    if initial and not fresh and pending is None:
         return None
-    if previous and previous.status == "expired" and not fresh and pending is None:
+    if (
+        previous
+        and previous.status == "expired"
+        and not fresh
+        and pending is None
+        and evidence.available
+        and not sample.failures
+    ):
         return previous
     prior_repeat = previous.repeat if previous else None
     repeat = end if fresh and _qualifies(evidence, policy, end) else None
@@ -354,7 +362,7 @@ def _route(
         return replace(
             result, status="unknown", reason="availability", last_known=previous, pending=end if fresh else pending
         )
-    if evidence.settled and evidence.available:
+    if evidence.settled and evidence.available and not sample.failures:
         clean = _covered(evidence, policy.window, policy)
         if clean and not clean.slow and not clean.failures and clean.reads >= policy.recovery_reads:
             return replace(result, status="expired", reason="recovered", reset=end)

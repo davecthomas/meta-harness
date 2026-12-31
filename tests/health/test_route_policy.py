@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from meta_harness import errors
-from meta_harness.health import decisions, deploys, latency, policy, route_decisions, rules
+from meta_harness.health import decisions, deploys, latency, policy, route_decisions, rules, service
 
 END = datetime(2026, 12, 24, 12, tzinfo=UTC)
 MINUTE = timedelta(minutes=1)
@@ -55,6 +55,40 @@ def test_edge_gap_warns_once_and_replays_slow_minutes_received_during_the_gap() 
     recovered = replace(delayed, end=END + MINUTE, valid_until=END + 2 * MINUTE, available=True)
     active, _, _ = route_decisions.evaluate(recovered, recovered, prior, END + MINUTE)
     assert active is not None and active.status == "active" and active.priority == rules.NORMAL
+
+
+def test_fast_traffic_clears_a_first_gap_instead_of_recreating_unknown_forever() -> None:
+    gap = policy.Decision(1, "unknown", "coverage", END - MINUTE)
+    prior = decisions.result("GET /v1/needs", "edge", "latency", gap, None, END, END, row={}, filing="off")
+    healthy = replace(ROUTE, minutes=(FAST,))
+    inputs = service.Inputs({}, {}, END, True, True, {"/v1/needs": (replace(healthy, settled=False), healthy)})
+    [current] = service.evaluate(inputs, {prior.key: prior}, rules.Lines(), "off", END)
+    assert (current.decision.status, current.decision.reason) == ("expired", "recovered")
+    assert current.step == decisions.Step()
+
+
+@pytest.mark.parametrize(("available", "status"), [(False, "watching"), (None, "unknown")])
+def test_newer_availability_failure_vetoes_settled_recovery_without_a_slow_read(
+    available: bool | None, status: str
+) -> None:
+    watching = policy.decide(ROUTE, None, DEFAULTS, END)
+    prior = decisions.result(
+        "GET /v1/needs", "edge", "latency", watching, None, END, END + MINUTE, row={}, filing="off", settled=watching
+    )
+    end = END + 6 * HOUR
+    fast = latency.Minute(end - MINUTE, 10)
+    settled = replace(ROUTE, minutes=(fast,), end=end, valid_until=end + 2 * MINUTE)
+    recent = replace(
+        settled,
+        minutes=(fast, latency.Minute(end, 0, failures=50)),
+        end=end + MINUTE,
+        settled=False,
+        available=available,
+    )
+    current, confirmed, eligible = route_decisions.evaluate(recent, settled, prior, recent.end)
+    assert confirmed and confirmed.status == "expired"
+    assert current and current.status == status and current.priority is None and not eligible
+    assert policy.decide(recent, confirmed, DEFAULTS, recent.end).status == status
 
 
 def test_ten_percent_is_inclusive_and_aging_fast_reads_cannot_promote() -> None:
