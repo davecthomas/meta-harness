@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from meta_harness import db
-from meta_harness.planner import actions, intake, needs, planning, store, stuck
+from meta_harness.planner import actions, intake, issue_standing, needs, planning, store, stuck
 
 from .test_intake import _approve, _ends, _goal, _joins, _link, _made, _planning, _sweep, _turn_of_plan, _work_tasks
 from .test_intake import budgets_stop, client, parts, yolo_offered  # noqa: F401
@@ -131,22 +131,25 @@ def test_muxxy_plans_a_stuck_issue_again_once_and_asks_only_after(client, parts,
     assert len(plan.asked) == 1, "one try, however long it stays stuck"
 
 
-def test_a_second_planner_does_not_take_the_step_too(client, parts, waiting):
-    """A deploy runs two planners side by side for a few seconds: the second looks while the first takes the step."""
+def test_two_planners_that_read_at_once_log_it_once_and_take_one_step(client, parts, waiting, monkeypatch, caplog):
+    """A deploy runs two planners side by side for a few seconds: the second looks once the first has read the goal's
+    issues, and before the first records anything."""
     goal, ref = waiting
     events, _, tasks = parts
-    second = Plans()
-
-    class First(Plans):
-        async def __call__(self, goal_id: str, ref: str, who: str) -> dict[str, Any]:
-            await stuck.look(goal_id, tasks, events, second, LATER)
-            return await super().__call__(goal_id, ref, who)
-
-    first = First()
+    first, read, taken = Plans(), issue_standing.read, []
     _look(client, parts, goal, AT, first)
+
+    def with_a_second_planner(*args: Any) -> issue_standing.Records:
+        found = read(*args)
+        monkeypatch.setattr(issue_standing, "read", read)
+        taken.append(stuck._mark(goal["id"], tasks, events, LATER))
+        return found
+
+    monkeypatch.setattr(issue_standing, "read", with_a_second_planner)
     _look(client, parts, goal, LATER, first)
 
-    assert (first.asked, second.asked) == ([(ref, "planner")], [])
+    assert (taken, first.asked) == ([ref], []), "the second took the step, so the first does not"
+    assert len(_logged(caplog)) == 1 and [kind for kind, _ in _said(events)] == ["issue_stuck"]
 
 
 def test_a_goal_that_asks_its_owner_is_asked_at_once_and_muxxy_plans_nothing(client, parts, waiting):
