@@ -3,10 +3,14 @@
 import { TicketText } from "../../components/TicketText";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { Anchor, Modal, Stack, Text } from "@mantine/core";
-import { Link } from "react-router-dom";
-import { refLabel, type IssueProgress } from "../../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { api, refLabel, type IssueProgress } from "../../api";
+import { ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { IssueLink } from "../../components/ui";
+import { useData } from "../../data";
+import type { MovedIssue } from "./api";
+import { ISSUE_PARAM } from "./issueAddress";
 
 // What a box opens is the planner's rule, served as `opens` on each issue (planner/board.py): its task, its
 // parts, or why it has no task yet. The Board, the Graph and the Table read that field and nothing else.
@@ -20,9 +24,10 @@ export type Opener = {
 const NONE: Opener = { show: () => undefined, of: () => undefined };
 const Opens = createContext<Opener>(NONE);
 
-// The panel for an issue whose box opens no task: the parts of a split issue, or why it waits.
-function Panel({ issue, by, onClose }: { issue: IssueProgress; by: (ref: string) => IssueProgress | undefined; onClose: () => void }) {
+// A direct link opens the issue itself even when its card would open a task.
+function Panel({ issue, by, onClose, linked = false }: { issue: IssueProgress; by: Opener["of"]; onClose: () => void; linked?: boolean }) {
   const opens = issue.opens;
+  const task = opensTask(issue);
   const name = (ref: string) => by(ref)?.title || refLabel(ref);
   const inPlace = `Muxxy works on these parts in place of ${refLabel(issue.ref)}.`;
   return (
@@ -30,8 +35,15 @@ function Panel({ issue, by, onClose }: { issue: IssueProgress; by: (ref: string)
       opened
       onClose={onClose}
       transitionProps={{ duration: 0 }}
-      title={opens?.kind === "parts" ? `The parts of ${refLabel(issue.ref)}` : `${refLabel(issue.ref)} has no task yet`}
+      title={linked ? refLabel(issue.ref) : opens?.kind === "parts" ? `The parts of ${refLabel(issue.ref)}` : `${refLabel(issue.ref)} has no task yet`}
     >
+      {linked && (
+        <Stack gap="xs" mb="sm" style={{ overflowWrap: "anywhere" }}>
+          {issue.title && <Text fw={600}>{issue.title}</Text>}
+          <Text size="sm">{issue.ref} · {issue.tracker_status || issue.state}</Text>
+          {task && <Anchor component={Link} to={task} size="sm">Open task</Anchor>}
+        </Stack>
+      )}
       {opens?.kind === "parts" ? (
         <Stack gap="xs" data-testid="opens-parts">
           <Text size="sm"><TicketText>{inPlace}</TicketText></Text>
@@ -59,6 +71,36 @@ function Panel({ issue, by, onClose }: { issue: IssueProgress; by: (ref: string)
           )}
         </Stack>
       ) : null}
+    </Modal>
+  );
+}
+
+// Look up the exact ref in all the goal's issues, including ones off the current page or without a card.
+// The address owns the selection, so Back, a reload and a late answer all show the same issue.
+export function LinkedIssue({ goalId, byRef, moved, error }: {
+  goalId: string;
+  byRef: ReadonlyMap<string, IssueProgress> | null;
+  moved: MovedIssue[];
+  error: string | null;
+}) {
+  const [search, setSearch] = useSearchParams();
+  const ref = search.get("tab") === "work" && search.get(ISSUE_PARAM);
+  const issue = ref && byRef?.get(ref);
+  const removed = useData(ref && byRef && !issue ? api.removedIssues(goalId) : null);
+  if (!ref) return null;
+  const close = () => {
+    const next = new URLSearchParams(search);
+    next.delete(ISSUE_PARAM);
+    setSearch(next, { replace: true });
+  };
+  if (issue) return <Panel linked issue={issue} by={(key) => byRef?.get(key)} onClose={close} />;
+  const past = moved.find((row) => row.ref === ref) ?? removed.data?.find((row) => row.ref === ref);
+  const failed = removed.error || error;
+  if (!past && !failed && !removed.data) return null;
+  return (
+    <Modal opened onClose={close} transitionProps={{ duration: 0 }} title={past ? refLabel(past.ref) : "Issue"}>
+      {past?.title && <Text fw={600}>{past.title}</Text>}
+      {failed && !past ? <ReadFailed what="this issue" error={failed} more={removed.more} /> : <Text size="sm">This issue is no longer in this goal.</Text>}
     </Modal>
   );
 }

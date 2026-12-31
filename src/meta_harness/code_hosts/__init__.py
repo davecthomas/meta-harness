@@ -59,6 +59,7 @@ if TYPE_CHECKING:
         reader as reader,
         branch_at as branch_at,
         pr_number as pr_number,
+        pull_key as pull_key,
         file_url as file_url,
         JOB_LOGS_MOST as JOB_LOGS_MOST,
         checks_state as checks_state,

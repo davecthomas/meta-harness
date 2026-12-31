@@ -264,7 +264,7 @@ def test_every_place_that_says_what_needs_the_operator_reads_the_one_list():
     rules = re.findall(r"\b(?:status|waiting_on|budget_state)\s*===|standing\??\.(?:owner|state)", shared)
     assert rules == [], f"needsYou.ts works something out for itself: {rules}"
     # Each page that lists or counts what needs the operator takes it from that copy.
-    for page in ("features/overview/Overview.tsx", "components/Inbox.tsx", "features/overview/WorkReport.tsx"):
+    for page in ("features/overview/Overview.tsx", "components/Inbox.tsx", "features/goals/GoalPage.tsx"):
         assert "needsYou" in (console / page).read_text(), page
     readers = [p for p in console.rglob("*.ts*") if ".test." not in p.name and '"/v1/needs"' in p.read_text()]
     assert [p.relative_to(console).as_posix() for p in readers] == ["features/overview/api.ts"], (

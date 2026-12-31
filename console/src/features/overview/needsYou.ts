@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import { api, type Goal, type Task } from "../../api";
 import { forget, readNow, useData } from "../../data";
+import { number } from "../../display";
 import type { Served } from "../../said";
 import { needLink, raisesGoalBudget, type Need } from "../goals/needActions";
 
 // What needs the operator, as one list with one count, decided in one place: the planner's GET /v1/needs
-// (planner/needs.py). The Overview's list and tile, the header's inbox and the buttons on the report's rows
+// (planner/needs.py). The Overview, the header's inbox and the goal's page
 // all read the one copy the store keeps (api.ts `needs`), so they never disagree and they change together. Nothing in the console
 // decides whether something needs the operator, or what is asked: it draws what the list says. The tasks
 // and goals are read beside it only to draw more about an item (a failure's diagnosis, a budget's figures).
@@ -121,10 +122,10 @@ export function newNeeds(items: NeedsYouItem[], seen: Set<string>): NeedsYouItem
 // The line under the count: what it is made of, by what each asks for, so it is never a bare number.
 export function needsYouNote(items: NeedsYouItem[] | null): string {
   if (items === null) return "";
-  if (!items.length) return "Nothing needs you.";
+  if (!items.length) return "All good here.";
   const counts = new Map<string, number>();
   for (const item of items) counts.set(item.action, (counts.get(item.action) ?? 0) + 1);
-  return `${[...counts].map(([action, n]) => `${n} to ${action.charAt(0).toLowerCase()}${action.slice(1)}`).join(", ")}.`;
+  return `${[...counts].map(([action, n]) => `${number(n)} to ${action.charAt(0).toLowerCase()}${action.slice(1)}`).join(", ")}.`;
 }
 
 // The list every page shares (data.ts): read once, and told to whoever is showing it.
@@ -191,12 +192,6 @@ export function useWaitingNeeds(): (need: Need, goalId: string) => string | unde
 export function useTaskLink(taskId: string): string | undefined {
   const { items } = useNeedsYou();
   return items?.find((i) => i.need.task_id === taskId)?.need.link;
-}
-
-// The outside system a goal waits on, when all the list holds about it is waiting. Undefined otherwise.
-export function useWaitingGoals(): (goalId: string) => string | undefined {
-  const { items, waiting } = useNeedsYou();
-  return (goalId) => (needsOfGoal(items, goalId).length ? undefined : waiting.find((w) => aboutGoal(w.need, goalId))?.system);
 }
 
 // What one goal needs now, from the shared list: the buttons for a row about it, wherever the row is.

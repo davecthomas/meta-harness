@@ -1,9 +1,11 @@
 """A goal's standing, from its current tasks and its needs (planner/goal_standing.py). These run without Postgres."""
 
+from unittest.mock import Mock
+
 import pytest
 
 from meta_harness import said
-from meta_harness.planner import goal_standing
+from meta_harness.planner import goal_standing, needs
 from meta_harness.planner.goal_standing import STATES
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.remedies import raise_limit
@@ -121,6 +123,73 @@ def test_a_goal_with_nothing_left_is_idle_and_a_task_not_looked_at_yet_counts_as
     assert all(
         goal_standing.of(s, [], list)["state"] in STATES for s in ("active", "paused", "planning", "stalled", "met")
     )
+
+
+@pytest.mark.parametrize(
+    "links",
+    [
+        [],
+        [{"ref": "mh:i-1", "state": "closed"}],
+        [{"ref": "mh:i-1", "state": "open", "split_into": ["mh:i-2"]}, {"ref": "mh:i-2", "state": "closed"}],
+    ],
+)
+def test_a_watch_between_issues_stays_open_without_a_need(links: list[dict]) -> None:
+    standing = goal_standing.of("active", [], list, watch_links=links)
+    assert standing["state"] == "watching" and standing["state"] in STATES
+    assert standing["said"]["text"] == "Watching for new issues."
+    assert standing["need"] is None and not standing["ask"]
+
+
+def test_a_watch_never_hides_a_need_or_hold() -> None:
+    assert goal_standing.of("active", [], lambda: [NEED], watch_links=[])["state"] == "needs_you"
+    held = goal_standing.of("active", [], list, left_to_sysadmin=lambda: needs.WORKFLOWS, watch_links=[])
+    assert held["state"] == "waits_sysadmin"
+    assert goal_standing.of("paused", [], _never, watch_links=[])["state"] == "held"
+    assert goal_standing.of("active", [_task("a", "failed", "operator")], list, watch_links=[])["state"] == "idle"
+
+
+WATCH = {"id": "g-1", "status": "active", "watch": {"since": "2026-12-01"}, "access": "read"}
+
+
+@pytest.mark.parametrize(
+    ("links", "expected"),
+    [
+        ([], "watching"),
+        ([{"ref": "mh:i-1", "state": "open", "task_id": None}], "idle"),
+        ([{"ref": "mh:i-1", "state": "open", "held_kind": "no_repo"}], "idle"),
+    ],
+)
+def test_a_watch_checks_even_untasked_issues_from_the_same_read_as_its_needs(
+    monkeypatch: pytest.MonkeyPatch, links: list[dict], expected: str
+) -> None:
+    rows = needs.GoalRows(links, None, [], True, None)
+    read = Mock(return_value=rows)
+    asked = Mock(return_value=[])
+    monkeypatch.setattr(needs, "goal_rows", read)
+    monkeypatch.setattr(needs, "of_goal", asked)
+    monkeypatch.setattr(needs, "left_to_sysadmin", Mock(return_value=""))
+
+    assert goal_standing.of_goal(WATCH, [], watch_interval=lambda: 300)["state"] == expected
+    read.assert_called_once_with(WATCH)
+    asked.assert_called_once_with(WATCH, [], rows=rows)
+
+
+@pytest.mark.parametrize(
+    ("change", "failed", "interval"),
+    [
+        ({"watch": {"stopped_at": "2026-12-02"}}, False, 300),
+        ({"intake_at": "2026-12-02"}, False, 300),
+        ({}, True, 300),
+        ({}, False, 0),
+    ],
+)
+def test_a_watch_that_stopped_is_planning_or_failed_never_says_it_is_waiting_for_issues(
+    monkeypatch: pytest.MonkeyPatch, change: dict, failed: bool, interval: float
+) -> None:
+    monkeypatch.setattr(needs, "of_goal", Mock(return_value=[]))
+    monkeypatch.setattr(needs, "left_to_sysadmin", Mock(return_value=""))
+    standing = goal_standing.of_goal({**WATCH, **change}, [], sweep_failed=failed, watch_interval=lambda: interval)
+    assert standing["state"] == "idle"
 
 
 # The Task Manager's record of a task whose step it claims: a raise of a held task's limit, or a retry.

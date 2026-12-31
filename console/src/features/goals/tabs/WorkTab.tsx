@@ -21,7 +21,7 @@ import { HeldActions } from "../sizing";
 import { RemoveIssue } from "../RemoveIssue";
 import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
-import { IssueOpensProvider, opensPanel } from "../IssueOpens";
+import { IssueOpensProvider, LinkedIssue, opensPanel } from "../IssueOpens";
 import { originals } from "../splits";
 import { api, refLabel, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle } from "../../../components/ui";
@@ -87,6 +87,7 @@ export function WorkTab(props: GoalTabProps) {
   const keys = useMemo(() => [...issues.map((i) => i.ref), ...own.map((t) => t.ref)], [issues, own]);
   return (
     <>
+      <LinkedIssue goalId={goal.id} byRef={progress ? byRef : null} moved={moved} error={refreshError} />
       {waiting && (
         <>
           <SectionTitle>Open issues with this goal's label</SectionTitle>

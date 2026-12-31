@@ -609,7 +609,7 @@ const OLD = /Next steps|See its next steps|Suggest next steps|No next steps|from
 test("every place that said Next steps says What's left", () => {
   expect(Object.keys(sources).length).toBeGreaterThan(100);
   expect(Object.entries(sources).filter(([, text]) => OLD.test(text)).map(([file]) => file)).toEqual([]);
-  const naming = ["/src/features/goals/WhatsLeft.tsx", "/src/features/goals/goalCommands.ts", "/src/features/overview/WorkReport.tsx", "/src/features/performance/GoalCosts.tsx", "/src/features/help/topics.ts"];
+  const naming = ["/src/features/goals/WhatsLeft.tsx", "/src/features/goals/goalCommands.ts", "/src/features/overview/AskWork.tsx", "/src/features/performance/GoalCosts.tsx", "/src/features/help/topics.ts"];
   expect(naming.filter((file) => !/what's left/i.test(sources[file] ?? ""))).toEqual([]);
 });
 

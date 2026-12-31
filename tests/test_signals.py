@@ -42,18 +42,18 @@ def test_each_event_is_registered_and_in_one_row() -> None:
 
 
 def test_what_the_code_declares_and_no_row_says_is_found(monkeypatch: pytest.MonkeyPatch) -> None:
-    declared = [*signals.passes_declared().values(), Pass("harvest", ("run_finished",), "")]
-    assert signals.unmapped(declared) == ["run_finished, which wakes the harvest pass, is in no row of ROWS"]
-    monkeypatch.setitem(informs.BUILDERS, "user_invited", lambda payload, problem: None)
-    kind = replace(notices.KINDS[notices.TRUSTED], event="task_created")
+    declared = [*signals.passes_declared().values(), Pass("harvest", ("unmapped_run",), "")]
+    assert signals.unmapped(declared) == ["unmapped_run, which wakes the harvest pass, is in no row of ROWS"]
+    monkeypatch.setitem(informs.BUILDERS, "unmapped_invite", lambda payload, problem: None)
+    kind = replace(notices.KINDS[notices.TRUSTED], event="unmapped_task")
     monkeypatch.setitem(notices.KINDS, "new_kind", kind)
     found = signals.unmapped(signals.passes_declared().values())
     assert found == [
-        "user_invited, which tells every sysadmin, is in no row of ROWS",
-        "task_created, which brings the new_kind notice, is in no row of ROWS",
+        "unmapped_invite, which tells every sysadmin, is in no row of ROWS",
+        "unmapped_task, which brings the new_kind notice, is in no row of ROWS",
         "the new_kind notice has no words in NOTICES",
     ]
-    with pytest.raises(NotMapped, match="user_invited"):
+    with pytest.raises(NotMapped, match="unmapped_invite"):
         signals.table()
 
 

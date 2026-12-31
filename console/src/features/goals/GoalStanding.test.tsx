@@ -2,12 +2,12 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { GoalStanding as Standing, Stage } from "../../api";
+import type { Goal, GoalStanding as Standing, Stage } from "../../api";
 import { forget } from "../../data";
 import { OPEN_NEED, type Need, type NeedAction } from "./needActions";
 import { saysOnce } from "../../saysOnce";
 import { theme } from "../../theme";
-import { GoalStanding } from "./GoalStanding";
+import { GoalStanding, GoalStatusLine } from "./GoalStanding";
 
 afterEach(() => {
   cleanup();
@@ -144,6 +144,27 @@ test("a goal that is moving, held or done shows nothing", () => {
   }
   show(null);
   expect(screen.queryByTestId("goal-standing")).toBeNull();
+});
+
+test("the watch banner and the status line show the same planner sentence", () => {
+  const standing = standingOf("watching", "watching for new issues", "", null);
+  show(standing);
+  render(<MantineProvider theme={theme}><GoalStatusLine goal={{ standing } as Goal} /></MantineProvider>);
+  expect(screen.getAllByText("Watching for new issues.")).toHaveLength(2);
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("the status line offers no action even for a named need", () => {
+  const standing = { ...standingOf("needs_you", "the plan is ready", "", "plan"), need: { action: "approve_plan", key: "approve_plan:g-1" } };
+  render(<MantineProvider theme={theme}><GoalStatusLine goal={{ standing } as Goal} /></MantineProvider>);
+  expect(screen.getByText("The plan is ready.")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("a missing standing never turns into a guess from the watch", () => {
+  const goal: Partial<Goal> = { status: "active", watch: { repos: [], since: "2026-12-01", stopped_at: null }, standing: null };
+  render(<GoalStatusLine goal={goal as Goal} />);
+  expect(screen.getByText("Status unavailable.")).toBeTruthy();
 });
 
 test("a fix that waits for its merge says so at the top, with the one button that merges it", async () => {

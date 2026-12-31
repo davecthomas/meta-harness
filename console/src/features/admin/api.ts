@@ -730,7 +730,7 @@ export const adminApi = {
   userStats: () => read<UserStatsAnswer>("/v1/sysadmin/users", { on: ["users", "account", "goal", "task", "spend"] }),
   // How each user's use of Muxxy goes over time, dated in the viewer's zone.
   userActivity: () =>
-    read<UserActivityAnswer>("/v1/sysadmin/users/activity" + query({ tz: viewerZone() }), { on: ["users", "goal", "task", "spend"] }, (found: UserActivityAnswer) => {
+    read<UserActivityAnswer>("/v1/sysadmin/users/activity" + query({ tz: viewerZone() }), { on: ["users", "goal", "task", "spend", "user_activity"] }, (found: UserActivityAnswer) => {
       // During a deploy, a planner from before this read answers with something else: a failed read, not a chart of nothing.
       if (!Array.isArray(found?.users) || !Array.isArray(found?.buckets) || !Array.isArray(found?.figures)) throw new ApiError(502, "Muxxy is being updated");
       return found;

@@ -150,7 +150,7 @@ from meta_harness.planner.tracker import Issue, Tracker
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_activities, base_failures
-from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
+from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload, record_creation
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.stop_steps import stops
 from meta_harness.stop_steps.checked import Seen
@@ -1423,6 +1423,14 @@ async def _refresh_one(
     result.unblocked.append(link["ref"])
 
 
+async def _watched_pull(host: code_hosts.CodeHost, events: Events, task: dict, repo: str, number: int) -> PullRequest:
+    """Recover missing creation history on a normal watch read, never on an Overview request."""
+    pull = await host.read_pull_request(repo, number)
+    if pull.created_at and pull.opening_task == task["id"]:
+        record_creation(events.emit, task["id"], pull.url, pull.created_at)
+    return pull
+
+
 async def _watch_pull_requests(
     goal: dict, tasks: TaskClient, events: Events, host: code_hosts.CodeHost, result: SweepResult
 ):
@@ -1441,7 +1449,7 @@ async def _watch_pull_requests(
             # A local repo's pull request is a file, with no code host to read it from.
             continue
         try:
-            pull = await host.read_pull_request(repo, number)
+            pull = await _watched_pull(host, events, task, repo, number)
             if pull.state in ("open", "draft"):
                 if await _record_checks(goal, task, pull, host, events):
                     await _keep_stand(task, pull, tasks)
@@ -1505,7 +1513,7 @@ async def _watch_canceled_pull_requests(
         except CodeHostError:
             continue
         try:
-            pull = await host.read_pull_request(repo, number)
+            pull = await _watched_pull(host, events, task, repo, number)
         except CodeHostError as err:
             result.errors.append(f"{task['id']}: {err}")
             continue

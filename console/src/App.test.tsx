@@ -526,28 +526,30 @@ test("an account change drops what the last person saw and typed, and the answer
   let identity = "one@example.com";
   const search = held(), send = held(), next = held();
   const asked: string[] = [];
-  const report = (headline: string) => ({ written: true, report: { headline, moving: [], not_moving: [], needs_you: [], spend: "", finished: "", goals: 1, written_at: "2026-01-01T00:00:00Z" } });
+  const activity = (text: string) => ({ items: [{ id: "e1", at: "2026-01-01T00:00:00Z", line: [text], context: [] }], more: false });
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url === "/v1/me") return respond({ identity });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
-    if (url.startsWith("/v1/overview/report")) return identity === "one@example.com" ? respond(report("Old headline")) : next.promise;
+    if (url.startsWith("/v1/overview/activity")) return identity === "one@example.com" ? respond(activity("Old activity")) : next.promise;
     if (url === "/v1/overview/ask") return send.promise;
     if (url === "/v1/search") return search.promise;
     return respond({}, 404);
   });
   renderAt("/");
-  await screen.findByText("Old headline");
-  fireEvent.change(screen.getByLabelText("Ask a question about the goals and tasks"), { target: { value: "Secret draft" } });
+  await screen.findByText("Old activity");
+  fireEvent.click(screen.getByRole("button", { name: "Ask about work" }));
+  fireEvent.change(await screen.findByLabelText("Ask a question about the goals and tasks"), { target: { value: "Secret draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Ask" }));
   // Both operations are still in flight when the identity changes.
   const privateRead = read<string>("/v1/search", { on: ["goal"] }, undefined, { words: "Secret phrase" });
   const outstanding = readNow(privateRead);
   identity = "two@example.com";
   await act(() => readNow(api.me()));
+  fireEvent.click(await screen.findByRole("button", { name: "Ask about work" }));
   const question = await screen.findByLabelText("Ask a question about the goals and tasks");
   expect((question as HTMLInputElement).value).toBe("");
-  expect(document.body.textContent).not.toContain("Old headline");
+  expect(document.body.textContent).not.toContain("Old activity");
   const count = asked.length;
   await act(async () => {
     search.give("Late result");
@@ -558,8 +560,8 @@ test("an account change drops what the last person saw and typed, and the answer
   expect(shown(privateRead)).toBeNull();
   expect(document.body.textContent).not.toContain("Late answer");
   expect(asked.join(" ")).not.toMatch(/secret/i);
-  await act(async () => next.give(report("New headline")));
-  expect(await screen.findByText("New headline")).toBeTruthy();
+  await act(async () => next.give(activity("New activity")));
+  expect(await screen.findByText("New activity")).toBeTruthy();
 });
 
 test("session loss unmounts the signed-in view and forgets the account before asking for sign-in", async () => {

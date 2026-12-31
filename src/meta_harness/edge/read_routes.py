@@ -82,6 +82,7 @@ READS = (
     "/v1/me/trust",
     "/v1/needs",
     "/v1/outside",
+    "/v1/overview/activity",
     "/v1/overview/narrative",
     "/v1/overview/personas",
     "/v1/overview/report",

@@ -35,7 +35,11 @@ ENDS = "<!-- signals.table() ends -->"
 GOAL_TURN, TASK_MANAGER = "sweep", "supervisor"
 SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "VM size plan"
 # How the table names the passes a reader knows by another name.
-CALLED = {**{name: f"the {called}" for name, called in event_checks.NAMES.items()}, former_devs.NAME: "Muxxy"}
+CALLED = {
+    **{name: f"the {called}" for name, called in event_checks.NAMES.items()},
+    former_devs.NAME: "Muxxy",
+    "user activity": "the user activity pass",
+}
 
 
 class NotMapped(errors.Fault):
@@ -73,6 +77,16 @@ def _announcing(*columns: str) -> tuple[str, ...]:
 OWNER = "The goal's owner"
 
 ROWS = (
+    Row("A goal starts", ("goal_created",)),
+    Row("A document review ends", ("document_review_finished",)),
+    Row("A task is created, routed or restarted", ("task_created", "task_routed", "task_restarted")),
+    Row("A run, an attempt or a writing check ends", ("run_finished", "attempt_finished", "writing_checked")),
+    Row(
+        "Muxxy creates a pull request, links one to a task or starts its checks again",
+        ("pull_request_created", "pull_request_opened", "pull_request_checks_restarted"),
+    ),
+    Row("A user is invited", ("user_invited",)),
+    Row("User activity changes", ("user_activity_changed",), also="The sysadmin's Overview reads the counts again"),
     Row(
         "A task changes status",
         ("task_status_changed",),

@@ -89,4 +89,11 @@ for (const scheme of ["light", "dark"] as const) {
     for (const bg of [textColors[scheme].page, textColors[scheme].card]) expect(contrast(link, bg)).toBeGreaterThanOrEqual(4.5);
     expect(contrast("#ffffff", filled)).toBeGreaterThanOrEqual(4.5);
   });
+
+  test(`${scheme}: filled teal actions keep their white labels readable`, () => {
+    const vars = cssVariablesResolver(theme as MantineTheme)[scheme];
+    expect(vars["--mantine-color-teal-filled"]).toBe("var(--mantine-color-teal-9)");
+    expect(contrast("#ffffff", DEFAULT_THEME.colors.teal[9])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast("#ffffff", vars["--mantine-color-teal-filled-hover"])).toBeGreaterThanOrEqual(4.5);
+  });
 }

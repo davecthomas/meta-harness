@@ -4,51 +4,27 @@ import { listed, query, read, send, shows } from "../../client";
 import type { Served } from "../../said";
 import type { InformItem, ServerNeed } from "./needsYou";
 
-// One line of the Overview report: a goal and what is said of it.
-export interface ReportItem {
-  goal_id: string;
-  goal: string;
-  what?: string;
-  why?: string;
+// The planner supplies each reference separately. Never guess what a number in the text refers to.
+export type ActivityPart = string | { kind: "goal" | "task" | "issue" | "pr"; id: string; label: string; goal_id?: string };
+interface Entry { id: string; at: string; line: ActivityPart[]; context: ActivityPart[] }
+interface Feed { items: Entry[]; more: boolean }
+
+export interface WorkCounts { open_goals: number; open_prs: number | null; created_prs: number | null }
+interface ActiveAccounts {
+  since: string;
+  count: number;
+  users: (WorkCounts & { user: string; last_at: string })[];
+  totals: WorkCounts;
 }
 
-// The planner's report on all running goals.
-export interface WorkReportBody {
-  headline: string;
-  moving: ReportItem[];
-  not_moving: ReportItem[];
-  needs_you: ReportItem[];
-  spend: string;
-  finished: string;
-  goals: number;
-  written_at: string;
-}
-
-// GET /v1/overview/report: report is null before the first is written.
-export interface WorkReportAnswer {
-  report: WorkReportBody | null;
-  written: boolean;
-  // The goals have moved since the report was written, and no new one could be written yet: its words are
-  // about how things were.
-  stale?: boolean;
-  // Whether a new report will be written soon: false when today's limit is spent or the write failed.
-  coming?: boolean;
-  note?: string | null;
-  // The Advanced setting the note names, such as the Overview's daily cap: a sysadmin sees a link to its field.
-  fix_field?: string | null;
-  error?: string | null;
-  // The sentence for `error`, with the error as written marked as an outside system's (said.py `fixed`).
-  said?: Served | null;
-  // What each goal named in the report needs now, by goal id, read from its records as the report is read:
-  // the buttons for its rows.
-  actions?: Record<string, GoalAction[]>;
-}
+const ROLLING = { ms: 60_000, why: "Records age out of the last 24 hours without an event." };
 
 // GET /v1/overview/spend-today: what every task spent today (UTC), and the five tasks that cost the most. The
 // report's facts carry the same figure, from the same function (overview.py `tasks_spent_today`).
 export interface SpendToday {
   day: string;
   spent_usd: string;
+  top_usd?: string;
   top: { task_id: string; spent_usd: string }[];
 }
 
@@ -103,16 +79,24 @@ export const overviewApi = {
       { method: "POST", body: JSON.stringify({ keys }) },
       { shows: shows(NEEDS, (_marked: { read: number }, now: NeedsServed | null) => (now ? without(now, keys) : null)) },
     ),
-  // Read again when a new report is written, and when the work moves: a read is what asks the planner for a
-  // newer report once the goals have changed.
-  overviewReport: (since?: string | null) =>
-    read<WorkReportAnswer>("/v1/overview/report" + query({ since }), { on: ["report", "needs", "task", "issue", "goal", "plan"] }),
+  overviewActivity: (limit: number) =>
+    read<Feed>("/v1/overview/activity" + query({ limit }), {
+      on: ["goal", "task", "issue", "plan", "needs"], every: ROLLING,
+    }, (answer: Feed) => ({ items: listed<Entry>(answer, "items"), more: answer.more })),
+  activeAccounts: () =>
+    read<ActiveAccounts>("/v1/sysadmin/users/activity?window=24h", {
+      on: ["user_activity"], every: ROLLING,
+    }, (answer: ActiveAccounts) => {
+      // A planner from before this deploy can return the whole chart. It has no rolling counts.
+      if (!answer?.totals || !Array.isArray(answer.users)) throw new Error("Muxxy is being updated.");
+      return answer;
+    }),
   // A finished run is a change to spend, and reads it again.
   spendToday: () =>
     read<SpendToday>("/v1/overview/spend-today", {
       on: ["spend"],
       every: { ms: 5 * 60_000, why: "the UTC day turns with no event, and the figure starts again at 0" },
     }),
-  overviewAsk: (question: string, since?: string | null) =>
-    send<WorkAnswer>("/v1/overview/ask", { method: "POST", body: JSON.stringify({ question, since: since ?? undefined }) }, {}),
+  overviewAsk: (question: string) =>
+    send<WorkAnswer>("/v1/overview/ask", { method: "POST", body: JSON.stringify({ question }) }, {}),
 };

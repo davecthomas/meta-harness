@@ -9,11 +9,11 @@ import { Details } from "./Said";
 // more: what the error said of itself (the read's `more`), one click away under Details, as a failed send shows it.
 // retries: what happens next, when it is not the store's own next read (READS_AGAIN, or retriesOf for a read with
 // a pace of its own).
-export function ReadFailed({ what, error, more, retries }: { what: string; error: string; more?: string; retries?: string }) {
+export function ReadFailed({ what, error, more, retries, stale }: { what: string; error: string; more?: string; retries?: string; stale?: boolean }) {
   return (
     <Box mb="sm" role="alert" data-testid="read-failed">
       <Text size="sm" c="red">
-        Could not read {what}: {openText(error)}. {retries ?? READS_AGAIN}
+        Could not read {what}: {openText(error)}. {stale && "The last result may be out of date. "}{retries ?? READS_AGAIN}
       </Text>
       {more && <Details>{more}</Details>}
     </Box>

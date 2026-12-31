@@ -362,6 +362,12 @@ REGISTRY: list[EventType] = [
             ["task_id", "run_id", "attempt", "kind", "candidate", "template", "workflow"],
         ),
     ),
+    # Original creation on the host. A task can publish to an existing PR many times.
+    EventType(
+        "pull_request_created",
+        1,
+        _object({"pr_url": {"type": "string"}, "created_at": {"type": "string"}}, ["pr_url", "created_at"]),
+    ),
     EventType(
         "pull_request_opened",
         1,
@@ -1006,6 +1012,8 @@ REGISTRY: list[EventType] = [
     # needs, or with no goal the deployment's own (planner/needs.py watch). It carries nothing else: a page reads
     # the list again.
     EventType("needs_changed", 1, _object({"goal_id": {"type": "string"}}, [])),
+    # A deployment-wide change, without the names or work IDs of the people it concerns.
+    EventType("user_activity_changed", 1, _object({})),
     # A service's startup: the settings with a safe default that were set badly, so it runs on the default
     # (fallback.py). The newest for a service is what needs the operator; an empty list clears it.
     EventType(
@@ -2790,6 +2798,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "pull_request_checks_restarted": ("task",),
     "pull_request_closed": ("task", "issue"),
     "pull_request_commented": ("task",),
+    "pull_request_created": ("task",),
     "pull_request_merged": ("task", "issue", "needs"),
     "pull_request_opened": ("task", "issue"),
     "pull_request_reviewed": ("task",),
@@ -2857,6 +2866,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "trust_started_over": ("users",),
     "turn_finished": (),
     "turn_started": (),
+    "user_activity_changed": ("user_activity",),
     "user_deprovisioned": ("users", "needs"),
     # A first sign-in shows on the Users page and in every sysadmin's Inbox (planner/informs.py).
     "user_first_sign_in": ("users", "needs"),
@@ -2899,6 +2909,8 @@ CHANGED = (
     "outside",
     # Who may sign in.
     "users",
+    # The sysadmin's counts of work across accounts.
+    "user_activity",
     # System health's problems and what it did about them.
     "health",
     # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
