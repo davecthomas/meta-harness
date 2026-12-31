@@ -370,7 +370,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Overview", "A report on your goals, the list of what needs you, and the number of goals and tasks under way. You can also see reviews in progress and today's spending. To ask about your goals and tasks, type a question and press Ask."],
+          ["Overview", "See what needs you, all open goals and what changed in the last 24 hours. Task spend covers today in UTC. Press Ask about work to ask a question. Sysadmins can also see active users and their goal and pull request counts."],
           ["Goals", "Your goals and their costs. On a goal that has not ended, Change goal opens its steps, filled in. Change its repos, issues, or description. Adjust how it runs and see what happens to work under way before you save. One save makes the whole change and plans the goal at most once. The goal's page lists each change and the plan version that took it in. Choose Open, Met, Canceled, Ended or All. With nothing open, it shows Met. To find a goal by what it is about, type in Search goals by meaning. It shows the 10 closest goals, with how close each one is, even when they use other words. Under Canceled, check the goals to delete, or check Select all and uncheck the ones to keep. The button shows how many you checked, such as Delete 18 goals. It removes them from your lists, and Undo brings back those it deleted."],
           ["Tasks", "Your tasks. Choose List for a table. Auto and the numbered views, such as 4 up, show each task's output as it works."],
         ],

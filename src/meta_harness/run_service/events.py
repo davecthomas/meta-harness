@@ -8,11 +8,11 @@ where a Temporal retry would otherwise append the same fact twice: the event
 service ignores an event_id it has stored.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from functools import cache
 from typing import Any
 
-from meta_harness import clients
+from meta_harness import clients, code_hosts
 from meta_harness.events.client import EventClient, new_event, stable_event_id
 
 
@@ -35,6 +35,18 @@ def stable_id(*parts: object, since: object = None) -> str:
     """An event id by the one rule every service uses (events.client.stable_event_id). A fact that can happen
     again passes since, so each time is its own event. With no since, the id is the one the run service always made."""
     return stable_event_id(*parts, since=since)
+
+
+def record_creation(write: Callable[..., object], task_id: str, url: str, created_at: str) -> None:
+    """Publication and recovery record one fact per PR, even when both see the same opening."""
+    key = code_hosts.pull_key(url)
+    if key:
+        write(
+            "pull_request_created",
+            {"pr_url": url, "created_at": created_at},
+            task_id=task_id,
+            event_id=stable_id("pull_request_created", "github.com", key),
+        )
 
 
 def checks_id(task_id: str, head_sha: str, state: str, failed: Collection[str]) -> str:

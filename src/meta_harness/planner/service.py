@@ -26,7 +26,8 @@
     GET, POST  /v1/me/notices                 the signed-in user's notices due, and marking one seen (notices.py)
     GET        /v1/activity                   one year's activity on Muxxy's pull requests, by repo, for the Activity tab
     GET        /v1/activity/merged            the pull requests Muxxy has merged, per bucket and repo, for the Activity tab
-    GET        /v1/overview/report            the planner's report on all running goals (overview.py)
+    GET        /v1/overview/activity          linked changes in the last 24 hours
+    GET        /v1/overview/report            on-demand report for older clients (overview.py)
     GET        /v1/overview/spend-today       what every task spent today (UTC), and the five that cost the most
     POST       /v1/overview/ask               answer the operator's question about the work from the same record
     GET        /health
@@ -162,6 +163,8 @@ from meta_harness.planner import (
     next_steps,
     follow_on,
     overview,
+    overview_activity,
+    activity_changes,
     plan_api,
     planning,
     plans,
@@ -1257,21 +1260,6 @@ def create_app(
             else:
                 app.state.update_errors.pop(goal["id"], None)
 
-    async def refresh_overview() -> None:
-        """A new Overview report when a goal changed (overview.py). A failure is logged there, and the next pass
-        tries again: the report never stops a sweep."""
-        try:
-            await app.state.overview.refresh()
-        except asyncio.CancelledError:
-            raise
-        except Exception as err:  # noqa: BLE001 - logged; the next pass tries again
-            log.error(
-                "planner: the Overview report could not be refreshed: %s: %s",
-                type(err).__name__,
-                err,
-                extra={"problem": "defect"},
-            )
-
     def in_planning(goal: dict) -> bool:
         """Whether the goal, as it is now, has a plan in the making: it is planning, or it works with an open intake
         (intake.py)."""
@@ -1750,7 +1738,6 @@ def create_app(
         await reviews_turn()
         await plans_turn()
         await update_goals()
-        await refresh_overview()
         # Tasks with no short name yet get one. A failure leaves them showing their titles.
         await passes.part("naming of tasks", lambda: naming.name_unnamed(tasks, events, namer))
 
@@ -1984,6 +1971,7 @@ def create_app(
                     why="It finds what changes with time.",
                 )
             )
+            started.append(activity_changes.start(events))
             # Each change to what pages and passes act on that no event said, found and told (events/announced.py).
             started.append(
                 passes.every(
@@ -3715,10 +3703,12 @@ def create_app(
         by_goal: dict[str, list[dict]] = {}
         for task in found:
             by_goal.setdefault(task.get("goal_id") or "", []).append(task)
+        watch_interval = functools.cache(label_watch.every_seconds)
         for goal in wanted:
             of_goal = by_goal.get(goal["id"], [])
             goal["active_at"] = goal_activity.of(goal, of_goal)
-            goal["standing"] = goal_standing.of_goal(goal, of_goal)
+            failed = bool(app.state.sweeps.get(goal["id"], {}).get("errors"))
+            goal["standing"] = goal_standing.of_goal(goal, of_goal, sweep_failed=failed, watch_interval=watch_interval)
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
     # every one could be read.
@@ -4792,6 +4782,7 @@ def create_app(
     )
     app.state.overview = overview.Overviews(events, tasks, overview_writer, overview_asker)
     overview.register(app, operator, app.state.overview)
+    overview_activity.register(app, operator, events)
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
     needs.register(app, operator, tasks, events)
     outside_api.register(app, operator, tasks)

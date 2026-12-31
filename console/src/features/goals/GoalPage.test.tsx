@@ -7,6 +7,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalPage } from "./GoalPage";
 import { GoalsPage } from "./GoalsPage";
+import { issueAddress } from "./issueAddress";
 import { KEPT_TABS } from "./lastTab";
 import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
@@ -1190,6 +1191,48 @@ const HELD = [2, 3].map((n) => ({
 })) as IssueProgress[];
 const HELD_NEEDS = HELD.map((i) => served("edit_issue", { key: i.need_key!, ref: i.ref, asks: "Edit the issue" }));
 const HELD_KEY = encodeURIComponent("edit_issue:github:o/r#3");
+
+test("an internal issue link opens the exact issue, even with the same short label and a late board read", async () => {
+  const first = { ...HELD[0], ref: "mh:first-abcdef" };
+  const second: IssueProgress = {
+    ...HELD[1], ref: "mh:second-abcdef", task_id: "t-3", opens: { kind: "task", task_id: "t-3" },
+  };
+  let answer = () => undefined as void;
+  const answered = new Promise<void>((done) => (answer = done));
+  const { seen } = renderNeeds(issueAddress("g-1", second.ref), { now: [] }, false, { issues: [first, second], answered });
+  await waitFor(() => expect(selected()).toEqual(["Work"]));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => answer());
+  const panel = await screen.findByRole("dialog");
+  expect(panel.textContent).toContain("mh:second-abcdef");
+  expect(within(panel).getByText("Held issue 3")).toBeTruthy();
+  expect(within(panel).queryByText("Held issue 2")).toBeNull();
+  expect(within(panel).getByRole("link", { name: "Open task" }).getAttribute("href")).toBe("/tasks/t-3");
+  fireEvent.keyDown(panel, { key: "Escape" });
+  await waitFor(() => expect(seen.at).toBe("?tab=work"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a link to an issue without a tracker URL, task or card opens its waiting panel", async () => {
+  const issue: IssueProgress = {
+    ...HELD[0], ref: "other:o/r#2&3+4%", card: false,
+    opens: { kind: "waiting", why: "Waiting for a repo.", waits_for: [] },
+  };
+  const path = issueAddress("g-1", issue.ref);
+  expect(path).toBe("/goals/g-1?tab=work&issue=other%3Ao%2Fr%232%263%2B4%25");
+  renderNeeds(path, { now: [] }, false, { issues: [issue] });
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByText("Held issue 2")).toBeTruthy();
+  expect(panel.getByText("Waiting for a repo.")).toBeTruthy();
+  expect(panel.queryByRole("link")).toBeNull();
+});
+
+test("an unknown issue ref never opens an issue with a matching number", async () => {
+  renderNeeds(issueAddress("g-1", "github:other/repo#3"), { now: [] }, false, { issues: HELD });
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByText("This issue is no longer in this goal.")).toBeTruthy();
+  expect(panel.queryByText("Held issue 3")).toBeNull();
+});
 
 test("a link to the second of two held issues with one action opens at that issue's card, and so does its button", async () => {
   const scrolls = watchScrolls();

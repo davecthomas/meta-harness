@@ -1023,12 +1023,13 @@ async def publish(request: PublishRequest) -> PublishResult:
         print(f"[{request.run_id} publish] pi changed nothing in {workspace}, so there is no pull request", flush=True)
         return PublishResult(branch="", base="", commit="", files=[], pr_url="", created=False)
     await asyncio.to_thread(change_gate.keep_push, request.task_id, request.repo, published.commit, published.before)
+    await _record_creation(request, published)
     if published.created and opened:
         _record_summary(request, published.pr_url, opened[-1])
     elif not published.created and not request.fix_round:
         # A retry after an attempt that opened the pull request and then failed (adding its label, or recording
         # this event) finds it open: the summary is read back from the description that attempt posted.
-        posted = await _posted_summary(request, published.pr_url, sandbox.task_dir_for(ref) / "pull-request.md")
+        posted = await _posted_summary(request, published, sandbox.task_dir_for(ref) / "pull-request.md")
         if posted:
             _record_summary(request, published.pr_url, posted)
     if request.fix_round and not published.created:
@@ -1253,16 +1254,33 @@ async def _summary_section(request: PublishRequest, files: list[str]) -> pr_summ
     return replace(part, text=text)
 
 
-async def _posted_summary(request: PublishRequest, pr_url: str, pr_record: Path) -> pr_summary.Section | None:
-    """The opening summary this run posted, read back from the pull request's description. None when the
-    description is not this run's: another run opened the pull request, so its summary is already recorded."""
+async def _record_creation(request: PublishRequest, published: code_hosts.Published) -> None:
+    """Store the host's original creation before publish succeeds, once per PR even if the reply is lost."""
+    if not request.task_id or not published.created_at:
+        return
+    if not published.created:
+        # A retry can find the PR open. Only its opening post counts, never the signed fix we added to another PR.
+        opening = provenance.opening(published.description or "")
+        if opening.get("task") != request.task_id or opening.get("run") != request.run_id:
+            return
+    await asyncio.to_thread(
+        events.record_creation, events.append, request.task_id, published.pr_url, published.created_at
+    )
+
+
+async def _posted_summary(
+    request: PublishRequest, published: code_hosts.Published, pr_record: Path
+) -> pr_summary.Section | None:
+    """The opening summary this run posted. Reuse the description the host returned with an existing pull request."""
     if not request.task_id:
         return None
-    try:
-        description = await code_hosts.of().description(request.repo, pr_url, pr_record)
-    except code_hosts.CodeHostError as err:
-        raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
-    return pr_summary.posted(description, _summary_end(request.run_id))
+    description = published.description
+    if description is None:
+        try:
+            description = await code_hosts.of().description(request.repo, published.pr_url, pr_record)
+        except code_hosts.CodeHostError as err:
+            raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+    return pr_summary.posted(description, provenance.summary_end(request.run_id))
 
 
 def _record_summary(request: PublishRequest, pr_url: str, part: pr_summary.Section, commit: str = "") -> None:
@@ -1309,11 +1327,6 @@ def _record_summary(request: PublishRequest, pr_url: str, part: pr_summary.Secti
                 f"the event service refused pull_request_summary: {err.response.text}", non_retryable=True
             ) from err
         raise
-
-
-def _summary_end(run_id: str) -> str:
-    """What follows the summary in a description this run wrote: the heading of its Run section and its id."""
-    return f"\n## Run\n\n- Run: `{run_id}`"
 
 
 def _pr_body(request: PublishRequest, summary: pr_summary.Section) -> str:

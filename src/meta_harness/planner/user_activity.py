@@ -1,10 +1,11 @@
-"""Each user's use of Muxxy over time, for the User activity tab on the sysadmin's Users page: counts and sums only.
+"""What counts as work for User activity and the Overview's rolling window: counts and sums only.
 
 GET /v1/sysadmin/users/activity (sysadmin.py) serves each figure per bucket, from the first record to today, for
 every console user with a record and for System, Muxxy's own goals (the sysadmin goals), which count toward no user:
 
 - merged: pull requests merged, from the tasks' pull_request_merged events, counted by activity.merged_by_day as
   the Repos page's chart counts them;
+- created_prs: pull requests Muxxy created, once each at the code host's original creation time;
 - goals_started: goals started, on the day each first started (started_at), and apart by goal type
   (goal_types.type_from);
 - documents_reviewed: reviews of a goal's document that read it through: each document_review_finished event whose
@@ -19,14 +20,16 @@ the viewer's zone (tz), except spend, whose days the costs keep. The span and it
 the Repos page's chart, so both follow one rule. The answer names users and counts: no goal, task or document.
 """
 
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import date, datetime, timezone, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 
-from meta_harness import owners
+from meta_harness import code_hosts, owners
 from meta_harness.costs import series
 from meta_harness.planner import activity, goal_types, review_run
 from meta_harness.planner.progress import EventReader
+from meta_harness.tasks import performance
 
 # How a figure's values read and add up: a number of things, dollars, or people active in a bucket, whose total
 # over a span counts each person once.
@@ -44,8 +47,9 @@ class Figure:
     by_type: bool = False
 
 
-MERGED, STARTED, REVIEWED, MET, TASKS, SPEND, ACTIVE = (
+MERGED, CREATED, STARTED, REVIEWED, MET, TASKS, SPEND, ACTIVE = (
     "merged",
+    "created_prs",
     "goals_started",
     "documents_reviewed",
     "goals_met",
@@ -56,6 +60,7 @@ MERGED, STARTED, REVIEWED, MET, TASKS, SPEND, ACTIVE = (
 # In the order the tab offers them.
 FIGURES = (
     Figure(MERGED, "Pull requests merged", COUNT),
+    Figure(CREATED, "Pull requests created", COUNT),
     Figure(STARTED, "Goals started", COUNT, by_type=True),
     Figure(REVIEWED, "Documents reviewed", COUNT),
     Figure(MET, "Goals met", COUNT),
@@ -67,13 +72,15 @@ FIGURES = (
 DOINGS = tuple(figure.key for figure in FIGURES if figure.key != ACTIVE)
 # The goal events the figures count.
 GOAL_EVENTS = ("goal_met", "document_review_finished")
+CREATION = "pull_request_created"
+TASK_EVENTS = (*activity.MERGE_TYPES, CREATION)
 
 
 @dataclass(frozen=True)
 class Rows:
     """What the figures are made from, as sysadmin.rows reads it. people: every console user's email. goals: each
     goal's id, whose it is (who), started_at and the columns its type is read from. tasks: each task of a goal's id,
-    who, created_at and has_pr. spend: what each one's work cost each day (who, day, usd)."""
+    who and created_at. spend: what each one's work cost each day (who, day, usd)."""
 
     people: set[str]
     goals: list[dict[str, Any]]
@@ -105,35 +112,81 @@ def _whose(task: dict[str, Any]) -> str:
     return task["who"]
 
 
-def _day(at: datetime | str, zone: tzinfo) -> date:
-    """The day a time falls on in the viewer's zone."""
-    return (datetime.fromisoformat(at) if isinstance(at, str) else at).astimezone(zone).date()
+def creation(event: dict) -> tuple[str, datetime | None]:
+    """The original creation, never the time Muxxy recorded, recovered or reopened the pull request."""
+    payload = event.get("payload") or {}
+    key = code_hosts.pull_key(payload.get("pr_url") or "")
+    at = performance.time_of(payload.get("created_at"))
+    return key, at.astimezone(UTC) if at and at.tzinfo else None
 
 
-def _counted(rows: Rows, reader: EventReader, zone: tzinfo) -> _Counts:
-    """Each figure per day for each one, from the rows and the events of their tasks and goals. The events are read
-    for the whole deployment in two reads, the merges and the goals' events, of only the types counted."""
-    counts = _Counts(rows.people)
-    for goal in rows.goals:
+def timed_merge(event: dict) -> dict:
+    """A sweep can discover an earlier merge. Its event carries the host's time when known."""
+    at = (event.get("payload") or {}).get("merged_at")
+    return {**event, "time_utc": at} if at else event
+
+
+@dataclass(frozen=True)
+class Doing:
+    """One piece of work, before the chart groups it by day or the Overview applies its cutoff."""
+
+    who: str
+    figure: str
+    at: datetime
+    kind: str | None = None
+    pull: str | None = None
+
+
+def work(
+    goals: list[dict], tasks: list[dict], goal_events: Iterable[dict], creations: Iterable[dict]
+) -> Iterator[Doing]:
+    """Work whose source is the same for both views. Merges and spend come in by day or by exact time."""
+    for goal in goals:
         if goal.get("started_at"):
             kind = goal_types.type_from(goal, goal_types.kept_in(goal)).name
-            counts.add(goal["who"], STARTED, _day(goal["started_at"], zone), 1, kind)
-    for task in rows.tasks:
-        counts.add(task["who"], TASKS, _day(task["created_at"], zone), 1)
-    with_pr = [task for task in rows.tasks if task["has_pr"]]
-    merges = activity.task_events(reader, None, activity.MERGE_TYPES) if with_pr else {}
-    for who, by_day in activity.merged_by_day(with_pr, merges, zone, _whose).items():
-        for day, count in by_day.items():
-            counts.add(who, MERGED, day, count)
-    whose_goal = {goal["id"]: goal["who"] for goal in rows.goals}
-    for event in activity.goal_events(reader, None, GOAL_EVENTS) if whose_goal else []:
+            yield Doing(goal["who"], STARTED, goal["started_at"], kind)
+    for task in tasks:
+        yield Doing(task["who"], TASKS, task["created_at"])
+    whose_goal = {goal["id"]: goal["who"] for goal in goals}
+    for event in goal_events:
         who = whose_goal.get(activity.goal_of(event))
         if who is None or not event.get("time_utc"):
             continue
         if event["event_type"] == "goal_met":
-            counts.add(who, MET, _day(event["time_utc"], zone), 1)
+            yield Doing(who, MET, datetime.fromisoformat(event["time_utc"]))
         elif (event.get("payload") or {}).get("state") not in review_run.NOT_READ:
-            counts.add(who, REVIEWED, _day(event["time_utc"], zone), 1)
+            yield Doing(who, REVIEWED, datetime.fromisoformat(event["time_utc"]))
+    whose_task = {task["id"]: task["who"] for task in tasks}
+    seen = set()
+    for event in creations:
+        key, at = creation(event)
+        who = whose_task.get(event.get("task_id"))
+        if who and key and at and key not in seen:
+            seen.add(key)
+            yield Doing(who, CREATED, at, pull=key)
+
+
+def active(who: str, figure: str) -> bool:
+    """An account is active for any of the figures, except System, which is never a person."""
+    return who != owners.SYSTEM and figure in DOINGS
+
+
+def _counted(rows: Rows, reader: EventReader, zone: tzinfo) -> _Counts:
+    """Each figure per day for each one, from the rows and the events of their tasks and goals. The events are read
+    for the whole deployment in two reads, the pull requests and the goals' events, of only the types counted."""
+    counts = _Counts(rows.people)
+    pulls = activity.task_events(reader, None, TASK_EVENTS) if rows.tasks else {}
+    goals = activity.goal_events(reader, None, GOAL_EVENTS) if rows.goals else []
+    created = (event for events in pulls.values() for event in events if event["event_type"] == CREATION)
+    for one in work(rows.goals, rows.tasks, goals, created):
+        counts.add(one.who, one.figure, one.at.astimezone(zone).date(), 1, one.kind)
+    merges = {
+        task_id: [timed_merge(e) for e in events if e["event_type"] in activity.MERGE_TYPES]
+        for task_id, events in pulls.items()
+    }
+    for who, by_day in activity.merged_by_day(rows.tasks, merges, zone, _whose).items():
+        for day, count in by_day.items():
+            counts.add(who, MERGED, day, count)
     for cost in rows.spend:
         counts.add(cost["who"], SPEND, cost["day"], float(cost["usd"]))
     return counts
@@ -151,7 +204,7 @@ def answer(rows: Rows, reader: EventReader, now: datetime | None = None, tz: str
     One with nothing in the span is left out. The figures and the goal types come with their names, in the order
     the tab offers them."""
     zone = activity.zone_of(tz)
-    today = (now or datetime.now(timezone.utc)).astimezone(zone).date()
+    today = (now or datetime.now(UTC)).astimezone(zone).date()
     counts = _counted(rows, reader, zone)
     span = series.span_of((day for figures in counts.days.values() for days in figures.values() for day in days), today)
     served = []
@@ -159,16 +212,14 @@ def answer(rows: Rows, reader: EventReader, now: datetime | None = None, tz: str
         mine = counts.days[who]
         values = {key: _rounded(span.fold(mine.get(key, {})), key) for key in DOINGS}
         # System is no user, so it is never an active one.
-        active = [
-            0 if who == owners.SYSTEM else int(any(values[key][n] for key in DOINGS)) for n in range(len(span.starts))
-        ]
+        is_active = [int(any(values[key][n] and active(who, key) for key in DOINGS)) for n in range(len(span.starts))]
         if not any(any(v) for v in values.values()):
             continue
         typed = {kind: span.fold(days) for kind, days in counts.types.get(who, {}).items()}
         served.append(
             {
                 "user": who,
-                "values": {**values, ACTIVE: active},
+                "values": {**values, ACTIVE: is_active},
                 "by_type": {STARTED: {kind: days for kind, days in typed.items() if any(days)}},
             }
         )

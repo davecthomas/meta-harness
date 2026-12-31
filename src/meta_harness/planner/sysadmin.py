@@ -4,7 +4,8 @@
                                       connection, the sysadmin goals' own line (System), and how full the
                                       deployment's sandboxes are. Anyone but a sysadmin gets their own row
     GET /v1/sysadmin/users/activity   each user's and System's use over time: each figure per bucket, from the
-                                      first record to today (user_activity.py)
+                                      first record to today (user_activity.py), or the Overview's rolling
+                                      summary with window=24h (active_users.py)
 
 The sysadmin console is for the person who runs the deployment (docs/technical-design.md, "Users"). The access table
 says who reaches each path, at the edge and here (access_levels.py). A user's goals and tasks are counted here and
@@ -15,17 +16,18 @@ the counts over time, so a goal, its tasks and its costs count for the same one 
 """
 
 from collections.abc import Callable
-from datetime import datetime
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI
 from psycopg.rows import dict_row
 
 from meta_harness.work import Work
-from meta_harness import access_levels, inbound, kept, owners, shown, spoken
+from meta_harness import access_levels, db, inbound, kept, owners, shown, spend, spoken
 from meta_harness.config import store as config_store
 from meta_harness.costs import store as cost_store
-from meta_harness.planner import activity, goal_types, store, trust_over_time, user_activity
+from meta_harness.events import pages
+from meta_harness.planner import active_users, activity, goal_types, store, trust_over_time, user_activity
 from meta_harness.planner.progress import EventReader
 from meta_harness.scheduler import slots
 from meta_harness.tasks import rows as task_rows
@@ -165,11 +167,9 @@ def capacity(conn: Any) -> dict[str, Any]:
 
 # Every goal with whose it is, when it first started and the columns its type is read from (goal_types.columns).
 GOAL_ROWS = f"SELECT goal.id, {WHOSE} AS who, goal.started_at, {goal_types.columns('goal')} FROM planner.goal goal"
-# Every task of a goal with whose it is, when it was made and whether it opened a pull request.
-TASK_ROWS = (
-    f"SELECT task.id, {WHOSE} AS who, task.created_at, task.pr_url IS NOT NULL AS has_pr "
-    f"FROM ({task_rows.TASKS_TO_JOIN}) task JOIN planner.goal goal ON goal.id = task.goal_id"
-)
+# A task that has since lost its PR still owns its creation and merge.
+TASK_GOAL = f"FROM ({task_rows.TASKS_TO_JOIN}) task JOIN planner.goal goal ON goal.id = task.goal_id"
+TASK_ROWS = f"SELECT task.id, {WHOSE} AS who, task.created_at {TASK_GOAL}"
 
 
 def rows(conn: Any) -> user_activity.Rows:
@@ -182,6 +182,57 @@ def rows(conn: Any) -> user_activity.Rows:
         tasks = cur.execute(TASK_ROWS).fetchall()
         spend = cur.execute(SPEND).fetchall()
     return user_activity.Rows(people, goals, tasks, spend)
+
+
+OPEN_BY_USER = f"""
+SELECT u.email, coalesce(g.open_goals, 0) AS open_goals
+FROM planner.console_user u LEFT JOIN ({GOALS_BY}) g ON g.email = u.email
+"""
+
+# Keep older open PRs, including drafts and those on canceled tasks. An old end need not be read again unless
+# the task changed or we saw a PR event for it in the window.
+PULL_ROWS = f"""
+SELECT task.id, {WHOSE} AS who, task.pr_url, task.status, task.updated_at, goal.goal_type, goal.pull_request,
+       ending.outcome
+{TASK_GOAL}
+LEFT JOIN planner.ended_pull_request ending ON ending.task_id = task.id AND ending.pr_url = task.pr_url
+WHERE {WHOSE} = ANY(%(users)s)
+  AND (task.id = ANY(%(touched)s) OR
+       (task.pr_url IS NOT NULL AND (task.updated_at >= %(since)s OR
+                                    (task.status <> 'closed' AND ending.outcome IS NULL))))
+"""
+
+
+def summary(pool: db.Pool, reader: EventReader, now: datetime) -> dict[str, Any]:
+    """Read work in the last day, then only the PRs that could affect those accounts' counts.
+
+    No database connection waits on the event service. Its first read is bounded by time and type; the other
+    reads only the relevant tasks' PR histories, in batches, to include older opens and ends.
+    """
+    since = spend.last_day(now)
+    events = pages.every(reader.read, event_type=active_users.RECENT, since=since.isoformat())
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+        calls = spend.latest_costs(conn, since, now)
+        goal_ids = {activity.goal_of(e) for e in events if e["event_type"] in user_activity.GOAL_EVENTS}
+        goal_ids.update(goal for goal, _, _, _ in calls if goal)
+        task_ids = {e["task_id"] for e in events if e.get("task_id")}
+        task_ids.update(task for _, task, _, _ in calls if task)
+        goals = cur.execute(
+            f"{GOAL_ROWS} WHERE goal.started_at >= %s OR goal.id = ANY(%s)", (since, list(goal_ids))
+        ).fetchall()
+        tasks = cur.execute(
+            f"{TASK_ROWS} WHERE task.created_at >= %s OR task.id = ANY(%s)", (since, list(task_ids))
+        ).fetchall()
+        counts = cur.execute(OPEN_BY_USER, {"open": list(store.OPEN_GOAL_STATUSES)}).fetchall()
+        open_goals = {row["email"]: row["open_goals"] for row in counts}
+        people = active_users.accounts(since, now, open_goals, goals, tasks, events, calls)
+        if not people:
+            return active_users.answer(since, people)
+        touched = {e["task_id"] for e in events if e["event_type"] in active_users.PULL_EVENTS and e.get("task_id")}
+        pulls = cur.execute(PULL_ROWS, {"users": list(people), "touched": list(touched), "since": since}).fetchall()
+    history = activity.task_events(reader, [task["id"] for task in pulls], active_users.PULL_EVENTS)
+    active_users.count_pulls(people, pulls, history, since)
+    return active_users.answer(since, people)
 
 
 # The counts over time are kept until a goal, a task, a user or a run's spend changes, and a minute at most: the cost
@@ -239,12 +290,20 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
     answers = kept.Answers()
 
     @app.get("/v1/sysadmin/users/activity", openapi_extra=spoken.route(ACTIVITY_SPOKEN))
-    def users_over_time(tz: str | None = None, who: str = Depends(operator)) -> dict:
+    def users_over_time(
+        tz: str | None = None, window: Literal["24h"] | None = None, who: str = Depends(operator)
+    ) -> dict:
         """Each user's use of Muxxy over time, and System's, for the User activity tab: each figure per bucket from
         the first record to today, dated in the time zone tz names (user_activity.answer). Counts and sums only:
         it names users, and no goal, task or document. `trust` holds each Muxxy dev's trust score per bucket, the bar
         and how many are trusted (trust_over_time.py). Read as the deployment, as the counts above are. The answer
         is kept by zone and day until a goal, a task or a user changes, and a minute at most."""
+        if window:
+            with (
+                Work.for_deployment("the sysadmin's counts of each user's work").run(),
+                inbound.reading("each user's activity", "Reload the page to try again"),
+            ):
+                return summary(app.state.pool, events, datetime.now(UTC))
         zone = activity.zone_of(tz)
 
         def build() -> tuple[dict, bool]:

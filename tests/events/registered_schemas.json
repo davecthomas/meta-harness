@@ -1580,6 +1580,22 @@
     ],
     "additionalProperties": true
   },
+  "pull_request_created v1": {
+    "additionalProperties": true,
+    "properties": {
+      "created_at": {
+        "type": "string"
+      },
+      "pr_url": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pr_url",
+      "created_at"
+    ],
+    "type": "object"
+  },
   "pull_request_opened v1": {
     "additionalProperties": true,
     "properties": {
@@ -2500,6 +2516,12 @@
     "type": "object"
   },
   "turn_started v1": {
+    "additionalProperties": true,
+    "properties": {},
+    "required": [],
+    "type": "object"
+  },
+  "user_activity_changed v1": {
     "additionalProperties": true,
     "properties": {},
     "required": [],

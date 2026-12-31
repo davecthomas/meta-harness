@@ -228,7 +228,7 @@ def test_a_report_is_built_from_the_goals_recorded_updates(world, monkeypatch):
     assert (moving["goal_id"], moving["goal"]) == (goal["id"], given["title"]), "each point names its goal"
 
 
-def test_a_goal_change_makes_the_sweep_write_a_new_report(world, monkeypatch):
+def test_only_a_request_after_a_goal_change_writes_a_new_report(world, monkeypatch):
     client, events, tasks, _ = world
     goal = _feature(client)
     _only(monkeypatch, [goal["id"]])
@@ -237,28 +237,29 @@ def test_a_goal_change_makes_the_sweep_write_a_new_report(world, monkeypatch):
     looked = datetime.now(UTC) - timedelta(hours=1)
     kept = overview.Overview(events, tasks, writer)
 
-    assert asyncio.run(kept.refresh()) is None and writer.calls == 0, "none before the operator first looks"
+    assert asyncio.run(kept.report())["report"] is None and writer.calls == 0
     asyncio.run(kept.report(looked))
     assert writer.calls == 1
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 1, "nothing changed"
+    assert asyncio.run(kept.report(looked))["written"] is False and writer.calls == 1, "nothing changed"
 
     # The goal moves: its planning task ends.
     next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])["status"] = "closed"
-    refreshed = asyncio.run(kept.refresh())
+    assert asyncio.run(kept.report())["written"] is False and writer.calls == 1
+    refreshed = asyncio.run(kept.report(looked))
 
-    assert refreshed["written"] is True and writer.calls == 2, "the change writes a new report unasked"
+    assert refreshed["written"] is True and writer.calls == 2
     assert refreshed["report"]["headline"] == "Report 2"
     assert refreshed["report"]["since"] == looked.isoformat(), "what finished counts from the operator's last look"
-    assert asyncio.run(kept.refresh()) is None, "the next is at least min_seconds later"
+    assert asyncio.run(kept.report(looked))["written"] is False
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 2, (
+    assert asyncio.run(kept.report(looked))["written"] is False and writer.calls == 2, (
         "a seen change writes no second report"
     )
     assert [e[1]["headline"] for e in events.events if e[0] == overview.EVENT] == ["Report 1", "Report 2"]
 
 
-def test_past_max_usd_the_sweep_makes_no_model_call(world, monkeypatch):
+def test_past_max_usd_a_report_request_makes_no_model_call(world, monkeypatch):
     client, events, tasks, _ = world
     goal = _feature(client)
     _only(monkeypatch, [goal["id"]])
@@ -269,7 +270,7 @@ def test_past_max_usd_the_sweep_makes_no_model_call(world, monkeypatch):
 
     next(t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"])["status"] = "closed"
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    limited = asyncio.run(kept.refresh())
+    limited = asyncio.run(kept.report(datetime.now(UTC) - timedelta(hours=1)))
 
     assert writer.calls == 1, "past the day's limit no model is called"
     assert limited["written"] is False and limited["report"]["headline"] == "Report 1"
@@ -333,7 +334,7 @@ def test_a_line_another_stage_blocks_keeps_the_last_report_and_shows_none_of_it(
     assert len(gateway.calls) == 2, "the model wrote the report; the pipeline held it back"
 
 
-def test_the_sweep_saves_a_report_with_a_line_the_writing_pass_empties(world, monkeypatch):
+def test_a_request_saves_a_report_with_a_line_the_writing_pass_empties(world, monkeypatch):
     client, events, tasks, _ = world
     goal = _feature(client)
     _only(monkeypatch, [goal["id"]])
@@ -344,7 +345,7 @@ def test_the_sweep_saves_a_report_with_a_line_the_writing_pass_empties(world, mo
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
     _blocking(monkeypatch, "Spend is low.", "deslop", "Spend is low, as it reached the pass.")
 
-    refreshed = asyncio.run(kept.refresh())
+    refreshed = asyncio.run(kept.report(datetime.now(UTC) - timedelta(hours=1)))
 
     assert refreshed["written"] is True and refreshed["error"] is None
     assert refreshed["report"]["headline"] == "Report 2"
@@ -862,25 +863,26 @@ def test_a_report_error_is_served_as_a_sentence_with_the_error_marked_as_an_outs
     assert overview.Overview(None, None, None).view()["said"] is None
 
 
-def test_the_days_first_spend_makes_the_sweep_write_a_new_report(world, monkeypatch):
+def test_the_days_first_spend_changes_the_next_requested_report(world, monkeypatch):
     client, events, tasks, _ = world
     goal = _feature(client)
     _only(monkeypatch, [goal["id"]])
     _settings(monkeypatch, min_seconds=1)
     writer = Writer()
     kept = overview.Overview(events, tasks, writer)
-    asyncio.run(kept.report(datetime.now(UTC) - timedelta(hours=1)))
+    looked = datetime.now(UTC) - timedelta(hours=1)
+    asyncio.run(kept.report(looked))
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 1, "nothing changed"
+    assert asyncio.run(kept.report(looked))["written"] is False and writer.calls == 1, "nothing changed"
 
     # A task of no running goal finishes a run: no goal moves, and the day's spend leaves 0.
     events.emit("attempt_finished", {"spent_usd": "2"}, task_id="t-other", time_utc=datetime.now(UTC).isoformat())
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    assert asyncio.run(kept.refresh())["written"] is True and writer.calls == 2, "the day's first spend writes one"
+    assert asyncio.run(kept.report(looked))["written"] is True and writer.calls == 2, "the day's first spend writes one"
 
     events.emit("attempt_finished", {"spent_usd": "3"}, task_id="t-other", time_utc=datetime.now(UTC).isoformat())
     kept.latest["written_at"] = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
-    assert asyncio.run(kept.refresh())["written"] is False and writer.calls == 2, "more spend that day writes none"
+    assert asyncio.run(kept.report(looked))["written"] is False and writer.calls == 2, "more spend that day writes none"
 
 
 def test_spend_today_serves_the_reports_figure_and_the_five_tasks_that_cost_the_most(world, monkeypatch):
@@ -903,6 +905,7 @@ def test_spend_today_serves_the_reports_figure_and_the_five_tasks_that_cost_the_
 
     assert served["day"] == now.date().isoformat()
     assert Decimal(served["spent_usd"]) == Decimal(facts["spend"]["spent_today_usd"]) == Decimal("13.25")
+    assert Decimal(served["top_usd"]) == Decimal("12")
     assert [t["task_id"] for t in served["top"]] == ["t-6", "t-1", "t-0", "t-4", "t-2"], "most first, a tie by id"
     assert sum(Decimal(t["spent_usd"]) for t in served["top"]) <= Decimal(served["spent_usd"])
 

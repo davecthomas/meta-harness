@@ -658,12 +658,15 @@ def test_a_read_error_goes_once_a_read_succeeds_with_nothing_to_take_in(api, app
     tracker.unreadable = True
     _turn(app)
     assert app.state.sweeps[goal["id"]]["errors"]
+    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["standing"]["state"] != "watching"
 
     tracker.unreadable = False
     _turn(app)
 
     assert swept == [] and app.state.sweeps[goal["id"]]["errors"] == []
-    shown = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["sweep"]
+    page = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert page["standing"]["state"] == "watching"
+    shown = page["sweep"]
     assert shown["errors"] == [] and shown["by_source"] == {label_watch.SOURCE: []}
 
 

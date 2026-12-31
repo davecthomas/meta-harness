@@ -68,7 +68,7 @@ test("a need several goals share is about each of them, and any other need is ab
 
 test("the count's note says what it is made of", () => {
   expect(needsYouNote(null)).toBe("");
-  expect(needsYouNote([])).toBe("Nothing needs you.");
+  expect(needsYouNote([])).toBe("All good here.");
   const rows = needsYouItems([need({ key: "a", asks: "Merge" }), need({ key: "b", asks: "Merge" }), need({ key: "c", asks: "Approve the plan" })]);
   expect(needsYouNote(rows)).toBe("2 to merge, 1 to approve the plan.");
 });

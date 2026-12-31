@@ -9,7 +9,7 @@ import { api, goalTitle, type Task } from "../api";
 import { useAction } from "../action";
 import { goalsApi } from "../features/goals/api";
 import { mayNotify, newlyMet, showNotice } from "./browserNotice";
-import { useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
+import { needsYouNote, useNeedsYou, type InformItem, type NeedsYouItem } from "../features/overview/needsYou";
 import { ActionButton } from "./ActionButton";
 import { Failed } from "./Failed";
 import { ReadFailed } from "./ReadFailed";
@@ -102,7 +102,7 @@ export function Inbox() {
     {telling.map((id) => <MetNotice key={id} id={id} open={openLatest} done={toldMet} />)}
     <Popover position="bottom-end" width={440} shadow="md">
       <Popover.Target>
-        <Tooltip label={count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : "Nothing needs you"}>
+        <Tooltip label={count ? `${count} ${count === 1 ? "thing needs" : "things need"} you` : error || !items ? "Needs you" : needsYouNote(items)}>
           <Indicator label={count} size={16} disabled={!count} color="red" offset={4}>
             <ActionIcon variant="default" size="lg" className="header-touch" aria-label={`Needs you, ${count} items`}>
               <IconInbox size={18} />
@@ -114,7 +114,7 @@ export function Inbox() {
         <Stack gap="sm" mah="70vh" style={{ overflowY: "auto" }}>
           {error && <ReadFailed what="what needs you" error={error} more={more} retries={`${READS_AGAIN} The list below is as it was last read.`} />}
           {items === null && !error && <Text size="sm" c="dimmed">Loading…</Text>}
-          {items !== null && count === 0 && <Text size="sm" c="dimmed">Nothing needs you.</Text>}
+          {!error && items !== null && count === 0 && <Text size="sm" c="dimmed">{needsYouNote(items)}</Text>}
           {(items ?? []).slice(0, SHOWN).map((item) => <Item key={item.key} item={item} />)}
           {count > SHOWN && (
             <Anchor component={Link} to={NEEDS_YOU_ADDRESS} size="sm" data-testid="inbox-all">

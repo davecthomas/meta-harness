@@ -215,6 +215,23 @@ def parse(text: str) -> list[dict[str, str]]:
     return found
 
 
+def summary_end(run_id: str) -> str:
+    """The start of the opening run's record, immediately after the summary."""
+    return f"\n## Run\n\n- Run: `{run_id}`"
+
+
+def opening(description: str) -> dict[str, str]:
+    """Which run opened a PR. A fix appended to someone else's description is not the opening post."""
+    text = description.replace("\r\n", "\n")
+    original = text.partition("\n## Fix round ")[0].partition("\n## Run for fix round ")[0]
+    stamps = parse(original)
+    if not stamps or stamps[-1].get("kind") != PULL_REQUEST:
+        return {}
+    stamp = stamps[-1]
+    run = stamp.get("run")
+    return stamp if run and summary_end(run) in original else {}
+
+
 def parse_trailers(message: str) -> dict[str, str]:
     """A commit message's provenance trailers as fields: version and the rest it names. Empty when it has none."""
     names = {trailer: name for name, trailer in FIELDS.items()} | {VERSION_TRAILER: "version"}

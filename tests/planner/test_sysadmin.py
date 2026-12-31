@@ -222,6 +222,7 @@ def test_the_sysadmin_sees_each_users_activity_over_time_and_system_apart_and_a_
     hers = next(u for u in found["users"] if u["user"] == ana)
     assert {key: sum(values) for key, values in hers["values"].items()} == {
         "merged": 1,
+        "created_prs": 0,
         "goals_started": 1,
         "documents_reviewed": 1,
         "goals_met": 1,
@@ -235,3 +236,88 @@ def test_the_sysadmin_sees_each_users_activity_over_time_and_system_apart_and_a_
     assert not any(u["user"] == admin for u in found["users"]), "one with nothing to count is left out"
     for name in (word, mine["id"], muxxys["id"], merged, open_, fixing):
         assert name not in seen.text, "users and counts only: nothing of her work"
+
+
+def test_only_sysadmins_see_the_rolling_summary_and_a_merge_changes_only_the_open_count() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    ana = f"ana-{uuid.uuid4().hex[:8]}@example.com"
+    admin = _as("admin@example.com", "admin")
+    task = f"t-{uuid.uuid4().hex[:12]}"
+    pull = f"https://github.com/{REPO}/pull/4"
+    now = datetime.now(UTC)
+    created = (now - timedelta(hours=1)).isoformat()
+    events = Events()
+    app = create_app(
+        events, FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    path = "/v1/sysadmin/users/activity?window=24h"
+    with TestClient(app) as client:
+        assert client.get(path, headers=_as(ana)).status_code == 403
+        assert client.get(path, headers=_as(ana, "muxxy_dev")).status_code == 403
+        assert client.get("/v1/sysadmin/users/activity?window=1h", headers=admin).status_code == 422
+        body = {"statement": "Count private work.", "repos": [REPO], "label": _label(), "start": False}
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'user', 'active', 'test')",
+                (ana,),
+            )
+            goal = client.post("/v1/goals", json=body, headers=_as(ana)).json()
+            conn.execute(
+                "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, "
+                "description, acceptance_checks, status, pr_url, created_at) VALUES "
+                "(%s, 'planner', %s, %s, 'bug', %s, 0, 'Private task', 'Do it.', '[]', 'canceled', %s, "
+                "now() - interval '2 days')",
+                (task, task, REPO, goal["id"], pull),
+            )
+        events.emit(
+            "pull_request_created", {"pr_url": pull, "created_at": created}, task_id=task, time_utc=now.isoformat()
+        )
+        response = client.get(path, headers=admin)
+        assert response.status_code == 200, response.text
+        summary = response.json()
+        assert set(summary) == {"since", "count", "users", "totals"}
+        assert summary["count"] == len(summary["users"])
+        assert now <= datetime.fromisoformat(summary["since"]) + timedelta(hours=24) <= datetime.now(UTC)
+        hers = next(row for row in summary["users"] if row["user"] == ana)
+        assert hers == {"user": ana, "last_at": created, "open_goals": 1, "open_prs": 1, "created_prs": 1}
+        assert task not in response.text and goal["id"] not in response.text and pull not in response.text
+        events.emit("pull_request_merged", {"pr_url": pull}, task_id=task, time_utc=now.isoformat())
+        again = client.get(path, headers=admin).json()
+        assert next(row for row in again["users"] if row["user"] == ana) == {
+            **hers,
+            "last_at": now.isoformat(),
+            "open_prs": 0,
+        }
+
+
+def test_timestamped_spend_counts_before_harvest_but_daily_costs_and_free_calls_do_not() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    paid, idle = f"paid-{uuid.uuid4().hex[:8]}@example.com", f"idle-{uuid.uuid4().hex[:8]}@example.com"
+    at = datetime.now(UTC) - timedelta(hours=23, minutes=59)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by, last_sign_in_at) VALUES "
+            "(%s, 'user', 'active', 'test', NULL), (%s, 'user', 'active', 'test', now())",
+            (paid, idle),
+        )
+        conn.execute(
+            "INSERT INTO planner.model_spend (at, purpose, payer, usd) VALUES "
+            "(%s, 'talk', %s, 0.01), (%s, 'talk', %s, 0.02), (now(), 'talk', %s, 0)",
+            (at, paid.upper(), at - timedelta(minutes=2), idle, idle),
+        )
+        conn.execute(
+            "INSERT INTO costs.daily_cost (day, source, item, operator, usd) VALUES (current_date, 'model', %s, %s, 1)",
+            (uuid.uuid4().hex, idle),
+        )
+    app = create_app(
+        Events(), FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app) as client:
+        response = client.get("/v1/sysadmin/users/activity?window=24h", headers=_as("admin@example.com", "admin"))
+    assert response.status_code == 200, response.text
+    assert idle not in response.text
+    assert next(row for row in response.json()["users"] if row["user"] == paid)["last_at"] == at.isoformat()

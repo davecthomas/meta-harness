@@ -1,7 +1,7 @@
 import { Said } from "../../components/Said";
 import { Group, Stack, Text } from "@mantine/core";
 import { IconFlag, IconHandStop, IconHourglass, IconProgress } from "@tabler/icons-react";
-import type { GoalStanding as Standing } from "../../api";
+import type { Goal, GoalStanding as Standing } from "../../api";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { GOAL_BUDGET_NEEDS, NeedButton, type Need } from "./needActions";
 import { ownerOf } from "./needOwners";
@@ -21,6 +21,18 @@ import { Notice } from "../../components/Notice";
 // The needs another part of the page says in full: the budget's, in the budget alert.
 const SAID_ELSEWHERE: string[] = [...GOAL_BUDGET_NEEDS];
 
+// The planner's sentence alone, without any of the goal page's controls.
+export function GoalStatusLine({ goal }: { goal: Goal }) {
+  const system = heldBy(goal);
+  if (system) return <WaitsOnOutside system={system} />;
+  return goal.standing ? <StandingText standing={goal.standing} /> : <>Status unavailable.</>;
+}
+
+function StandingText({ standing }: { standing: Standing }) {
+  if (standing.said) return <Said served={standing.said} />;
+  return <><Said raw={standing.reason} inline /> <Said raw={standing.ask} inline /></>;
+}
+
 export function GoalStanding({ standing, needs = [], goalId = "", label = null }: { standing: Standing | null | undefined; needs?: Need[]; goalId?: string; label?: string | null }) {
   const system = heldBy({ standing });
   if (system) return <Notice tone="quiet" mb="md" data-testid="goal-waits-outside"><WaitsOnOutside system={system} /></Notice>;
@@ -33,10 +45,8 @@ export function GoalStanding({ standing, needs = [], goalId = "", label = null }
   // The standing's sentence, or, from a planner that serves no standing for the goal, what its needs say.
   const said = !standing ? (
     mine.map((need) => <Text key={need.key ?? need.action} size="sm">{need.what}</Text>)
-  ) : standing.said ? (
-    <Said served={standing.said} />
   ) : (
-    <><Said raw={standing.reason} inline /> <Said raw={standing.ask} inline /></>
+    <StandingText standing={standing} />
   );
   const body = (
     <Stack gap="xs" align="flex-start">
@@ -73,7 +83,7 @@ export function GoalStanding({ standing, needs = [], goalId = "", label = null }
       </Notice>
     );
   }
-  if (!atStage && !mine.length) return null;
+  if (!atStage && !mine.length && standing?.state !== "watching") return null;
   const stopped = standing?.state === "stopped" || !standing;
   return (
     <Notice tone={stopped ? "ended" : "info"} icon={stopped ? <IconFlag size={18} /> : <IconProgress size={18} />} mb="md" data-testid="goal-standing" data-state={standing?.state ?? "stopped"}>

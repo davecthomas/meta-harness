@@ -407,11 +407,11 @@ def test_a_posted_summary_is_read_back_from_the_description_up_to_its_run_sectio
     body = activities._pr_body(request, pr_summary.Section(pr_summary.RUN_HEADING, text, from_run=True))
     body += "\n\n## Fix round 1 (run-task-t-1:run-3)\n\nMore.\n"
 
-    assert pr_summary.posted(body.replace("\n", "\r\n"), activities._summary_end(request.run_id)) == (
+    assert pr_summary.posted(body.replace("\n", "\r\n"), provenance.summary_end(request.run_id)) == (
         pr_summary.Section(pr_summary.RUN_HEADING, text, from_run=True)
     )
-    assert pr_summary.posted(body, activities._summary_end("run-task-t-1:run-9")) is None
-    assert pr_summary.posted("Closes o/r#9", activities._summary_end(request.run_id)) is None
+    assert pr_summary.posted(body, provenance.summary_end("run-task-t-1:run-9")) is None
+    assert pr_summary.posted("Closes o/r#9", provenance.summary_end(request.run_id)) is None
 
 
 @pytest.mark.parametrize(
@@ -427,7 +427,7 @@ def test_a_summary_under_an_earlier_heading_is_read_back(heading, text, source):
     request = _request(OWN)
     body = activities._pr_body(request, pr_summary.Section(heading, text, from_run=source == "run"))
 
-    read = pr_summary.posted(body, activities._summary_end(request.run_id))
+    read = pr_summary.posted(body, provenance.summary_end(request.run_id))
 
     assert read is not None and (read.heading, read.text, read.source) == (heading, text, source)
 

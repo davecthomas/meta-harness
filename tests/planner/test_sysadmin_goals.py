@@ -226,21 +226,25 @@ def test_no_api_key_may_be_labeled_system():
     assert auth.parse_keys("dave:secret-key") == {"secret-key": "dave"}
 
 
-def test_the_overview_reads_a_sysadmin_goal_only_for_an_owner_who_is_an_admin_now():
-    from meta_harness.planner import overview
+def test_the_overview_reads_a_sysadmin_goal_only_for_an_owner_who_is_an_admin_now(tracker: FakeTracker) -> None:
+    from meta_harness.planner import overview, users
 
     admin = _user("admin")
+    goal = _sysadmin_goal("report", tracker)
     with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET status = 'planning' WHERE id = %s", (goal["id"],))
         conn.execute(
             "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'admin', 'active', 't')",
             (admin,),
         )
-        assert overview._role(admin) == "admin"
+        with work.current().seen_by(admin, users.role_of(conn, admin)).run():
+            assert goal["id"] in {row["id"] for row in overview.running_goals()}
         conn.execute("UPDATE planner.console_user SET role = 'user', muxxy_dev = true WHERE email = %s", (admin,))
-        assert overview._role(admin) == "muxxy_dev", "a Muxxy dev's report holds what a Muxxy dev reads"
+        with work.current().seen_by(admin, users.role_of(conn, admin)).run():
+            assert goal["id"] not in {row["id"] for row in overview.running_goals()}
         conn.execute("UPDATE planner.console_user SET muxxy_dev = false WHERE email = %s", (admin,))
-    assert overview._role(admin) == "user", "a demoted admin's report leaves the sysadmin goals out"
-    assert overview._role(None) == "user"
+        with work.current().seen_by(admin, users.role_of(conn, admin)).run():
+            assert goal["id"] not in {row["id"] for row in overview.running_goals()}
 
 
 def test_the_deployments_keys_pay_for_a_sysadmin_goal(monkeypatch, tmp_path):

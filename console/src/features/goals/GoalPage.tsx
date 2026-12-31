@@ -32,6 +32,7 @@ import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described, type Sends } from "../../commands";
 import { GOAL } from "./goalCommands";
 import { EVENT_BY_DO, NEED_KEY_PARAM, NEED_PARAM } from "./needActions";
+import { ISSUE_PARAM } from "./issueAddress";
 import { OPEN_SETTINGS, SHOW_ISSUES } from "./PlannerUpdates";
 import { BudgetAlert, ResumeBudget } from "./budget";
 import { DescriptionField, ImproveLink, TitleField } from "./GoalFields";
@@ -65,7 +66,7 @@ const TAB_BY_DO: Record<string, string> = { approve: "plan", replan: "plan", bud
 
 // What a link can ask for on arrival. Each one's tab is shown while it is in the address, over ?tab=. A need's key
 // goes with its need: it names the card the need's tab opens at.
-const ARRIVAL_PARAMS = ["do", NEED_PARAM, NEED_KEY_PARAM];
+const ARRIVAL_PARAMS = ["do", NEED_PARAM, NEED_KEY_PARAM, ISSUE_PARAM];
 
 // One of the header's action buttons. send: what its menu item sends on a phone, and doing: what the menu's button
 // says until the page shows the result. own: it has a dialog of its own, so the menu item presses the button itself (Change goal opens its page that way).

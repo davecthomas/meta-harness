@@ -28,9 +28,17 @@ export const borderColors = {
 // contrast. The theme sets it back to 1; the disabled colors above already carry the dimming.
 export const disabledInputOpacity = 1;
 
+// The white labels on filled teal actions need shade 9 for 4.5:1 contrast in either scheme.
+const actionColors = {
+  "--mantine-color-teal-filled": "var(--mantine-color-teal-9)",
+  "--mantine-color-teal-filled-hover": "#066d4f",
+};
+
 export const cssVariablesResolver: CSSVariablesResolver = () => ({
   variables: {},
   light: {
+    ...actionColors,
+    "--mantine-color-orange-light-color": "#a63b0b",
     "--mantine-color-dimmed": textColors.light.dimmed,
     "--mantine-color-placeholder": textColors.light.placeholder,
     "--mantine-color-disabled-color": textColors.light.disabled,
@@ -38,6 +46,7 @@ export const cssVariablesResolver: CSSVariablesResolver = () => ({
     "--mh-control-border": borderColors.light.control,
   },
   dark: {
+    ...actionColors,
     "--mantine-color-dimmed": textColors.dark.dimmed,
     "--mantine-color-placeholder": textColors.dark.placeholder,
     "--mantine-color-disabled-color": textColors.dark.disabled,
