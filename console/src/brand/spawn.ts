@@ -1,4 +1,5 @@
 import { decimal } from "../display";
+import type { Sheet } from "./skin";
 
 // The name's letters spawned by the octopus: each comes out from under its body, small, and swims out to its
 // place in the word, writhing as the octopus's arms do, then settles into the exact shape of the wordmark.
@@ -21,10 +22,21 @@ const SAMPLES = 260;
 
 type Point = [number, number];
 
+// How a letter is bent and where it has swum to, at one moment: what each of its points is moved by.
+interface Pose {
+  writhe: number;
+  clock: number;
+  now: Point;
+  size: number;
+  ripples: number;
+}
+
 interface Letter {
   path: SVGPathElement;
+  pose: Pose | null;
   rest: string;
   points: Point[];
+  box: { left: number; right: number; top: number };
   center: Point;
   base: number;
   height: number;
@@ -43,9 +55,10 @@ const easeOut = (t: number) => 1 - (1 - t) ** 3;
  * Gets the letters ready to spawn from `from`, a point in the word's own units (under the octopus's body).
  * Returns what draws them `seconds` after they start, and whether they have all arrived. Once they have, it
  * goes on drawing their faint wriggle for as long as it is called. Null where the browser
- * cannot measure a path (a test's): the letters then stay at rest.
+ * cannot measure a path (a test's): the letters then stay at rest. `sheet` is for the skin (skin.ts): points of the
+ * word at rest, which move as the letter nearest each does.
  */
-export function spawner(paths: SVGPathElement[], from: Point): { draw: (seconds: number) => boolean } | null {
+export function spawner(paths: SVGPathElement[], from: Point): { draw: (seconds: number) => boolean; sheet: (xs: number[], ys: number[]) => Sheet } | null {
   if (!paths.length || typeof paths[0].getTotalLength !== "function") return null;
   let letters: Letter[];
   try {
@@ -59,8 +72,10 @@ export function spawner(paths: SVGPathElement[], from: Point): { draw: (seconds:
       const box = path.getBBox();
       return {
         path,
+        pose: null,
         rest: path.getAttribute("d") ?? "",
         points,
+        box: { left: box.x, right: box.x + box.width, top: box.y },
         center: [box.x + box.width / 2, box.y + box.height / 2],
         base: box.y + box.height,
         height: box.height,
@@ -98,22 +113,11 @@ export function spawner(paths: SVGPathElement[], from: Point): { draw: (seconds:
       const now: Point = [travel[0] + (-dy / run) * side, travel[1] + (dx / run) * side];
       // Small as it is spawned, its full size as it arrives.
       const size = 0.12 + 0.88 * go;
+      letter.pose = { writhe, clock, now, size, ripples: t < 1 ? writhe : writhe * 0.4 };
       const d = letter.points
-        .map(([px, py], k) => {
-          // How far up the letter this point is, from its base: an arm bends most at its free end.
-          const up = clamp((letter.base - py) / h);
-          // The whole letter curls one way and the other from its base, as an arm does.
-          const bend = writhe * 0.85 * Math.sin(clock + up * 2.4) * up ** 1.4;
-          const ox = px - cx;
-          const oy = py - letter.base;
-          let x = cx + ox * Math.cos(bend) - oy * Math.sin(bend);
-          let y = letter.base + ox * Math.sin(bend) + oy * Math.cos(bend);
-          // A ripple runs along its edge, as along an arm's.
-          const ripple = (t < 1 ? writhe : writhe * 0.4) * h * 0.05 * Math.sin((k / SAMPLES) * Math.PI * 14 - clock * 1.7);
-          x += ripple;
-          y += ripple * 0.6;
-          // Swum to where it is now, at the size it is now.
-          return `${decimal(now[0] + (x - cx) * size, 1)} ${decimal(now[1] + (y - cy) * size, 1)}`;
+        .map((point, k) => {
+          const [x, y] = posed(letter, point, k);
+          return `${decimal(x, 1)} ${decimal(y, 1)}`;
         })
         .join("L");
       letter.path.setAttribute("d", `M${d}Z`);
@@ -121,5 +125,43 @@ export function spawner(paths: SVGPathElement[], from: Point): { draw: (seconds:
     });
     return done;
   };
-  return { draw };
+  const sheet = (xs: number[], ys: number[]): Sheet => {
+    // Each point goes with the letter whose edge is nearest, and with the ripple at that place on the edge.
+    const near = xs.map((x, p) => {
+      let best = Infinity, letter = letters[0], edge = 0;
+      for (const one of letters) {
+        // A letter whose whole box is farther than the nearest edge found has no nearer one.
+        const { left, right, top } = one.box;
+        if (Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - ys[p], 0, ys[p] - one.base)) >= best) continue;
+        one.points.forEach(([px, py], k) => {
+          const away = Math.hypot(x - px, ys[p] - py);
+          if (away < best) [best, letter, edge] = [away, one, k];
+        });
+      }
+      return { letter, edge };
+    });
+    const now = new Float32Array(xs.length * 2);
+    const move = () => near.forEach(({ letter, edge }, p) => now.set(posed(letter, [xs[p], ys[p]], edge), 2 * p));
+    return { now, move };
+  };
+  return { draw, sheet };
+}
+
+// Where a point of a letter is, as the letter was last drawn. `edge`: the place on its edge whose ripple moves it.
+function posed({ pose, center, base, height }: Letter, [px, py]: Point, edge: number): Point {
+  if (!pose) return [px, py];
+  const { writhe, clock, now, size, ripples } = pose;
+  const [cx, cy] = center;
+  // How far up the letter this point is, from its base: an arm bends most at its free end.
+  const up = clamp((base - py) / height);
+  // The whole letter curls one way and the other from its base, as an arm does.
+  const bend = writhe * 0.85 * Math.sin(clock + up * 2.4) * up ** 1.4;
+  const ox = px - cx;
+  const oy = py - base;
+  // A ripple runs along its edge, as along an arm's.
+  const ripple = ripples * height * 0.05 * Math.sin((edge / SAMPLES) * Math.PI * 14 - clock * 1.7);
+  const x = cx + ox * Math.cos(bend) - oy * Math.sin(bend) + ripple;
+  const y = base + ox * Math.sin(bend) + oy * Math.cos(bend) + ripple * 0.6;
+  // Swum to where it is now, at the size it is now.
+  return [now[0] + (x - cx) * size, now[1] + (y - cy) * size];
 }

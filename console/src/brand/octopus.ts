@@ -1,4 +1,5 @@
 import { decimal } from "../display";
+import type { Sheet } from "./skin";
 
 // The octopus, alive. Every point of every path of the symbol is moved by one field of motion that follows
 // each arm's centerline, so the three color layers stay in register and nothing is cut apart. An arm bends
@@ -57,9 +58,12 @@ function resample(line: Point[]): Arm {
 }
 
 // The symbol's paths as points. Its path data is absolute M, C and Z only, each path moved by a translate.
-interface Shape {
+interface Shape extends Points {
   path: SVGPathElement;
   ops: [string, number][];
+}
+// Points of the artwork, and how each follows the arms once bound to them (bind).
+interface Points {
   xs: Float32Array;
   ys: Float32Array;
   arm: Int8Array;
@@ -68,6 +72,11 @@ interface Shape {
   ox: Float32Array;
   oy: Float32Array;
   pull: Float32Array;
+}
+
+function unbound(xs: Float32Array, ys: Float32Array): Points {
+  const none = new Float32Array(0);
+  return { xs, ys, arm: new Int8Array(0), at: none, share: none, ox: none, oy: none, pull: none };
 }
 
 function parse(svg: SVGSVGElement): Shape[] {
@@ -93,8 +102,7 @@ function parse(svg: SVGSVGElement): Shape[] {
       if (op === "M") op = "L";
     }
     path.removeAttribute("transform");
-    const none = new Float32Array(0);
-    shapes.push({ path, ops, xs: Float32Array.from(xs), ys: Float32Array.from(ys), arm: new Int8Array(0), at: none, share: none, ox: none, oy: none, pull: none });
+    shapes.push({ path, ops, ...unbound(Float32Array.from(xs), Float32Array.from(ys)) });
   }
   return shapes;
 }
@@ -107,9 +115,22 @@ const smooth = (a: number, b: number, x: number): number => {
 // The head and body, which hold still: the arms' motion fades to nothing toward it, so a curling tip that
 // passes close to the head does not drag the head's outline along.
 const BODY: Point[] = [
-  [733, 115], [1018, 408], [992, 572], [922, 632], [905, 720], [862, 800], [800, 900], [733, 965],
-  [666, 900], [604, 800], [561, 720], [544, 632], [474, 572], [448, 408],
+  [731, 88], [880, 112], [985, 195], [1031, 345], [1005, 450], [978, 550], [922, 632], [905, 720], [862, 800], [800, 900], [731, 965],
+  [662, 900], [600, 800], [557, 720], [540, 632], [484, 550], [457, 450], [431, 345], [477, 195], [582, 112],
 ];
+
+// The round head is soft: it swells and sinks as an octopus's mantle does when it breathes, and leans a moment behind
+// the arms. Only what sits above the brow moves, more toward the crown, so the eyes and the neck hold still.
+const NECK_Y = 500;
+const CROWN_Y = 330;
+export function mantle(x: number, y: number, t: number, energy: number): [number, number] {
+  if (y >= NECK_Y) return [0, 0];
+  const up = (NECK_Y - y) / (NECK_Y - 88);
+  const w = smooth(0, 1, (NECK_Y - y) / (NECK_Y - CROWN_Y));
+  const swell = (0.02 + 0.035 * energy) * Math.sin(t * (2.1 + 3.4 * energy));
+  const lean = (5 + 26 * energy) * Math.sin(t * (1.05 + 2.3 * energy) - 0.7) * Math.pow(up, 1.6);
+  return [(x - 731) * w * swell + lean, (y - NECK_Y) * w * -0.8 * swell];
+}
 const BODY_FADE = 80;
 
 // How far a point is outside the body's outline; 0 inside it.
@@ -129,7 +150,7 @@ function outsideBody(x: number, y: number): number {
 // relative to each arm there. A point in the gap between two arms follows both in part, so an outline that
 // runs from one arm to the next bends smoothly and never tears.
 const NEAR = 2;
-function bind(shapes: Shape[], arms: Arm[]): void {
+function bind(shapes: Points[], arms: Arm[]): void {
   for (const shape of shapes) {
     const n = shape.xs.length;
     shape.arm = new Int8Array(n * NEAR).fill(-1);
@@ -198,46 +219,39 @@ function turns(index: number, t: number, energy: number, out: Float32Array): voi
   }
 }
 
-// A swipe: one arm whips out straight toward a point and curls back. How long it takes to reach out, to hold
-// there and to come back, in seconds, how far toward straight it goes, and how far its tip trails its base.
-export const SWIPE_OUT = 0.16;
-export const SWIPE_HOLD = 0.1;
-export const SWIPE_BACK = 0.55;
-const SWIPE_MOST = 0.7;
-const SWIPE_LAG = 0.07;
-
-// How far into its swipe an arm is, 0 to 1, at this many seconds after it began.
-export function swipeAt(seconds: number): number {
+// A grab: the nearest arm reaches for a point, wraps round it, holds on, pulls, and lets go. While it holds it follows
+// the point, so a pointer that moves is chased. Seconds to reach out, to hold and to come back, how tight it coils (in
+// the symbol's units), and how far one step along the arm may turn.
+export const GRAB_OUT = 0.34;
+export const GRAB_HOLD = 1.5;
+export const GRAB_BACK = 0.9;
+const COIL = 58;
+const TURN_MOST = 0.2;
+export function grabAt(seconds: number): number {
   if (seconds <= 0) return 0;
-  if (seconds < SWIPE_OUT) {
-    const u = seconds / SWIPE_OUT;
-    return 1 - (1 - u) * (1 - u);
-  }
-  if (seconds < SWIPE_OUT + SWIPE_HOLD) return 1;
-  const u = Math.min(1, (seconds - SWIPE_OUT - SWIPE_HOLD) / SWIPE_BACK);
+  if (seconds < GRAB_OUT) return 1 - (1 - seconds / GRAB_OUT) ** 3;
+  if (seconds < GRAB_OUT + GRAB_HOLD) return 1;
+  const u = Math.min(1, (seconds - GRAB_OUT - GRAB_HOLD) / GRAB_BACK);
   return 1 - u * u * (3 - 2 * u);
 }
+const near0 = (angle: number): number => Math.atan2(Math.sin(angle), Math.cos(angle));
 
-// The arm whose tip, at rest, is nearest a point in the symbol's units: the one that swipes at it.
+// The arm nearest a point in the symbol's units, by whichever part of it comes nearest: the one that grabs at it.
 export function armToward(x: number, y: number): number {
-  let best = 0, nearest = Infinity;
-  SPINES.forEach((line, a) => {
-    const [tx, ty] = line[line.length - 1];
-    const d = Math.hypot(x - tx, y - ty);
-    if (d < nearest) {
-      nearest = d;
-      best = a;
-    }
-  });
-  return best;
+  const far = SPINES.map((line) => Math.min(...line.slice(2).map(([px, py]) => Math.hypot(x - px, y - py))));
+  return far.indexOf(Math.min(...far));
 }
 
 export interface Octopus {
   // Draw the octopus at time t (seconds) with the given energy; an energy below 0 draws the symbol as it is.
   draw: (t: number, energy: number) => void;
-  // Swipe the nearest arm at a point in the symbol's units, starting at time t (the clock draw is given).
-  swipe: (x: number, y: number, t: number) => void;
+  // The nearest arm grabs at a point in the symbol's units, starting at time t (the clock draw is given).
+  grab: (x: number, y: number, t: number) => void;
+  // The point moved: an arm that is after it follows it.
+  chase: (x: number, y: number) => void;
   points: number;
+  // Points of the symbol at rest, which move as its paths do: what the skin is drawn on (skin.ts).
+  sheet: (xs: number[], ys: number[]) => Sheet;
 }
 
 export function createOctopus(svg: SVGSVGElement): Octopus {
@@ -248,10 +262,39 @@ export function createOctopus(svg: SVGSVGElement): Octopus {
   const qx = arms.map(() => new Float32Array(SAMPLES + 1));
   const qy = arms.map(() => new Float32Array(SAMPLES + 1));
   const rot = arms.map(() => new Float32Array(SAMPLES + 1));
-  let strike: { arm: number; x: number; y: number; at: number } | null = null;
+  let held: { arm: number; x: number; y: number; tx: number; ty: number; at: number } | null = null;
+  // The time and the energy it was last drawn at.
+  let drawn = 0, lively = 0;
 
-  function swipe(x: number, y: number, t: number): void {
-    strike = { arm: armToward(x, y), x, y, at: t };
+  function grab(x: number, y: number, t: number): void {
+    held = { arm: armToward(x, y), x, y, tx: x, ty: y, at: t };
+  }
+  function chase(x: number, y: number): void {
+    if (!held) return;
+    held.tx = x;
+    held.ty = y;
+  }
+
+  // Where one bound point of the artwork is now.
+  function moved(shape: Points, p: number, t: number, energy: number): [number, number] {
+    let x = shape.xs[p], y = shape.ys[p];
+    const pull = shape.pull[p];
+    if (pull > 0) {
+      let nx = 0, ny = 0;
+      for (let k = 0; k < NEAR; k++) {
+        const share = shape.share[p * NEAR + k];
+        if (!share) continue;
+        const a = shape.arm[p * NEAR + k], i = shape.at[p * NEAR + k];
+        const r = rot[a][i], cos = Math.cos(r), sin = Math.sin(r);
+        const ox = shape.ox[p * NEAR + k], oy = shape.oy[p * NEAR + k];
+        nx += share * (qx[a][i] + ox * cos - oy * sin);
+        ny += share * (qy[a][i] + ox * sin + oy * cos);
+      }
+      x += (nx - x) * pull;
+      y += (ny - y) * pull;
+    }
+    const [mx, my] = mantle(shape.xs[p], shape.ys[p], t, energy);
+    return [x + mx, y + my];
   }
 
   // Draw the octopus at time t with the given energy. energy < 0 draws the symbol as it is.
@@ -263,26 +306,42 @@ export function createOctopus(svg: SVGSVGElement): Octopus {
       else turns(a, t, energy, turn);
       qx[a][0] = arm.pts[0][0];
       qy[a][0] = arm.pts[0][1];
-      // A swiping arm straightens toward its target, its tip a moment behind its base.
-      const striking = !still && strike && strike.arm === a ? strike : null;
-      const toward = striking ? Math.atan2(striking.y - arm.pts[0][1], striking.x - arm.pts[0][0]) : 0;
+      // A grabbing arm: from each joint on it heads for the point, and coils round it once it is there. It pulls, too:
+      // what it holds is drawn in toward the body a little, in tugs.
+      const reach = !still && held?.arm === a ? grabAt(t - held.at) : 0;
+      const tug = held && reach ? 0.1 * smooth(GRAB_OUT, GRAB_OUT + 0.5, t - held.at) * (1 + 0.5 * Math.sin((t - held.at) * 11)) : 0;
+      const gx = held ? held.x + (CENTER - held.x) * tug : 0, gy = held ? held.y + (700 - held.y) * tug : 0;
+      let coiled = 0, off = 0, before = arm.angle[0];
       for (let i = 0; i < SAMPLES; i++) {
-        if (striking) {
-          // The base barely turns, so the skin it shares with the next arm does not tear; the tip does the whipping.
-          const u = i / SAMPLES;
-          const reach = SWIPE_MOST * Math.pow(u, 0.8) * swipeAt(t - striking.at - SWIPE_LAG * u);
-          let off = toward - (arm.angle[i] + turn[i]);
-          off = Math.atan2(Math.sin(off), Math.cos(off));
-          turn[i] += reach * off;
+        if (reach > 0) {
+          const u = i / SAMPLES, now = arm.angle[i] + turn[i];
+          const dx = gx - qx[a][i], dy = gy - qy[a][i], d = Math.hypot(dx, dy);
+          if (!coiled && d < COIL * 1.25) coiled = near0(Math.atan2(dy, dx) - before) >= 0 ? 1 : -1;
+          const want = before + (coiled ? (coiled * arm.step[i]) / COIL : Math.max(-TURN_MOST, Math.min(TURN_MOST, near0(Math.atan2(dy, dx) - before))));
+          // Counted on from the joint before, so the arm never flips from one way round to the other.
+          let more = want - now;
+          more += 2 * Math.PI * Math.round((off - more) / (2 * Math.PI));
+          off = i ? more : near0(more);
+          // The base hardly turns, so the skin it shares with the next arm does not tear.
+          turn[i] += off * reach * smooth(0.1, 0.42, u);
         }
         rot[a][i] = turn[i];
         const angle = arm.angle[i] + turn[i];
+        before = angle;
         qx[a][i + 1] = qx[a][i] + arm.step[i] * Math.cos(angle);
         qy[a][i + 1] = qy[a][i] + arm.step[i] * Math.sin(angle);
       }
       rot[a][SAMPLES] = turn[SAMPLES - 1];
     }
-    if (strike && t - strike.at > SWIPE_OUT + SWIPE_HOLD + SWIPE_BACK + SWIPE_LAG) strike = null;
+    if (held) {
+      // The arm is a moment behind the pointer it chases.
+      const k = 1 - Math.exp(-7 * Math.max(0, t - drawn));
+      held.x += (held.tx - held.x) * k;
+      held.y += (held.ty - held.y) * k;
+      if (t - held.at > GRAB_OUT + GRAB_HOLD + GRAB_BACK) held = null;
+    }
+    drawn = t;
+    lively = energy;
     for (const shape of shapes) {
       const { xs, ys, ops } = shape;
       let d = "", p = 0;
@@ -293,29 +352,23 @@ export function createOctopus(svg: SVGSVGElement): Octopus {
         }
         d += op;
         for (let n = 0; n < count; n++, p++) {
-          let x = xs[p], y = ys[p];
-          const pull = shape.pull[p];
-          if (pull > 0 && !still) {
-            let nx = 0, ny = 0;
-            for (let k = 0; k < NEAR; k++) {
-              const share = shape.share[p * NEAR + k];
-              if (!share) continue;
-              const a = shape.arm[p * NEAR + k], i = shape.at[p * NEAR + k];
-              const r = rot[a][i], cos = Math.cos(r), sin = Math.sin(r);
-              const ox = shape.ox[p * NEAR + k], oy = shape.oy[p * NEAR + k];
-              nx += share * (qx[a][i] + ox * cos - oy * sin);
-              ny += share * (qy[a][i] + ox * sin + oy * cos);
-            }
-            x += (nx - x) * pull;
-            y += (ny - y) * pull;
-          }
+          const [x, y] = still ? [xs[p], ys[p]] : moved(shape, p, t, energy);
           d += (n ? " " : "") + decimal(x, 1) + " " + decimal(y, 1);
         }
       }
       shape.path.setAttribute("d", d);
     }
   }
-  return { draw, swipe, points: shapes.reduce((n, s) => n + s.xs.length, 0) };
+  function sheet(xs: number[], ys: number[]): Sheet {
+    const points = unbound(Float32Array.from(xs), Float32Array.from(ys));
+    bind([points], arms);
+    const now = new Float32Array(xs.length * 2);
+    const move = () => {
+      for (let p = 0; p < xs.length; p++) now.set(moved(points, p, drawn, lively), 2 * p);
+    };
+    return { now, move };
+  }
+  return { draw, grab, chase, sheet, points: shapes.reduce((n, s) => n + s.xs.length, 0) };
 }
 
 // The whole splash on a timeline: the arms flail, settle, and keep a slow sway.

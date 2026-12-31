@@ -2,12 +2,14 @@ import { useEffect } from "react";
 import { api } from "./api";
 import { forbidden, KINDS, query, type Kind } from "./client";
 import { changed, streamIs, type Change } from "./data";
+import { won } from "./wins";
 
 // The console's one stream of what changed, open while someone is signed in.
 //
 // The event service sends each event that changes something a page shows, with the kinds it changes and the
 // task and goal it names (`shown=true` on the tail; CHANGES in src/meta_harness/events/types.py). Each is told
 // to the store, which reads again exactly what it touches (data.ts). The console keeps no list of event types.
+// A line also says whether its event is a win, which the logo plays at (wins.ts).
 
 // Events that arrive together are told together: this long after the first of them.
 export const SETTLE_MS = 150;
@@ -26,7 +28,7 @@ const isKind = (kind: unknown): kind is Kind => (KINDS as readonly unknown[]).in
 
 // What one line of the stream says changed, and when, or null for a line that does not say.
 export function changeOf(line: unknown): Change | null {
-  const said = line as { changes?: unknown; task_id?: unknown; goal_id?: unknown; time_utc?: unknown } | null;
+  const said = line as { changes?: unknown; task_id?: unknown; goal_id?: unknown; time_utc?: unknown; win?: unknown } | null;
   if (!said || !Array.isArray(said.changes)) return null;
   const at = typeof said.time_utc === "string" ? Date.parse(said.time_utc) : NaN;
   return {
@@ -34,6 +36,7 @@ export function changeOf(line: unknown): Change | null {
     task: typeof said.task_id === "string" && said.task_id ? said.task_id : null,
     goal: typeof said.goal_id === "string" && said.goal_id ? said.goal_id : null,
     at: Number.isNaN(at) ? undefined : at,
+    win: said.win === true || undefined,
   };
 }
 
@@ -93,7 +96,9 @@ function follow(): () => void {
             settle = undefined;
             const told = batch;
             batch = [];
-            if (live) void changed(told);
+            if (!live) return;
+            void changed(told);
+            if (told.some((one) => one.win)) won();
           }, SETTLE_MS);
         });
         stream.onerror = () => {

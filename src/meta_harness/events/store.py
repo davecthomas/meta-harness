@@ -191,8 +191,9 @@ def _where(filters: dict[str, str], changed: bool = False) -> tuple[str, list[An
 
 def changed(conn: psycopg.Connection, filters: dict[str, str], from_position: int, limit: int) -> list[dict[str, Any]]:
     """What changed after from_position, in position order: each event that changes something a page shows, as
-    its position, type, time, task and goal, with `changes`, the kinds its type names (types.CHANGES). It carries
-    nothing else of the event, so a console user is told of every change their pages show, whoever made it."""
+    its position, type, time, task and goal, with `changes`, the kinds its type names (types.CHANGES), and `win`,
+    whether it is a win (types.WINS). It carries nothing else of the event, so a console user is told of every change
+    their pages show, whoever made it."""
     where, params = _where(filters, changed=True)
     # Fixed text: _where builds its clauses from fixed text and the columns FILTER_COLUMNS allows.
     query = cast(
@@ -201,7 +202,14 @@ def changed(conn: psycopg.Connection, filters: dict[str, str], from_position: in
     )
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(query, [from_position, *params, limit])
-        return [{**_jsonable(row), "changes": list(types.CHANGES[row["event_type"]])} for row in cur.fetchall()]
+        return [
+            {
+                **_jsonable(row),
+                "changes": list(types.CHANGES[row["event_type"]]),
+                "win": row["event_type"] in types.WINS,
+            }
+            for row in cur.fetchall()
+        ]
 
 
 def read(

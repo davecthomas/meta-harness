@@ -1,0 +1,2 @@
+/* The skin's light, drawn small and blurred, is the glow round the drawing (skin.ts). */
+.living-halo { mix-blend-mode: screen; filter: blur(7px) brightness(1.7); }

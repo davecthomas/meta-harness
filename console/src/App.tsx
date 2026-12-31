@@ -13,7 +13,6 @@ import {
   Button,
   Center,
   Group,
-  Image,
   Loader,
   Menu,
   NavLink,
@@ -38,6 +37,7 @@ import { AdminMenu } from "./components/AdminMenu";
 import { loadTrackers } from "./features/trackers/refs";
 import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
 import { Late } from "./components/Late";
+import { Logo } from "./components/Logo";
 import { OutsideNotice } from "./components/Outside";
 import { NavResizeHandle, useNavWidth } from "./components/NavResize";
 import { TreeItem } from "./components/NavTree";
@@ -50,8 +50,6 @@ import { DisplayLocale } from "./components/DisplayLocale";
 import { SkipLink, MAIN_ID } from "./components/SkipLink";
 import { RouteFocus } from "./components/RouteFocus";
 import { NoSuchRecord } from "./components/NoSuchRecord";
-import lockup from "./brand/muxxy-lockup.svg";
-import symbol from "./brand/muxxy-symbol.svg";
 import { LOGO_HEIGHT } from "./brand/sizes";
 import { NotSent, type Run } from "./action";
 import { forget, readNow, shown, useData } from "./data";
@@ -234,8 +232,7 @@ function Console() {
             <Burger className="header-touch" opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
             {who && <MenuToggle hidden={hidden} onToggle={toggleMenu} />}
             <Anchor component={RouterLink} to="/" aria-label="Muxxy" display="flex" style={{ lineHeight: 0 }}>
-              <Image src={lockup} alt="Muxxy" h={LOGO_HEIGHT} w="auto" fit="contain" visibleFrom="sm" />
-              <Image src={symbol} alt="Muxxy" h={LOGO_HEIGHT} w="auto" fit="contain" hiddenFrom="sm" />
+              <Logo height={LOGO_HEIGHT} />
             </Anchor>
           </Group>
           <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>

@@ -9,6 +9,7 @@ from meta_harness import db
 from meta_harness.events import store
 from meta_harness.events.client import new_event
 from meta_harness.events.service import create_app
+from meta_harness.events.types import WINS
 
 from .test_event_service import AUTH, KEYS, _service_key, migrated  # noqa: F401
 from meta_harness import work
@@ -134,7 +135,7 @@ def test_a_health_problem_change_with_no_goal_is_a_sysadmins_alone():
 
 # What changed: the stream a console asks for with shown=true (store.changed).
 
-LINE = {"position", "event_id", "event_type", "time_utc", "task_id", "goal_id", "changes"}
+LINE = {"position", "event_id", "event_type", "time_utc", "task_id", "goal_id", "changes", "win"}
 
 
 def _goal_with_a_task(owner: str) -> tuple[str, str]:
@@ -186,6 +187,23 @@ def test_what_changed_is_each_event_that_changes_something_with_its_kinds_its_ta
     assert all(set(line) == LINE for line in told), "no payload, tags or actor"
     assert _changed(run, ana) == told
     assert _changed(run, _user("bo")) == []
+
+
+def test_a_met_goal_and_a_merged_pull_request_are_told_as_wins_and_nothing_else_is():
+    """The console's logo changes its camouflage at each line marked as a win, so both must reach the owner's stream."""
+    ana, run = _user("ana"), f"run-{uuid.uuid4().hex[:8]}"
+    goal, task = _goal_with_a_task(ana)
+    merged = {"pr_url": "https://github.com/o/r/pull/1", "repo": "o/r", "head_sha": "a" * 40}
+    _record(
+        new_event("task_unblocked", "test", {"ref": "mh:i-1"}, run_id=run, task_id=task),
+        new_event("pull_request_merged", "test", merged, run_id=run, task_id=task, schema_version=2),
+        new_event("goal_changed", "test", {"goal_id": goal}, run_id=run, tags={"goal_id": goal}),
+        new_event("goal_met", "test", {"goal_id": goal}, run_id=run, tags={"goal_id": goal}),
+    )
+    told = {line["event_type"]: line["win"] for line in _changed(run, ana)}
+    assert told["pull_request_merged"] is True and told["goal_met"] is True
+    assert not any(win for name, win in told.items() if name not in WINS)
+    assert "goal_changed" in told
 
 
 def test_a_change_to_a_persons_own_account_reaches_that_person():

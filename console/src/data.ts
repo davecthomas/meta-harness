@@ -40,6 +40,8 @@ export interface Data<T> {
 // rows a change names asks whether a row it reads changed then (useNamed).
 export interface Change extends Told {
   at?: number;
+  // Whether it is a win: a goal met or a pull request merged (wins.ts).
+  win?: boolean;
 }
 
 interface Kept {
