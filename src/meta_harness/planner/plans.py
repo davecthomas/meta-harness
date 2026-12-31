@@ -1282,6 +1282,45 @@ def plan_issues(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
     return list(row[0] or []) if row else []
 
 
+def _runs(conn: psycopg.Connection, goal_id: str) -> list[tuple[datetime, str, set[str]]]:
+    """Each version of the goal's plan, oldest first: when it was saved, the planning run it comes from, and the
+    issues it decided on or created. An edit of a version, a person's or the planner's, comes from the run that wrote
+    the version before it. "" for a plan no run wrote (save_approved_empty)."""
+    rows = conn.execute(
+        "SELECT created_at, task_id, source, jsonb_path_query_array(items, '$[*].ref'), "
+        "jsonb_path_query_array(issues, '$[*].ref'), created FROM planner.plan WHERE goal_id = %s ORDER BY version",
+        (goal_id,),
+    ).fetchall()
+    found: list[tuple[datetime, str, set[str]]] = []
+    for at, task_id, source, items, issues, created in rows:
+        before = found[-1][1] if found and source not in (WATCHING, PULL_REQUEST) else ""
+        found.append((at, str(task_id or before), {*(items or []), *(issues or []), *(created or {}).values()}))
+    return found
+
+
+def deciding(conn: psycopg.Connection, goal: dict[str, Any]) -> tuple[str, frozenset[str]]:
+    """The planning run whose plan decides on the goal's issues now, and the issues it was given: the run that is
+    writing a plan, else the one that wrote the newest. ("", none) when no run did."""
+    if run := goal.get("plan_task_id"):
+        return str(run), frozenset(str(issue["ref"]) for issue in plan_issues(conn, goal["id"]))
+    written = _runs(conn, goal["id"])
+    return (written[-1][1], frozenset(written[-1][2])) if written else ("", frozenset())
+
+
+def planned_by(conn: psycopg.Connection, goal_id: str, links: list[dict[str, Any]]) -> dict[str, str]:
+    """The planning run that planned each of the goal's issues, by ref: the one behind the newest version that names
+    the issue and was saved before its approval decided on it (`planned_at`). An issue no plan decided on, and one
+    whose plan no run wrote, are left out."""
+    decided = {link["ref"]: datetime.fromisoformat(str(link["planned_at"])) for link in links if link.get("planned_at")}
+    written = _runs(conn, goal_id) if decided else []
+    found = {}
+    for ref, when in decided.items():
+        run = next((run for at, run, refs in reversed(written) if at <= when and ref in refs), "")
+        if run:
+            found[ref] = run
+    return found
+
+
 # How long an approval's claim stands with nothing heard from it. An approval that long is taken for dead (the
 # planner restarted under it), so the plan can be approved again; what it created is on the plan, and is not
 # made twice.
