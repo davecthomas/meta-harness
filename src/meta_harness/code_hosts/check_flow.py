@@ -156,15 +156,13 @@ def _specificity(name: str) -> int:
     return len(re.sub(r"\$\{\{.*?\}\}", "", name))
 
 
-def flows_from(files: Iterable[tuple[str, str]], names: Iterable[str]) -> list[dict]:
-    """One flow per workflow that ran a check, in the files' order.
+def parse_files(files: Iterable[tuple[str, str]]) -> list[dict]:
+    """The jobs of each workflow file. A file that is not a workflow is left out.
 
-    A flow's jobs are the file's jobs that a check matched, in the file's order. `needs` names the other job
-    ids, whether or not those ran. A check matches the job whose name fits it most closely, and only one job,
-    so a part's name is not also claimed by the job that gathers the parts. A file that is not a workflow is
-    skipped."""
-    wanted = [str(name) for name in names]
-    parsed: list[tuple[str, str, list[dict]]] = []
+    This is the slow part of drawing a commit's checks: PyYAML's loader is pure Python. The Checks tab asks
+    again every few seconds, so the read that keeps a commit's files parses them once (`workflow_jobs`) and
+    `match` only pairs the kept jobs with the check names."""
+    parsed = []
     for path, text in files:
         try:
             loaded = yaml.safe_load(text)
@@ -175,9 +173,29 @@ def flows_from(files: Iterable[tuple[str, str]], names: Iterable[str]) -> list[d
             continue
         jobs = _jobs(loaded, path)
         if jobs:
-            parsed.append((path, jobs[0], jobs[1]))
+            parsed.append({"path": path, "name": jobs[0], "jobs": jobs[1]})
+    return parsed
+
+
+async def workflow_jobs(repo: str, sha: str, read: FileRead | None = None) -> tuple[list[dict], bool]:
+    """A commit's workflow jobs, already parsed, and whether to keep them.
+
+    The text is read by `workflow_texts`. Parsing happens here, inside the read the planner keeps, so the next
+    read of the same commit does not parse the files again."""
+    texts, keep = await workflow_texts(repo, sha, read)
+    return parse_files(texts), keep
+
+
+def match(parsed: Iterable[dict], names: Iterable[str]) -> list[dict]:
+    """One flow per parsed workflow that ran a check, in the workflows' order.
+
+    A flow's jobs are the ones a check matched, in the file's order. `needs` names the other job ids, whether
+    or not those ran. A check matches the job whose name fits it most closely, and only one job, so a part's
+    name is not also claimed by the job that gathers the parts."""
+    wanted = [str(name) for name in names]
+    workflows = [item for item in parsed if item.get("jobs")]
     # The longest written name first, and for a tie the earlier job in the earlier file.
-    ranked = [(path, job, file_index) for file_index, (path, _, jobs) in enumerate(parsed) for job in jobs]
+    ranked = [(item["path"], job, file_index) for file_index, item in enumerate(workflows) for job in item["jobs"]]
     ranked.sort(key=lambda item: (-_specificity(item[1]["name"]), item[2], item[1]["index"]))
     patterns = [(path, job, _pattern(job["name"], job["matrix"])) for path, job, _ in ranked]
     claimed: dict[str, tuple[str, str]] = {}
@@ -187,7 +205,8 @@ def flows_from(files: Iterable[tuple[str, str]], names: Iterable[str]) -> list[d
                 claimed[name] = (path, job["id"])
                 break
     flows = []
-    for path, title, jobs in parsed:
+    for item in workflows:
+        path, title, jobs = item["path"], item["name"], item["jobs"]
         kept = []
         for job in jobs:
             matched = [name for name in wanted if claimed.get(name) == (path, job["id"])]
@@ -196,3 +215,8 @@ def flows_from(files: Iterable[tuple[str, str]], names: Iterable[str]) -> list[d
         if kept:
             flows.append({"name": title, "path": path, "jobs": kept})
     return flows
+
+
+def flows_from(files: Iterable[tuple[str, str]], names: Iterable[str]) -> list[dict]:
+    """One flow per workflow that ran a check. Parses the files, then matches (`parse_files`, `match`)."""
+    return match(parse_files(files), names)

@@ -3,8 +3,10 @@
 import base64
 from pathlib import Path
 
+from meta_harness import kept
+from meta_harness.code_hosts import check_flow
 from meta_harness.code_hosts.base import CodeHostError
-from meta_harness.code_hosts.check_flow import flows_from, workflow_texts
+from meta_harness.code_hosts.check_flow import flows_from, workflow_jobs, workflow_texts
 
 ROOT = Path(__file__).parents[1]
 NAMES = [
@@ -114,3 +116,34 @@ async def test_a_workflow_file_that_could_not_be_read_is_left_out_and_not_kept()
     texts, keep = await workflow_texts("o/r", "abc", file)
     assert keep is False
     assert texts == [(".github/workflows/ok.yml", body)]
+
+
+async def test_a_kept_read_parses_a_workflow_file_once(monkeypatch):
+    body = "name: sample\njobs:\n  test:\n    name: tests\n"
+    encoded = {"type": "file", "encoding": "base64", "content": base64.b64encode(body.encode()).decode()}
+    listing = [{"name": "sample.yml", "path": ".github/workflows/sample.yml", "type": "file"}]
+    loads = 0
+    real = check_flow.yaml.safe_load
+
+    def count(text):
+        nonlocal loads
+        loads += 1
+        return real(text)
+
+    monkeypatch.setattr(check_flow.yaml, "safe_load", count)
+    answers = kept.Answers()
+
+    async def read():
+        return await answers.answer_async(
+            ("workflows", "o/r", "abc"),
+            "tester",
+            lambda: workflow_jobs(
+                "o/r", "abc", _file({".github/workflows": listing, ".github/workflows/sample.yml": encoded})
+            ),
+            seconds=600,
+        )
+
+    first = await read()
+    assert await read() == first
+    assert loads == 1
+    assert check_flow.match(first, ["tests"])[0]["jobs"][0]["checks"] == ["tests"]

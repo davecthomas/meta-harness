@@ -99,17 +99,17 @@ function JobCard({ node, held, onBase, now }: { node: JobNode; held: boolean; on
 
 function OneFlow({ flow, byName, held, onBase, now }: { flow: PullFlow; byName: Map<string, PullCheck>; held: boolean; onBase: (name: string) => boolean; now: number }) {
   const nodes = nodesOf(flow, byName);
-  // Chosen when the flow is first shown: a workflow that has already passed starts closed, and one still
-  // going stays open after its last job passes, rather than folding itself away while it is being looked at.
-  const [open, setOpen] = useState(() => !passed(flow, byName));
+  // Set when the user opens a workflow that has passed. The closed box is drawn only while the checks have
+  // passed: a later read whose checks are running or failed shows the jobs, even if this one was closed before.
+  const [opened, setOpened] = useState(false);
   if (!nodes.length) return null;
-  if (!open) {
+  if (passed(flow, byName) && !opened) {
     return (
       <DiagramCard
         edge="teal"
         icon={<IconChecks size={15} color={KIND_COLORS.checks} style={{ flexShrink: 0, marginTop: 2 }} />}
         title={<Text size="sm" fw={600} style={{ flex: 1 }}>{flow.name}</Text>}
-        onClick={() => setOpen(true)}
+        onClick={() => setOpened(true)}
         testId={`flow-closed-${flow.path}`}
       >
         <Text size="xs" c="dimmed">{passedLine(flow, byName)}</Text>

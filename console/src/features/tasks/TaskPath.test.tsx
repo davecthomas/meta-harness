@@ -134,6 +134,12 @@ test("a step that is still going counts its time by the second", () => {
 });
 
 
+test("hovering a step shows what its box leaves out", async () => {
+  show();
+  fireEvent.mouseEnter(screen.getByTestId("step-t:run-2"));
+  expect(await screen.findByText("Click to open round 1 in Reviews.")).toBeTruthy();
+});
+
 test("a box's hover adds what the box does not show: a review's summary and findings, a run's plan, never its run id", () => {
   const events = [
     ...EVENTS.slice(0, 3),

@@ -2661,14 +2661,16 @@ def create_app(
         # failed read of them leaves the checks listed with no diagram rather than failing the page.
         from meta_harness.code_hosts import check_flow
 
-        async def workflows() -> list[tuple[str, str]]:
+        async def workflows() -> list[dict]:
             if not sha:
                 return []
             try:
+                # The kept answer is the parsed jobs, not the file text. The tab reads this every few seconds
+                # while a check runs, and parsing the files on each read would hold the planner until it ended.
                 return await workflow_reads.answer_async(
                     ("workflows", repo, sha),
                     branch_checks.kept_for(),
-                    lambda: check_flow.workflow_texts(repo, sha),
+                    lambda: check_flow.workflow_jobs(repo, sha),
                     kinds=("repo",),
                     seconds=branch_checks.USUAL_CHECKS_SECONDS,
                 )
@@ -2685,7 +2687,7 @@ def create_app(
         # The commit's checks and how long the default branch's usually take are read side by side: neither needs
         # the other, and one after the other kept the page waiting on both. When one fails the other stops, and a
         # failed read of the checks is the failure shown. The workflows are read with them.
-        checks, usual, texts = await passes.together(details(), branch_checks.usual_seconds(repo), workflows())
+        checks, usual, jobs = await passes.together(details(), branch_checks.usual_seconds(repo), workflows())
         # A merged task's run that a newer merge canceled or replaced counts by the newer run, as the task's
         # own wait counts it.
         if sha == pull.merge_sha and checks:
@@ -2749,7 +2751,7 @@ def create_app(
             "checks": checks,
             # Which job of which workflow each check is, and which job waits on which (check_flow). Empty when
             # the workflows could not be read: the checks are still listed.
-            "flows": check_flow.flows_from(texts, [c["name"] for c in checks]),
+            "flows": check_flow.match(jobs, [c["name"] for c in checks]),
         }
 
     @app.post(

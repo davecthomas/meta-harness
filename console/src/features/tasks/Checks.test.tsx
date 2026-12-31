@@ -237,6 +237,15 @@ test("a workflow's jobs are drawn in the order they wait, a box opens its log, a
   expect(screen.queryByTestId("flow-tests")).toBeNull();
   fireEvent.click(screen.getByTestId("flow-closed-e2e.yml"));
   expect(screen.getByTestId("flow-tests")).toBeTruthy();
+
+  // A closed box is only the one whose checks have passed. A later read that is running draws the jobs.
+  cleanup();
+  const closed = render(<MantineProvider theme={theme}><Checks checks={done} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  expect(screen.getByTestId("flow-closed-e2e.yml")).toBeTruthy();
+  const again: PullChecks = { ...done, checks: [check("tests", { status: "in_progress", ended: null, completed_at: null, seconds: null })] };
+  closed.rerender(<MantineProvider theme={theme}><Checks checks={again} error={null} retries={READS_AGAIN} /></MantineProvider>);
+  expect(screen.queryByTestId("flow-closed-e2e.yml")).toBeNull();
+  expect(screen.getByTestId("flow-tests").textContent).toContain("so far");
 });
 
 test("the Checks tab's name says how the checks stand: how many passed while they run, then failed or stopped", () => {
