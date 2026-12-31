@@ -1,5 +1,6 @@
 """Only an unbroken chain of process receipts can show a quiet service."""
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -7,9 +8,9 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from meta_harness import migrations
+from meta_harness import migrations, passes, problems
 from meta_harness.events import problem
-from meta_harness.health import event_checks, reading, report_feed as feed, store
+from meta_harness.health import event_checks, evidence, policy, reading, report_feed as feed, rules, store
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 31, 15, tzinfo=UTC)
@@ -241,10 +242,65 @@ def test_a_held_batch_names_no_operations_and_never_moves_to_delivery_time(conn:
     assert conn.execute("SELECT count(*) FROM planner.health_report_interval").fetchone() == (0,)
 
 
+@pytest.mark.parametrize("source", ["planner", "tasks", "scheduler"])
+async def test_two_turns_open_a_defect_but_duplicate_lines_in_one_turn_count_once(
+    conn: psycopg.Connection, source: str
+) -> None:
+    events = Events()
+
+    def emit(kind: str, payload: dict[str, Any], **fields: Any) -> None:
+        events.rows.append(
+            {**report(len(events.rows) + 1, source=source), **fields, "event_type": kind, "payload": payload}
+        )
+
+    reporter = problems.Reporter(source, emit, wall=END.timestamp)
+
+    async def fail() -> None:
+        reporter.emit(logging.LogRecord(source, logging.ERROR, "work.py", 1, "Failed to save.", (), None))
+
+    async def turn() -> None:
+        await fail()
+        await passes.part("nested", fail)
+
+    await passes.run("first turn", turn)
+    await passes.run("second turn", fail)
+    assert problem.current.get() is None
+    feed._collect(events, NOW)
+    first, duplicate, second = feed.reports(conn, NOW)
+    assert first.operation and first.operation == duplicate.operation != second.operation
+    coverage = {source: feed.Coverage(START, END, NOW + MINUTE, True)}
+    signals = evidence._reports([first, duplicate, second], coverage, {}, (), NOW, {}, {})
+    facts = signals[first.key].evidence
+    assert len(policy._history(facts)) == 2
+    assert policy.decide(facts, None, rules.Lines(), NOW).status == "active"
+
+
+def test_console_errors_do_not_require_a_continuous_service_heartbeat(conn: psycopg.Connection) -> None:
+    feed._collect(Events(report(1, source="console"), interval(2)), NOW)
+    [kept] = feed.reports(conn, NOW)
+    assert kept.key == f"console:{SIGNATURE}"
+    assert feed.coverage(conn, NOW)["planner"].complete
+    assert "console" not in feed.coverage(conn, NOW)
+
+
+@pytest.mark.parametrize(
+    ("tag", "count"),
+    [("invalid", 1), (PROCESS, 1), (123, 1), ("d3826733-afc7-498e-9907-a885096322cb", 2)],
+)
+def test_a_bad_operation_id_or_shared_batch_proves_only_timing(
+    conn: psycopg.Connection, tag: object, count: int
+) -> None:
+    event = {**report(1, count=count), "tags": {"health_operation": tag}}
+    feed._collect(Events(event), NOW)
+    [kept] = feed.reports(conn, NOW)
+    assert kept.operation is None
+
+
 def test_only_structured_operations_prove_independent_repeats(conn: psycopg.Connection) -> None:
     key = f"worker:{PROCESS}"
     failure = {"scoped_key": key, "cause": "Fault", "failure_id": str(UUID(int=1)), "final_attempt": 3}
     first = report(1, START, "worker", service="run service", failure=failure)
+    first["tags"] = {"health_operation": "d3826733-afc7-498e-9907-a885096322cb"}
     again = report(3, END, "worker", failure={**failure, "failure_id": str(UUID(int=3))})
     feed._collect(Events(first, {**first, "position": 2}, again), NOW)
     assert feed.reports(conn, NOW) == [

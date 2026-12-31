@@ -7,7 +7,8 @@ import psycopg
 import pytest
 
 from meta_harness import migrations, passes
-from meta_harness.health import decisions, evidence, rules, scheduled, service
+from meta_harness.events import following
+from meta_harness.health import decisions, evidence, report_feed, rules, scheduled, service
 
 pytestmark = pytest.mark.db
 MONDAY = datetime(2026, 12, 7, tzinfo=UTC)
@@ -106,6 +107,34 @@ def test_only_an_explicit_retirement_expires_a_missed_check_and_its_warning(conn
     }
     assert results[key].decision.status == "expired"
     assert results[f"monitor:{key}"].decision.reason == "retired"
+
+
+def test_a_future_probe_cannot_clear_a_problem_or_stop_the_other_checks(conn: psycopg.Connection) -> None:
+    planner = scheduled.Check("planner", following.CHECK_NAME, 60, 30)
+    planner.finish(planner.start(MONDAY + WAIT), MONDAY + WAIT, True)
+    task = scheduled.Check("task service", following.CHECK_NAME, 60, 30)
+    task.finish(task.start(MONDAY), MONDAY, False)
+    signals, delivery_ok = evidence._checks(scheduled.coverage(conn), MONDAY, {})
+    results = service.evaluate(service.Inputs(signals, {}, MONDAY, delivery_ok, True), {}, rules.Lines(), "off", MONDAY)
+    assert not delivery_ok
+    assert {r.source: r.decision.status for r in results} == {"planner": "unknown", "task service": "active"}
+
+
+@pytest.mark.parametrize(
+    ("source", "delay", "expected"),
+    [("planner", 1, "loss"), ("task service", 0, "loss"), ("task service", 1, "recovered")],
+)
+def test_only_a_later_probe_from_the_task_service_clears_its_event_loss(
+    conn: psycopg.Connection, source: str, delay: int, expected: str
+) -> None:
+    check = scheduled.Check(source, following.CHECK_NAME, 60, 30)
+    check.finish(check.start(MONDAY), MONDAY + timedelta(seconds=delay), True)
+    report = report_feed.Report("tasks:sig", "sig", "tasks", "defect", MONDAY, None, None)
+    rows = {"sig": {"logger": "meta_harness.events.lost"}}
+    now = MONDAY + timedelta(seconds=2)
+    signals = evidence._losses([report], scheduled.coverage(conn), rows, {}, now)
+    [result] = service.evaluate(service.Inputs(signals, {}, now, True, True), {}, rules.Lines(), "off", now)
+    assert (result.key, result.decision.reason) == ("loss:tasks", expected)
 
 
 async def test_two_services_run_the_same_check_and_a_cancellation_is_no_pass(conn: psycopg.Connection) -> None:

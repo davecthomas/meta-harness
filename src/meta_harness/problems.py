@@ -313,6 +313,14 @@ def reportable(record: logging.LogRecord) -> bool:
     return not RETRY.search(text)
 
 
+def _batch_key(name: str, about: dict[str, Any]) -> tuple[str, str | None]:
+    """Keep the legacy signature, but never combine settings under the last one's name."""
+    place = about.get("fix_at")
+    if isinstance(place, str) and place.startswith(("environment:", "config:")):
+        return name, place
+    return name, None
+
+
 @dataclass
 class _Hour:
     """One problem's hour: when it was last sent, on the Reporter's clock, and what has happened since. A held
@@ -351,7 +359,7 @@ class Reporter(logging.Handler):
         self._clock = clock
         self._wall = wall
         self._lock = threading.Lock()
-        self._seen: dict[str, _Hour] = {}
+        self._seen: dict[tuple[str, str | None], _Hour] = {}
         self._sending = threading.local()
         self._process = str(uuid.uuid4())
         self._since = (wall or time.time)()
@@ -389,9 +397,10 @@ class Reporter(logging.Handler):
                     continue
                 # The send on this process's clock, which started again with the process.
                 at = now - max(0.0, wall - sent)
-                found = self._seen.get(name)
+                key = _batch_key(name, payload)
+                found = self._seen.get(key)
                 if found is None or found.sent < at:
-                    self._seen[name] = _Hour(at)
+                    self._seen[key] = _Hour(at)
         except Exception as err:  # noqa: BLE001 - a log that cannot be read leaves every hour to start afresh
             log.info("the problems this service sent in the last hour could not be read back: %s", err)
 
@@ -409,16 +418,30 @@ class Reporter(logging.Handler):
             # record creation and the restart read.
             at = self._wall() if self._wall else record.created
             about = self._about(record, name, message)
-            if failure := getattr(record, "health_failure", None):
-                # A final operation has its own identity. Keep it out of the shared signature's batch.
+            failure = getattr(record, "health_failure", None)
+            operation = problem.current.get()
+            if failure:
                 about["failure"] = failure
+            if (
+                operation
+                and self.service == "console"
+                and record.levelno >= logging.ERROR
+                and about.get("mark") in (None, DEFECT)
+            ):
+                operation.edge_errors.add(name)
+            # A batch cannot stand in for independent operations. Bound the immediate sends
+            # on continuous services and keep excess observations in the ordinary batch.
+            if failure or (operation and (self.service == "console" or len(self._receipts) < problem.MAX_RECEIPTS)):
                 self._send(
-                    _Hour(self._clock(), held=1, first=at, last=at, last_named=named, about=about), drained=False
+                    _Hour(self._clock(), held=1, first=at, last=at, last_named=named, about=about),
+                    drained=False,
+                    operation=operation,
                 )
                 return
+            key = _batch_key(name, about)
             with self._lock:
                 now = self._clock()
-                hour = self._seen.get(name)
+                hour = self._seen.get(key)
                 send = hour is None or now - hour.sent >= HOLD_SECONDS
                 batch = hour or _Hour(now)
                 batch.first = min(batch.first, at) if batch.held else at
@@ -430,7 +453,7 @@ class Reporter(logging.Handler):
                 batch.held += 1
                 if not send and batch.held < BATCH_RECORDS:
                     return
-                self._seen[name] = _Hour(now if send else batch.sent)
+                self._seen[key] = _Hour(now if send else batch.sent)
             self._send(batch, drained=not send)
         except Exception:  # noqa: BLE001 - reporting a problem never becomes one
             self._incomplete = True
@@ -524,7 +547,7 @@ class Reporter(logging.Handler):
             **({"frames": raised} if raised else {}),
         }
 
-    def _send(self, batch: _Hour, drained: bool) -> None:
+    def _send(self, batch: _Hour, drained: bool, operation: problem.Operation | None = None) -> None:
         """Give one batch one ID before the event client queues it, so every retry carries the same ID."""
         assert batch.about is not None
         failure = batch.about.get("failure")
@@ -552,6 +575,7 @@ class Reporter(logging.Handler):
                 actor=self.service,
                 schema_version=VERSION,
                 event_id=observation_id,
+                **({"tags": {"health_operation": str(operation.id)}} if operation and not failure else {}),
             )
         finally:
             self._sending.now = False

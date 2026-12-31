@@ -1,8 +1,13 @@
 """The occurrence times and identity of a service_problem batch, shared by the writer and both readers."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cache
 from typing import Any
+from uuid import UUID, uuid4
 
 EVENT = "service_problem"
 VERSION = 7
@@ -62,9 +67,49 @@ PROPERTIES = {
 REQUIRED = [key for key in PROPERTIES if key not in {"mark", "fix_at", "frames", "held_since", "failure"}]
 
 
+@dataclass
+class Operation:
+    """One service request or pass, not each retry, log line or reporter batch."""
+
+    id: UUID = field(default_factory=uuid4)
+    edge_errors: set[str] = field(default_factory=set)
+
+
+current: ContextVar[Operation | None] = ContextVar("health_operation", default=None)
+
+
+@contextmanager
+def operation() -> Iterator[None]:
+    """Keep one ID across retries and nested parts of a turn. Never trust a caller's ID."""
+    if current.get() is not None:
+        yield
+        return
+    token = current.set(Operation())
+    try:
+        yield
+    finally:
+        current.reset(token)
+
+
+def operation_id(event: dict[str, Any]) -> str | None:
+    """Only a single observation can carry an operation in its event envelope."""
+    payload = event["payload"]
+    if failure := payload.get("failure"):
+        return failure["failure_id"]
+    tags = event.get("tags")
+    value = tags.get("health_operation") if isinstance(tags, dict) else None
+    if payload["count"] != 1 or not isinstance(value, str):
+        return None
+    try:
+        found = UUID(value)
+    except ValueError:
+        return None
+    return value if str(found) == value and found.version == 4 else None
+
+
 def source_id(service: str) -> str:
-    """The event client's stable source. The worker's service name on the Health page differs from its source."""
-    return "worker" if service == "run service" else service
+    """Use the same source for a service's log receipts and its scheduled delivery checks."""
+    return {"run service": "worker", "task service": "tasks"}.get(service, service)
 
 
 @cache

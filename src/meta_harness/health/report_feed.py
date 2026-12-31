@@ -42,6 +42,7 @@ class Coverage:
     end: datetime
     valid_until: datetime
     complete: bool
+    quiet_through: datetime | None = None
 
 
 def _eligible(payload: dict[str, Any]) -> bool:
@@ -77,6 +78,7 @@ def _report(
     times: tuple[datetime, datetime],
     sent: datetime,
     now: datetime,
+    operation: str | None,
 ) -> None:
     first, last = times
     mark = payload.get("mark", rules.DEFECT)
@@ -87,7 +89,6 @@ def _report(
     # These reports identify a direct check the planner must still match during a restart.
     direct = kind == rules.SETUP and place and (checks.setting(payload) or checks.permissions(place))
     monitoring = bool(direct) or payload["path"] in (event_checks.ARRIVAL, event_checks.LOSS, event_checks.CHANGES)
-    operation = (payload.get("failure") or {}).get("failure_id")
     conn.execute(
         "INSERT INTO planner.health_report "
         "(position, observation_id, source_id, scoped_key, signature, kind, first_at, last_at, occurrences, "
@@ -115,7 +116,7 @@ def _report(
 
 def _record(conn: psycopg.Connection, event: dict[str, Any], sent: datetime | None, now: datetime) -> None:
     source, version, payload = event["source"], event.get("schema_version"), event.get("payload")
-    if source not in SOURCES or (sent and sent <= now - store.WEEK):
+    if (source not in SOURCES and source != "console") or (sent and sent <= now - store.WEEK):
         return
     position = reading.position(event)
     if sent is not None and isinstance(payload, dict) and type(version) is int and event["event_type"] == problem.EVENT:
@@ -123,8 +124,11 @@ def _record(conn: psycopg.Connection, event: dict[str, Any], sent: datetime | No
         if 1 <= version < problem.VERSION:
             return
         if version == problem.VERSION and (times := problem.interval(payload, sent, source)):
-            _report(conn, position, payload, times, sent, now)
+            _report(conn, position, payload, times, sent, now, problem.operation_id(event))
             return
+    if source == "console":
+        # The edge has no scheduled heartbeat. Its proof comes from matching request logs.
+        return
     if (
         sent is not None
         and isinstance(payload, dict)
@@ -338,7 +342,7 @@ def coverage(conn: psycopg.Connection, now: datetime) -> dict[str, Coverage]:
             WHERE through > %s AND through <= %s AND received_at <= %s AND cardinality(observations) > 0
         )
         SELECT source_id, reported_at FROM planner.health_report r
-        WHERE received_at <= %s AND NOT EXISTS (
+        WHERE received_at <= %s AND source_id <> 'console' AND NOT EXISTS (
             SELECT FROM listed l WHERE l.source_id = r.source_id AND l.observation_id = r.observation_id
         )
         """,

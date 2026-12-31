@@ -2,15 +2,16 @@
 
 import asyncio
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, environment, errors, remote
 from meta_harness.edge import slow
-from meta_harness.health import edge_logs, edge_minutes, latency, policy
+from meta_harness.health import edge_logs, edge_minutes, latency, policy, report_feed, rules
 from meta_harness.health.edge_logs import ALLOWANCE, RECONCILE, WEEK
 from meta_harness.health.edge_minutes import MINUTE, floor
 
@@ -208,6 +209,35 @@ def _state(conn: psycopg.Connection, now: datetime) -> tuple[dict[str, Any], lis
 def coverage(conn: psycopg.Connection, now: datetime) -> bool | None:
     """True includes covered idle time. None means the first pair of probes is still settling."""
     return _state(conn, now)[2]
+
+
+def console(conn: psycopg.Connection, now: datetime) -> tuple[report_feed.Coverage, list[report_feed.Report]]:
+    """Use request coverage, not a process heartbeat. The event and stdout copies share one operation."""
+    boundary, _, complete = _state(conn, now)
+    if not boundary.get("provisional"):
+        return report_feed.Coverage(now, now, now, False), []
+    since = datetime.fromisoformat(boundary["since"])
+    end = datetime.fromisoformat(boundary["provisional"])
+    settled = datetime.fromisoformat(boundary["settled"]) if boundary["settled"] else since
+    # The signal rule takes inclusive times. The request log covers half-open minutes.
+    span = report_feed.Coverage(
+        since,
+        max(since, end - timedelta.resolution),
+        datetime.fromisoformat(boundary["valid_until"]),
+        complete is True,
+        max(since, settled - timedelta.resolution),
+    )
+    rows = conn.execute(
+        "SELECT identity, occurred_at, facts->'errors' FROM planner.health_edge_record "
+        "WHERE measured AND NOT conflict AND facts ? 'errors' AND occurred_at >= %s AND occurred_at <= %s "
+        "ORDER BY occurred_at, identity",
+        (since, now),
+    )
+    return span, [
+        report_feed.Report(f"console:{signature}", signature, "console", rules.DEFECT, at, str(UUID(identity)), None)
+        for identity, at, signatures in rows
+        for signature in signatures
+    ]
 
 
 def availability(conn: psycopg.Connection, now: datetime) -> dict[str, tuple[policy.Occurrence, ...]]:

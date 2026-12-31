@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from test_spoken_routes import every_route
 
+from meta_harness import inbound, problems
 from meta_harness.edge import measurements, read_routes, slow
 from meta_harness.edge.app import create_app, service_only, target_for
 
@@ -39,6 +41,23 @@ def one(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     [line] = capsys.readouterr().out.splitlines()
     assert len(line) < 1024
     return json.loads(line)
+
+
+def test_a_reportable_error_uses_the_same_request_id_in_both_feeds(capsys: pytest.CaptureFixture[str]) -> None:
+    emit = Mock()
+    reporter = problems.Reporter("console", emit)
+    fault = logging.LogRecord("edge", logging.ERROR, "edge.py", 1, "Failed for private@example.org", (), None)
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        reporter.emit(fault)
+        return httpx.Response(500)
+
+    client = TestClient(inbound.answered_at_stop(edge(upstream).app))
+    client.get("/v1/tasks")
+    measured = one(capsys)
+    assert measured["errors"] == [problems.signature(fault)]
+    assert "private@example.org" not in json.dumps(measured)
+    assert UUID(emit.call_args.kwargs["tags"]["health_operation"]).hex == measured["observation_id"]
 
 
 def test_every_forwarded_read_and_local_api_read_has_a_safe_template() -> None:

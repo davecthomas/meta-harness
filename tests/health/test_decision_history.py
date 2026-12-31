@@ -326,14 +326,15 @@ def test_a_direct_check_can_open_and_clear_a_setup_problem_without_a_log() -> No
         "priority": rules.NORMAL,
     }
     rows = {"sig": row}
+    target = setup_feed.Target("planner", "sig", "github_app:actions=write")
     failed = setup_feed.Result(NOW, False, NOW + MINUTE)
-    signals = evidence._reports([], {}, {"sig": failed}, (), NOW, {}, rows)
+    signals = evidence._reports([], {}, {target: failed}, (), NOW, {}, rows)
     inputs = service.Inputs(signals, rows, None, False, False)
     [active] = service.evaluate(inputs, {}, rules.Lines(), "off", NOW)
     assert active.step == decisions.Step("person", "settings", "permission_or_setting")
     prior = {active.key: active}
     passed = setup_feed.Result(NOW + MINUTE, True, NOW + 2 * MINUTE)
-    updated = evidence._reports([], {}, {"sig": passed}, (), NOW + MINUTE, prior, rows)
+    updated = evidence._reports([], {}, {target: passed}, (), NOW + MINUTE, prior, rows)
     [cleared] = service.evaluate(replace(inputs, signals=updated), prior, rules.Lines(), "off", NOW + MINUTE)
     assert cleared.decision.status == "expired" and cleared.step == decisions.Step()
 
@@ -359,7 +360,7 @@ def test_a_check_for_another_service_or_setting_cannot_decide_a_setup_problem(
         }
     }
     coverage = {"planner": report_feed.Coverage(NOW - rules.DAY, NOW, NOW + MINUTE, True)}
-    checks = {"sig": setup_feed.Result(NOW, passed, NOW + MINUTE)}
+    checks = {setup_feed.Target(service_name, "sig", setting): setup_feed.Result(NOW, passed, NOW + MINUTE)}
     signals = evidence._reports([report], coverage, checks, (), NOW, {}, rows)
     inputs = service.Inputs(signals, rows, NOW, True, True)
     decisions_by_key = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "ask", NOW)}

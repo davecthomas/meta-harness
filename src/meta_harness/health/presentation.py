@@ -183,11 +183,14 @@ def unrelated_settings(conn: psycopg.Connection, reports: list[dict]) -> list[di
     """Leave unmatched warnings on the settings list. A matched setting has one owner, even when overdue."""
     if decision_store.generation(conn).live != GENERATION:
         return reports
+    from meta_harness.health import setup_feed
+
     rows = conn.execute(
-        "SELECT d.record->>'source', p.fix_at, p.path FROM planner.health_decision d "
-        "JOIN planner.health_problem p ON p.signature = d.record->>'signature' "
-        "WHERE d.generation=%s AND d.record->>'kind'=%s AND p.fix_at IS NOT NULL",
-        (GENERATION, rules.SETUP),
+        "SELECT d.record->>'source', d.record->>'fix_at', "
+        "CASE WHEN d.record->>'signature'=%s THEN %s ELSE p.path END FROM planner.health_decision d "
+        "LEFT JOIN planner.health_problem p ON p.signature = d.record->>'signature' "
+        "WHERE d.generation=%s AND d.record->>'kind'=%s AND d.record->>'fix_at' IS NOT NULL",
+        (setup_feed.FALLBACK, checks.SETTINGS_CHECK, GENERATION, rules.SETUP),
     )
     owned = {(source, checks.setting({"fix_at": place, "path": path})) for source, place, path in rows}
     return [

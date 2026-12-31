@@ -763,6 +763,9 @@ match leaves a gap. Use `observation_id` to remove duplicates and `source_sequen
 `source_id`. `occurred_at` gives the UTC time of the response start or failure. `duration_ns` gives the elapsed time
 on a monotonic clock. A failed request without a response has a null status. Only the planner knows which
 `X-MH-Observation-ID` it received from `GET /health`. A public request to that path cannot prove coverage.
+The optional `errors` field lists defect signatures for this request, without log messages.
+The edge uses the same ID for the measurement and the operation in the problem event.
+If both arrive, the planner counts the failure once.
 
 **Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
 
@@ -5616,8 +5619,11 @@ both raises an error.
 
 ### Errors and costs
 
-- **Errors:** every error says what to do. `problems.py` sends the first error or non-retry warning at once,
-  then batches repeats for an hour. Each copy of the planner, task service, scheduler and worker sends pending
+- **Errors:** `problems.py` sends errors and non-retry warnings from HTTP requests and background passes as they happen.
+  The `health_operation` tag identifies one request or pass, including retries and nested steps.
+  A final worker failure has its own ID. Other reports and overflow use hourly batches.
+  A batch without an operation ID tells the planner when a problem occurred, not how many operations failed.
+  Each copy of the planner, task service, scheduler and worker sends pending
   batches every minute. A full batch also goes out at once. On a clean stop, `problems.reporting` sends held
   records after the worker or app finishes and waits up to five seconds for delivery. The app does this before
   Uvicorn re-raises SIGTERM (`cli._served`). The request-driven edge has no timer. A final send from the edge

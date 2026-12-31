@@ -6,6 +6,7 @@ exists but cannot vouch for this problem. Neither a poll nor a retry dates a set
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,9 +15,11 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, fallback
+from meta_harness import db, fallback, problems
 from meta_harness.events import problem
 from meta_harness.health import checks, reading, report_feed, rules, store
+from meta_harness.health.decisions import Record
+from meta_harness.health.destination import ENVIRONMENT
 
 log = logging.getLogger(__name__)
 SECONDS = fallback.REPORT_SECONDS
@@ -25,6 +28,19 @@ TIMEOUT = timedelta(minutes=1)
 _GITHUB = "github"
 # A registered check without any receipt must not use the reader's clock as a check time.
 _NEVER = datetime.min.replace(tzinfo=UTC)
+# The settings report can outlive the log row, or name a setting an older writer batched away.
+FALLBACK = problems.with_path(problems.hashed(fallback.log.name, fallback.DEFAULTED_MESSAGE), checks.SETTINGS_CHECK)
+
+
+@dataclass(frozen=True)
+class Target:
+    source: str
+    signature: str
+    place: str
+
+    @property
+    def key(self) -> str:
+        return report_feed.scope({"source_id": self.source, "signature": self.signature}, rules.SETUP, self.place)
 
 
 @dataclass(frozen=True)
@@ -124,7 +140,47 @@ async def collect(events: Any, apps: Any) -> None:
     await asyncio.to_thread(_save, {_GITHUB: _Report(datetime.now(UTC), 0, grants)})
 
 
-def read(conn: psycopg.Connection, now: datetime) -> dict[str, Result]:
+def _targets(
+    conn: psycopg.Connection, known: Iterable[report_feed.Report | Record], latest: dict[str, tuple[datetime, Any]]
+) -> dict[Target, str]:
+    """Match each target to its setting name or the message that identifies the installation."""
+    targets: dict[Target, str] = {}
+    paths = {FALLBACK: checks.SETTINGS_CHECK}
+    with conn.cursor(row_factory=dict_row) as cur:
+        for row in cur.execute(
+            "SELECT signature, service, message, path, fix_at FROM planner.health_problem "
+            "WHERE (kind = %s OR mark = %s) AND fix_at IS NOT NULL",
+            (rules.SETUP, rules.SETUP),
+        ):
+            paths[row["signature"]] = row["path"]
+            target = Target(problem.source_id(row["service"]), row["signature"], row["fix_at"])
+            if checks.permissions(target.place):
+                targets[target] = row["message"]
+            elif setting := checks.setting(row):
+                targets[target] = setting
+    # The legacy row has only the most recent service and setting for a log signature.
+    # Use each report's own place, and retain it for recovery after the raw report ages out.
+    for item in known:
+        if item.kind != rules.SETUP or not item.fix_at:
+            continue
+        if setting := checks.setting({"path": paths.get(item.signature), "fix_at": item.fix_at}):
+            targets[Target(item.source, item.signature, item.fix_at)] = setting
+    # Only environment defaults identify the fallback log call without a matching report.
+    # Other entries, such as a tracker's pick-up status, can have their own settings action.
+    matched = {(target.source, target.place) for target in targets}
+    for source, (_, names) in latest.items():
+        if source == _GITHUB or not names:
+            continue
+        for name in names:
+            place = ENVIRONMENT + name
+            if (source, place) not in matched and problems.FIX_AT.fullmatch(place):
+                targets[Target(source, FALLBACK, place)] = name
+    return targets
+
+
+def read(
+    conn: psycopg.Connection, now: datetime, known: Iterable[report_feed.Report | Record] = ()
+) -> dict[Target, Result]:
     """Match only the reporting service's setting or the installation and levels named by the problem."""
     rows = conn.execute(
         "SELECT DISTINCT ON (source) source, checked_at, facts FROM planner.health_setup "
@@ -132,28 +188,19 @@ def read(conn: psycopg.Connection, now: datetime) -> dict[str, Result]:
         (now,),
     )
     latest = {source: (at, facts) for source, at, facts in rows}
-    results: dict[str, Result] = {}
-    with conn.cursor(row_factory=dict_row) as cur:
-        for row in cur.execute(
-            "SELECT signature, service, message, path, fix_at FROM planner.health_problem "
-            "WHERE (kind = %s OR mark = %s) AND fix_at IS NOT NULL",
-            (rules.SETUP, rules.SETUP),
-        ):
-            wanted = checks.permissions(row["fix_at"])
-            setting = checks.setting(row)
-            if not wanted and not setting:
-                continue
-            source = _GITHUB if wanted else problem.source_id(row["service"])
-            at, facts = latest.get(source, (_NEVER, None))
-            until = at + timedelta(seconds=SECONDS) + TIMEOUT
-            if facts is not None and wanted:
-                facts = checks.owner_grants(facts, row["message"])
-            if facts is None:
-                result = Result(at, None, at)
-            elif now >= until:
-                result = Result(at, None, until)
-            else:
-                passed = not checks.lacks(wanted, facts) if wanted else setting not in facts
-                result = Result(at, passed, until)
-            results[row["signature"]] = result
+    results: dict[Target, Result] = {}
+    for target, name in _targets(conn, known, latest).items():
+        wanted = checks.permissions(target.place)
+        at, facts = latest.get(_GITHUB if wanted else target.source, (_NEVER, None))
+        until = at + timedelta(seconds=SECONDS) + TIMEOUT
+        if facts is not None and wanted:
+            facts = checks.owner_grants(facts, name)
+        if facts is None:
+            result = Result(at, None, at)
+        elif now >= until:
+            result = Result(at, None, until)
+        else:
+            passed = not checks.lacks(wanted, facts) if wanted else name not in facts
+            result = Result(at, passed, until)
+        results[target] = result
     return results

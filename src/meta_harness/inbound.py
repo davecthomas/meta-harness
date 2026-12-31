@@ -28,6 +28,7 @@ from fastapi import Depends, Header, HTTPException, WebSocket, WebSocketDisconne
 from starlette.requests import HTTPConnection
 
 from meta_harness import access_levels, auth, errors, owners, passes, retrying
+from meta_harness.events import problem
 from meta_harness.work import Work
 
 
@@ -326,7 +327,8 @@ def answered_at_stop(app: Asgi) -> Asgi:
             await send(message)
 
         try:
-            await app(scope, receive, sending)
+            with problem.operation():
+                await app(scope, receive, sending)
         except asyncio.CancelledError:
             if started:
                 raise

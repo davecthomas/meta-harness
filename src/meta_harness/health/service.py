@@ -60,6 +60,19 @@ def _signal(
         # Source loss cannot erase a fresh owner-confirmed block.
         deadline = now + MINUTE
     confirmed = now < evidence.valid_until and (evidence.kind != rules.SETUP or evidence.passed is False)
+    settled = None
+    if evidence.quiet_through and evidence.kind == rules.DEFECT:
+        # The request log can show a fault before the platform has confirmed the response.
+        boundary = min(evidence.end, evidence.quiet_through)
+        settled = policy.decide(replace(evidence, end=boundary), prior.settled if prior else None, lines, now)
+        confirmed = bool(
+            confirmed
+            and settled
+            and settled.status == "active"
+            and settled.priority == answer.priority
+            and settled.reset == answer.reset
+            and settled.reason != "repeat"
+        )
     return decisions.result(
         key,
         signal.source,
@@ -73,6 +86,7 @@ def _signal(
         signature=signal.signature,
         fix_at=signal.fix_at,
         blocked=evidence.blocked,
+        settled=settled,
         confirmed=confirmed,
     )
 

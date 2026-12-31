@@ -20,6 +20,7 @@ from starlette.responses import Response
 
 from meta_harness import environment
 from meta_harness.edge import read_routes, slow
+from meta_harness.events import problem
 
 PROBE_HEADER = "X-MH-Observation-ID"
 _METHODS = {"GET", "HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "TRACE", "CONNECT"}
@@ -68,7 +69,8 @@ def _write(
     # For other requests use only a declared route, including catch-alls for writes and console assets.
     route = read or getattr(request.scope.get("route"), "path", "/{other}")
     status = response.status_code if response is not None else None
-    observation = uuid4().hex
+    operation = problem.current.get()
+    observation = operation.id.hex if operation else uuid4().hex
     if probe and response is not None:
         # A public GET is no proof the planner made it. Let the planner keep the ID it actually received.
         response.headers[PROBE_HEADER] = observation
@@ -95,6 +97,9 @@ def _write(
         "duration_ns": duration_ns,
         "outcome": "timeout" if getattr(request.state, "upstream_timeout", False) else _outcome(status, error),
     }
+    # Cloud Run can stop the event sender before it flushes. Include only log signatures.
+    if operation and operation.edge_errors:
+        record["errors"] = sorted(operation.edge_errors)
     project = environment.MH_PROJECT()
     if trace and _CLOUD_NAME.fullmatch(project):
         record["logging.googleapis.com/trace"] = f"projects/{project}/traces/{trace}"

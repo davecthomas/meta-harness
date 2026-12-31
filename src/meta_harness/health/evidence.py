@@ -51,17 +51,19 @@ def _checks(
         arrival = check.name == following.CHECK_NAME
         kind = "event" if arrival or check.name == event_checks.WATCH else "scheduled"
         missed = check.missed(now)
+        # A service clock can run ahead of the planner. Quarantine only that source.
+        future = any(at and at > now for at in (check.started_at, check.ended_at))
         if arrival and check.service == "planner":
-            delivery_ok = check.passed is True and not missed
+            delivery_ok = check.passed is True and not missed and not future
         results[key] = Signal(
             check.service,
             policy.SignalEvidence(
                 kind,
                 now,
-                check.started_at or now,
-                check.deadline,
-                checked_at=check.ended_at,
-                passed=check.passed,
+                min(check.started_at or now, now),
+                now if future else check.deadline,
+                checked_at=None if future else check.ended_at,
+                passed=None if future else check.passed,
                 streak=check.failures,
                 missed=missed,
             ),
@@ -85,7 +87,7 @@ def _checks(
 def _reports(
     reports: list["report_feed.Report"],
     coverage: dict[str, "report_feed.Coverage"],
-    checks: dict[str, "setup_feed.Result"],
+    checks: dict["setup_feed.Target", "setup_feed.Result"],
     windows: tuple[deploys.Window, ...],
     now: datetime,
     previous: dict[str, Record],
@@ -96,30 +98,25 @@ def _reports(
         by_key[report.key].append(report)
     signals: dict[str, Signal] = {}
     for source, span in coverage.items():
+        if source == "console":
+            continue  # The edge monitor covers the request-driven console.
         signals[f"monitor:{source}"] = _monitor(source, now, span.complete and span.valid_until > now)
     # A failing direct check can predate the first versioned log or outlive the raw seven-day history.
-    direct: dict[str, tuple[str, str, str, str | None]] = {}
-    for signature, result in checks.items():
-        row = rows.get(signature)
-        if not row or result.passed is True:
-            continue
-        source = problem.source_id(row["service"])
-        place = row.get("fix_at")
-        key = report_feed.scope({**row, "source_id": source}, rules.SETUP, place)
-        direct[key] = signature, source, rules.SETUP, place
-    retained = {
-        k for k, p in previous.items() if p.kind in rules.KINDS and (p.source in coverage or p.signature in checks)
-    }
+    by_scope = {target.key: result for target, result in checks.items()}
+    checked_calls = {target.signature for target in checks}
+    direct = {target.key: target for target, result in checks.items() if result.passed is not True}
+    retained = {k for k, p in previous.items() if p.kind in rules.KINDS and (p.source in coverage or k in by_scope)}
     for key in by_key.keys() | retained | direct.keys():
         history = sorted(by_key[key], key=lambda r: r.at)
         if history:
             last = history[-1]
             signature, source, kind, place = last.signature, last.source, last.kind, last.fix_at
-        elif key in direct:
-            signature, source, kind, place = direct[key]
-        else:
+        elif key in previous:
             old = previous[key]
             signature, source, kind, place = old.signature, old.source, old.kind, old.fix_at
+        else:
+            target = direct[key]
+            signature, source, kind, place = target.signature, target.source, rules.SETUP, target.place
         row = rows.get(signature, {})
         if (
             row.get("path") in (event_checks.CHANGES, event_checks.ARRIVAL)
@@ -134,14 +131,18 @@ def _reports(
         span = coverage.get(source)
         end = min(now, span.end) if span else now
         deadline = span.valid_until if span and span.complete else now
-        check = checks.get(signature) if kind == rules.SETUP else None
-        if check and (problem.source_id(row.get("service") or "") != source or row.get("fix_at") != place):
-            # A log call can report different settings. Its latest check cannot clear or confirm another one.
-            check = None
+        check = by_scope.get(key) if kind == rules.SETUP else None
+        if kind == rules.SETUP and not check and signature in checked_calls:
+            # A check exists for the call, but not for this service and place.
             deadline = now
         if check is not None:
             deadline = check.valid_until
             end = max(end, min(check.checked_at, now))
+        if span and span.quiet_through and history and history[-1].at > end:
+            # An error after the latest matched probe cannot open an episode yet or prove recovery.
+            if key not in previous and history[0].at > end:
+                continue
+            deadline = now
         signals[key] = Signal(
             source,
             policy.SignalEvidence(
@@ -153,6 +154,7 @@ def _reports(
                 checked_at=check.checked_at if check else None,
                 passed=check.passed if check else None,
                 excluded=windows,
+                quiet_through=span.quiet_through if span else None,
                 fixed_at=reading.at({"time_utc": (row.get("fix") or {}).get("verified_at")}),
             ),
             signature,
@@ -169,7 +171,7 @@ def _losses(
     now: datetime,
 ) -> dict[str, Signal]:
     """A client reports permanently dropped events once it can send again. Require a later successful probe too."""
-    probes = {c.service: c for c in checks if c.name == following.CHECK_NAME}
+    probes = {problem.source_id(c.service): c for c in checks if c.name == following.CHECK_NAME}
     losses: dict[str, tuple[datetime, str]] = {}
     for report in reports:
         if rows.get(report.signature, {}).get("logger") == "meta_harness.events.lost":
@@ -185,7 +187,7 @@ def _losses(
     for source, (lost, signature) in losses.items():
         probe = probes.get(source)
         checked = probe.ended_at if probe and probe.passed and not probe.missed(now) else None
-        recovered = bool(checked and checked > lost)
+        recovered = bool(checked and lost < checked <= now)
         result[f"loss:{source}"] = Signal(
             source,
             policy.SignalEvidence(
@@ -195,7 +197,7 @@ def _losses(
                 now + MINUTE,
                 failures=(policy.Occurrence(lost),),
                 loss=not recovered,
-                checked_at=checked,
+                checked_at=checked if recovered else None,
                 passed=recovered,
             ),
             signature,
@@ -257,7 +259,9 @@ def gather(
     spans = report_feed.coverage(conn, now)
     windows = tuple(deploys.windows(conn, now - timedelta(days=7)))
     reports = report_feed.reports(conn, now)
-    signals = _reports(reports, spans, setup_feed.read(conn, now), windows, now, previous, rows)
+    setup = setup_feed.read(conn, now, (*reports, *previous.values()))
+    console, errors = edge_collection.console(conn, now)
+    signals = _reports(reports + errors, {**spans, "console": console}, setup, windows, now, previous, rows)
     checks = scheduled.coverage(conn)
     scheduled_signals, delivery_ok = _checks(checks, now, previous)
     signals.update(scheduled_signals)

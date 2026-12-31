@@ -96,6 +96,10 @@ def _record(entry: dict[str, Any], measured: bool, now: datetime) -> dict[str, A
             "sequence": data["source_sequence"],
             "version": data["measurement_version"],
         }
+        if "errors" in data:
+            signatures = data["errors"]
+            _require(isinstance(signatures, list) and all(re.fullmatch("[0-9a-f]{24}", s) for s in signatures))
+            facts["errors"] = sorted(set(signatures))
     else:
         request = entry["httpRequest"]
         method, status = request["requestMethod"], request["status"]

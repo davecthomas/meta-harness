@@ -285,6 +285,47 @@ async def test_distinct_failed_requests_open_a_defect_before_they_can_prove_quie
     assert f"GET {TASKS}" not in results
 
 
+async def test_console_errors_survive_a_missing_event_without_counting_a_request_twice(
+    conn: psycopg.Connection, history: Feeds
+) -> None:
+    signature = "a" * 24
+    first = pair(100, END - 3 * MINUTE)
+    first[0]["jsonPayload"]["errors"] = [signature, signature]
+    second = pair(101, END - 2 * MINUTE)
+    second[0]["jsonPayload"]["errors"] = [signature]
+    history.add(first, first, second)
+    await edge.collect(history)
+    span, reports = edge.console(conn, END)
+    assert span.complete and span.quiet_through == START + 2 * MINUTE - timedelta.resolution
+    assert len(reports) == 2 and reports[0].operation != reports[1].operation
+    inputs = evidence.gather(conn, END, {}, {})
+    results = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "automatic", END)}
+    problem = results[f"console:{signature}"]
+    assert problem.decision.status == "active" and problem.step.action == "recheck"
+    assert problem.settled is None
+    pending = pair(102, END - MINUTE)
+    pending[0]["jsonPayload"]["errors"] = [signature]
+    history.add(pending)
+    Clock.at += timedelta(seconds=1)
+    await edge.collect(history)
+    inputs = evidence.gather(conn, Clock.at, results, {})
+    updated = service.evaluate(inputs, results, rules.Lines(), "automatic", Clock.at)
+    assert next(item for item in updated if item.key == problem.key).decision.status == "unknown"
+
+
+@pytest.mark.parametrize("bad", [["private@example.org"], "a" * 24, [None]])
+async def test_invalid_error_signatures_cannot_enter_the_request_log(
+    conn: psycopg.Connection, history: Feeds, bad: object
+) -> None:
+    request = pair(100, END - 3 * MINUTE)
+    request[0]["jsonPayload"]["errors"] = bad
+    history.add(request)
+    with pytest.raises(errors.OutsideError) as rejected:
+        await edge.collect(history)
+    assert "private@example.org" not in str(rejected.value)
+    assert edge.coverage(conn, END) is False
+
+
 async def test_a_failure_after_the_latest_probe_vetoes_recovery(conn: psycopg.Connection, history: Feeds) -> None:
     history.add(pair(100, START + MINUTE), pair(101, END - MINUTE, status=502))
     await edge.collect(history)

@@ -17,6 +17,7 @@ from meta_harness import environment
 from meta_harness.events import problem
 
 log = logging.getLogger("meta_harness.settings")
+DEFAULTED_MESSAGE = "%s is %r, which is not %s: using %s. %s"
 
 # This process's settings that fell back to their default, by name: what its startup event reports.
 DEFAULTED: dict[str, dict[str, str]] = {}
@@ -83,7 +84,7 @@ def defaulted(name: str, raw: str, default: Any, rule: str, place: str | None = 
         return default
     # A setting set wrong is the sysadmin's to fix, not a defect (docs/technical-design.md).
     log.error(
-        "%s is %r, which is not %s: using %s. %s",
+        DEFAULTED_MESSAGE,
         name,
         raw,
         rule,

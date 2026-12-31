@@ -46,6 +46,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar, overload
 
 from meta_harness import db, display, errors, said
+from meta_harness.events import problem
 from meta_harness.events.types import CHANGES, OWN
 from meta_harness.work import Work
 
@@ -173,16 +174,17 @@ async def run(name: str, body: Callable[[], Awaitable[Any]]) -> Any:
     Raises:
         Exception: Whatever the body raised.
     """
-    turn = _Run(status(name))
-    try:
-        result = await body()
-    except asyncio.CancelledError:
-        raise
-    except BaseException as err:
-        turn.ended(err)
-        raise
-    turn.ended(None)
-    return result
+    with problem.operation():
+        turn = _Run(status(name))
+        try:
+            result = await body()
+        except asyncio.CancelledError:
+            raise
+        except BaseException as err:
+            turn.ended(err)
+            raise
+        turn.ended(None)
+        return result
 
 
 async def part(name: str, body: Callable[[], Awaitable[Any]]) -> Any:

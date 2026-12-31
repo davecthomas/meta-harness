@@ -271,6 +271,66 @@ async def test_each_scheduler_copy_reports_pending_records_every_minute(
     store.validate(store.NewEvent(uuid.uuid4(), problem.INTERVAL, 1, datetime.now(UTC), "scheduler", payload=busy))
 
 
+async def test_tasks_refresh_unchanged_settings_on_the_running_reporter(monkeypatch: pytest.MonkeyPatch) -> None:
+    from meta_harness.tasks import service
+
+    wall = [1_000_000.0]
+    log = Log(wall)
+    reporter = _restarted(log, [0.0], wall, "tasks")
+    monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
+    monkeypatch.setattr(fallback, "_next_report", {})
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "time", Mock(monotonic=lambda: wall[0]))
+    monkeypatch.setattr(service.db, "pool", Mock())
+    every = Mock(return_value=None)
+    monkeypatch.setattr(passes, "every", every)
+    fallback.defaulted("MH_WAIT", "-1", 1, "positive")
+    app = service.create_app(Mock(), caller_keys={"key": "caller"}, service_keys={})
+    cli._served(app)
+    async with app.router.lifespan_context(app):
+        name, seconds, turn = every.call_args.args
+        assert (name, seconds) == ("problem reports", 60)
+        wall[0] += 300
+        await turn()
+        wall[0] += 300
+        await turn()
+    start, first, second = log.read(event_type="settings_checked")["events"]
+    assert start["payload"] == first["payload"] == second["payload"] == fallback.checked("tasks")
+    assert start["time_utc"] < first["time_utc"] < second["time_utc"]
+
+
+def test_a_restart_batches_repeated_defaults_by_setting_without_changing_the_signature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from meta_harness.health import setup_feed
+
+    wall = [1_000_000.0]
+    log = Log(wall)
+    first = _restarted(log, [0.0], wall)
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback.log, "handlers", [first])
+    fallback.defaulted("MH_FIRST", "bad", 1, "positive")
+    fallback.defaulted("MH_MIDDLE", "bad", 1, "positive")
+    fallback.defaulted("MH_LAST", "bad", 1, "positive")
+    first.close()
+    assert [p["fix_at"] for p in log.sent()] == ["environment:MH_FIRST", "environment:MH_MIDDLE", "environment:MH_LAST"]
+    assert {p["signature"] for p in log.sent()} == {setup_feed.FALLBACK}
+
+    wall[0] += 60
+    restarted = _restarted(log, [0.0], wall)
+    monkeypatch.setattr(fallback.log, "handlers", [restarted])
+    fallback.defaulted("MH_FIRST", "-1", 1, "positive")
+    fallback.defaulted("MH_MIDDLE", "-1", 1, "positive")
+    fallback.defaulted("MH_LAST", "-1", 1, "positive")
+    assert len(log.sent()) == 3
+    restarted.close()
+    assert [(p["fix_at"], p["count"]) for p in log.sent()[3:]] == [
+        ("environment:MH_FIRST", 1),
+        ("environment:MH_MIDDLE", 1),
+        ("environment:MH_LAST", 1),
+    ]
+
+
 async def test_the_first_timer_turn_does_not_repeat_the_startup_settings_report(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
