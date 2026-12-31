@@ -1,6 +1,6 @@
 """Where each of a goal's issues stands on its Board, and what a person may do about it, decided once.
 
-The console's Board, Graph and issue cards once worked this out in the browser from each issue's raw fields:
+The console's Board and issue cards once worked this out in the browser from each issue's raw fields:
 which column a card sits in, the line under it, whether Fix with AI shows, what removing it does, whether a
 set-aside issue offers Try again, and which tasks closed because their work was already done. A page that
 decides for itself is how pages came to disagree with the list of what needs the operator. So the goal's
@@ -24,7 +24,7 @@ itself (actions.held_by_muxxy): its card says what it waits for.
 
 A card shows its line (`says`) under its status only when the line adds to that status (`says_shown`): what Muxxy
 does about failed checks, a check that stopped, what a held task waits for, an issue it waits on that needs you.
-Every other line repeats the status, and a graph node shows it in its place.
+Every other line repeats the status.
 """
 
 import re
@@ -262,7 +262,7 @@ NOT_BUILT = "not_built"
 
 @dataclass(frozen=True)
 class Line:
-    """A card's and a graph node's line (says), and whether the card shows it under its status (`more`): only a line
+    """A card's line (says), and whether the card shows it under its status (`more`): only a line
     that adds to the status does. The console decides nothing from the words."""
 
     text: str
@@ -291,7 +291,7 @@ def says(
     paused: bool = False,
     planned: bool = False,
 ) -> str:
-    """A card's and a graph node's line (line), without whether a card shows it."""
+    """A card's line (line), without whether a card shows it."""
     return line(row, where, by_ref, need, held, ended, task, needed, paused, planned).text
 
 
@@ -307,7 +307,7 @@ def line(
     paused: bool = False,
     planned: bool = False,
 ) -> Line:
-    """A card's and a graph node's line: where the issue stands, and what it waits for. needed: the refs the list
+    """A card's line: where the issue stands, and what it waits for. needed: the refs the list
     of needs asks about. An issue an outside system holds says that system's one sentence, and one whose task Muxxy
     holds says what it waits for. paused: the goal is, so a task that has not started, or holds for it, says so, and
     one whose coding run is finishing says that."""
@@ -390,7 +390,7 @@ def _where(
         return f"In review: pull request #{url.rstrip('/').split('/')[-1]}" if url else "In review", False
     left = [d for d in row.get("depends_on") or [] if d in by_ref and by_ref[d].get("state") != "closed"]
     if left:
-        return f"Waits on {len(left)} {'issue' if len(left) == 1 else 'issues'} to its left", False
+        return f"Waits on {len(left)} {'issue' if len(left) == 1 else 'issues'}", False
     return "Queued: waiting for its turn", False
 
 

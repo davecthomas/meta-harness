@@ -6,7 +6,7 @@ import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { IssueProgress } from "../../api";
 import { theme } from "../../theme";
-import { GoalBoard, GoalGraph } from "./GoalBoard";
+import { GoalBoard } from "./GoalBoard";
 import { SplitNote } from "./SplitNote";
 import { IssueOpensProvider } from "./IssueOpens";
 
@@ -69,17 +69,6 @@ test("a part's Split from link opens the parts panel, with a link to each part's
   expect(link.getAttribute("href")).toBe("/tasks/t-2");
   fireEvent.click(link);
   expect(await screen.findByText("task page")).toBeTruthy();
-});
-
-test("a Graph box opens its place on a click and on Enter", async () => {
-  renderIn(<GoalGraph issues={ISSUES} tasks={{}} />);
-  const split = screen.getByRole("button", { name: "Show the parts of Issue 1" });
-  fireEvent.click(split);
-  expect(within(screen.getByRole("dialog")).getByRole("link", { name: "Issue 2" }).getAttribute("href")).toBe("/tasks/t-2");
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  const queued = screen.getByRole("button", { name: "Show why there is no task for Issue 3" });
-  fireEvent.keyDown(queued, { key: "Enter" });
-  expect((await screen.findAllByText("Waiting for its turn.")).length).toBeGreaterThan(0);
 });
 
 test("a split note without a panel keeps its tracker links", () => {

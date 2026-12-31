@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { theme } from "../../theme";
 import type { IssueProgress } from "../../api";
-import { UndoSplit, UndoSplits } from "./UndoSplit";
+import { UndoSplit } from "./UndoSplit";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -92,20 +92,4 @@ test("An undo with no answer says Muxxy may have undone the split, with the erro
   fireEvent.click(screen.getByRole("button", { name: "Undo the split of VL-1" }));
   await screen.findByTestId("undo-split-confirm");
   expect(screen.queryByTestId("action-failed")).toBeNull();
-});
-
-test("Below the Graph, only split issues with something to say are listed", () => {
-  render(
-    <MantineProvider theme={theme}>
-      <UndoSplits
-        goalId="g-1"
-        issues={[split({ undo_split: { offered: true, says: "Undo the split: VL-1 takes back its 2 parts that have not started." } }), split({ ref: "jira:VL-9", title: "Small", split_into: [], undo_split: null })]}
-        onChanged={() => undefined}
-      />
-    </MantineProvider>,
-  );
-
-  const listed = screen.getByTestId("graph-undo-splits");
-  expect(listed.textContent).toContain("Everything");
-  expect(listed.textContent).not.toContain("Small");
 });

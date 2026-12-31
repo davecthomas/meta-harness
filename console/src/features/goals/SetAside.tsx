@@ -42,7 +42,7 @@ function Item({ goalId, issue, readOnly, onChanged }: { goalId: string; issue: I
 }
 
 // On the goal's page: what the goal goes on without, or ended without. Which issues those are is the planner's
-// to decide (planner/aside.py). It sits below the Board, Graph and Table, which matter more, folded
+// to decide (planner/aside.py). It sits below the Board and Table, which matter more, folded
 // under its count, and opens with a click. readOnly: the viewer may not change the goal, so no row has a button.
 export function SetAsideIssues({ goalId, issues, readOnly, onChanged }: { goalId: string; issues: IssueProgress[]; readOnly: boolean; onChanged: () => void }) {
   const aside = issues.filter((i) => i.set_aside);

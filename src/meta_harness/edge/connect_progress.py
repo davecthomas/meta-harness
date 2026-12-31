@@ -69,7 +69,7 @@ def _task(row: dict[str, Any], closed: dict[str, bool], page: str | None) -> dic
     """One task as the tool answers it. closed: whether each issue of the goal is closed, by ref. page: the task's page
     in Muxxy, or None for an issue with no task yet."""
     group = str(row["column"])
-    # The issues the Board counts in "Waits on 2 issues to its left", by name.
+    # The issues the Board counts in "Waits on 2 issues", by name.
     waits = [ref for ref in row.get("depends_on") or [] if closed.get(ref) is False] if group == "queued" else []
     says = str(row.get("says") or "")
     if row.get("refused_reason") and group == "stopped":

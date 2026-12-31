@@ -163,7 +163,7 @@ test("in the Table an issue with no task opens the waiting panel with its reason
   expect(within(screen.getByRole("dialog")).getByText("It waits for the Wednesday window.")).toBeTruthy();
 });
 
-test("a split issue that carries its part's need counts once: the panel, Needs attention and the Graph name only the part", async () => {
+test("a split issue that carries its part's need counts once: the panel and Needs attention name only the part", async () => {
   // VL-16366 was split, and its part VL-16367 failed. The planner names the part's need on both (need_key), and
   // serves the split issue with no card (planner/board.py card): its part does its work.
   const need = { key: "retry-t-7", action: "retry", asks: "Retry it", what: "Its task failed.", title: "Fix the export", since: "", goal_id: "g-1", goal: "G", label: "", ref: "jira:VL-16367", task_id: "t-7" };
@@ -198,12 +198,6 @@ test("a split issue that carries its part's need counts once: the panel, Needs a
   expect(within(attention).getAllByTestId("issue-card")).toHaveLength(1);
   expect(within(attention).getByText("1")).toBeTruthy();
 
-  // The Graph marks the split issue as split, takes no need on it, and offers the part's button once.
-  fireEvent.click(screen.getByRole("radio", { name: "Graph" }));
-  expect(screen.getByTestId("node-jira:VL-16366").getAttribute("data-column")).toBe("split");
-  expect(within(screen.getByTestId("graph-needs")).getAllByRole("button")).toHaveLength(1);
-  expect(Array.from(screen.getByTestId("graph-needs").querySelectorAll("[data-need-key]")).map((line) => line.textContent)).toEqual([expect.stringContaining("Fix the export")]);
-
   // The Table lists it as split into its part: it opens the part, with no task, status or Remove of its own.
   fireEvent.click(screen.getByRole("radio", { name: "Table" }));
   const row = within((await screen.findAllByTestId("issue-row-jira:VL-16366"))[0]);
@@ -213,7 +207,7 @@ test("a split issue that carries its part's need counts once: the panel, Needs a
   expect(row.queryByRole("button", { name: /Remove/ })).toBeNull();
 });
 
-test("a goal's own task, which no issue holds, is drawn on the Board, the Graph and the Table with its stage", async () => {
+test("a goal's own task, which no issue holds, is drawn on the Board and the Table with its stage", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
   const task = {
     id: "t-9", title: "Review the document: exports.md", repo: "o/r", task_type: "plan", kind: "document_review", status: "running", external_ref: "",
@@ -238,8 +232,6 @@ test("a goal's own task, which no issue holds, is drawn on the Board, the Graph 
   expect((await screen.findByTestId("card-stage")).textContent).toBe("Review");
   expect(screen.getAllByText("Review the document: exports.md").length).toBeGreaterThan(0);
   expect(screen.queryByText(/No issues yet/)).toBeNull();
-  fireEvent.click(screen.getByText("Graph"));
-  expect(await screen.findByTestId("node-task:t-9")).toBeTruthy();
   fireEvent.click(screen.getByText("Table"));
   const table = within(await screen.findByTestId("rows-table"));
   expect(table.getByText("Review the document: exports.md")).toBeTruthy();
@@ -394,13 +386,11 @@ test("with 25 cards in every column there is no Show all", async () => {
   expect(showAll()).toBeNull();
 });
 
-test("Show all is not offered in Graph or Table, or while the issues are folded away", async () => {
+test("Show all is not offered in Table, or while the issues are folded away", async () => {
   resetCards("g-1");
   drawWork(boardOf(26));
   await screen.findAllByTestId("issue-card");
   expect(showAll()).toBeTruthy();
-  fireEvent.click(screen.getByText("Graph"));
-  expect(showAll()).toBeNull();
   fireEvent.click(screen.getByText("Table"));
   expect(showAll()).toBeNull();
   fireEvent.click(screen.getByText("Board"));

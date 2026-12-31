@@ -256,7 +256,7 @@ def test_columns_follow_the_work_running_review_done_and_queued():
     assert [found[r["ref"]]["column"] for r in rows] == ["running", "review", "done", "queued", "done"]
     assert found["github:o/r#1"]["at_work"] and found["github:o/r#1"]["says"] == "Running now"
     assert found["github:o/r#2"]["says"] == "In review: pull request #7"
-    assert found["github:o/r#4"]["says"] == "Waits on 1 issue to its left"
+    assert found["github:o/r#4"]["says"] == "Waits on 1 issue"
 
 
 def test_an_ended_goal_says_what_each_issue_was_left_as():

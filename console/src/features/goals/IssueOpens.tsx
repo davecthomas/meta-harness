@@ -13,7 +13,7 @@ import type { MovedIssue } from "./api";
 import { ISSUE_PARAM } from "./issueAddress";
 
 // What a box opens is the planner's rule, served as `opens` on each issue (planner/board.py): its task, its
-// parts, or why it has no task yet. The Board, the Graph and the Table read that field and nothing else.
+// parts, or why it has no task yet. The Board and the Table read that field and nothing else.
 export type Opener = {
   // Opens the panel for an issue, by its ref.
   show: (ref: string) => void;

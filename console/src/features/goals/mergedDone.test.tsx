@@ -7,7 +7,7 @@ import { theme } from "../../theme";
 import { GoalProgress, layout } from "./GoalBoard";
 
 // Where a merged issue stands is the planner's to say (tests/planner/test_board.py): the count, the bar, the
-// Board and the Graph all read the column it serves.
+// Board all read the column it serves.
 
 const issue = (n: number, column: IssueProgress["column"]): IssueProgress =>
   ({ ref: `github:o/r#${n}`, repo: "o/r", state: "open", depends_on: [], refused_reason: null, task_id: `t-${n}`, task_status: "running", task_status_reason: null, pr_url: null, pr_state: "merged", checks: null, column }) as IssueProgress;

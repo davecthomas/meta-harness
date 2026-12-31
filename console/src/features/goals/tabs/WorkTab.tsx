@@ -9,7 +9,7 @@ import { Link } from "react-router-dom";
 import { Anchor, Badge, Button, Group, Loader, SegmentedControl, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
-import { GoalBoard, GoalGraph, GoalProgress, boardHides, hasCard, servedNeed } from "../GoalBoard";
+import { GoalBoard, GoalProgress, boardHides, hasCard, servedNeed } from "../GoalBoard";
 import { showAllCards, useAllCards } from "../boardLimit";
 import { heldBy, useOutside } from "../../../components/Outside";
 import { HolderLink } from "../HolderLink";
@@ -20,7 +20,7 @@ import { MovedIssues } from "../MovedIssues";
 import { RemovedIssues } from "../RemovedIssues";
 import { HeldActions } from "../sizing";
 import { RemoveIssue } from "../RemoveIssue";
-import { UndoSplit, UndoSplits } from "../UndoSplit";
+import { UndoSplit } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
 import { IssueOpensProvider, LinkedIssue, opensPanel } from "../IssueOpens";
 import { originals } from "../splits";
@@ -50,24 +50,24 @@ function ListBox({ count, split, also, children }: { count: number; split: numbe
   return <ScrollFold count={count} also={also} what={`the ${count} issues${split ? ` (${split} split into tasks)` : ""}`}>{children}</ScrollFold>;
 }
 
-// The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board, graph or table.
+// The goal's work: what is stuck, failed or set aside, how far it has come, and its issues as a board or table.
 export function WorkTab(props: GoalTabProps) {
   const { goal, tasks, ownTasks, open, changes, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const needed = useNeededTasks();
   const byLabel = useTakesByLabel(goal);
   // The issues another goal has now, from the progress read the page shares.
   const moved = useData(api.goalIssuesChecked(goal.id)).data?.moved ?? [];
-  // Every row with its task, so the board, the graph and the table open the task, not the tracker.
+  // Every row with its task, so the board and the table open the task, not the tracker.
   const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
   const { items: needItems, error: needsError, reload: readNeedsAgain } = useNeedsYou();
   const goalNeeds = useMemo(() => needsOfGoal(needItems, goal.id), [needItems, goal.id]);
   // An active goal opens on its board; any other on the table. Chosen once per goal, until the operator picks a view.
-  const [chosenView, setView] = useChosenOnce<"board" | "graph" | "table">(goal.id, goal.status === "active" ? "board" : "table");
+  const [chosenView, setView] = useChosenOnce<"board" | "table">(goal.id, goal.status === "active" ? "board" : "table");
   const shownView = chosenView ?? "table";
   // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
   const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
-  // The Board and the Graph also show what the goal set aside, in Stopped; the progress counts do not.
+  // The Board also shows what the goal set aside, in Stopped; the progress counts do not.
   // The goal's own tasks (a document's review, a planning run) are drawn with them: they have no issue.
   const own = useMemo(() => ownTasks ?? [], [ownTasks]);
   const counted = useMemo(() => [...working, ...own], [working, own]);
@@ -78,8 +78,8 @@ export function WorkTab(props: GoalTabProps) {
   // A goal's issues are all in one response; the table shows them 50 at a time.
   const issues = useMemo(() => withTasks(goal.issues ?? [], tasks) ?? [], [goal, tasks]);
   const drawn = issues.length + own.length;
-  // The Board and the Graph are drawn from the issues' progress, which comes after the goal. Until it does, the page
-  // says so: the Table drawn in their place looked like another tab. If that read fails, the Table shows what is known.
+  // The Board is drawn from the issues' progress, which comes after the goal. Until it does, the page
+  // says so: the Table drawn in its place looked like another tab. If that read fails, the Table shows what is known.
   const allCards = useAllCards(goal.id);
   const hiding = shownView === "board" && !allCards && boardHides(onBoard);
   const awaited = shownView !== "table" && !progress && !refreshError;
@@ -132,8 +132,8 @@ export function WorkTab(props: GoalTabProps) {
             <SegmentedControl
               size="xs"
               value={shownView}
-              onChange={(v) => setView(v as "board" | "graph" | "table")}
-              data={[{ value: "board", label: "Board" }, { value: "graph", label: "Graph" }, { value: "table", label: "Table" }]}
+              onChange={(v) => setView(v as "board" | "table")}
+              data={[{ value: "board", label: "Board" }, { value: "table", label: "Table" }]}
             />
             </Group>
           )
@@ -178,11 +178,6 @@ export function WorkTab(props: GoalTabProps) {
             </>
           )}
         />
-      ) : drawn > 0 && progress && shownView === "graph" ? (
-        <>
-          <GoalGraph issues={onBoard} all={progress} tasks={tasks} ended={!open} goalId={changes ? goal.id : undefined} onRemoved={() => reload()} needs={goalNeeds} onNeedDone={reload} />
-          {changes && <UndoSplits goalId={goal.id} issues={working} onChanged={() => reload()} />}
-        </>
       ) : drawn ? (
         <IssueOpensProvider issues={progress ?? []}>
         {(opener) => (
@@ -210,7 +205,7 @@ export function WorkTab(props: GoalTabProps) {
             if (!i) return [];
             const read = byRef.get(i.ref);
             // A split issue whose parts run in its place has no card (hasCard): its row opens its parts, with no task
-            // or status of its own, as its Graph node does.
+            // or status of its own.
             const mine = !read || hasCard(read);
             return [{
               key: i.ref,
