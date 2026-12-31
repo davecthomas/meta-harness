@@ -18,8 +18,8 @@ answered or failed; nothing is counted when no call went out. Summaries need the
 health's settings do not hold them. A summary is written again only when its priority rose, its kind changed, it
 came back after a fix, or its newest message's template changed. One that fails leaves the card without a summary,
 is logged, and is tried again an hour later. An empty summary is first asked for again at once, told what was wrong
-(ai.ask), and all of that counts as one call. While summaries wait, the Health page says why (`summary_held`), and
-the planner logs each new reason once.
+(ai.ask), and all of that counts as one call of the day's, though each ask is paid for. While summaries wait, the
+Health page says why (`summary_held`), and the planner logs each new reason once.
 """
 
 import asyncio
@@ -42,7 +42,8 @@ from meta_harness.health import rules, spend, store
 
 log = logging.getLogger("meta_harness.health")
 
-# How many calls may go out in a day: each is paid for.
+# How many summaries may be tried in a day. One try is up to ai.ASKS paid asks, when the model's answers are empty,
+# and each ask is under the spend limits (ai.ask).
 MOST_PER_DAY = 100
 DAY = timedelta(days=1)
 # How long a summary that failed waits before it is tried again.

@@ -35,7 +35,7 @@ File issue always files, and the issue says what the check found.
 
 An answer with no known verdict, or without a part its verdict needs, is asked for again at once, told what was wrong
 (ai.ask). A check that fails is not tried again for its problem for a day, and none is tried once FAILURES_PER_DAY
-failed in the last day: each try may be paid for.
+failed in the last day: each try may be paid for, and one try is up to ai.ASKS asks.
 """
 
 import asyncio

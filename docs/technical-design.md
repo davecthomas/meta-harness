@@ -6053,13 +6053,13 @@ both raises an error.
   go on while filing or System health is off, and a problem that stops qualifying loses its summary. What happens
   next is code's (`store.next_step`), shown under the summary. The input is the same scrubbed, fenced facts as a
   draft, with bare host names taken out. The text goes through `outbound.prepare` and is cut at a sentence to 600
-  characters. A pass writes at most 5, with at most 100 calls a day, while the job has a model and the month's spend
-  has room under `monthly_budget` (`summary.budget_holds`). A call that answered is recorded in
+  characters. A pass writes each problem still without one, with at most 100 tried a day (`summary.MOST_PER_DAY`),
+  while the job has a model. A call that answered is recorded in
   `planner.health_spend` at its cost, and a sent call that failed counts as one call at no cost. While summaries wait,
   the Health page says why. A summary is rewritten when the priority rose, the kind changed, the problem came back
-  after a fix, its newest message's template changed, or the plain-language rules changed. A sysadmin has all of them
-  rewritten with `POST /v1/sysadmin/health/summaries/rewrite`. `ai.ask` asks again at once for a summary that came
-  back empty, and the day's limit counts all of that as one call. A summary that failed is tried again an hour later.
+  after a fix, or its newest message's template changed. `ai.ask` asks again at once for a summary that came
+  back empty. The day's limit counts all of that as one call, though each ask is paid for and is under the spend
+  limits. A summary that failed is tried again an hour later.
   A filed issue's body opens with the summary and a fixed next step. A summary the issue was not given rides on the
   next comment, at most one a day; when no comment is due, the planner posts it by itself (`summary_told`). A refused
   comment holds that issue's comments for a day.

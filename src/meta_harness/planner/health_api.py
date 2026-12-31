@@ -342,7 +342,9 @@ def register(
         except outbound.Blocked as err:
             raise errors.YoursToFix(f"{err}. Nothing was filed") from None
         except filing.FilingError as err:
-            raise errors.OutsideError(str(err)) from None
+            # An answer Muxxy could not use is a fault of its own, not another system's outage (errors.meaning).
+            kind = errors.Fault if errors.meaning(err).kind == errors.FAULT else errors.OutsideError
+            raise kind(str(err)) from None
         except Exception as err:  # noqa: BLE001 - every failure answers with what to do
             log.error(
                 "File issue failed for problem %s: %s: %s", signature, type(err).__name__, err,
