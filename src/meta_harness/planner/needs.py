@@ -233,7 +233,7 @@ class GoalRows:
 def _goal_records(conn: Any, goal: dict) -> tuple[list[dict], dict | None, list[dict], bool]:
     """The goal's links, latest plan, the goals it waits for and whether its Start would find something to plan,
     read on one connection."""
-    links = issue_standing.with_tries(goal, store.links(conn, goal["id"]))
+    links = issue_standing.with_tries(store.links(conn, goal["id"]))
     plan = plans.latest(conn, goal["id"])
     waits = bool(goal.get("start_after"))
     awaited = start_after.standing(conn, goal) if waits else []

@@ -903,7 +903,7 @@ issues](#sizing-and-splitting-issues)). The progress figure counts the parts and
 **An issue with no task.** `issue_standing.of` (`planner/issue_standing.py`) says what moves an open issue with no task
 next, from the records alone. Its answer is a `Standing`: who or what moves the issue (`MOVERS`), the line its card and
 its Graph node show, and the sentence its panel shows. It also names what a page may link: the need, the outside
-system, the planning run, the issues it waits on, and when Muxxy tries again.
+system, the planning run and the issues it waits on.
 
 | Mover | What moves the issue | Its column |
 |---|---|---|

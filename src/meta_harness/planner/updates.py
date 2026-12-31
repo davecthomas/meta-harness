@@ -840,7 +840,7 @@ async def _now(goal: dict, tasks: Any, events: Any) -> tuple:
     outcome, standing = await asyncio.gather(
         asyncio.to_thread(document_outcome, goal), asyncio.to_thread(_standing, goal, tasks_of_goal)
     )
-    links = await asyncio.to_thread(issue_standing.with_tries, goal, links)
+    links = await asyncio.to_thread(issue_standing.with_tries, links)
     records = await asyncio.to_thread(issue_standing.read, goal, links)
     found = facts(
         goal, links, tasks_of_goal, plan, suggestion, done, applied, reviewed, acting, outcome, standing, records

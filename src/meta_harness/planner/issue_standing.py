@@ -20,7 +20,6 @@ from meta_harness import db, outside
 from meta_harness import said as plain_words
 from meta_harness.planner import (
     aside,
-    filings,
     goal_moves,
     goal_types,
     plan_holds,
@@ -36,7 +35,7 @@ from meta_harness.supervisor import failures
 #   planning  a planning run decides on it: the goal's own, or its intake, open or due
 #   person    a person's answer, which the goal's needs ask for (`action`)
 #   outside   a system outside Muxxy, once it answers (`system`)
-#   muxxy     Muxxy tries again itself: to split it, or to make it ready (`due`, when the records say when)
+#   muxxy     Muxxy tries again itself, at the planner's next pass: to split it, or to make it ready
 #   start     the planner's next pass gives it its task
 #   issues    the issues it waits on
 #   build     Build this plan: its goal only planned
@@ -47,8 +46,7 @@ START, ISSUES, BUILD, GOAL, NOBODY = "start", "issues", "build", "goal", "nobody
 MOVERS = (PLANNING, PERSON, OUTSIDE, MUXXY, START, ISSUES, BUILD, GOAL, NOBODY)
 # The holds Muxxy tries to lift itself at every level: an issue the release before could not make ready.
 TRIED_AGAIN = ("gaps",)
-# What a held issue's link carries when Muxxy tries it again itself (with_tries): when the try is due, or "" for the
-# planner's next pass.
+# What a held issue's link carries when Muxxy tries it again itself (with_tries): "", for the planner's next pass.
 TRIES_AGAIN = "tries_again_at"
 
 
@@ -68,9 +66,9 @@ class Records:
 class Standing:
     """What moves an open issue with no task next (`of`): the mover (MOVERS), the line its card and node show, and the
     whole sentence its panel shows, in `said.served`'s shape. action: the need a person answers (actions.ACTIONS and
-    LIFTS). system: the outside system's id. run: the planning run that decides on it, or that wrote its plan. due:
-    when Muxxy's own step is due. waits_for: the open issues it waits on. next_pass: its step is the planner's next
-    pass's to take, so one still waiting for it after actions.STUCK_AFTER is stuck."""
+    LIFTS). system: the outside system's id. run: the planning run that decides on it, or that wrote its plan.
+    waits_for: the open issues it waits on. next_pass: its step is the planner's next pass's to take, so one still
+    waiting for it after actions.STUCK_AFTER is stuck."""
 
     mover: str
     says: str
@@ -78,14 +76,13 @@ class Standing:
     action: str = ""
     system: str = ""
     run: str = ""
-    due: str = ""
     waits_for: tuple[str, ...] = ()
     next_pass: bool = False
 
     @property
     def moves(self) -> bool:
         """Whether something other than a person is under way for it, so its goal does not stand still."""
-        return self.mover in (PLANNING, OUTSIDE, MUXXY) and not self.next_pass
+        return self.mover in (PLANNING, OUTSIDE) and not self.next_pass
 
     @property
     def still(self) -> bool:
@@ -151,8 +148,7 @@ def of(goal: dict[str, Any], link: dict[str, Any], records: Records | None = Non
     if held == NOBODY:
         return _held(NOBODY, link, says=plain_words.issue_next("nobody")[0])
     if held == MUXXY:
-        due = str(link.get(TRIES_AGAIN) or "")
-        return _held(MUXXY, link, itself=True, due=due, next_pass=not due)
+        return _held(MUXXY, link, itself=True, next_pass=True)
     if held == PLANNING or goal.get("status") == plan_pass.PLANNING_STATUS:
         return _planned(goal, link, records)
     waits_for = open_waits(link, records.links)
@@ -244,7 +240,6 @@ def _held(mover: str, link: dict[str, Any], *, says: str = "", itself: bool = Fa
         watching=itself,
         repo=link.get("held_repo"),
         cause=link.get("held_cause"),
-        due=str(more.get("due") or ""),
     ) or plain_words.stated("")
     return Standing(mover, says or _line(served["text"]), served, **more)
 
@@ -259,21 +254,18 @@ def _line(text: str) -> str:
     return next(iter(plain_words.sentences(text)), "").rstrip(".")
 
 
-def with_tries(goal: dict[str, Any], links: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The goal's links, each held issue Muxxy tries again itself with when it does (TRIES_AGAIN): one too large for a
+def with_tries(links: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A goal's links, each held issue Muxxy tries again itself with when it does (TRIES_AGAIN): one too large for a
     run while a split try is left (too_large.tries_left), and one the release before could not make ready. Read once
     where the links are, so the needs and the Board agree. A part of a split is never split again."""
-    from meta_harness.planner import taking_in  # it reads the sweep's modules
-    from meta_harness.supervisor import too_large
+    from meta_harness.supervisor import too_large  # it reads the needs
 
     parts = {ref for link in links for ref in link.get("split_into") or []}
     found = []
     for link in links:
         kind = failures.hold_of(link) if link.get("state") == "open" and not link.get("task_id") else ""
-        if kind in TRIED_AGAIN:
-            failed = filings.kept(taking_in.key(goal["id"], link["ref"]))["not_completed"] or {}
-            link = {**link, TRIES_AGAIN: str(failed.get("next_at") or "")}
-        elif kind == "size" and link["ref"] not in parts and too_large.tries_left(link["ref"]):
+        split = kind == "size" and link["ref"] not in parts and too_large.tries_left(link["ref"])
+        if split or kind in TRIED_AGAIN:
             link = {**link, TRIES_AGAIN: ""}
         found.append(link)
     return found

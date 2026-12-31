@@ -4074,7 +4074,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             links = store.links(conn, goal_id)
         # What moves each issue with no task next, for its card, reads these (issue_standing.py).
-        links = issue_standing.with_tries(goal, links) if goal else links
+        links = issue_standing.with_tries(links)
         records = issue_standing.read(goal, links) if goal else None
         task_ids = [link["task_id"] for link in links if link["task_id"]]
         with inbound.reading("the goal's tasks", "Reload the page to try again"):

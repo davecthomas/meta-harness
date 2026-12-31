@@ -143,9 +143,9 @@ CASES = {
     "a split try is left": (
         _goal(), _link("size", tries_again_at=""), Records(), MUXXY, "This issue is too large for one pull request. Muxxy splits it", {"next_pass": True},
     ),
-    "Muxxy's next try has a time": (
-        _goal(), _link("gaps", tries_again_at="2026-12-31T10:20:00+00:00"), Records(), MUXXY,
-        "Muxxy could not get this issue ready to run yet. It tries again at 10:20 UTC", {"due": "2026-12-31T10:20:00+00:00", "next_pass": False},
+    "Muxxy makes it ready next": (
+        _goal(), _link("gaps"), Records(), MUXXY,
+        "Muxxy could not get this issue ready to run yet. It tries again by itself, or you can edit the issue to add what it lacks.", {"next_pass": True},
     ),
     "it waits on another issue": (
         _goal(), _link(depends_on=["mh:i-2", "mh:i-3"]), Records({"mh:i-2": {"state": "open"}, "mh:i-3": {"state": "closed"}}), ISSUES,

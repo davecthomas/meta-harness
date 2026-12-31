@@ -2088,8 +2088,6 @@ HELD_WATCHING: dict[str, Kind] = {
     "after_plan": Kind("Muxxy is planning this issue.", "It runs once its plan is approved."),
     "size": Kind("This issue is too large for one pull request.", "Muxxy splits it into smaller issues next."),
 }
-# What a hold says comes next when the records hold the time of Muxxy's own next try.
-HELD_DUE = {"gaps": "It tries again at {at}, or you can edit the issue to add what it lacks."}
 
 
 def held_text(
@@ -2099,12 +2097,11 @@ def held_text(
     watching: bool = False,
     repo: str | None = None,
     cause: str | None = None,
-    due: str = "",
 ) -> str:
     """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
     the step its `reason` holds, when it names one. watching: Muxxy lifts the hold itself (HELD_WATCHING). repo: the
     repo a hold for one recorded, which the goal cannot add (HELD_APART). cause: the cause a plan_problem hold
-    recorded, which says what ends it (`_plan_problem_next`). due: when Muxxy tries again itself (HELD_DUE)."""
+    recorded, which says what ends it (`_plan_problem_next`)."""
     known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
@@ -2120,8 +2117,6 @@ def held_text(
     after = known.next
     if hold == "plan_problem":
         after = _plan_problem_next(cause) or after
-    if due and hold in HELD_DUE:
-        after = HELD_DUE[hold].format(at=display.utc_time(due))
     text = " ".join(_sentence(part) for part in (what, after) if part)
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
@@ -2149,29 +2144,27 @@ def held_served(
     watching: bool = False,
     repo: str | None = None,
     cause: str | None = None,
-    due: str = "",
 ) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
-    cleaned. None when nothing holds it. watching, repo, cause, due: as `held_text` says."""
+    cleaned. None when nothing holds it. watching, repo, cause: as `held_text` says."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo, cause, due)
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo, cause)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold, None, raw, watching, repo, cause, due),
+        "text": held_text(hold, None, raw, watching, repo, cause),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",
         "wordings": every,
-        # The sentence names this time in UTC, and a page shows the reader's own in its place.
-        "until": due if due and hold in HELD_DUE else None,
+        "until": None,
         "refs": [],
     }
 
