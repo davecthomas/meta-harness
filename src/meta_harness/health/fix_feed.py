@@ -134,6 +134,8 @@ def _checkpoint(conn: psycopg.Connection, key: str, deployment: str) -> Clock | 
 
 def _signal(conn: psycopg.Connection, fix: Fix, facts: policy.SignalEvidence, now: datetime) -> Evidence:
     """Preserve failure IDs and actual check times. The assessment of the code is not a test."""
+    if facts.quiet_through:
+        facts = replace(facts, end=min(facts.end, facts.quiet_through))
     # A legacy verification is neither a pass nor the comparison clock's reset.
     checks = [
         Check(fix.scoped_key, fix.deployment, f.at, False, f.operation)
@@ -240,9 +242,8 @@ def observe(
         # Only a plain service/signature log has no registered repeat. An operation,
         # job or direct test cannot become a log-only fix when its answer disappears.
         log_only = item.kind == "defect" and item.key == f"{item.source}:{item.signature}"
-        registered = not log_only or bool(
-            signal and (signal.evidence.checked_at or any(f.operation for f in signal.evidence.failures))
-        )
+        # A request ID deduplicates a log. It does not register a direct test for that signature.
+        registered = not log_only or bool(signal and signal.evidence.checked_at)
         fix = previous.fix if previous else Fix(item.key, deployment, at, item.kind, registered)
         evidence = Evidence(now, now, now)
         if fix.kind == item.kind and not _changed(conn, item.signature, facts["sha"], at, now):

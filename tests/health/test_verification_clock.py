@@ -99,6 +99,67 @@ def test_a_gap_pauses_until_the_missing_intervals_are_replayed_once() -> None:
     assert recovered == advance(FIX, replace(DAY_ONE, checks=(PASS,)), END)
 
 
+def test_a_late_failure_replaces_the_quiet_time_already_credited_after_it() -> None:
+    first = advance(LOG, replace(DAY_ONE, end=END - HOUR), END)
+    failure = replace(FAIL, at=END - 2 * HOUR)
+    later = replace(DAY_ONE, checks=(failure,), end=END + HOUR, valid_until=END + 2 * HOUR)
+    replayed = advance(LOG, later, later.end, first)
+    assert replayed.reset_at == failure.at and replayed.credited == 3 * HOUR
+    assert not replayed.verified and replayed.verified_at is None
+    assert replayed == advance(LOG, later, later.end)
+    assert advance(LOG, later, later.end, replayed) == replayed
+
+
+def test_a_late_failure_keeps_a_newer_saved_pass_but_retracts_verification() -> None:
+    passed = replace(PASS, at=END - HOUR)
+    first = advance(FIX, replace(DAY_ONE, checks=(passed,)), END)
+    assert first.verified
+    failure = replace(FAIL, at=END - 2 * HOUR)
+    facts = replace(DAY_ONE, checks=(failure,), excluded=(Window(failure.at + MINUTE, passed.at - MINUTE),))
+    replayed = advance(FIX, facts, END, first)
+    assert replayed.passed_at == passed.at and replayed.credited == HOUR + 2 * MINUTE
+    assert not replayed.verified and replayed.verified_at is replayed.verified_duration is None
+    assert replayed == advance(FIX, replace(facts, checks=(failure, passed)), END)
+    assert advance(FIX, facts, END, replayed) == replayed
+
+
+def test_a_pass_received_after_the_checkpoint_must_follow_the_last_failure() -> None:
+    due = FAIL.at + DAY
+    failure = replace(FAIL, sequence=1)
+    facts = replace(DAY_ONE, checks=(failure,), end=due, valid_until=due + MINUTE)
+    waiting = advance(FIX, facts, due)
+    assert not advance(FIX, replace(facts, checks=(PASS,)), due, waiting).verified
+    passed = replace(PASS, sequence=2)
+    tested = advance(FIX, replace(facts, checks=(passed,)), due, waiting)
+    assert tested.verified and tested.passed_at == passed.at
+    assert advance(FIX, replace(facts, checks=(failure, passed)), due, tested) == tested
+    last = replace(FAIL, operation="last", sequence=3)
+    assert not advance(FIX, replace(facts, checks=(last,)), due, tested).verified
+
+
+def test_newer_late_test_can_verify_but_an_older_one_cannot() -> None:
+    due = FAIL.at + DAY
+    facts = replace(DAY_ONE, checks=(FAIL,), end=due, valid_until=due + MINUTE)
+    waiting = advance(FIX, facts, due)
+    early = replace(PASS, at=FAIL.at - SECOND)
+    assert not advance(FIX, replace(facts, checks=(early,)), due, waiting).verified
+    passed = replace(PASS, at=FAIL.at + SECOND)
+    complete = replace(facts, checks=(passed, FAIL, early))
+    tested = advance(FIX, complete, due, waiting)
+    assert tested.verified and tested.passed_at == passed.at
+    assert advance(FIX, complete, due, tested) == tested
+
+
+def test_a_late_failure_outside_the_replayed_coverage_cannot_verify_the_fix() -> None:
+    first = advance(LOG, replace(DAY_ONE, end=END - HOUR), END)
+    failure = replace(FAIL, at=END - 2 * HOUR)
+    partial = replace(DAY_ONE, since=failure.at + MINUTE, checks=(failure,))
+    held = advance(LOG, partial, END, first)
+    assert held.reason == "coverage" and held.through == first.through
+    complete = replace(partial, since=START)
+    assert advance(LOG, complete, END, held) == advance(LOG, complete, END)
+
+
 def test_lost_time_discards_the_old_check_and_a_check_at_the_boundary() -> None:
     first = advance(FIX, replace(DAY_ONE, end=PASS.at, checks=(PASS,)), END)
     lost = START + 2 * HOUR
@@ -132,6 +193,7 @@ def test_a_passing_repeat_between_failures_does_not_make_the_second_one_a_regres
     assert latest.reset_at == another.at and latest.passed_at is None and latest.regressed_at is None
     first = advance(FIX, replace(facts, end=passed.at), END)
     assert advance(FIX, facts, END, first) == latest
+    assert advance(FIX, replace(facts, checks=(FAIL, another)), END, latest) == latest
 
 
 def test_duplicate_reports_of_one_failed_run_do_not_restart_twice_or_confirm_regression() -> None:
@@ -142,6 +204,18 @@ def test_duplicate_reports_of_one_failed_run_do_not_restart_twice_or_confirm_reg
     failed = replace(FAIL, operation="next", at=END + SECOND)
     two = advance(fix, replace(DAY_ONE, checks=(FAIL, repeated, failed), end=failed.at), failed.at, one)
     assert two.regression and two.regressed_at == failed.at and two.streak == 2
+
+
+def test_an_earlier_failed_run_can_complete_a_streak_without_moving_the_reset_back() -> None:
+    fix = replace(FIX, kind="scheduled")
+    second = replace(FAIL, at=FAIL.at + HOUR, operation="two")
+    first = advance(fix, replace(DAY_ONE, checks=(second,)), END)
+    facts = replace(DAY_ONE, checks=(second, FAIL, replace(FAIL, at=FAIL.at + MINUTE)))
+    replayed = advance(fix, facts, END, first)
+    assert replayed.streak == 2 and replayed.regressed_at == second.at
+    assert replayed.reset_at == second.at and replayed.credited == first.credited
+    assert replayed == advance(fix, facts, END)
+    assert advance(fix, facts, END, replayed) == replayed
 
 
 def test_only_post_fix_active_evidence_confirms_a_regression_once() -> None:
@@ -211,6 +285,39 @@ def test_a_burst_between_passes_restarts_the_clock_even_if_the_last_six_hours_ar
     result = advance(ROUTE, replace(TRAFFIC, minutes=samples), END)
     assert result.reset_at == START + HOUR + 6 * MINUTE and result.verified_at is None
     assert result.regressed_at == result.reset_at and not result.regression
+
+
+def test_a_late_slow_minute_can_make_an_already_seen_minute_qualify() -> None:
+    second = slow(START + HOUR + 5 * MINUTE, 5, 5)
+    first = advance(ROUTE, replace(TRAFFIC, minutes=(second, FAST)), END)
+    assert first.verified
+    facts = replace(TRAFFIC, minutes=(second, FAST, slow(START + HOUR, 5, 5)))
+    replayed = advance(ROUTE, facts, END, first)
+    assert replayed.reset_at == second.minute.start + MINUTE and not replayed.verified
+    assert replayed == advance(ROUTE, facts, END)
+    assert advance(ROUTE, facts, END, replayed) == replayed
+
+
+def test_a_late_slowdown_needs_its_own_lookback_even_when_the_latest_sample_is_complete() -> None:
+    first = advance(ROUTE, TRAFFIC, END)
+    samples = (slow(START + 10 * HOUR, 4, 1), slow(START + 11 * HOUR, 1, 1), FAST)
+    facts = replace(TRAFFIC, minutes=samples)
+    partial = replace(facts, since=START + 9 * HOUR)
+    held = advance(ROUTE, partial, END, first)
+    assert held.reason == "coverage"
+    replayed = advance(ROUTE, facts, END, held)
+    assert replayed.reset_at == START + 11 * HOUR + MINUTE and not replayed.verified
+
+
+def test_a_late_availability_failure_needs_coverage_back_to_its_minute() -> None:
+    first = advance(ROUTE, TRAFFIC, END)
+    failure = Traffic(ROUTE.deployment, Minute(START + HOUR, 0, failures=1, key=ROUTE.scoped_key))
+    facts = replace(TRAFFIC, minutes=(failure, FAST))
+    held = advance(ROUTE, replace(facts, since=failure.minute.start + MINUTE), END, first)
+    assert held.reason == "coverage"
+    replayed = advance(ROUTE, facts, END, held)
+    assert replayed.reset_at == failure.minute.start + MINUTE and not replayed.verified
+    assert advance(ROUTE, facts, END, replayed) == replayed
 
 
 def test_six_hour_entry_test_restarts_verification_even_without_a_burst() -> None:

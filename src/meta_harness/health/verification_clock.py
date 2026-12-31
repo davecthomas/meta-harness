@@ -89,6 +89,8 @@ class Clock:
     verified_duration: timedelta | None = None
     quiet_only: bool = False
     reason: str = "time"
+    reset_sequence: int | None = None
+    passed_sequence: int | None = None
 
     @property
     def verified(self) -> bool:
@@ -145,25 +147,41 @@ def _assessed(clock: Clock, answer: policy.Decision | None) -> Clock:
     return replace(clock, decision=answer, regressed_at=first)
 
 
-def _checks(clock: Clock, evidence: Evidence, limits: policy.SignalPolicy) -> Clock:
+def _enough_time(clock: Clock, credit: timedelta) -> bool:
+    return credit >= rules.DAY and credit > clock.longest_gap
+
+
+def _order(check: Check) -> tuple[datetime, int | float, bool]:
+    """Only a known, later sequence can prove a pass followed a failure at the same time."""
+    sequence: int | float | None = check.sequence
+    if sequence is None:
+        sequence = float("-inf") if check.passed else float("inf")
+    return check.at, sequence, not check.passed
+
+
+def _checks(clock: Clock, evidence: Evidence, limits: policy.SignalPolicy) -> Clock | None:
     fix = clock.fix
     start = clock.lost_through or fix.deployed_at
+    # A direct check may have left the feed by the time an earlier failure arrives.
+    # Put the saved pass back in occurrence order so only a later failure discards it.
+    supplied = evidence.checks
+    saved = None
+    if clock.passed_at:
+        saved = Check(
+            fix.scoped_key, fix.deployment, clock.passed_at, True, sequence=clock.passed_sequence, version=fix.version
+        )
+        supplied = (*supplied, saved)
     checks = sorted(
         {
             c
-            for c in evidence.checks
+            for c in supplied
             if c.scoped_key == fix.scoped_key
             and c.deployment == fix.deployment
             and c.version == fix.version
             and start < c.at <= evidence.end
             and (fix.kind == "setup" or not _inside(c.at, evidence))
         },
-        # An unordered failure wins a tie. A pass without a sequence cannot prove it came later.
-        key=lambda c: (
-            c.at,
-            c.sequence if c.sequence is not None else (-1 if c.passed else float("inf")),
-            not c.passed,
-        ),
+        key=_order,
     )
     failures = tuple(policy.Occurrence(c.at, c.operation) for c in checks if not c.passed)
     facts = policy.SignalEvidence(
@@ -175,30 +193,53 @@ def _checks(clock: Clock, evidence: Evidence, limits: policy.SignalPolicy) -> Cl
         fixed_at=start,
         excluded=evidence.excluded,
     )
-    through = clock.through
+    # The checkpoint bounds elapsed time, not which observations we have seen.
+    reset = _order(Check(fix.scoped_key, fix.deployment, clock.reset_at, False, sequence=clock.reset_sequence))
+    recovered = clock.decision.reset if clock.decision else None
     seen: set[str] = set()
+    retained_streak = 0
     for check in checks:
         if not check.passed and check.operation:
             if check.operation in seen:
                 continue
             seen.add(check.operation)
-        if check.at <= through:
+        order = _order(check)
+        if check.at <= evidence.since:
+            if not check.passed and order > reset:
+                return None
+            continue
+        if order < reset and recovered and check.at <= recovered:
+            continue
+        retained_streak = 0 if check.passed else retained_streak + 1
+        if order < reset:
+            continue
+        if check.passed and saved and clock.passed_at and order <= _order(saved):
             continue
         prior = clock.decision
-        if check.passed:
-            clock = replace(clock, passed_at=check.at, streak=0)
+        if prior and prior.end >= check.at:
+            prior = None
+        if order == reset:
+            # A late earlier run can complete a streak. A shorter history cannot erase one.
+            if not clock.streak or retained_streak <= clock.streak:
+                continue
+            clock = replace(clock, streak=retained_streak)
+        elif check.passed:
+            clock = replace(clock, passed_at=check.at, passed_sequence=check.sequence, streak=0)
         else:
             # A failed check restarts verification even when it does not meet Active.
-            clock = replace(_restart(clock, check.at), streak=clock.streak + 1)
+            clock = replace(_restart(clock, check.at), streak=clock.streak + 1, reset_sequence=check.sequence)
         point = replace(facts, end=check.at, checked_at=check.at, passed=check.passed, streak=clock.streak)
         clock = _assessed(clock, policy.decide(point, prior, limits, check.at))
     last = clock.passed_at or (clock.reset_at if clock.streak else None)
+    if clock.passed_at == clock.reset_at:
+        # The signal policy has no sequences. Do not give it a tie we already resolved.
+        facts = replace(facts, failures=tuple(f for f in failures if f.at != last))
     facts = replace(facts, checked_at=last, passed=bool(clock.passed_at) if last else None, streak=clock.streak)
     return _assessed(clock, policy.decide(facts, clock.decision, limits, evidence.end))
 
 
-def _route(clock: Clock, evidence: Evidence, limits: policy.LatencyPolicy) -> Clock:
-    """Replay every new failure minute, including a slowdown that ended between passes."""
+def _route(clock: Clock, evidence: Evidence, limits: policy.LatencyPolicy) -> Clock | None:
+    """A late minute can make a later, already settled minute qualify for a restart."""
     fix = clock.fix
     start = clock.lost_through or fix.deployed_at
     first = start.replace(second=0, microsecond=0)
@@ -230,15 +271,27 @@ def _route(clock: Clock, evidence: Evidence, limits: policy.LatencyPolicy) -> Cl
         fixed_at=first,
         excluded=evidence.excluded,
     )
-    through = clock.through
     for minute in minutes:
         end = minute.start + _MINUTE
-        if end <= through or not (minute.slow or minute.failures):
+        if end <= clock.reset_at or not (minute.slow or minute.failures):
             continue
+        if minute.start < evidence.since:
+            return None
         point = replace(facts, end=end)
-        answer = policy.decide(point, clock.decision, limits, end)
+        prior = clock.decision if clock.decision and clock.decision.end < end else None
+        answer = policy.decide(point, prior, limits, end)
         if minute.failures or (minute.slow and answer and (answer.slow_priority or answer.repeat == end)):
             clock = _restart(clock, end)
+        elif (
+            answer
+            and answer.status == "unknown"
+            and evidence.since > first
+            and not _enough_time(clock, _covered(end, evidence.end, evidence.excluded))
+        ):
+            # A missing lookback could hide a restart that still affects verification.
+            return None
+        elif end <= clock.through:
+            continue
         clock = _assessed(clock, answer)
     if not clock.decision or clock.decision.end < evidence.end:
         clock = _assessed(clock, policy.decide(facts, clock.decision, limits, evidence.end))
@@ -291,10 +344,10 @@ def advance(
         or (fix.kind == "latency" and evidence.available is None)
     ):
         return replace(clock, reason="coverage")
-    if fix.kind == "latency":
-        clock = _route(clock, evidence, routes)
-    else:
-        clock = _checks(clock, evidence, signals)
+    replayed = _route(clock, evidence, routes) if fix.kind == "latency" else _checks(clock, evidence, signals)
+    if replayed is None:
+        return replace(clock, reason="coverage")
+    clock = replayed
     credit = clock.credited + _covered(clock.through, evidence.end, evidence.excluded)
     clock = replace(clock, through=evidence.end, credited=credit)
     if evidence.blocked:
@@ -303,7 +356,7 @@ def advance(
         return replace(clock, reason="loss")
     if evidence.provisional_failure:
         return replace(clock, reason="provisional")
-    if credit < rules.DAY or credit <= clock.longest_gap:
+    if not _enough_time(clock, credit):
         return replace(clock, reason="time")
     quiet_only = fix.kind == "defect" and not fix.registered and clock.passed_at is None
     if not quiet_only and clock.passed_at is None:

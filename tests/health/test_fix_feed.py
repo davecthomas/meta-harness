@@ -82,10 +82,28 @@ def test_trial_checkpoint_does_not_close_the_issue_or_change_the_live_problem(
     assert fix_feed.gate(trial, raw, NOW) == "legacy"
 
 
+def test_a_delayed_log_corrects_the_stored_checkpoint_once(
+    trial: psycopg.Connection, inputs: service.Inputs, item: decisions.Record
+) -> None:
+    hour = timedelta(hours=1)
+    early = NOW - hour
+    inputs.signals[KEY] = replace(SIGNAL, evidence=replace(SIGNAL.evidence, end=early))
+    first = fix_feed.observe(trial, replace(inputs, reader_at=early), [item], early)[KEY]
+    assert first.credited == 23 * hour
+    later = NOW + hour
+    failure = policy.Occurrence(NOW - 2 * hour)
+    facts = replace(SIGNAL.evidence, end=later, valid_until=later + MINUTE, failures=(failure,))
+    inputs.signals[KEY] = replace(SIGNAL, evidence=facts)
+    current = replace(inputs, reader_at=later)
+    replayed = fix_feed.observe(trial, current, [item], later)[KEY]
+    assert replayed.credited == 3 * hour and not replayed.verified
+    assert fix_feed.observe(trial, current, [item], later)[KEY] == replayed
+
+
 def test_decision_commit_records_the_clock_even_when_the_symptom_expires(
     trial: psycopg.Connection, inputs: service.Inputs
 ) -> None:
-    history = (policy.Occurrence(DEPLOYED - DAY),)
+    history = (policy.Occurrence(DEPLOYED - DAY, "request"),)
     inputs.signals[KEY] = replace(SIGNAL, evidence=replace(SIGNAL.evidence, failures=history))
     generation = decision_store.generation(trial, lock=True)
     service.commit(trial, generation, inputs, {}, rules.Lines(), "off", NOW)
@@ -94,6 +112,23 @@ def test_decision_commit_records_the_clock_even_when_the_symptom_expires(
         ("quiet_only",)
     ]
     assert not trial.execute("SELECT FROM planner.health_transition WHERE pending").fetchall()
+
+
+def test_a_provisional_request_error_vetoes_verification_without_resetting_the_settled_clock(
+    trial: psycopg.Connection, inputs: service.Inputs, item: decisions.Record
+) -> None:
+    later = NOW + 2 * MINUTE
+    facts = replace(
+        SIGNAL.evidence,
+        end=later,
+        valid_until=later + MINUTE,
+        quiet_through=NOW,
+        failures=(policy.Occurrence(NOW + MINUTE, "request"),),
+    )
+    inputs.signals[KEY] = replace(SIGNAL, evidence=facts)
+    clock = fix_feed.observe(trial, replace(inputs, reader_at=later), [item], later)[KEY]
+    assert clock.through == NOW and clock.reason == "provisional" and not clock.verified
+    assert clock.reset_at == DEPLOYED
 
 
 @pytest.mark.parametrize(
