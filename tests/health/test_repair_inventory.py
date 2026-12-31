@@ -33,6 +33,7 @@ def saved(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator
             "TRUNCATE planner.health_problem, planner.health_sighting, planner.health_deploy, "
             "planner.health_observation, planner.health_repair_issue, planner.health_repair_task, "
             "planner.health_start, planner.health_tracker_step, planner.health_repair_review, "
+            "planner.health_repair_exemption, "
             "planner.filing, planner.goal, tasks.task, events.event CASCADE"
         )
         conn.execute("UPDATE planner.health_cursor SET position=0, deploy_position=0")
@@ -222,6 +223,81 @@ def test_a_verified_link_supersedes_an_unrelated_choice(saved: psycopg.Connectio
     saved.execute("UPDATE planner.health_generation SET live=%s", (decisions.GENERATION,))
     dispatch.attach_issue(saved, RECORD, "jira:VL-9")
     assert not repairs.unrelated(saved, ref="jira:VL-9", task_id=task["id"])
+
+
+@pytest.fixture
+def plan(saved: psycopg.Connection) -> dict:
+    goal = goal_rows.insert(saved, "system", audience="sysadmin", label=settings.LABEL, watch=Jsonb({"interval": 5}))
+    task, _ = tasks.create(
+        saved, "ops", tasks.NewTask("plan:g:1", "test/repo", "plan", 0, "Plan", "Plan", [], goal_id=goal)
+    )
+    saved.execute(
+        "INSERT INTO planner.plan (goal_id,version,drafts,source,task_id,created_by,issues) "
+        "VALUES (%s,1,'[]','planner',%s,'system',%s)",
+        (goal, task["id"], Jsonb([{"ref": "jira:VL-8"}, {"ref": "jira:VL-9"}])),
+    )
+    saved.execute("UPDATE planner.health_generation SET live=%s", (decisions.GENERATION,))
+    return task
+
+
+def test_a_plan_is_ordinary_only_after_applying_all_its_unrelated_reviews(
+    saved: psycopg.Connection, plan: dict
+) -> None:
+    _, first, second, _ = repairs.inventory(saved, RECORDS, NOW)
+    repairs.resolve(saved, first, None, "admin", NOW)
+    repairs.resolve(saved, second, None, "admin", NOW)
+    rows = list(repairs.inventory(saved, RECORDS, NOW))
+    assert rows[-1]["after"] == "unrelated"
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "check", now=NOW)["state"] == "held"
+    run = uuid4()
+    repairs.apply(saved, run, rows, RECORDS, NOW, rollback=False)
+    repairs.apply(saved, run, rows, RECORDS, NOW, rollback=False)
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "claim", now=NOW) == {"state": "ordinary"}
+    dispatch.attach_issue(saved, RECORD, "jira:VL-8")
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "check", now=NOW)["state"] == "held"
+
+
+def test_a_plan_cannot_reuse_a_review_after_its_inputs_change(saved: psycopg.Connection, plan: dict) -> None:
+    _, first, second, _ = repairs.inventory(saved, RECORDS, NOW)
+    repairs.resolve(saved, first, None, "admin", NOW)
+    repairs.resolve(saved, second, None, "admin", NOW)
+    repairs.apply(saved, uuid4(), repairs.inventory(saved, RECORDS, NOW), RECORDS, NOW, rollback=False)
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "check", now=NOW)["state"] == "ordinary"
+    saved.execute(
+        "UPDATE planner.plan SET issues=issues || %s WHERE task_id=%s", (Jsonb([{"ref": RECORD.issue}]), plan["id"])
+    )
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "check", now=NOW)["state"] == "held"
+
+
+def test_a_mixed_plan_still_needs_its_repair_permission(saved: psycopg.Connection, plan: dict) -> None:
+    _, first, second, _ = repairs.inventory(saved, RECORDS, NOW)
+    repairs.resolve(saved, first, None, "admin", NOW)
+    repairs.resolve(saved, second, RECORD.key, "admin", NOW)
+    repairs.apply(saved, uuid4(), repairs.inventory(saved, RECORDS, NOW), RECORDS, NOW, rollback=False)
+    assert saved.execute("SELECT refs FROM planner.health_repair_task WHERE task_id=%s", (plan["id"],)).fetchone() == (
+        ["jira:VL-9"],
+    )
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "claim", now=NOW)["state"] == "held"
+
+
+def test_a_plan_requires_the_same_applied_issue_evidence(saved: psycopg.Connection, plan: dict) -> None:
+    _, first, second, _ = repairs.inventory(saved, RECORDS, NOW)
+    repairs.resolve(saved, first, None, "admin", NOW)
+    repairs.resolve(saved, second, None, "admin", NOW)
+    repairs.apply(saved, uuid4(), repairs.inventory(saved, RECORDS, NOW), RECORDS, NOW, rollback=False)
+    saved.execute("UPDATE planner.health_repair_review SET evidence='changed' WHERE evidence=%s", (first["evidence"],))
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "claim", now=NOW)["state"] == "held"
+
+
+def test_an_explicit_task_review_stops_at_a_new_link(saved: psycopg.Connection, plan: dict) -> None:
+    saved.execute("UPDATE planner.plan SET issues='[]' WHERE task_id=%s", (plan["id"],))
+    _, orphan = repairs.inventory(saved, RECORDS, NOW)
+    repairs.resolve(saved, orphan, None, "admin", NOW)
+    repairs.apply(saved, uuid4(), repairs.inventory(saved, RECORDS, NOW), RECORDS, NOW, rollback=False)
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "check", now=NOW)["state"] == "ordinary"
+    dispatch.attach_task(saved, plan["id"], [RECORD.issue])
+    assert not repairs.unrelated(saved, task_id=plan["id"])
+    assert dispatch.check(saved, plan["id"], 0, plan["status_revision"], "check", now=NOW)["state"] == "held"
 
 
 def test_a_missing_split_result_cannot_pass_as_a_complete_filing(saved: psycopg.Connection) -> None:

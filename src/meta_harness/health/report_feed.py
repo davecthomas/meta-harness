@@ -175,14 +175,44 @@ def _page(events: Any, after: int, now: datetime) -> tuple[int, bool]:
     return positions[-1], len(settled) < store.PAGE
 
 
+def _forget(conn: psycopg.Connection, cutoff: datetime) -> None:
+    """Keep the match when a report and its interval cross the retention floor on different passes."""
+    conn.execute(
+        """
+        WITH expired AS (
+            DELETE FROM planner.health_report WHERE reported_at <= %s RETURNING source_id, observation_id
+        ), matched AS (
+            SELECT i.position, array_agg(e.observation_id) AS ids
+            FROM planner.health_report_interval i
+            CROSS JOIN LATERAL unnest(i.observations) expected(id)
+            JOIN expired e ON e.source_id = i.source_id AND e.observation_id = expected.id
+            WHERE i.through > %s AND cardinality(i.observations) > 0
+            GROUP BY i.position
+        )
+        UPDATE planner.health_report_interval i SET confirmed = i.confirmed || m.ids
+        FROM matched m WHERE i.position = m.position
+        """,
+        (cutoff, cutoff),
+    )
+    conn.execute(
+        """
+        WITH expired AS (
+            DELETE FROM planner.health_report_interval WHERE through <= %s RETURNING source_id, observations
+        )
+        UPDATE planner.health_report r SET listed = true
+        FROM (SELECT source_id, unnest(observations) AS id FROM expired) e
+        WHERE r.source_id = e.source_id AND r.observation_id = e.id
+        """,
+        (cutoff,),
+    )
+
+
 def _collect(events: Any, now: datetime) -> None:
     with db.session() as conn:
         reader = conn.execute("SELECT position, revisit FROM planner.health_report_reader").fetchone()
         assert reader is not None
         position, revisit = reader
-        # A late flush may still have an outstanding receipt after its occurrences age out.
-        conn.execute("DELETE FROM planner.health_report WHERE reported_at <= %s", (now - store.WEEK,))
-        conn.execute("DELETE FROM planner.health_report_interval WHERE through <= %s", (now - store.WEEK,))
+        _forget(conn, now - store.WEEK)
     try:
         # Keep moving forward even while an older hole is being repaired. The second read
         # eventually revisits the entire retained log, not just an arbitrary position overlap.
@@ -275,6 +305,10 @@ def _coverage(
     # alone cannot establish that this service is still running.
     end = min(running) if running else max(s.end for s in spans)
     since, through = spans[0].start, spans[0].end
+    # The last interval before a restart may just have aged out.
+    floor = now - store.WEEK
+    if since > floor and _excluded(floor, since, windows):
+        since = floor
     # A batch can precede its list, but a list claiming quiet through its send cannot
     # be complete. Do not charge the process for reports beyond its last interval.
     for at in unlisted:
@@ -314,7 +348,7 @@ def coverage(conn: psycopg.Connection, now: datetime) -> dict[str, Coverage]:
                    lag(through) OVER process AS previous, lead(since) OVER process AS following,
                    incomplete OR (cardinality(observations) > 0 AND EXISTS (
                        SELECT FROM unnest(observations) expected(id)
-                       WHERE NOT EXISTS (
+                       WHERE NOT (expected.id = ANY(i.confirmed)) AND NOT EXISTS (
                            SELECT FROM planner.health_report r
                            WHERE r.observation_id = expected.id AND r.source_id = i.source_id
                              AND r.received_at <= %s
@@ -345,14 +379,14 @@ def coverage(conn: psycopg.Connection, now: datetime) -> dict[str, Coverage]:
         WITH listed AS (
             SELECT source_id, unnest(observations) AS observation_id
             FROM planner.health_report_interval
-            WHERE through > %s AND through <= %s AND received_at <= %s AND cardinality(observations) > 0
+            WHERE through <= %s AND received_at <= %s AND cardinality(observations) > 0
         )
         SELECT source_id, reported_at FROM planner.health_report r
-        WHERE received_at <= %s AND source_id <> 'console' AND NOT EXISTS (
+        WHERE reported_at > %s AND received_at <= %s AND NOT listed AND source_id <> 'console' AND NOT EXISTS (
             SELECT FROM listed l WHERE l.source_id = r.source_id AND l.observation_id = r.observation_id
         )
         """,
-        (cutoff, now, checked, checked),
+        (now, checked, cutoff, checked),
     ):
         unlisted[source].append(sent)
     return {

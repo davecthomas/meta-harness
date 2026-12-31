@@ -1,8 +1,8 @@
 """Account for every stored problem and every request shown by either Health reader."""
 
-import re
 from collections import defaultdict
 from collections.abc import Iterator
+from datetime import datetime
 from hashlib import sha256
 from typing import Any
 
@@ -10,8 +10,7 @@ import psycopg
 from psycopg.rows import dict_row
 from pydantic_core import to_json
 
-from meta_harness.edge import slow
-from meta_harness.health import causes, presentation, rules, store
+from meta_harness.health import causes, deploys, impact_feed, legacy_sources, presentation, rules, store
 from meta_harness.health.decisions import Record
 from meta_harness.planner import actions
 
@@ -46,18 +45,20 @@ def _asks(rows: list[dict[str, Any]], mode: str) -> dict[tuple[str, str], list[s
 
 def _pages(row: dict, records: dict[str, Record]) -> list[str]:
     """The hourly warning lists only the slowest pages. Do not retire it if any page is unnamed."""
-    if row.get("logger") != slow.MANY:
+    keys = [f"GET {route}" for route in legacy_sources.pages(row)]
+    if any(key not in records or records[key].kind != "latency" for key in keys):
         return []
-    match = re.fullmatch(r"Reads of (\d+) pages ran over [\d.]+s in the last hour\. The slowest: (.+)", row["message"])
-    if not match:
-        return []
-    parts = match[2].split(", ")
-    keys = {f"GET {part.rsplit(' ', 1)[0]}" for part in parts if re.fullmatch(r"/\S+ \d+\.\d+s", part)}
-    if len(keys) != len(parts) or str(len(keys)) != match[1] or len(keys) < slow.MANY_PAGES:
-        return []
-    if any(key not in records or records[key].kind != "latency" or key == f"GET {slow.OTHER}" for key in keys):
-        return []
-    return sorted(keys)
+    return keys
+
+
+def _restarts(conn: psycopg.Connection, now: datetime) -> set[str]:
+    """Recheck the sightings. A stale deploy classification alone cannot retire a problem."""
+    windows = deploys.windows(conn, now - store.WEEK)
+    return {
+        signature
+        for signature, seen in store._sightings(conn, now - store.WEEK).items()
+        if not deploys.outside(seen, windows)
+    }
 
 
 def inventory(
@@ -67,30 +68,52 @@ def inventory(
     visible: list[dict[str, Any]],
     mode: str,
     *,
+    now: datetime,
     rollback: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """List each change in the direction the operator will apply it."""
+    safety = presentation.safety_rows(records)
+    if rollback:
+        # Check the writer's rows too. A decision missing entirely cannot report its own absence.
+        for block in impact_feed.current(conn):
+            card = safety.get(block.key)
+            if not card or not card["applies"] or block.task_id not in card["blocked"]:
+                yield {
+                    "id": f"block:{block.task_id}",
+                    "key": block.key,
+                    "before": "blocked",
+                    "after": None,
+                    "reason": "missing_block",
+                    "blocked": True,
+                }
+    visible_signatures = {row["signature"] for row in visible}
     scopes: dict[str, list[str]] = defaultdict(list)
     for key, record in sorted(records.items()):
         if record.signature:
             scopes[record.signature].append(key)
         step = record.step.action if record.step.owner == "person" else None
+        legacy = record.prior_ask if record.signature in visible_signatures else None
+        card = safety.get(key)
+        lost = bool(rollback and record.blocked and (not card or not card["applies"]))
         yield {
             "id": f"decision:{key}",
             "key": key,
             "episode": str(record.episode),
             "revision": record.revision,
-            "before": step if rollback else record.prior_ask,
-            "after": record.prior_ask if rollback else step,
+            "before": step if rollback else legacy,
+            "after": legacy if rollback else step,
             "status": record.decision.status,
-            "reason": record.decision.reason,
-            "blocked": record.decision.status == "unknown",
+            "reason": "missing_block" if lost else record.decision.reason,
+            "blocked": lost or record.decision.status == "unknown",
+            "safety": card["priority"] if card else None,
             "tasks": list(record.blocked),
             "members": list(record.members),
         }
 
+    restarts = _restarts(conn, now)
     aliases: dict[str, list[str]] = defaultdict(list)
     seen = set()
+    accounted = set()
     for source in _sources(conn):
         signature = source["signature"]
         seen.add(signature)
@@ -99,12 +122,22 @@ def inventory(
         row = rows.get(signature)
         keys = scopes.get(signature, [])
         links = [source[name] for name in ("issue_ref", "goal_id", "fix_task_id") if source[name]]
-        pages = _pages(row, records) if row and not keys and not links and not source["kind_chosen"] else []
+        separate = links or source["kind_chosen"] or source["dismissed_at"]
+        pages = _pages(row, records) if row and not keys and not separate else []
         if pages:
             keys = scopes[signature] = pages
-        missing = not row or not keys
+        check = legacy_sources.check(row) if row and not keys and not separate else None
+        if check and check in records and records[check].kind == "event":
+            keys = scopes[signature] = [check]
+        restart = bool(row and not keys and not separate and row["kind"] == rules.DEPLOY and signature in restarts)
+        missing = not row or not (keys or restart)
+        if not missing:
+            accounted.add(signature)
         state = row["state"] if row else None
-        statuses = sorted({records[k].decision.status for k in keys})
+        statuses = ["excluded"] if restart else sorted({records[k].decision.status for k in keys})
+        reason = "superseded" if pages and not rollback else "linked"
+        if restart:
+            reason = "deploy"
         yield {
             "id": f"problem:{signature}",
             "key": keys[0] if len(keys) == 1 else "",
@@ -112,7 +145,7 @@ def inventory(
             "links": links,
             "before": statuses if rollback else state,
             "after": state if rollback else statuses,
-            "reason": "missing_decision" if missing else "superseded" if pages and not rollback else "linked",
+            "reason": "missing_decision" if missing else reason,
             "blocked": missing or source["filing_since"] is not None,
             # Bind approval to the operator's exact choice without copying names or free text.
             "version": sha256(to_json(source)).hexdigest(),
@@ -149,7 +182,7 @@ def inventory(
             "before": alias,
             "after": members[0] if len(members) == 1 else None,
             "reason": "shared_alias" if len(members) > 1 else "linked",
-            "blocked": any(not scopes.get(member) for member in members),
+            "blocked": not accounted.issuperset(members),
         }
     old = _asks(visible, mode)
     new = _asks(presentation.projected(records, rows), mode)

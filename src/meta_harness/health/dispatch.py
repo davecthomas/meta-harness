@@ -110,10 +110,15 @@ def _current(
     records = decision_store.locked(conn, sorted({part[0] for part in parts}))
     at = now or datetime.now(UTC)
     current = {item.key: item.current(at, generation.completed_at) for item in records}
+    if any(key not in current for key, *_ in parts):
+        return MISSING, []
+    # Retiring a queued attempt starts no work. Check every part before a replay hold can mask expiry.
+    if generation.live == GENERATION and any(
+        current[key].episode != episode or current[key].decision.status == "expired" for key, episode, *_ in parts
+    ):
+        return EXPIRED, []
     for key, episode, revision, version in parts:
-        item = current.get(key)
-        if not item:
-            return MISSING, []
+        item = current[key]
         if sent and (
             sent["key"] != key
             or sent["episode"] != str(episode)
@@ -132,8 +137,6 @@ def _current(
             continue
         if not sent and not replay_guard.fresh(item, generation):
             return CHANGED, []
-        if item.episode != episode or item.decision.status == "expired":
-            return EXPIRED, []
         if (
             item.decision.status != "active"
             or item.dismissed

@@ -3,10 +3,12 @@
 from datetime import UTC, datetime
 from typing import Any
 
+import psycopg
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter
 
 from meta_harness import db, errors
 from meta_harness.health import decision_store
+from meta_harness.tasks import health_impact
 from meta_harness.tasks.health_impact import FailureId, ScopedKey
 
 
@@ -28,6 +30,11 @@ class Block(BaseModel):
 
 BLOCKS = TypeAdapter(list[Block])
 SOURCE = "task impact"
+
+
+def current(conn: psycopg.Connection) -> list[Block]:
+    """Recheck the owner's live rows in the same snapshot as a comparison or switch."""
+    return BLOCKS.validate_python(health_impact.current(conn, None))
 
 
 def collect(tasks: Any) -> None:

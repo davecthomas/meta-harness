@@ -12,6 +12,7 @@ from meta_harness.health import ask_audit, causes, decision_store, impact_feed, 
 from meta_harness.health.ask_audit import digest as _id
 from meta_harness.health.decisions import GENERATION, STALL, Record
 from meta_harness.planner import actions
+from meta_harness.tasks import health_impact
 
 if TYPE_CHECKING:
     from meta_harness.health.service import Inputs
@@ -279,10 +280,19 @@ def observe(
         ).fetchone()
         mode = saved[0] if saved else None
     current = {r.key: r for r in records}
+    if mode:
+        current = ask_audit.observed(conn, inputs, current, mode)
     facts = _readers(inputs, current, mode) if mode else {}
     checked_at, snapshot = decision_store.owner(conn, impact_feed.SOURCE, now)
     blocks = impact_feed.BLOCKS.validate_python(snapshot) if checked_at else []
-    facts["blocks"] = _blocks(blocks, current) if checked_at else None
+    # The collector and the decision may have missed the same block. Check the writer's records too.
+    observed = _blocks(blocks, current)
+    observed.update(_blocks(impact_feed.current(conn), current))
+    if last:
+        ended = impact_feed.BLOCKS.validate_python(health_impact.between(conn, last[1], now))
+        for identity, block in _blocks(ended, {}).items():
+            observed.setdefault(identity, block)
+    facts["blocks"] = observed if checked_at else None
     facts["overdue_rechecks"] = _overdue(inputs)
     facts["overdue_retries"] = ask_audit.overdue(conn, now, mode)
     ask_audit.observe(conn, inputs, current, facts.get("requests", []), now, complete)

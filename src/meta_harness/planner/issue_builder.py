@@ -79,6 +79,7 @@ from meta_harness.planner import (
     muxxy_devs,
     own_edits,
     ready,
+    remedy_permission,
     sizing,
     splits,
 )
@@ -165,6 +166,8 @@ class Draft:
     # The ref of the issue whose words this one holds a part of, whose authors are then its own (muxxy_devs.keep_filed);
     # "" for one written from its goal. The parts of an issue a goal took in (`ref`) hold that issue's.
     split_from: str = ""
+    # The stopped issue that needs this work first. Its review applies, but its authors do not transfer.
+    prerequisite_for: str = ""
 
 
 @dataclass(frozen=True)
@@ -204,16 +207,22 @@ def part_key(key: str, place: int) -> str:
 
 async def _permit(draft: Draft) -> authorization.Permit | None:
     """Carry the original issue's authorization through intake and any further split."""
-    parent = draft.split_from or draft.ref
-    health = health_settings.LABEL in draft.labels or goal_types.is_self_healing(draft.goal or {})
+    parent = draft.split_from or draft.ref or draft.prerequisite_for
+    health = not {health_settings.LABEL, health_settings.OLD_LABEL}.isdisjoint(
+        draft.labels
+    ) or goal_types.is_self_healing(draft.goal or {})
     if parent:
+        if bound := remedy_permission.bound(parent):
+            return bound
         return await asyncio.to_thread(filings.permit_for, parent, health=health)
     if health and not authorization.active() and not await asyncio.to_thread(authorization.legacy):
         raise authorization.Stale()
     return authorization.active()
 
 
-async def write(draft: Draft, writer: Any, events: Any, filed: Filed | None = None) -> Written:
+async def write(
+    draft: Draft, writer: Any, events: Any, filed: Filed | None = None, *, ensure_label: bool = False
+) -> Written:
     """Files the draft's issue in WRITER's tracker, once for its key, complete, sized and ready to pick up: one
     issue, or the parts the draft was split into when it was too large for one run. FILED: what the creator records
     of each issue, awaited before the issue is moved. EVENTS: where the model calls that complete, size and split it
@@ -235,6 +244,10 @@ async def write(draft: Draft, writer: Any, events: Any, filed: Filed | None = No
     with authorization.working(permit) if permit else nullcontext():
         await authorization.before(draft.key)
         await ready.chosen(writer)
+        if ensure_label and draft.labels:
+            await authorization.before(draft.key)
+            await writer.ensure_label(draft.repo, draft.labels[0])
+        await authorization.before(draft.key)
         return await _write(draft, writer, events, filed)
 
 
@@ -335,14 +348,18 @@ async def _write(
         await authorization.before(draft.key)
         await filed(issue, part)
     permit = authorization.active()
-    if draft.epic or getattr(issue, "state", "open") != "open" or (permit and permit.record and issue.in_progress):
+    if draft.epic or getattr(issue, "state", "open") != "open" or (filings.guarded(permit) and issue.in_progress):
         return Written((issue,), (filings.Settled(),))
     settled = await filings.settle(writer, issue.ref, "" if draft.goal is not None else draft.assignee, found=not new)
     _said(issue.ref, settled)
     if draft.goal is not None:
         await authorization.before(draft.key)
         if await authorization.start(issue.ref, "goal-assign"):
-            assigned = await assignees.assign_new(draft.goal, writer, issue.ref, events, draft.by or "planner")
+            try:
+                assigned = await assignees.assign_new(draft.goal, writer, issue.ref, events, draft.by or "planner")
+            except authorization.Stale:
+                await authorization.finish(issue.ref, "goal-assign", done=False)
+                raise
             await authorization.finish(issue.ref, "goal-assign", done=assigned)
     return Written((issue,), (settled,))
 

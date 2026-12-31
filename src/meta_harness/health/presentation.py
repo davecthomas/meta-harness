@@ -7,7 +7,17 @@ import psycopg
 from pydantic_core import to_jsonable_python
 
 from meta_harness.events import problem
-from meta_harness.health import checks, decision_store, decisions, destination, policy, rules, selection, store
+from meta_harness.health import (
+    checks,
+    decision_store,
+    decisions,
+    delivery,
+    destination,
+    policy,
+    rules,
+    selection,
+    store,
+)
 from meta_harness.health.decisions import GENERATION, LEVELS, Record
 
 _REASONS = {
@@ -143,6 +153,7 @@ def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> di
         decision_action=item.step.action,
         decision_owner=item.step.owner,
         blocked=list(item.blocked),
+        tasks=list(dict.fromkeys([*item.blocked, *shown.get("tasks", [])])),
         buttons=buttons,
         selection=[selection.member(m).model_dump(mode="json") for m in group],
         recommended="",
@@ -150,6 +161,26 @@ def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> di
         next_step=reason,
     )
     return shown
+
+
+def safety_rows(current: dict[str, Record]) -> dict[str, dict[str, Any]]:
+    """The fallback keeps its own log actions. Safety status never supplies a command or a second ask."""
+    result = {}
+    for key, item in current.items():
+        if delivery.safety(item):
+            row = project(item, [item], None)
+            row.update(
+                # A shared log signature may already have a legacy card and a repair link.
+                signature=f"health-{item.episode}",
+                safety_only=True,
+                attention=False,
+                buttons=[],
+                selection=[],
+                decision_action=None,
+                decision_owner=None,
+            )
+            result[key] = row
+    return result
 
 
 def _rows(
@@ -169,13 +200,16 @@ def listed(
     """Keep the live policy authoritative through the trial and after a rollback."""
     generation = generation or decision_store.generation(conn)
     at = now or datetime.now(UTC)
-    if generation.live == "legacy":
+    if generation.live == "legacy" and not generation.rolled_back:
         return rows if rows is not None else _rows(conn, generation, at)
     current = (
         {key: item.current(at, generation.completed_at) for key, item in decision_store.load(conn).items()}
-        if generation.live == GENERATION
+        if generation.live == GENERATION or generation.rolled_back
         else {}
     )
+    if generation.rolled_back:
+        legacy = rows if rows is not None else _rows(conn, generation, at)
+        return [*safety_rows(current).values(), *legacy]
     if not generation.completed_at or at >= generation.completed_at + decisions.STALL or generation.live != GENERATION:
         answer = policy.Decision(1, "unknown", "stalled", at)
         current["monitor:pass"] = decisions.result(
@@ -202,7 +236,7 @@ def page(conn: psycopg.Connection) -> tuple[list[dict[str, Any]], list[dict[str,
     rows = _rows(conn, generation, now)
     older = _rows(conn, generation, now, quiet=True)
     if generation.live == "legacy":
-        return rows, older
+        return listed(conn, rows, now=now, generation=generation), older
     current = listed(conn, rows + older, now=now, generation=generation)
     old_keys = {row["signature"] for row in older}
     found, quiet = [], []

@@ -1,5 +1,6 @@
 """A comparison can observe a change but never deliver it or claim unobserved time."""
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
@@ -7,6 +8,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from meta_harness import migrations
 from meta_harness.health import (
@@ -23,6 +25,7 @@ from meta_harness.health import (
     rules,
     service,
 )
+from meta_harness.health import trial as rollout
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
@@ -74,7 +77,7 @@ EXPIRED = replace(ITEM, decision=policy.Decision(1, "expired", "quiet", NOW), st
 
 
 @pytest.fixture
-def trial(conn: psycopg.Connection) -> psycopg.Connection:
+def trial(conn: psycopg.Connection) -> Iterator[psycopg.Connection]:
     migrations.apply(conn)
     conn.execute(
         "TRUNCATE planner.health_comparison, planner.health_followup, planner.health_owner_snapshot, "
@@ -82,7 +85,8 @@ def trial(conn: psycopg.Connection) -> psycopg.Connection:
         "planner.health_repair_task, planner.health_problem, planner.health_sighting, "
         "planner.health_decision, planner.health_transition, planner.health_notice, planner.health_check_run"
     )
-    return conn
+    yield conn
+    conn.execute("TRUNCATE planner.health_ask_attempt, planner.health_ask_audit")
 
 
 def test_a_removed_ask_is_audited_even_without_a_decision(trial: psycopg.Connection) -> None:
@@ -253,6 +257,7 @@ def suggested(trial: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> psy
         (ITEM.signature, NOW, NOW),
     )
     decision_store.save(trial, ITEM, {"filing": "ask"}, None, live=False)
+    decision_store.snapshot(trial, impact_feed.SOURCE, NOW, [])
     comparison.observe(trial, FOUND, [ITEM], {}, NOW, True, mode="ask")
     return trial
 
@@ -260,9 +265,40 @@ def suggested(trial: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> psy
 def test_an_accepted_manual_filing_counts_even_if_the_tracker_refuses_it(suggested: psycopg.Connection) -> None:
     filing._claim(ITEM.signature, NOW, "pat")
     filing._release(ITEM.signature, NOW, "refused")
+    failed = replace(FOUND, rows={ITEM.signature: {**ROW, "filing_error": "refused"}})
+    comparison.observe(suggested, failed, [ITEM], {}, NOW + MINUTE, True, mode="ask")
     [request] = comparison.report(suggested)["requests"]
-    assert request["acted_at"] == NOW
-    assert request["attempts"] == []
+    assert (request["acted_at"], request["human_action"]) == (NOW, "file")
+    [attempt] = request["attempts"]
+    assert attempt["manual"] and attempt["outcome"] == "failed"
+    assert not request["avoidable"]
+    assert ask_audit.complete(suggested, NOW, NOW + MINUTE)
+
+
+def test_a_failed_manual_filing_does_not_poison_four_weeks_of_evidence(suggested: psycopg.Connection) -> None:
+    start = NOW - rollout.TRIAL
+    version = rollout.version(rules.Lines(), "ask")
+    suggested.execute(
+        "INSERT INTO planner.health_comparison VALUES (%s,%s,%s,true,%s)",
+        (decisions.GENERATION, start, NOW - MINUTE, Jsonb({"current": [], "proposed": [], "blocks": {}})),
+    )
+    filing._claim(ITEM.signature, NOW, "pat")
+    filing._release(ITEM.signature, NOW, "refused")
+    then = NOW + MINUTE
+    failed = replace(FOUND, rows={ITEM.signature: {**ROW, "filing_error": "refused"}})
+    comparison.observe(suggested, failed, [ITEM], {}, then, True, mode="ask")
+    ready = decision_store.Generation("legacy", then, then, True, start, trial_policy=version)
+    assert rollout.refusal(suggested, ready, version, then) == ""
+
+    end = then + MINUTE
+    checked = policy.SignalEvidence("defect", end, NOW, end + MINUTE, passed=True, checked_at=end)
+    inputs = replace(EMPTY, signals={ITEM.key: service.Signal("planner", checked, ITEM.signature)})
+    recovered = service.evaluate(inputs, {ITEM.key: ITEM}, rules.Lines(), "ask", end)
+    decision_store.snapshot(suggested, impact_feed.SOURCE, end, [])
+    comparison.observe(suggested, inputs, recovered, {ITEM.key: ITEM}, end, True, mode="ask")
+    assert rollout.refusal(suggested, replace(ready, completed_at=end), version, end) == ""
+    [request] = comparison.report(suggested)["requests"]
+    assert request["recovered_at"] == end and not request["resolved_before_action"]
 
 
 @pytest.mark.parametrize(
@@ -278,6 +314,7 @@ def test_automatic_filing_records_why_it_ended_without_an_issue(
     [request] = comparison.report(suggested)["requests"]
     assert request["acted_at"] is None
     assert request["attempts"][0]["outcome"] == outcome
+    assert not request["attempts"][0]["manual"]
 
 
 def test_a_late_release_cannot_change_a_successful_filing(suggested: psycopg.Connection) -> None:
@@ -287,6 +324,7 @@ def test_a_late_release_cannot_change_a_successful_filing(suggested: psycopg.Con
     comparison.observe(suggested, EMPTY, [ITEM], {}, NOW + MINUTE, True, mode="ask")
     [request] = comparison.report(suggested)["requests"]
     assert request["attempts"][0]["outcome"] == "filed"
+    assert not ask_audit.complete(suggested, NOW, NOW + MINUTE)  # Only a person could file.
 
 
 def test_pending_tracker_and_repair_work_counts_once_even_when_the_next_pass_settles_it(

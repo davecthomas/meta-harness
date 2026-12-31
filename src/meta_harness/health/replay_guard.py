@@ -47,11 +47,20 @@ def legacy_repair(
         row = store._row(conn, record.signature)
     except store.NotFound:
         return False
+    verdict = store.checked(row)
+    if not verdict or verdict["verdict"] != rules.BUG:
+        return False
+    # A legacy verdict has no episode. A scoped verdict must belong to this exact repair.
+    if verdict.get("generation", decisions.GENERATION) != decisions.GENERATION:
+        return False
+    if verdict.keys() & {"generation", "key", "episode"} and not decisions.matches(verdict, record.key, record.episode):
+        return False
     return (
         row["issue_ref"] == record.issue
         and not row["issue_missing_at"]
         and not row["issue_closed_at"]
-        and row["state"] != rules.DISMISSED
+        and row["state"] in (rules.FILED, rules.FIXING)
+        and row["priority"] == rules.HIGH
         and store.applying(row)
         and store.labeled(row)
     )

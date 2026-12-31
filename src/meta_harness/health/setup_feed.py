@@ -6,7 +6,7 @@ exists but cannot vouch for this problem. Neither a poll nor a retry dates a set
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -140,31 +140,70 @@ async def collect(events: Any, apps: Any) -> None:
     await asyncio.to_thread(_save, {_GITHUB: _Report(datetime.now(UTC), 0, grants)})
 
 
-def _targets(
-    conn: psycopg.Connection, known: Iterable[report_feed.Report | Record], latest: dict[str, tuple[datetime, Any]]
-) -> dict[Target, str]:
-    """Match each target to its setting name or the message that identifies the installation."""
-    targets: dict[Target, str] = {}
-    paths = {FALLBACK: checks.SETTINGS_CHECK}
+def _problems(conn: psycopg.Connection) -> Iterator[tuple[Target, dict[str, Any]]]:
     with conn.cursor(row_factory=dict_row) as cur:
         for row in cur.execute(
-            "SELECT signature, service, message, path, fix_at FROM planner.health_problem "
+            "SELECT signature, service, message, path, fix_at, last_seen FROM planner.health_problem "
             "WHERE (kind = %s OR mark = %s) AND fix_at IS NOT NULL",
             (rules.SETUP, rules.SETUP),
         ):
-            paths[row["signature"]] = row["path"]
-            target = Target(problem.source_id(row["service"]), row["signature"], row["fix_at"])
-            if checks.permissions(target.place):
-                targets[target] = row["message"]
-            elif setting := checks.setting(row):
-                targets[target] = setting
+            yield Target(problem.source_id(row["service"]), row["signature"], row["fix_at"]), row
+
+
+def retain_permissions(conn: psycopg.Connection, now: datetime) -> None:
+    """Bind a permission to its installation before the sweep forgets the message naming it."""
+    conn.execute(
+        "DELETE FROM planner.health_permission p WHERE last_seen < %s AND NOT EXISTS "
+        "(SELECT FROM planner.health_decision d WHERE d.scoped_key = p.scoped_key)",
+        (now - store.WEEK,),
+    )
+    pending = [(target, row) for target, row in _problems(conn) if checks.permissions(target.place)]
+    if not pending:
+        return
+    apps = conn.execute(
+        "SELECT facts FROM planner.health_setup WHERE source = %s AND checked_at <= %s "
+        "AND facts IS NOT NULL ORDER BY checked_at DESC LIMIT 1",
+        (_GITHUB, now),
+    ).fetchone()
+    configured = apps[0] if apps else {}
+    with conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO planner.health_permission AS p (scoped_key, owner, last_seen) VALUES (%s, %s, %s) "
+            "ON CONFLICT (scoped_key) DO UPDATE SET owner = EXCLUDED.owner, last_seen = EXCLUDED.last_seen "
+            "WHERE p.last_seen < EXCLUDED.last_seen OR "
+            "(p.last_seen = EXCLUDED.last_seen AND p.owner IS NULL AND EXCLUDED.owner IS NOT NULL)",
+            [(target.key, checks.app_owner(configured, row["message"]), row["last_seen"]) for target, row in pending],
+        )
+
+
+def _targets(
+    conn: psycopg.Connection, known: Iterable[report_feed.Report | Record], latest: dict[str, tuple[datetime, Any]]
+) -> dict[Target, str | None]:
+    """Match each target to its setting or installation. A lost identity is still a registered check."""
+    targets: dict[Target, str | None] = {}
+    paths = {FALLBACK: checks.SETTINGS_CHECK}
+    owners = {
+        key: (owner, seen)
+        for key, owner, seen in conn.execute("SELECT scoped_key, owner, last_seen FROM planner.health_permission")
+    }
+    grants = latest.get(_GITHUB, (_NEVER, None))[1] or {}
+    for target, row in _problems(conn):
+        paths[target.signature] = row["path"]
+        if checks.permissions(target.place):
+            owner, seen = owners.get(target.key, (None, None))
+            targets[target] = owner if owner and seen == row["last_seen"] else checks.app_owner(grants, row["message"])
+        elif setting := checks.setting(row):
+            targets[target] = setting
     # The legacy row has only the most recent service and setting for a log signature.
     # Use each report's own place, and retain it for recovery after the raw report ages out.
     for item in known:
         if item.kind != rules.SETUP or not item.fix_at:
             continue
-        if setting := checks.setting({"path": paths.get(item.signature), "fix_at": item.fix_at}):
-            targets[Target(item.source, item.signature, item.fix_at)] = setting
+        target = Target(item.source, item.signature, item.fix_at)
+        if checks.permissions(target.place):
+            targets.setdefault(target, owners.get(target.key, (None, None))[0])
+        elif setting := checks.setting({"path": paths.get(item.signature), "fix_at": item.fix_at}):
+            targets[target] = setting
     # Only environment defaults identify the fallback log call without a matching report.
     # Other entries, such as a tracker's pick-up status, can have their own settings action.
     matched = {(target.source, target.place) for target in targets}
@@ -194,7 +233,7 @@ def read(
         at, facts = latest.get(_GITHUB if wanted else target.source, (_NEVER, None))
         until = at + timedelta(seconds=SECONDS) + TIMEOUT
         if facts is not None and wanted:
-            facts = checks.owner_grants(facts, name)
+            facts = checks.grants_for(facts, name)
         if facts is None:
             result = Result(at, None, at)
         elif now >= until:

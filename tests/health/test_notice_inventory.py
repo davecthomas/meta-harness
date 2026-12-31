@@ -11,7 +11,7 @@ import pytest
 
 from meta_harness import db, migrations
 from meta_harness.events import store as events
-from meta_harness.health import decision_store, decisions, delivery, notice_inventory, policy
+from meta_harness.health import decision_store, decisions, delivery, filing, notice_inventory, policy
 from meta_harness.planner import informs
 
 pytestmark = pytest.mark.db
@@ -155,7 +155,15 @@ def test_a_shared_signature_waits_for_the_reviewed_issue_link(switch: psycopg.Co
 
 
 def test_switch_preserves_the_unread_live_alert_and_retires_only_stale_sends(switch: psycopg.Connection) -> None:
-    live, stale = _setup("live"), _setup("stale")
+    # The legacy list has no setting to fix. Only the safety alert still applies in both directions.
+    live = replace(
+        _setup("live"),
+        kind="event",
+        step=decisions.Step(),
+        peak="critical",
+        decision=policy.Decision(1, "active", "loss", NOW, "critical"),
+    )
+    stale = _setup("stale")
     decision_store.save(switch, live, {}, None, live=True)
     decision_store.save(switch, stale, {}, None, live=True)
     switch.execute("UPDATE planner.health_notice SET generation='legacy'")
@@ -181,6 +189,48 @@ def test_switch_preserves_the_unread_live_alert_and_retires_only_stale_sends(swi
     _activate(switch, records, rollback=True)
     assert informs.health("ana", NOW) == []
     assert informs.health("pat", NOW) == [pat]
+
+
+def test_a_parallel_setting_request_has_no_live_receipt_after_rollback(switch: psycopg.Connection) -> None:
+    setup = _setup("permission")
+    records = {setup.key: setup}
+    decision_store.save(switch, setup, {}, None, live=True)
+    _activate(switch, records)
+    [notice] = informs.health("ana", NOW)
+    assert notice["what"] == "Check the setting or permission."
+    [receipt] = notice_inventory.inventory(switch, records, NOW)
+    assert receipt["before"] == "settings" and receipt["after"] is None
+    _activate(switch, records, rollback=True)
+    assert informs.health("ana", NOW) == []
+    assert switch.execute("SELECT suppressed_by IS NOT NULL FROM planner.health_notice").fetchone() == (True,)
+
+
+def test_rollback_checks_an_unread_repair_against_the_live_legacy_ask(
+    switch: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(filing, "mode", lambda config: "ask")
+    item = replace(_setup("repair"), kind="defect", step=decisions.Step("person", "file"))
+    records = {item.key: item}
+    with switch.transaction(force_rollback=True):
+        switch.execute("TRUNCATE planner.health_problem CASCADE")
+        switch.execute(
+            "INSERT INTO planner.health_problem (signature,service,level,message,kind,priority,state,first_seen,last_seen) "
+            "VALUES ('repair','planner','ERROR','private','defect','high','suggested',%s,%s)",
+            (NOW, NOW),
+        )
+        decision_store.save(switch, item, {}, None, live=True)
+        _activate(switch, records)
+        [notice] = delivery.notices(switch, "ana", NOW)
+        [receipt] = notice_inventory.inventory(switch, records, NOW)
+        assert receipt["before"] == receipt["after"] == "file"
+        _activate(switch, records, rollback=True)
+        assert delivery.notices(switch, "ana", NOW) == [notice]
+        switch.execute("UPDATE planner.health_problem SET applies=false")
+        assert delivery.notices(switch, "ana", NOW) == []
+        [retired] = notice_inventory.inventory(switch, records, NOW)
+        assert retired["before"] is retired["after"] is None
+        _activate(switch, records)
+        assert delivery.notices(switch, "ana", NOW) == []
 
 
 def test_a_retired_alert_cannot_return_when_the_action_reappears_in_the_same_episode(

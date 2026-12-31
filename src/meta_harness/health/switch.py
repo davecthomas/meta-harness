@@ -52,7 +52,7 @@ def _candidate(
         refusal = "Some reports are missing or out of date. Check System health before switching."
     rollback = generation.live == GENERATION
     sources = {
-        "problems": list(problem_inventory.inventory(conn, records, rows, visible, mode, rollback=rollback)),
+        "problems": list(problem_inventory.inventory(conn, records, rows, visible, mode, now=now, rollback=rollback)),
         "repairs": list(repair_inventory.inventory(conn, records, now)),
         "notices": list(notice_inventory.inventory(conn, records, now)),
     }

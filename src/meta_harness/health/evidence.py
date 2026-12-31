@@ -10,10 +10,12 @@ import psycopg
 from meta_harness.edge import slow
 from meta_harness.events import following, problem
 from meta_harness.health import (
+    continuity,
     decision_store,
     deploys,
     event_checks,
     impact_feed,
+    legacy_sources,
     policy,
     reading,
     report_feed,
@@ -95,7 +97,7 @@ def _retained(
     retained = []
     for signature, row in rows.items():
         logger = row.get("logger") or ""
-        if signature in known or logger in (slow.MANY, slow.PAGES) or logger.startswith(slow.PAGES + "."):
+        if signature in known or slow.hourly(logger):
             continue
         last = reading.at({"time_utc": row.get("last_seen")})
         kind = row.get("kind")
@@ -291,6 +293,18 @@ def gather(
     signals = _reports(reports + errors, {**spans, "console": console}, setup, windows, now, previous, rows)
     checks = scheduled.coverage(conn)
     scheduled_signals, delivery_ok = _checks(checks, now, previous)
+    for row in rows.values():
+        key = legacy_sources.check(row)
+        if not key or key not in scheduled_signals:
+            continue
+        signal = scheduled_signals[key]
+        at = reading.at({"time_utc": row.get("last_seen")})
+        if at and at <= now:
+            check = signal.evidence
+            scheduled_signals[key] = replace(
+                signal,
+                evidence=replace(check, since=min(check.since, at), failures=(*check.failures, policy.Occurrence(at))),
+            )
     signals.update(scheduled_signals)
     for key, at in scheduled.retired(conn).items():
         for name in (key, f"monitor:{key}"):
@@ -315,7 +329,10 @@ def gather(
         for signature, row in rows.items()
         if (name := row.get("logger") or "").startswith(slow.PAGES + ".")
     }
-    routes = edge_collection.read(conn, now, retained=tuple(sorted(set(retained) | signatures.keys())))
+    warnings = legacy_sources.warnings(rows)
+    routes = edge_collection.read(
+        conn, now, retained=tuple(sorted(set(retained) | signatures.keys() | warnings.keys()))
+    )
     unavailable = edge_collection.availability(conn, now)
     for route, (recent, settled) in routes.items():
         key = f"availability:GET {route}"
@@ -340,5 +357,13 @@ def gather(
         and all(not check.missed(now) and check.passed is not None for check in checks)
     )
     return Inputs(
-        signals, rows, min((span.end for span in spans.values()), default=None), delivery_ok, ready, routes, signatures
+        signals,
+        rows,
+        min((span.end for span in spans.values()), default=None),
+        delivery_ok,
+        ready,
+        routes,
+        signatures,
+        route_warnings=warnings,
+        source_spans=continuity.check(conn, {**spans, "console": console}, now),
     )

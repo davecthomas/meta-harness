@@ -3,6 +3,7 @@
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import Mock
 from uuid import UUID
 
 import psycopg
@@ -10,7 +11,21 @@ import pytest
 
 from meta_harness import migrations, passes, problems
 from meta_harness.events import problem
-from meta_harness.health import event_checks, evidence, policy, reading, report_feed as feed, rules, store
+from meta_harness.health import (
+    decision_store,
+    edge_collection,
+    event_checks,
+    evidence,
+    impact_feed,
+    policy,
+    reading,
+    report_feed as feed,
+    rules,
+    scheduled,
+    service,
+    setup_feed,
+    store,
+)
 
 pytestmark = pytest.mark.db
 NOW = datetime(2026, 12, 31, 15, tzinfo=UTC)
@@ -166,6 +181,82 @@ def test_a_hole_resets_covered_time_until_replayed_even_when_a_copy_is_healthy(c
     events.rows.insert(1, interval(2, before + MINUTE, START))
     feed._collect(events, NOW)
     assert feed.coverage(conn, NOW)["planner"].since == before
+
+
+@pytest.mark.parametrize("sent", [END - timedelta(seconds=1), END + timedelta(seconds=1)])
+def test_expiring_one_side_of_a_match_does_not_create_a_gap(conn: psycopg.Connection, sent: datetime) -> None:
+    events = Events(
+        {**report(1, START), "time_utc": sent.isoformat()},
+        {**interval(2, observations=[str(UUID(int=1))]), "time_utc": max(sent, END).isoformat()},
+    )
+    feed._collect(events, NOW + MINUTE)
+    floor = min(sent, END)
+    later = floor + store.WEEK
+    events.rows.append(interval(3, END, later - reading.SETTLED))
+    feed._collect(events, later)
+    span = feed.coverage(conn, later)["planner"]
+    assert span.complete and span.since == floor
+
+
+def test_a_missing_receipt_on_the_oldest_retained_interval_still_breaks_coverage(conn: psycopg.Connection) -> None:
+    floor = NOW - store.WEEK
+    after = floor + timedelta.resolution
+    events = Events(interval(1, floor - MINUTE, after, observations=[str(UUID(int=2))]), interval(3, after, END))
+    feed._collect(events, NOW)
+    assert feed.coverage(conn, NOW)["planner"].since == after
+
+
+def test_a_restart_straddling_the_retention_floor_is_not_a_hole(conn: psycopg.Connection) -> None:
+    floor = NOW - store.WEEK
+    feed._collect(Events(interval(1, floor + MINUTE, END)), NOW)
+    conn.execute(
+        "INSERT INTO planner.health_deploy (deploy_id, commit, started_at, ended_at) VALUES ('restart', 'abc', %s, %s)",
+        (floor - MINUTE, floor),
+    )
+    assert feed.coverage(conn, NOW)["planner"].since == floor
+
+
+def test_a_gap_and_recovery_in_one_collection_break_the_trial_without_a_problem(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = Events(
+        interval(1), interval(2, source="tasks"), interval(3, source="worker"), interval(4, source="scheduler")
+    )
+    feed._collect(events, NOW)
+    monkeypatch.setattr(scheduled, "coverage", Mock(return_value=[]))
+    monkeypatch.setattr(setup_feed, "read", Mock(return_value={}))
+    monkeypatch.setattr(evidence, "_checks", Mock(return_value=({}, True)))
+    monkeypatch.setattr(edge_collection, "coverage", Mock(return_value=True))
+    edge = feed.Coverage(START, END, NOW + 2 * MINUTE, True, END)
+    monkeypatch.setattr(edge_collection, "console", Mock(return_value=(edge, [])))
+    monkeypatch.setattr(edge_collection, "read", Mock(return_value={}))
+    monkeypatch.setattr(edge_collection, "availability", Mock(return_value={}))
+    with conn.transaction(force_rollback=True):
+        conn.execute("TRUNCATE planner.health_comparison, planner.health_owner_snapshot")
+        conn.execute("UPDATE planner.health_generation SET live='legacy', completed_at=NULL, complete_since=NULL")
+        decision_store.snapshot(conn, impact_feed.SOURCE, NOW, [])
+        first = evidence.gather(conn, NOW, {}, {})
+        service.commit(conn, decision_store.generation(conn), first, {}, rules.Lines(), "ask", NOW)
+        prior = decision_store.generation(conn)
+        assert prior.complete_since == NOW
+
+        events.rows.extend([interval(5, END, END + MINUTE / 2, incomplete=True), interval(6, END + MINUTE / 2, NOW)])
+        later = NOW + MINUTE
+        feed._collect(events, later)
+        assert feed.coverage(conn, later)["planner"].complete
+        current = evidence.gather(conn, later, {}, {})
+        assert current.complete
+        assert service.evaluate(current, {}, rules.Lines(), "ask", later) == []
+        assert not service.covered(current, [], later)
+        service.commit(conn, prior, current, {}, rules.Lines(), "ask", later)
+        assert decision_store.generation(conn).complete_since is None
+        assert conn.execute(
+            "SELECT complete FROM planner.health_comparison WHERE started_at=%s", (later,)
+        ).fetchone() == (False,)
+        restart = later + MINUTE / 2
+        clean = evidence.gather(conn, restart, {}, {})
+        service.commit(conn, decision_store.generation(conn), clean, {}, rules.Lines(), "ask", restart)
+        assert decision_store.generation(conn).complete_since == restart
 
 
 def test_a_failed_read_revokes_coverage_until_the_next_complete_read(conn: psycopg.Connection) -> None:

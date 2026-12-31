@@ -36,6 +36,15 @@ def pages(conn: psycopg.Connection, name: str, since: datetime, size: int) -> It
             yield page
 
 
+def settings(conn: psycopg.Connection, sources: tuple[str, ...]) -> list[tuple[str, int, datetime, int, dict]]:
+    """Match the latest report by producer time, including late commits below a reader's position."""
+    return conn.execute(
+        "SELECT DISTINCT ON (source) source, position, time_utc, schema_version, payload FROM events.event "
+        "WHERE event_type='settings_checked' AND source = ANY(%s) ORDER BY source, time_utc DESC, position DESC",
+        (list(sources),),
+    ).fetchall()
+
+
 def edge_boundary(conn: psycopg.Connection, checked: datetime) -> tuple[int, dict[str, Any]] | None:
     """A newer UTC check can appear at a lower position. Each publication follows the check it records."""
     return conn.execute(

@@ -71,6 +71,7 @@ def test_a_medium_task_past_its_turns_on_standard_is_split_in_one_call(world, mo
         return ["jira:ABC-2", "jira:ABC-3"]
 
     monkeypatch.setattr(auto_split.store, "links", lambda conn, goal_id: [LINK])
+    monkeypatch.setattr(auto_split.remedy_permission, "_permit", lambda *_: None)
     monkeypatch.setattr(auto_split.db, "session", lambda *_, **kw: __import__("contextlib").nullcontext(None))
     monkeypatch.setattr(auto_split.ledger, "write", recorded.append)
     monkeypatch.setattr(auto_split.splits, "draft", draft)

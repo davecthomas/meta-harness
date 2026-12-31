@@ -62,7 +62,7 @@ def linked(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
         confirmed=True,
     )
     conn.execute(
-        "UPDATE planner.health_problem SET issue_ref = %s, assessment = %s WHERE signature = %s",
+        "UPDATE planner.health_problem SET state='filed', issue_ref = %s, assessment = %s WHERE signature = %s",
         (record.issue, Jsonb({"verdict": "bug", "episode": str(record.episode), "key": record.key}), record.signature),
     )
     try:
@@ -76,7 +76,9 @@ def linked(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
             dispatch.attach_task(conn, task["id"], [task["external_ref"]])
         yield task
     finally:
-        conn.execute("UPDATE planner.health_generation SET live = 'legacy', completed_at = NULL")
+        conn.execute(
+            "UPDATE planner.health_generation SET live='legacy', completed_at=NULL, run_id=NULL, switched_at=NULL"
+        )
         conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (task["id"],))
         slots.drop_kept(task["id"])
 
@@ -318,6 +320,23 @@ async def test_a_confirmed_non_start_reauthorizes_the_same_workflow_id(
         (linked["id"], "absent"),
         (linked["id"], "accepted"),
     ]
+
+
+@pytest.mark.parametrize("status", ["queued", "blocked"])
+async def test_a_replayed_expired_split_retires_even_without_a_later_failure(
+    conn: psycopg.Connection, scheduler: admission.Admission, temporal: Mock, linked: dict, status: str
+) -> None:
+    conn.execute("UPDATE planner.health_generation SET run_id=%s, switched_at=%s", (uuid4(), NOW))
+    store.set_status(conn, linked["id"], status)
+    linked.update(store.get(conn, linked["id"]))
+    scheduler.tasks.list.side_effect = lambda statuses, *_: [linked] if status in statuses else []
+    item = decision_store.load(conn)["scope"]
+    decision_store.save(conn, replace(item, decision=replace(HIGH, status="expired")), {}, item, live=False)
+    assert dispatch.check(conn, linked["id"], 0, linked["status_revision"], "check")["state"] == "expired"
+    await scheduler.pass_once()
+    scheduler.tasks.set_status.assert_called_once()
+    assert scheduler.tasks.set_status.call_args.args == (linked["id"], "canceled", dispatch.EXPIRED)
+    temporal.start_workflow.assert_not_awaited()
 
 
 async def test_a_non_start_after_expiry_retires_the_task_without_a_second_attempt(

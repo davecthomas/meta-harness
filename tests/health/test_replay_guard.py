@@ -28,8 +28,9 @@ from meta_harness.health import (
     verifying,
 )
 from meta_harness.health.latency import Sample
-from meta_harness.planner import filings
+from meta_harness.planner import filings, issue_builder
 from meta_harness.tasks import store as tasks
+from meta_harness.trackers.base import Issue
 
 from . import test_verifying as fixes
 from .test_decision_history import NOW as START
@@ -128,9 +129,10 @@ def test_provisional_traffic_alone_cannot_lift_the_hold(conn: psycopg.Connection
 
 
 def test_rollback_ignores_deploy_noise_and_the_exact_boundary_but_allows_new_failures(
-    conn: psycopg.Connection, live: decisions.Record
+    conn: psycopg.Connection, live: decisions.Record, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _switch(conn, "legacy")
+    monkeypatch.setattr(settings, "current", lambda: AUTO)
     conn.execute(
         "INSERT INTO planner.health_deploy (deploy_id, commit, started_at) VALUES ('restart', 'abc', %s)",
         (CUTOFF + decisions.MINUTE,),
@@ -313,6 +315,79 @@ def test_a_legacy_repair_needs_a_later_sighting_and_keeps_its_holds(conn: psycop
     with pytest.raises(authorization.Stale):
         permit.require(conn)
     assert dispatch.check(conn, task, 0, revision, "claim")["state"] == "held"
+
+
+@pytest.mark.parametrize(("priority", "verdict"), [("normal", "bug"), ("high", "unsure"), ("high", "not_a_bug")])
+def test_a_later_sighting_cannot_override_rollback_priority_or_assessment(
+    conn: psycopg.Connection, linked: dict, priority: str, verdict: str
+) -> None:
+    _switch(conn, "legacy", START - decisions.MINUTE)
+    fixes._sighting(conn, START, signature=SIG, position=3)
+    ref, task, revision = linked["external_ref"], linked["id"], linked["status_revision"]
+    permit = filings.permit_for(ref)
+    assert permit is not None
+    token = dispatch.check(conn, task, 0, revision, "claim")["claim"]
+    conn.execute(
+        "UPDATE planner.health_problem SET priority=%s, assessment=jsonb_build_object('verdict',%s::text) "
+        "WHERE signature=%s",
+        (priority, verdict, SIG),
+    )
+    assert not dispatch.permitted(conn, ref)
+    with pytest.raises(authorization.Stale):
+        permit.require(conn)
+    assert dispatch.check(conn, task, 0, revision, "consume", UUID(token))["state"] == "held"
+    dispatch.settle(conn, UUID(token), False)
+    assert dispatch.check(conn, task, 0, revision, "claim")["state"] == "held"
+
+
+@pytest.mark.parametrize("field", ["generation", "key", "episode"])
+def test_rollback_rejects_a_verdict_for_a_different_repair(conn: psycopg.Connection, linked: dict, field: str) -> None:
+    _switch(conn, "legacy", START - decisions.MINUTE)
+    fixes._sighting(conn, START, signature=SIG, position=3)
+    conn.execute('UPDATE planner.health_problem SET assessment=\'{"verdict":"bug"}\' WHERE signature=%s', (SIG,))
+    assert dispatch.permitted(conn, linked["external_ref"])
+    conn.execute(
+        "UPDATE planner.health_problem SET assessment=assessment || jsonb_build_object(%s::text,'other') "
+        "WHERE signature=%s",
+        (field, SIG),
+    )
+    assert not dispatch.permitted(conn, linked["external_ref"])
+
+
+@pytest.mark.parametrize("state", ["open", "closed"])
+async def test_a_rollback_filing_retry_leaves_started_and_closed_parts_alone(
+    conn: psycopg.Connection, linked: dict, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    _switch(conn, "legacy", START - decisions.MINUTE)
+    fixes._sighting(conn, START, signature=SIG, position=3)
+    ref = linked["external_ref"]
+    key = f"split:{ref}"
+    filings._start(key, HEALTH.repo, "")
+    filings._filed(key, ref)
+    tracker = Tracker()
+    tracker.issues[ref] = Issue(
+        ref, HEALTH.repo, 100, "Repair", "", [settings.LABEL], state, in_progress=state == "open"
+    )
+    monkeypatch.setattr(issue_builder.muxxy_devs, "kept", Mock(return_value=True))
+    monkeypatch.setattr(issue_builder, "_ready", AsyncMock(side_effect=AssertionError("already filed")))
+    draft = issue_builder.Draft(key, HEALTH.repo, "Repair", "Fix it", split_from=ref)
+    result = await issue_builder.write(draft, tracker, Emitted())
+    assert result.issues[0].ref == ref
+    assert tracker.ready == []
+    assert tracker.created == []
+
+
+def test_a_rollback_retry_leaves_an_issue_in_progress(conn: psycopg.Connection, linked: dict) -> None:
+    _switch(conn, "legacy", START - decisions.MINUTE)
+    fixes._sighting(conn, START, signature=SIG, position=3)
+    ref = linked["external_ref"]
+    assert filings.permit_for(ref) is not None
+    tracker = Tracker()
+    tracker.issues[ref] = Issue(ref, HEALTH.repo, 100, "Repair", "", [settings.LABEL], "open", in_progress=True)
+    events = Mock()
+    events.read.return_value = {"events": [{"position": 1, "payload": {"ref": ref, "state": filings.REFUSED}}]}
+    assert asyncio.run(filings.recheck(tracker, events)) == []
+    assert tracker.ready == []
 
 
 def test_a_rollback_move_cannot_follow_a_different_episode(conn: psycopg.Connection, linked: dict) -> None:

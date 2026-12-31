@@ -28,6 +28,11 @@ class Generation:
     switched_at: datetime | None = None
     trial_policy: str | None = None
 
+    @property
+    def rolled_back(self) -> bool:
+        """The original legacy trial is silent. Only a reviewed rollback keeps safety decisions live."""
+        return self.live == "legacy" and self.run_id is not None
+
 
 def generation(conn: psycopg.Connection, *, lock: bool = False) -> Generation:
     """Hold the generation across the pass, or across a command that depends on it."""
@@ -116,7 +121,15 @@ def invalidate(conn: psycopg.Connection, keys: list[str], at: datetime) -> None:
         )
 
 
-def save(conn: psycopg.Connection, record: Record, inputs: dict[str, Any], prior: Record | None, *, live: bool) -> None:
+def save(
+    conn: psycopg.Connection,
+    record: Record,
+    inputs: dict[str, Any],
+    prior: Record | None,
+    *,
+    live: bool,
+    safety_only: bool = False,
+) -> None:
     """Save the new evidence position and queue a change atomically. Only live changes may leave the database."""
     decision = record.decision
     expired = decision.end if decision.status == "expired" else None
@@ -140,6 +153,10 @@ def save(conn: psycopg.Connection, record: Record, inputs: dict[str, Any], prior
     )
     if prior and record.revision == prior.revision:
         return
+    from meta_harness.health import delivery
+
+    # A release invalidates the safety card too, even when a routine symptom remains.
+    pending = live or (safety_only and (delivery.safety(record) or delivery.safety(prior)))
     conn.execute(
         "INSERT INTO planner.health_transition (generation, scoped_key, episode, revision, occurred_at, kind, "
         "source, version, status, priority, reason, action, owner, prior_ask, pending) "
@@ -159,14 +176,15 @@ def save(conn: psycopg.Connection, record: Record, inputs: dict[str, Any], prior
             record.step.action,
             record.step.owner,
             record.prior_ask,
-            live,
+            pending,
         ),
     )
-    if not live:
+    if not pending:
         return
-    from meta_harness.health import delivery
 
     for episode, action, peak in delivery.alerts(record):
+        if not live and action != "safety":
+            continue
         conn.execute(
             "INSERT INTO planner.health_notice (generation, scoped_key, episode, action, peak, occurred_at) "
             "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",

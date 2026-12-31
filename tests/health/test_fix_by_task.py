@@ -6,12 +6,14 @@ the event service are fakes."""
 
 import asyncio
 import uuid
-from datetime import timedelta
+from collections.abc import Iterator
+from datetime import datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
-from meta_harness.health import filing, rules, store, verifying
+from meta_harness.health import authorization, decisions, filing, rules, store, verifying
 from meta_harness.health.settings import LABEL
 from meta_harness.planner import repos
 from meta_harness.planner import store as planner_store
@@ -151,6 +153,64 @@ def test_a_problem_whose_issue_the_self_healing_goal_takes_in_moves_to_fixing_an
         (rules.FILED, rules.FIXING, f"goal {goal} took in its issue"),
         (rules.FIXING, rules.FIXING, f"task {task} works on its issue"),
     ]
+
+
+@pytest.fixture(params=[decisions.GENERATION, "legacy"])
+def switched(conn: psycopg.Connection, request: pytest.FixtureRequest) -> Iterator[psycopg.Connection]:
+    conn.execute(
+        "UPDATE planner.health_generation SET live=%s, run_id=%s, switched_at=%s", (request.param, uuid.uuid4(), TAKEN)
+    )
+    try:
+        yield conn
+    finally:
+        conn.execute("UPDATE planner.health_generation SET live='legacy', run_id=NULL, switched_at=NULL")
+
+
+def test_a_switch_keeps_a_merge_without_granting_verification(switched: psycopg.Connection) -> None:
+    _, task = _fixed(switched, Events())
+    row = _row(switched)
+    assert (row["state"], row["fix_task_id"], row["fix_sha"]) == (rules.FIX_MERGED, task, SHA)
+    with pytest.raises(authorization.Stale):
+        verifying._update("sig-a", rules.FIX_MERGED, "verified_commented = true", ())
+    assert not _row(switched)["verified_commented"]
+
+
+def test_a_merge_cannot_replace_a_newer_repair_while_reading_events(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _filed(conn)
+    goal = _watching(conn)
+    _take_in(conn, goal)
+    events = Events()
+    assert verifying.follow_tasks(events, TAKEN) == ["sig-a"]
+    task = _task(conn, goal, status="closed")
+    _merge(events, task)
+    merge_of = verifying.merge_of
+
+    def restart(events: Events, tasks: list[str], since: datetime | None) -> verifying.Merge | None:
+        conn.execute("UPDATE planner.health_problem SET goal_started_at=%s WHERE signature='sig-a'", (NOW,))
+        return merge_of(events, tasks, since)
+
+    monkeypatch.setattr(verifying, "merge_of", restart)
+    assert verifying.follow_tasks(events, NOW) == []
+    row = _row(conn)
+    assert (row["state"], row["goal_started_at"], row["fix_sha"]) == (rules.FIXING, NOW, None)
+
+
+def test_an_already_running_repair_can_fail_and_set_its_hold_after_a_switch(switched: psycopg.Connection) -> None:
+    _filed(switched)
+    goal = _watching(switched)
+    _take_in(switched, goal)
+    events = Events()
+    assert verifying.follow_tasks(events, TAKEN) == ["sig-a"]
+    task = _task(switched, goal)
+    assert verifying.follow_tasks(events, TAKEN + timedelta(minutes=1)) == []
+    assert _row(switched)["fix_task_id"] == task
+    _status(switched, task, "failed")
+    assert verifying.follow_tasks(events, NOW) == ["sig-a"]
+    row = _row(switched)
+    assert (row["state"], row["auto_failed_at"], row["goal_ended_status"]) == (rules.FILED, NOW, "failed")
+    assert not store.labeled(row)
 
 
 def test_its_tasks_merge_moves_it_to_fix_merged_then_verified_after_the_deploy_and_a_quiet_day(conn) -> None:

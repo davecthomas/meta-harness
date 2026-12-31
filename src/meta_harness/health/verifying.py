@@ -212,7 +212,7 @@ def follow_tasks(events: Any, now: datetime | None = None) -> list[str]:
         with db.session(autocommit=True) as conn:
             with conn.cursor(row_factory=dict_row) as cur:
                 rows = cur.execute(
-                    "SELECT signature, state, issue_ref, goal_id, goal_started_at, fix_task_id "
+                    "SELECT signature, state, issue_ref, goal_id, goal_started_at, fix_task_id, xmin::text AS revision "
                     "FROM planner.health_problem WHERE issue_ref IS NOT NULL AND state = ANY(%s) ORDER BY signature",
                     ([rules.FILED, rules.FIXING, rules.FIX_MERGED],),
                 ).fetchall()
@@ -223,22 +223,35 @@ def follow_tasks(events: Any, now: datetime | None = None) -> list[str]:
         ]  # fmt: skip
 
 
+def _observed(row: dict[str, Any], sets: LiteralString, values: tuple[Any, ...]) -> bool:
+    """Record work that already happened, even across a switch. A changed issue needs another read."""
+    query = sql.SQL(
+        "UPDATE planner.health_problem SET {}, updated_at=now() WHERE signature=%s AND issue_ref=%s "
+        "AND state=%s AND xmin::text=%s"
+    ).format(sql.SQL(sets))
+    with db.session() as conn, conn.transaction():
+        decision_store.generation(conn, lock=True)
+        return bool(
+            conn.execute(query, (*values, row["signature"], row["issue_ref"], row["state"], row["revision"])).rowcount
+        )
+
+
 def _follow(row: dict[str, Any], work: Work, events: Any, now: datetime) -> bool:
     """Moves one problem on by the work on its issue; returns whether it moved."""
     signature, state = str(row["signature"]), str(row["state"])
     if state != rules.FIXING:
-        return work.under_way and _take(signature, state, work, now, events)
+        return work.under_way and _take(row, work, now, events)
     goal = str(row.get("goal_id") or "") or None
     if work.under_way:
         if work.task_id != (row.get("fix_task_id") or "") or work.goal != (goal or ""):
             # Its task was made, or another goal holds the issue now: the page links what works on it.
-            if _update(signature, state, "goal_id = %s, fix_task_id = %s", (work.goal, work.task_id or None)):
+            if _observed(row, "goal_id = %s, fix_task_id = %s", (work.goal, work.task_id or None)):
                 if work.task_id and work.task_id != row.get("fix_task_id"):
                     record(events, signature, state, state, f"task {work.task_id} works on its issue", work.goal)
         return False
     if not work.tasks:
         # The goal ended, or let the issue go, before any task tried a change.
-        return _let_go(signature, goal, work.ended_as, now, events)
+        return _let_go(row, goal, work.ended_as, now, events)
     if not work.ended or events is None:
         # A task still runs, though the goal let the issue go: its end decides. Or its merges cannot be read here.
         return False
@@ -254,58 +267,60 @@ def _follow(row: dict[str, Any], work: Work, events: Any, now: datetime) -> bool
         )  # fmt: skip
         return False
     if merge is not None:
-        return _merged(signature, goal, merge, events)
-    return _held(signature, goal, work, now, events)
+        return _merged(row, goal, merge, events)
+    return _held(row, goal, work, now, events)
 
 
-def _take(signature: str, was: str, work: Work, now: datetime, events: Any) -> bool:
+def _take(row: dict[str, Any], work: Work, now: datetime, events: Any) -> bool:
     """Moves a filed or fix merged problem to fixing: a goal took in its issue, or works on it again. The fix begins
     now (goal_started_at), forgetting the last one, so a merge from before it never counts."""
-    if not _update(
-        signature, was, f"{FORGET_FIX}, state = %s, goal_id = %s, fix_task_id = %s, goal_started_at = %s",
+    if not _observed(
+        row, f"{FORGET_FIX}, state = %s, goal_id = %s, fix_task_id = %s, goal_started_at = %s",
         (rules.FIXING, work.goal, work.task_id or None, now),
     ):  # fmt: skip
         return False
-    why = f"goal {work.goal} took in its issue" if was == rules.FILED else "a goal took up its issue again"
-    record(events, signature, rules.FIXING, was, why, work.goal)
+    why = f"goal {work.goal} took in its issue" if row["state"] == rules.FILED else "a goal took up its issue again"
+    record(events, row["signature"], rules.FIXING, row["state"], why, work.goal)
     return True
 
 
-def _merged(signature: str, goal: str | None, merge: Merge, events: Any) -> bool:
+def _merged(row: dict[str, Any], goal: str | None, merge: Merge, events: Any) -> bool:
     """Moves a fixing problem whose issue's task merged its fix to fix merged, with the merge on the row. The goal
     stays the one that worked it; an earlier goal that ended without a fix is forgotten."""
-    if not _update(
-        signature, rules.FIXING, "state = %s, fix_sha = %s, fix_pr_url = %s, fix_task_id = %s, fix_repo = %s, "
+    if not _observed(
+        row, "state = %s, fix_sha = %s, fix_pr_url = %s, fix_task_id = %s, fix_repo = %s, "
         "fix_merged_at = %s, deploy_check = NULL, deployed_at = NULL, deploy_note = NULL, deploy_assumed = false, "
         "verified_at = NULL, verified_commented = false, fix_stale_at = NULL, fix_tries = 0, fix_error = NULL, "
         "goal_ended_id = NULL, goal_ended_status = NULL, goal_ended_at = NULL",
         (rules.FIX_MERGED, merge.sha, merge.pr_url, merge.task_id, merge.repo, merge.at),
     ):  # fmt: skip
         return False
-    record(events, signature, rules.FIX_MERGED, rules.FIXING, f"{merge.pr_url or merge.sha} merged", goal)
+    record(events, row["signature"], rules.FIX_MERGED, rules.FIXING, f"{merge.pr_url or merge.sha} merged", goal)
     return True
 
 
-def _held(signature: str, goal: str | None, work: Work, now: datetime, events: Any) -> bool:
+def _held(row: dict[str, Any], goal: str | None, work: Work, now: datetime, events: Any) -> bool:
     """Files a fixing problem again whose issue's tasks ended with nothing merged, held for a sysadmin (HOLD), with
     the task and how it ended on the row."""
-    if not _update(
-        signature, rules.FIXING, f"{ENDED}, fix_task_id = %s, {HOLD}",
+    if not _observed(
+        row, f"{ENDED}, fix_task_id = %s, {HOLD}",
         (rules.FILED, dict(work.tasks)[work.task_id], now, work.task_id, now),
     ):  # fmt: skip
         return False
-    record(events, signature, rules.FILED, rules.FIXING, f"task {work.task_id} ended without a merged change", goal)
+    record(
+        events, row["signature"], rules.FILED, rules.FIXING, f"task {work.task_id} ended without a merged change", goal
+    )
     return True
 
 
-def _let_go(signature: str, goal: str | None, ended_as: str, now: datetime, events: Any) -> bool:
+def _let_go(row: dict[str, Any], goal: str | None, ended_as: str, now: datetime, events: Any) -> bool:
     """Files a fixing problem again whose goal ended, or let its issue go, before any task tried a change, keeping
     that goal and how it ended on the row, and no task, so the Health page names the goal. No change was tried, so
     nothing holds it: its issue keeps the label."""
-    if not _update(signature, rules.FIXING, f"{ENDED}, fix_task_id = NULL", (rules.FILED, ended_as, now)):
+    if not _observed(row, f"{ENDED}, fix_task_id = NULL", (rules.FILED, ended_as, now)):
         return False
     how = "let its issue go" if ended_as == health_store.LET_GO else f"ended {ended_as}"
-    record(events, signature, rules.FILED, rules.FIXING, f"its goal {how} with no merged fix", goal)
+    record(events, row["signature"], rules.FILED, rules.FIXING, f"its goal {how} with no merged fix", goal)
     return True
 
 

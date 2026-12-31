@@ -20,6 +20,7 @@ import json
 import logging
 import re
 from collections.abc import Callable
+from contextlib import nullcontext
 from functools import partial
 from typing import Any
 
@@ -30,7 +31,8 @@ from meta_harness import outbound
 from meta_harness import charter
 from meta_harness import prompts
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import assignees, closing, own_edits, split_rule
+from meta_harness.health import authorization
+from meta_harness.planner import assignees, closing, own_edits, remedy_permission, split_rule
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.scheduler.admission import areas_for, conflicts
@@ -413,6 +415,7 @@ async def announce(tracker: Any, original: str, parts: list[str], goal_id: str =
         body = await outbound.for_tracker(
             said, original, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id, by=by)
         )
+        await authorization.before()
         await post_decision(tracker, original, body)
     # Refused, or a tracker that cannot write to that issue: the split stands either way, so it is only logged.
     except (TrackerError, ValueError, AttributeError) as err:
@@ -532,6 +535,14 @@ async def draft(
     """One model call that drafts a held issue's parts, each a complete issue body. Returns the drafts as
     {title, body}, the model and what it cost. ORIGIN: each part's `Split from` line for an issue not filed yet
     (`origin_line`), as the issue builder splits a draft; by default the line names the issue's ref."""
+    # The builder already supplies the permission for its unfiled draft. A person's split starts here.
+    async with nullcontext() if origin else remedy_permission.remedy(issue.ref):
+        return await _draft(issue, titles, transport, origin)
+
+
+async def _draft(
+    issue: Issue, titles: list[str], transport: httpx.AsyncBaseTransport | None, origin: str
+) -> tuple[list[dict[str, str]], str, str]:
     shown = {
         "title": issue.title,
         "body": issue.body[:20000],
@@ -554,6 +565,7 @@ async def draft(
     parts = [drafted[place] for place in kept]
     after = _kept_waits(waits, kept)
     # The operator reads the parts before they are filed.
+    await authorization.before()
     words = await plain(parts)
     for place, part, (title, what, outcome), waits_for in zip(kept, parts, words, after, strict=True):
         checks = named(part, "checks", issue.checks)

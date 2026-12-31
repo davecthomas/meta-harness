@@ -600,7 +600,7 @@ def refresh(
     The rows are locked while they are worked out, so a dismissal or a kind the Health page commits meanwhile
     waits for this pass and is never written over with what the pass read before it. The page's calls lock one
     row each and hold no other, so the two never wait on each other in a circle."""
-    from meta_harness.health import decision_store, trial
+    from meta_harness.health import decision_store, setup_feed, trial
 
     now = now or datetime.now(UTC)
     before = decision_store.generation(conn)
@@ -611,7 +611,8 @@ def refresh(
         if (generation.live, generation.run_id) != (before.live, before.run_id):
             return []
         legacy = generation.live == "legacy"
-        # A problem unseen for a week is over: one kept, then, always has a sighting in the week it is read over.
+        setup_feed.retain_permissions(conn, now)
+        # A week without a sighting ends the legacy log entry, not a direct permission check.
         # A sysadmin's choice outlives it: a chosen kind, or a dismissal for good, is kept for the signature.
         # So is a problem a fix is under way for, or waits on, and a verified one for the week after its verification.
         # So is one whose issue is open and went without System health's label (labeled): no label finds that issue,

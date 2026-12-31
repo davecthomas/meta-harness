@@ -1989,6 +1989,8 @@ def _decided_health(found: list[dict], filing: str) -> list[dict]:
 
 def for_health(found: list[dict], filing: str) -> list[dict]:
     """Group the Health page's requests for Needs you, using the same rows and filing permissions."""
+    # After rollback, read-only safety cards must not switch the rest of the page to the new action rules.
+    found = [row for row in found if not row.get("safety_only")]
     if any("freshness" in row for row in found):
         return _decided_health(found, filing)
     own, high, to_file, to_send = [], 0, [], []

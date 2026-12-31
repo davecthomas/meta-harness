@@ -52,7 +52,7 @@ def _preview(conn: psycopg.Connection, records: list[decisions.Record]) -> dict[
     grouped = decisions.grouped({r.key: r for r in records}, {})
     with conn.transaction():
         conn.execute("SET TRANSACTION READ ONLY")
-        items = list(problem_inventory.inventory(conn, {r.key: r for r in grouped}, rows, current, "ask"))
+        items = list(problem_inventory.inventory(conn, {r.key: r for r in grouped}, rows, current, "ask", now=NOW))
     assert len({item["id"] for item in items}) == len(items)
     return {item["id"]: item for item in items}
 

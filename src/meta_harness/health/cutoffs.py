@@ -1,6 +1,6 @@
 """Proof of what each reader actually saw, taken in the same snapshot as the cleanup."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import zip_longest
 from typing import Any
 
@@ -19,6 +19,7 @@ from meta_harness.health import (
     report_feed,
     scheduled,
     service,
+    setup_feed,
     store,
 )
 
@@ -195,6 +196,32 @@ def _edge(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
     return dict(boundary, position=published[0], settled_minute_position=minute_position)
 
 
+def _setup(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
+    """A receipt for a previous report cannot clear a setting that is failing again."""
+    receipts = {
+        source: (position, at, facts)
+        for source, position, at, facts in conn.execute(
+            "SELECT DISTINCT ON (source) source, position, checked_at, facts FROM planner.health_setup "
+            "WHERE checked_at <= %s ORDER BY source, checked_at DESC, position DESC",
+            (now,),
+        )
+    }
+    reports = health_sources.settings(conn, report_feed.SOURCES)
+    if len(reports) != len(report_feed.SOURCES):
+        return None
+    for source, position, at, version, payload in reports:
+        if (
+            version != 1
+            or source != payload.get("service")
+            or not at <= now < at + timedelta(seconds=setup_feed.SECONDS) + setup_feed.TIMEOUT
+        ):
+            return None
+        names = [entry["setting"] for entry in payload["defaulted"]]
+        if not all(names) or receipts.get(source) != (position, at, names):
+            return None
+    return {source: {"position": position, "at": at} for source, (position, at, _) in receipts.items()}
+
+
 def check(conn: psycopg.Connection, inputs: service.Inputs, now: datetime) -> tuple[dict[str, Any], str]:
     """Record the source clocks and refuse a switch across a gap, without advancing any reader."""
     row = conn.execute(
@@ -233,8 +260,13 @@ def check(conn: psycopg.Connection, inputs: service.Inputs, now: datetime) -> tu
         if not edge:
             return {}, _EDGE
     impact, blocks = decision_store.owner(conn, impact_feed.SOURCE, now)
-    if not impact:
+    if not impact or {b.task_id: b for b in impact_feed.current(conn)} != {
+        b.task_id: b for b in impact_feed.BLOCKS.validate_python(blocks)
+    }:
         return {}, "Wait for the task service to confirm which tasks are blocked."
+    setup = _setup(conn, now)
+    if setup is None:
+        return {}, "Wait for System health to check the latest settings reports."
     return to_jsonable_python(
         {
             "evaluated_at": now,
@@ -246,14 +278,7 @@ def check(conn: psycopg.Connection, inputs: service.Inputs, now: datetime) -> tu
             "edge": edge,
             "impact": {"at": impact, "revisions": {b["task_id"]: b["revision"] for b in blocks}},
             "checks": {f"{c.service}:{c.name}": c.last_run for c in scheduled.coverage(conn)},
-            "setup": {
-                source: {"position": position, "at": at}
-                for source, position, at in conn.execute(
-                    "SELECT DISTINCT ON (source) source, position, checked_at FROM planner.health_setup "
-                    "WHERE checked_at <= %s ORDER BY source, checked_at DESC, position DESC",
-                    (now,),
-                )
-            },
+            "setup": setup,
             "signals": {key: signal.evidence.end for key, signal in inputs.signals.items()},
             "routes": {route: settled.end for route, (_, settled) in inputs.routes.items()},
         }

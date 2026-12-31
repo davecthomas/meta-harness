@@ -25,6 +25,8 @@ def read(conn: psycopg.Connection) -> dict[str, Any]:
     """Distinguish an empty list from missing reports without disclosing any problem details."""
     generation = decision_store.generation(conn)
     problems = presentation.listed(conn, generation=generation)
+    if generation.rolled_back:
+        return {"lines": lines(problems), "incomplete": any(p.get("freshness") == "unknown" for p in problems)}
     if generation.live == "legacy":
         return {"lines": lines(problems)}
     incomplete = generation.complete_since is None or any(p["freshness"] == "unknown" for p in problems)
@@ -36,7 +38,11 @@ def _counts(problem: dict[str, Any]) -> bool:
     if "freshness" in problem:
         if not problem["applies"]:
             return False
-        return problem["priority"] == "critical" or (problem["kind"] in KINDS and problem["state"] != rules.DISMISSED)
+        return (
+            problem["priority"] == "critical"
+            or bool(problem.get("blocked"))
+            or (problem["kind"] in KINDS and problem["state"] != rules.DISMISSED)
+        )
     cleared = (problem.get("check") or {}).get("verdict") == rules.NOT_A_BUG
     return problem["kind"] in KINDS and problem["state"] not in OVER and store.applying(problem) and not cleared
 

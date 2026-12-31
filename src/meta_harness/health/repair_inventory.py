@@ -26,6 +26,7 @@ from meta_harness.health import authorization, decisions, goals
 from meta_harness.health.decisions import Record
 from meta_harness.planner import filings, goal_types, plans, repair_history
 from meta_harness.tasks import repair_history as task_history
+from meta_harness.tasks import store as task_store
 
 PAGE = 500
 CHANGED = "The repair changed. Check a new preview before switching."
@@ -389,7 +390,11 @@ def _tasks(
                 else:
                     row.update(blocked=True, after="held", reason="The selected problem has no matching issue.")
         elif not known:
-            row.update(after="unrelated", reason="A sysadmin ruled out a link to System health.")
+            row.update(
+                after="unrelated",
+                reason="A sysadmin ruled out a link to System health.",
+                reviews={ref: issues[ref]["evidence"] for ref in sorted(refs)},
+            )
         elif any(issues[ref]["blocked"] for ref in known):
             row.update(blocked=True, after="held", reason="Check the issues this task covers.")
         if (
@@ -440,8 +445,57 @@ def resolve(conn: psycopg.Connection, row: dict, key: str | None, actor: str, no
         raise errors.NotNow(CHANGED)
 
 
+def _task_evidence(task: dict, reviews: dict[str, str]) -> str:
+    """A retry is the same work. A different goal, parent or reviewed input is not."""
+    return _digest([task["external_ref"], task["goal_id"], task["parent_task_id"], task["task_type"], reviews])
+
+
+def _still_unrelated(conn: psycopg.Connection, task_id: str, evidence: str, run: UUID) -> bool:
+    """Recheck just this task and the parents whose inputs it inherited."""
+    family = {}
+    current = task_id
+    while current and current not in family:
+        task = task_store.rows_of(conn, [current]).get(current)
+        if not task:
+            return False
+        family[current] = task
+        current = task["parent_task_id"]
+    refs = {
+        ref
+        for (ref,) in conn.execute(
+            "SELECT ref FROM planner.health_repair_inputs WHERE task_id=ANY(%s)", (list(family),)
+        )
+        if ref
+    }
+    external = {task["external_ref"] for task in family.values()}
+    if conn.execute(
+        "SELECT 1 FROM planner.health_repair_task WHERE task_id=ANY(%s) "
+        "UNION ALL SELECT 1 FROM planner.health_repair_issue WHERE ref=ANY(%s) "
+        "UNION ALL SELECT 1 FROM planner.health_problem WHERE fix_task_id=ANY(%s) OR issue_ref=ANY(%s) LIMIT 1",
+        (list(family), list(refs | external), list(family), list(refs | external)),
+    ).fetchone():
+        return False
+    inputs = {_digest(f"issue:{ref}") for ref in refs}
+    sources = inputs | {_digest(f"issue:{ref}") for ref in external} | {_digest(f"task:{task_id}")}
+    reviews = dict(
+        conn.execute(
+            "SELECT source, evidence FROM planner.health_repair_review "
+            "WHERE source=ANY(%s) AND scoped_key IS NULL AND applied_by=%s",
+            (list(sources), run),
+        )
+    )
+    return inputs <= reviews.keys() and _task_evidence(family[task_id], reviews) == evidence
+
+
 def unrelated(conn: psycopg.Connection, *, ref: str | None = None, task_id: str | None = None) -> bool:
     """Only an approved review can exempt a source from repair checks."""
+    if task_id:
+        saved = conn.execute(
+            "SELECT evidence, applied_by FROM planner.health_repair_exemption WHERE source=%s",
+            (_digest(f"task:{task_id}"),),
+        ).fetchone()
+        if saved:
+            return _still_unrelated(conn, task_id, *saved)
     sources = [_digest(name) for name in (f"issue:{ref}" if ref else "", f"task:{task_id}" if task_id else "") if name]
     return bool(
         conn.execute(
@@ -512,19 +566,32 @@ def apply(
         task_history.hold_queued(
             conn, [row["task_id"] for row in batch if row["before"] == "queued" and "task_id" in row]
         )
-        issues, tasks = [], []
+        issues, tasks, exemptions = [], [], []
         for row in batch:
             if row["blocked"]:
                 raise errors.NotNow(CHANGED)
             if choice := row.get("review"):
                 _activate(conn, run_id, choice)
             if row["after"] == "unrelated":
+                if "task_id" in row:
+                    reviews = {_digest(f"issue:{ref}"): value for ref, value in row.get("reviews", {}).items()}
+                    if choice:
+                        reviews[choice["source"]] = choice["evidence"]
+                    if not reviews:
+                        raise errors.NotNow(CHANGED)
+                    exemptions.append((_digest(row["id"]), _task_evidence(row["task"], reviews), run_id))
                 continue
             if row["id"].startswith("issue:") and not row["before"]:
                 issues.append(_link(row, records, run_id))
             elif row["id"].startswith("task:") and not row["linked"]:
                 tasks.append((row["task_id"], row["refs"]))
         with conn.cursor() as cur:
+            if exemptions:
+                cur.executemany(
+                    "INSERT INTO planner.health_repair_exemption (source, evidence, applied_by) VALUES (%s,%s,%s) "
+                    "ON CONFLICT (source) DO UPDATE SET evidence=EXCLUDED.evidence, applied_by=EXCLUDED.applied_by",
+                    exemptions,
+                )
             if issues:
                 cur.executemany(
                     "INSERT INTO planner.health_repair_issue AS i "

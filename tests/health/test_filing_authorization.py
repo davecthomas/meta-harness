@@ -234,11 +234,12 @@ def test_a_lost_reply_is_recovered_by_mark_even_after_a_person_removes_the_label
     assert conn.execute("SELECT state FROM planner.health_tracker_step WHERE step='create'").fetchall() == [("done",)]
 
 
+@pytest.mark.parametrize("label", [settings.LABEL, settings.OLD_LABEL])
 def test_a_label_without_a_filing_cannot_turn_a_retry_event_into_a_move(
-    conn: psycopg.Connection, live: decisions.Record
+    conn: psycopg.Connection, live: decisions.Record, label: str
 ) -> None:
     tracker = Tracker()
-    tracker.issues[REF] = Issue(REF, HEALTH.repo, 100, "An unrelated issue", "", [settings.LABEL], "open")
+    tracker.issues[REF] = Issue(REF, HEALTH.repo, 100, "An unrelated issue", "", [label], "open")
     events = Mock()
     events.read.return_value = {"events": [{"position": 1, "payload": {"ref": REF, "state": filings.REFUSED}}]}
     assert asyncio.run(filings.recheck(tracker, events)) == []

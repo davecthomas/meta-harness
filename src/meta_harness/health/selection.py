@@ -1,5 +1,6 @@
 """Match a command to the exact group and decision revisions shown to the caller."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid5
@@ -43,9 +44,75 @@ def legacy_member(run_id: UUID, row: dict[str, Any]) -> Member:
     return Member(
         generation=str(run_id),
         key=signature,
-        episode=uuid5(run_id, f"{signature}:{row['first_seen'].isoformat()}"),
+        episode=uuid5(run_id, ":".join((signature, row["first_seen"].isoformat()))),
         revision=row["revision"],
     )
+
+
+@dataclass(frozen=True)
+class Rollback:
+    """The selected problem and the choices that must survive a filing's own writes to its row."""
+
+    member: Member
+    issue: str | None
+    state: str
+    sent: datetime | None
+    labeled: bool
+    choices: dict[str, Any]
+
+    @classmethod
+    def of(cls, run_id: UUID, row: dict[str, Any]) -> "Rollback":
+        stable = ("kind", "kind_chosen", "goal_id", "first_dismissed_at", "plan_left_out", "fix_sha", "fix_task_id")
+        return cls(
+            member=legacy_member(run_id, row),
+            issue=row["issue_ref"],
+            state=row["state"],
+            sent=row["sent_at"],
+            labeled=store.labeled(row),
+            choices={key: row[key] for key in stable},
+        )
+
+    def allows(self, run_id: UUID, row: dict[str, Any], action: str) -> bool:
+        """The claim, check and Send all change xmin. None may transfer the press to another issue or episode."""
+        if not store.applying(row) or row["state"] == rules.DISMISSED:
+            return False
+        current = legacy_member(run_id, row)
+        if (
+            self.member.episode != current.episode
+            or self.issue != row["issue_ref"]
+            or any(row[key] != value for key, value in self.choices.items())
+        ):
+            return False
+        if action == "legacy":
+            # Verification may itself have recorded a regression since the deployment lookup.
+            return bool(self.issue) and row["state"] in (rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED)
+        if self.state != row["state"]:
+            return False
+        if action == "send":
+            if self.sent == row["sent_at"]:
+                return self.member == current and "send" in store.buttons(row)
+            # The press lifted the hold. A later hold or another goal still vetoes the label.
+            return bool(
+                row["sent_at"]
+                and not row["issue_held_by"]
+                and not row["issue_closed_at"]
+                and not row["issue_missing_at"]
+                and store.labeled(row)
+            )
+        if action == "file":
+            return self.labeled == store.labeled(row) and "file_issue" in store.buttons(row)
+        if action == "follow":
+            return bool(self.issue) and self.state in (rules.FILED, rules.FIXING)
+        if action == "return":
+            return bool(
+                self.issue
+                and row["plan_left_out"]
+                and self.state == rules.FILED
+                and not row["issue_closed_at"]
+                and not row["issue_missing_at"]
+                and not row["issue_held_by"]
+            )
+        return False
 
 
 def _rollback(

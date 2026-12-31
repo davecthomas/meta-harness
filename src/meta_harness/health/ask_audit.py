@@ -5,18 +5,22 @@ then. Outcomes belong to episodes, not to a signature or to the latest list.
 """
 
 from collections import Counter, defaultdict
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Literal
+from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness.health import decisions, policy, rules
+from meta_harness.health import decision_store, decisions, policy, reading, replay_guard, rules, store
 from meta_harness.health.decisions import GENERATION, Record
 
 if TYPE_CHECKING:
     from meta_harness.health.service import Inputs
+
+_FIRST_CHECK = decisions.Step("muxxy", "assess", "new_episode")
 
 
 def digest(value: str) -> str:
@@ -26,6 +30,41 @@ def digest(value: str) -> str:
 
 def identity(ask: dict[str, Any]) -> str:
     return f"{ask['action']}:{digest(ask['signature'])}"
+
+
+def _legacy_bug(check: dict, opened: datetime, through: datetime) -> bool:
+    """Only a check made during this episode can explain an unversioned filing."""
+    if (
+        not isinstance(check, dict)
+        or check.get("verdict") != rules.BUG
+        or check.keys() & {"generation", "key", "episode"}
+    ):
+        return False
+    at = reading.at({"time_utc": check.get("at")})
+    return at is not None and opened <= at <= through
+
+
+def _after_check(item: Record, row: dict, mode: str, at: datetime, check: dict) -> decisions.Step:
+    """Replay only the assessment the trial already chose. Never change the saved record or verdict."""
+    return decisions._next(
+        item.kind, item.decision, row, mode, item.opened_at, at, not item.blocked, item.fix_at, check
+    )
+
+
+def observed(conn: psycopg.Connection, inputs: "Inputs", records: dict[str, Record], mode: str) -> dict[str, Record]:
+    """Show the first trial what a legacy check found, without giving a command that check."""
+    if not replay_guard.unguarded(decision_store.generation(conn)):
+        return records
+    counts = Counter(item.signature for item in records.values())
+    result = records.copy()
+    for key, item in records.items():
+        if item.ambiguous or counts[item.signature] != 1 or item.step != _FIRST_CHECK:
+            continue
+        row = inputs.rows.get(item.signature, {})
+        check = row.get("check") or {}
+        if _legacy_bug(check, item.opened_at, item.evaluated_at):
+            result[key] = replace(item, step=_after_check(item, row, mode, item.evaluated_at, check))
+    return result
 
 
 def _member(item: Record, row: dict[str, Any], mode: str) -> dict[str, Any]:
@@ -45,7 +84,8 @@ def _member(item: Record, row: dict[str, Any], mode: str) -> dict[str, Any]:
         "blocked": bool(item.blocked),
         "held": bool(row.get("held") or row.get("pattern") or item.dismissed),
         "permission": digest(item.fix_at) if item.fix_at else None,
-        "confirmed_bug": bool(current and check.get("verdict") == rules.BUG),
+        "confirmed_bug": bool(current and check.get("verdict") == rules.BUG)
+        or (item.step.action == "file" and _legacy_bug(check, item.opened_at, item.evaluated_at)),
         "filing_error": bool(row.get("filing_error")),
         "fix_error": bool(row.get("fix_error")),
         "automatic": mode == "automatic" and item.step.owner == "muxxy" and item.step.action == "file",
@@ -125,31 +165,49 @@ def acted(conn: psycopg.Connection, signature: str, action: str, at: datetime | 
     )
 
 
+def _permission(conn: psycopg.Connection, item: Record, mode: str, claimed: datetime, automatic: bool) -> bool | None:
+    """Compare a claim to its own decision. None means the filing still owes a new code check."""
+    if item.dismissed or item.decision.status != "active" or not item.evaluated_at <= claimed < item.valid_until:
+        return False
+    owner = "muxxy" if automatic else "person"
+    if item.step.action == "file":
+        return item.step.owner == owner
+    if item.step != _FIRST_CHECK:
+        return False
+    # Legacy filing can check the code and file in a single attempt. Keep a
+    # conditional result only when the policy would allow filing after a bug.
+    row = store.one(conn, item.signature, claimed)
+    check = row.get("check") or {}
+    confirmed = _legacy_bug(check, item.opened_at, claimed)
+    candidate = check if confirmed else {"verdict": rules.BUG, "at": claimed.isoformat()}
+    step = _after_check(item, row, mode, claimed, candidate)
+    if (step.owner, step.action) != (owner, "file"):
+        return False
+    return True if confirmed else None
+
+
 def filing_claim(conn: psycopg.Connection, signature: str, claimed: datetime, *, automatic: bool) -> None:
-    """Bind a legacy filing to the trial episode under the same lock as its successful claim."""
+    """Keep even an unmatched claim: a completed write without an episode must block the switch."""
+    rows = conn.execute(
+        "SELECT record, inputs->>'filing' FROM planner.health_decision WHERE generation=%s AND record->>'signature'=%s",
+        (GENERATION, signature),
+    ).fetchall()
+    # A nil UUID cannot match an episode, which is always a version 5 UUID.
+    episode, permitted = UUID(int=0), False
+    if len(rows) == 1:
+        record, mode = rows[0]
+        item = decision_store._RECORD.validate_python(record)
+        if not item.ambiguous and item.opened_at <= claimed:
+            episode = item.episode
+            permitted = _permission(conn, item, mode, claimed, automatic)
     if not automatic:
         acted(conn, signature, "file", claimed)
-        return
-    rows = conn.execute(
-        "SELECT episode, record->'step'->>'owner', record->'step'->>'action', valid_until "
-        "FROM planner.health_decision WHERE generation=%s AND record->>'signature'=%s "
-        "AND expired_at IS NULL AND evaluated_at <= %s",
-        (GENERATION, signature, claimed),
-    ).fetchall()
-    if len(rows) == 1:
-        episode, owner, action, valid = rows[0]
-        conn.execute(
-            "INSERT INTO planner.health_ask_attempt "
-            "(generation, episode, signature_hash, action, claimed_at, permitted) "
-            "VALUES (%s,%s,%s,'file',%s,%s) ON CONFLICT DO NOTHING",
-            (
-                GENERATION,
-                episode,
-                digest(signature),
-                claimed,
-                owner == "muxxy" and action == "file" and claimed < valid,
-            ),
-        )
+    conn.execute(
+        "INSERT INTO planner.health_ask_attempt "
+        "(generation, episode, signature_hash, action, claimed_at, permitted, manual) "
+        "VALUES (%s,%s,%s,'file',%s,%s,%s) ON CONFLICT DO NOTHING",
+        (GENERATION, episode, digest(signature), claimed, permitted, not automatic),
+    )
 
 
 def filing_finished(
@@ -160,10 +218,14 @@ def filing_finished(
     at: datetime | None = None,
 ) -> None:
     """A retry or a delayed response cannot change the outcome of another attempt."""
+    checked = False
+    if outcome == "filed":
+        row = conn.execute("SELECT assessment FROM planner.health_problem WHERE signature=%s", (signature,)).fetchone()
+        checked = bool(row and _legacy_bug(row[0] or {}, claimed, claimed))
     conn.execute(
-        "UPDATE planner.health_ask_attempt SET finished_at=%s, outcome=%s "
+        "UPDATE planner.health_ask_attempt SET finished_at=%s, outcome=%s, permitted=COALESCE(permitted,%s) "
         "WHERE generation=%s AND signature_hash=%s AND action='file' AND claimed_at=%s AND outcome IS NULL",
-        (at or datetime.now(UTC), outcome, GENERATION, digest(signature), claimed),
+        (at or datetime.now(UTC), outcome, checked, GENERATION, digest(signature), claimed),
     )
 
 
@@ -321,7 +383,8 @@ def _ledger(conn: psycopg.Connection) -> dict[str, dict]:
         rows = cur.execute("SELECT * FROM planner.health_ask_audit WHERE generation=%s", (GENERATION,))
         ledger = {str(row["episode"]): {**row, "attempts": []} for row in rows}
         for attempt in cur.execute(
-            "SELECT episode,signature_hash,action,permitted,claimed_at,finished_at,outcome FROM planner.health_ask_attempt "
+            "SELECT episode,signature_hash,action,manual,permitted,claimed_at,finished_at,outcome "
+            "FROM planner.health_ask_attempt "
             "WHERE generation=%s ORDER BY claimed_at",
             (GENERATION,),
         ):
@@ -385,6 +448,22 @@ def complete(conn: psycopg.Connection, since: datetime, now: datetime) -> bool:
     trial._covered checks the clock and owner coverage. A complete empty list is valid;
     a missing list, an unmatched episode or an unrecorded attempt outcome is not.
     """
+    # A claim and a successful write can both fall between samples, without
+    # ever producing a request. A claim after the last sample must wait for
+    # another sample before the switch, even when the list stayed empty.
+    unsafe = conn.execute(
+        "SELECT 1 FROM planner.health_ask_attempt a "
+        "LEFT JOIN planner.health_ask_audit b USING (generation,episode) "
+        "LEFT JOIN planner.health_followup f USING (generation,episode) "
+        "WHERE a.generation=%s AND a.action='file' "
+        "AND (a.claimed_at >= %s OR a.finished_at >= %s) "
+        "AND (a.finished_at IS NULL OR a.finished_at NOT BETWEEN a.claimed_at AND %s "
+        "OR (a.outcome='filed' AND (a.permitted IS NOT TRUE "
+        "OR a.finished_at >= LEAST(b.recovered_at,b.expired_at,f.expired_at)))) LIMIT 1",
+        (GENERATION, since, since, now),
+    ).fetchone()
+    if unsafe:
+        return False
     ledger = _ledger(conn)
     spans = conn.execute(
         "SELECT started_at,complete,facts FROM planner.health_comparison WHERE generation=%s AND started_at <= %s "
@@ -428,11 +507,13 @@ def _outcome(ask: dict, ledger: dict[str, dict], at: datetime, through: datetime
         and member["status"] == "active"
     )
     avoided = alternative and any(
-        a["permitted"]
+        not a["manual"]
+        and a["permitted"]
         and a["outcome"] == "filed"
         and at <= a["claimed_at"] <= a["finished_at"] <= through
         and (not acted or a["finished_at"] < acted)
         and (not rows[0]["expired_at"] or a["finished_at"] < rows[0]["expired_at"])
+        and (not rows[0]["recovered_at"] or a["finished_at"] < rows[0]["recovered_at"])
         for a in attempts
     )
     return {

@@ -18,7 +18,8 @@ import logging
 from typing import Any
 
 from meta_harness import db
-from meta_harness.planner import assignees, issue_builder, link_changes, splits, store
+from meta_harness.health import authorization
+from meta_harness.planner import assignees, issue_builder, link_changes, remedy_permission, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import TrackerError
@@ -50,6 +51,19 @@ async def split_issue(
 ) -> list[str]:
     """Create the parts (title, body) the held issue `link` splits into. Returns their refs. With failed_task,
     `link` is an issue whose task (that id) failed for being too large for one run."""
+    async with remedy_permission.remedy(link["ref"], goal, failed_task or link.get("task_id")):
+        return await _split(goal, link, parts, tracker, events, who, failed_task)
+
+
+async def _split(
+    goal: dict,
+    link: dict,
+    parts: list[tuple[str, str]],
+    tracker: Any,
+    events: Any,
+    who: str,
+    failed_task: str | None,
+) -> list[str]:
     ref, goal_id = link["ref"], goal["id"]
     short = [f"{title}: needs {' and '.join(lack)}" for title, body in parts if (lack := splits.lacking(body))]
     if short:
@@ -59,7 +73,9 @@ async def split_issue(
     repo, label = link["repo"], goal["label"]
 
     def claim() -> bool:
-        with db.session(autocommit=True) as conn:
+        with db.session() as conn:
+            if permit := authorization.active():
+                permit.require(conn)
             return store.claim_split(conn, goal_id, ref, failed_task)
 
     if link.get("split_into") is not None or not await asyncio.to_thread(claim):
@@ -69,8 +85,14 @@ async def split_issue(
     writer = goal_tracker(tracker, goal)
     created: list[str] = []
     try:
-        if label:
-            await writer.ensure_label(repo, label)
+        if label and await authorization.start(repo, "ensure-label"):
+            try:
+                await writer.ensure_label(repo, label)
+            except TrackerError as err:
+                if not err.retryable:
+                    await authorization.finish(repo, "ensure-label", done=False)
+                raise
+            await authorization.finish(repo, "ensure-label")
         where = getattr(writer, "scheme", "") or ref
         # Each part goes where the original is in the tracker's hierarchy: under its parent, if it has one.
         parent = getattr(await writer.read(ref), "parent", None) or ""
@@ -82,6 +104,7 @@ async def split_issue(
             # earlier parts it waits for as "part N" in the draft, written here as the issues they became, so the
             # tracker holds it until they close and the parts run in order.
             own, named = splits.take_depends(body)
+            await authorization.before()
             checked = await issue_builder.checked(own, where, goal_id, events)
             ordered = splits.with_depends(str(checked), splits.depends_names(named, created))
             # Each part says it came from the goal, and who split it: an operator, or the planner itself. A split cut
@@ -102,7 +125,10 @@ async def split_issue(
                 goal=goal,
                 split_from=ref,
             )
+            await authorization.before()
             await issue_builder.write(draft, writer, events, made)
+        # A late tracker reply can leave a filing receipt without calling made. Release an empty claim too.
+        await authorization.before()
         # The original's own task never starts, so it is assigned here, if it has no assignee.
         if created:
             await assignees.assign_original(goal, writer, ref, events, who)
@@ -126,7 +152,9 @@ async def split_issue(
         told(events, goal_id, ref, created, who)
         raise
     told(events, goal_id, ref, created, who)
+    await authorization.before()
     await splits.announce(writer, ref, created, goal_id=goal_id, by=who)
+    await authorization.before()
     return created
 
 

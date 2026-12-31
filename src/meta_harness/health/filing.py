@@ -789,13 +789,13 @@ def _claim(
         # A pattern across tasks is filed only by a sysadmin's press, for a person to fix: no sweep files one.
         held = conn.execute(
             "UPDATE planner.health_problem SET filing_since = %s WHERE signature = %s "
-            "AND (state = %s OR (state = %s AND (issue_missing_at IS NOT NULL OR (issue_closed_at IS NOT NULL "
+            "AND (state = ANY(%s) OR (state = %s AND (issue_missing_at IS NOT NULL OR (issue_closed_at IS NOT NULL "
             "AND assessment->>'closed' IS NOT NULL AND assessment->>'verdict' <> %s)))) AND (applies OR %s) AND kind = %s "
             "AND (filing_since IS NULL OR filing_since < %s) RETURNING signature",
             (
                 now,
                 signature,
-                rules.SUGGESTED,
+                [rules.FILED, rules.FIXING] if permit.issue_to_check else [rules.SUGGESTED],
                 rules.FILED,
                 rules.BUG,
                 bool(permit.record),
@@ -804,7 +804,8 @@ def _claim(
             ),
         ).fetchone()
         if held:
-            ask_audit.filing_claim(conn, signature, now, automatic=by == AUTOMATIC)
+            if permit.record is None and permit.run_id is None:
+                ask_audit.filing_claim(conn, signature, now, automatic=by == AUTOMATIC)
             return replace(permit, claimed=now)
         row = conn.execute(
             "SELECT state, applies, applies_reason, kind, issue_missing_at FROM planner.health_problem "
@@ -871,6 +872,8 @@ def _record(
     whether the issue was given the label; None when the tracker refused the change, so the next read tries it
     again. told: the summary the issue was given, if any."""
     permit = authorization.active()
+    guarded = bool(permit and (permit.record or permit.rollback))
+    original_issue = permit.rollback.issue if permit and permit.rollback else None
     with db.session() as conn:
         updated = conn.execute(
             "UPDATE planner.health_problem SET state = CASE WHEN state = %s THEN %s ELSE state END, issue_ref = %s, "
@@ -879,7 +882,7 @@ def _record(
             "auto_seen_at = NULL, issue_closed_at = NULL, issue_closed_as = NULL, issue_missing_at = NULL, "
             "issue_read_error = NULL, summary_told = %s, summary_told_at = %s, comment_failed_at = NULL, "
             "issue_labeled = %s, updated_at = now() WHERE signature = %s "
-            "AND (%s OR (filing_since = %s AND issue_ref IS NULL))",
+            "AND (%s OR (filing_since = %s AND issue_ref IS NOT DISTINCT FROM %s))",
             (
                 rules.SUGGESTED,
                 rules.FILED,
@@ -894,13 +897,14 @@ def _record(
                 now if told else None,
                 labeled,
                 signature,
-                not (permit and permit.record),
+                not guarded,
                 now,
+                original_issue,
             ),  # fmt: skip
         )
         if updated.rowcount:
             ask_audit.filing_finished(conn, signature, now, "filed")
-        elif permit and permit.record:
+        elif guarded:
             # The builder kept the receipt; another claim owns the problem now.
             raise authorization.Stale()
 
@@ -991,10 +995,21 @@ async def _file(
     if not permit or problem["signature"] != signature:
         raise authorization.Stale()
     await authorization.before()
-    writer = _writer(tracker, health)
+    if ref := permit.issue_to_check:
+        # A backfilled issue has no episode-specific filing mark. Verify its exact ref without searching for a new one.
+        writer = _by_ref(tracker, ref)
+        try:
+            existing = await writer.read(ref)
+        except (TrackerError, ValueError) as err:
+            raise FilingError(str(err), sent=False) from err
+        if existing.ref != ref or existing.state != "open":
+            raise authorization.Stale()
+        issue = None
+    else:
+        writer = _writer(tracker, health)
+        issue = await _existing(writer, health, problem)
     summary = str(problem.get("summary") or "") or None
     labeled = store.labeled(problem["row"])
-    issue = await _existing(writer, health, problem)
     if issue and permit.record:
         # Let the builder reconcile a lost create by its filing mark, without undoing a label edit.
         # An otherwise matching issue prevents a duplicate but does not prove repair lineage.

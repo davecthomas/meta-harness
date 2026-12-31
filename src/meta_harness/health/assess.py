@@ -17,8 +17,9 @@ Self-healing system goal left the problem's issue out since (store.plan_left_out
 A problem that is logged again after a plan left its issue out is checked again whatever its kept verdict, once for
 each leave-out (filing.back_from_left_out): a bug has its issue written again and taken back into the goal.
 
-Once decisions are live, only Muxxy's assessment can pay for a check. An inconclusive check waits for new
-evidence. A confirmed return after deployment needs its own check. Filing and reopening cannot buy one.
+Once decisions are live, only Muxxy's assessment can pay for a check. A linked issue needs a verdict for its
+own episode. An inconclusive check waits for new evidence. A confirmed return after deployment needs its own
+check. Filing and reopening cannot buy one.
 
 What the call reads is built by code, each part fenced and labeled as untrusted data: the facts and the newest
 messages scrubbed (filing.scrub) but not masked, the week's messages folded into shapes with their counts
@@ -486,6 +487,11 @@ async def checked(
         if permit.action == "file" and permit.record.step.action == "file" and kept and kept.bug:
             return kept, False
         if permit.action != "assess" or (permit.record.step.owner, permit.record.step.claim) != ("muxxy", "assess"):
+            raise authorization.Stale()
+        if permit.record.issue and (not permit.claimed or row["issue_ref"] != permit.record.issue):
+            raise authorization.Stale()
+        if permit.record.step == decisions.CHECK_ISSUE and kept:
+            # A later sweep may still see the original decision before it sees this check's result.
             raise authorization.Stale()
         if permit.record.step == decisions.REASSESS and (not kept or kept.bug):
             raise authorization.Stale()

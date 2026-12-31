@@ -43,6 +43,7 @@ def ready(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator
     conn.execute(
         "TRUNCATE planner.health_problem, planner.health_decision, planner.health_transition, planner.health_notice, "
         "planner.health_comparison, planner.health_filed_receipt, planner.health_repair_issue, planner.health_switch, "
+        "planner.health_ask_audit, planner.health_ask_attempt, planner.health_followup, "
         "planner.health_repair_task, planner.health_tracker_step, planner.health_repair_review, "
         "planner.filing, planner.goal, tasks.task, events.event CASCADE"
     )
@@ -230,17 +231,17 @@ def test_a_reviewed_unrelated_filing_keeps_its_ordinary_pickup_action(
     clock.now.return_value = NOW
     monkeypatch.setattr(switch, "datetime", clock)
     ready.execute("INSERT INTO planner.filing (key,repo,ref) VALUES ('system-health:old','test/repo','VL-2')")
-    first = switch.inspect(ready)
+    first = switch.inspect(ready, now=NOW)
     with pytest.raises(errors.NotNow):
         switch.resolve(ready, first.digest(), "issue:VL-2", "nonexistent", "pat")
     switch.resolve(ready, first.digest(), "issue:VL-2", None, "pat")
-    plan = switch.inspect(ready)
+    plan = switch.inspect(ready, now=NOW)
     assert plan.digest() != first.digest()
     with pytest.raises(errors.NotNow):
         switch.resolve(ready, first.digest(), "issue:VL-2", "scope", "pat")
     run = uuid4()
     preview.prepare(ready, plan, run, plan.digest(), "pat", NOW)
-    switch.apply(ready, run, "pat")
+    switch.apply(ready, run, "pat", now=NOW)
     assert filings._repairs(["VL-1", "VL-2"]) == {"VL-1"}
 
 

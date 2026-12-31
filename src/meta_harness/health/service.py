@@ -1,7 +1,7 @@
 """One planner pass for deadlines and evidence. It reads local snapshots, never remote systems.
 
-The comparison and live paths have the same input and decision. A generation that is not live
-cannot enqueue a change. No evaluation calls a model, edits an issue or starts work.
+The comparison and live paths have the same input and decision. After rollback only safety
+changes remain live here. No evaluation calls a model, edits an issue or starts work.
 """
 
 import asyncio
@@ -14,6 +14,7 @@ from pydantic_core import to_jsonable_python
 
 from meta_harness import db, passes
 from meta_harness.health import (
+    continuity,
     decision_store,
     decisions,
     delivery,
@@ -46,6 +47,8 @@ class Inputs:
     complete: bool
     routes: dict[str, tuple[policy.RouteEvidence, policy.RouteEvidence]] = field(default_factory=dict)
     route_signatures: dict[str, str] = field(default_factory=dict)
+    route_warnings: dict[str, datetime] = field(default_factory=dict)
+    source_spans: continuity.Sources = field(default_factory=continuity.Sources)
 
 
 def _signal(
@@ -122,6 +125,8 @@ def evaluate(
         signature = inputs.route_signatures.get(route, "")
         row = inputs.rows.get(signature, {})
         warning = reading.at({"time_utc": row.get("last_seen")})
+        if summary := inputs.route_warnings.get(route):
+            warning = max(summary, warning or summary)
         answer, confirmed, eligible = route_decisions.evaluate(recent, settled, prior, now, limits, warning=warning)
         if not answer:
             continue
@@ -170,6 +175,7 @@ def covered(inputs: Inputs, records: list[Record], now: datetime) -> bool:
     """Neither a replay nor a live pass can advance across a gap in the evidence."""
     return (
         inputs.complete
+        and inputs.source_spans.continuous
         and inputs.delivery_ok
         and inputs.reader_at is not None
         and now - timedelta(minutes=5) <= inputs.reader_at <= now
@@ -195,11 +201,17 @@ def commit(
         if record == prior:
             continue
         decision_store.save(
-            conn, record, replay_inputs(record, inputs, lines, mode), prior, live=generation.live == GENERATION
+            conn,
+            record,
+            replay_inputs(record, inputs, lines, mode),
+            prior,
+            live=generation.live == GENERATION,
+            safety_only=generation.rolled_back,
         )
     complete = covered(inputs, records, now)
     fix_feed.observe(conn, inputs, records, now)
     if generation.live == "legacy":
+        continuity.save(conn, inputs.source_spans)
         comparison.observe(conn, inputs, records, previous, now, complete, mode=mode)
     decision_store.finish(
         conn, now, inputs.reader_at, inputs.delivery_ok, complete, trial_policy=trial.version(lines, mode)

@@ -53,6 +53,7 @@ class Permit:
     run_id: UUID | None = None
     manual: bool = False
     legacy_link: Record | None = None
+    rollback: selection.Rollback | None = None
 
     @property
     def filing_key(self) -> str:
@@ -60,11 +61,69 @@ class Permit:
         suffix = f":{self.record.episode}" if self.record else ""
         return f"{PREFIX}{self.signature}{suffix}"
 
+    @property
+    def issue_to_check(self) -> str | None:
+        """The filing pass may check an existing issue, but never a deployment's regression."""
+        if self.action == "assess" and self.record and self.verification is None:
+            return self.record.issue
+        return None
+
     def matches(self, check: dict[str, Any] | None) -> bool:
         """A signature can outlive its episode and can name more than one scope."""
         if not self.record:
             return True
         return decisions.matches(check, self.record.key, self.record.episode)
+
+    def _rollback(
+        self, conn: psycopg.Connection, generation: decision_store.Generation, *, initial: dict[str, Any] | None = None
+    ) -> None:
+        """Recheck the live legacy policy, never the parallel decision used for repair links."""
+        from meta_harness.health import filing, store
+
+        if not self.run_id or not generation.switched_at:
+            raise Stale()
+        if self.action != "summary" and (
+            not self.config or self.config != settings.current() or filing.refusal(self.config)
+        ):
+            raise Stale()
+        if self.action == "retry":
+            if not self.legacy_link:
+                raise Stale()
+            linked = decision_store.locked(conn, [self.legacy_link.key])
+            if (
+                not linked
+                or linked[0].episode != self.legacy_link.episode
+                or linked[0].signature != self.signature
+                or linked[0].issue != self.legacy_link.issue
+                or not replay_guard.legacy_repair(conn, linked[0], generation, manual=self.manual)
+            ):
+                raise Stale()
+            return
+        if not self.manual and not replay_guard.legacy(conn, self.signature, generation):
+            raise Stale()
+        now = datetime.now(UTC)
+        rows = [initial] if initial else store.locked_problems(conn, [self.signature], now)
+        if not rows:
+            raise Stale()
+        (row,) = rows
+        if self.action == "summary":
+            if not store.applying(row) or not store.summarized(row):
+                raise Stale()
+            return
+        if not self.rollback or not self.rollback.allows(self.run_id, row, self.action):
+            raise Stale()
+        if self.action == "file":
+            if initial is None and (not self.claimed or row["filing_since"] != self.claimed):
+                raise Stale()
+            if not self.manual and (
+                not self.config
+                or self.config.file_issues != filing.AUTOMATIC
+                or row["state"] != rules.SUGGESTED
+                or row["priority"] != rules.HIGH
+                or store.pattern(row)
+                or row["last_seen"] < filing._deployed(conn, now)
+            ):
+                raise Stale()
 
     def require(self, conn: psycopg.Connection) -> None:
         """Check the same selection, the live settings and the current holds before a side effect."""
@@ -76,23 +135,8 @@ class Permit:
         if not self.record:
             if generation.live != "legacy":
                 raise Stale()
-            if self.action == "retry" and not replay_guard.unguarded(generation):
-                if not self.legacy_link:
-                    raise Stale()
-                linked = decision_store.locked(conn, [self.legacy_link.key])
-                if (
-                    not linked
-                    or linked[0].episode != self.legacy_link.episode
-                    or linked[0].signature != self.signature
-                    or linked[0].issue != self.legacy_link.issue
-                    or not replay_guard.legacy_repair(conn, linked[0], generation, manual=self.manual)
-                ):
-                    raise Stale()
-                if self.config != settings.current() or not self.config or filing.refusal(self.config):
-                    raise Stale()
-                return
-            if not self.manual and not replay_guard.legacy(conn, self.signature, generation):
-                raise Stale()
+            if not replay_guard.unguarded(generation):
+                self._rollback(conn, generation)
             return
         if generation.live != GENERATION:
             raise Stale()
@@ -146,16 +190,17 @@ class Permit:
             # A backfilled retry already has a generation on its verified repair link.
             if check.get("generation", GENERATION if self.action == "retry" else None) != GENERATION:
                 raise Stale()
-        if self.action == "send":
+        if self.action == "send" or self.issue_to_check:
             if not current.issue or row.get("issue_missing_at") or row.get("issue_closed_at") or store.pattern(row):
-                raise Stale()
-            if (current.step.owner, current.step.action) != ("person", "send"):
                 raise Stale()
             if not conn.execute(
                 "SELECT 1 FROM planner.health_repair_issue WHERE generation=%s AND scoped_key=%s "
-                "AND episode=%s AND ref=%s AND policy_version=%s",
-                (GENERATION, current.key, current.episode, current.issue, current.decision.version),
+                "AND episode=%s AND ref=%s AND policy_version=%s AND revision<=%s",
+                (GENERATION, current.key, current.episode, current.issue, current.decision.version, current.revision),
             ).fetchone():
+                raise Stale()
+        if self.action == "send":
+            if (current.step.owner, current.step.action) != ("person", "send"):
                 raise Stale()
             return
         if not store.labeled(row) or row.get("issue_missing_at"):
@@ -170,7 +215,19 @@ class Permit:
                 raise Stale()
             return
         if self.action in ("assess", "file"):
-            if row["state"] != rules.SUGGESTED or row["goal_id"] or row["last_seen"] < filing._deployed(conn, now):
+            if row["last_seen"] < filing._deployed(conn, now):
+                raise Stale()
+            if self.issue_to_check:
+                store.held(conn, [row])
+                if (
+                    current.step not in (decisions.CHECK_ISSUE, decisions.REASSESS)
+                    or row["state"] not in (rules.FILED, rules.FIXING)
+                    or row["deployed_at"]
+                    or row["issue_held_by"]
+                ):
+                    raise Stale()
+                return
+            if current.issue or row["state"] != rules.SUGGESTED or row["goal_id"]:
                 raise Stale()
             if self.action == "file":
                 expected = filing.ASK if current.step.owner == "person" else filing.AUTOMATIC
@@ -221,9 +278,25 @@ def claim(
         except errors.NotNow as err:
             raise Stale() from err
     if generation.live == "legacy" and not expected:
-        permit = Permit(signature, action, None, run_id=generation.run_id, manual=manual)
-        permit.require(conn)
-        if generation.run_id and action == "file":
+        from meta_harness.health import store
+
+        if replay_guard.unguarded(generation):
+            return Permit(signature, action, None, manual=manual)
+        if not generation.run_id or not (rows := store.locked_problems(conn, [signature], datetime.now(UTC))):
+            raise Stale()
+        if action != "summary" and not config:
+            config = settings.current()
+        permit = Permit(
+            signature,
+            action,
+            None,
+            config,
+            run_id=generation.run_id,
+            manual=manual,
+            rollback=selection.Rollback.of(generation.run_id, rows[0]),
+        )
+        permit._rollback(conn, generation, initial=rows[0])
+        if action == "file":
             # Save the identity of every new part even after rollback. A missing mapping cannot start a fix.
             matches = [r for r in decision_store.load(conn).values() if r.signature == signature]
             if len(matches) == 1 and not matches[0].ambiguous:
@@ -479,6 +552,33 @@ def checked(request: Pending, confirmed: bool) -> bool:
         return warn
 
 
+def _rollback_step(conn: psycopg.Connection, permit: Permit, target: str, step: str) -> None:
+    """The legacy issue builder keeps its own receipts. Check what this permit may write before it does."""
+    from meta_harness.health import store
+
+    selected = permit.rollback
+    if not selected or permit.action == "summary":
+        raise Stale()
+    if permit.action == "file":
+        if step == "create" and target.split(":part ", 1)[0] != permit.filing_key:
+            raise Stale()
+        if step == "ensure-label" and (not permit.config or target != permit.config.repo):
+            raise Stale()
+        if step == "create" and not permit.manual:
+            check = store.checked(store._row(conn, permit.signature))
+            if not check or check["verdict"] != rules.BUG:
+                raise Stale()
+        return
+    if target != selected.issue or step in ("create", "ensure-label", "move", "assign", "goal-assign"):
+        raise Stale()
+    if step == "label" and not store.labeled(store._row(conn, permit.signature)):
+        raise Stale()
+    if step.startswith("return:"):
+        left = selected.choices["plan_left_out"]
+        if permit.action != "send" or not left or step != f"return:{left.get('goal_id')}:0":
+            raise Stale()
+
+
 def _reserve(permit: Permit, target: str, step: str, marker: str = "") -> bool:
     from meta_harness.health import store
 
@@ -486,8 +586,10 @@ def _reserve(permit: Permit, target: str, step: str, marker: str = "") -> bool:
         raise Stale()
     with db.session() as conn:
         permit.require(conn)
-        record = permit.record
+        record = permit.record or (permit.legacy_link if permit.action == "retry" else None)
         if not record:
+            if permit.run_id:
+                _rollback_step(conn, permit, target, step)
             return True
         if step in ("move", "assign", "goal-assign"):
             if (
@@ -513,6 +615,9 @@ def _reserve(permit: Permit, target: str, step: str, marker: str = "") -> bool:
                 raise Stale()
         elif step == "unlabel" and permit.action != "regress":
             raise Stale()
+        if not permit.record:
+            # Rollback retries use the same repair links but keep the legacy builder's receipts.
+            return True
         # A different comment body, revision or deployment cannot bypass an unanswered request.
         # Returning an issue holds its own reservation across its nested pick-up move.
         if (
