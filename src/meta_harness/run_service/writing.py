@@ -15,8 +15,11 @@ Each text is cleaned by one skill, chosen by who reads it (`skill_for`):
        skills are locked) and, for the writing skill, the scan's report.
     3. The result is kept when it lost no heading, link, code span, code block, number, name or line Muxxy
        reads back of the original (`kept_parts`), nor, in an engineer's text, a name of code or a path, and,
-       for the writing skill, has fewer findings than before. With findings left, or after a failed call, the
-       pass tries once more.
+       for the writing skill, has fewer findings than before. With findings left, a second round rewrites the
+       better text with what is left (`TRIES`). `ai.ask`'s check rejects a rewrite that is no use at all: it is
+       empty, lost a part, or has no fewer findings than the text the round began with. It is then asked for again
+       in the same round, with what was wrong. No ask starts once `SECOND_TRY_BY` has passed. The best text is
+       kept, however a round ends. A call that fails before the model answers is made once more.
     4. The last step, by who reads the text (`_last_step`). An operator's text has each sentence that still
        breaks the rule for Muxxy's own pages left out (`said.checked`): those pages show no internals. The
        outcome counts them apart from a rewrite (`Outcome.left_out`). An engineer's text keeps every sentence.
@@ -66,9 +69,10 @@ REWRITE_SECONDS = 45
 # texts not yet done are posted as they were.
 PASS_SECONDS = 70
 
-# How often the pass asks for a rewrite of one text, and how long after the first ask a second may still start.
+# How many rounds the pass gives one text, and how many seconds after its first ask another may still start: a later one
+# could not finish inside the post's own limit.
 TRIES = 2
-SECOND_TRY_BY = 30
+SECOND_TRY_BY = PASS_SECONDS - REWRITE_SECONDS
 # Who reads a text, which decides the skill that cleans it.
 ENGINEER, OPERATOR = "engineer", "operator"
 
@@ -89,7 +93,8 @@ class Outcome:
     """What the pass did with one text. `text` is what to post: the rewrite when it was kept, else the original."""
 
     text: str
-    # Findings the scanner decided in the original, and in the rewrite when one was made.
+    # Findings the scanner decided in the original, and, once a rewrite was made, in the text the pass kept: the best
+    # rewrite, or the original when none was better.
     findings: int = 0
     findings_after: int | None = None
     categories: dict[str, int] = field(default_factory=dict)
@@ -550,12 +555,19 @@ async def rewrite(
     hits: list[dict[str, Any]],
     transport: httpx.AsyncBaseTransport | None = None,
     *,
+    check: ai.Check,
+    again_within: float,
     maybe: list[dict[str, Any]] | None = None,
     reader: str = ENGINEER,
     short: bool = False,
-) -> tuple[str, str]:
+) -> str:
     """One model call that runs the text's skill on it. hits, maybe: the scan's findings and candidates, for the
-    writing skill. Returns (the text as the skill left it, what the call cost)."""
+    writing skill. check, again_within: what makes a rewrite one the pass can use, and for how many seconds a rejected
+    one may be asked for again (ai.ask). Returns the text as the skill left it.
+
+    Raises:
+        WritingError: The call failed, or the check rejected every rewrite. It then says what was wrong with the last.
+    """
     config = settings()
     try:
         answer = await ai.ask(
@@ -569,13 +581,22 @@ async def rewrite(
             transport=transport,
             timeout=REWRITE_SECONDS,
             purpose=SPEND,
+            check=check,
+            again_within=again_within,
         )
+    except ai.UnusableAnswer as err:
+        raise WritingError(err.wrong) from err
     except errors.MuxxyError as err:
         raise WritingError(str(err)) from err
-    written = str(answer.data.get("text") or "").strip()
+    written = _written(answer.data)
     if not written:
         raise WritingError("the model wrote nothing")
-    return written, answer.usd
+    return written
+
+
+def _written(data: dict[str, Any]) -> str:
+    """The rewrite in a model's answer."""
+    return str(data.get("text") or "").strip()
 
 
 def _last_step(outcome: Outcome, original: str, reader: str) -> Outcome:
@@ -646,6 +667,12 @@ async def check(
     return _last_step(await _rewritten(text, transport, reader, short), text, reader)
 
 
+def _still_has(left: list[dict[str, Any]]) -> str:
+    """What a rewrite did not clear: which findings, so a record shows them and the model is told what to clear."""
+    named = ", ".join(dict.fromkeys(str(hit.get("match"))[:40] for hit in left[:3]))
+    return f"the rewrite still has {len(left)} of the scanner's findings ({named})"
+
+
 async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, reader: str, short: bool) -> Outcome:
     """The text after its skill, before the last step."""
     outcome = Outcome(text=text)
@@ -671,35 +698,63 @@ async def _rewritten(text: str, transport: httpx.AsyncBaseTransport | None, read
             outcome.reason = "the daily limit for rewrites is spent, so the text was not rewritten"
             return outcome
         outcome.model = f"{config['engine']}:{config['model']}"
-        started, cost, best, left = time.monotonic(), Decimal(0), text, hits
-        for attempt in range(TRIES):
-            # A second try starts only while there is time to finish it inside the post's own limit.
-            if attempt and time.monotonic() - started > SECOND_TRY_BY:
-                break
-            try:
-                written, usd = await rewrite(best, left, transport, maybe=maybe, reader=reader, short=short)
-            except WritingError as err:
-                outcome.reason = str(err)
-                continue
-            outcome.rewritten, cost = True, cost + Decimal(usd or "0")
+        # The best text so far with its findings, those of the last rewrite scanned, whether the model has answered, and
+        # the rewrite the check last let through.
+        best, left, after, answered, passed = text, hits, [], False, None
+
+        async def unusable(data: dict[str, Any]) -> str | None:
+            """Why a rewrite is no use at all (ai.Check), or None. One with fewer findings is of use, clean or not."""
+            nonlocal after, answered, passed
+            answered = True
+            written = _written(data)
+            if not written:
+                return "the model wrote nothing"
+            outcome.rewritten = True
             if reason := lost(text, written, reader):
-                outcome.reason = reason
-                continue
-            if not checks:
-                best, outcome.reason = written, ""
-                break
-            after = await asyncio.to_thread(findings, written, source)
-            outcome.findings_after = len(after)
-            if len(after) < len(left):
-                # Fewer findings and nothing lost is a better text, whether or not it is a clean one yet.
-                best, left, maybe = written, after, []
-            if not after:
-                outcome.reason = ""
-                break
-            # Which ones, so a record shows what the model could not clear.
-            named = ", ".join(dict.fromkeys(str(hit.get("match"))[:40] for hit in after[:3]))
-            outcome.reason = f"the rewrite still has {len(after)} of the scanner's findings ({named})"
-        outcome.usd_cost = str(cost)
+                return reason
+            if checks:
+                after = await asyncio.to_thread(findings, written, source)
+                if len(after) >= len(left):
+                    return _still_has(after)
+            passed = written
+            return None
+
+        started = time.monotonic()
+        with spend.counted() as tries:
+            for _ in range(TRIES):
+                within = SECOND_TRY_BY - (time.monotonic() - started)
+                if within < 0:
+                    break
+                try:
+                    written = await rewrite(
+                        best,
+                        left,
+                        transport,
+                        check=unusable,
+                        again_within=within,
+                        maybe=maybe,
+                        reader=reader,
+                        short=short,
+                    )
+                    if written != passed:
+                        # Only a rewrite the check let through is kept. `ai.ask` runs the check on every answer.
+                        raise WritingError("the rewrite was not checked")
+                    best = written
+                except WritingError as err:
+                    # A kept rewrite's reason says what that text still has, then what the later try did.
+                    outcome.reason = f"{_still_has(left)}, and the next try failed: {err}" if best != text else str(err)
+                    if answered:
+                        # `ai.ask` did the asking again. Only a call that failed before any answer is made again.
+                        break
+                    continue
+                left, maybe = after, []
+                outcome.reason = _still_has(left) if left else ""
+                if not left:
+                    break
+        if checks and outcome.rewritten:
+            outcome.findings_after = len(left)
+        # What every answer cost, whether or not the call then failed.
+        outcome.usd_cost = str(sum((tried.usd for tried in tries if tried.status == spend.ANSWERED), Decimal(0)))
         if best != text:
             outcome.before, outcome.text, outcome.kept = text, best, True
     except WritingError as err:

@@ -2,12 +2,14 @@
 
 import asyncio
 import json
+from collections.abc import Callable
+from unittest.mock import Mock
 
 import httpx
 import pytest
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import prompts
+from meta_harness import ai, prompts
 from meta_harness import said, skill_chain
 from meta_harness.config import skills
 from meta_harness.config import store as config_store
@@ -58,6 +60,33 @@ def _gateway(answer: str | dict | None, status: int = 200, asked: list | None = 
         return httpx.Response(200, json={"finish_reason": "complete", "data": data, "usd_cost": "0.002"})
 
     return httpx.MockTransport(handler)
+
+
+def _in_turn(
+    *answers: str | int, asked: list[dict] | None = None, each: Callable[[], None] = lambda: None
+) -> httpx.MockTransport:
+    """A HTTP Gateway that gives these answers one after another: a rewrite, or the status of a call that fails. asked:
+    what each request asked. each: called at each request, such as to move a test's clock."""
+    left = iter(answers)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if asked is not None:
+            asked.append(json.loads(request.content))
+        each()
+        answer = next(left)
+        if isinstance(answer, int):
+            return httpx.Response(answer, json={"error": "provider_error"})
+        done = {"finish_reason": "complete", "data": {"text": answer}, "usd_cost": "0.002"}
+        return httpx.Response(200, json=done)
+
+    return httpx.MockTransport(handler)
+
+
+# Rewrites of SLOPPY, which has three findings: one with two of them left, one with one left, and one with none left that
+# lost a code span.
+BETTER = SLOPPY.replace("robust and ", "")
+BEST = BETTER.replace("seamless ", "")
+LOST = PLAIN.replace("`save()`", "the save function")
 
 
 def test_the_shipped_scanner_decides_findings_in_sloppy_text_and_none_in_plain_text():
@@ -140,12 +169,138 @@ async def test_a_rewrite_that_fails_its_checks_is_dropped_and_the_original_is_po
 
 async def test_a_rewrite_with_fewer_findings_is_kept_and_says_what_it_still_has():
     asked: list = []
-    better = SLOPPY.replace("robust and ", "")
 
-    outcome = await writing.check(SLOPPY, _gateway(better, asked=asked))
+    outcome = await writing.check(SLOPPY, _in_turn(BETTER, BEST, asked=asked))
 
-    assert outcome.kept and outcome.text == better.strip() and "still has" in outcome.reason
+    assert outcome.kept and outcome.text == BEST.strip() and "still has" in outcome.reason
     assert len(asked) == writing.TRIES, "a rewrite with findings left gets one more try"
+
+
+async def test_a_rewrite_with_fewer_findings_goes_to_the_next_round_with_what_is_left() -> None:
+    """It is of use, so its call does not ask again: the next one asks for the better text's own findings."""
+    asked: list[dict] = []
+
+    outcome = await writing.check(SLOPPY, _in_turn(BETTER, PLAIN, asked=asked))
+
+    first, second = asked
+    left = writing.findings(BETTER.strip())
+    assert [hit["match"] for hit in left] == ["rich tapestry", "seamless"]
+    assert second["prompt"] == writing._prompt(BETTER.strip(), left).text != first["prompt"]
+    assert "cache" not in second, "another request than the first, which no kept answer can match"
+    assert outcome.kept and outcome.text == PLAIN.strip() and (outcome.reason, outcome.findings_after) == ("", 0)
+    assert outcome.usd_cost == "0.004", "both rounds"
+
+
+@pytest.mark.parametrize(
+    ("reader", "rejected", "told"),
+    [
+        (
+            writing.ENGINEER,
+            SLOPPY,
+            "- the rewrite still has 3 of the scanner's findings (rich tapestry, robust, seamless)",
+        ),
+        (writing.ENGINEER, LOST, "- the rewrite lost a code span: `save()`"),
+        (writing.ENGINEER, " ", "- the model wrote nothing"),
+        # An operator's text has no scan, and the two other rules hold.
+        (writing.OPERATOR, LOST, "- the rewrite lost a code span: `save()`"),
+        (writing.OPERATOR, "", "- the model wrote nothing"),
+    ],
+    ids=["no fewer findings", "lost a part", "empty", "operator's lost a part", "operator's empty"],
+)
+async def test_a_rewrite_the_pass_cannot_use_is_asked_for_again_past_the_cache_with_what_was_wrong(
+    reader: str, rejected: str, told: str
+) -> None:
+    """The pass once sent the identical request again, which the gateway answers from its cache for an hour."""
+    asked: list[dict] = []
+
+    outcome = await writing.check(SLOPPY, _in_turn(rejected, PLAIN, asked=asked), reader=reader)
+
+    first, second = asked
+    assert "cache" not in first and second["cache"] == "bypass"
+    assert second["prompt"].startswith(first["prompt"]) and told in second["prompt"]
+    assert outcome.kept and outcome.text == PLAIN.strip() and outcome.reason == ""
+    assert outcome.usd_cost == "0.004", "both asks"
+
+
+@pytest.mark.parametrize(
+    ("answers", "text", "reason", "usd"),
+    [
+        # Two rounds that each cleared something, the first after a rewrite of no use.
+        ((LOST, BETTER, BEST), BEST.strip(), "still has 1", "0.006"),
+        # A round that gives no rewrite of use is the last, and the text it began with stays.
+        ((LOST, "", LOST), SLOPPY, "lost a code span", "0.006"),
+        (("", "", ""), SLOPPY, "wrote nothing", "0.006"),
+        ((SLOPPY, SLOPPY, SLOPPY), SLOPPY, "still has 3", "0.006"),
+        ((BETTER, LOST, "", LOST), BETTER.strip(), "lost a code span", "0.008"),
+        ((BETTER, SLOPPY, SLOPPY, BETTER), BETTER.strip(), "still has 2", "0.008"),
+        ((BETTER, SLOPPY, SLOPPY, SLOPPY), BETTER.strip(), "the next try failed: the rewrite still has 3", "0.008"),
+        # A later request that fails by itself takes neither the rewrite before it nor its cost: the next round's
+        # first one, and a repeat inside a round.
+        ((BETTER, 502), BETTER.strip(), "answered 502", "0.002"),
+        ((LOST, 502), SLOPPY, "answered 502", "0.002"),
+        ((BETTER, LOST, 502), BETTER.strip(), "answered 502", "0.004"),
+    ],
+)
+async def test_the_best_rewrite_that_lost_nothing_is_posted_however_the_rounds_end(
+    answers: tuple[str | int, ...], text: str, reason: str, usd: str
+) -> None:
+    asked: list[dict] = []
+
+    outcome = await writing.check(SLOPPY, _in_turn(*answers, asked=asked))
+
+    assert len(asked) == len(answers)
+    assert outcome.text == text and reason in outcome.reason and outcome.usd_cost == usd
+    assert outcome.kept == (text != SLOPPY) and outcome.before == (SLOPPY if outcome.kept else "")
+    assert outcome.rewritten == any(isinstance(answer, str) and answer for answer in answers)
+    assert outcome.findings_after == (len(writing.findings(text)) if outcome.rewritten else None), "of the text kept"
+    if outcome.kept:
+        assert outcome.reason.startswith(writing._still_has(writing.findings(text))), "what the kept text still has"
+
+
+async def test_a_spend_limit_reached_after_a_better_rewrite_keeps_that_rewrite_and_its_cost(monkeypatch) -> None:
+    from meta_harness import spend, work
+
+    stored = config_store.current_document
+    capped = {"writing_pass_day_usd": "1.50"}
+    monkeypatch.setattr(config_store, "current_document", lambda kind: capped if kind == "advanced" else stored(kind))
+    spend.record(work.current(), writing.SPEND, "1.499")
+    asked: list[dict] = []
+
+    outcome = await writing.check(SLOPPY, _in_turn(BETTER, PLAIN, asked=asked))
+
+    assert len(asked) == 1 and "The spend limit on the writing pass is reached" in outcome.reason
+    assert outcome.kept and outcome.text == BETTER.strip() and outcome.usd_cost == "0.002"
+
+
+@pytest.mark.parametrize(
+    ("given", "reason"),
+    [("A rewrite that no check saw.", "the rewrite was not checked"), ("", "the model wrote nothing")],
+    ids=["a text", "nothing"],
+)
+async def test_a_rewrite_its_check_never_saw_is_not_kept(monkeypatch, given: str, reason: str) -> None:
+    """A stand-in for the model that ran no check once had its empty answer posted in place of the text."""
+
+    async def unchecked(*args, **kwargs) -> ai.Answer:
+        return ai.Answer(data={"text": given}, model="claude:m", usd="0", raw={})
+
+    monkeypatch.setattr(ai, "ask", unchecked)
+
+    outcome = await writing.check(SLOPPY)
+
+    assert outcome.text == SLOPPY and not outcome.kept and outcome.reason == reason
+
+
+async def test_a_rewrite_the_scanner_cannot_read_ends_the_call_and_the_text_goes_out_as_written(monkeypatch) -> None:
+    def broken(text: str, source: str | None = None) -> list[dict]:
+        raise writing.WritingError("the scanner did not run")
+
+    monkeypatch.setattr(writing, "findings", broken)
+    asked: list[dict] = []
+
+    outcome = await writing.check(SLOPPY, _in_turn(PLAIN, PLAIN, asked=asked))
+
+    assert len(asked) == 1 and outcome.text == SLOPPY and not outcome.kept
+    assert outcome.reason == "the scanner did not run"
 
 
 def test_a_long_sentence_finding_quotes_its_sentence_to_the_model_that_rewrites_it():
@@ -583,6 +738,37 @@ async def test_a_failed_call_is_tried_once_more_and_the_second_answer_is_kept():
     outcome = await writing.check(SLOPPY, httpx.MockTransport(handler))
 
     assert outcome.kept and outcome.text == PLAIN.strip() and answers == []
+
+
+@pytest.mark.parametrize(
+    ("answers", "each_takes", "requests", "text"),
+    [
+        # A call that failed before the model answered is made once more, and only once.
+        ((502, PLAIN), 1, 2, PLAIN.strip()),
+        ((502, 502, PLAIN), 1, 2, SLOPPY),
+        # No request starts once SECOND_TRY_BY has passed since the first, whichever call sends it.
+        ((502, PLAIN), 31, 1, SLOPPY),
+        ((BETTER, PLAIN), 31, 1, BETTER.strip()),
+        # The second round has what is left of that time, for its first request and for each repeat.
+        ((502, LOST, PLAIN), 20, 2, SLOPPY),
+        ((BETTER, LOST, PLAIN), 16, 2, BETTER.strip()),
+    ],
+)
+async def test_another_request_starts_only_while_there_is_time_to_finish_it(
+    monkeypatch, answers: tuple[str | int, ...], each_takes: int, requests: int, text: str
+) -> None:
+    now = [1000.0]
+    clock = Mock(monotonic=lambda: now[0])
+    monkeypatch.setattr(writing, "time", clock)
+    monkeypatch.setattr(ai, "time", clock)
+    asked: list[dict] = []
+
+    def later() -> None:
+        now[0] += each_takes
+
+    outcome = await writing.check(SLOPPY, _in_turn(*answers, asked=asked, each=later))
+
+    assert len(asked) == requests and outcome.text == text
 
 
 def test_a_text_says_who_reads_it_and_the_console_is_an_operators():

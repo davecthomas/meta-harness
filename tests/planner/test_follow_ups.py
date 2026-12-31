@@ -652,7 +652,7 @@ def test_each_finding_comes_through_the_writing_pass_whole_with_its_file_and_lin
     from meta_harness.run_service import writing
 
     async def as_asked(text, *args, **kwargs):
-        return text, "0"
+        return text
 
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "key")
@@ -680,7 +680,7 @@ def test_the_filed_issue_keeps_each_finding_whole_and_ends_with_its_checks_and_p
     from meta_harness.run_service import writing
 
     async def as_asked(text, *args, **kwargs):
-        return text, "0"
+        return text
 
     async def prepared(text, where, kind, source, provenance=None):
         return await outbound.prepare(text, outbound.Context(outbound.destination_of(where), kind, source, provenance))

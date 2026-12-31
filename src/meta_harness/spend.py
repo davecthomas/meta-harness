@@ -390,6 +390,22 @@ def records(event_type: str) -> Callable[[Callable[..., Any]], Callable[..., Any
     return wrap
 
 
+# The tries recorded so far inside `counted`, or None outside it.
+_counted: ContextVar[list[Try] | None] = ContextVar("mh_counted", default=None)
+
+
+@contextmanager
+def counted() -> Iterator[list[Try]]:
+    """The tries of the model calls made inside, each added as it is recorded. For code that records what its calls cost
+    however they end: a call that fails after the model answered gives no `ai.Answer` to read the cost from."""
+    tries: list[Try] = []
+    token = _counted.set(tries)
+    try:
+        yield tries
+    finally:
+        _counted.reset(token)
+
+
 def workflow(job: str) -> str:
     """What a model call names as its workflow to the gateway, which its cost record keeps: the event its cost is
     recorded on, as "recorded:<event type>", or else the job it is made for."""
@@ -418,21 +434,22 @@ def record(
     page are short by it."""
     cost = amount(usd)
     try:
-        ledger.add(
-            Try(
-                purpose=purpose,
-                payer=work.payer,
-                model=model,
-                usd=cost,
-                prompts=tuple(used or ()),
-                status=status,
-                call=call or CallProvenance(),
-                event=_recorded_on.get(),
-                goal_id=work.goal_id,
-                task_id=work.task_id,
-                repo=work.repo,
-            )
+        tried = Try(
+            purpose=purpose,
+            payer=work.payer,
+            model=model,
+            usd=cost,
+            prompts=tuple(used or ()),
+            status=status,
+            call=call or CallProvenance(),
+            event=_recorded_on.get(),
+            goal_id=work.goal_id,
+            task_id=work.task_id,
+            repo=work.repo,
         )
+        if (tries := _counted.get()) is not None:
+            tries.append(tried)
+        ledger.add(tried)
     except Exception as err:  # noqa: BLE001 - the call stands; its cost is missing from the totals
         log.error(
             "could not record the %s a %s call cost, so the spend limits count less than was spent: %s: %s",
