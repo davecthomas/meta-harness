@@ -139,6 +139,7 @@ STATE_ACTIONS = (
     "plan_or_run",
     "do_step",
     "choose_repo",
+    "stuck_issue",
     APPROVE_CHANGE,
     CHANGE_SENT_BACK,
 )
@@ -2516,6 +2517,7 @@ _ANSWERS = {
         "plan_or_run",
         "do_step",
         "choose_repo",
+        "stuck_issue",
         "open_issue",
     ),  # fmt: skip
 }

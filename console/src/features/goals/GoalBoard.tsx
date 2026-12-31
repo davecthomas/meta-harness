@@ -151,6 +151,8 @@ function IssueCard(props: {
   // A task goes on from the words that were read while an outsider's edit of its issue waits, so that hold shows beside it.
   const holds = !issue.task_id || issue.held_kind === "reread";
   const held = issue.held_reason && holds && !split && issue.state !== "closed" ? issue.held_reason : null;
+  // What the planner serves for an issue that nothing holds and nothing moves: the sentence of its need.
+  const stopped = issue.held_reason ? null : (issue.held_said ?? null);
   // A gap a held issue's reason already names is not said twice. A split issue's gaps hold nothing.
   const gap = held || split || issue.state === "closed" ? null : gapText(issue.missing);
   const colors = useBoxBorder();
@@ -255,8 +257,8 @@ function IssueCard(props: {
                 <ol style={{ margin: "2px 0 0", paddingLeft: 16 }}>{issue.split!.map((s) => <li key={s}>{s}</li>)}</ol>
               </Text>
             )}
-            {/* What its buttons do, while it offers them. With none, its hold's sentence says what comes next. */}
-            {heldButtons(issue).length > 0 ? (
+            {/* What its buttons do, while it offers them. With others or none, its served sentence says what comes next. */}
+            {heldButtons(issue).includes("run_anyway") ? (
               <Text size="xs">
                 {(issue.split ?? []).length > 0 ? "Split creates those as separate issues, and Muxxy works on them in place of this one. " : ""}{issue.run_label || "Run as one task"} makes one larger pull request, which is more likely to need fixes after review.
               </Text>
@@ -269,6 +271,10 @@ function IssueCard(props: {
           // the button after it. A set-aside issue says it once, in its set-aside line below, beside its button.
           <div data-testid="held-reason">
             <Text size="xs" c="orange"><Said served={issue.held_said} raw={held} inline /></Text>
+          </div>
+        ) : stopped ? (
+          <div data-testid="held-reason">
+            <Text size="xs" c="orange"><Said served={stopped} inline /></Text>
           </div>
         ) : null}
         {issue.set_aside && !props.system && !props.need && (

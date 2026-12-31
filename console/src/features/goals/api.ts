@@ -452,6 +452,7 @@ export interface IssueProgress {
   // Why the issue waits for an operator instead of becoming a task, as recorded for the log: drawn only under
   // Details, through held_said.
   held_reason?: string | null;
+  // For an issue that nothing moves, held or not, the buttons and the sentence are its need's (planner/stuck.py).
   // Decided by the planner (actions.held_view): what holds it, what lifts that, the buttons that does (split,
   // run_anyway, open_issue, remove_issue, replan, goal_repos; none for a hold no person's answer lifts), and the
   // hold in one served sentence with the recorded reason as its raw.
@@ -830,8 +831,8 @@ export const goalsApi = {
   // Remove an issue from its goal. force: also when its task has a pull request open, which is left open.
   removeIssue: (goalId: string, ref: string, force = false) =>
     send<{ dropped: string; task_canceled: string | null }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}${force ? "?force=true" : ""}`, { method: "DELETE" }, { changes: [{ kinds: ["issue", "task", "goal", "plan", "needs"], goal: goalId }] }),
-  // Frees an issue held for a person and plans its goal again (planner/person_hold_api.py): the goal goes back to
-  // planning, or a watching goal's intake runs again. It changes the goal, its plan, its issues and the needs list.
+  // Frees an issue left for a person, or one that nothing moves, and plans its goal again (planner/plan_issue_again.py):
+  // the goal goes back to planning, or a watching goal's intake runs again. said: why no planning run started.
   planIssueAgain: (goalId: string, ref: string) =>
     send<{ ref: string; lifted: boolean; said?: string[] }>(`/v1/goals/${goalId}/issues/${refInPath(ref)}/plan-again`, { method: "POST" }, { changes: [{ kinds: ["goal", "plan", "issue", "needs"], goal: goalId }] }),
   // Close an issue the goal removed, as won't do, the way its tracker closes one (planner/close_removed.py).

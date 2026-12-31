@@ -655,8 +655,9 @@ links the branch (`link_branch`) and the pull request, at every level of autonom
 `WithOwn` (`trackers/router.py`) sends progress comments, status changes and pull request links only to a tracker
 that writes progress, so GitHub shows those itself. `comment(ref, body, progress=False)` posts a comment that is not
 progress on any tracker, and `post` returns whether a comment was sent. `planner/tracker_replies.py` uses both to tell
-a goal's open issues that have not started why. It saves the reason, with a `[posted]` mark, only after the tracker
-took the comment. A reason saved without the mark by an older version was skipped on GitHub, so the next sweep posts it
+a goal's open issues that have not started why. It posts once for each kind of hold on an issue, whatever a new try
+changes in the reason, and once for each reason an issue was refused for. It saves the kind (`replied_hold`) and the
+reason, with a `[posted]` mark, only after the tracker took the comment. A reason saved without the mark by an older version was skipped on GitHub, so the next sweep posts it
 once if it still applies, and saves it with the mark.
 
 A cancel that closes a goal's issues (`planner/cancel_issues.py`) does the same: the comment that says why goes with
@@ -915,7 +916,7 @@ system, the planning run and the issues it waits on.
 | `outside` | A system outside Muxxy. | Queued |
 | `build` | Build this plan, in a goal that only planned. | Queued |
 | `goal` | Its goal, which is paused, stalled, out of budget or reviewing its document. | Queued |
-| `nobody` | Nothing in the records. The stuck check reports it. | Stopped |
+| `nobody` | Nothing in the records. The stuck check finds it. | Stopped |
 
 An issue being planned is in Running because its planning run's own card is there. Only an issue whose task waits to
 start reads "Queued: waiting for its turn". A closed issue has no standing, and neither has one its goal goes on
@@ -923,7 +924,7 @@ without or one whose parts do its work (`issue_standing.open_work`). `issue_stan
 waits on and which run has which issues, and `with_tries` marks each held issue Muxxy tries again itself.
 `progress.issues_progress` puts the standing on the issue's row. `board.place` reads it for the column, the line, the
 status and the panel, and takes it off the row, so no page is served it. The needs (`actions.lifts_itself`), the stuck
-check (`actions.standing_still`), the goal's line (`goal_standing.of_goal`), a goal's updates (`updates.stage`) and the
+check (`stuck.still`), the goal's line (`goal_standing.of_goal`), a goal's updates (`updates.stage`) and the
 MCP's progress read the same answer. `tests/planner/test_issue_standing.py` checks that they agree for every kind of
 hold, and fails a new file that reads what holds an issue.
 
@@ -1286,6 +1287,11 @@ Each rule prevents a known way for work to stop or be wasted:
   answer is asked for again at once, with what was wrong in the prompt and past the gateway's cache (`ai.py`). On
   2026-12-31 a model's answer to an issue's draft was empty. Muxxy sent the same request 10, 20 and 40 minutes later,
   and each time the gateway's cache gave back the same empty answer.
+- **Find a stuck issue from its own records, whatever the rest of its goal does.** `stuck.look` notes on the issue when
+  it was first found with nothing moving it, so a restart loses no wait. Muxxy then plans the issue again once itself,
+  and after that its need gives the cause and the buttons. On 2026-12-31 a goal's two new issues stood still. Its one
+  need came after 25 minutes, with no cause and no button that moved either issue. The check looked at the whole goal
+  and kept its time in memory, so a running task or a restart would have hidden both.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 
@@ -1449,12 +1455,14 @@ the goal lacks is not a person's step: it is held for its repo ("Picking repos")
 Needs you offers `do_step`: its first button opens the place (`health/destination.button`, the System health setup
 card's), its second, Done, closes the issue as done (`close_removed.py`), and the goal is met once nothing else is
 left. Done asks first: it closes the issue as done in its tracker, even when nothing was built. The third, Plan
-again (`plan_again_issue`), lifts that one hold (`issue_repo.lift_person_hold`, which also clears the plan's
-decision on the issue) and plans the goal again (`planner/person_hold_api.py`, `POST
-/v1/goals/{id}/issues/{ref}/plan-again`): a goal that plans its own issues goes back to planning, and a watching
-goal runs its intake again. The route refuses an issue not held for a person in the goal, and a goal that has
-ended. The fourth button opens the issue (`actions.LIFT_BUTTONS`). The same route lifts an intake's `plan_problem`
-hold ("The intake"). A plan whose every issue is left for a person is valid. The System health problem the goal was started on
+again (`plan_again_issue`), frees that one issue and plans the goal again (`planner/plan_issue_again.py`, `POST
+/v1/goals/{id}/issues/{ref}/plan-again` in `planner/person_hold_api.py`): a goal that plans its own issues goes back to
+planning, and a watching goal runs its intake again. Freeing clears all that keeps the issue from a planning run: its
+hold, the plan's decision on it, the reason it was refused for, and its link to a task that was canceled or failed
+(`free`). When no planning run gets the issue, Muxxy puts all of it back (`put_back`) and the answer says why. The route takes
+an issue left for a person, one held for its plan's problem ("The intake") and one that is stuck. It answers 409 for
+any other, for a goal that has ended, and for an issue whose repo Muxxy does not know, since a run would work in the
+wrong repo. The fourth button opens the issue (`actions.LIFT_BUTTONS`). A plan whose every issue is left for a person is valid. The System health problem the goal was started on
 becomes `setup`, chosen by `planner` unless a sysadmin chose its kind, so no fix starts on it again
 (`health/store.left_for_person`).
 A coding run can find the same: its prompt (`repo-task-v7`) tells it to change no file and end with "Needs a
@@ -3315,18 +3323,39 @@ A set-aside issue held for a plan problem, such as a wait on a step the plan no 
 every autonomy level, YOLO included (`actions.person_only_hold`). Its buttons are Plan again, then Open issue. One
 Muxxy lifts itself, one a system outside Muxxy holds and one with a task stay out.
 
-An active goal can stand still. It has open issues, and no task of it runs or waits its turn. It asks a person nothing
-about them (a need that names an issue or a task takes that issue out of the stuck ones, and the goal's other needs no
-longer hide the rest, unless one names neither, such as a plan to approve), and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`).
-For an issue with no task, `issue_standing.of` says whether anything moves it. One whose next step is the planner's next
-sweep (`Standing.next_pass`) counts too, since a sweep takes that step well within the time below. A wait for
-a change a run needs counts only while the Task Manager still waits for it: once that wait goes stale, a person is
-asked or the task is set aside, and it no longer moves the goal (`actions.moving`). Muxxy has
-no next step for those issues, which is its own fault. Once the goal has stood still for `STUCK_AFTER` (15 minutes),
-counted from the planner's first sight of it so and from the last change to the goal, its tasks' statuses and its
-issues, `actions.for_goal` gives it the need `stuck_goal`. The need names each stuck issue and keeps their refs under
-`issues`. Its label is "Decide on stuck issues", and its button shows the goal's issues. The planner logs an error
-marked `defect` for each stuck issue, once while its goal stands still, so System health lists it.
+An open issue of an active goal is stuck when nothing in the records has moved it for 15 minutes (`stuck.AFTER`) and no
+need asks a person about it (`planner/stuck.py`). Each issue is decided by itself: a task that runs, a plan being
+written and another issue that moves say nothing of it. For an issue with no task, `issue_standing.of` says whether
+anything moves it. One whose next step is the planner's next sweep (`Standing.next_pass`) counts too, since a sweep
+takes that step well within the 15 minutes. So does one in a goal whose planning run never started
+(`plan_pass.NO_RUN`). For an issue with a task, the task does (`actions.moving`). A wait for a change a run needs moves
+it only while the Task Manager still waits for that change. A paused goal's issues are never stuck, since the goal gives
+them no step, and their wait starts again when it resumes.
+
+The time is on the issue's link. At the end of each sweep of a goal, `stuck.look` reads each of its issues and sets
+three columns of `planner.issue_link`:
+
+- `still_since`: when a sweep first found nothing moving the issue. It is cleared once something does.
+- `stuck_at`: when the issue became stuck. The planner logs an error marked `defect` then, once for each time an issue
+  gets stuck, so System health lists it.
+- `stuck_step_at`: when Muxxy took its own step.
+
+Muxxy takes the first step itself, once, in a goal whose issues it plans without asking: a goal that takes in its
+issues, or one at Assertive or YOLO. It plans the issue again, as the need's first button does (`plan_issue_again.py`), under the
+limits on planning nobody asked for. It claims the step on the link before it takes it, so a second planner or a
+restart never pays for it twice. While another plan of the goal is being written or waits for a decision, the step
+waits, for 15 minutes at most.
+
+When that did not move the issue, or in a goal that asks its owner, `actions.for_goal` gives the need `stuck_issue` for
+that issue, labeled "Decide on this stuck issue". Its sentence (`said.stuck`) names the issue, gives the cause and says
+what Muxxy tried. The cause is the hold's own sentence, the reason its task stopped, or the step that never came
+(`said.STUCK_STEPS`). It says "This is Muxxy's own error" unless the issue waits on an outside system, or its task is done
+and only the issue is open. Its buttons are Plan again, Open the issue and Remove from the goal. An issue no planning run
+could take, such as one whose repo Muxxy does not know, has only the last two. The issue's card and panel show the same
+sentence and buttons.
+
+A goal whose every task was canceled has one need, `stuck_goal`, whose button shows the goal's issues
+(`actions.canceled_need`).
 
 Each status change a workflow writes and each Task Manager decision has a kind and its facts beside its reason:
 `reason_kind` and `reason_facts` on the task, and `kind` and `facts` on the decision. The facts are small: a pull
@@ -3357,7 +3386,9 @@ today is the UTC day's total in USD from `GET /v1/overview/spend-today`, indepen
 
 The Overview asks `GET /v1/overview/activity` (`planner/overview_activity.py`) for the 10 newest changes the
 reader can see in the last 24 hours. The planner supplies the action, words and links to each goal, task, PR
-and issue. An issue without a tracker URL opens on the goal's Work tab by its full ref. Activity uses the
+and issue. It lists each hold on an issue, in the hold's own sentence, and its release. It also lists an issue that
+became stuck, Muxxy's own try to plan it again, and the issue moving again (`issue_stuck`, `issue_planned_again` and
+`issue_unstuck`). An issue without a tracker URL opens on the goal's Work tab by its full ref. Activity uses the
 Board's icons for shared actions and remembers whether the reader folded it. The store replaces the list
 on changes, on reconnect and once a minute as older work leaves the window.
 No history entry decides what needs a person now.

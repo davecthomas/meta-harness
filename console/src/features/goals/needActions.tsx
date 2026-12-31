@@ -263,8 +263,8 @@ export type NeedAction =
   // A change to Muxxy's own repo that waits for this person's approval, and one its approver sent back
   // (planner/actions.py APPROVE_CHANGE).
   | "approve_change" | "change_sent_back"
-  // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose open issues
-  // nothing moves (STUCK), whose button shows the goal's issues.
+  // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose every task was
+  // canceled (STUCK), whose button shows the goal's issues.
   | "raise_or_stop_watching" | "stuck_goal"
   // A waiting goal whose start would find nothing to plan, while a goal it waits for has stopped (AWAITED): its
   // button opens that goal.
@@ -283,7 +283,9 @@ export type NeedAction =
   // A project with no pick-up status, so Muxxy picks up none of its issues (planner/actions.py CHOOSE_PICKUP).
   | "choose_pickup"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
-  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step" | "choose_repo";
+  | "edit_issue" | "read_then_run" | "remove_or_run" | "plan_or_run" | "do_step" | "choose_repo"
+  // An open issue that nothing moves (planner/stuck.py): plan it again, open it, or remove it from the goal.
+  | "stuck_issue";
 // The needs that ask to raise a goal's budget: a goal its budget stopped, and a watching goal its month's budget
 // stopped, which may stop watching instead. They belong to the goal's Spend tab, a row about one is keyed by its
 // goal, and the Overview offers the raise on the row itself.
@@ -509,14 +511,16 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       // A stop a sysadmin's setting gives, such as Disk per run, links that field for a sysadmin beside the buttons.
       return need.fix_field ? <Group gap="xs" wrap="wrap" align="center">{buttons}<SettingLink field={need.fix_field} /></Group> : buttons;
     }
-    // An issue held for something a person lifts: the buttons its hold allows, read from the issue as it is now.
+    // An issue held for something a person lifts, or that nothing moves: the buttons the planner serves for it, read
+    // from the issue as it is now.
     case "split_or_run":
     case "edit_issue":
     case "read_then_run":
     case "remove_or_run":
     case "plan_or_run":
     case "do_step":
-    case "choose_repo": {
+    case "choose_repo":
+    case "stuck_issue": {
       const issues = showIssues;
       return need.ref ? <HeldIssueAction goalId={goalId} issueRef={need.ref} action={action} label={label} fallback={issues} shown={heldShown} onDone={onDone} /> : issues;
     }

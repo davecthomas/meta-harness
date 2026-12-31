@@ -792,7 +792,7 @@ def watch(tasks: Any, events: Any) -> list[str]:
     deployment's own needs with one that names no goal. Returns the goal ids told, "" for the deployment's own.
 
     Most changes have an event of their own, and a page reads the list again at once. The rest change with
-    time, or with a write that records no event: a goal that stood still long enough to be stuck, a split Muxxy
+    time, or with a write that records no event: an issue nothing moved for long enough to be stuck, a split Muxxy
     promised that is now late, a failing base the sweep noted. This tells those, so no page reads the list on a
     pace of its own."""
     global _watched
@@ -868,8 +868,8 @@ def served(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
     """What gather_both answers for the person asking, kept for them until a change of a kind in SERVED_KINDS, and
     for WATCH_SECONDS at most. An answer a failed read left a part out of is served and not kept, so the next read
     tries again (_unread). Like every kept answer with no time limit of its own, it is served only while the
-    event stream was heard lately (kept.py). A change no event says, such as a goal that stood still long enough to be
-    stuck, the watch tells with needs_changed, which drops it. The watch reads gather_both itself, never this."""
+    event stream was heard lately (kept.py). A change no event says, such as an issue nothing moved for long enough to
+    be stuck, the watch tells with needs_changed, which drops it. The watch reads gather_both itself, never this."""
     who = owners.asking() or ""
     # The window of WATCH_SECONDS the read falls in: an answer built in an earlier one is never served.
     window = int(time.monotonic() // WATCH_SECONDS)
