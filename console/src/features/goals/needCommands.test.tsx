@@ -99,6 +99,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   choose_pickup: { needs: [about("choose_pickup"), about("choose_pickup", { goal_id: "" })] },
   check_events: { needs: [about("check_events", { search: "could not read" }), about("check_events")] },
   fix_problem: { needs: [about("fix_problem", { search: "could not read" })] },
+  stuck_issue: { needs: [about("stuck_issue", { ref: ISSUE })] },
   stuck_goal: { needs: [about("stuck_goal"), about("stuck_goal", { ref: ISSUE })] },
   open_issue: { needs: [about("open_issue", { ref: ISSUE })] },
 };

@@ -247,6 +247,22 @@ def test_a_stuck_goals_need_leaves_each_stuck_issue_where_it_stands():
     assert row["column"] == "stopped" and row["set_aside"] == "it failed twice"
 
 
+@pytest.mark.parametrize("task_id", [None, "t1"], ids=["no task", "a canceled task"])
+def test_a_stuck_issues_row_takes_its_needs_sentence_and_buttons(task_id: str | None):
+    """Its hold says what comes next, which did not come, so its card, its panel and its need say one thing."""
+    held = _row("github:o/r#1", held_reason="it joined after the plan", held_kind="after_plan", task_id=task_id)
+    tasks = [_task("t1", "canceled", "planner")] if task_id else []
+    what = "Fix it is stuck. Muxxy did not start a planning run for it. This is Muxxy's own error."
+    buttons = ["plan_again_issue", "open_issue"]
+    need = {"ref": "github:o/r#1", "task_id": task_id or "", "action": "stuck_issue", "asks": "Decide", "what": what}
+
+    row = _place([held], tasks, [{**need, "held_buttons": buttons}])["github:o/r#1"]
+
+    assert (row["column"], row["held_buttons"]) == ("attention", buttons)
+    assert row["held_said"]["text"] == what
+    assert task_id or (row["opens"]["said"]["text"], row["opens"]["need_key"]) == (what, row["need_key"])
+
+
 def test_columns_follow_the_work_running_review_done_and_queued():
     rows = [
         _row("github:o/r#1", task_id="t1", task_status="running"),

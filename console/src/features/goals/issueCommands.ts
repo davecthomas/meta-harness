@@ -25,8 +25,8 @@ const step_done: Sends<"closeRemovedIssue"> & { asks: Asks } = {
   },
 };
 
-// Frees an issue the plan left for a person and plans its goal again (planner/person_hold_api.py).
-const plan_again_issue = sending("goals.plan_again_issue", { label: "Plan the issue again", short: "Plan again" }, "Frees an issue left for a person, and plans the goal again so the new plan decides on it.", ["goal", "issue"], sends("planIssueAgain", (given) => [goal(given), issue(given)]));
+// Frees an issue left for a person, or one that nothing moves, and plans its goal again (planner/plan_issue_again.py).
+const plan_again_issue = sending("goals.plan_again_issue", { label: "Plan the issue again", short: "Plan again" }, "Plans the goal again so a new plan decides on an issue that is stuck or was left for a person.", ["goal", "issue"], sends("planIssueAgain", (given) => [goal(given), issue(given)]));
 
 export const ISSUE = {
   run_anyway: sending("goals.run_anyway", { label: "Run the held issue anyway", short: "Run anyway" }, "Makes the held issue a task, whatever its size and gaps.", ["goal", "issue"], sends("runAnyway", (given) => [goal(given), issue(given)])),

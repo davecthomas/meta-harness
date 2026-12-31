@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
+import { Notifications } from "@mantine/notifications";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Goal, IssueProgress } from "../../api";
@@ -510,4 +511,13 @@ test("Plan again on a person-held card sends the issue to its plan-again route",
   await waitFor(() => expect(asked).toHaveLength(1));
   expect(asked[0].method).toBe("POST");
   expect(asked[0].url).toMatch(/^\/v1\/goals\/g-1\/issues\/.+\/plan-again$/);
+});
+
+test("Plan again that started no planning run says why", async () => {
+  answering({ ref: PERSON.ref, lifted: false, said: ["o/r#7 still waits. Press Plan again once a planning run can start."] });
+  renderIn(<><Notifications /><HeldActions goalId="g-1" label={LABEL} issue={PERSON} onChanged={() => {}} /></>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Plan again" }));
+
+  expect(await screen.findByText("o/r#7 still waits. Press Plan again once a planning run can start.")).toBeTruthy();
 });

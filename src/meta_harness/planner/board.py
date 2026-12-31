@@ -604,8 +604,8 @@ def opens(row: dict, by_ref: dict[str, dict], says: str, needs: list[dict], aske
     if row.get("task_id"):
         return {"kind": "task", "task_id": row["task_id"]}
     standing = row.get("standing")
-    said = standing.said if standing else row.get("held_said") or plain_words.stated(says)
-    need = asked or (_need_for(standing.action, needs) if standing else None)
+    said = stuck_said(asked) or (standing.said if standing else row.get("held_said") or plain_words.stated(says))
+    need = asked or (all_needs.for_all(standing.action, needs) if standing else None)
     return {
         "kind": "waiting",
         "said": said,
@@ -619,18 +619,20 @@ def opens(row: dict, by_ref: dict[str, dict], says: str, needs: list[dict], aske
     }
 
 
-def _need_for(action: str, needs: list[dict]) -> dict | None:
-    """The goal's one need that answers a standing's action for all its issues, such as its plan's: it names no issue."""
-    if action == "approve_plan":
-        return all_needs.plan_need(needs)
-    return next((need for need in needs if action and need["action"] == action and not need.get("ref")), None)
+def stuck_said(asked: dict | None) -> dict[str, Any] | None:
+    """What the card and the panel of a stuck issue say: its need's sentence (stuck.py), in place of what its hold or
+    its standing says comes next, which did not come. None for an issue no such need asks about."""
+    if not asked or asked["action"] != all_actions.STUCK_ISSUE:
+        return None
+    return plain_words.stated(asked["what"])
 
 
 def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, says_shown, need_ref,
     need_key, at_work, split_in_place, card, opens, held_by_system, fixable, remove_effect, removable, set_aside_retry,
     set_aside_button, already_done and undo_split. needs:
-    the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. A row
+    the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. The row of a
+    stuck issue takes its need's sentence and buttons as its held_said and held_buttons. A row
     in Needs attention loses its `set_aside`, so no page lists it as set aside too. Each row's `standing`, what moves an
     issue with no task next, is read here and taken off the row, so no page works anything out from it."""
     by_id = {task["id"]: task for task in tasks}
@@ -647,19 +649,8 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
     }
 
     def need_of(row: dict) -> dict | None:
-        """The need that asks about the row, by its ref or its task. A need that lifts the hold of each issue it
-        names asks about those too (actions.SHARED_LIFTS): the one for the GitHub permission."""
-        task_id = row.get("task_id")
-        return next(
-            (
-                n
-                for n in needs
-                if n.get("ref") == row["ref"]
-                or (task_id and n.get("task_id") == task_id)
-                or (n.get("action") in all_actions.SHARED_LIFTS and row["ref"] in (n.get("issues") or []))
-            ),
-            None,
-        )
+        """The need that asks about the row (actions.asks_about)."""
+        return next((need for need in needs if all_actions.asks_about(need, row["ref"], row.get("task_id"))), None)
 
     asked = {row["ref"]: need_of(row) for row in rows}
     needed = {ref for ref, need in asked.items() if need and not held[ref]}
@@ -683,7 +674,9 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
             if states
             else line(row, where, by_ref, asked[row["ref"]], system, ended, task, needed, paused)
         )
-        if (standing := row.get("standing")) and row.get("held_reason"):
+        if stuck := stuck_said(asked[row["ref"]]):
+            row.update({"held_said": stuck, "held_buttons": (asked[row["ref"]] or {})["held_buttons"]})
+        elif (standing := row.get("standing")) and row.get("held_reason"):
             # The hold's card says what its panel says: what moves it next, in the hold's own sentence when it has one.
             row["held_said"] = standing.said
         row.update(

@@ -2002,6 +2002,11 @@ def served(
     }
 
 
+def first(line: str) -> str:
+    """The first sentence of a line, with its stop (`sentences`); "" for a line with none."""
+    return next(iter(sentences(line)), "")
+
+
 # What a person reads for each kind of hold on an issue (supervisor/failures.py HOLDS): why it has not started, and
 # what lifts it (planner/actions.py LIFTS). The hold's recorded reason names authors, paths and errors for the log,
 # and is served only as `raw`, which a page shows under Details. tests/planner/test_lifts.py fails a hold missing here.
@@ -2088,8 +2093,6 @@ HELD_WATCHING: dict[str, Kind] = {
     "after_plan": Kind("Muxxy is planning this issue.", "It runs once its plan is approved."),
     "size": Kind("This issue is too large for one pull request.", "Muxxy splits it into smaller issues next."),
 }
-# What a hold says comes next when the records hold the time of Muxxy's own next try.
-HELD_DUE = {"gaps": "It tries again at {at}, or you can edit the issue to add what it lacks."}
 
 
 def held_text(
@@ -2099,12 +2102,11 @@ def held_text(
     watching: bool = False,
     repo: str | None = None,
     cause: str | None = None,
-    due: str = "",
 ) -> str:
     """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
     the step its `reason` holds, when it names one. watching: Muxxy lifts the hold itself (HELD_WATCHING). repo: the
     repo a hold for one recorded, which the goal cannot add (HELD_APART). cause: the cause a plan_problem hold
-    recorded, which says what ends it (`_plan_problem_next`). due: when Muxxy tries again itself (HELD_DUE)."""
+    recorded, which says what ends it (`_plan_problem_next`)."""
     known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
@@ -2120,8 +2122,6 @@ def held_text(
     after = known.next
     if hold == "plan_problem":
         after = _plan_problem_next(cause) or after
-    if due and hold in HELD_DUE:
-        after = HELD_DUE[hold].format(at=display.utc_time(due))
     text = " ".join(_sentence(part) for part in (what, after) if part)
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
@@ -2149,29 +2149,27 @@ def held_served(
     watching: bool = False,
     repo: str | None = None,
     cause: str | None = None,
-    due: str = "",
 ) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
-    cleaned. None when nothing holds it. watching, repo, cause, due: as `held_text` says."""
+    cleaned. None when nothing holds it. watching, repo, cause: as `held_text` says."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo, cause, due)
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo, cause)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold, None, raw, watching, repo, cause, due),
+        "text": held_text(hold, None, raw, watching, repo, cause),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",
         "wordings": every,
-        # The sentence names this time in UTC, and a page shows the reader's own in its place.
-        "until": due if due and hold in HELD_DUE else None,
+        "until": None,
         "refs": [],
     }
 
@@ -2653,6 +2651,28 @@ def issue_next(words: str, facts: dict[str, Any] | None = None) -> tuple[str, st
     known = ISSUE_NEXT[words]
     what, after = _filled(known.what, facts or {}), _filled(known.next, facts or {})
     return what.rstrip("."), f"{what} {after}".strip()
+
+
+# Why nothing moves a stuck issue (planner/stuck.py) that no hold explains, by the step that never came: the mover of
+# its standing, or `done` for one whose task ended with its work done. "" for any other.
+STUCK_STEPS = {
+    "planning": "Muxxy did not start a planning run for it.",
+    "start": "Muxxy did not make a task for it.",
+    "issues": "Muxxy did not make a task for it.",
+    "done": "Its task is done, but the issue is still open.",
+    "": "Muxxy has no next step for it.",
+}
+
+
+def stuck(name: str, why: str = STUCK_STEPS[""], tried: bool = False, ours: bool = True) -> str:
+    """What the need of a stuck issue says: which issue it is, why nothing moves it (one sentence), that Muxxy tried to
+    plan it again, and that this is Muxxy's own error when it is."""
+    parts = [f"{name.rstrip('.')} is stuck.", why]
+    if tried:
+        parts.append("Muxxy tried to plan it again, and that did not help.")
+    if ours:
+        parts.append("This is Muxxy's own error.")
+    return " ".join(parts)
 
 
 def sysadmin_stopped(reason: str) -> str:

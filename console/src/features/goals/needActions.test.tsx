@@ -491,6 +491,24 @@ test("a need about a failed task whose issue the planner serves no buttons for o
   vi.unstubAllGlobals();
 });
 
+// An issue that nothing moves (planner/stuck.py), as the planner serves it: no hold, and the buttons of its need.
+const STUCK: IssueProgress = {
+  ...OUTGROWN, ref: "github:o/r#9", title: "Fix the login", task_id: null, task_status: null,
+  held_buttons: ["plan_again_issue", "open_issue", "remove_issue"],
+};
+
+test("a stuck issue's need draws the buttons the planner serves, in order, and Plan again plans that issue", async () => {
+  const asked = outgrown(STUCK);
+  // As the Overview's Needs you list shows it, away from the goal's page.
+  show({ what: "Fix the login is stuck.", ref: STUCK.ref, action: "stuck_issue" }, "g-1", true);
+  const again = await screen.findByRole("button", { name: "Plan again" });
+  const drawn = [...again.parentElement!.querySelectorAll("button, a")].map((el) => el.getAttribute("aria-label") ?? el.textContent);
+  expect(drawn).toEqual(["Plan again", "Open the issue", "Remove o/r#9 from the goal"]);
+  fireEvent.click(again);
+  await waitFor(() => expect(asked).toContain("POST /v1/goals/g-1/issues/github%3Ao/r%239/plan-again"));
+  vi.unstubAllGlobals();
+});
+
 test("a workflow hold on a goal that acts as the GitHub App opens the App's permission page", () => {
   const page = "https://github.com/settings/apps/muxxy/permissions";
   show({ what: WORKFLOW, ref: "", action: "grant_github", scope: "workflow", issues: held(1), link: page }, "g-1");

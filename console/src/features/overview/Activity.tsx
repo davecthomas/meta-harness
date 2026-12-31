@@ -1,7 +1,7 @@
 import { Anchor, Group, Stack, Text } from "@mantine/core";
 import {
-  IconActivity, IconArrowBackUp, IconArrowsSplit, IconCircleCheck, IconCircleOff, IconCirclePlus,
-  IconEye, IconEyeOff, IconGitPullRequestClosed, IconLink, IconListCheck, IconRefresh, IconTarget, IconTargetArrow,
+  IconActivity, IconAlertTriangle, IconArrowBackUp, IconArrowsSplit, IconCircleCheck, IconCircleOff, IconCirclePlus,
+  IconEye, IconEyeOff, IconGitPullRequestClosed, IconLink, IconListCheck, IconPlayerPause, IconPlayerPlay, IconRefresh, IconTarget, IconTargetArrow,
 } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
@@ -43,6 +43,11 @@ const marks: Record<string, [typeof IconActivity, string]> = {
   issue_closed: [IconCircleCheck, "teal"],
   issue_reopened: [IconRefresh, "blue"],
   issue_split: [IconArrowsSplit, "grape"],
+  issue_held: [IconPlayerPause, "orange"],
+  issue_released: [IconPlayerPlay, "blue"],
+  issue_stuck: [IconAlertTriangle, "red"],
+  issue_planned_again: [IconRefresh, "blue"],
+  issue_unstuck: [IconPlayerPlay, "blue"],
   goal_created: [IconTarget, "blue"],
   goal_met: [IconTargetArrow, "green"],
   plan_approved: [IconListCheck, "teal"],

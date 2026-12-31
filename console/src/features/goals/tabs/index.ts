@@ -23,7 +23,7 @@ export const GOAL_TABS: GoalTab[] = [
     label: "Work",
     says: "The goal's issues and tasks, and what each one is doing.", phrases: ["show the work in {goal}", "open the work tab of {goal}", "what is being built for {goal}", "list the issues of {goal}"],
     component: WorkTab,
-    needs: ["merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "choose_repo", "open_issue", "choose_issues", "choose_pickup", "fix_base", "raise_check_limit", "reopen_pull_request", "approve_change", "change_sent_back", "stuck_goal"],
+    needs: ["merge", "review", "settle_review", "retry", "open_task", "split_or_run", "edit_issue", "read_then_run", "remove_or_run", "plan_or_run", "do_step", "choose_repo", "open_issue", "choose_issues", "choose_pickup", "fix_base", "raise_check_limit", "reopen_pull_request", "approve_change", "change_sent_back", "stuck_goal", "stuck_issue"],
     needAt: "goal-issues",
   },
   { id: "spend", label: "Spend", says: "What the goal has spent and its budget.", phrases: ["show the spend of {goal}", "how much has {goal} cost", "open the budget of {goal}", "what did {goal} spend"], component: SpendTab, needs: GOAL_BUDGET_NEEDS, needAt: "goal-budget" },

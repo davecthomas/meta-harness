@@ -102,7 +102,13 @@ def stranded(goal: dict[str, Any], plan: dict[str, Any] | None) -> bool:
     process, and has no planning task and no plan of its own. Nothing else starts its run, and its issues stay
     held for it, so the sweep starts the run again (`start`). plan: the goal's newest."""
     since = opened_at(goal)
-    if since is None or since >= SINCE or goal.get("plan_task_id"):
+    return since is not None and since < SINCE and _has_no_run(goal, plan)
+
+
+def _has_no_run(goal: dict[str, Any], plan: dict[str, Any] | None) -> bool:
+    """Whether the goal's open intake has no planning task and no plan of its own: no run of it is recorded. plan: the
+    goal's newest."""
+    if opened_at(goal) is None or goal.get("plan_task_id"):
         return False
     return plan is None or starting(goal, plan)
 
@@ -200,15 +206,17 @@ async def start(goal: dict[str, Any], tasks: Any, events: Any, issues_of: Any) -
 
 
 def again(goal_id: str) -> dict:
-    """Plan again on a watching goal: its open intake, or a new one, runs again. No status moves. Returns the
-    goal with its intake open.
+    """Plan again on a watching goal: its open intake, or a new one, runs again. No status moves. An intake whose run
+    never started opens again now, so the run takes in the issues that joined since. Returns the goal with its intake
+    open.
 
     Raises:
         NotNow: No issue of the goal waits for a plan.
     """
     with db.session(autocommit=True) as conn:
         goal = store.get(conn, goal_id)
-        opened = goal if opened_at(goal) else {**goal, "intake_at": db.now(conn).isoformat()}
+        kept = opened_at(goal) is not None and not _has_no_run(goal, plans.latest(conn, goal_id))
+        opened = goal if kept else {**goal, "intake_at": db.now(conn).isoformat()}
         if not refs(conn, opened, most()):
             raise errors.NotNow("No new issue waits for a plan, so there is nothing to plan again.")
         if opened is not goal:

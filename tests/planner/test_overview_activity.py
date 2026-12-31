@@ -142,6 +142,57 @@ def test_a_watch_picks_up_an_issue_before_it_gets_a_task(records: feed.Records) 
     assert joined["line"] == ["Muxxy linked ", ISSUE, " to ", TASK, "."]
 
 
+def test_an_issues_hold_its_release_and_what_muxxy_does_about_a_stuck_one_are_listed(records: feed.Records) -> None:
+    """On 2026-12-31 the feed said that Muxxy picked up two issues, and nothing of what then held them."""
+    about = {"goal_id": "g", "ref": REF}
+    held = {"held_reason": "Muxxy could not split it: busy. It tries again at 10:20 UTC", "held_kind": "size"}
+    reader = Mock()
+    reader.read.return_value = {
+        "events": [
+            event(1, "issue_held", **about, **held),
+            event(2, "issue_released", **about),
+            event(3, "issue_stuck", **about, cause="Muxxy did not start a planning run for it."),
+            event(4, "issue_planned_again", **about, started=False),
+            event(5, "issue_planned_again", **about, started=True),
+            event(6, "issue_unstuck", **about),
+        ]
+    }
+
+    items = feed.activity(reader, 20, NOW)["items"][::-1]
+
+    assert [item["line"] for item in items] == [
+        [ISSUE, " is on hold: This issue is too large for one pull request, and Muxxy didn't split it."],
+        [ISSUE, " is no longer on hold."],
+        [ISSUE, " is stuck: Muxxy did not start a planning run for it."],
+        ["Muxxy tried to plan ", ISSUE, " again, but no planning run started."],
+        ["Muxxy is planning ", ISSUE, " again."],
+        [ISSUE, " is no longer stuck."],
+    ]
+    assert items[0]["context"][-1] == GOAL and items[0]["action"] == "issue_held"
+
+
+def test_a_hold_for_a_plan_is_said_as_its_goal_plans_it(records: feed.Records) -> None:
+    """A goal that takes in its issues plans the new one itself, so nobody is told to press Plan again."""
+    held = event(1, "issue_held", goal_id="g", ref=REF, held_reason="it joined after the plan", held_kind="after_plan")
+    reader = Mock()
+    reader.read.return_value = {"events": [held]}
+
+    [plans] = feed.activity(reader, 20, NOW)["items"]
+    records.goals["g"]["watch"] = None
+    [asks] = feed.activity(reader, 20, NOW)["items"]
+
+    assert plans["line"] == [ISSUE, " is on hold: Muxxy is planning this issue."]
+    assert asks["line"] == [ISSUE, " is on hold: This issue joined the goal after its plan was approved."]
+
+
+def test_the_hold_of_a_split_issue_is_left_to_the_line_of_its_split(records: feed.Records) -> None:
+    reader = Mock()
+    reader.read.return_value = {
+        "events": [event(1, "issue_held", goal_id="g", ref=REF, held_reason="it was split", held_kind="split")]
+    }
+    assert feed.activity(reader, 20, NOW)["items"] == []
+
+
 def test_history_keeps_the_approval_request_after_approval_and_uses_the_recorded_pr(records: feed.Records) -> None:
     reader = Mock()
     reader.read.return_value = {

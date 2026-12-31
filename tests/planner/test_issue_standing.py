@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from meta_harness.planner import actions, board, goal_standing, issue_standing, needs, plan_pass, progress
+from meta_harness.planner import actions, board, goal_standing, issue_standing, needs, plan_pass, progress, stuck
 from meta_harness.planner.issue_standing import (
     BUILD,
     GOAL,
@@ -130,6 +130,15 @@ CASES = {
         _goal("takes_in", **INTAKE), _link("after_plan"), Records(step=plan_pass.DECISION, run="t-plan"), PERSON, "This issue is not in the plan", {"action": "approve_plan", "run": ""},
     ),
     "its goal is being planned": (_goal(status="planning"), _link(), Records(), PLANNING, "Muxxy is planning", {"next_pass": False}),
+    "its open intake has no run yet": (
+        _goal("takes_in", **INTAKE), _link("after_plan"), Records(step=plan_pass.STARTING), PLANNING, "Muxxy is planning", {"next_pass": True},
+    ),
+    "its goal's first run has not started": (
+        _goal("takes_in", **INTAKE), _link("after_plan"), Records(step=plan_pass.FIRST_RUN), PLANNING, "Muxxy is planning", {"next_pass": True},
+    ),
+    "a run was given it again after a plan decided on it": (
+        _goal("takes_in", plan_task_id="t-plan", **INTAKE), _link(), WRITING, PLANNING, "Muxxy is planning", {"run": "t-plan", "next_pass": False},
+    ),
     "its goal is planned again": (_goal(status="planning"), _link("after_plan"), Records(), PLANNING, "Muxxy is planning", {}),
     "its goal waits for a choice": (
         _goal(status="planning"), _link(), Records(step=plan_pass.CHOICE), PERSON, "Some issues aren't ready.", {"action": "choose_issues"},
@@ -143,9 +152,9 @@ CASES = {
     "a split try is left": (
         _goal(), _link("size", tries_again_at=""), Records(), MUXXY, "This issue is too large for one pull request. Muxxy splits it", {"next_pass": True},
     ),
-    "Muxxy's next try has a time": (
-        _goal(), _link("gaps", tries_again_at="2026-12-31T10:20:00+00:00"), Records(), MUXXY,
-        "Muxxy could not get this issue ready to run yet. It tries again at 10:20 UTC", {"due": "2026-12-31T10:20:00+00:00", "next_pass": False},
+    "Muxxy makes it ready next": (
+        _goal(), _link("gaps"), Records(), MUXXY,
+        "Muxxy could not get this issue ready to run yet. It tries again by itself, or you can edit the issue to add what it lacks.", {"next_pass": True},
     ),
     "it waits on another issue": (
         _goal(), _link(depends_on=["mh:i-2", "mh:i-3"]), Records({"mh:i-2": {"state": "open"}, "mh:i-3": {"state": "closed"}}), ISSUES,
@@ -226,7 +235,7 @@ def _readers(goal: dict[str, Any], link: dict[str, Any], monkeypatch: pytest.Mon
     return {
         "needs": found,
         "lifts_itself": actions.lifts_itself(goal, link),
-        "still": actions.standing_still(goal, [link], [], found, plan),
+        "still": stuck.still(goal, [link], [], found, Records({REF: link})),
         "row": row,
         "line": goal_standing.of_goal(goal, []),
     }
@@ -314,8 +323,9 @@ HOLD_READERS = {
     "planner/label_watch.py": "which held issues wait for a repo when the goal's repos change",
     "planner/link_changes.py": "announces a hold that changed",
     "planner/needs.py": "which goals wait on the GitHub permission, in SQL",
-    "planner/person_hold_api.py": "a person's own hold, set and lifted",
+    "planner/overview_activity.py": "which hold an event recorded, for its line in Activity",
     "planner/plan_holds.py": "writes and lifts the plan's holds",
+    "planner/plan_issue_again.py": "frees an issue of its hold for a planning run, and puts it back",
     "planner/refresh.py": "reads an issue again after an outsider's edit",
     "planner/service.py": "which issues a person works on now, for a plan",
     "planner/sizing_api.py": "refuses an answer to an issue that waits for none",
@@ -323,7 +333,7 @@ HOLD_READERS = {
     "planner/store.py": "the table's owner",
     "planner/sweep.py": "writes and lifts holds",
     "planner/taking_in.py": "writes and lifts holds as an issue joins",
-    "planner/tracker_replies.py": "what a reply on the tracker lifts",
+    "planner/tracker_replies.py": "tells the tracker of each kind of hold once",
     "planner/undo_split.py": "lifts a split's hold",
     "signals.py": "tells the pages of a hold that changed",
     "supervisor/failures.py": "the kinds of hold, and the one reader of a recorded one",

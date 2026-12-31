@@ -32,6 +32,8 @@ STARTING = "starting"
 STATES = (FIRST_RUN, CHOICE, DRAFT, APPROVING, REVIEWING, REVIEW_DUE, DECISION, STARTING)
 # The states in which the planner starts the goal's first planning run.
 STARTS_FIRST_RUN = (FIRST_RUN, CHOICE)
+# The states with no planning run and nothing else to wait for: a goal that rests in one is waiting on the planner.
+NO_RUN = (FIRST_RUN, STARTING)
 
 
 def planning(goal: dict) -> bool:
