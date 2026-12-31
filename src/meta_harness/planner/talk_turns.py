@@ -24,10 +24,6 @@ class Turns:
     # Whether that reply called a tool.
     called: bool = False
 
-    def asked(self) -> None:
-        """The planner sent the model something it replies to, as it does to open the conversation."""
-        self.due = True
-
     def speaking(self) -> None:
         """The person began to speak: a reply under way answers something earlier."""
         self.earlier = self.earlier or self.due

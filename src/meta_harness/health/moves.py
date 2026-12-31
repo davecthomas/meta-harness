@@ -16,7 +16,7 @@ from typing import Any
 
 import psycopg
 
-from meta_harness.health import rules
+from meta_harness.health import policy, rules
 
 # The moves, with what each button does, in the order the card draws them.
 MOVES = {
@@ -190,8 +190,11 @@ def rank(problem: dict[str, Any], fixes: Record) -> None:
     problem: as the Health page shows it, after store.final."""
     offered = [b for b in MOVES if b in problem["buttons"]]
     problem["buttons"] = offered + [b for b in problem["buttons"] if b not in MOVES]
+    if policy.watching(problem):
+        problem.update(recommended="", why_first="", standing="Watching")
+        return
     first = pick(problem, offered, fixes)
-    # Every card that offers a move fills one; one move alone needs no reason.
+    # One move alone needs no reason.
     problem["recommended"] = first
     problem["why_first"] = why(first, problem, fixes) if len(offered) > 1 else ""
     problem["standing"] = standing(problem, first)

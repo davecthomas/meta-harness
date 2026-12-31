@@ -75,7 +75,7 @@ function show(
         <Routes>
           <Route path="/" element={<Go to="/goals/g-1" />} />
           <Route path="/goals/new" element={<HalfFilled conversation={fake.conversation} />} />
-          <Route path="/goals/:goalId" element={<><p>the goal</p><Where /></>} />
+          <Route path="/goals/:goalId" element={<><p>the goal</p><Where /><Go to="/goals/g-1?from=home&tab=plan" /></>} />
           <Route path="/sysadmin/logs" element={<Where />} />
           <Route path="/tasks/:taskId" element={<p>the task</p>} />
           <Route path="/settings" element={<p>settings</p>} />
@@ -214,23 +214,29 @@ test("what the person can say shows as buttons under You can say, and a press se
   hear(fake, { type: "suggest", say: ["Approve it.", "Tell me more.", "Next.", "What else needs me?", "A fifth thing."] });
   // jsdom never places a popover, so its style sheet keeps it out of view: the buttons are asked for as hidden.
   const panel = within(screen.getByTestId("talk-panel"));
+  // They show before anyone has said a word: Muxxy waits for the person to speak.
+  expect(screen.getByTestId("talk-turn").textContent).toBe("Listening");
+  expect(screen.queryByTestId("talk-words")).toBeNull();
   expect(panel.getByText("You can say")).toBeTruthy();
   expect(panel.getAllByRole("button", { hidden: true }).map((each) => each.textContent)).toEqual(["Approve it.", "Tell me more.", "Next.", "What else needs me?"]);
   fireEvent.click(panel.getByRole("button", { name: "Tell me more.", hidden: true }));
   expect(sent(socket.sent).at(-1)).toEqual({ type: "text", text: "Tell me more." });
 });
 
-test("a change of page tells Muxxy the new page's title and the goal it shows", async () => {
+test("a change of page or of its tab tells Muxxy its address, its title and the goal it shows", async () => {
   document.title = "Overview · Muxxy";
   const fake = show();
   const socket = await turnOn(fake);
   const pages = () => sent(socket.sent).filter((frame) => frame.type === "page");
-  expect(pages()).toEqual([{ type: "page", title: "Overview", goal: "", task: "" }]);
+  expect(pages()).toEqual([{ type: "page", address: "/", title: "Overview", goal: "", task: "" }]);
   fireEvent.click(screen.getByText("go"));
-  await waitFor(() => expect(pages().at(-1)).toEqual({ type: "page", title: "Overview", goal: "g-1", task: "" }));
+  await waitFor(() => expect(pages().at(-1)).toEqual({ type: "page", address: "/goals/g-1", title: "Overview", goal: "g-1", task: "" }));
   // The goal's page takes its title once the goal is read.
   act(() => void (document.title = "Speed up the build · Goal · Muxxy"));
-  await waitFor(() => expect(pages().at(-1)).toEqual({ type: "page", title: "Speed up the build · Goal", goal: "g-1", task: "" }));
+  await waitFor(() => expect(pages().at(-1)).toEqual({ type: "page", address: "/goals/g-1", title: "Speed up the build · Goal", goal: "g-1", task: "" }));
+  // Its open tab is part of the address, and nothing else of the query is.
+  fireEvent.click(screen.getByText("go"));
+  await waitFor(() => expect(pages().at(-1)).toEqual({ type: "page", address: "/goals/g-1?tab=plan", title: "Speed up the build · Goal", goal: "g-1", task: "" }));
 });
 
 test("a person with no key gets a dimmed button whose tooltip names the key to set, and a press says where to add it", async () => {

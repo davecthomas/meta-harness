@@ -137,7 +137,7 @@ def _asked(conn, now=LATER) -> tuple[dict, list[dict]]:
     from meta_harness.planner import actions
 
     card = next(p for p in store.listed(conn, now) if p["signature"] == "sig-loud")
-    return card, [a for a in actions.for_health([card]) if a["action"] == actions.SEND_TO_SELF_HEALING]
+    return card, [a for a in actions.for_health([card], "ask") if a["action"] == actions.SEND_TO_SELF_HEALING]
 
 
 def test_a_second_leave_out_is_a_needs_you_ask_whose_card_offers_send(conn) -> None:

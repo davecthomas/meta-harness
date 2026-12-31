@@ -1,5 +1,5 @@
-"""A spoken conversation on the planner's socket: sound and frames both ways, what Muxxy says first, the needs
-tool, and every way a conversation ends. A scripted wire stands in for the HTTP Gateway's socket, and the route
+"""A spoken conversation on the planner's socket: sound and frames both ways, how it opens, the page the person has
+open, the needs tool, and every way a conversation ends. A scripted wire stands in for the HTTP Gateway's socket, and the route
 is the planner's own."""
 
 import json
@@ -99,7 +99,7 @@ def served(monkeypatch):
     """The planner's talk routes over scripted gateways, one for each time the conversation is opened."""
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
-    # A test's person sends nothing before Muxxy has spoken, where a console sends its first frame at once.
+    # A test's person sends nothing before the conversation opens, where a console sends its first frame at once.
     monkeypatch.setattr(talk, "COMMANDS_WITHIN", 0.05)
     opened: list[httpx.Request] = []
     # Who was asking each time the needs list was read.
@@ -155,13 +155,30 @@ def _until_turn_end(ws) -> list:
             return got
 
 
-def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in_memory, caplog):
+def _opened(ws, say: list[str] | None = None) -> dict:
+    """Takes what the person's socket receives as the conversation opens: that it started, and what the person can say
+    about the page they have open. Nothing else comes, since Muxxy waits for the person to speak."""
+    started = ws.receive_json()
+    assert started["type"] == "started"
+    assert ws.receive_json() == {"type": "suggest", "say": say or [talk_tools.NEEDS, talk_tools.GOALS]}
+    return started
+
+
+def _asks(ws, says: str = talk_tools.NEEDS) -> list:
+    """The person asks, in typed words, and the socket receives up to the end of Muxxy's turn."""
+    ws.send_json({"type": "text", "text": says})
+    return _until_turn_end(ws)
+
+
+def test_a_conversation_opens_in_silence_and_sound_and_frames_pass_both_ways(served, spend_in_memory, caplog):
     gateway = Gateway()
     with caplog.at_level(logging.INFO), served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        assert ws.receive_json() == {"type": "started", "input_rate": 16000, "output_rate": 24000, "max_seconds": 480}
-        # Nobody has spoken: the planner asked for the person, and Muxxy answers aloud from the needs list.
-        # So nothing is said to be understood.
-        assert _until_turn_end(ws) == [
+        assert _opened(ws) == {"type": "started", "input_rate": 16000, "output_rate": 24000, "max_seconds": 480}
+        # The planner sends the model no words of its own: the first are the person's.
+        assert gateway.words == [] and gateway.results == []
+        understood, *said = _asks(ws)
+        assert (understood["type"], understood["tool"]) == ("understood", "needs")
+        assert said == [
             # What the person can say next comes with the tool's answer, before Muxxy has finished speaking.
             {"type": "suggest", "say": ["Approve the plan", "Tell me more", "Next"]},
             {"type": "transcript", "role": "assistant", "text": HEARD, "final": True},
@@ -169,8 +186,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
             {"type": "turn_end"},
         ]
         ws.send_bytes(b"\x05\x06")
-        ws.send_json({"type": "text", "text": " Next. "})
-        _until_turn_end(ws)
+        _asks(ws, " Next. ")
         ws.send_json({"type": "end"})
         assert ws.receive_json() == {
             "type": "ended",
@@ -179,7 +195,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
             "usd": "0.02",
         }
         assert ws.receive() == {"type": "websocket.close", "code": 1000, "reason": ""}
-    assert gateway.words == [talk.OPENING, "Next."] and gateway.sound == [b"\x05\x06"]
+    assert gateway.words == [talk_tools.NEEDS, "Next."] and gateway.sound == [b"\x05\x06"]
     [start] = gateway.started
     assert (start["engine"], start["model"], start["history"]) == ("openai-realtime", "gpt-talk", [])
     assert [tool["name"] for tool in start["tools"]] == [
@@ -188,6 +204,7 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
         "goal",
         "plan",
         "task",
+        "page",
         "find",
         "ask",
         "do",
@@ -217,6 +234,29 @@ def test_muxxy_speaks_first_and_sound_and_frames_pass_both_ways(served, spend_in
     [line] = [r.getMessage() for r in caplog.records if "talked with Muxxy" in r.getMessage()]
     assert "ana@example.test" in line and "s-1" in line and "$0.02" in line and "needs, needs" in line
     assert HEARD not in caplog.text and "Next." not in caplog.text
+
+
+def test_the_console_is_offered_what_fits_its_open_page_as_the_conversation_opens(served):
+    gateway = Gateway()
+    pages = [{"id": "task", "label": "A task", "says": "One task.", "address": "/tasks/:task"}]
+    with served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
+        ws.send_text(_frame("pages", pages=pages))
+        ws.send_json({"type": "page", "address": "/tasks/t-1", "title": "", "goal": "", "task": ""})
+        assert ws.receive_json()["type"] == "started"
+        # The page may be read before the conversation has opened or after it, and the last thing offered fits it.
+        offered = [ws.receive_json()]
+        if offered[-1]["say"] == [talk_tools.NEEDS, talk_tools.GOALS]:
+            offered.append(ws.receive_json())
+        assert offered[-1] == {"type": "suggest", "say": [talk_tools.THIS_TASK, talk_tools.NEEDS]}
+        # Another page before the person speaks is offered for too, and none after they have spoken.
+        ws.send_json({"type": "page", "address": "/", "title": "Home", "goal": "", "task": ""})
+        assert ws.receive_json() == {"type": "suggest", "say": [talk_tools.NEEDS, talk_tools.GOALS]}
+        _asks(ws)
+        ws.send_json({"type": "page", "address": "/tasks/t-1", "title": "", "goal": "", "task": ""})
+        assert _asks(ws, "Next.")[0]["type"] == "understood"
+        ws.send_json({"type": "end"})
+        ws.receive_json()
+    assert gateway.words == [talk_tools.NEEDS, "Next."]
 
 
 async def test_a_person_who_leaves_ends_the_models_side(monkeypatch, spend_in_memory):
@@ -264,8 +304,8 @@ async def test_a_person_gone_before_their_first_frame_opens_no_conversation_with
 )
 def test_a_conversation_the_gateway_ends_says_why_and_what_it_cost(served, ends, reason, says):
     with served(Gateway(after=ends, last="0.5")).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.receive_json()
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
         assert ws.receive_json() == {"type": "ended", "reason": reason, "says": says, "usd": "0.5"}
         assert ws.receive() == {"type": "websocket.close", "code": 1000, "reason": ""}
     assert "Press Talk with Muxxy" in says
@@ -273,8 +313,8 @@ def test_a_conversation_the_gateway_ends_says_why_and_what_it_cost(served, ends,
 
 def test_a_failure_the_gateway_tells_is_said_with_what_to_do(served, caplog):
     with served(Gateway(after="fail")).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.receive_json()
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
         ended = ws.receive_json()
     assert (ended["reason"], ended["usd"]) == ("failed", "0.01")
     # The person reads it as an API's caller does, and the log keeps the gateway's own code for System health.
@@ -286,11 +326,11 @@ def test_a_lost_gateway_socket_is_opened_again_with_what_was_said_before_the_per
     first, second = Gateway(after="lose"), Gateway()
     client = served(first, second)
     with client.websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        assert ws.receive_json()["type"] == "started"
-        _until_turn_end(ws)
-        # The person is told nothing of it: no second start, and Muxxy does not open with its first words again.
-        ws.send_json({"type": "text", "text": "Next."})
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
+        # The person is told nothing of it: no second start, and no things to say about the open page again.
+        understood, *_ = _asks(ws, "Next.")
+        assert understood["type"] == "understood"
         ws.send_json({"type": "end"})
         ended = ws.receive_json()
     assert (ended["reason"], ended["usd"]) == ("you", "0.03"), "both openings' costs"
@@ -301,10 +341,9 @@ def test_a_lost_gateway_socket_is_opened_again_with_what_was_said_before_the_per
 
 def test_a_gateway_socket_lost_again_ends_the_conversation(served):
     with served(Gateway(after="lose"), Gateway(after="lose")).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.receive_json()
-        _until_turn_end(ws)
-        ws.send_json({"type": "text", "text": "Next."})
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
+        _asks(ws, "Next.")
         ended = ws.receive_json()
     assert ended["reason"] == "failed" and "stopped answering" in ended["says"] and "Start it again" in ended["says"]
 
@@ -341,8 +380,8 @@ def test_a_limit_reached_while_talking_ends_it_and_says_how_to_raise_it(served, 
     gateway = Gateway(first="1.20", last="1.25")
     # Under the limit when it opens; the first report of its cost reaches it.
     with served(gateway).websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.receive_json()
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
         ended = ws.receive_json()
     assert (ended["reason"], ended["usd"]) == (
         "limit",
@@ -410,11 +449,10 @@ def test_the_open_page_is_what_a_tool_with_no_name_answers_about(monkeypatch):
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
     monkeypatch.setattr(talk_api, "_filed", lambda: MODEL)
     with talk.works.Work.as_user("ana@example.test").run(), TestClient(app).websocket_connect("/v1/me/talk") as ws:
-        ws.receive_json()
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
         ws.send_json({"type": "page", "goal": "g-7", "task": ""})
-        ws.send_json({"type": "text", "text": "Tell me about this goal."})
-        _until_turn_end(ws)
+        _asks(ws, "Tell me about this goal.")
         ws.send_json({"type": "end"})
         ws.receive_json()
     assert seen == ["", "g-7"]
@@ -423,8 +461,8 @@ def test_the_open_page_is_what_a_tool_with_no_name_answers_about(monkeypatch):
 def test_the_needs_tool_reads_as_the_person_talking(served):
     client = served(Gateway())
     with client.websocket_connect("/v1/me/talk", headers=ANA) as ws:
-        ws.receive_json()
-        _until_turn_end(ws)
+        _opened(ws)
+        _asks(ws)
         ws.send_json({"type": "end"})
         ws.receive_json()
     # The list was read under the caller's own work, so it holds only what they may see.
@@ -466,6 +504,18 @@ class _Model:
 
     async def send(self, frame) -> None:
         self.sent.append(frame)
+
+
+async def test_a_call_the_model_makes_before_the_person_has_spoken_has_no_line(monkeypatch, talk_lines_in_memory):
+    monkeypatch.setattr(talk_tools.needs_list, "gather", lambda tasks, events: [])
+    person, call = Person(), {"type": "tool_call", "tool_call_id": "c-1", "name": "needs", "input": {}}
+    held = talk._Held(person, talk_tools.Session(None))
+    with works.Work.as_user("ana@example.test").run():
+        await talk._from_model(held, _Model([call]))
+        assert [json.loads(frame)["type"] for frame in person.got] == ["suggest"] and talk_lines_in_memory == []
+        held.spoke("What needs me?")
+        await talk._from_model(held, _Model([call]))
+    assert [line.tool for _, line in talk_lines_in_memory] == ["needs"]
 
 
 async def test_a_slow_change_never_holds_the_models_sound(monkeypatch, spend_in_memory, talk_lines_in_memory):

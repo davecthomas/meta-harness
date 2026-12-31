@@ -20,6 +20,8 @@ TASKS = [
         "title": "Add the button",
         "status": "ready",
         "pr_url": "https://example.test/pr/1",
+        "max_usd": "20",
+        "said": {"text": "Its pull request passed review."},
     },
     {"id": "t-2", "goal_id": "g-2", "title": "Fix the test", "status": "running", "pr_url": None},
     {"id": "t-3", "goal_id": "g-2", "title": "Write the docs", "status": "queued", "pr_url": None},
@@ -52,6 +54,10 @@ class Tasks:
 
     def get(self, task_id: str) -> dict:
         return next(task for task in TASKS if task["id"] == task_id)
+
+    def call(self, work: object, method: str, path: str) -> dict:
+        assert (method, path) == ("GET", "/v1/tasks/t-1/spend")
+        return {"totals": {"usd": "1.25", "all_usd": "1.30"}}
 
 
 def _search(text: str) -> dict:
@@ -194,13 +200,49 @@ async def test_task_says_where_it_stands_and_what_it_needs_and_puts_the_conversa
         "title": "Add the button",
         "stage": "review",
         "status": "ready",
+        "why": "Its pull request passed review.",
         "has_pull_request": True,
+        "cost_usd": "1.25",
         "needs_count": 1,
         "needs": [{"key": "merge:t-1", "goal": "Export button", "about": "Add the button", "says": "It passed review.", "can": "Merge"}],
     }  # fmt: skip
     assert (session.goal, session.task) == ("g-2", "t-1")
     # "This goal" after a task is the task's goal.
     assert (await talk_tools.goal(session, {}))["title"] == "Export button"
+
+
+HOLD, NEXT_UP, PANEL, OWN = (
+    {"text": text} for text in ("Its goal is paused.", "It starts next.", "I sent it back.", "It failed.")
+)
+
+
+@pytest.mark.parametrize(
+    ("row", "why"),
+    [
+        ({"held": {"said": HOLD}, "starts": None, "said": OWN}, "Its goal is paused."),
+        ({"held": None, "starts": NEXT_UP, "said": OWN}, "It starts next."),
+        ({"standing": {"panel": {"said": PANEL}}, "said": OWN}, "I sent it back."),
+        ({"standing": {"panel": {"said": {**PANEL, "text": ""}}}, "said": OWN}, "It failed."),
+        ({"held": None, "standing": None, "said": None}, ""),
+    ],
+    ids=["held", "next to start", "the Task Manager's", "its own", "none"],
+)
+async def test_task_says_why_it_waits_in_the_sentence_its_row_serves(session, monkeypatch, row, why):
+    monkeypatch.setattr(Tasks, "get", lambda self, task_id: {**TASKS[1], **row})
+    assert (await talk_tools.task(session, {"name": "Fix the test"}))["why"] == why
+
+
+async def test_a_tasks_cost_is_left_out_when_it_is_hidden_or_cannot_be_read(session, monkeypatch, caplog):
+    # A row served with no spend limit is one whose spend the person may not see, so nothing is read.
+    assert (await talk_tools.task(session, {"name": "Fix the test"}))["cost_usd"] is None and not caplog.records
+
+    def broken(self: Tasks, work: object, method: str, path: str) -> dict:
+        raise RuntimeError("the event service went away")
+
+    monkeypatch.setattr(Tasks, "call", broken)
+    answer, failed = await talk_tools.answer(session, "task", {"name": "Add the button"})
+    assert not failed and (answer["title"], answer["cost_usd"]) == ("Add the button", None)
+    assert "what a task cost pass failed" in caplog.text
 
 
 async def test_a_need_puts_the_conversation_on_what_it_is_about(session):
@@ -244,7 +286,7 @@ async def test_a_conversation_with_no_reads_says_so_as_a_fault(session):
 
 
 def test_every_tool_is_declared_to_the_model_and_offers_at_most_four_things_to_say():
-    assert [tool.name for tool in talk_tools.TOOLS] == ["needs", "goals", "goal", "plan", "task", "find"]
+    assert [tool.name for tool in talk_tools.TOOLS] == ["needs", "goals", "goal", "plan", "task", "page", "find"]
     for tool in talk_tools.TOOLS:
         assert set(tool.schema) == {"name", "description", "input_schema"}
         assert all(spec["type"] == "string" for spec in tool.schema["input_schema"]["properties"].values())

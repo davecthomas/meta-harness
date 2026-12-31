@@ -3,7 +3,7 @@ import type { HealthProblem } from "./api";
 // The Health page's search, view, filters and sort, kept in the address so a link opens the same list. Every
 // value here selects among what the planner served: what needs attention is its `attention`, never worked out here.
 
-export type View = "attention" | "open" | "dismissed" | "all";
+export type View = "attention" | "open" | "dismissed" | "expired" | "all";
 export type Priority = "any" | "high";
 export type Seen = "hour" | "day" | "week";
 export type Sort = "urgent" | "recent" | "frequent";
@@ -20,7 +20,7 @@ export interface Filters {
 
 export const DEFAULTS: Filters = { q: "", view: "attention", kinds: [], priority: "any", service: "", seen: "week", sort: "urgent" };
 
-export const VIEWS: [View, string][] = [["attention", "Needs attention"], ["open", "All open"], ["dismissed", "Dismissed"], ["all", "All"]];
+export const VIEWS: [View, string][] = [["attention", "Needs attention"], ["open", "All open"], ["dismissed", "Dismissed"], ["expired", "Expired"], ["all", "All"]];
 export const SEEN: [Seen, string][] = [["hour", "Last hour"], ["day", "Last day"], ["week", "Last week"]];
 export const SORTS: [Sort, string][] = [["urgent", "Most urgent"], ["recent", "Most recent"], ["frequent", "Most frequent"]];
 
@@ -70,10 +70,14 @@ export function matches(p: HealthProblem, q: string, titles: Record<string, stri
 
 export function inView(p: HealthProblem, view: View): boolean {
   if (view === "attention") return p.attention;
-  if (view === "open") return !p.dismissed;
+  if (view === "open") return !p.dismissed && p.applies !== false;
   if (view === "dismissed") return Boolean(p.dismissed);
+  if (view === "expired") return p.applies === false;
   return true;
 }
+
+// An expired problem's last priority is history, not a current badge or filter match.
+export const highPriority = (p: HealthProblem): boolean => p.applies !== false && p.priority === "high";
 
 const seenIn = (p: HealthProblem, seen: Seen) => (seen === "week" ? true : p.counts[seen] > 0);
 
@@ -88,7 +92,7 @@ function passes(p: HealthProblem, f: Filters, titles: Record<string, string>, wi
     matches(p, f.q, titles) &&
     (without === "view" || inView(p, f.view)) &&
     (without === "kinds" || !f.kinds.length || f.kinds.includes(p.kind)) &&
-    (without === "priority" || f.priority === "any" || p.priority === "high") &&
+    (without === "priority" || f.priority === "any" || highPriority(p)) &&
     (without === "service" || !f.service || servicesOf(p).includes(f.service)) &&
     (without === "seen" || seenIn(p, f.seen))
   );
@@ -126,7 +130,7 @@ export function counts(problems: HealthProblem[], f: Filters, titles: Record<str
   return {
     views: Object.fromEntries(VIEWS.map(([v]) => [v, forView.filter((p) => inView(p, v)).length])) as Record<View, number>,
     kinds: tally(by("kinds"), (p) => [p.kind]),
-    priority: { any: forPriority.length, high: forPriority.filter((p) => p.priority === "high").length },
+    priority: { any: forPriority.length, high: forPriority.filter(highPriority).length },
     services: tally(by("service"), servicesOf),
     seen: Object.fromEntries(SEEN.map(([s]) => [s, forSeen.filter((p) => seenIn(p, s)).length])) as Record<Seen, number>,
   };

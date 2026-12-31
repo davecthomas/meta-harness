@@ -229,6 +229,26 @@ def waits(system: "str | System") -> str:
     )
 
 
+def says_trouble(system: "str | System") -> str:
+    """The one sentence a person reads while the system has trouble short of an outage: what may be slow, and that
+    Muxxy goes on."""
+    found = get(system)
+    if found is None or not found.slows:
+        raise ValueError(f"{system!r} has no status page that reports trouble")
+    return f"{found.called} is having trouble, so {found.slows}. Muxxy keeps working. Nothing is needed from you."
+
+
+def waits(system: "str | System") -> str:
+    """The one sentence about a thing that waits on the system, such as a task. A part of GitHub holds a thing in an
+    outage and, when the thing itself is stuck, in trouble too, so its sentence is true of both."""
+    found = get(system)
+    if found is None or not found.slows:
+        return says(system)
+    return (
+        f"{found.called} is having trouble, so this waits. Muxxy picks up when it recovers. Nothing is needed from you."
+    )
+
+
 # --- which system a failure names ---
 
 # A recorded reason carries its system as "(outside_system <id>)" when the code that recorded it knew the

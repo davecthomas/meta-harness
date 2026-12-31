@@ -6,12 +6,12 @@ answers only from what its tools return (talk_tools.py), and its instructions ar
 `talk-with-muxxy`.
 
 Between the console and the planner, sound is bytes both ways. The console sends `pages` first (what it can
-open for the person), then `text` (words typed, or a suggestion pressed), `page` (the goal or the task its open
-page shows), `form` (the form on its open page that voice can fill in, or null once there is none: talk_form.py),
+open for the person), then `text` (words typed, or a suggestion pressed), `page` (the page the person has open:
+talk_page.py), `form` (the form on its open page that voice can fill in, or null once there is none: talk_form.py),
 `opened` and `filled` (what a page it was asked to open did, and a form it was asked to fill in) and `end`. An older
 console also sends `commands` first, which is read and ignored. The planner sends `started`, the gateway's own frames
-a person's screen draws (`PASSED`), `understood` for each thing Muxxy understood, `suggest` after each tool call
-(things the person can say next), `ask`, `answered`, `open` and `fill` (a question to show, the question over, the
+a person's screen draws (`PASSED`), `understood` for each thing Muxxy understood, `suggest` (things the person can
+say: about their open page until they speak, then after each tool call), `ask`, `answered`, `open` and `fill` (a question to show, the question over, the
 page to open, what to fill in on the form and the button to press), and last `ended`, with why the conversation ended
 and what it cost. Each side ignores a frame it does not know, since a deploy runs an old one of either beside a new
 one.
@@ -47,6 +47,7 @@ from meta_harness.planner import (
     talk_catalog,
     talk_form,
     talk_lines,
+    talk_page,
     talk_tools,
     talk_turns,
     voice,
@@ -61,14 +62,10 @@ FIND = "find"
 # What the model is told of the person's role (config/prompts/talk_role.txt).
 SYSADMIN = "The person is a sysadmin."
 NOT_SYSADMIN = "The person is not a sysadmin, so what only a sysadmin can do is not theirs to do."
-# What opens every conversation, sent as typed words, so Muxxy speaks first.
-OPENING = "What needs me?"
 # The gateway's frames a person's screen draws, passed to the console as they are.
 PASSED = frozenset({"transcript", "user_speech_started", "user_speech_ended", "interrupted", "turn_end"})
 # The most words one typed frame may hold, and the most sound one frame may (the gateway's own limit).
 MAX_TEXT, MAX_SOUND = 2000, 128 * 1024
-# The longest id of a goal or a task a `page` frame may name.
-ID_MOST = 64
 # How long a console has to send its `pages` frame, which says the pages it can open. A console sends it as the
 # socket opens. (The name is from when the first frame was `commands`.)
 COMMANDS_WITHIN = 2.0
@@ -131,12 +128,12 @@ class _Held:
     started: float = field(default_factory=time.monotonic)
     # The model's side now, for the person's frames: it changes when a lost conversation is opened again.
     talk: ai.Conversation | None = None
-    # Its id at the gateway, what it has cost over every opening, and whether Muxxy has been asked to open it.
+    # Its id at the gateway, and what it has cost over every opening.
     id: str = ""
     usd: Decimal = Decimal(0)
-    opened: bool = False
-    # Set once Muxxy's opening words are sent: a frame the person sent before that waits for it, so it is a reply.
-    greeted: asyncio.Event = field(default_factory=asyncio.Event)
+    # Set once the model's side has opened for the first time and the console was told so (`started`). A console from
+    # before `pages` may send its first frame sooner, and that frame waits for this.
+    opened: asyncio.Event = field(default_factory=asyncio.Event)
     # The last things said, for a conversation opened again to go on from. Kept only while it runs.
     said: list[dict[str, str]] = field(default_factory=list)
     # Why it ended and what the person reads, once it has.
@@ -149,9 +146,9 @@ class _Held:
     # are kept under.
     conversation: str = ""
     work: works.Work = field(default_factory=works.current)
-    # Whether the person has spoken in this conversation: what Muxxy does to open it is nothing they said, so it
-    # has no line. And whether they have spoken with no tool called since: a turn that ends so was a reply with no
-    # tool call, which has its line too.
+    # Whether the person has spoken in this conversation: what the model does before that answers nothing they said,
+    # so it has no line. And whether they have spoken with no tool called since: a turn that ends so was a reply with
+    # no tool call, which has its line too.
     talked: bool = False
     heard: bool = False
     # Which of the model's turns answers what the person last said, for the model's side open now.
@@ -271,6 +268,26 @@ async def _to(person: inbound.Socket, kind: str, **fields: Any) -> None:
     await person.send(json.dumps({"type": kind, **fields}))
 
 
+async def _shows(held: _Held, frame: dict[str, Any]) -> None:
+    """Keeps the page the person has open now, as a `page` frame says it. A page that shows another goal or task than
+    the one before moves the conversation onto it, since that is the one the person now means. A change of tab moves
+    nothing, and neither does a page that shows no goal or task: the conversation stays on the one last spoken of."""
+    session = held.session
+    pages = session.catalog.pages(session.conversation) if session.catalog is not None else []
+    before, session.page = session.page, talk_page.at(frame, pages)
+    now = session.page
+    if (now.goal or now.task) and (now.goal, now.task) != (before.goal, before.task):
+        session.on(goal=now.goal, task=now.task)
+    await _offers_first(held)
+
+
+async def _offers_first(held: _Held) -> None:
+    """Gives the console things the person can say about their open page, while they have said nothing yet. A page
+    that comes before the conversation has opened is offered as it opens, since a console shows no suggestion sooner."""
+    if held.opened.is_set() and not held.talked:
+        await _to(held.person, "suggest", say=talk_tools.on_page(held.session.page))
+
+
 async def _taken(held: _Held, frame: str | bytes) -> bool:
     """Takes one frame the person sent. False when it ends the conversation."""
     if held.revoked is not None:
@@ -289,8 +306,7 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
         if kind == "end":
             return False
         if kind == "page":
-            # The page the person has open now: "this goal" means the one it shows.
-            held.session.on(goal=str(sent.get("goal") or "")[:ID_MOST], task=str(sent.get("task") or "")[:ID_MOST])
+            await _shows(held, sent)
         elif kind == "form":
             held.console.shows(sent.get("form"))
         elif kind in ("opened", "filled"):
@@ -342,7 +358,7 @@ async def _from_person(held: _Held, first: str | bytes | None = None) -> None:
     """Passes what the person sends to the model until they end the conversation or leave. first: a frame
     they sent before the model's side opened."""
     if first is not None:
-        await held.greeted.wait()
+        await held.opened.wait()
     frame = first if first is not None else await held.person.receive()
     while frame is not None and await _taken(held, frame):
         frame = await held.person.receive()
@@ -366,8 +382,7 @@ async def _answered(
     took: talk_tools.Took,
 ) -> None:
     """Keeps the line of what Muxxy understood of a tool call and shows it to the person, then gives the model its
-    result and the console what the person can say next. A call made before the person has spoken, as Muxxy opens the
-    conversation, has no line."""
+    result and the console what the person can say next. A call made before the person has spoken has no line."""
     line = talk_lines.called(held.conversation, name, result, failed, took) if held.talked else None
     if line is not None:
         await _understood(held, line, str(call.get("tool_call_id") or ""))
@@ -419,8 +434,7 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
         if kind == "session.started":
             held.id = talk.id
             held.turns = talk_turns.Turns()
-            if not held.opened:
-                held.opened = True
+            if not held.opened.is_set():
                 await _to(
                     held.person,
                     "started",
@@ -428,9 +442,8 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                     output_rate=frame.get("output_sample_rate_hertz"),
                     max_seconds=frame.get("max_session_seconds"),
                 )
-                held.turns.asked()
-                await talk.send({"type": "text", "text": OPENING})
-                held.greeted.set()
+                held.opened.set()
+                await _offers_first(held)
         elif kind == "tool_call":
             if await _check_revoked(held):
                 return
@@ -525,7 +538,7 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
                 # Lost with no word from the gateway: open it again before the person is told.
                 if (
                     err.status is None
-                    and held.opened
+                    and held.opened.is_set()
                     and tries_left
                     and up is not None
                     and not up.done()
@@ -571,7 +584,7 @@ async def hold(
     except errors.MuxxyError as err:
         # No model, a spend limit reached before it opened, no key, or the gateway's failure: each says what to
         # do. It is logged and worded as an API's answer is (errors.told).
-        held.reason, held.says = (FAILED if held.opened else OFF), errors.told(err, "WS", person.path)[1]
+        held.reason, held.says = (FAILED if held.opened.is_set() else OFF), errors.told(err, "WS", person.path)[1]
     except Exception as err:  # noqa: BLE001 - the person is still told that it ended
         log.error(
             "talk: a conversation failed: %s: %s", type(err).__name__, err, exc_info=err, extra={"problem": "defect"}

@@ -112,7 +112,7 @@ def test_a_problem_its_check_finds_no_fault_in_files_nothing_and_its_card_says_w
     assert shown["state"] == rules.SUGGESTED and not shown["filing_error"] and not shown["filing_waits"]
     assert shown["check"]["verdict"] == rules.NOT_A_BUG and shown["check"]["reason"] == REASON
     assert shown["check"]["cites"] == [f"{UPDATES}:42"] and shown["summary"] == REPORTS
-    store.final(shown, False)
+    store.final(shown, filing.AUTOMATIC)
     assert "file_issue" in shown["buttons"] and not shown["attention"]
     assert shown["next_step"].startswith("Muxxy checked its code and found no fault, so it filed no issue.")
     # Its card recommends letting it go, and says why, though File issue stays one press away.
@@ -144,7 +144,7 @@ def test_with_no_model_for_the_check_nothing_is_filed_asked_for_or_counted_as_fa
     assert _row(conn)["check_failed_at"] is None, "a check nobody asked for is no failure"
 
 
-def test_a_problem_its_check_cannot_tell_about_files_nothing_and_needs_you_asks_with_why(conn) -> None:
+def test_an_inconclusive_automatic_check_leaves_filing_optional_but_approval_mode_still_asks(conn) -> None:
     _seed(conn)
     tracker, model = Tracker(), Model(verdict=rules.UNSURE)
 
@@ -152,9 +152,16 @@ def test_a_problem_its_check_cannot_tell_about_files_nothing_and_needs_you_asks_
 
     assert tracker.created == []
     shown = store.one(conn, "sig-loud", NOW)
-    store.final(shown, False)
-    assert shown["check"]["verdict"] == rules.UNSURE and shown["attention"]
-    [need] = actions.for_health([shown], filing.AUTOMATIC)
+    store.final(shown, filing.AUTOMATIC)
+    assert shown["check"]["verdict"] == rules.UNSURE and not shown["attention"]
+    assert actions.for_health([shown], filing.AUTOMATIC) == []
+    moves.rank(shown, moves.Record())
+    assert (shown["standing"], shown["recommended"]) == ("Watching", "")
+    assert "checks again" in shown["next_step"] and "After a deploy" in shown["next_step"]
+    assert "file_issue" in shown["buttons"]
+    store.final(shown, filing.ASK)
+    assert shown["attention"]
+    [need] = actions.for_health([shown], filing.ASK)
     assert need["action"] == "file_health_issue" and need["signature"] == "sig-loud"
     assert f"could not tell whether it is a fault: {REASON.rstrip('.')}." in need["what"]
     # Its button files it, with what the check found and no second check.
@@ -162,6 +169,39 @@ def test_a_problem_its_check_cannot_tell_about_files_nothing_and_needs_you_asks_
     [(title, body, _)] = tracker.created
     assert filed["ref"] == "jira:VL-100" and len(model.asked) == 1 and title == REPORTS
     assert "could not tell whether this is a fault in Muxxy: " + REASON in body and filing.FIND_FIRST in body
+
+
+def test_an_inconclusive_check_can_lead_to_one_automatic_filing_without_a_person(conn) -> None:
+    _seed(conn)
+    tracker, events, model = Tracker(), Emitted(), Model(verdict=rules.UNSURE)
+    assert _due(tracker, events, model) == []
+    model.verdict = rules.BUG
+    assert _due(tracker, events, model, hours=2) == []
+    assert len(model.asked) == 1
+
+    _seen(conn, 20, 3, 15)  # The week's count rose from 30 to 45.
+    assert _due(tracker, events, model, hours=4) == ["jira:VL-100"]
+    assert _due(tracker, events, model, hours=6) == []
+    assert len(model.asked) == 2 and len(tracker.created) == 1
+    assert _row(conn)["filed_by"] == filing.AUTOMATIC
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_undoing_a_dismissal_keeps_the_decision_about_a_previous_issue(conn, missing: bool) -> None:
+    _seed(conn)
+    _file(Tracker(), Emitted(), Model(verdict=rules.UNSURE))
+    conn.execute(
+        "UPDATE planner.health_problem SET issue_missing_at = %s, issue_closed_at = %s, issue_closed_as = %s "
+        "WHERE signature = 'sig-loud'",
+        (NOW if missing else None, None if missing else NOW, None if missing else CLOSED_DONE),
+    )
+    store.dismiss(conn, "sig-loud", "day", "Wait for the next report", "admin", NOW)
+    store.undismiss(conn, "sig-loud", now=NOW)
+    shown = store.one(conn, "sig-loud", NOW)
+    store.final(shown, filing.AUTOMATIC)
+    assert shown["state"] == rules.SUGGESTED and shown["attention"]
+    [need] = actions.for_health([shown], filing.AUTOMATIC)
+    assert need["action"] == "file_health_issue"
 
 
 def test_a_sysadmins_file_issue_files_what_the_check_found_no_fault_in_and_says_so(conn) -> None:
@@ -237,7 +277,7 @@ def test_a_closed_issue_its_check_finds_no_fault_in_stays_closed_once_per_close_
         )
     ]
     shown = store.one(conn, "sig-loud", NOW)
-    store.final(shown, False)
+    store.final(shown, filing.AUTOMATIC)
     assert shown["buttons"][0] == "file_issue" and shown["issue"]["closed_as"] == CLOSED_DONE
     assert "so it left its issue closed" in shown["next_step"]
     # A sysadmin's File issue opens it again, saying what the check found, and pays for no check.
@@ -248,20 +288,24 @@ def test_a_closed_issue_its_check_finds_no_fault_in_stays_closed_once_per_close_
     assert len(model.asked) == 2 and store.one(conn, "sig-loud", NOW)["issue"]["closed_as"] == ""
 
 
-def test_a_verified_fix_whose_problem_came_back_keeps_its_issue_closed_when_its_check_finds_no_fault(
-    conn, monkeypatch
+@pytest.mark.parametrize("priority", [rules.HIGH, rules.NORMAL])
+@pytest.mark.parametrize(("verdict", "ask"), [(rules.NOT_A_BUG, False), (rules.UNSURE, True)])
+def test_a_verified_fix_whose_problem_came_back_waits_for_a_person_only_when_the_check_is_unsure(
+    conn, monkeypatch, priority: str, verdict: str, ask: bool
 ) -> None:
     asked: list[Any] = []
 
     async def answered(system, shown, schema, transport, again, job=filing.JOB, config=None):
         asked.append(shown)
-        data = {"verdict": rules.NOT_A_BUG, "reports": REPORTS, "reason": REASON, "cites": [], "title": "",
+        data = {"verdict": verdict, "reports": REPORTS, "reason": REASON, "cites": [], "title": "",
                 "problem": "", "fix": "", "tests": ""}  # fmt: skip
         return data, "claude:claude-opus-5-5", "0.01"
 
     monkeypatch.setattr(filing, "structured", answered)
     deployed, verified = NOW - timedelta(hours=40), NOW - timedelta(hours=10)
-    fixes._merged(conn, state=rules.VERIFIED, deployed_at=deployed, deploy_check="Deploy", verified_at=verified)
+    fixes._merged(
+        conn, state=rules.VERIFIED, priority=priority, deployed_at=deployed, deploy_check="Deploy", verified_at=verified
+    )
     fixes._sighting(conn, NOW - timedelta(hours=2), count=3)
     tracker, events = fixes.Tracker(), fixes.Events()
 
@@ -276,6 +320,11 @@ def test_a_verified_fix_whose_problem_came_back_keeps_its_issue_closed_when_its_
         rules.FILED,
     )
     assert store.reopens(row)
+    shown = store.one(conn, "sig-a", NOW)
+    store.final(shown, filing.AUTOMATIC)
+    assert shown["priority"] == priority and shown["attention"] is ask
+    assert "file_issue" in shown["buttons"]
+    assert bool(actions.for_health([shown], filing.AUTOMATIC)) is ask
 
 
 def test_a_plan_that_leaves_a_problems_issue_out_is_kept_shown_and_read_by_its_next_check(conn) -> None:

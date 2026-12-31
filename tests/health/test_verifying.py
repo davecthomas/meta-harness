@@ -311,7 +311,7 @@ def test_a_sighting_after_the_deploy_reopens_the_issue_and_files_the_problem_aga
     assert need["action"] == actions.SEND_TO_SELF_HEALING and "5 times after its fix was deployed" in need["what"]
     # With filing off, no issue gets the label, so nothing is asked.
     off = {**shown, "buttons": list(shown["buttons"])}
-    store.final(off, True)
+    store.final(off, "off")
     assert actions.for_health([off], "off") == []
 
 

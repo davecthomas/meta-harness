@@ -6,7 +6,7 @@ The checks: the person has spoken since the last change was asked or made, the g
 see, an amount is above zero and words are not empty. The answer that says where a goal or task stands now and what
 needs the person next is shared too.
 
-`ask` calls a found question route as the person. The route is one `find` returned in this conversation and is
+`ask` calls a found question route as the person. The route is one `find` or `page` returned in this conversation and is
 a question, not a change. The call goes to the client of the service the entry came from, under the conversation's
 own `Work`, so the route meets the row rules and sysadmin checks a console call meets. The answer is made fit to
 say: it holds no ids or links, lists are short and text is cut.
@@ -28,7 +28,7 @@ from typing import Any
 from meta_harness import errors, goal_repos, passes, remote
 from meta_harness import said as plain_words
 from meta_harness import work as works
-from meta_harness.planner import goal_types, talk_catalog, talk_form, talk_tools, talk_yes
+from meta_harness.planner import goal_types, talk_catalog, talk_form, talk_page, talk_tools, talk_yes
 from meta_harness.planner import watch as watching
 
 # What a spoken caller can give a route besides the goal or the task: an amount in dollars, or words.
@@ -54,7 +54,7 @@ TOOL = "ask"
 OWN = ("id", "goal", "task")
 # The longest string, and the longest whole answer, that is said.
 STRING_MOST, ANSWER_MOST = 300, 6000
-NOT_FOUND = "That was not found in this conversation. Use `find` first, and ask only for what it returned."
+NOT_FOUND = "That was not found in this conversation. Use `find` or `page` first, and give only an id it returned."
 NOT_A_QUESTION = "That changes something, so `ask` cannot call it. It is not a question."
 NOT_READ = "That could not be read."
 # Why a call was refused, as the person reads it in what Muxxy understood (talk_lines.py).
@@ -1099,20 +1099,19 @@ NEW_GOAL_NOT_OPEN = (
 OPEN_SCHEMA: dict[str, Any] = {
     "name": OPEN,
     "description": (
-        "Opens a page `find` returned, whose kind is `page`, in the person's console. Give its `id`, and the goal's "
-        "or the task's title when the page is about one. A page with a form returns the form, as `form` does."
+        "Opens a page `find` or `page` returned, whose kind is `page`, in the person's console. Give its `id`, and the "
+        "goal's or the task's title when the page is about one. A page with a form returns the form, as `form` does."
     ),
     "input_schema": {
         "type": "object",
         "properties": {
-            "id": {"type": "string", "description": "The id `find` returned for the page."},
-            "goal": {"type": "string", "description": "The goal's title, or the words the person called it by."},
-            "task": {"type": "string", "description": "The task's title, or the words the person called it by."},
+            "id": {"type": "string", "description": "The id returned for the page."},
+            "goal": {"type": "string", "description": talk_tools.CALLED_GOAL},
+            "task": {"type": "string", "description": talk_tools.CALLED_TASK},
         },
         "required": ["id"],
     },
 }
-_PLACE = re.compile(r":(goal|task)\b")
 
 
 def answered(console: Console, frame: dict[str, Any]) -> None:
@@ -1204,13 +1203,13 @@ async def _open(
     if talk_tools._kind(entry) != "page" or not address:
         return _refuse(took, WHY_NOT_A_PAGE, NOT_A_PAGE)
     about, title = {}, ""
-    for kind in dict.fromkeys(_PLACE.findall(address)):
+    for kind in talk_page.holes(address):
         one, instead = await thing(session, kind, given.get(kind))
         if one is None and instead is not None:
             return instead, False
         if one is not None:
             about[kind], title = one["id"], one["title"]
-    where = _PLACE.sub(lambda hole: urllib.parse.quote(about[hole.group(1)], safe=""), address)
+    where = talk_page.filled(address, about)
     ok = await _show(console, where)
     if ok is None:
         took.failed = WHY_NO_OPENED_WORD
@@ -1224,7 +1223,7 @@ async def _open(
 async def open_page(
     session: talk_tools.Session, console: Console, given: Any, took: talk_tools.Took | None = None
 ) -> tuple[dict[str, Any], bool]:
-    """An `open` call's answer (_answer). The page is one `find` returned in this conversation. Its address has the
+    """An `open` call's answer (_answer). The page is one `find` or `page` returned in this conversation. Its address has the
     goal or the task filled in, and the console is asked to open it."""
     return await _answer(session, OPEN, given, took, lambda taken, noted: _open(session, console, taken, noted))
 

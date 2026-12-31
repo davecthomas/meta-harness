@@ -69,14 +69,15 @@ def world(migrated, registry, monkeypatch):  # noqa: F811
 def _talk(client: TestClient, asking: list[Asking], calls: list[tuple[str, dict]]) -> list[tuple[dict, bool]]:
     """One conversation whose model makes these calls: each tool's answer, with whether it was an error."""
     asking.append(Asking(calls))
-    said: list[dict] = []
     with client.websocket_connect("/v1/me/talk", headers=OPERATOR) as ws:
-        while (frame := ws.receive_json())["type"] != "turn_end":
-            said.append(frame)
+        assert [ws.receive_json()["type"] for _ in range(2)] == ["started", "suggest"]
+        ws.send_json({"type": "text", "text": "How is it going?"})
+        said: list[str] = []
+        while (kind := ws.receive_json()["type"]) != "turn_end":
+            said.append(kind)
         ws.send_json({"type": "end"})
         assert ws.receive_json()["reason"] == "you"
-    # The person has said nothing yet, so none of these calls is a thing Muxxy understood.
-    assert [frame["type"] for frame in said] == ["started", *["suggest"] * len(calls)]
+    assert said == ["understood", "suggest"] * len(calls)
     return asking[-1].results
 
 
@@ -111,4 +112,4 @@ def test_the_tools_answer_from_the_planners_own_goal_list_goal_row_plan_and_sear
     assert (
         its_plan[0] == {"plan": None, "says": shown["decision"]["says"]} if not shown["plan"] else its_plan[0]["says"]
     )
-    assert missing == ({"found": 0, "tell": "No goal fits that name. Ask the person to say it another way."}, False)
+    assert missing[1] is False and missing[0]["found"] == 0 and "No goal fits that name." in missing[0]["tell"]

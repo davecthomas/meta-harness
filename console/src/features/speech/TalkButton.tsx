@@ -8,7 +8,7 @@ import { anyUnsaved } from "../../components/UnsavedChanges";
 import { useData } from "../../data";
 import { FEATURES } from "../index";
 import { speechApi } from "./api";
-import { pagesOf } from "./pages";
+import { addressOf, pagesOf } from "./pages";
 import { talkCommand } from "./commands";
 import type { Conversation } from "./conversation";
 import { talk, whyNot } from "./talk";
@@ -56,7 +56,8 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   // Both stay on show, so a press reads them as they are now (talk.ts).
   useData(api.me());
   const may = useData(speechApi.talk()).data;
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const address = addressOf(pathname, search);
   const access = useAccess();
 
   // Muxxy is told the pages this person may open, and opens one by its address as a link does, keeping `?tab=`.
@@ -76,17 +77,17 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   );
   useEffect(() => conversation.can({ pages, open: openPage }), [conversation, pages, openPage]);
 
-  // Muxxy is told the open page, and told again when the page or its title changes: a goal's page takes its
+  // Muxxy is told the open page, and told again when the page, its tab or its title changes: a goal's page takes its
   // title once the goal is read.
   useEffect(() => {
-    const tell = () => conversation.page({ title: document.title.replace(/ · Muxxy$/, ""), ...givenBy(FEATURES, pathname) });
+    const tell = () => conversation.page({ address, title: document.title.replace(/ · Muxxy$/, ""), ...givenBy(FEATURES, pathname) });
     tell();
     const title = document.querySelector("title");
     if (!title) return;
     const changed = new MutationObserver(tell);
     changed.observe(title, { childList: true, characterData: true, subtree: true });
     return () => changed.disconnect();
-  }, [conversation, pathname]);
+  }, [conversation, address, pathname]);
 
   // The conversation ends when the page closes, and when this button goes, as it does at sign-out.
   useEffect(() => {
@@ -104,7 +105,7 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const barred = on ? null : whyNot(may, access.changes("ai_models"));
   const label = barred ? barred.tip : on ? "End the conversation" : talkCommand.label;
   const tip = barred || !talkCommand.keys ? label : `${label} (${keysShown(talkCommand.keys)})`;
-  // The button throbs from the press until Muxxy speaks, and again when it listens after being cut off.
+  // The button throbs from the press and all the time Muxxy listens, and stops while Muxxy speaks.
   const throbbing = !barred && (now.state === "opening" || now.state === "listening");
   // The robot dims while the person speaks, and the person while Muxxy does.
   const faint = barred ? "both" : now.state === "speaking" && !now.you ? "person" : now.state === "listening" && now.you ? "robot" : null;

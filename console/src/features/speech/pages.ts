@@ -47,6 +47,13 @@ function tabsOf(
   }));
 }
 
+// The open page's address as Muxxy is told it: the path, and the open tab when the address names one. The planner reads
+// it against the addresses below (planner/talk_page.py), so nothing else of the query goes.
+export function addressOf(pathname: string, search: string): string {
+  const tab = new URLSearchParams(search).get("tab");
+  return tab ? `${pathname}?tab=${encodeURIComponent(tab)}` : pathname;
+}
+
 const GOAL = { goal: { kind: "goal" } } as const;
 const TASK = { task: { kind: "task" } } as const;
 

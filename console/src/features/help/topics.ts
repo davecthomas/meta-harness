@@ -497,11 +497,13 @@ export const TOPICS: Topic[] = [
     slug: "talk",
     title: "Talk with Muxxy",
     blocks: [
-      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone. Muxxy says what needs you first. Press again to end the conversation. The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
+      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone, then speak. Press again to end the conversation. The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
       {
         kind: "list",
         items: [
-          "Ask about a goal, a plan or a task by its name. Say \"this goal\" for the one on the open page.",
+          "Ask \"What needs me?\" to hear how many things need you, and the first one.",
+          "Ask about the page you have open. Say \"How is this task doing?\" or \"What can I do here?\"",
+          "Ask about any other goal, plan or task by its name.",
           "Ask for any page by name, such as \"Open the logs\". Muxxy opens it if you may.",
           "Say what to do, such as \"Pause it\" or \"Merge the task\".",
           "Say \"Make a new goal\". Muxxy opens New goal, asks for what it needs and fills in the form as you answer. You can also click and type. Muxxy saves the goal only after you say yes.",
@@ -897,7 +899,7 @@ export const TOPICS: Topic[] = [
     slug: "sysadmin-health",
     title: "For the sysadmin: Muxxy Health",
     blocks: [
-      { kind: "text", text: "[Muxxy Health](/sysadmin/health) lists each problem Muxxy's services logged in the last week, one card each. It opens on Needs attention. Choose All open, Dismissed or All to see more. Search, or filter by kind, priority, service and when it was seen." },
+      { kind: "text", text: "[Muxxy Health](/sysadmin/health) lists each problem Muxxy's services logged in the last week. It opens on Needs attention. All open includes suggestions you can choose to file. Expired lists problems that no longer apply and explains why. Choose Dismissed to see problems an admin dismissed or All to see every problem. Search or filter by kind, priority, service and when Muxxy last saw the problem." },
       { kind: "text", text: "Cards are grouped as Defects, Setup, Outages and Work. A Work problem is listed under the task or goal it names. A card starts with a plain summary and the next step. Press Technical details for the logged message, and Open logs to find it in [Logs](/sysadmin/logs)." },
       { kind: "heading", text: "Act on a problem" },
       {

@@ -167,11 +167,13 @@ def test_a_conversations_pages_are_its_own_and_go_when_it_ends(embedded: list[li
 
 
 def test_a_pages_frame_over_the_limits_is_cut_to_300_pages_of_six_phrases_of_80_characters():
-    page = {"id": "p", "says": "Opens it.", "phrases": [f"{n} " + "x" * 100 for n in range(9)], "address": "/p"}
+    phrases = [f"{n} " + "x" * 100 for n in range(9)]
+    page = {"id": "p", "label": "L" * 999, "says": "Opens it.", "phrases": phrases, "address": "/p"}
     kept = talk_catalog.pages_sent({"pages": [{**page, "id": f"p{n}"} for n in range(305)]})
     assert len(kept) == 300
     assert len(kept[0]["phrases"]) == 6 and all(len(phrase) == 80 for phrase in kept[0]["phrases"])
     assert kept[0]["kind"] == "page" and kept[0]["address"] == "/p" and kept[0]["may_open"] is True
+    assert kept[0]["label"] == "L" * 300
 
 
 def test_a_page_with_no_id_sentence_or_address_is_left_out():

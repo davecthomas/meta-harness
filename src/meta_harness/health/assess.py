@@ -25,9 +25,9 @@ was raised. The planner runs from a full clone (deploy/vm/services.sh), so git r
 fails leaves its part empty and never fails the check.
 
 What each answer does is the caller's: a bug is filed, or its issue opened again, built from the check; not_a_bug
-files nothing and leaves a closed issue closed, and the Health page shows why; unsure does the same, and Needs you
-asks the sysadmin (planner/actions.for_health). A sysadmin's File issue always files, and the issue says what the
-check found.
+files nothing and leaves a closed issue closed, and the Health page shows why. Unsure does the same. Needs you
+asks whether to file a high defect, but a normal suggestion stays optional (health/policy.py). A sysadmin's
+File issue always files, and the issue says what the check found.
 
 A check that fails is not tried again for its problem for a day, and none is tried once FAILURES_PER_DAY failed in
 the last day: each try may be paid for.

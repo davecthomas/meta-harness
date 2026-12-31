@@ -265,7 +265,7 @@ def register(
         to_app = any(str(p.get("fix_at") or "").startswith(destination.APP) for p in (*found, *quiet))
         pages = _app_pages() if to_app else {}
         for problem in (*found, *quiet):
-            store.final(problem, how == filing.OFF)
+            store.final(problem, how)
             # The buttons best first, with the recommended one and why (health/moves.py).
             moves.rank(problem, fixes)
             # A setup problem whose log call named where it is fixed gets a button there, first (health/destination.py).
