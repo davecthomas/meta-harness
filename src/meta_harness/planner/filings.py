@@ -39,6 +39,7 @@ import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -46,6 +47,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, fallback, work
+from meta_harness.health import authorization, settings as health_settings
 from meta_harness.planner import copies
 from meta_harness.run_service import provenance
 from meta_harness.trackers.base import CHOSEN, MOVED, THERE, UNSET, Issue, Pickup, Ready, TrackerError
@@ -60,6 +62,15 @@ def mark(key: str) -> str:
 
 def _marked(text: Any, key: str) -> bool:
     return any(line.get("filing") == mark(key) for line in provenance.parse(str(text)))
+
+
+def belongs_to(issue: Issue, key: str) -> bool:
+    """A marked draft or one of its parts can resume, even after a label edit or a lost create reply."""
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT key,ref FROM planner.filing WHERE key=%s OR starts_with(key,%s)", (key, f"{key}:part ")
+        )
+        return any(ref == issue.ref or not ref and _marked(issue.body, part) for part, ref in rows)
 
 
 async def once(
@@ -92,14 +103,19 @@ async def once(
             the issue. The key stays recorded, so the next try looks again.
         Exception: Whatever CREATE raises.
     """
+    await authorization.before(key)
     row = await asyncio.to_thread(_row, key)
+    guarded = (permit := authorization.active()) is not None and permit.record is not None
     found = None
     if row is None:
         await asyncio.to_thread(_start, key, repo, goal_id)
     elif row["ref"]:
-        found = await (still_open(writer, row["ref"]) if again else _still_there(writer, row["ref"]))
+        found = await (still_open(writer, row["ref"]) if again and not guarded else _still_there(writer, row["ref"]))
+        if guarded and not found:
+            raise authorization.Stale()
     else:
-        found = await _marked_among(writer, [repo, *look_in], label, key)
+        # A person may have removed the label after the tracker accepted a create whose reply was lost.
+        found = await _marked_among(writer, [repo, *look_in], None if guarded else label, key)
         if found is not None:
             await asyncio.to_thread(_filed, key, found.ref)
     if found is not None:
@@ -212,7 +228,18 @@ async def move(writer: Any, ref: str, was: tuple[str, str] | None = None, events
     hold the issue, so only a move that did not happen is recorded. UNKNOWN: any outcome is recorded. Lists a
     project that names no pick-up status in what needs the operator, once (`_listed`). Never raises. EVENTS: where
     to record, by default where the planner installed (`install`)."""
-    tried = await _try(writer, ref)
+    try:
+        permit = authorization.active()
+        if was is not None and not permit:
+            permit = await asyncio.to_thread(permit_for, ref)
+        with authorization.working(permit) if permit else nullcontext():
+            if await authorization.start(ref, "move"):
+                tried = await _try(writer, ref)
+                await authorization.finish(ref, "move", done=tried.state not in WAITING)
+            else:
+                tried = Tried(READY)
+    except authorization.Stale as err:
+        return Tried(UNTRIED, str(err), err)
     if tried.ready is not None:
         tried = replace(tried, unset=_listed(tried.ready))
     now = (tried.state or READY, tried.reason)
@@ -220,6 +247,15 @@ async def move(writer: Any, ref: str, was: tuple[str, str] | None = None, events
     if changed:
         _record(_events if events is None else events, ref, *now)
     return tried
+
+
+def permit_for(ref: str, *, health: bool = False) -> authorization.Permit | None:
+    """A legacy filing without a verified episode cannot move after the switch."""
+    with db.session(LIST_READER) as conn:
+        known = conn.execute(
+            "SELECT 1 FROM planner.filing WHERE ref=%s AND starts_with(key, %s)", (ref, authorization.PREFIX)
+        ).fetchone()
+        return authorization.for_issue(conn, ref, health=health or bool(known))
 
 
 def _record(events: Any, ref: str, state: str, reason: str) -> None:
@@ -264,7 +300,27 @@ def unmoved(events: Any, states: Sequence[str] = ASKED) -> list[dict[str, str]]:
                 "state": str(payload.get("state") or ""),
                 "reason": str(payload.get("reason") or ""),
             }
-    return [item for item in reversed(last.values()) if item["state"] in states]
+    waiting = [item for item in reversed(last.values()) if item["state"] in states]
+    if not waiting or states != ASKED:
+        return waiting
+    repairs = _repairs([item["ref"] for item in waiting])
+    return [item for item in waiting if item["ref"] not in repairs]
+
+
+def _repairs(refs: list[str]) -> set[str]:
+    """A health move has to follow its own decision, not the generic move button."""
+    with db.session(LIST_READER) as conn:
+        repairs = authorization.repair_refs(conn, refs)
+        if repairs is None:
+            return set()
+        repairs.update(
+            ref
+            for (ref,) in conn.execute(
+                "SELECT ref FROM planner.filing WHERE ref=ANY(%s) AND starts_with(key, %s)",
+                (refs, authorization.PREFIX),
+            )
+        )
+    return repairs
 
 
 def waiting_refs(events: Any) -> set[str]:
@@ -314,17 +370,36 @@ async def recheck(tracker: Any, events: Any) -> list[str]:
             changed.append(ref)
             continue
         try:
+            permit = await asyncio.to_thread(permit_for, ref)
             issue = await still_open(tracker, ref)
-        except (TrackerError, ValueError):
+        except (authorization.Stale, TrackerError, ValueError):
             # Not read now; the next turn asks again.
             continue
         if issue is None:
             _record(events, ref, CLOSED, "")
             changed.append(ref)
             continue
-        tried = await move(tracker, ref, was, events)
+        if permit and permit.record and issue.in_progress:
+            continue
+        if not permit and health_settings.LABEL in issue.labels and not await asyncio.to_thread(authorization.legacy):
+            continue
+        with authorization.working(permit) if permit else nullcontext():
+            tried = await move(tracker, ref, was, events)
+        if isinstance(tried.error, authorization.Stale):
+            continue
         if (tried.state or READY, tried.reason) != was:
             changed.append(ref)
+    for ref in await asyncio.to_thread(authorization.retries, "assign"):
+        try:
+            permit = await asyncio.to_thread(permit_for, ref)
+            if not permit or not permit.config or not permit.config.assignee:
+                continue
+            issue = await still_open(tracker, ref)
+            if issue and not issue.in_progress:
+                with authorization.working(permit):
+                    await _assign(tracker, ref, permit.config.assignee)
+        except (authorization.Stale, TrackerError, ValueError):
+            continue
     return changed
 
 
@@ -354,12 +429,25 @@ async def settle(writer: Any, ref: str, assignee: str = "", found: bool = False)
         tried = Tried(STARTED)
     else:
         tried = await move(writer, ref)
-    if assignee:
-        try:
-            await writer.assign(ref, assignee)
-        except Exception as err:  # noqa: BLE001 - the issue is filed: a refused assignee is returned, never raised
-            assigned = err
+    if assignee and not isinstance(tried.error, authorization.Stale):
+        assigned = await _assign(writer, ref, assignee)
     return Settled(tried.error, assigned, tried.unset)
+
+
+async def _assign(writer: Any, ref: str, assignee: str) -> Exception | None:
+    """The tracker assigns only unassigned issues. Keep a refusal for the next authorized pass."""
+    try:
+        if not await authorization.start(ref, "assign"):
+            return None
+    except authorization.Stale:
+        return None
+    try:
+        await writer.assign(ref, assignee)
+    except Exception as err:  # noqa: BLE001 - a refused assignment does not undo the filing
+        await authorization.finish(ref, "assign", done=False)
+        return err
+    await authorization.finish(ref, "assign")
+    return None
 
 
 def _listed(ready: Ready) -> str:
@@ -388,7 +476,12 @@ async def move_chosen(writer: Any, ref: str) -> Tried:
     status (ready.move_in). Never raises. A move that happened takes the issue off the retry list, in case it was
     on it. One that did not is said beside the control the person pressed, and the issue waits: the retry list
     holds only the issues Muxxy filed."""
-    tried = await _try(writer, ref)
+    permit = authorization.active() or await asyncio.to_thread(permit_for, ref)
+    with authorization.working(permit) if permit else nullcontext():
+        if not await authorization.start(ref, "return-move"):
+            return Tried(READY)
+        tried = await _try(writer, ref)
+        await authorization.finish(ref, "return-move", done=tried.state not in WAITING)
     if tried.ready is not None:
         tried = replace(tried, unset=_listed(tried.ready))
     if tried.state == READY:
@@ -535,7 +628,8 @@ def _start(key: str, repo: str, goal_id: str) -> None:
 
 
 def _filed(key: str, ref: str) -> None:
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
+        authorization.attach(conn, key, ref)
         conn.execute("UPDATE planner.filing SET ref = %s, filed_at = now() WHERE key = %s", (ref, key))
 
 

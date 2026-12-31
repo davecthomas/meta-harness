@@ -9,7 +9,8 @@ import { errorText } from "../../components/ReadFailed";
 import { Details } from "../../components/Said";
 import { SettingLink } from "../../components/SettingLink";
 import { IssueLink } from "../../components/ui";
-import { HEALTH } from "../admin/healthCommands";
+import type { HealthSelection } from "../admin/api";
+import { HEALTH, healthTarget } from "../admin/healthCommands";
 import { SCALE, askedToRaise } from "../admin/scaleCommands";
 import { REMOVE_ONE, addWords, raiseWords } from "../admin/serverWords";
 import { startConnect } from "../github/GitHubConnect";
@@ -159,7 +160,7 @@ export function StopWatching({ goalId, onDone }: { goalId: string; onDone: () =>
 
 // Files a System health problem as an issue. A refusal says why beside the button, and the Health page is a link
 // away for the rest of the problem.
-function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () => void }) {
+function FileHealthIssue({ need, onDone }: { need: Need; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <Group gap="xs" wrap="wrap">
@@ -169,7 +170,7 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
         doing="Filing…"
         run={async (run) => {
           try {
-            await run(described(HEALTH.file_issue, { problem: signature }));
+            await run(described(HEALTH.file_issue, healthTarget(need)));
             setError(null);
             onDone();
           } catch (err) {
@@ -192,7 +193,7 @@ function FileHealthIssue({ signature, onDone }: { signature: string; onDone: () 
 // Send to the self-healing goal, for a filed problem that waits for a sysadmin: its issue gets System health's label,
 // so the goal that watches the label fixes it. With no goal watching it, New goal opens with the Self-healing system
 // card picked. A refusal says why beside it.
-function SendToSelfHealing({ signature, onDone }: { signature: string; onDone: () => void }) {
+function SendToSelfHealing({ need, onDone }: { need: Need; onDone: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
   return (
@@ -203,7 +204,7 @@ function SendToSelfHealing({ signature, onDone }: { signature: string; onDone: (
         doing="Sending…"
         run={async (run) => {
           try {
-            const sent = await run(described(HEALTH.send, { problem: signature }));
+            const sent = await run(described(HEALTH.send, healthTarget(need)));
             setError(null);
             onDone();
             if (!sent.goal_id) navigate(SELF_HEALING_START);
@@ -310,7 +311,7 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // add, server: for servers_due, how many servers its button adds, or the one it removes. limit, more, usd_per_month,
 // autoscale: for servers_limit, the limit in dollars its button raises it to, how many more servers that holds, what
 // they cost together per month, and whether Muxxy adds them by itself. link: for servers_failed, Muxxy's deploys on GitHub.
-export type Need = { key?: string; email?: string; add?: number; server?: string; limit?: number; more?: number; usd_per_month?: number | null; autoscale?: boolean; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string; question?: PlanQuestion };
+export type Need = { key?: string; email?: string; add?: number; server?: string; limit?: number; more?: number; usd_per_month?: number | null; autoscale?: boolean; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; selection?: HealthSelection; label?: string; awaited_id?: string; question?: PlanQuestion };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -560,10 +561,10 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       return <OpenHealthButton />;
     // A high defect System health suggests: filed as an issue in the System health settings' tracker.
     case "file_health_issue":
-      return <FileHealthIssue signature={need.signature ?? ""} onDone={onDone} />;
+      return <FileHealthIssue need={need} onDone={onDone} />;
     // A filed problem that waits for a sysadmin: its issue gets System health's label.
     case "send_to_self_healing":
-      return <SendToSelfHealing signature={need.signature ?? ""} onDone={onDone} />;
+      return <SendToSelfHealing need={need} onDone={onDone} />;
     // A project with no pick-up status: Issue trackers, where a sysadmin chooses one.
     case "choose_pickup":
       return <Button size="xs" variant="default" component={Link} to="/config?kind=trackers">Open Issue trackers</Button>;

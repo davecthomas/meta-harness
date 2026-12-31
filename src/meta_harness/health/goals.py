@@ -15,7 +15,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from meta_harness import db, owners
-from meta_harness.health import rules
+from meta_harness.health import presentation, rules
 
 # SOURCE: the first entry of a System health goal's source; the second is the problem's signature.
 from meta_harness.health.store import SOURCE, WEEK
@@ -61,8 +61,15 @@ def problem_for(conn: psycopg.Connection, goal: dict[str, Any], now: datetime | 
         row = cur.fetchone()
     if row is None:
         return None
+    displayed = presentation.listed(conn, [row], now=now)
+    matches = [item for item in displayed if item["signature"] == signature]
+    if len(matches) != 1:
+        return None
+    current = matches[0]
+    fields = ("priority", "freshness", "freshness_reason", "valid_until", "selection")
     return {
         **row,
+        **{name: current[name] for name in fields if name in current},
         "week_count": int(row["week_count"]),
         "first_seen": row["first_seen"].isoformat(),
         "last_seen": row["last_seen"].isoformat(),

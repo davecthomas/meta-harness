@@ -24,6 +24,7 @@ afterEach(() => {
 
 type Asked = NonNullable<Given["need"]>;
 const ISSUE = "github:o/r#7";
+const selection = [{ generation: "trial", key: "worker:failure", episode: "a", revision: 7 }];
 const about = (action: NeedAction, more: Partial<Asked> = {}): Asked => ({ key: `${action}:g-1`, what: "It waits for you.", ref: "", action, goal_id: "g-1", ...more });
 const ofTask = (action: NeedAction) => about(action, { task_id: "t-1" });
 
@@ -86,8 +87,8 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   raise_check_limit: { needs: [about("raise_check_limit")] },
   fix_setting: { needs: [about("fix_setting")] },
   check_health: { needs: [about("check_health")] },
-  file_health_issue: { needs: [about("file_health_issue", { signature: "s-1" })] },
-  send_to_self_healing: { needs: [about("send_to_self_healing", { signature: "s-1" })] },
+  file_health_issue: { needs: [about("file_health_issue", { signature: "s-1" }), about("file_health_issue", { signature: "s-1", selection })] },
+  send_to_self_healing: { needs: [about("send_to_self_healing", { signature: "s-1" }), about("send_to_self_healing", { signature: "s-1", selection })] },
   // With no ref: one with a ref reads the goal's issues in the check below, and this need is about no goal.
   move_filed_issue: { needs: [about("move_filed_issue")] },
   send_invite: { needs: [about("send_invite", { email: "pat@example.com" })] },
@@ -204,6 +205,8 @@ test("a need's button that runs a task's or a problem's command is that command,
     [ofTask("retry"), TASK.retry, { task: "t-1", amount: 5 }],
     [about("file_health_issue", { signature: "s-1" }), HEALTH.file_issue, { problem: "s-1" }],
     [about("send_to_self_healing", { signature: "s-1" }), HEALTH.send, { problem: "s-1" }],
+    [about("file_health_issue", { signature: "s-1", selection }), HEALTH.file_issue, { problem: "s-1", selection }],
+    [about("send_to_self_healing", { signature: "s-1", selection }), HEALTH.send, { problem: "s-1", selection }],
     [about("servers_due", { add: 2 }), SCALE.add_server, { count: 2 }],
     [about("servers_due", { server: "mh-server-2" }), SCALE.remove_server, { server: "mh-server-2" }],
     [about("servers_limit", { limit: 900 }), askedToRaise(SCALE.raise_limit, { limit: 900 }), { amount: 900 }],

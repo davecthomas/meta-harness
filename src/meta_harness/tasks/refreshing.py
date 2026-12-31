@@ -7,6 +7,7 @@ A merge asks for nothing. It writes no code, and a reviewed pull request does no
 from typing import Any
 
 from meta_harness import clients, errors
+from meta_harness.health import dispatch
 from meta_harness.stop_steps import steps
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.work import Work
@@ -16,6 +17,16 @@ READS = Work.for_deployment("what a task's issue says before the task starts")
 
 class IssueUnread(errors.OutsideError):
     """What the task's issue says now is not known, since the planner or the issue's tracker did not answer."""
+
+
+def require_start(task: dict, operation: str = "retry") -> None:
+    """Check before any tracker work or new attempt, including starts that need no issue refresh."""
+    if not dispatch.live():
+        return
+    with READS.run():
+        result = clients.planner().health_start(task, operation)
+    if result["state"] not in ("ordinary", "allowed"):
+        raise errors.NotNow(result["reason"])
 
 
 def ahead(task: dict[str, Any], step: str, person: bool) -> list[str]:
@@ -29,6 +40,7 @@ def ahead(task: dict[str, Any], step: str, person: bool) -> list[str]:
     """
     from meta_harness.tasks import store
 
+    require_start(task)
     if not task.get("goal_id") or step == steps.MERGE or task["status"] not in store.RETRYABLE:
         return []
     try:

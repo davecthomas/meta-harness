@@ -35,6 +35,7 @@ import psycopg
 from psycopg import sql
 
 from meta_harness import access_levels, db, migrations, owners
+from meta_harness.health import rows as health_rows
 from meta_harness.tasks import rows as task_rows
 
 GOAL = "planner.goal"
@@ -68,6 +69,7 @@ BY_GOAL = (
 SPEND_BY_GOAL = ("costs.daily_cost", "costs.hourly_cost", "planner.model_spend", "run_service.goal_grant")
 # The tables whose rows belong to a task, by their task_id.
 BY_TASK = (
+    *health_rows.by_task(),
     "planner.ended_pull_request",
     "planner.pull_request_end",
     "run_service.base_check",

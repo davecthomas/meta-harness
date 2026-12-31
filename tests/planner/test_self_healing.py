@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from meta_harness import db, owners, work
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
-from meta_harness.health import rules
+from meta_harness.health import decisions, rules
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import goal_types, label_watch, reach, repo_pick, self_healing, store, watch
 from meta_harness.planner.service import create_app
@@ -345,6 +345,24 @@ def test_an_issue_system_health_files_lands_in_muxxys_own_repo_with_no_model_cal
             assert store.link(conn, ref)["repo"] == REPO
             assert store.get(conn, goal["id"])["repos"] == [REPO]
     work.Work.from_request(None).begin()
+
+
+def test_after_the_switch_a_label_alone_cannot_start_a_repair(health: dict) -> None:
+    health["now"] = dataclasses.replace(HEALTH, tracker="github", project="")
+    tracker, tasks = Tracker(), FakeTasks()
+    app = create_app(
+        Events(), tracker, tasks, operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0, titler=_no_title
+    )
+    with TestClient(app) as client, db.session(autocommit=True) as conn:
+        _started(client)
+        ref = tracker.jira(f"VL-{_number()}", LABEL, body=f"Repo: {REPO}\n")
+        conn.execute("UPDATE planner.health_generation SET live=%s", (decisions.GENERATION,))
+        try:
+            asyncio.run(label_watch.turn(app.state.label_watch))
+            assert store.link(conn, ref) is None
+        finally:
+            conn.execute("UPDATE planner.health_generation SET live='legacy'")
+            work.Work.from_request(None).begin()
 
 
 def test_the_label_field_offers_every_label_but_system_healths(health):

@@ -22,7 +22,7 @@ from meta_harness import db, display, kept, owners
 from meta_harness.config import model_alerts
 from meta_harness.costs import machine
 from meta_harness.events.types import CHANGES
-from meta_harness.health import store as health_store
+from meta_harness.health import delivery, store as health_store
 from meta_harness.planner import actions
 
 log = logging.getLogger("meta_harness.planner")
@@ -295,6 +295,14 @@ def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
     return found[:NEWEST]
 
 
+def health(who: str, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Read urgent notices locally, even when event delivery is the problem."""
+    with db.session() as conn:
+        items = delivery.notices(conn, who, now or datetime.now(UTC))
+    seen = _read(who, [item["key"] for item in items])
+    return [item for item in items if item["key"] not in seen]
+
+
 def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str, Any]]:
     """The items that inform this user, newest first, less those they read and those about their own work. events:
     the event client.
@@ -312,9 +320,10 @@ def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str,
     )
     others = [item for item in found if item.get(OWNER) != who]
     seen = _read(who, [item["key"] for item in others])
-    return [
+    items = [
         {field: value for field, value in item.items() if field != OWNER} for item in others if item["key"] not in seen
     ]
+    return (health(who, now) + items)[:NEWEST]
 
 
 def mark_read(who: str, keys: list[str], now: datetime | None = None) -> int:

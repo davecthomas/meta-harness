@@ -749,6 +749,54 @@ REGISTRY: list[EventType] = [
             ["state", "deploy_id", "commit"],
         ),
     ),
+    # Edge evidence for comparison only. A later revision replaces the whole route-minute, including zeros.
+    EventType(
+        "health_edge_minute",
+        1,
+        _object(
+            {
+                "route": {"type": "string"},
+                "minute": {"type": "string"},
+                "measurement_version": {"const": 1},
+                "revision": {"type": "integer", "minimum": 1},
+                "reads": {"type": "integer", "minimum": 0},
+                "slow": {"type": "integer", "minimum": 0},
+                "slowest_ns": {"type": "integer", "minimum": 0},
+                "first_slow": {"type": ["string", "null"]},
+                "last_slow": {"type": ["string", "null"]},
+                "failures": {"type": "integer", "minimum": 0},
+                "last_failure": {"type": ["string", "null"]},
+            },
+            [
+                "route",
+                "minute",
+                "measurement_version",
+                "revision",
+                "reads",
+                "slow",
+                "slowest_ns",
+                "first_slow",
+                "last_slow",
+                "failures",
+                "last_failure",
+            ],
+        ),
+    ),
+    EventType(
+        "health_edge_coverage",
+        1,
+        _object(
+            {
+                "checked": {"type": "string"},
+                "since": {"type": "string"},
+                "provisional": {"type": ["string", "null"]},
+                "settled": {"type": ["string", "null"]},
+                "valid_until": {"type": "string"},
+                "complete": {"type": ["boolean", "null"]},
+            },
+            ["checked", "since", "provisional", "settled", "valid_until", "complete"],
+        ),
+    ),
     # A service logged an error, or a warning that is not a retry (problems.py): what it said, and how many
     # times since it was last sent. The planner lists the day's as what needs the sysadmin.
     EventType(
@@ -2763,6 +2811,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),
+    "health_edge_minute": (),
+    "health_edge_coverage": (),
     # A need for a server goes once it is there (actions.for_servers), and every sysadmin's Inbox tells of a server
     # Muxxy added or removed by itself (planner/informs.py).
     "machine_size_changed": ("config", "needs"),

@@ -131,6 +131,7 @@ from meta_harness.planner import (
     budget_api,
     github_api,
     health_api,
+    health_dispatch_api,
     cancel_issues,
     cancel_tasks_api,
     cost_facts,
@@ -243,6 +244,7 @@ from meta_harness.health import checks as health_checks
 from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
+from meta_harness.health import service as health_service
 from meta_harness.health import summary as health_summary
 from meta_harness import work
 from meta_harness.health import store as health_store
@@ -1722,17 +1724,17 @@ def create_app(
             finally:
                 wakes.timer_turn_ended()
 
+    async def live_health() -> None:
+        """Keep existing filing and tracker work separate from both goals and the comparison clock."""
+        await asyncio.to_thread(health_sweep)
+        await health_settings.match_assignee(tracker, sysadmin_emails)
+        await health_filing.sweep(tracker, events)
+
     async def every_goal() -> None:
         """The whole turn of the planner's sweep: every goal, and the planner's other work."""
         # A waiting goal whose wait is over starts first, so its first sweep and plan are this turn's.
         await passes.part("release of waiting goals", release_waiting)
         await each(await listed(swept_goals, "sweep"), sweep_one, "sweep", sweep.is_swept)
-        # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
-        await asyncio.to_thread(health_sweep)
-        # While no assignee is picked, the sysadmin's own tracker account is found by email.
-        await health_settings.match_assignee(tracker, sysadmin_emails)
-        # Then what System health files on its own, and what each filed issue is told (health/filing.py).
-        await health_filing.sweep(tracker, events)
         # A goal no sweep covers, a met one most of all, keeps its issues' labels and its canceled tasks'
         # pull request ends true for costs by label and by outcome, less often. One that ended also files the
         # follow-ups its sweep could not. When each last ran is kept in the database, so a deploy's restart runs
@@ -1905,6 +1907,15 @@ def create_app(
             (tests)."""
             if interval <= 0:
                 return
+            started.append(
+                passes.every(
+                    "live health",
+                    interval,
+                    live_health,
+                    why="The current policy checks tracker progress and timed dismissals on its usual schedule.",
+                )
+            )
+            started.extend(health_service.start(tasks, events, apps))
             started.append(
                 passes.every(
                     "model catalog",
@@ -4781,6 +4792,7 @@ def create_app(
     sysadmin.register(app, operator, events)
 
     health_api.register(app, operator, tracker, events, tasks, apps=apps)
+    health_dispatch_api.register(app, calling)
     # Whether users' own model keys are on is read once here: a setting that is none of its values stops the
     # service, since misreading it would send a user's calls out on the deployment's keys.
     user_keys.backend()

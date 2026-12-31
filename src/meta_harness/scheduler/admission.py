@@ -79,8 +79,10 @@ from meta_harness.tasks import kinds
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness import display
+from meta_harness.health import dispatch
+from meta_harness.run_service import start as run_start
 from meta_harness.run_service.sandbox import CONTROL
-from meta_harness.scheduler import drain, holds, servers, slots
+from meta_harness.scheduler import drain, health_starts, holds, servers, slots
 from meta_harness.supervisor import pulls
 from meta_harness.scheduler.holds import Hold
 from meta_harness.tasks.client import TaskApiError
@@ -256,12 +258,19 @@ class Admission:
         engaged, draining = await asyncio.to_thread(kill_switch_state)
         await self._stop_running(engaged, result)
         await self._hand_over_messages()
-        await self._release_and_renew(result)
+        live = await asyncio.to_thread(dispatch.live)
+        found = await health_starts.reconcile(self.goals, _unlock) if live else {}
+        pending = set(found)
+        await self._release_and_renew(result, pending)
         # A slot that cannot be freed now is freed at a later pass.
         moved_on = [task_id for task_id, task in self._holding.items() if _waits_elsewhere(task)]
-        await passes.part("stale slots", lambda: asyncio.to_thread(slots.free_stale, moved_on, engaged or draining))
+        await passes.part(
+            "stale slots", lambda: asyncio.to_thread(slots.free_stale, moved_on, engaged or draining, pending)
+        )
         queued = await asyncio.to_thread(self.tasks.list, ["queued"], None, None)
-        found: dict[str, Hold] = {}
+        repairs: set[str] = set()
+        if live:
+            queued, repairs = await health_starts.screen(self.goals, self.tasks, queued, found)
         if engaged or draining:
             stopped = (
                 Hold("kill_switch", "the kill switch is on, so no task starts until an admin turns it off")
@@ -269,7 +278,7 @@ class Admission:
                 else Hold("draining", "a deploy is under way: no new task starts until it ends")
             )
             # A task being canceled is not waiting to start.
-            found = {task["id"]: stopped for task in queued if not task.get("cancel_requested")}
+            found.update({task["id"]: stopped for task in queued if not task.get("cancel_requested")})
             await self._save_holds(found, result)
             return result
         down = await self._down()
@@ -278,7 +287,7 @@ class Admission:
             # queued task waits for it, and is told so in the one sentence about that system. A task in flight takes
             # its own runs up again after an outage, so its waiting runs still get their slots.
             waits = Hold("outside", outside.says(down), {"system": down.id})
-            found = {task["id"]: waits for task in queued if not task.get("cancel_requested")}
+            found.update({task["id"]: waits for task in queued if not task.get("cancel_requested")})
             queued = []
         limit = await _read(self.max_running)
         opened = await self._open_pull_requests(queued)
@@ -319,13 +328,14 @@ class Admission:
 
         async def admit(task: dict, server: str | None) -> bool:
             """Starts the task, with its first run's slot on this server, if its goal, its budget, its repo's areas and
-            the limit let it; else records why it waits. True when it started. server: None when every slot is in use.
+            the limit let it; else records why it waits. True when it took a slot. server: None when every slot is in use.
             The task's areas are then only looked at, and the limit holds it when nothing else does."""
             hold = await self._goal_hold(task, goals, spend)
+            repair = task["id"] in repairs
             if hold is None:
                 hold = self._goal_parallel_hold(task, goals, per_goal)
             if hold is None:
-                take = server is not None and not takes_issue(task)
+                take = server is not None and not takes_issue(task) and not repair
                 hold = await self._take_areas(task, opened, goals, take=take)
             if hold is None and server is not None and takes_issue(task):
                 taken = looks.found.get(task["id"]) or await look(task)
@@ -335,19 +345,45 @@ class Admission:
                     hold = taken
                 else:
                     task = taken
-                    hold = await self._take_areas(task, opened, goals)
+                    hold = await self._take_areas(task, opened, goals, take=not repair)
             if hold is None and server is None:
                 hold = _limit_hold(places.in_use())
             if hold is not None:
                 found[task["id"]] = hold
                 return False
             assert server is not None, "the limit holds a task that has none"
+            intent = None
+            if repair:
+                intent = await asyncio.to_thread(self.goals.health_start, task, "claim")
+                if intent["state"] != "intent":
+                    found[task["id"]] = Hold("issue", intent.get("reason", dispatch.CHANGED))
+                    return False
+                hold = await self._take_areas(task, opened, goals)
+                if hold:
+                    await asyncio.to_thread(self.goals.health_outcome, intent["claim"], False)
+                    found[task["id"]] = hold
+                    return False
             try:
                 await asyncio.to_thread(slots.keep, task["id"], server)
-                await self.start(task["id"])
+                if intent is not None:
+                    await run_start.repair(task, self.goals, intent["claim"])
+                else:
+                    await self.start(task["id"])
+            except run_start.Unconfirmed:
+                found[task["id"]] = Hold("start_failed", dispatch.PENDING)
+                if goal_id := task.get("goal_id"):
+                    per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
+                return True  # The reservation still counts against this pass's remaining capacity.
             except Exception as err:  # noqa: BLE001 - any failure to start: free the area and the slot, and say why
                 await asyncio.to_thread(_unlock, task["id"])
                 await passes.part("unused slot", lambda: asyncio.to_thread(slots.drop_kept, task["id"]))
+                if intent is not None:
+                    found[task["id"]] = Hold("issue", str(err))
+                    await passes.part(
+                        "unused repair claim",
+                        lambda: asyncio.to_thread(self.goals.health_outcome, intent["claim"], False),
+                    )
+                    return False
                 system = outside.classify(err) or (
                     outside.BY_ID["temporal"] if type(err).__module__.startswith("temporalio") else None
                 )
@@ -541,18 +577,21 @@ class Admission:
 
         await asyncio.gather(*(mark(task_id, retries) for task_id, retries in list(self._unmarked.items())))
 
-    async def _release_and_renew(self, result: AdmissionResult) -> None:
+    async def _release_and_renew(self, result: AdmissionResult, pending: set[str]) -> None:
         """Frees the lock rows of tasks no longer queued or running, and renews the rest by LOCK_TTL."""
         running: dict[str, str | None] = {}
         holding: dict[str, dict] = {}
         for task_id in {row["task_id"] for row in await asyncio.to_thread(_locks)}:
+            if task_id in pending:
+                await asyncio.to_thread(_renew, task_id)
             try:
                 task = await asyncio.to_thread(self.tasks.get, task_id)
             except Exception:  # noqa: BLE001 - keep the lock until the task can be read; it expires on its own
                 running[task_id] = self._running_goal.get(task_id)
                 continue
-            if task["status"] in ("queued", *shown.LIVE):
-                await asyncio.to_thread(_renew, task_id)
+            if task_id in pending or task["status"] in ("queued", *shown.LIVE):
+                if task_id not in pending:
+                    await asyncio.to_thread(_renew, task_id)
                 running[task_id] = task.get("goal_id")
                 # Every task holding a lock counts as running, one in its review loop too (checks, reviews and short
                 # fix runs). A hold names it from what is read here, and its open pull request holds its paths.

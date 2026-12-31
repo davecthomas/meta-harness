@@ -9,10 +9,12 @@ whose default could cost money, widen access or hide a mistake still stops its s
 
 import logging
 import math
+import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from meta_harness import environment
+from meta_harness.events import problem
 
 log = logging.getLogger("meta_harness.settings")
 
@@ -21,6 +23,8 @@ DEFAULTED: dict[str, dict[str, str]] = {}
 # Sends this process's report again (checked), for a setting read while the service runs; None until the service
 # installs it at startup.
 _resend: Callable[[], object] | None = None
+REPORT_SECONDS = 300.0
+_next_report: dict[str, float] = {}
 
 
 def install_resend(resend: Callable[[], object]) -> None:
@@ -137,5 +141,15 @@ def address(setting: environment.Setting) -> str:
 
 
 def checked(service: str) -> dict[str, Any]:
-    """The payload of the service's `settings_checked` startup event: which settings fell back, if any."""
+    """The settings this process is running on a default for, including changes after startup."""
     return {"service": service, "defaulted": list(DEFAULTED.values())}
+
+
+def report_if_due(service: str, emit: Callable[..., object]) -> None:
+    """Report effective settings on the continuous reporter's minute pass, even when nothing changed."""
+    source = problem.source_id(service)
+    now = time.monotonic()
+    if now < _next_report.get(source, 0):
+        return
+    emit("settings_checked", checked(source))
+    _next_report[source] = now + REPORT_SECONDS

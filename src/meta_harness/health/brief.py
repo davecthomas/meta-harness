@@ -21,6 +21,10 @@ OVER = (rules.DISMISSED, rules.VERIFIED)
 
 def _counts(problem: dict[str, Any]) -> bool:
     """Whether a problem is a fault to fix in Muxxy now. problem: as the Health page shows it (store.listed)."""
+    if "freshness" in problem:
+        if not problem["applies"]:
+            return False
+        return problem["priority"] == "critical" or (problem["kind"] in KINDS and problem["state"] != rules.DISMISSED)
     cleared = (problem.get("check") or {}).get("verdict") == rules.NOT_A_BUG
     return problem["kind"] in KINDS and problem["state"] not in OVER and store.applying(problem) and not cleared
 

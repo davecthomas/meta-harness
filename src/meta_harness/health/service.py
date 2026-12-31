@@ -1,0 +1,265 @@
+"""One planner pass for deadlines and evidence. It reads local snapshots, never remote systems.
+
+The comparison and live paths have the same input and decision. A generation that is not live
+cannot enqueue a change. No evaluation calls a model, edits an issue or starts work.
+"""
+
+import asyncio
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import psycopg
+from pydantic_core import to_jsonable_python
+
+from meta_harness import db, passes
+from meta_harness.health import (
+    decision_store,
+    decisions,
+    delivery,
+    filing,
+    impact_feed,
+    policy,
+    route_decisions,
+    rules,
+    settings,
+    store,
+)
+from meta_harness.health.decisions import GENERATION, MINUTE, Record
+
+
+@dataclass(frozen=True)
+class Signal:
+    source: str
+    evidence: "policy.SignalEvidence"
+    signature: str = ""
+    fix_at: str | None = None
+
+
+@dataclass(frozen=True)
+class Inputs:
+    signals: dict[str, Signal]
+    rows: dict[str, dict[str, Any]]
+    reader_at: datetime | None
+    delivery_ok: bool
+    complete: bool
+    routes: dict[str, tuple[policy.RouteEvidence, policy.RouteEvidence]] = field(default_factory=dict)
+    route_signatures: dict[str, str] = field(default_factory=dict)
+
+
+def _signal(
+    key: str, signal: Signal, prior: Record | None, row: dict[str, Any], lines: rules.Lines, mode: str, now: datetime
+) -> Record | None:
+    evidence = signal.evidence
+    previous = prior.decision if prior else None
+    answer = policy.decide(evidence, previous, lines, now)
+    if answer is None:
+        return None
+    deadline = evidence.valid_until
+    if evidence.blocked:
+        # Source loss cannot erase a fresh owner-confirmed block.
+        deadline = now + MINUTE
+    confirmed = now < evidence.valid_until and (evidence.kind != rules.SETUP or evidence.passed is False)
+    return decisions.result(
+        key,
+        signal.source,
+        evidence.kind,
+        answer,
+        prior,
+        now,
+        deadline,
+        row=row,
+        filing=mode,
+        signature=signal.signature,
+        fix_at=signal.fix_at,
+        blocked=evidence.blocked,
+        confirmed=confirmed,
+    )
+
+
+def _missing(prior: Record, now: datetime) -> Record:
+    """Absence from a read cannot establish recovery or permit a new action."""
+    if prior.decision.status == "expired":
+        return prior
+    last = prior.decision.last_known if prior.decision.status == "unknown" else prior.decision
+    unknown = policy.Decision(prior.decision.version, "unknown", "coverage", prior.decision.end, last_known=last)
+    return replace(prior, decision=unknown, step=decisions.Step(), evaluated_at=now, valid_until=now + MINUTE)
+
+
+def evaluate(
+    inputs: Inputs,
+    previous: dict[str, Record],
+    lines: rules.Lines,
+    mode: str,
+    now: datetime,
+    limits: policy.LatencyPolicy = policy.LatencyPolicy(),
+) -> list[Record]:
+    """Replay one consistent snapshot. Live and comparison rows never share a prior episode."""
+    results: dict[str, Record] = {}
+    for key, signal in inputs.signals.items():
+        row = inputs.rows.get(signal.signature, {})
+        result = _signal(key, signal, previous.get(key), row, lines, mode, now)
+        if result:
+            results[key] = result
+    for route, (recent, settled) in inputs.routes.items():
+        key = f"GET {route}"
+        prior = previous.get(key)
+        answer, confirmed, eligible = route_decisions.evaluate(recent, settled, prior, now, limits)
+        if not answer:
+            continue
+        signature = inputs.route_signatures.get(route, "")
+        results[key] = decisions.result(
+            key,
+            "edge",
+            "latency",
+            answer,
+            prior,
+            now,
+            min(recent.valid_until, settled.valid_until),
+            row=inputs.rows.get(signature, {}),
+            filing=mode,
+            signature=signature,
+            settled=confirmed,
+            confirmed=eligible,
+        )
+    for key in previous.keys() - results.keys():
+        results[key] = _missing(previous[key], now)
+    return decisions.grouped(results, previous)
+
+
+def _inputs(record: Record, inputs: Inputs, lines: rules.Lines, mode: str) -> dict[str, Any]:
+    """Retain rule inputs, not message text, code, logs or a second copy of every edge request."""
+    signal = inputs.signals.get(record.key)
+    if signal:
+        facts = to_jsonable_python(signal.evidence)
+    else:
+        pair = inputs.routes.get(record.key.removeprefix("GET "))
+        facts = [
+            {
+                "since": item.since,
+                "end": item.end,
+                "valid_until": item.valid_until,
+                "available": item.available,
+                "settled": item.settled,
+                "fixed_at": item.fixed_at,
+                "excluded": item.excluded,
+            }
+            for item in pair or ()
+        ]
+    return to_jsonable_python({"facts": facts, "lines": lines, "filing": mode})
+
+
+def commit(
+    conn: psycopg.Connection,
+    generation: decision_store.Generation,
+    inputs: Inputs,
+    previous: dict[str, Record],
+    lines: rules.Lines,
+    mode: str,
+    now: datetime,
+) -> None:
+    """Commit the whole comparison under the generation lock. Never advance past a missing owner or feed."""
+    from meta_harness.health import comparison, fix_feed
+
+    records = evaluate(inputs, previous, lines, mode, now)
+    for record in records:
+        prior = previous.get(record.key)
+        if record == prior:
+            continue
+        decision_store.save(
+            conn, record, _inputs(record, inputs, lines, mode), prior, live=generation.live == GENERATION
+        )
+    complete = (
+        inputs.complete
+        and inputs.delivery_ok
+        and inputs.reader_at is not None
+        and now - timedelta(minutes=5) <= inputs.reader_at <= now
+        and all(item.decision.status != "unknown" for item in records)
+    )
+    fix_feed.observe(conn, inputs, records, now)
+    if generation.live == "legacy":
+        comparison.observe(conn, inputs, records, previous, now, complete, mode=mode)
+    decision_store.finish(conn, now, inputs.reader_at, inputs.delivery_ok, complete)
+
+
+def turn() -> None:
+    """Recheck all decision deadlines independently of the goal, tracker and evidence collection passes."""
+    from meta_harness.health import evidence
+
+    config = settings.current()
+    mode = filing.mode(config)
+    with db.session(autocommit=True) as conn, conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        conn.execute("SET LOCAL statement_timeout = '10s'")
+        generation = decision_store.generation(conn, lock=True)
+        now = datetime.now(UTC)
+        if generation.completed_at and generation.completed_at >= now:
+            return
+        previous = decision_store.load(conn)
+        rows = {row["signature"]: row for row in (*store.listed(conn, now), *store.listed(conn, now, quiet=True))}
+        inputs = evidence.gather(conn, now, previous, rows)
+        commit(conn, generation, inputs, previous, config.lines, mode, now)
+
+
+def _status() -> decision_store.Generation:
+    with db.session() as conn:
+        return decision_store.generation(conn)
+
+
+async def _indicators() -> None:
+    """A timer independent of the decision pass must still report a stalled pass."""
+    from meta_harness.health import telemetry
+
+    current = await asyncio.to_thread(_status)
+    await asyncio.to_thread(
+        telemetry.publish,
+        pass_at=current.completed_at,
+        reader_at=current.reader_at,
+        delivery_ok=current.delivery_ok,
+        now=datetime.now(UTC),
+    )
+
+
+def start(tasks: Any, events: Any, apps: Any) -> list[asyncio.Task[Any]]:
+    """Keep slow sources off the deadline pass. Only the leader starts the comparison."""
+    from meta_harness.health import edge_collection, report_feed, setup_feed
+
+    return [
+        passes.every(
+            "health decisions",
+            30,
+            lambda woken: asyncio.to_thread(turn),
+            on=("config_changed", "health_problem_changed", "health_problem_checked"),
+        ),
+        passes.every(
+            "health changes",
+            10,
+            lambda: asyncio.to_thread(delivery.publish, events),
+            why="A deadline can change a decision without any incoming event.",
+        ),
+        passes.every(
+            "health task impact",
+            45,
+            lambda woken: asyncio.to_thread(impact_feed.collect, tasks),
+            on=("task_impact_changed",),
+        ),
+        passes.every("health permissions", 300, lambda woken: setup_feed.collect(events, apps), on=("config_changed",)),
+        passes.every(
+            "health reports",
+            45,
+            lambda: report_feed.collect(events),
+            why="A missing interval must be visible even if event delivery fails.",
+        ),
+        passes.every(
+            "health traffic",
+            60,
+            lambda: edge_collection.collect(events),
+            why="Cloud Run sends no planner event when its request logs arrive.",
+        ),
+        passes.every(
+            "health indicators",
+            60,
+            _indicators,
+            why="A stalled planner or event service cannot report its own failure.",
+        ),
+    ]

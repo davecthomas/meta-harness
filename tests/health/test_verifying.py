@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from meta_harness import db
-from meta_harness.health import rules, store, verifying
+from meta_harness.health import decisions, rules, store, verifying
 from meta_harness.health.settings import LABEL
 from meta_harness.planner import actions, repos
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun
@@ -215,6 +215,23 @@ def test_a_deploy_muxxy_cannot_see_stands_at_the_merge_after_3_hours(conn) -> No
     assert _row(conn)["deployed_at"] is None
     row = _row(conn, "sig-b")
     assert row["deploy_assumed"] is True and "cannot read the deploys" in row["deploy_note"]
+
+
+@pytest.mark.parametrize("age", [timedelta(hours=26), timedelta(minutes=2)])
+def test_after_the_switch_neither_a_raw_log_nor_a_quiet_day_moves_an_unlinked_fix(conn, age: timedelta) -> None:
+    _merged(conn, deployed_at=NOW - timedelta(hours=25), deploy_check="Deploy")
+    _sighting(conn, NOW - age)
+    conn.execute("UPDATE planner.health_cursor SET read_through = %s", (NOW,))
+    tracker, events = Tracker(state="open"), Events()
+    conn.execute(
+        "UPDATE planner.health_generation SET live=%s, completed_at=%s, delivery_ok=true", (decisions.GENERATION, NOW)
+    )
+    try:
+        _advance(tracker, events, Host())
+        assert _row(conn)["state"] == rules.FIX_MERGED
+        assert tracker.moves == [] and tracker.comments == []
+    finally:
+        conn.execute("UPDATE planner.health_generation SET live='legacy', completed_at=NULL, delivery_ok=false")
 
 
 def test_24_quiet_hours_read_verify_the_fix_moving_the_issue_to_done_then_saying_so_once(conn) -> None:

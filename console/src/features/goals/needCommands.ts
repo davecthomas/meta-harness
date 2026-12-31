@@ -1,5 +1,5 @@
 import { buttonLabel, bind, opens, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
-import { HEALTH } from "../admin/healthCommands";
+import { HEALTH, healthTarget } from "../admin/healthCommands";
 import { SCALE, askedToRaise } from "../admin/scaleCommands";
 import { REMOVE_ONE, addWords, raiseWords } from "../admin/serverWords";
 import type { NeedsYouItem } from "../overview/needsYou";
@@ -57,7 +57,7 @@ const forGoal = (name: string, command: Sends, named: Worded = {}) => asNeed(nam
 // None: the task keeps its own.
 const forTask = (name: string, command: Sends, named: Worded = {}) => asNeed(name, command, (given) => ({ task: task(given), amount: given.amount }), named);
 // A System health problem's command, for the problem the need names.
-const forProblem = (name: string, command: Sends, named: Worded = {}) => asNeed(name, command, (given) => ({ problem: need(given).signature ?? "" }), named);
+const forProblem = (name: string, command: Sends, named: Worded = {}) => asNeed(name, command, (given) => healthTarget(need(given)), named);
 
 // One command for each first button. Two needs may share one, such as Raise the budget.
 export const NEED = {

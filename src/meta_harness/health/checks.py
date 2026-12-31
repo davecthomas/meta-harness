@@ -13,8 +13,9 @@ One cause is looked for before anything meets it: every permission the code asks
 """
 
 import logging
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from meta_harness import code_hosts
@@ -55,13 +56,13 @@ def app_grants(
     return found
 
 
-def _owner(grants: dict[str, dict[str, str]], message: str) -> dict[str, str] | None:
+def owner_grants(grants: Mapping[str, dict[str, str] | None], message: str) -> dict[str, str] | None:
     """The grants of the App a problem is about: the one configured for an owner whose repo its message names,
     else the only one. None when several are configured and the message names none of their owners."""
-    said = message.lower()
-    named = [found for owner, found in grants.items() if f"{owner.lower()}/" in said]
-    if named:
-        return named[0]
+    owners = set(re.findall(r"(?<![\w.-])([a-z0-9-]+)(?=/[\w.-]+)", message.lower()))
+    named = [found for owner, found in grants.items() if owner.lower() in owners]
+    if owners:
+        return named[0] if len(named) == 1 else None
     return next(iter(grants.values())) if len(grants) == 1 else None
 
 
@@ -122,6 +123,11 @@ def setting(problem: dict[str, Any]) -> str:
     return ""
 
 
+def permissions(place: str) -> dict[str, str]:
+    """The permissions and levels named by a GitHub App problem, if any."""
+    return causes.grants(place) if place.startswith(f"{APP}:") else {}
+
+
 def checker(
     grants: Callable[[], dict[str, dict[str, str]] | None],
     held: Callable[[], set[str] | None],
@@ -141,10 +147,10 @@ def checker(
         if problem.get("kind") != rules.SETUP:
             return None
         place = str(problem.get("fix_at") or "")
-        wanted = causes.grants(place) if place.startswith(f"{APP}:") else {}
+        wanted = permissions(place)
         if wanted:
             found = once("grants", grants)
-            granted = _owner(found, str(problem.get("message") or "")) if found is not None else None
+            granted = owner_grants(found, str(problem.get("message") or "")) if found is not None else None
             return rules.CauseCheck(None if granted is None else lacks(wanted, granted), GRANTED)
         name = setting(problem)
         if name:

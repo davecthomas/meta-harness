@@ -1,7 +1,8 @@
 """System Health decisions. Only the human-action rule is live during the evidence trial."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from meta_harness import errors, outside
@@ -87,6 +88,70 @@ def watching(problem: dict[str, Any]) -> bool:
 
 
 @dataclass(frozen=True)
+class Occurrence:
+    """A final failure. Only an operation ID proves independence. Units are confirmed, not log mentions."""
+
+    at: datetime
+    operation: str | None = None
+    units: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SignalEvidence:
+    """One scoped signal and measurement version through the last complete interval.
+
+    The owner supplies current blocks, unresolved loss and the check of this exact symptom.
+    A pass covers all failures in this scope through the check time. A partial retry or
+    provider status change is not a passing check for the whole scope. A scheduled source
+    supplies its next deadline including the timeout, and the streak from actual runs.
+    """
+
+    kind: str
+    end: datetime
+    since: datetime
+    valid_until: datetime
+    failures: tuple[Occurrence, ...] = ()
+    blocked: tuple[str, ...] = ()
+    checked_at: datetime | None = None
+    passed: bool | None = None
+    streak: int = 0
+    missed: int = 0
+    loss: bool = False
+    regression: bool = False
+    deployment_block: bool = False
+    excluded: tuple[deploys.Window, ...] = ()
+    fixed_at: datetime | None = None
+    retired_at: datetime | None = None
+
+
+CRITICAL = "critical"
+_MINUTE = timedelta(minutes=1)
+_HOUR = timedelta(hours=1)
+_WEEK = 7 * rules.DAY
+
+
+@dataclass(frozen=True)
+class SignalPolicy:
+    """Trial defaults for replay. Only the high lines come from the sysadmin's settings."""
+
+    lines: rules.Lines = rules.Lines()
+    version: int = 1
+    recent: timedelta = _HOUR
+    failures: int = 2
+    window: timedelta = 6 * _HOUR
+    intervals: int = 3
+    quiet: timedelta = rules.DAY
+    outage_window: timedelta = 5 * _MINUTE
+    outage_failures: int = 3
+    outage_quiet: timedelta = _HOUR
+    repeat_days: int = 3
+    shared_units: int = rules.WORK_SPREAD
+    critical_units: int = 3
+    failed_runs: int = 2
+    missed_runs: int = 2
+
+
+@dataclass(frozen=True)
 class LatencyPolicy:
     """Versioned trial defaults. The same tests apply to a deployed fix and a new problem."""
 
@@ -141,6 +206,9 @@ class Decision:
     slow_priority: str | None = None
     last_known: "Decision | None" = None
     pending: datetime | None = None
+    # Priority without a weekly investigation or an owner override. Neither authorizes a fix.
+    signal_priority: str | None = None
+    last_failure: datetime | None = None
 
 
 def _sustained(sample: latency.Sample, policy: LatencyPolicy) -> bool:
@@ -206,7 +274,7 @@ def _covered(evidence: RouteEvidence, duration: timedelta, policy: LatencyPolicy
     return latency.measure(evidence.minutes, first, evidence.end, policy.half_life)
 
 
-def decide(
+def _route(
     evidence: RouteEvidence, previous: Decision | None, policy: LatencyPolicy, as_of: datetime
 ) -> Decision | None:
     """Replay one complete edge minute. No result for fast traffic alone. Only settled time can expire a route."""
@@ -293,3 +361,360 @@ def decide(
             reason = "quiet" if day.reads else "no_traffic"
             return replace(result, status="expired", reason=reason, reset=end)
     return result
+
+
+def _during_deploy(at: datetime, evidence: SignalEvidence) -> bool:
+    return any(window.start <= at <= window.end for window in evidence.excluded)
+
+
+def _history(evidence: SignalEvidence) -> tuple[Occurrence, ...]:
+    """Use the first report of an operation, even if a second service reports it later."""
+    operations: dict[str, Occurrence] = {}
+    anonymous: list[Occurrence] = []
+    for failure in evidence.failures:
+        if failure.at > evidence.end:
+            continue
+        if evidence.kind not in ("event", "monitoring", "repair") and _during_deploy(failure.at, evidence):
+            continue
+        if not failure.operation:
+            anonymous.append(failure)
+            continue
+        first = operations.get(failure.operation)
+        if first is None:
+            operations[failure.operation] = failure
+        else:
+            operations[failure.operation] = Occurrence(
+                min(first.at, failure.at), failure.operation, tuple(sorted(set(first.units + failure.units)))
+            )
+    ordered = sorted((*anonymous, *operations.values()), key=lambda item: item.at)
+    return tuple(f for f in ordered if evidence.fixed_at is None or f.at > evidence.fixed_at)
+
+
+@dataclass(frozen=True)
+class _Signal:
+    """The current episode and the longer history that survives a successful check."""
+
+    evidence: SignalEvidence
+    previous: Decision | None
+    policy: SignalPolicy
+    history: tuple[Occurrence, ...]
+    current: tuple[Occurrence, ...]
+    result: Decision
+
+    def active(self, reason: str, level: str = rules.NORMAL) -> Decision:
+        return replace(self.result, status="active", reason=reason, priority=level, signal_priority=level)
+
+    def unknown(self) -> Decision:
+        return replace(self.result, status="unknown", reason="coverage", last_known=self.previous)
+
+    def expired(self, reason: str, at: datetime) -> Decision:
+        return replace(self.result, status="expired", reason=reason, reset=at)
+
+    def quiet(self, duration: timedelta) -> Decision | None:
+        """Do not credit unreported time, including a gap before the current coverage began."""
+        start = deploys.covered_since(self.evidence.end, duration, self.evidence.excluded)
+        if self.result.last_failure and self.result.last_failure > start:
+            return None
+        if self.evidence.since > start:
+            return self.unknown()
+        return self.expired("quiet", self.evidence.end)
+
+
+def _independent(failures: tuple[Occurrence, ...], start: datetime) -> tuple[Occurrence, ...]:
+    return tuple(f for f in failures if f.operation and f.at > start)
+
+
+def _units(failures: tuple[Occurrence, ...], start: datetime) -> set[str]:
+    return {unit for f in failures if f.at > start for unit in f.units if unit}
+
+
+def _high(signal: _Signal) -> bool:
+    """Measure the latest run from failure to failure. A silent hour never lengthens it."""
+    lines = signal.policy.lines
+    day = signal.evidence.end - rules.DAY
+    if len(_independent(signal.current, day)) >= lines.per_day or len(_units(signal.current, day)) >= lines.spread:
+        return True
+    independent = [f.at for f in signal.current if f.operation]
+    last = independent[-1]
+    if (last - independent[0]) // _HOUR < lines.hours:
+        return False
+    start = deploys.covered_since(last, timedelta(hours=lines.hours), signal.evidence.excluded)
+    newer = last
+    for at in reversed(independent):
+        if newer - at > rules.GAP:
+            break
+        if at <= start:
+            return True
+        newer = at
+    return False
+
+
+def _defect_level(signal: _Signal) -> str | None:
+    """A shared work pattern still needs a current defect. A weekly investigation is separate."""
+    end, policy = signal.evidence.end, signal.policy
+    recent = _independent(signal.current, end - policy.recent)
+    if not recent:
+        return None
+    if len(recent) < policy.failures:
+        hours = {
+            f.at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+            for f in _independent(signal.current, end - policy.window)
+        }
+        if len(hours) < policy.intervals:
+            return None
+    level = rules.HIGH if _high(signal) else rules.NORMAL
+    previous = signal.previous
+    if previous and recent[-1].at <= previous.end:
+        # A settings edit or a late report cannot promote an old failure.
+        if level == rules.HIGH or previous.signal_priority is None:
+            return previous.signal_priority
+    return level
+
+
+def _repeat_days(signal: _Signal, anchor: datetime) -> bool | None:
+    """Keep the original day boundaries, but drop each occurrence as it leaves the rolling week."""
+    oldest = signal.evidence.end - _WEEK
+    days = {(anchor - f.at) // rules.DAY for f in _independent(signal.history, oldest) if f.at <= anchor}
+    if 0 not in days or len(days) < signal.policy.repeat_days:
+        return None if signal.evidence.since > oldest else False
+    earliest_day = sorted(days)[signal.policy.repeat_days - 1]
+    start = max(oldest, anchor - (earliest_day + 1) * rules.DAY)
+    return True if signal.evidence.since <= start else None
+
+
+def _defect(signal: _Signal) -> Decision:
+    evidence, previous, policy = signal.evidence, signal.previous, signal.policy
+    shared = evidence.kind != rules.WORK or len(_units(signal.history, evidence.end - _WEEK)) >= policy.shared_units
+    level = _defect_level(signal) if shared else None
+    result = signal.active(evidence.kind, level) if level else signal.result
+    fresh = _independent(signal.current, previous.end if previous else evidence.end - policy.recent)
+    if shared and fresh:
+        last = fresh[-1].at
+        anchor = last.replace(second=0, microsecond=0)
+        if anchor < last:
+            anchor += _MINUTE
+        if _repeat_days(signal, anchor):
+            return replace(result, status="active", reason="repeat", priority=rules.HIGH, repeat=anchor)
+    repeat = previous.repeat if previous else None
+    if repeat and (not evidence.fixed_at or evidence.fixed_at < repeat):
+        held = _repeat_days(signal, repeat)
+        if held and shared:
+            return replace(result, status="active", reason="repeat", priority=rules.HIGH, repeat=repeat)
+        if held is None:
+            return replace(result, repeat=repeat) if level else signal.unknown()
+    if level:
+        return result
+    if evidence.since > evidence.end - policy.window:
+        return signal.unknown()
+    return signal.quiet(policy.quiet) or result
+
+
+def _setup(signal: _Signal) -> Decision:
+    if signal.evidence.passed is False:
+        return signal.active("setup")
+    if signal.evidence.checked_at is not None and signal.evidence.passed is None:
+        return signal.unknown()
+    return signal.quiet(signal.policy.quiet) or signal.active("setup_unchecked")
+
+
+def _outage(signal: _Signal) -> Decision:
+    policy, evidence = signal.policy, signal.evidence
+    if evidence.passed is False:
+        return signal.active("outage")
+    if expired := signal.quiet(policy.outage_quiet):
+        return expired
+    start = evidence.end - policy.outage_window
+    recent = _independent(signal.current, start)
+    previous = signal.previous
+    if len(recent) >= policy.outage_failures and (not previous or recent[-1].at > previous.end):
+        return signal.active("outage")
+    if (
+        previous
+        and previous.signal_priority
+        and previous.last_failure
+        and previous.reset == signal.result.reset
+        and signal.result.last_failure
+        and signal.result.last_failure > start
+        and signal.result.last_failure - previous.last_failure < policy.outage_window
+    ):
+        return signal.active("outage")
+    return signal.result
+
+
+def _scheduled(signal: _Signal) -> Decision:
+    evidence, previous = signal.evidence, signal.previous
+    if evidence.streak >= signal.policy.failed_runs and (
+        not previous or previous.signal_priority or (evidence.checked_at and evidence.checked_at > previous.end)
+    ):
+        return signal.active("scheduled")
+    return signal.result
+
+
+def _event(signal: _Signal) -> Decision:
+    return signal.active("event")
+
+
+def _repair(signal: _Signal) -> Decision:
+    return signal.active("repair")
+
+
+def _impact(signal: _Signal) -> Decision:
+    if signal.evidence.blocked or signal.evidence.deployment_block:
+        return signal.result
+    return signal.expired("recovered", signal.evidence.end)
+
+
+def _monitoring(signal: _Signal) -> Decision:
+    missed = signal.evidence.missed
+    level = rules.HIGH if not missed or missed >= signal.policy.missed_runs else rules.NORMAL
+    return signal.active("monitoring", level)
+
+
+@dataclass(frozen=True)
+class Registration:
+    """Source contracts. A scheduled owner supplies its actual interval and timeout with each deadline."""
+
+    key: str
+    source: str
+    interval: timedelta | Literal["schedule"]
+    rule: Callable[..., Decision | None]
+    recovery: str
+    owner: str
+
+    def __post_init__(self) -> None:
+        if not all((self.key, self.source, self.recovery, self.owner)) or not callable(self.rule):
+            raise errors.Fault("Each health signal needs a key, source, rule, recovery test and owner.")
+        if self.interval != "schedule" and (not isinstance(self.interval, timedelta) or self.interval <= timedelta()):
+            raise errors.Fault("Each health signal needs a reporting interval.")
+
+
+SIGNALS = {
+    "latency": Registration("installation/method/route", "edge", _MINUTE, _route, "traffic", "planner"),
+    "defect": Registration("service/signature", "service_problem", _MINUTE, _defect, "operation", "planner"),
+    "work": Registration("service/signature", "service_problem", _MINUTE, _defect, "operation", "operator"),
+    "setup": Registration(
+        "service/setting or installation/permission/level", "settings", 5 * _MINUTE, _setup, "check", "operator"
+    ),
+    "outage": Registration("dependency/operation", "outside", _MINUTE, _outage, "local_retry", "dependency"),
+    "scheduled": Registration("service/check", "health_check", "schedule", _scheduled, "run", "planner"),
+    "event": Registration("service/check", "health_check", "schedule", _event, "reconciliation", "planner"),
+    "repair": Registration("issue/attempt", "repair", _MINUTE, _repair, "outcome", "operator"),
+    "monitoring": Registration("source", "coverage", _MINUTE, _monitoring, "coverage", "planner"),
+    "impact": Registration("cause or task", "health_impact", _MINUTE, _impact, "release", "tasks"),
+}
+
+
+def _symptom(signal: _Signal, as_of: datetime, was_unknown: bool) -> Decision | None:
+    evidence, previous = signal.evidence, signal.previous
+    kind, end = evidence.kind, evidence.end
+    if evidence.retired_at and evidence.retired_at <= as_of and kind in ("scheduled", "event", "monitoring"):
+        if previous and previous.status == "expired":
+            return previous
+        return signal.expired("retired", evidence.retired_at)
+    if kind == "event":
+        if evidence.loss:
+            return signal.active("loss", CRITICAL)
+        if (
+            previous
+            and previous.reason == "loss"
+            and not (
+                evidence.passed
+                and evidence.checked_at
+                and evidence.checked_at > (previous.last_failure or previous.end)
+            )
+        ):
+            return previous
+    if kind != "monitoring" and (as_of >= evidence.valid_until or evidence.missed):
+        return signal.unknown()
+    if kind == "impact":
+        if not was_unknown and (not previous or previous.status == "expired"):
+            return previous
+        return SIGNALS[kind].rule(signal)
+    checked = evidence.checked_at
+    if checked is not None and evidence.passed is True and not signal.result.last_failure:
+        if previous and previous.status == "expired":
+            return previous
+        if not previous and not signal.history and not was_unknown:
+            return None
+        if not previous or not previous.repeat:
+            return signal.expired("recovered", checked)
+    failing = evidence.passed is False and checked is not None
+    if not signal.current and not failing and not evidence.streak and not (previous and previous.repeat):
+        if kind in rules.KINDS and signal.result.last_failure and signal.result.last_failure < evidence.since:
+            duration = signal.policy.outage_quiet if kind == "outage" else signal.policy.quiet
+            return signal.quiet(duration) or signal.unknown()
+        if not previous or previous.status == "expired":
+            return previous
+        if previous.reason == "blocked" and not (evidence.blocked or evidence.deployment_block):
+            return signal.expired("recovered", end)
+        if kind in ("scheduled", "event", "repair", "monitoring"):
+            return signal.unknown()
+    return SIGNALS[kind].rule(signal)
+
+
+def _signal(
+    evidence: SignalEvidence, previous: Decision | None, policy: SignalPolicy, as_of: datetime
+) -> Decision | None:
+    end, kind = evidence.end, evidence.kind
+    if kind not in SIGNALS or kind == "latency":
+        raise errors.Fault("The health signal has no rule.")
+    if evidence.since > end or end > as_of or (evidence.checked_at and evidence.checked_at > as_of):
+        raise errors.Fault("The health measurements are out of order.")
+    # A delayed report can expose a hole before the previous boundary. Do not roll back
+    # a recovery or let that source stop every other signal in the pass.
+    if (previous and previous.end > end) or (evidence.fixed_at and evidence.fixed_at > end):
+        end = max(end, previous.end if previous else end)
+        evidence = replace(evidence, valid_until=as_of)
+    was_unknown = previous is not None and previous.status == "unknown"
+    if previous and was_unknown:
+        previous = previous.last_known
+    if kind in ("monitoring", "repair") and evidence.checked_at is None and evidence.passed is not None:
+        # The owner's current state is itself the observation, even when the stream is down.
+        evidence = replace(evidence, checked_at=end)
+    history = _history(evidence)
+    reset = previous.reset if previous else None
+    if evidence.fixed_at is not None:
+        reset = max(reset or evidence.fixed_at, evidence.fixed_at)
+    checked = evidence.checked_at
+    prior_failure = previous.last_failure if previous and previous.status != "expired" else None
+    if checked and (
+        (reset and checked <= reset)
+        or (kind in ("defect", "work", "outage", "scheduled") and _during_deploy(checked, evidence))
+    ):
+        evidence = replace(evidence, passed=None, checked_at=None, streak=0)
+    elif checked and evidence.passed:
+        # With no sequence to break a tie the failure wins.
+        if prior_failure == checked or any(f.at == checked for f in history):
+            evidence = replace(evidence, passed=None, checked_at=None)
+        else:
+            reset = checked
+    current = tuple(f for f in history if f.at >= evidence.since and (reset is None or f.at > reset))
+    times = (history[-1].at if history else None, checked if evidence.passed is False else None, prior_failure)
+    last = max((at for at in times if at and (not reset or at > reset)), default=None)
+    result = Decision(policy.version, "watching", "insufficient", end, reset=reset, last_failure=last)
+    signal = _Signal(evidence, previous, policy, history, current, result)
+    symptom = _symptom(signal, as_of, was_unknown)
+    blocked = len({unit for unit in evidence.blocked if unit})
+    if evidence.deployment_block or blocked:
+        level = CRITICAL if evidence.deployment_block or blocked >= policy.critical_units else rules.HIGH
+        if not symptom or symptom.priority != CRITICAL:
+            return replace(
+                symptom or result, end=end, status="active", priority=level, reason="blocked", last_known=None
+            )
+    if symptom and symptom.status == "active" and evidence.regression and symptom.priority == rules.NORMAL:
+        return replace(symptom, priority=rules.HIGH, reason="regression")
+    return symptom
+
+
+def decide(
+    evidence: RouteEvidence | SignalEvidence,
+    previous: Decision | None,
+    policy: LatencyPolicy | SignalPolicy | rules.Lines,
+    as_of: datetime,
+) -> Decision | None:
+    """Replay one scope at its evidence boundary. The wall clock only checks the reporting deadline."""
+    if isinstance(evidence, RouteEvidence) and isinstance(policy, LatencyPolicy):
+        return SIGNALS["latency"].rule(evidence, previous, policy, as_of)
+    if isinstance(evidence, SignalEvidence) and not isinstance(policy, LatencyPolicy):
+        return _signal(evidence, previous, SignalPolicy(policy) if isinstance(policy, rules.Lines) else policy, as_of)
+    raise errors.Fault("The health rule does not match the measurements.")

@@ -425,7 +425,8 @@ def _needs_read_kinds() -> set[str]:
     """The kinds of change the console's one read of the list is `on`."""
     source = (ROOT / "console" / "src" / "features" / "overview" / "api.ts").read_text()
     [described] = re.findall(r'read<NeedsServed>\(\s*"/v1/needs",\s*(\{[^}]*\})', source)
-    assert "every" not in described, "the list is read again when a change is told, never on a pace"
+    # A stalled health pass sends no event. Use exactly the same fallback deadline as the Health page.
+    assert re.findall(r"every:\s*(\w+)", described) == ["HEALTH_PACE"]
     [kinds] = re.findall(r"on:\s*\[([^\]]*)\]", described)
     return set(re.findall(r'"(\w+)"', kinds))
 

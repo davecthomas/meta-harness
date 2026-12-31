@@ -110,7 +110,7 @@ class Log:
                 "event_type": kind,
                 "payload": payload,
                 "time_utc": at,
-                "source": payload["source_id"],
+                "source": payload["service"] if kind == "settings_checked" else payload["source_id"],
                 **fields,
             }
         )

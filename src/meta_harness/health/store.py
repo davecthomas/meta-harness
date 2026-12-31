@@ -994,6 +994,7 @@ def _shown(problem: dict[str, Any], counted: dict[str, Any]) -> dict[str, Any]:
         "dismissed": (
             {
                 "for": problem["dismissed_for"],
+                "at": _iso(problem.get("dismissed_at")),
                 "until": _iso(problem["dismissed_until"]),
                 "reason": problem["dismissed_reason"] or "",
                 "by": problem["dismissed_by"] or "",
@@ -1103,6 +1104,7 @@ def _check(problem: dict[str, Any]) -> dict[str, Any] | None:
         "reason": str(kept.get("reason") or ""),
         "cites": [str(cite) for cite in kept.get("cites") or []],
         "at": kept.get("at") or None,
+        **{field: kept[field] for field in ("generation", "key", "episode") if field in kept},
     }
 
 

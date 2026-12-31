@@ -355,7 +355,7 @@ def _smoke_repo() -> str:
     return str(local_repos.smoke_repo()).lower()
 
 
-def free_stale(moved_on: Collection[str] = (), stopping: bool = False) -> int:
+def free_stale(moved_on: Collection[str] = (), stopping: bool = False, pending: Collection[str] = ()) -> int:
     """Frees each slot whose sandbox must be gone, with no peaks, and returns how many: a task's once the task is no
     longer in flight (it holds no lock row), and any slot once its sandbox last started longer ago than a sandbox may
     be alive (_longest_alive). The second is for a slot whose release was lost while its task goes on, as at its pull
@@ -364,27 +364,33 @@ def free_stale(moved_on: Collection[str] = (), stopping: bool = False) -> int:
     What never had a sandbox leaves no row: a run's ask once its task is no longer in flight, and a slot kept for a
     first run that is not about to start. That is one of a task no longer in flight or that waits on something else
     (moved_on), one older than KEEP_MINUTES, and every one while a drain or the kill switch lets no sandbox start
-    (stopping): that run then asks, and waits like any other."""
+    (stopping): that run then asks, and waits like any other. A repair with an unknown dispatch outcome keeps
+    its reservation until the scheduler has checked Temporal."""
     with db.session(autocommit=True) as conn:
         freed = conn.execute(
             "DELETE FROM scheduler.sandbox_slot slot WHERE slot.released_at IS NULL AND slot.task_id IS NOT NULL "
-            f"AND (slot.given_at IS NULL OR slot.run_id = slot.task_id) AND NOT {IN_FLIGHT}"
+            f"AND (slot.given_at IS NULL OR slot.run_id = slot.task_id) AND NOT {IN_FLIGHT} "
+            "AND task_id <> ALL(%s)",
+            (list(pending),),
         ).rowcount
         freed += conn.execute(
-            "DELETE FROM scheduler.sandbox_slot WHERE run_id = task_id "
+            "DELETE FROM scheduler.sandbox_slot WHERE run_id = task_id AND task_id <> ALL(%s) "
             "AND (%s OR task_id = ANY(%s) OR given_at < now() - make_interval(mins => %s))",
-            (stopping, list(moved_on), KEEP_MINUTES),
+            (list(pending), stopping, list(moved_on), KEEP_MINUTES),
         ).rowcount
         freed += conn.execute(
             "UPDATE scheduler.sandbox_slot slot SET released_at = now() WHERE slot.released_at IS NULL "
-            f"AND slot.task_id IS NOT NULL AND NOT {IN_FLIGHT}"
+            f"AND slot.task_id IS NOT NULL AND NOT {IN_FLIGHT} AND task_id <> ALL(%s)",
+            (list(pending),),
         ).rowcount
         past = "released_at IS NULL AND given_at < now() - %s"
         grace = timedelta(minutes=GRACE_MINUTES)
         # The harness profiles are read only while a slot is held past the grace: every bound is longer.
         if conn.execute(f"SELECT 1 FROM scheduler.sandbox_slot WHERE {past} LIMIT 1", (grace,)).fetchone():
             freed += conn.execute(
-                f"UPDATE scheduler.sandbox_slot SET released_at = now() WHERE {past}", (_longest_alive() + grace,)
+                f"UPDATE scheduler.sandbox_slot SET released_at = now() WHERE {past} "
+                "AND (task_id IS NULL OR task_id <> ALL(%s))",
+                (_longest_alive() + grace, list(pending)),
             ).rowcount
     return freed
 

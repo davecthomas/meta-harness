@@ -742,6 +742,19 @@ def test_only_the_deploy_account_can_configure_the_independent_health_alerts() -
     assert 'member  = "serviceAccount:${local.deploy_sa}"' in grants["google_project_iam_member.deploy"]
 
 
+def test_monitoring_watches_the_planners_gauges_on_the_same_stall_deadline() -> None:
+    from meta_harness.health import decisions, telemetry
+
+    health = (ROOT / "deploy/terraform/platform/health.tf").read_text()
+    metric = telemetry._METRIC.replace("/", ":", 1).replace(".", "_").replace("/", "_")
+    assert f"{metric}{{" in health
+    assert 'for name in ["pass_age_seconds", "reader_age_seconds", "delivery_ok"]' in health
+    assert f"${{local.health_pass}} >= {decisions.STALL.total_seconds():g} " in health
+    assert "notification_channels = google_monitoring_notification_channel.health[*].name" in health
+    assert "email_address = distinct(var.admins)[count.index]" in health
+    assert "var.operators" not in health
+
+
 def test_the_deploy_can_configure_the_default_bucket_and_the_two_edge_log_views() -> None:
     """Cloud Logging checks the parent bucket at creation and the named view on later deploys."""
     platform = (ROOT / "deploy" / "terraform" / "platform" / "main.tf").read_text()
@@ -769,9 +782,33 @@ def test_the_deploy_and_vm_cannot_read_project_wide_logs() -> None:
         "google_project_iam_member.vm": ["roles/logging.logWriter"],
         "google_project_iam_member.server": ["roles/logging.logWriter"],
         "google_project_iam_member.deploy_edge_log_views": ["roles/logging.configWriter"],
+        "google_project_iam_member.vm_edge_view": ["roles/logging.viewAccessor"],
         "google_project_iam_member.edge_reads_logs": ["roles/logging.viewer"],
     }
     assert 'member  = "serviceAccount:${local.edge_sa}"' in grants["google_project_iam_member.edge_reads_logs"]
+    grant = grants["google_project_iam_member.vm_edge_view"]
+    assert "for_each = google_logging_log_view.edge" in grant
+    assert 'member   = "serviceAccount:${local.vm_sa}"' in grant
+    assert "condition {" in grant
+    assert r'expression = "resource.name == \"${each.value.id}\""' in grant
+
+
+def test_the_vm_can_read_all_edge_revisions_but_no_other_stdout() -> None:
+    views = _stack_blocks("google_logging_log_view")["google_logging_log_view.edge"]
+    assert "bucket = local.log_bucket" in views
+    assert "name   = each.key" in views
+    assert re.findall(r'^\s+(mh-edge-\S+)\s+= "(.*)"$', views.replace('\\"', '"'), re.M) == [
+        ("mh-edge-measurements", 'log_id("run.googleapis.com/stdout") AND labels.mh_measurement="edge_request"'),
+        ("mh-edge-requests", 'log_id("run.googleapis.com/requests")'),
+    ]
+    assert 'filter = join(" AND ", [' in views
+    assert re.findall(r'^\s+"(.*)",$', views.replace('\\"', '"'), re.M) == [
+        'source("projects/${var.project}")',
+        'resource.type="cloud_run_revision"',
+        'resource.labels.location="${var.region}"',
+        'resource.labels.service_name="mh-edge"',
+    ]
+    assert "each.value," in views
 
 
 def test_the_vm_works_out_its_run_slots_from_its_own_memory():

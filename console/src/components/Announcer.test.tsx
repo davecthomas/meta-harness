@@ -85,6 +85,17 @@ test("the first reading says nothing, and a new need is said after it", async ()
   expect(region.textContent).not.toContain("Its checks passed.");
 });
 
+test("the live region does not announce a new key for the same health decision", async () => {
+  const selection = [{ generation: "trial", key: "worker:failure", episode: "a", revision: 7 }];
+  const health = { ...need("check_health:one", "Reports stopped."), action: "check_health", selection };
+  let needs = [health];
+  serve(() => ({ needs }));
+  const region = await show();
+  needs = [{ ...health, key: "check_health:group" }];
+  await act(() => changed({ kinds: ["needs"] }));
+  expect(region.textContent).toBe("");
+});
+
 test("a task that is not among the newest 200 is said when it ends, from its own row", async () => {
   // Two hundred newer tasks, none of them the one that ends: the region reads no list of tasks.
   const newer = Array.from({ length: 200 }, (_, i) => task(`t-new${i}`, `Newer ${i}`, "running", false));

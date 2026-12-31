@@ -17,8 +17,9 @@ import type { Run } from "../../action";
 import { ActionMenu } from "../../components/ActionMenu";
 import { dateTimeWithZone, money, timeOrDay } from "../../display";
 import { fileUrl } from "../../codeHost";
-import { HEALTH } from "./healthCommands";
-import { highPriority } from "./healthQuery";
+import { HEALTH, healthTarget } from "./healthCommands";
+import { active } from "./healthQuery";
+import { HealthStatus } from "./HealthStatus";
 import { SELF_HEALING_START } from "../goals/steps/sources";
 import { useAccess } from "../../access";
 
@@ -98,6 +99,8 @@ function Standing({ problem }: { problem: HealthProblem }) {
   const state: State = problem.standing === "Fix first" ? "attention" : problem.standing === "Watching" ? "info" : stateTone;
   const label = problem.dismissed
     ? <span title={until ? dateTimeWithZone(until) : undefined}><StateLabel state="info">{until ? `Dismissed until ${timeOrDay(until)}` : "Dismissed for good"}</StateLabel></span>
+    : problem.freshness
+    ? null
     : problem.applies === false
     ? <StateLabel state="good">No longer applies</StateLabel>
     : <StateLabel state={state}>{issue && problem.state === "filed" ? "Filed as" : problem.standing || words}</StateLabel>;
@@ -143,7 +146,7 @@ function Dismiss({ problem, choices, first }: { problem: HealthProblem; choices:
         </Stack>
       }
       confirm="Dismiss"
-      onConfirm={(run) => run(api.dismissProblem(problem.signature, picked ?? "", reason))}
+      onConfirm={(run) => run(api.dismissProblem(problem.signature, picked ?? "", reason, problem.selection))}
     />
   );
 }
@@ -153,7 +156,7 @@ function Dismiss({ problem, choices, first }: { problem: HealthProblem; choices:
 function More({ problem, kinds }: { problem: HealthProblem; kinds: string[] }) {
   const pick = (kind: string) => async (run: Run) => {
     if (problem.kind_chosen && kind === problem.kind) return;
-    await run(api.setProblemKind(problem.signature, kind === RULES ? null : kind));
+    await run(api.setProblemKind(problem.signature, kind === RULES ? null : kind, problem.selection));
   };
   const mark = (on: boolean) => (on ? <IconCheck size={14} /> : <Box w={14} />);
   return (
@@ -194,7 +197,7 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
   // Its issue gets System health's label. With no goal watching the label, New goal opens with the Self-healing
   // system card picked, so the goal that starts takes the issue in.
   const sendToGoal = async (run: Run) => {
-    const sent = await run(described(HEALTH.send, { problem: problem.signature }));
+    const sent = await run(described(HEALTH.send, healthTarget(problem)));
     if (!sent.goal_id) navigate(SELF_HEALING_START);
   };
   const where = problem.open_fix;
@@ -209,20 +212,21 @@ function Actions({ problem, list }: { problem: HealthProblem; list: HealthList }
         )
       ) : null,
     file_issue: () => (
-      <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={settle(() => described(HEALTH.file_issue, { problem: problem.signature }))}>{buttonLabel(HEALTH.file_issue)}</ActionButton>
+      <ActionButton key="file_issue" size="xs" variant={look("file_issue")} doing="Filing…" run={settle(() => described(HEALTH.file_issue, healthTarget(problem)))}>{buttonLabel(HEALTH.file_issue)}</ActionButton>
     ),
     send: () => (
       <ActionButton key="send" size="xs" variant={look("send")} doing="Sending…" run={sendToGoal}>{buttonLabel(HEALTH.send)}</ActionButton>
     ),
     dismiss: () => <Dismiss key="dismiss" problem={problem} choices={list.dismiss_for} first={problem.recommended === "dismiss"} />,
     undismiss: () => (
-      <ActionButton key="undismiss" size="xs" variant="default" doing="Undoing…" run={settle(() => api.undismissProblem(problem.signature))}>Undo dismissal</ActionButton>
+      <ActionButton key="undismiss" size="xs" variant="default" doing="Undoing…" run={settle(() => api.undismissProblem(problem.signature, problem.selection))}>Undo dismissal</ActionButton>
     ),
   };
   return (
     <Group gap="xs" wrap="wrap" justify="flex-end">
       {problem.buttons.map((move) => drawn[move]?.())}
-      <More problem={problem} kinds={list.kinds} />
+      {/* Older planners always offered Change kind without naming it in buttons. */}
+      {((!problem.freshness && !problem.selection) || problem.buttons.includes("kind")) && <More problem={problem} kinds={list.kinds} />}
     </Group>
   );
 }
@@ -323,13 +327,13 @@ export function told(problem: HealthProblem): { summary: string; next: string } 
   const fixLine = fix ? `Fix merged ${fix.deployed_at ? "Deployed" : "Waits for its deploy"} ${fix.deploy_check} ${fix.deploy_note} ${problem.fix_error}` : "";
   const kept = fix ? sentences(problem.summary).filter((s) => !(FIX_FACT.test(s) && covered(s, [fixLine]))) : sentences(problem.summary);
   const summary = kept.join(" ");
-  const next = problem.next_step && !covered(problem.next_step, [problem.summary]) ? problem.next_step : "";
+  const next = problem.next_step && problem.next_step !== problem.freshness_reason && !covered(problem.next_step, [problem.summary]) ? problem.next_step : "";
   return { summary, next };
 }
 
 // Why a problem was filed again after a merged fix: it came back after the deploy, or the deploy never passed.
 function Refiled({ problem }: { problem: HealthProblem }) {
-  const tone = problem.applies === false ? "info" : "attention";
+  const tone = active(problem) ? "attention" : "info";
   if (problem.refiled === "regressed") {
     const times = problem.regressed.seen === 1 ? "once" : `${problem.regressed.seen} times`;
     const at = problem.regressed.at;
@@ -362,7 +366,7 @@ function Notes({ problem }: { problem: HealthProblem }) {
         </Text>
       )}
       {problem.fix_error && <Text size="xs" c="dimmed" component="div" style={BREAKS}><Said raw={problem.fix_error} inline /></Text>}
-      {problem.applies !== false && problem.held && (
+      {active(problem) && problem.held && (
         <Text size="xs" c="dimmed" component="div" data-testid="health-held" style={BREAKS}>Its issue has no label: <Said raw={problem.held} inline /></Text>
       )}
       {problem.left_out && (
@@ -398,8 +402,8 @@ function Names({ ids }: { ids: string[] }) {
   );
 }
 
-export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null }) {
-  const { problem, list, commit } = props;
+export function HealthCard(props: { problem: HealthProblem; list: HealthList; commit: string | null; stale: boolean }) {
+  const { problem, list, commit, stale } = props;
   const [detail, setDetail] = useState(false);
   // The logs are a sysadmin's (the access table's logs area): a Muxxy dev who reads the problem is offered no link
   // to a page they cannot open.
@@ -410,8 +414,8 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
   const said = !!problem.summary || !!cause;
   // Every line that logged it: one for a problem that is its own cause.
   const places: HealthPlace[] = problem.places?.length ? problem.places : [problem];
-  // One that no longer applies says why, and offers nothing to do: a new sighting brings its buttons back.
-  const over = problem.applies === false;
+  const current = active(problem);
+  const last = problem.freshness === "unknown" && problem.last_known;
   return (
     <Paper
       withBorder
@@ -425,11 +429,11 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
       <Stack gap={6}>
         <Group justify="space-between" align="flex-start" gap="xs" wrap="wrap">
           <Group gap="md" wrap="wrap" style={{ minWidth: 0 }}>
-            {highPriority(problem) && <StateLabel state="attention">High priority</StateLabel>}
+            <HealthStatus problem={problem} />
             <Text size="sm" fw={500}>{problem.kind_chosen ? `${kindLabel(problem.kind)}, chosen` : kindLabel(problem.kind)}</Text>
             <Standing problem={problem} />
           </Group>
-          {!over && (
+          {!stale && (problem.freshness || current) && (
             <Stack gap={4} align="flex-end">
               {/* Why the first button is first, as the planner says it, above the buttons it explains. */}
               {problem.why_first && <Text size="xs" ta="right" data-testid="health-why-first" style={BREAKS}>{problem.why_first}</Text>}
@@ -441,12 +445,18 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {cause && (
           <Box data-testid="health-cause">
             <Text size="sm" fw={600} style={BREAKS}>{cause.title}</Text>
-            {!over && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{cause.remedy}</Text>}
+            {current && (!problem.freshness || problem.attention) && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{cause.remedy}</Text>}
           </Box>
         )}
-        {/* Why it no longer applies: what its check found, or, for one that went quiet, its last sighting in the
-            reader's own time, as the card's counts say it. */}
-        {over && (
+        {/* A gap keeps the last known status, but never says the problem cleared. */}
+        {problem.freshness && (
+          <Text size="sm" data-testid="health-applies" style={BREAKS}>
+            {problem.freshness_reason}
+            {problem.observed_through && <> Checked through<At iso={problem.observed_through} />.</>}
+            {last && <> Last known status: {last.status}{last.priority && ` (${last.priority} priority)`}<At iso={last.end} />.</>}
+          </Text>
+        )}
+        {!problem.freshness && !current && (
           <Text size="sm" data-testid="health-applies" style={BREAKS}>
             {problem.applies_reason ? `${problem.applies_reason}.` : `Not seen since ${timeOrDay(problem.last_seen)}.`}
           </Text>
@@ -455,10 +465,10 @@ export function HealthCard(props: { problem: HealthProblem; list: HealthList; co
         {problem.summary && !cause && (
           <Box data-testid="health-summary">
             {summary && <Text size="sm" component="div" style={BREAKS}><Said raw={summary} inline /></Text>}
-            {!over && next && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{next}</Text>}
+            {current && next && <Text size="sm" component="div" data-testid="health-next-step" style={BREAKS}>{next}</Text>}
           </Box>
         )}
-        {!over && problem.pattern && !said && (
+        {current && problem.pattern && !said && (!problem.freshness || problem.recommended === "file_issue" && problem.buttons.includes("file_issue")) && (
           <Text size="sm" data-testid="health-pattern">Many tasks ended this way, so it needs a person to fix it. Press File issue to file an issue for them.</Text>
         )}
         {/* With a summary or a cause, what a service logged is the technical detail: closed until asked for. */}

@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, kept
-from meta_harness.health import filing, rules, store
+from meta_harness.health import decision_store, decisions, filing, policy, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.health.settings import Settings
 from meta_harness.planner.service import create_app
@@ -83,6 +83,65 @@ def heard() -> Iterator[tuple[TestClient, Events]]:
 
 def _moves(events: Events) -> list[dict]:
     return [payload for kind, payload in events.events if kind == "health_problem_changed"]
+
+
+@pytest.fixture
+def comparison(client: TestClient) -> Iterator[TestClient]:
+    now = datetime.now(UTC)
+    answer = policy.Decision(1, "active", "block", now, "high")
+    record = decisions.result(
+        "worker:build",
+        "worker",
+        "defect",
+        answer,
+        None,
+        now,
+        now + timedelta(minutes=1),
+        row={},
+        signature="sig-err",
+        filing="off",
+        blocked=("t-111111111111",),
+    )
+    [grouped] = decisions.grouped({record.key: record}, {})
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE planner.health_decision, planner.health_transition")
+        decision_store.save(conn, grouped, {}, None, live=False)
+        conn.execute("UPDATE planner.health_generation SET live=%s, completed_at=%s", (decisions.GENERATION, now))
+        _limit_passed()
+        try:
+            yield client
+        finally:
+            conn.execute("UPDATE planner.health_generation SET live='legacy', completed_at=NULL")
+            conn.execute("TRUNCATE planner.health_decision, planner.health_transition")
+            _limit_passed()
+
+
+def test_the_current_selection_works_once_and_an_old_client_cannot_choose_for_it(comparison: TestClient) -> None:
+    [card] = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    assert card["freshness"] == "active" and card["attention"] is False
+    assert card["blocked"] == ["t-111111111111"]
+    url = "/v1/sysadmin/health/sig-err/dismiss"
+    assert comparison.post(url, headers=ROOT, json={"for": "day"}).status_code == 409
+    body = {"for": "day", "reason": "The team is checking it.", "selection": card["selection"]}
+    assert comparison.post(url, headers=ROOT, json=body).status_code == 200
+    assert comparison.post(url, headers=ROOT, json=body).status_code == 409
+
+
+def test_a_stalled_pass_removes_actions_even_without_an_event(comparison: TestClient) -> None:
+    [before] = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.health_generation SET completed_at=now()-interval '2 minutes'")
+    cards = comparison.get("/v1/sysadmin/health", headers=ROOT).json()["problems"]
+    assert [p["freshness"] for p in cards] == ["unknown", "unknown"]
+    after = next(p for p in cards if p["signature"] == "sig-err")
+    assert after["last_known"]["priority"] == "high" and not after["attention"]
+    assert after["buttons"] == ["open_logs"]
+    assert (
+        comparison.post(
+            "/v1/sysadmin/health/sig-err/dismiss", headers=ROOT, json={"for": "day", "selection": before["selection"]}
+        ).status_code
+        == 409
+    )
 
 
 def test_only_a_sysadmin_reads_or_changes_the_problems(client: TestClient) -> None:

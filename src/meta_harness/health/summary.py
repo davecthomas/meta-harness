@@ -1,6 +1,7 @@
 """A few plain sentences on a problem that needs Muxxy (docs/technical-design.md, Summaries).
 
-Every problem that is not dismissed, of any kind (store.summarized), gets a summary: two or
+During comparison, every problem that is not dismissed, of any kind (store.summarized), gets a summary. Once
+decisions are live, a summary also needs a current decision for that problem alone. It gives two or
 three short sentences in plain words on what broke and who or what it affects. What happens next is code's
 (store.next_step), worked out from where the problem stands when it is shown. The card shows the summary above the
 log line, and its issue opens with it (health/filing.py). A problem that stops qualifying loses its summary. Once a
@@ -24,6 +25,7 @@ import asyncio
 import hashlib
 import logging
 import re
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -34,7 +36,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, outbound, user_keys
 from meta_harness import prompts
 from meta_harness.config import skills as shipped_skills
-from meta_harness.health import filing, rules, spend, store
+from meta_harness.health import authorization, decision_store, decisions, filing, model_permission, rules, spend, store
 
 log = logging.getLogger("meta_harness.health")
 
@@ -142,42 +144,55 @@ def cut(text: str, chars: int = SUMMARY_CHARS) -> str:
     return head[:space].rstrip(" ,;:") if space > 0 else ""
 
 
-def _rows(now: datetime | None = None) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Every problem kept, as the Health page shows it at `now`, and each one's row as kept, by signature. The
-    pass's own time is used for the counts too: read at the clock's, a pass run for another time gave the model
-    counts for a different hour, day and week."""
-    with db.session(autocommit=True) as conn:
+def _picked(now: datetime) -> list[tuple[dict[str, Any], authorization.Permit]]:
+    """Pick summaries and their decisions from one snapshot. A later switch cannot retarget queued calls."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        generation = decision_store.generation(conn)
+        if generation.live not in ("legacy", decisions.GENERATION):
+            return []
+        records = decision_store.load(conn) if generation.live == decisions.GENERATION else {}
         shown = [*store.listed(conn, now), *store.listed(conn, now, quiet=True)]
         with conn.cursor(row_factory=dict_row) as cur:
             rows = {r["signature"]: r for r in cur.execute("SELECT * FROM planner.health_problem").fetchall()}
-    return shown, rows
-
-
-def _picked(now: datetime) -> list[dict[str, Any]]:
-    """The problems whose summary is due, in the Health page's order, each with its row as kept: one that needs
-    Muxxy with no summary or a stale one, and no failed try in the last hour. A summary whose problem stopped
-    qualifying (its kind changed, it was dismissed, it needs no one) is cleared."""
-    shown, rows = _rows(now)
+    counts = Counter(item.signature for item in records.values())
+    unique = {
+        item.signature: item
+        for item in records.values()
+        if counts[item.signature] == 1
+        and not item.dismissed
+        and item.current(now, generation.completed_at).decision.status == "active"
+    }
     due, cleared = [], []
     for problem in shown:
-        row = rows.get(problem["signature"])
+        signature = problem["signature"]
+        row = rows.get(signature)
         if row is None:
             continue
         if not store.summarized(problem):
-            if row.get("summary"):
-                cleared.append(problem["signature"])
+            if row.get("summary") and generation.live == "legacy":
+                cleared.append(signature)
             continue
-        if store.checked(row):
+        record = unique.get(signature)
+        if generation.live != "legacy" and not record:
+            continue
+        permit = authorization.Permit(signature, "summary", record)
+        if record:
+            problem = {**problem, "priority": record.decision.priority}
+        if (answer := store.checked(row)) and model_permission.matches(permit, answer):
             # Its check says what its line reports, which is its summary now.
             continue
         failed = row.get("summary_failed_at")
         if failed is not None and now - failed < FAILED_WAIT:
             continue
-        if row.get("summary") and not stale(row.get("summary_basis"), basis(problem)):
+        prior = row.get("summary_basis")
+        if row.get("summary") and model_permission.matches(permit, prior) and not stale(prior, basis(problem)):
             continue
-        due.append({**problem, "row": row})
+        due.append(({**problem, "row": row}, permit))
     if cleared:
-        with db.session(autocommit=True) as conn:
+        with db.session() as conn:
+            if decision_store.generation(conn, lock=True).live != "legacy":
+                return []
             conn.execute(
                 "UPDATE planner.health_problem SET summary = NULL, summary_at = NULL, summary_basis = NULL "
                 "WHERE signature = ANY(%s)",
@@ -213,41 +228,57 @@ def _tried_today(now: datetime) -> int:
         return spend.tries_since(conn, (spend.SUMMARY, spend.SUMMARY_FAILED), now - DAY)
 
 
-def _keep(signature: str, text: str, made_from: dict[str, Any], now: datetime) -> None:
-    with db.session(autocommit=True) as conn:
+def _keep(permit: authorization.Permit, text: str, made_from: dict[str, Any], now: datetime) -> None:
+    with db.session() as conn:
+        model_permission.require(conn, permit)
         conn.execute(
             "UPDATE planner.health_problem SET summary = %s, summary_at = %s, summary_basis = %s, "
             "summary_failed_at = NULL WHERE signature = %s",
-            (text, now, Jsonb(made_from), signature),
+            (text, now, Jsonb({**made_from, **model_permission.identity(permit)}), permit.signature),
         )
 
 
-def _failed(signature: str, err: BaseException, now: datetime) -> None:
+def _failed(permit: authorization.Permit, err: BaseException, now: datetime) -> None:
     """Holds the problem's summary back an hour, and logs why."""
-    with db.session(autocommit=True) as conn:
-        conn.execute("UPDATE planner.health_problem SET summary_failed_at = %s WHERE signature = %s", (now, signature))
+    signature = permit.signature
+    try:
+        with db.session() as conn:
+            model_permission.require(conn, permit)
+            conn.execute(
+                "UPDATE planner.health_problem SET summary_failed_at = %s WHERE signature = %s", (now, signature)
+            )
+    except authorization.Stale:
+        return
     log.warning(
         "system health could not summarize problem %s: %s: %s", signature, type(err).__name__, err,
         extra={"problem": "defect"},
     )  # fmt: skip
 
 
-async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | None, now: datetime) -> bool:
+async def _one(
+    problem: dict[str, Any], permit: authorization.Permit, transport: httpx.AsyncBaseTransport | None, now: datetime
+) -> bool:
     """Writes one problem's summary, recording what it cost. Returns whether it was kept. A failure is logged and
     holds the problem back an hour."""
     signature = problem["signature"]
     try:
         named = await asyncio.to_thread(filing.titles, [*problem["tasks"], *problem["goals"]])
         chars = int(filing.settings()["body_chars"])
-        data, _, usd_cost = await filing.structured(
-            system_prompt(), prompt(problem, named, chars), SCHEMA, transport, AGAIN
-        )
+        system, shown = system_prompt(), prompt(problem, named, chars)
+        await asyncio.to_thread(model_permission.check, permit)
+    except authorization.Stale:
+        return False
+    except Exception as err:  # noqa: BLE001 - preparation failed before a call went out
+        await asyncio.to_thread(_failed, permit, err, now)
+        return False
+    try:
+        data, _, usd_cost = await filing.structured(system, shown, SCHEMA, transport, AGAIN)
     except Exception as err:  # noqa: BLE001 - one problem's failure never ends the pass
-        await asyncio.to_thread(_failed, signature, err, now)
         # A call refused before it left (no payer named, no key) is not counted.
         if getattr(err, "sent", not isinstance(err, (user_keys.NoPayer, user_keys.NoKeys))):
             # Only the count: what a failed call cost is recorded where every cost is (ai.ask).
             await asyncio.to_thread(spend.record, signature, spend.SUMMARY_FAILED, 0, now)
+        await asyncio.to_thread(_failed, permit, err, now)
         return False
     # The call answered, so it counts, whatever happens to its text.
     await asyncio.to_thread(spend.record, signature, spend.SUMMARY, usd_cost, now)
@@ -255,13 +286,16 @@ async def _one(problem: dict[str, Any], transport: httpx.AsyncBaseTransport | No
         text = filing.scrub(" ".join(str(data.get("summary") or "").split()), named)
         if not text:
             raise filing.FilingError(f"the model left the summary empty. {AGAIN}")
+        await asyncio.to_thread(model_permission.check, permit)
         checked = await outbound.prepare(text, outbound.for_console(redact=True))
         kept = cut(str(checked))
         if not kept:
             raise filing.FilingError(f"the summary has no sentence or word to keep. {AGAIN}")
-        await asyncio.to_thread(_keep, signature, kept, basis(problem), now)
+        await asyncio.to_thread(_keep, permit, kept, basis(problem), now)
+    except authorization.Stale:
+        return False
     except Exception as err:  # noqa: BLE001 - one problem's failure never ends the pass
-        await asyncio.to_thread(_failed, signature, err, now)
+        await asyncio.to_thread(_failed, permit, err, now)
         return False
     return True
 
@@ -285,8 +319,8 @@ async def run(transport: httpx.AsyncBaseTransport | None = None, now: datetime |
         await asyncio.to_thread(_hold, why)
         return []
     written: list[str] = []
-    for problem in due[:room]:
-        if await _one(problem, transport, now):
+    for problem, permit in due[:room]:
+        if await _one(problem, permit, transport, now):
             written.append(problem["signature"])
     await asyncio.to_thread(_hold, "")
     return written

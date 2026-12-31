@@ -27,11 +27,24 @@ from collections.abc import Callable
 from typing import Any
 
 from fastapi import Depends, FastAPI, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field
 
 from meta_harness.work import Work
 from meta_harness import db, outbound, outside, spoken
-from meta_harness.health import brief, causes, destination, event_checks, filing, moves, rules, store, verifying
+from meta_harness.health import (
+    authorization,
+    brief,
+    causes,
+    destination,
+    event_checks,
+    filing,
+    moves,
+    presentation,
+    rules,
+    selection,
+    store,
+    verifying,
+)
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions, aside_api, self_healing
 from meta_harness.tasks.client import TaskApiError
@@ -41,7 +54,7 @@ from meta_harness import inbound
 log = logging.getLogger("meta_harness.planner")
 
 
-class Dismissal(BaseModel):
+class Dismissal(selection.Command):
     # The page sends `for`; a spoken call sends `held_for`, the name the route's input is checked by.
     model_config = ConfigDict(populate_by_name=True)
 
@@ -49,7 +62,7 @@ class Dismissal(BaseModel):
     reason: str = ""
 
 
-class KindChoice(BaseModel):
+class KindChoice(selection.Command):
     # None gives the problem's kind back to the rules.
     kind: str | None = None
 
@@ -243,7 +256,7 @@ def register(
         """Which of the week's defects these lines for a high defect would make high, saving nothing: the
         settings page shows it while the lines are edited."""
         with app.state.pool.connection() as conn:
-            return store.preview(conn, rules.Lines(per_day=per_day, spread=spread, hours=hours))
+            return presentation.preview(conn, rules.Lines(per_day=per_day, spread=spread, hours=hours))
 
     @app.get("/v1/sysadmin/health", openapi_extra=spoken.route(HEALTH_SPOKEN))
     def health(who: str = Depends(operator)) -> dict:
@@ -256,7 +269,7 @@ def register(
         # was logged for, and the sysadmin finds it by their titles.
         with Work.for_deployment("the problems System health lists").run():
             with app.state.pool.connection() as conn:
-                found, quiet = store.listed(conn), store.listed(conn, quiet=True)
+                found, quiet = presentation.page(conn)
                 fixes = moves.record(conn)
             titles = filing.titles(
                 sorted({n for p in (*found, *quiet) for n in (*p["tasks"], *p["goals"])}), with_names=True
@@ -265,6 +278,10 @@ def register(
         to_app = any(str(p.get("fix_at") or "").startswith(destination.APP) for p in (*found, *quiet))
         pages = _app_pages() if to_app else {}
         for problem in (*found, *quiet):
+            if "freshness" in problem:
+                if problem["attention"] and problem["decision_action"] == "settings":
+                    destination.apply(problem, problem.get("fix_at"), pages)
+                continue
             store.final(problem, how)
             # The buttons best first, with the recommended one and why (health/moves.py).
             moves.rank(problem, fixes)
@@ -297,7 +314,7 @@ def register(
         which state. It holds no line that was logged and names no goal, task, repo or person."""
         # Read as the deployment, past each user's row rules: only what brief.lines keeps of a problem is served.
         with Work.for_deployment("the brief of Muxxy's problems").run(), app.state.pool.connection() as conn:
-            return {"lines": brief.lines(store.listed(conn))}
+            return {"lines": brief.lines(presentation.listed(conn, store.listed(conn)))}
 
     @app.get("/v1/sysadmin/health/events", openapi_extra=spoken.route(EVENTS_SPOKEN))
     def events_part(who: str = Depends(operator)) -> dict:
@@ -307,16 +324,17 @@ def register(
             return event_checks.read(conn)
 
     @app.post("/v1/sysadmin/health/{signature}/file", openapi_extra=spoken.route(FILE_SPOKEN))
-    async def file_issue(signature: str, who: str = Depends(operator)) -> dict:
+    async def file_issue(signature: str, body: selection.Command | None = None, who: str = Depends(operator)) -> dict:
         """Files the problem as an issue in the System health settings' tracker, or links it to the open issue
         that already holds its signature, with a comment carrying the new counts."""
         try:
-            signature = await asyncio.to_thread(_current, signature)
-            filed = await filing.file(signature, tracker, events, who)
+            signature = await asyncio.to_thread(_current, signature, body, "file")
+            with authorization.selected(body):
+                filed = await filing.file(signature, tracker, events, who)
+        except errors.NotNow:
+            raise
         except store.NotFound:
             raise errors.NotThere(_gone(signature)) from None
-        except store.Refused as err:
-            raise errors.NotNow(str(err)) from None
         except outbound.Blocked as err:
             raise errors.YoursToFix(f"{err}. Nothing was filed") from None
         except filing.FilingError as err:
@@ -332,20 +350,27 @@ def register(
         return {"signature": signature, "state": rules.FILED, **filed}
 
     @app.post("/v1/sysadmin/health/{signature}/send", openapi_extra=spoken.route(SEND_SPOKEN))
-    async def send(signature: str, who: str = Depends(operator)) -> dict:
+    async def send(signature: str, body: selection.Command | None = None, who: str = Depends(operator)) -> dict:
         """Sends a filed problem that waits for a sysadmin to the Self-healing system goal: the row stops holding it
         (store.send), the goal's ended task on its issue goes back to work, and the issue gets System health's
         label. goal_id: the goal that watches the label, "" when none does, so the page opens New goal with the
         Self-healing system card picked."""
+        with authorization.selected(body):
+            permit = await asyncio.to_thread(authorization.obtain, signature, "send", manual=True)
+        with authorization.working(permit):
+            return await send_selected(signature, body, who)
+
+    async def send_selected(signature: str, body: selection.Command | None, who: str) -> dict:
         try:
-            signature = await asyncio.to_thread(_current, signature)
+            signature = await asyncio.to_thread(_current, signature, body, "send")
             if why := await asyncio.to_thread(_refusal):
                 raise errors.NotNow(why)
             # The issue goes back into the goal before the press is saved: a failed take-back leaves the hold, and
             # the card still offers Send.
             before = await asyncio.to_thread(_sendable, signature)
+            await authorization.before()
             await filing.take_back_sent(tracker, events, before)
-            moved, row = await asyncio.to_thread(_send, signature)
+            moved, row = await asyncio.to_thread(_send, signature, body)
         except store.NotFound:
             raise errors.NotThere(_gone(signature)) from None
         except store.Refused as err:
@@ -355,6 +380,7 @@ def register(
         _recorded(events, [moved], "a sysadmin sent it to the self-healing goal")
         ref = str(row["issue_ref"])
         try:
+            await authorization.before()
             goal_id, retried = await asyncio.to_thread(_retry_ended, tasks, ref, who)
         except TaskApiError as err:
             raise errors.OutsideError(
@@ -362,6 +388,7 @@ def register(
                 "press Retry"
             ) from None
         try:
+            await authorization.before()
             await filing.send(tracker, row)
         except filing.FilingError as err:
             raise errors.OutsideError(str(err)) from None
@@ -378,7 +405,7 @@ def register(
                 with conn.transaction():
                     moved = [
                         store.dismiss(conn, member, body.held_for, body.reason, who)
-                        for member in _card(conn, signature)
+                        for member in _card(conn, signature, body, "dismiss")
                     ]
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
@@ -386,7 +413,7 @@ def register(
         return {"signature": signature, "state": rules.DISMISSED}
 
     @app.post("/v1/sysadmin/health/{signature}/undismiss", openapi_extra=spoken.route(UNDISMISS_SPOKEN))
-    def undismiss(signature: str, who: str = Depends(operator)) -> dict:
+    def undismiss(signature: str, body: selection.Command | None = None, who: str = Depends(operator)) -> dict:
         """Undoes the problem's dismissal: it is seen again, and suggested at once when it is a defect. A press on
         a cause's card undoes it for every problem on it."""
         lines, suggestions, _ = _settings()
@@ -395,7 +422,7 @@ def register(
                 with conn.transaction():
                     moved = [
                         store.undismiss(conn, member, _outage(), lines, suggestions)
-                        for member in _card(conn, signature)
+                        for member in _card(conn, signature, body, "undismiss")
                     ]
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
@@ -412,7 +439,7 @@ def register(
                 with conn.transaction():
                     moved = [
                         store.choose_kind(conn, member, body.kind, who, _outage(), lines, suggestions)
-                        for member in _card(conn, signature)
+                        for member in _card(conn, signature, body, "kind")
                     ]
             except store.NotFound:
                 raise errors.NotThere(_gone(signature)) from None
@@ -430,9 +457,13 @@ def _recorded(events: Any, moved: list[store.Moved], reason: str) -> None:
         verifying.record(events, one.signature, one.state, one.was, reason, one.goal_id)
 
 
-def _card(conn: Any, signature: str) -> list[str]:
+def _card(conn: Any, signature: str, command: selection.Command | None, action: str) -> list[str]:
     """The problems a press on a card acts on: the one named, and every other on its cause's card
     (health/causes.py). A problem that shares no card, or is not listed, is alone."""
+    selected = selection.require(conn, signature, command, action)
+    if selected is not None:
+        selection.consume(conn, command)
+        return selected
     signature = store.current(conn, signature)
     # The page's two lists group apart, so a card holds the problems of one list.
     for listed in (store.listed(conn), store.listed(conn, quiet=True)):
@@ -457,9 +488,10 @@ def _sendable(signature: str) -> dict:
         return store.sendable(conn, signature)
 
 
-def _send(signature: str) -> tuple[store.Moved, dict]:
+def _send(signature: str, command: selection.Command | None) -> tuple[store.Moved, dict]:
     """store.send, as the deployment: another person's goal may hold the problem's issue."""
-    with Work.for_deployment("the problems System health lists").run(), db.session(autocommit=True) as conn:
+    with Work.for_deployment("the problems System health lists").run(), db.session() as conn, conn.transaction():
+        selection.require(conn, signature, command, "send")
         return store.send(conn, signature)
 
 
@@ -474,9 +506,11 @@ def _summaries_wait() -> dict[str, str]:
         return {"why": "", "config": ""}
 
 
-def _current(signature: str) -> str:
+def _current(signature: str, command: selection.Command | None, action: str) -> str:
     """The signature the problem is kept under now, for a page that still holds one from before version 3."""
-    with db.session(autocommit=True) as conn:
+    with db.session() as conn:
+        if selection.require(conn, signature, command, action) is not None:
+            return signature
         return store.current(conn, signature)
 
 

@@ -408,6 +408,9 @@ def test_an_issue_still_waiting_stays_listed_and_rechecked_after_many_later_even
     monkeypatch.setattr(filings, "_events", events)
     # No goal holds these issues: no database to ask (test_issue_builder.py asks one).
     monkeypatch.setattr(filings, "_begun", lambda refs: set())
+    monkeypatch.setattr(filings, "_repairs", lambda refs: set())
+    monkeypatch.setattr(filings, "permit_for", lambda ref: None)
+    monkeypatch.setattr(filings.authorization, "retries", lambda step: [])
     waiting = "jira:VL-1"
     tracker = Moving(waiting)
     asyncio.run(filings.settle(tracker, waiting))

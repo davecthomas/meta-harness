@@ -203,9 +203,19 @@ ROWS = (
         "Muxxy logs an error or a warning",
         ("service_problem",),
         also="System health keeps it as a problem at its next look",
-        owes="Every sysadmin",
+        owes="Every sysadmin when the problem needs a decision",
     ),
     Row("System health files an issue", ("health_issue_filed",)),
+    Row(
+        "A problem changes or its code check finishes",
+        ("health_problem_changed", "health_problem_checked"),
+        {"health decisions": "checks whether the next step changed"},
+    ),
+    Row(
+        "A fault blocks a task or the task can continue",
+        ("task_impact_changed",),
+        {"health task impact": "checks the current blocks with the task service"},
+    ),
     Row(
         "A server stops or is removed, and a run on it starts again on another",
         ("run_moved",),

@@ -21,7 +21,7 @@ from meta_harness import acting, display, fallback, github_user, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.config import model_alerts
 from meta_harness.costs import machine
-from meta_harness.health import destination, policy
+from meta_harness.health import causes, destination, policy
 from meta_harness.health import store as health_store
 from meta_harness.outbound import findings as plain_lines
 from meta_harness.planner import (
@@ -1963,8 +1963,34 @@ def waits_out(problem: dict, health: "outside.Health | None") -> bool:
     return last <= state.recovered_at
 
 
+def _decided_health(found: list[dict], filing: str) -> list[dict]:
+    """An urgent alert belongs in status. Only a current request for authority belongs in Needs you."""
+    asks = []
+    covered: set[tuple[str, ...]] = set()
+    for row in found:
+        if row.get("decision_owner") != "person" or not row.get("attention"):
+            continue
+        members = tuple(m["key"] for m in row["selection"])
+        if members in covered:
+            continue
+        action = row["decision_action"]
+        if action == "settings" and (cause := causes.of(row)):
+            ask = health_need(cause.remedy, cause.title, row["signature"])
+        elif action == "file" and filing == "ask" and "file_issue" in row["buttons"]:
+            ask = file_need(row)
+        elif action == "send" and filing != "off" and "send" in row["buttons"]:
+            ask = send_need(row)
+        else:
+            continue
+        covered.add(members)
+        asks.append({**ask, "selection": row["selection"], "valid_until": row["valid_until"]})
+    return asks
+
+
 def for_health(found: list[dict], filing: str) -> list[dict]:
     """Group the Health page's requests for Needs you, using the same rows and filing permissions."""
+    if any("freshness" in row for row in found):
+        return _decided_health(found, filing)
     own, high, to_file, to_send = [], 0, [], []
     # Pick the requests before grouping. A more frequent log with no request cannot answer one.
     decisions: list[tuple[dict, policy.Action | None]] = [(row, policy.action(row, filing)) for row in found]

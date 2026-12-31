@@ -5551,7 +5551,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
-| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. The health check looks again. The permission check looks again. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
 | A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
@@ -5560,13 +5560,15 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
-| Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
+| Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
+| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check checks whether the next step changed. | Nobody. |
+| A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check checks the current blocks with the task service. | Nobody. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5659,6 +5661,23 @@ both raises an error.
   The task service checks the attempt and status revision before it accepts a link to a failed operation.
   The workflow gets the revision from each status write, including a budget hold or a new pull request.
   On a lost reply it checks for the same block at the expected revision before accepting the write.
+
+  **[Freshness trial](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
+  The planner runs `health/service.py` every 30 seconds. Separate passes collect reports, task blocks,
+  permissions and request times. `health/evidence.py` joins those records with check results and deploy windows.
+  `health/policy.py` decides whether each problem is active, worth watching, expired or unknown.
+  `health/decisions.py` chooses the next step and who can take it. A high priority alone never asks a person.
+  `health/decision_store.py` saves each decision and records changes in the same transaction.
+  `health/comparison.py` compares those decisions with the live list. A missing check cannot prove recovery.
+  A gap in coverage interrupts the four-week trial. No timer switches policies.
+
+  `planner.health_generation.live` starts at `legacy`. During the trial the current policy below still controls
+  the console and all repairs. The trial cannot notify anyone, pay for a code check or start work.
+  Under the new policy, `health/presentation.py` supplies the same decisions to Health, Needs you and goal pages.
+  `health/selection.py` checks the whole selection before a command. `health/authorization.py` checks each
+  tracker step. `health/dispatch.py` checks the task and attempt again before a repair starts.
+  `health/delivery.py` retries changes under the original event ID and gives each recipient a stable notice ID.
+
   Version 3's signature (24 hex digits) includes the file the log call is in, with the older logger-and-template
   signature (16) as `template_signature`. A row keyed by an older one moves whole to its new signature before each
   ingest (`store.resign`), merging with a row already there; a version 2 event is kept under the signature version

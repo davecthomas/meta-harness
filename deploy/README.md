@@ -67,9 +67,10 @@ the project's.
    `platform/variables.tf`). Its id
    goes in `deploy/environment.json` as `google_client_id`; the release stack
    refuses to deploy while that is empty.
-4. The repo secret `MH_OPERATORS`, the console's Google accounts as a JSON
-   list, `MH_ADMINS`, those of them who are admins (unset: all of them), and
-   `deploy/.env` for `make platform` (below).
+4. Set `MH_OPERATORS` to the console's Google accounts as a JSON list.
+   Set `MH_ADMINS` to the accounts from that list who administer Muxxy and
+   receive System health alerts. Both repo secrets need at least one address.
+   Use the same lists in `deploy/.env` (below).
 5. Quota for the VM's machine type (`release/variables.tf`) in the region.
 6. Merge to main, or `make deploy`.
 
@@ -78,6 +79,49 @@ the project's.
 The VM has no public address. `gcloud compute ssh mh-vm --zone <zone>
 --project <project> --tunnel-through-iap` reaches it; the boot log is
 `/var/log/mh-boot.log`. An added server is reached the same way, by its name.
+
+## System health alerts
+
+Before merging the platform change, confirm that `MH_ADMINS` names the
+sysadmins who should get email. An empty list stops the plan. Cloud
+Monitoring sends directly to those addresses, even when Muxxy is down.
+Changing the list also changes who can administer Muxxy.
+
+The platform grants the VM read access to two views of the global `_Default`
+bucket. Both cover every revision of `mh-edge` in the deployment's region.
+`mh-edge-measurements` shows only stdout entries with the `mh_measurement=edge_request`
+label. `mh-edge-requests` shows Cloud Run's request logs. Those can include
+private URLs. Keep raw entries out of reports and tickets.
+
+Each minute the planner writes `custom.googleapis.com/muxxy/health` with
+its VM account. The `indicator` label names `pass_age_seconds`,
+`reader_age_seconds` or `delivery_ok`. A negative age means unknown.
+Monitoring checks the pass and event delivery independently of the event
+stream. It sees no individual problems or trial decisions.
+
+Monitoring watches for missing reports after the first pass sample. If
+the planner never reports, the watch starts six to seven hours after the
+first platform plan. This gives the first release time to deploy.
+Later releases do not reset that deadline.
+
+### Test delivery before switching System health
+
+Use an isolated deployment with the same platform stack and explicit test
+sysadmins. Get approval for the interruptions. Leave production running.
+
+1. Check that all three indicators arrive each minute. Check that the first
+   startup produces no incident. Confirm the intended recipients in
+   Monitoring without copying addresses into the test record.
+2. Hold the health pass for two minutes while the reporter runs. Check the
+   stalled pass email. Release the pass and confirm recovery.
+3. Stop event delivery while the planner runs. Check that `delivery_ok`
+   drops to zero and the sysadmins receive the event delivery email.
+4. Keep the event service down and stop the planner. After five minutes
+   without reports, check for a separate email from Cloud Monitoring.
+   Allow time for evaluation and email delivery.
+5. Restore both services. Confirm the reports resume, the event comes back
+   and the incidents close. Record the times and incident IDs. Block the
+   switch if any check fails or a recipient misses an alert.
 
 ## Servers that hold only task sandboxes
 

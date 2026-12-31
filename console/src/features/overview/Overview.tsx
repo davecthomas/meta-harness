@@ -88,7 +88,7 @@ export function Overview() {
       <GettingStarted />
       <StatGrid least="13rem">
         <StatTile label="Needs you" value={count} to={count ? NEEDS_YOU_ADDRESS : undefined} link={count ? "See what to do" : undefined} alert={!!count}
-          note={needsYouNote(items)} />
+          note={error ? "The list may be out of date." : needsYouNote(items)} />
         <StatTile label="Running" value={total.running} to={total.running ? "/tasks?view=tiles" : undefined} link={total.running ? "Watch them" : undefined}
           note={total.running === null ? "" : total.running ? "Tasks whose agent is writing the change, before a pull request." : "No task is running. A task starts when a goal has an open issue and Muxxy has room to run it."} />
         <StatTile label="Queued or blocked" value={total.queued} to="/tasks?show=waiting" link="See what each is waiting for"

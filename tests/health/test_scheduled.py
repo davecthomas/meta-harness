@@ -7,7 +7,7 @@ import psycopg
 import pytest
 
 from meta_harness import migrations, passes
-from meta_harness.health import scheduled
+from meta_harness.health import decisions, evidence, rules, scheduled, service
 
 pytestmark = pytest.mark.db
 MONDAY = datetime(2026, 12, 7, tzinfo=UTC)
@@ -18,7 +18,7 @@ WAIT = timedelta(minutes=2)
 @pytest.fixture(autouse=True)
 def fresh(conn: psycopg.Connection) -> None:
     migrations.apply(conn)
-    conn.execute("TRUNCATE planner.health_check, planner.health_check_run")
+    conn.execute("TRUNCATE planner.health_check, planner.health_check_run, planner.health_retired_check")
 
 
 def test_a_stalled_first_run_and_a_restart_cannot_push_out_the_deadline(conn: psycopg.Connection) -> None:
@@ -80,11 +80,32 @@ def test_a_removed_schedule_keeps_its_history_but_cannot_answer_for_its_replacem
     old = check.start(MONDAY)
     check.retire()
     assert scheduled.coverage(conn) == []
+    assert list(scheduled.retired(conn)) == ["check:planner:sign-in"]
     new = check.start(MONDAY + WAIT)
+    assert scheduled.retired(conn) == {}
     check.finish(old, MONDAY + 2 * WAIT, False)
     [fresh] = scheduled.coverage(conn)
     assert fresh.first_run == new and fresh.last_run is None and fresh.failures == 0
     assert conn.execute("SELECT passed FROM planner.health_check_run WHERE id = %s", (old,)).fetchone() == (False,)
+
+
+def test_only_an_explicit_retirement_expires_a_missed_check_and_its_warning(conn: psycopg.Connection) -> None:
+    now = datetime.now(UTC)
+    check = scheduled.Check("planner", "sign-in", 30, 15)
+    check.start(now - WAIT)
+    inputs = evidence.gather(conn, now, {}, {})
+    prior = {r.key: r for r in service.evaluate(inputs, {}, rules.Lines(), "off", now)}
+    key = "check:planner:sign-in"
+    assert prior[key].decision.status == "unknown"
+    assert prior[f"monitor:{key}"].decision.priority == rules.HIGH
+    check.retire()
+    after = datetime.now(UTC)
+    current = evidence.gather(conn, after, prior, {})
+    results: dict[str, decisions.Record] = {
+        r.key: r for r in service.evaluate(current, prior, rules.Lines(), "off", after)
+    }
+    assert results[key].decision.status == "expired"
+    assert results[f"monitor:{key}"].decision.reason == "retired"
 
 
 async def test_two_services_run_the_same_check_and_a_cancellation_is_no_pass(conn: psycopg.Connection) -> None:

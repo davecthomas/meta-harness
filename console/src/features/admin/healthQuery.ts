@@ -64,20 +64,24 @@ export function matches(p: HealthProblem, q: string, titles: Record<string, stri
   // A cause's card is found by its title and remedy, and by any line that logged it.
   const logged = (p.places ?? []).flatMap((place) => [place.message, place.service, place.path, place.signature]);
   const cause = p.cause ? [p.cause.title, p.cause.remedy] : [];
-  const text = [p.message, p.service, p.logger, p.path, p.signature, ...cause, ...logged, ...named, ...named.map((id) => titles[id] ?? "")].join("\n").toLowerCase();
+  const text = [p.message, p.service, p.logger, p.path, p.signature, p.freshness, p.freshness_reason, ...cause, ...logged, ...named, ...named.map((id) => titles[id] ?? "")].join("\n").toLowerCase();
   return words.every((w) => text.includes(w));
 }
 
+// Legacy rows have only applies. New rows also distinguish missing evidence and ongoing observation.
+const expired = (p: HealthProblem): boolean => p.freshness ? p.freshness === "expired" : p.applies === false;
+export const active = (p: Pick<HealthProblem, "freshness" | "applies">): boolean => p.freshness ? p.freshness === "active" : p.applies !== false;
+
 export function inView(p: HealthProblem, view: View): boolean {
   if (view === "attention") return p.attention;
-  if (view === "open") return !p.dismissed && p.applies !== false;
+  if (view === "open") return !p.dismissed && !expired(p);
   if (view === "dismissed") return Boolean(p.dismissed);
-  if (view === "expired") return p.applies === false;
+  if (view === "expired") return expired(p);
   return true;
 }
 
-// An expired problem's last priority is history, not a current badge or filter match.
-export const highPriority = (p: HealthProblem): boolean => p.applies !== false && p.priority === "high";
+// The High filter includes critical problems, never a past peak.
+export const highPriority = (p: Pick<HealthProblem, "freshness" | "applies" | "priority">): boolean => active(p) && (p.priority === "high" || p.priority === "critical");
 
 const seenIn = (p: HealthProblem, seen: Seen) => (seen === "week" ? true : p.counts[seen] > 0);
 
@@ -106,9 +110,9 @@ export function shown(problems: HealthProblem[], f: Filters, titles: Record<stri
   return kept;
 }
 
-// The quiet problems the search and filters leave, which stand apart from the views.
+// Before decisions, quiet problems stood apart from the views.
 export function quietShown(quiet: HealthProblem[], f: Filters, titles: Record<string, string>): HealthProblem[] {
-  return quiet.filter((p) => passes(p, f, titles, "view"));
+  return quiet.filter((p) => passes(p, f, titles, p.freshness ? undefined : "view"));
 }
 
 export interface Counts {
