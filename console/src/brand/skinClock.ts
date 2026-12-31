@@ -2,8 +2,8 @@
 // of code and back: at each change a charge runs from its crown to its arm tips, and the new look follows just behind
 // it.
 
-// What it wears, in the order of a round. "" is its own purple. "code" is an editor open on its own source
-// (pages/README.md).
+// What it wears, in the order of a round. "" is its own purple. "code" is an editor open on
+// Muxxy's own source (pages/README.md).
 export const LOOKS = ["", "coral", "code", "moss", "anemone", "sand"] as const;
 // The look that is a page of code. The page scrolls while the octopus wears it, this many of its units a second.
 export const PAGE = LOOKS.indexOf("code");

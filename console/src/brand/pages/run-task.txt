@@ -1,0 +1,62 @@
+698	@workflow.run
+699	async def run(self, request: RunTaskInput) -> RunTaskResult: …
+706	    if not request.task_id:
+707	        return await self._run_loop(request)
+708	    self._task_id = request.task_id
+709	    # Behind a patch: workflows started before it have no message delivery, and replay as they ran.
+710	    if workflow.patched("operator-messages"):
+711	        asyncio.ensure_future(self._deliver_messages())
+712	    spec = await self._activity(
+713	        load_task, request.task_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
+714	    )
+715	    request = RunTaskInput(…)
+736	    self._task_type = spec.task_type
+737	    self._task_kind, self._only_path = spec.task_kind, spec.only_path
+738	    self._reads = list(spec.reads)
+739	    self._origin = run_provenance.TaskOrigin(…)
+748	    self._goal_id = spec.goal_id or ""
+749	    again = f" again (retry {spec.retries})" if spec.retries else ""
+750	    started = {"retries": spec.retries} if spec.retries else {}
+751	    await self._task_status("running", f"Muxxy started the task's run{again}", kind="run_started", facts=started)
+752	    try:
+753	        result = await self._run_loop(request)
+754	    except asyncio.CancelledError:
+755	        await self._end_canceled()
+756	        raise
+757	    except ActivityError as err:
+758	        if isinstance(err.cause, CancelledError):
+759	            await self._end_canceled()
+760	        else:
+761	            kind, facts = _error_kind(err.cause or err)
+762	            self._log_failed(kind, err.cause or err)
+763	            await self._task_status("failed", capped(str(err.cause or err)), kind=kind, facts=facts)
+764	        raise
+765	    except ApplicationError as err:
+766	        kind, facts = self._why or _error_kind(err)
+767	        self._log_failed(kind, err)
+768	        await self._task_status("failed", capped(str(err)), kind=kind, facts=facts)
+769	        raise
+770	    pr_url = result.published.pr_url if result.published else ""
+771	    kind, facts = self._why or ("run_finished", {})
+772	    facts = {**_pr_facts(pr_url), **facts}
+773	    if result.outcome == "review_unresolved":
+774	        # How a run ended is the task's own state: INFO, and no System health problem.
+775	        workflow.logger.info("%s ended review_unresolved: %s", self._where(), result.outcome_reason)
+776	        await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
+777	    elif result.outcome in ("merged", "planned", ALREADY_DONE, NEEDS_PERSON, REVIEWED):
+778	        await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
+779	    elif result.outcome == CLOSED_UNMERGED:
+780	        # A person closed the pull request Muxxy was asked to work on: the task's own state, at INFO.
+781	        workflow.logger.info("%s ended canceled: %s", self._where(), result.outcome_reason)
+782	        await self._task_status("canceled", result.outcome_reason, pr_url, kind=kind, facts=facts)
+783	    elif result.outcome == "merge_checks_failed":
+784	        workflow.logger.info("%s failed: %s", self._where(), result.outcome_reason)
+785	        await self._task_status("failed", capped(result.outcome_reason), pr_url, kind=kind, facts=facts)
+786	    elif pr_url:
+787	        if result.outcome == "unreviewed" or "GitHub would not merge" in result.outcome_reason:
+788	            workflow.logger.info("%s ended %s: %s", self._where(), result.outcome, result.outcome_reason)
+789	        reason = result.outcome_reason or "the run finished"
+790	        await self._task_status("ready", reason, pr_url, kind=kind, facts=facts)
+791	    else:
+792	        await self._task_status("closed", "the run finished", kind="run_finished")
+793	    return result
