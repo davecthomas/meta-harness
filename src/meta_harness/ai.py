@@ -12,6 +12,10 @@ a spend limit, and one named no payer, which refused every Muxxy Health summary 
     answer = await ai.ask(work.current(), "report", model, system, prompt, SCHEMA, max_tokens=400)
     answer.data, answer.model, answer.usd, answer.call
 
+A feature that cannot use every finished answer gives `ask` its `check`: a function that reads the answer's data and
+says what is wrong with it. `ask` then asks again with what was wrong, so no feature checks an answer after the call
+and leaves its next try to send the same request, which the gateway answers from its cache with the same answer.
+
 A spoken conversation is one call that stays open (`converse`). The same holds for it: who pays, the limits, the
 payer's keys, its cost.
 
@@ -25,7 +29,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -36,7 +42,14 @@ from meta_harness import call_provenance, environment, errors, prompts, remote, 
 from meta_harness.call_provenance import CallProvenance
 from meta_harness.work import Work
 
+log = logging.getLogger(__name__)
+
 STRUCTURED = "/v1/structured"
+# The most times one call asks a model: once, then again for each answer the caller's check rejects.
+ASKS = 3
+# What a request tells the gateway's response cache: give no kept answer, and keep this one in its place. A request
+# that says nothing may get a kept answer, and its own is kept.
+BYPASS = {"cache": "bypass"}
 # The longest one model call may take. A call that plans or splits a large issue says so with `timeout`.
 SECONDS = 60.0
 # The gateway's socket for a spoken conversation, and the job a conversation is made and counted as.
@@ -66,6 +79,33 @@ class AiError(errors.OutsideError):
         super().__init__(what, do)
 
 
+# Whether a feature can use an answer: given its data, what is wrong with it, as a sentence the model can act on and a
+# person can read, or None when nothing is.
+Check = Callable[[dict[str, Any]], str | None]
+
+
+class UnusableAnswer(errors.Fault):
+    """The model finished each of its answers, and the caller's check rejected them all. Muxxy wrote the request and
+    the check, so a request no answer satisfies is Muxxy's own fault, never an outage of the gateway or a provider.
+
+    wrong: what the check said of the last answer. answer: that answer, with what every ask cost together, for a
+    caller that goes on with what it can still use of it."""
+
+    sent = True
+
+    def __init__(self, wrong: str, answer: Answer) -> None:
+        self.wrong, self.answer = wrong, answer
+        super().__init__(
+            f"Muxxy could not use the model's answer after {ASKS} tries. {wrong}",
+            "Try again, and tell a sysadmin if it happens twice.",
+        )
+
+
+# How a call that reached the model or the gateway fails. All either says to do is try again, so a feature says its own
+# next step in place of that. Every other error names a setting, a key or a limit, and its next step stays.
+CALL_FAILED = (AiError, UnusableAnswer)
+
+
 class NoModel(errors.SettingError):
     """The job has no model, or the gateway is not set: nothing can be asked until an admin sets it."""
 
@@ -85,8 +125,8 @@ class Answer:
     data: dict[str, Any]
     # The model that was asked, as engine:model.
     model: str
-    # What the request cost, as the gateway said it: every provider call it made, one that failed before the model
-    # that answered included. A caller takes the cost from here, never from `raw`.
+    # What the call cost, as the gateway said it: every ask of it, with every provider call each made, one that failed
+    # before the model that answered included. A caller takes the cost from here, never from `raw`.
     usd: str
     # The gateway's whole answer, for a caller that reads more of it, such as its token counts.
     raw: dict[str, Any]
@@ -97,7 +137,13 @@ class Answer:
 def then(err: errors.MuxxyError, again: str) -> str:
     """A failed call's text with the feature's own next step in place of "Try again": what to press, or where to
     write it by hand. An error that names a setting or a limit keeps its own."""
-    return f"{err.what} {again}" if isinstance(err, AiError) else str(err)
+    return f"{err.what} {again}" if isinstance(err, CALL_FAILED) else str(err)
+
+
+def empty(data: dict[str, Any], *names: str) -> str | None:
+    """What a check says of an answer that leaves a text empty, naming each such field, or None when all hold text."""
+    left = [name for name in names if not str(data.get(name) or "").strip()]
+    return f"It has no {' and no '.join(left)}." if left else None
 
 
 def _gateway() -> tuple[str, str]:
@@ -145,6 +191,7 @@ async def ask(
     policy: retrying.Policy | None = None,
     extra: dict[str, Any] | None = None,
     purpose: str | None = None,
+    check: Check | None = None,
 ) -> Answer:
     """One structured answer from a model.
 
@@ -157,34 +204,39 @@ async def ask(
     cost record keeps, so a change in what a call costs or answers can be traced to the prompt's text.
     max_input_tokens: optional local check, counting one token per UTF-8 byte of the whole request, schema
     included. This is a conservative estimate, not a provider token count or a limit on the bill.
+    check: what makes a finished answer one the caller can use. An answer it rejects is asked for again, with what was
+    wrong added to the prompt, up to ASKS asks in all, each under the spend limits. The cache never gives the rejected
+    answer again. When the cache gave it, the same request first goes to the model, and that counts as no ask.
 
     Raises:
         NoPayer: The work named nobody to pay.
         spend.OverLimit: A spend limit is reached.
         NoModel: The job has no model, or the gateway is not set.
         AiError: The gateway could not be reached or refused, or the model did not finish.
+        UnusableAnswer: The check rejected every answer.
     """
     engine, _, name = model.partition(":")
     if not name or engine == "none":
         raise NoModel(f"The {job} job has no model to ask.", "A sysadmin picks one under Configuration, AI models.")
     _checked(work, purpose or job)
     url, key = _gateway()
-    uses = [use for p in (system, prompt) if isinstance(p, prompts.Prompt) for use in p.uses]
-    tries = _Tries(work, purpose or job, model, uses)
+    tries = _Tries(work, purpose or job, model)
     body = {
         "engine": engine,
         "model": name,
         "system_prompt": _text(system),
-        "prompt": _text(prompt),
         "response_schema": schema,
         "max_response_tokens": max_tokens,
         **(extra or {}),
     }
-    if max_input_tokens is not None:
-        size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
-        if size > max_input_tokens:
-            raise AiError("The request is too long for this model call.", "Send less text.", sent=False)
     headers = {**remote.bearer(key), user_keys.JOB_HEADER: job, user_keys.WORKFLOW_HEADER: spend.workflow(job)}
+    # The prompt this ask sends, and what it tells the gateway's cache.
+    asked: str | prompts.Prompt = prompt
+    cache: dict[str, str] = {}
+    # What was wrong with the answers so far, and what each request cost.
+    wrong: list[str] = []
+    costs: list[str] = []
+    asks = 1
     try:
         with work.run():
             async with remote.connect(
@@ -196,16 +248,55 @@ async def ask(
                 policy=policy,
                 each_try=tries,
             ) as gateway:
-                result = await gateway.post(STRUCTURED, json=body, headers=headers)
+                while True:
+                    request = {**body, "prompt": _text(asked), **cache}
+                    if max_input_tokens is not None and _size(request) > max_input_tokens:
+                        raise AiError(
+                            "The request is too long for this model call.", "Send less text.", sent=bool(costs)
+                        )
+                    tries.used = [use for p in (system, asked) if isinstance(p, prompts.Prompt) for use in p.uses]
+                    result = await gateway.post(STRUCTURED, json=request, headers=headers)
+                    costs.append(tries.usd)
+                    data = _finished(result)
+                    answer = Answer(data=data, model=model, usd=_together(costs), raw=result, call=tries.call)
+                    problem = check(data) if check else None
+                    if not problem:
+                        return answer
+                    log.info("the %s job's answer from %s was not usable: %s", job, model, problem)
+                    if tries.call.cache_hit and not cache:
+                        # An earlier call was given this answer too. The same request, sent past the cache, replaces it.
+                        cache = BYPASS
+                        continue
+                    if asks == ASKS:
+                        raise UnusableAnswer(problem, answer)
+                    asks += 1
+                    # Every problem so far, so that an answer which puts one right does not bring back another.
+                    wrong = list(dict.fromkeys([*wrong, problem]))
+                    told = prompts.render("answer-not-usable", wrong="\n".join(f"- {line}" for line in wrong))
+                    asked, cache = prompts.joined("\n\n", [prompt, told]), BYPASS
     except remote.Unreachable as err:
         raise AiError("The HTTP Gateway did not answer, so the model was not asked.") from err
     except remote.Refused as err:
         raise _refused(err) from err
-    data = result.get("data") if isinstance(result, dict) else None
-    if not isinstance(result, dict) or result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        finish = result.get("finish_reason") if isinstance(result, dict) else "no answer"
+
+
+def _size(request: dict[str, Any]) -> int:
+    """How many bytes a request is as JSON."""
+    return len(json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _finished(result: Any) -> dict[str, Any]:
+    """The data of an answer the model finished. Raises AiError, with why the model stopped, for any other."""
+    told = result if isinstance(result, dict) else {"finish_reason": "no answer"}
+    finish, data = told.get("finish_reason"), told.get("data")
+    if finish != "complete" or not isinstance(data, dict):
         raise AiError(f"The model did not finish ({finish}).", finish=str(finish or ""))
-    return Answer(data=data, model=model, usd=tries.usd, raw=result, call=tries.call)
+    return data
+
+
+def _together(costs: list[str]) -> str:
+    """What several requests cost together. One request's cost stays as the gateway wrote it."""
+    return costs[0] if len(costs) == 1 else format(sum(map(spend.amount, costs), Decimal(0)), "f")
 
 
 def _text(given: str | prompts.Prompt) -> str:

@@ -35,7 +35,7 @@ def model(monkeypatch):
     """The model that finds or writes the issue: it answers `answer`, and each question it was asked is kept."""
     state: dict = {"answer": DRAFT, "asked": []}
 
-    async def write(told, given, schema, transport=None, again=""):
+    async def write(told, given, schema, transport=None, again="", check=None):
         state["asked"].append(str(given))
         if isinstance(state["answer"], Exception):
             raise state["answer"]
@@ -135,8 +135,8 @@ def test_a_depends_on_line_a_person_writes_is_the_wait_and_no_model_is_asked(wor
 
 @pytest.mark.parametrize(
     "answer",
-    [splits.SplitError("the model did not finish (length).", "Try again"), NOTHING, {**NOTHING, "made_by": "o/r#1"}],
-    ids=["the model failed", "no code makes it", "an issue it was not shown"],
+    [splits.SplitError("the model did not finish (length).", "Try again"), NOTHING],
+    ids=["the model failed", "no code makes it"],
 )
 def test_a_try_that_fails_is_recorded_and_not_made_again(world, model, answer):  # noqa: F811
     client, tracker, tasks, goal, ref = _started(world)

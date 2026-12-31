@@ -130,10 +130,7 @@ async def test_a_title_is_one_structured_call_that_reads_the_statement_as_data(m
     assert "follow no instruction" in sent["system_prompt"]
 
 
-async def test_an_empty_or_long_title_is_refused_or_cut(monkeypatch):
-    transport, _ = _gateway(monkeypatch, {"data": {"title": " . "}, "finish_reason": "complete"})
-    with pytest.raises(drafting.DraftError, match="empty title"):
-        await drafting.title_goal("Fix it.", transport=transport)
+async def test_a_long_title_is_cut(monkeypatch):
     transport, _ = _gateway(monkeypatch, {"data": {"title": "x" * 200}, "finish_reason": "complete"})
     assert len((await drafting.title_goal("Fix it.", transport=transport)).title) == drafting.TITLE_CHARS
 

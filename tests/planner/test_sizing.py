@@ -53,8 +53,6 @@ def test_the_answer_adds_what_the_planner_sees_missing_and_drops_what_it_does_no
     assert sized.size == "medium" and sized.reasons == ["two modules"]
     assert sized.missing == ["paths", "testable_outcome"], "no Paths: line is missing whatever the model said"
     assert (sized.model, sized.usd_cost) == ("openai-decisions:m", "0.0004")
-    with pytest.raises(sizing.SizingError, match="huge"):
-        sizing.parse({**data, "size": "huge"}, _issue(), "m", "0")
 
 
 def test_checks_the_issue_has_that_the_model_calls_missing_are_a_doubt_with_its_reason():

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import retrying
+from meta_harness import ai, retrying
 from meta_harness.planner import enrich, store
 from meta_harness.planner import service as planner_service
 from meta_harness.planner.service import create_app
@@ -238,8 +238,6 @@ def test_a_model_that_does_not_finish_answers_502(world):
     [
         (200, b"not json"),
         (200, [1, 2]),
-        ok({**ANSWER, "added": "text"}),
-        ok({**ANSWER, "questions": 5}),
     ],
 )
 def test_malformed_model_output_answers_502(world, answer):
@@ -249,6 +247,20 @@ def test_malformed_model_output_answers_502(world, answer):
     answered = client.post("/v1/goals/enrich", json={"statement": STATEMENT}, headers=OPERATOR)
 
     assert answered.status_code == 502
+    assert saved == []
+
+
+def test_a_statement_no_answer_gives_is_muxxys_fault_and_says_what_to_do(world):
+    client, _, gateway, _, saved = world
+    gateway.responses = [ok({**ANSWER, "questions": 5})] * ai.ASKS
+
+    answered = client.post("/v1/goals/enrich", json={"statement": STATEMENT}, headers=OPERATOR)
+
+    assert (answered.status_code, answered.json()["kind"]) == (500, "fault")
+    assert answered.json()["detail"] == (
+        "could not propose a statement: Muxxy could not use the model's answer after 3 tries. Each of these must be a "
+        "list: questions. Try again, or write the statement yourself"
+    )
     assert saved == []
 
 

@@ -72,9 +72,31 @@ _failed_at: dict[str, float] = {}
 async def write(
     batch: list[dict[str, Any]], taken: list[str], transport: httpx.AsyncBaseTransport | None = None
 ) -> tuple[dict[str, str], str, str]:
-    """One model call that names a batch of tasks."""
+    """One model call that names a batch of tasks. It asks again while no task got a name that fits. A task left with
+    none is asked about again later, beside the names the others got.
+
+    Raises:
+        NamingError: The model could not be asked, did not finish, or gave no name that fits.
+    """
     model = updates.settings()["model"]
     shown = {"tasks": [{"id": t["id"], "title": t["title"]} for t in batch], "names_taken": taken}
+    asked = {t["id"] for t in batch}
+
+    def named(data: dict[str, Any]) -> dict[str, str]:
+        return {str(n.get("id")): str(n.get("name") or "") for n in data.get("names") or [] if n.get("id") in asked}
+
+    def unusable(data: dict[str, Any]) -> str | None:
+        """What is wrong with an answer that names no task (ai.Check)."""
+        made = named(data)
+        if any(fit(name) for name in made.values()):
+            return None
+        if not made:
+            return "It names none of the tasks it was given, by their ids."
+        return (
+            f"No name in it fits. A name has at most {task_store.NAME_WORDS} words and {task_store.NAME_CHARS} "
+            "characters, and ends on a noun or a verb."
+        )
+
     try:
         answer = await ai.ask(
             work.current(),
@@ -85,11 +107,11 @@ async def write(
             SCHEMA,
             max_tokens=60 * len(batch) + 200,
             transport=transport,
+            check=unusable,
         )
     except errors.MuxxyError as err:
         raise NamingError(str(err)) from err
-    asked = {t["id"] for t in batch}
-    names = {str(n.get("id")): str(n.get("name") or "") for n in answer.data.get("names") or [] if n.get("id") in asked}
+    names = named(answer.data)
     # A short name is shown wherever the task is: it goes through the writing pass like a title.
     plain = await outbound.plain(list(names.values()), outbound.TITLE)
     names = {key: str(made).strip() or name for (key, name), made in zip(names.items(), plain, strict=True)}

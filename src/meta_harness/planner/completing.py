@@ -8,8 +8,9 @@ with its cost. It reads the issue's text, the paths the goal's other issues in t
 (`known_paths`), the repo registry's default checks, and the repo's files nearest the issue's words
 (`code_hosts.of(work).tree`, cut to `body_chars`), and answers each part as the text of a section. Its answer's schema
 holds the parts asked for and no other (`schema_for`). Its model and limits are config/planner.json's `issue_fixing`
-(`settings`). A path the model drafts that is not in the repo's tree is dropped (`existing`). When that leaves an issue
-that lacks its paths with none, they are the ones its own text names (`named_paths`).
+(`settings`). A path the model drafts that is not in the repo's tree is dropped (`existing`). An answer that leaves a
+part with nothing is asked for again, told why (`ai.ask`). When no answer gives a path the repo has, an issue that
+lacks its paths gets the ones its own text names (`named_paths`).
 
 What a goal's plan adds to an issue needs no model: `plan_adds` gives the checks and paths the issue does not hold
 yet, as the same sections. Each part is written under the heading the planner reads when the issue lacks it, else
@@ -228,13 +229,22 @@ async def draft_fix(
     it cost.
 
     tree is every path in the repo; None when it could not be read. The model sees the files near the issue's
-    words, and the paths it drafts are held to the tree (`_paths_in_repo`).
+    words, and only the paths it drafts that are in the tree count.
 
     Raises:
-        FixError: The gateway is not set, cannot be reached after its retries, refused, or the model left a
-            marked part empty or named only paths the repo does not have.
+        FixError: The gateway is not set, cannot be reached after its retries or refused, the model did not finish,
+            or each of its answers left a marked part empty or named only paths the repo does not have.
     """
     config = settings()
+
+    def unusable(data: dict[str, Any]) -> str | None:
+        """What is wrong with an answer (ai.Check): a part it leaves with nothing."""
+        named = _cleaned(data.get("paths") or [])
+        if tree is not None and (dropped := set(named) - set(existing(named, tree))):
+            log.info("dropped drafted paths that are not in the repo's tree: %s", ", ".join(sorted(dropped)))
+        left = [part for part in parts if part not in _drafted(parts, data, tree)]
+        return _why_left(left, data) if left else None
+
     try:
         answer = await ai.ask(
             work.current(),
@@ -252,19 +262,19 @@ async def draft_fix(
             schema_for(parts),
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
+            check=unusable,
         )
+        drafts = _drafted(parts, answer.data, tree)
+    except ai.UnusableAnswer as err:
+        answer = err.answer
+        # An issue that lacks its paths gets the ones its own text names. One whose paths are doubted does not: its text
+        # names the very paths the doubt is about.
+        own = [] if parts.get("paths") else named_paths(f"{issue.title}\n{issue.body or ''}", tree)
+        drafts = _drafted(parts, answer.data, tree, own)
+        if left := [part for part in parts if part not in drafts]:
+            raise FixError(_why_left(left, answer.data)) from err
     except errors.MuxxyError as err:
         raise FixError(err.what, "" if isinstance(err, ai.AiError) else err.do) from err
-    result = answer.raw
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise FixError(f"The model did not finish ({result.get('finish_reason')}).")
-    held = data
-    if tree is not None and "paths" in parts:
-        held = {**data, "paths": _paths_in_repo(issue, data.get("paths") or [], tree, bool(parts["paths"]))}
-    drafts = {part: text for part in parts if (text := draft_text(part, held))}
-    if left := [part for part in parts if part not in drafts]:
-        raise FixError(_why_left(left, data))
     # The outcome is prose the operator reads and accepts; the checks and the paths are code and stay exact.
     if outcome := drafts.get("testable_outcome"):
         [plain] = await outbound.plain([outcome], reader=outbound.ENGINEER)
@@ -272,14 +282,13 @@ async def draft_fix(
     return drafts, f"{config['engine']}:{config['model']}", answer.usd
 
 
-def _paths_in_repo(issue: Issue, drafted: list[Any], tree: list[str], doubted: bool) -> list[str]:
-    """The paths the model drafted that the repo has. With none, an issue that lacks its paths gets the ones its own
-    text names. One whose paths are DOUBTED does not: its text names the very paths the doubt is about."""
-    named = _cleaned(drafted)
-    kept = existing(named, tree)
-    if dropped := [path for path in named if path not in kept]:
-        log.info("dropped drafted paths that are not in the repo's tree: %s", ", ".join(dropped))
-    return kept if kept or doubted else named_paths(f"{issue.title}\n{issue.body or ''}", tree)
+def _drafted(
+    parts: Iterable[str], data: dict[str, Any], tree: list[str] | None, instead: Iterable[str] = ()
+) -> dict[str, str]:
+    """The text of each of PARTS an answer holds. With a TREE, only the paths the repo has count, and with none of
+    them the paths are the ones given INSTEAD."""
+    held = data if tree is None else {**data, "paths": existing(data.get("paths") or [], tree) or list(instead)}
+    return {part: text for part in parts if (text := draft_text(part, held))}
 
 
 def _why_left(left: list[str], answered: dict[str, Any]) -> str:

@@ -476,12 +476,14 @@ async def write(
     schema: dict[str, Any],
     transport: httpx.AsyncBaseTransport | None = None,
     again: str = "Try Split again",
+    check: ai.Check | None = None,
 ) -> tuple[dict[str, Any], str, str]:
-    """One call to the model that writes issues. Returns what it wrote, the model and what it cost. again: what a
-    person does when it did not finish.
+    """One call to the model that writes issues. Returns what it wrote, the model and what it cost. again: what
+    happens next, or what a person does, when the call failed. check: what makes an answer one the caller can use
+    (ai.ask).
 
     Raises:
-        SplitError: The model could not be asked, or did not finish.
+        SplitError: The model could not be asked, did not finish, or gave no answer the check accepts.
     """
     # Here, not at the top: updates reads this module to tell a split issue apart.
     from meta_harness.planner import updates
@@ -503,21 +505,18 @@ async def write(
             max_tokens=4000,
             transport=transport,
             timeout=120,
+            check=check,
         )
     except errors.MuxxyError as err:
-        raise SplitError(err.what, err.do) from err
-    result = answer.raw
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise SplitError(f"the model did not finish ({result.get('finish_reason')}).", again)
-    return data, model, answer.usd
+        raise SplitError(err.what, again if isinstance(err, ai.CALL_FAILED) else err.do) from err
+    return answer.data, model, answer.usd
 
 
 async def plain(parts: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
     """Each drafted issue's title, what and outcome after the writing pass, since a person reads them. What `compose`
     puts around them (paths, checks, the origin) is fixed and stays exact."""
     titles, whats, outcomes = await asyncio.gather(
-        outbound.plain([" ".join(str(p.get("title") or "").split())[:200] for p in parts], outbound.TITLE),
+        outbound.plain([_title(p)[:200] for p in parts], outbound.TITLE),
         outbound.plain([str(p.get("what") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
         outbound.plain([str(p.get("outcome") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
     )
@@ -540,6 +539,19 @@ async def draft(
         return await _draft(issue, titles, transport, origin)
 
 
+def _unusable(data: dict[str, Any]) -> str | None:
+    """What is wrong with the parts a model drafted (ai.Check): too many, or none with a title."""
+    parts = data.get("parts") or []
+    if len(parts) > (most := split_rule.max_parts()):
+        return f"It has {len(parts)} parts, and one issue can become at most {most}."
+    return None if any(_title(part) for part in parts) else "It has no part with a title."
+
+
+def _title(part: dict[str, Any]) -> str:
+    """A drafted part's title on one line, "" for none."""
+    return " ".join(str(part.get("title") or "").split())
+
+
 async def _draft(
     issue: Issue, titles: list[str], transport: httpx.AsyncBaseTransport | None, origin: str
 ) -> tuple[list[dict[str, str]], str, str]:
@@ -551,17 +563,19 @@ async def _draft(
         "suggested_titles": titles,
     }
     given = prompts.render("split-issue-input", issue=json.dumps(shown, indent=1))
-    data, model, cost = await write(draft_prompt(), given, DRAFT_SCHEMA, transport)
-    drafts = []
-    drafted = data.get("parts") or []
-    if len(drafted) > (most := split_rule.max_parts()):
+    try:
+        data, model, cost = await write(draft_prompt(), given, DRAFT_SCHEMA, transport, check=_unusable)
+    except SplitError as err:
+        if not isinstance(err.__cause__, ai.UnusableAnswer):
+            raise
         raise SplitError(
-            f"the model drafted {len(drafted)} parts, more than the {most} one issue may become.",
-            "Try Split again, or raise the planner's Most tasks from one issue setting",
-        )
+            err.what, "Try Split again, run the issue as one, or raise the planner's Most tasks from one issue setting"
+        ) from err.__cause__
+    drafts = []
+    drafted = data["parts"]
     paths_of = [named(part, "paths", issue.paths) for part in drafted]
     waits = order(drafted, paths_of)
-    kept = [place for place, part in enumerate(drafted) if " ".join(str(part.get("title") or "").split())]
+    kept = [place for place, part in enumerate(drafted) if _title(part)]
     parts = [drafted[place] for place in kept]
     after = _kept_waits(waits, kept)
     # The operator reads the parts before they are filed.
@@ -572,6 +586,4 @@ async def _draft(
         drafts.append(
             {"title": title, "body": compose(what, outcome, paths_of[place], checks, issue.ref, waits_for, origin)}
         )
-    if not drafts:
-        raise SplitError("the model drafted no parts.", "Try Split again, or run the issue as one")
     return drafts, model, cost

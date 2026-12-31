@@ -330,10 +330,21 @@ holds the keys and gives each run limited access in their place.
 - **A cost for each result.** Turns and structured calls return their usage, and their cost when a price is known. A
   request that failed after it reached a provider returns its cost too. The gateway also writes cost events to the data
   disk. It does not start if nothing would record them.
-- **Repeated requests answered from memory.** An exact repeat can come from the gateway's response cache at no cost.
+- **Repeated requests answered from memory.** For an hour, an exact repeat can come from the gateway's response cache
+  at no cost, and the answer says so (`cache_hit`). A request with `cache: "bypass"` always goes to the model, and its
+  answer replaces the one in the cache.
 - **Separate rate limits.** Each run and each API key has its own, so one run cannot use up another's.
 
 Content guardrails, personal-data redaction and deployment-wide fallback models ship turned off.
+
+**An answer Muxxy cannot use.** Each of Muxxy's single model calls goes through `ai.ask` (`src/meta_harness/ai.py`). A
+feature gives it a `check`: a function that reads the answer's data and says in a sentence what is wrong with it, or
+nothing. When the check rejects an answer, `ai.ask` asks again in the same call. The new request adds what was wrong
+to the prompt (`config/prompts/answer-not-usable.txt`) and sends `cache: "bypass"`. When the rejected answer came from
+the cache, `ai.ask` first sends the same request to the model, and that one does not count. A call asks three times at
+most (`ai.ASKS`), and the spend limits are checked before each request. `Answer.usd` is what they all cost together.
+When the check rejects the last answer too, `ai.ask` raises `UnusableAnswer`. Its kind is `Fault`, since Muxxy wrote
+the request and the check, so System health shows a defect and no system counts as down.
 
 **What its spend limit does not stop.** A call already in flight finishes, so a run can pass its limit by that cost.
 A provider can charge for failed calls that the gateway never counts. [Spend](#spend) lists the known cases. Muxxy
@@ -1263,7 +1274,7 @@ Each rule prevents a known way for work to stop or be wasted:
   2026-12-29 a one-sentence description came back with eight questions, and the planner could settle each one.
 - **Ask a model only for what the call wants.** The schema of an answer holds the fields the call wants, each required,
   and none the model is told to leave empty. A call that drafts what an issue lacks builds its schema from those parts
-  (`completing.schema_for`). When the model names no path, the paths the issue's own text names are taken
+  (`completing.schema_for`). When no answer names a path the repo has, the paths the issue's own text names are taken
   (`completing.named_paths`). On 2026-12-31 a call for an issue's paths alone also held its checks and its outcome,
   each marked "Empty unless asked". The model left all three empty in 14 of 15 calls, and two issues that named their
   files in prose were never planned.
@@ -1271,6 +1282,10 @@ Each rule prevents a known way for work to stop or be wasted:
   Board, the card's panel, the goal's line, the needs and the stuck check. On 2026-12-31 a goal took in two issues Muxxy
   could not make ready. For 25 minutes each card read "Queued: waiting for its turn" and offered no button, and the
   goal's line said that nothing waited on its owner. Three places had each worked the answer out, and they disagreed.
+- **Never send the same request again after a rejected answer.** The feature gives `ai.ask` its check, and a rejected
+  answer is asked for again at once, with what was wrong in the prompt and past the gateway's cache (`ai.py`). On
+  2026-12-31 a model's answer to an issue's draft was empty. Muxxy sent the same request 10, 20 and 40 minutes later,
+  and each time the gateway's cache gave back the same empty answer.
 - **Make errors visible and checks repeatable.** Service errors become events for admins. Tests use no outside
   network. A workflow step that pipes its output sets `pipefail`.
 
@@ -2124,13 +2139,13 @@ default checks and, for paths, the repo's tree, then records `issue_fix_drafted`
 apart from what to do (`what`, `do`), so each caller says its own next step: Fix with AI says to try again or write
 the parts in the tracker.
 The answer's schema is built from the parts the call asks for (`completing.schema_for`): it holds those and no other,
-each required. A draft with a part missing is a `FixError` that says which thing happened: the model left the part
-empty, or the repo has none of the paths it named.
+each required. An answer with a part missing is asked for again, told which thing happened: the model left the part
+empty, or the repo has none of the paths it named. When the last answer lacks a part too, a `FixError` says the same.
 For a `Paths` part, the draft's input holds the repo's files read with `code_hosts.of(work).tree(repo)`, cut to the
 ones whose names share words with the ticket and to `issue_fixing.body_chars`. They travel in the `repo` value of
 `fix-issue-input` as `files_in_repo`, so the prompt keeps its values. A drafted path that is not in the tree is dropped
-before the draft is shown. When an issue lacks its paths and no drafted path is left, its paths are the ones its title
-and text name that are in the tree, in that order and 20 at most (`completing.named_paths`). A doubted `Paths` part
+before the draft is shown. When an issue lacks its paths and no answer gave one the repo has, its paths are the ones
+its title and text name that are in the tree, in that order and 20 at most (`completing.named_paths`). A doubted `Paths` part
 takes none from the text, which names the paths in doubt. A tree that cannot be read is logged. The draft then goes
 without the file list and the check, and takes no path from the text.
 
@@ -2979,11 +2994,11 @@ the page. While a goal works on its document they also say what it still has ahe
 the digest. Each event that moves a goal on, such as a review that starts or a question answered, has the goal's open
 page read its updates again, and that read writes a new update when the digest changed.
 Only a met goal is done. An update that says the goal is done before that is not posted, however few issues are open
-(`updates.written_true`). Nor is one that says a goal still working on its document will soon be done, or nearly is.
+(`updates.untrue`). Nor is one that says a goal still working on its document will soon be done, or nearly is.
 The rule reads the update's line of what comes next too. Past the document, a sentence there may say what ends the goal
-("once it merges, the goal is done"), and one that names nothing may not. The model writes the update once more, told
-what was wrong. When it says the same again, Muxxy writes the update from the facts: the issues left, or the standing
-when none is open. The writing pass runs after the rule, so the rule reads its words too (`updates._checked`): a
+("once it merges, the goal is done"), and one that names nothing may not. The rule is the call's check, so the model
+writes the update again, told what was wrong. When its last try breaks the rule too, Muxxy writes the update from the
+facts: the issues left, or the standing when none is open. The writing pass runs after the rule, so the rule reads its words too (`updates._checked`): a
 rewrite that makes a true update say the goal is done is set aside, and the update shows as it reached the pass.
 
 `GET /v1/goals/{id}/next-steps` answers on every read with three groups:
@@ -4859,12 +4874,13 @@ that reaches a limit is the last. A try that never reached the gateway has no ro
 ([Errors and costs](#errors-and-costs)) both count these rows. Each row holds:
 
 - **`status`:** `answered`, `failed` (the gateway answered with an error) or `lost` (no answer came). An answer the
-  feature then rejects is still `answered`. A lost try's row holds no cost, though the provider may charge for it.
+  call's check rejects is still `answered`. A lost try's row holds no cost, though the provider may charge for it.
 - **`request_id`:** Muxxy makes a new ID for each try and sends it in `X-Request-Id`. The row keeps the ID the gateway
   returns, or Muxxy's own when none comes back. The gateway keeps one cost record for each request, so two tries never
   share an ID.
 - **What answered:** `provider`, `model_version` (the exact version the provider reported), `served_by` (the engine and
   model), `response_id` and `fell_back`. An answer from a gateway that names none of these leaves them empty.
+- **`cache_hit`:** whether the gateway's cache gave the answer. It is null for a try that got none.
 - **What it was for:** `purpose`, `event` (the event Muxxy made the call for), `goal_id`, `task_id` and `repo`. A call
   about several goals or repos, or about none yet, names none.
 
@@ -5725,7 +5741,9 @@ both raises an error.
   problem. `Fault` (Muxxy is wrong) answers 500 and marks a defect. `errors.answer` turns one into the API's answer, and `run_service/errors_interceptor.py` turns
   one into an activity's `ApplicationError`, keeping the type string recorded histories know. A setting error a
   handler wrapped as an outage or a fault (`raise ... from err`) still decides (`errors.deciding`): the API, the
-  activity and System health read the setting, never "try again". `tests/test_errors.py` fails a class outside the
+  activity and System health read the setting, never "try again". A fault a handler wrapped as an outage is still a
+  fault: the API answers 500 in the handler's words, and System health shows a defect (`errors.meaning`).
+  `tests/test_errors.py` fails a class outside the
   family.
 - **A failed activity:** `run_service/errors_interceptor.py` logs each failed attempt once. The line names the
   activity, the workflow id (the task id for RunTask), the try against the retry policy's limit, and the error. An
@@ -7199,7 +7217,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `AppConfig` | none (dataclass) | Identifies one owner's GitHub App and its key file. |
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
-| `CallProvenance` | none (dataclass) | Names one model call: its request ID, the model that answered and its exact version. |
+| `CallProvenance` | none (dataclass) | Names one model call: its request ID, the model that answered, its exact version, and whether the gateway's cache gave the answer. |
 | `Conversation` | none | Holds one spoken conversation with a model open: passes sound and frames, records its cost as it grows and ends it at a spend limit. |
 | `EachTry` | `Protocol` | Signs each try of a call to another system, and hears what came of it. |
 | `Ends` | none (dataclass) | Says what ends one kind of wait: an event, a time, a person or a question asked again. |

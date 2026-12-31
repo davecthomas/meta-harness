@@ -8,7 +8,7 @@ An update is written from facts, never from memory: `facts` gathers what the pla
 goal (where it stands as the banner beside the update says it, its plan, each issue and its task, what is held and
 why, what it has spent), and one model call turns them into a few sentences. `digest` is those facts reduced to what
 matters, so nothing is written, and nothing spent, while the goal stands still. The model is told to say only what the
-facts say, and an update that says the goal is done before it is, is never posted (`written_true`).
+facts say, and an update that says the goal is done before it is, is never posted (`untrue`).
 
 Settings are the planning configuration's `updates`: whether they are written, the model (goal drafting's
 when it names none), how many a goal may have, and the least time between two (an update that asks something of the operator does not wait: it is
@@ -116,7 +116,7 @@ SCHEMA = {
 }
 
 # An update that says all of its goal's work is done. One written while the goal has open issues is not posted
-# (written_true).
+# (untrue).
 CLAIMS_ALL = re.compile(
     r"\ball (?:\w+ ){0,3}(?:tasks|issues|work) "
     r"(?:are |have |are now |is |is now )?(?:merged|done|complete|completed|finished|in)\b",
@@ -147,9 +147,8 @@ _CONDITION = re.compile(r"\b(?:once|when|after|as soon as|if|then|until)\b", re.
 
 def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0", request_id: str = "") -> "Written":
     """An update written from the facts alone, with no model: how many issues are left and where each stands, and for
-    a goal with none left to list, where the goal stands as its banner says it. Used when the model's update twice says
-    the goal is done while it is not, so the operator still reads where the goal is, and never an error about the
-    model."""
+    a goal with none left to list, where the goal stands as its banner says it. Used when the model wrote no update that
+    may be posted, so the operator still reads where the goal is, and never an error about the model."""
     left = [i for i in found.get("issues") or [] if i.get("state") != "closed" and not i.get("replaced_by")]
     if not left:
         left = [i for i in found.get("issues") or [] if i.get("state") != "closed"]
@@ -170,11 +169,10 @@ def from_facts(found: dict[str, Any], model: str = "", usd_cost: str = "0", requ
     return Written(headline=headline, body=body or headline, model=model, usd_cost=usd_cost, request_id=request_id)
 
 
-def written_true(written: "Written", found: dict[str, Any]) -> None:
-    """Raises UpdateError for an update that calls its goal done while the facts say it is not. The update is then not
-    posted, and the next one is written from the facts as they stand. Only a met goal is done: one with no open issue
-    may still be reviewed, planned or built. A goal that ended with work set aside (aside.py) is done, and all of its
-    work is not.
+def untrue(written: "Written", found: dict[str, Any]) -> str | None:
+    """What is wrong with an update that calls its goal done while the facts say it is not, or None. Such an update is
+    never posted: the model is asked for another, told this. Only a met goal is done: one with no open issue may still
+    be reviewed, planned or built. A goal that ended with work set aside (aside.py) is done, and all of its work is not.
 
     A goal that works on its document has a review ahead of it whatever its fix does, so an update of one also says
     nowhere, `next` included, that the goal will soon be done or nearly is. A sentence that names its plan or its build
@@ -193,20 +191,18 @@ def written_true(written: "Written", found: dict[str, Any]) -> None:
     aside = any(i.get("set_aside") for i in found.get("issues") or [])
     says_done = bool(CLAIMS_DONE.search(says)) and not (done and (aside or not left))
     if left and (says_done or CLAIMS_ALL.search(says)):
-        raise UpdateError(
-            f"the update said the goal was done while {left} of its issues {'is' if left == 1 else 'are'} open, "
-            "so it was not posted. The next update is written from the same facts"
+        return (
+            f"It says the goal is done while {left} of its issues {'is' if left == 1 else 'are'} open. "
+            "It must say where the goal stands and what is left."
         )
     if says_done:
-        raise UpdateError(
-            "the update said the goal was done, and it is not, so it was not posted. The next update is written from "
-            "the same facts"
-        )
+        return "It says the goal is done, and the goal is not. It must say where the goal stands and what is left."
     if on_document and any(CLAIMS_SOON.search(s) and not _LATER_WORK.search(s) for s in _SENTENCE.split(says)):
-        raise UpdateError(
-            "the update said the goal was nearly done while Muxxy still works on its document, so it was not "
-            "posted. The next update is written from the same facts"
+        return (
+            "It says the goal is nearly done while Muxxy still works on its document. It must say where the goal "
+            "stands and what is left."
         )
+    return None
 
 
 class UpdateError(errors.OutsideError, RuntimeError):
@@ -605,10 +601,32 @@ def digest(found: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
 
 
+def _of(data: dict[str, Any]) -> Written:
+    """An update as the model wrote it."""
+    return Written(
+        headline=str(data.get("headline") or "").strip(),
+        body=str(data.get("body") or "").strip(),
+        needs_you=[
+            {
+                "what": str(n.get("what") or "").strip(),
+                "ref": str(n.get("ref") or "").strip(),
+                "action": str(n.get("action") or "").strip(),
+            }
+            for n in data.get("needs_you") or []
+        ],
+        next=str(data.get("next") or "").strip(),
+    )
+
+
 async def write_update(
     found: dict[str, Any], before: dict[str, Any] | None, transport: httpx.AsyncBaseTransport | None = None
 ) -> Written:
-    """One model call that writes the update, through the HTTP Gateway's /v1/structured."""
+    """One model call that writes the update, through the HTTP Gateway's /v1/structured.
+
+    Raises:
+        ai.UnusableAnswer: No answer may be posted: each was empty, or said the goal was done while it is not.
+        UpdateError: The model could not be asked, or did not finish.
+    """
     config = settings()
     engine, _, model = str(config["model"]).partition(":")
     last = {k: before[k] for k in ("headline", "body", "needs_you", "next")} if before else None
@@ -635,29 +653,14 @@ async def write_update(
             SCHEMA,
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
+            check=lambda data: ai.empty(data, "headline", "body") or untrue(_of(data), found),
         )
+    except ai.UnusableAnswer:
+        # `write` still has an update to post: one from the facts.
+        raise
     except errors.MuxxyError as err:
         raise UpdateError(str(err)) from err
-    result = answer.raw
-    data = result.get("data")
-    if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise UpdateError(f"the model did not finish ({result.get('finish_reason')})")
-    return Written(
-        headline=str(data.get("headline") or "").strip(),
-        body=str(data.get("body") or "").strip(),
-        needs_you=[
-            {
-                "what": str(n.get("what") or "").strip(),
-                "ref": str(n.get("ref") or "").strip(),
-                "action": str(n.get("action") or "").strip(),
-            }
-            for n in data.get("needs_you") or []
-        ],
-        next=str(data.get("next") or "").strip(),
-        model=str(config["model"]),
-        usd_cost=answer.usd,
-        request_id=answer.call.request_id,
-    )
+    return replace(_of(answer.data), model=str(config["model"]), usd_cost=answer.usd, request_id=answer.call.request_id)
 
 
 def _row(row: dict) -> dict:
@@ -750,15 +753,6 @@ def _set_aside(text: "outbound.Checked | str", reason: str) -> None:
             )
 
 
-def _says_done(written: Written, found: dict[str, Any]) -> bool:
-    """Whether the update says its goal is done, or soon will be, while the facts say otherwise (written_true)."""
-    try:
-        written_true(written, found)
-    except UpdateError:
-        return True
-    return False
-
-
 async def _checked(written: Written, found: dict[str, Any]) -> dict | None:
     """Sends the update's words through the outbound pipeline before a person reads them: secrets redacted,
     and each text rewritten where the writing pass found something and its rewrite held. An update is shown
@@ -766,7 +760,7 @@ async def _checked(written: Written, found: dict[str, Any]) -> dict | None:
     `written` in place. Returns the pass's record (writing.record, kind `update`), or None when the pass
     looked at nothing.
 
-    The pass runs after `written_true` read the model's words, so its words are read by the same rule (`found`: the
+    The pass runs after `untrue` read the model's words, so its words are read by the same rule (`found`: the
     facts). A rewrite that makes a true update say its goal is done, such as "done with its review" cut to "done", is
     set aside: the headline, the body and what comes next are shown as they reached the pass.
 
@@ -798,7 +792,7 @@ async def _checked(written: Written, found: dict[str, Any]) -> dict | None:
     read = ("headline", "body", "next")
     rewritten = replace(written, **{part: str(text) for part, text in zip(read, checked[:3], strict=True)})
     reached = replace(written, **{part: _reached(text) for part, text in zip(read, checked[:3], strict=True)})
-    if _says_done(rewritten, found) and not _says_done(reached, found):
+    if untrue(rewritten, found) and not untrue(reached, found):
         log.warning(
             "an update's rewrite said its goal was done, so the update is shown as it was before the rewrite",
             extra={"problem": "outside"},
@@ -915,31 +909,18 @@ async def write(goal: dict, tasks: Any, events: Any, writer: Writer | None = Non
                 "Raise Most updates a goal may have, under Configuration, Planning, to have more written",
             )
         return None
-    written = await (writer or write_update)(found, before)
     try:
-        written_true(written, found)
-    except UpdateError as err:
-        # One more try, told what was wrong. A second update that says the same is not posted.
-        log.warning("goal %s: %s", goal["id"], err, extra={"problem": "outside"})
-        corrected = {
-            **found,
-            "correction": "Your last draft said the goal was done, or nearly done. It is not: say where it stands, "
-            "from standing, and what is left.",
-        }
-        written = await (writer or write_update)(corrected, before)
-        try:
-            written_true(written, found)
-        except UpdateError as again:
-            # Twice wrong: the update is written from the facts alone, so the page still says where the goal is.
-            log.warning(
-                "goal %s: %s. The update is written from the facts instead",
-                goal["id"],
-                again,
-                extra={"problem": "outside"},
-            )
-            written = from_facts(found, written.model, written.usd_cost, written.request_id)
-    if not written.headline or not written.body:
-        raise UpdateError("the model wrote an empty update")
+        written = await (writer or write_update)(found, before)
+    except ai.UnusableAnswer as err:
+        # The update is written from the facts alone, so the page still says where the goal is.
+        log.warning(
+            "goal %s: %s. The update is written from the facts instead",
+            goal["id"],
+            err.what.rstrip("."),
+            exc_info=err,
+            extra={"problem": "outside"},
+        )
+        written = from_facts(found, str(config["model"]), err.answer.usd, err.answer.call.request_id)
     from meta_harness.planner import needs
 
     # An issue the goal no longer holds asks nobody (membership.py): a need the model wrote about one is dropped.
