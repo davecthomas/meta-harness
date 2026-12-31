@@ -1527,20 +1527,42 @@ def claim_split(
         return claimed.rowcount == 1
 
 
+def claim_rest(
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    reason: str,
+    changed: list[link_changes.Change] | None = None,
+) -> bool:
+    """Claim an issue whose split is unfinished (splits.unfinished), so two answers never both file the parts that are
+    missing. It keeps the ones it has, and is held as split, with REASON. Returns False when its split is not
+    unfinished: another answer claimed it, or its parts were taken back."""
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
+        claimed = conn.execute(
+            "UPDATE planner.issue_link SET held_kind = 'split', held_reason = %s WHERE ref = %s AND goal_id = %s "
+            "AND cardinality(split_into) > 0 AND held_kind = 'size' AND task_id IS NULL AND NOT dropped "
+            "AND state = 'open'",
+            (reason, ref, goal_id),
+        )
+        return claimed.rowcount == 1
+
+
 def record_split(
     conn: psycopg.Connection,
     ref: str,
     created: list[str],
     reason: str | None,
     changed: list[link_changes.Change] | None = None,
+    unfinished: bool = False,
 ) -> None:
     """Record the issues a held issue was split into, and why it stays held. With none created, the claim is
-    let go, so the issue may be split again."""
+    let go, so the issue may be split again. UNFINISHED: a part of its split could not be filed, so it is held for
+    its size with the parts that were (splits.unfinished)."""
     with conn.transaction(), link_changes.noting(conn, ref, changed):
         if created:
             conn.execute(
-                "UPDATE planner.issue_link SET split_into = %s, held_reason = %s, held_kind = 'split', held_system = NULL WHERE ref = %s",
-                (created, reason, ref),
+                "UPDATE planner.issue_link SET split_into = %s, held_reason = %s, held_kind = %s, held_system = NULL WHERE ref = %s",
+                (created, reason, "size" if unfinished else "split", ref),
             )
         else:
             conn.execute("UPDATE planner.issue_link SET split_into = NULL WHERE ref = %s", (ref,))

@@ -1226,8 +1226,12 @@ Each rule prevents a known way for work to stop or be wasted:
   plan of 20 to 53 tasks went through eight versions without becoming one a person could approve.
 - **Plan an issue whatever happened before its plan.** No step before planning may keep an issue from planning. An
   issue whose missing parts the model could not draft or the tracker did not accept, or whose size could not be
-  checked, goes to its planning run as it reads. That run fills in what it lacks (`taking_in.made_ready`). On 2026-12-31 the model gave an empty draft
-  for each of two ready issues, and the goal that took them in planned neither.
+  checked, goes to its planning run as it reads. That run fills in what it lacks (`taking_in.made_ready`). On
+  2026-12-31 the model gave an empty draft for each of two ready issues, and the goal that took them in planned neither.
+- **Ask about a split that could not be filed.** When the tracker does not accept a part of a split, or a check stops
+  its text, the split has failed. The issue waits for its size with the cause, and the needs list asks its owner. Muxxy
+  files the parts again only while it has an `auto_split` try left (`taking_in.finish`). Such an issue once had no hold
+  and no card that asked, while each sweep sent the same part again and logged the same error.
 - **Ask for a repo, never for a step, when the code is elsewhere.** A Jira issue whose code is in a repo its goal
   lacks is held for its repo, with the goal's Repos field as its first button, and a change there plans it
   (`planner/issue_repo.py`). A plan once left such an issue for a person, whose Done button closes the issue as
@@ -2796,7 +2800,7 @@ autonomy level and with no button to press (`taking_in.made_ready`, `planner/tak
 
 The builder keeps what it paid for on a filing of its own, keyed `taken-in:`, the goal and the issue's ref
 (`filings.begin`), so a later sweep pays for nothing twice while the words are the same. The next sweep finishes a
-split that a refused part or a restart cut short (`taking_in.finish`). Then the goal goes on as with any issue
+split that a restart cut short (`taking_in.finish`, `issue_builder.cut_short`). Then the goal goes on as with any issue
 that joined after its plan: it waits for a plan, held as `after_plan`.
 
 An issue the model could not complete or size waits for its plan in the same way, as it reads. Muxxy logs each paid
@@ -2815,8 +2819,22 @@ text (`outbound.Blocked`). The builder keeps the drafted parts that passed the c
 gaps then name each part that was not written. It leaves the issue alone until its text changes, by the same record.
 Once the text changes, the builder sends the kept parts and pays only for what it still lacks and for a new sizing.
 
-When the tracker does not accept a part of a split, or a check stops a part's text, the issue's turn ends there, and
-the next sweep goes on with the split.
+A split also fails when its tracker does not accept a part, or a check stops a part's text. The issue is then held for
+its size (`size`), with the cause and the parts filed before it. Those parts stay in the goal and on the issue's link. A
+link with parts and that hold is an unfinished split (`splits.unfinished`): the Board shows the issue as held, with its
+own buttons, and closing the filed parts does not close it. The builder keeps the parts it drafted, so whatever comes
+next pays for no draft and files no part twice:
+
+- **Muxxy's next try.** While it has an `auto_split` try left, the next sweep files the parts that are missing
+  (`taking_in.finish`). With none left, it files nothing and logs nothing.
+- **Split.** It offers the missing parts as they were drafted, for the person to change (`taking_in.unfiled`), and files
+  them (`taking_in.split_on`). It uses up no try of Muxxy's. A part that fails again answers 502 with the cause, and the
+  issue waits as before.
+- **Run as one task.** It takes back the parts that were filed, as Undo split does, and the issue runs whole
+  (`undo_split.run_as_one`).
+
+Once the issue's text changes, the builder splits it anew if no part was filed. If one was, the split stands as it was
+made, as a finished split does when its issue is edited.
 
 An earlier release held an issue it could not complete or size with the kind `gaps`. The next sweep replaces that hold
 with the one for a plan, and Muxxy asks nobody about it meanwhile (`issue_standing.TRIED_AGAIN`).
@@ -2837,8 +2855,8 @@ what was written, and pays for no other. The sweep sizes an issue a goal takes i
 sizing step ([Taking in an issue](#taking-in-an-issue)), and Fix with AI sizes again with the same step after a fix
 (`taking_in.sized`). Each keeps a sizing it pays for the same way (`sizing.saved`): on the goal's link, then recorded
 as `issue_sized`, even when the link is no longer the goal's, since the call was paid for. The planner or an operator
-can split a large issue into parts that replace it. Once any part is recorded, the issue can't be split again, even if
-the tracker refused the others (`planner/split_issue.py`). An issue Muxxy writes is split before it is filed, and one a
+can split a large issue into parts that replace it. Once any part is recorded, the issue can't be split anew
+(`planner/split_issue.py`). An issue Muxxy writes is split before it is filed, and one a
 person wrote as its goal takes it in. A task that stopped too large for one run is split as below, whoever wrote its
 issue.
 
@@ -2871,7 +2889,8 @@ its size (`run_anyway`). Its link records the parts done (`split_undone`), and i
 an issue with `split_undone`, and the issue builder leaves an issue a person ran as one (`taking_in.builds`). While a
 part's run or pull request is under way the undo is refused (409), naming that part, and the card says "Wait for <part>
 to finish, or cancel it." The confirm says how many parts the original takes back. Both come from one decision
-(`splits.undo_offer`, served by `board.place`). An original whose own task closed is not offered the undo: an issue has
+(`splits.undo_offer`, served by `board.place`). Run as one task does the same for an unfinished split
+([Taking in an issue](#taking-in-an-issue)). An original whose own task closed is not offered the undo: an issue has
 one task, and a closed task is never made over.
 
 ### Making tasks

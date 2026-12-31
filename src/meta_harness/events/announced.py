@@ -107,6 +107,7 @@ FIELDS = (
             "planner/plan_issue_again.py:free",
             "planner/plan_issue_again.py:put_back",
             "planner/store.py:_add_ref",
+            "planner/store.py:claim_rest",
             "planner/store.py:hold_for_repo",
             "planner/store.py:place_link",
             "planner/store.py:plan_for_person",

@@ -15,6 +15,7 @@ import pytest
 from meta_harness import ai, db, errors, outbound, problems
 from meta_harness.outbound import credentials
 from meta_harness.planner import completing, filings, issue_builder, splits, store, taking_in
+from meta_harness.planner.sweep import SweepResult
 from meta_harness.supervisor import ledger
 from meta_harness.trackers import TrackerError
 
@@ -516,3 +517,371 @@ def test_a_failed_split_holds_the_issue_with_split_and_run_as_one_task_and_is_no
     unplanned.discard(ref)
     _sweep(client, goal)
     assert (_task(tasks, ref) or {}).get("complexity") == "high"
+
+
+# The parts the fake sizer suggests for the issue `large` adds, which the fake split drafts, each after the one before.
+PARTS = ["One", "Two", "Three"]
+# What the tracker answers for a part it does not accept.
+NOT_ACCEPTED = "400: the field Team is required"
+# What stops a text whose check for credentials fails before a model reads it (issue_builder._for_model).
+NOT_READ = "Muxxy could not check the text for credentials, so no model read it"
+
+
+def _tries(monkeypatch, most: int) -> None:
+    """A task policy that lets Muxxy split an issue itself MOST times."""
+    from meta_harness.config import store as config_store
+
+    current = config_store.current_document
+
+    def document(kind):
+        found = current(kind)
+        if kind != "task_policy":
+            return found
+        return {**found, "remedies": {**(found.get("remedies") or {}), "auto_split": most}}
+
+    monkeypatch.setattr(config_store, "current_document", document)
+
+
+@pytest.fixture
+def large(world, unplanned, stopped, monkeypatch) -> dict:  # noqa: F811
+    """A goal and an issue of its label too large for one run, whose split makes PARTS. rejected: the titles of the
+    parts the tracker does not accept. sent: the title of each part it was asked for. drafted: the issue as the split
+    model read it, once for each split paid for. during: what happens as the tracker is asked for a part. stopped: the
+    words a check stops."""
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=COMPLETE, labels=[goal["label"]])
+    unplanned.add(ref)
+    sizer.answers[ref] = {"size": "large", "reasons": ["22 files"], "missing": [], "split": PARTS}
+    state = {"goal": goal, "ref": ref, "rejected": set(), "sent": [], "drafted": [], "during": None, "stopped": stopped}
+    create_issue, draft = tracker.create_issue, splits.draft
+
+    async def create(repo, title, body, labels, parent=None):
+        state["sent"].append(str(title))
+        if state["during"] is not None:
+            await state["during"](str(title))
+        if str(title) in state["rejected"]:
+            raise TrackerError(NOT_ACCEPTED, retryable=False, status=400)
+        return await create_issue(repo, title, body, labels, parent)
+
+    async def drafted(issue, titles, transport=None, origin=""):
+        state["drafted"].append(issue)
+        return await draft(issue, titles, transport, origin or splits.origin_of(issue.ref))
+
+    monkeypatch.setattr(tracker, "create_issue", create)
+    monkeypatch.setattr(splits, "draft", drafted)
+    return state
+
+
+def _waits(why: str, filed: list[str]) -> str:
+    """The reason the issue is held for its size with once a part of its split could not be filed. FILED: the refs of
+    the parts that were."""
+    if not filed:
+        return f"it is too large for one run, and Muxxy could not split it: {why}. Press Split, or Run as one task"
+    names = ", ".join(splits.short(ref) for ref in filed)
+    return (
+        f"it is too large for one run, and Muxxy could not file all its parts, only {names}: {why}. "
+        f"Press Split to file the rest, or Run as one task to take back {names}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("stops", "filed_before", "why"),
+    [
+        ("the tracker, part One", 0, NOT_ACCEPTED),
+        ("the tracker, part Two", 1, NOT_ACCEPTED),
+        # Every part is made ready before the first is filed.
+        ("the check of a part a model reads", 0, NOT_READ),
+        ("the check of part Two as it is filed", 1, NOT_CHECKED),
+    ],
+)
+def test_a_split_with_a_part_that_could_not_be_filed_is_held_for_its_size_and_asked_about(
+    world,  # noqa: F811
+    large,
+    caplog,
+    stops,
+    filed_before,
+    why,
+):
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    if stops.startswith("the tracker"):
+        large["rejected"].add(PARTS[filed_before])
+    elif "a model reads" in stops:
+        large["stopped"].append("Do Two.")
+    else:
+        # The line that names part One as the issue it became is written only as part Two is filed.
+        large["stopped"].append("Depends on: #")
+
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
+        swept = _sweep(client, goal)
+
+        filed = [issue.ref for issue in tracker.created]
+        assert len(filed) == filed_before and swept["held"].count(ref) == 1 and swept["unplanned"] == []
+        link = _link(ref)
+        assert (link["held_kind"], link["held_reason"]) == ("size", _waits(why.rstrip("."), filed))
+        assert (link["split_into"] or []) == filed and link["size"] == "large", "what was filed stays recorded"
+        card = _shown(client, goal)[ref]
+        assert card["held_buttons"] == ["split", "run_anyway"] and card["was_split"] is False and card["card"] is True
+        assert ref in _asked(client)
+        [failed] = ledger.read(ref=ref)
+        assert (failed["outcome"], failed["try"], failed["of"]) == ("failed", 1, 1)
+        kept = filings.kept(taking_in.key(goal["id"], ref))["not_completed"]
+        assert (kept["step"], kept["reason"].rstrip(".")) == (issue_builder.SPLITTING, why.rstrip("."))
+
+        # Its one try is used: no sweep files a part, pays for a split or logs the failure again.
+        sent = list(large["sent"])
+        again = _sweep(client, goal)
+        assert ref in again["held"] and large["sent"] == sent and len(large["drafted"]) == 1
+        assert _link(ref)["held_reason"] == link["held_reason"] and len(ledger.read(ref=ref)) == 1
+
+    said = f"could not make {ref} ready as goal {goal['id']} took it in: {why.rstrip('.')}"
+    assert [message for message, _ in _could_not(caplog)] == [said], "once a try"
+
+
+@pytest.mark.parametrize("part", ["One", "Two"])
+def test_muxxys_next_split_try_files_only_the_parts_that_are_missing(world, large, monkeypatch, part):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    _tries(monkeypatch, 2)
+    large["rejected"].add(part)
+    _sweep(client, goal)
+    assert _link(ref)["held_kind"] == "size"
+
+    large["rejected"].clear()
+    assert ref in _sweep(client, goal)["split"]
+
+    assert [issue.title for issue in tracker.created] == PARTS and len(large["drafted"]) == 1
+    link = _link(ref)
+    assert link["split_into"] == [issue.ref for issue in tracker.created] and link["held_kind"] == "split"
+    assert [(r["outcome"], r["try"]) for r in ledger.read(ref=ref)] == [("done", 2), ("failed", 1)], "the newest first"
+    assert ref not in _asked(client)
+
+
+@pytest.mark.parametrize("part", ["One", "Two"])
+def test_a_persons_split_files_only_the_parts_that_are_missing_as_they_left_them(world, large, part):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    large["rejected"].add(part)
+    _sweep(client, goal)
+    before = [issue.ref for issue in tracker.created]
+    at = f"/v1/goals/{goal['id']}/issues"
+
+    drafts = client.post(f"{at}/split-drafts", json={"ref": ref}, headers=OPERATOR).json()["drafts"]
+
+    assert [draft["title"] for draft in drafts] == PARTS[len(before) :] and len(large["drafted"]) == 1, "none paid for"
+
+    # The tracker still does not accept it: the person reads why, and the issue waits as before.
+    refused = client.post(f"{at}/split", json={"ref": ref, "issues": drafts}, headers=OPERATOR)
+    assert refused.status_code == 502, refused.text
+    assert refused.json()["detail"] == (
+        f"Muxxy could not file every part of {ref}: {NOT_ACCEPTED}. Press Split again, or Run as one task"
+    )
+    assert _link(ref)["held_reason"] == _waits(NOT_ACCEPTED, before) and ref in _asked(client)
+    assert len(ledger.read(ref=ref)) == 1, "a person's Split is no try of Muxxy's"
+
+    # They change the part it does not accept. A second press while its parts are being filed finds it claimed.
+    drafts[0]["title"] = "Another name"
+    pressed, claimed = _link(ref), []
+
+    async def again(title: str) -> None:
+        claimed.append(taking_in._claim_rest(goal["id"], pressed, events))
+
+    large["during"] = again
+    split = client.post(f"{at}/split", json={"ref": ref, "issues": drafts}, headers=OPERATOR)
+
+    assert split.status_code == 201, split.text
+    assert claimed == [False] * len(drafts)
+    titles = [*PARTS[: len(before)], "Another name", *PARTS[len(before) + 1 :]]
+    assert [issue.title for issue in tracker.created] == titles
+    created = [issue.ref for issue in tracker.created]
+    assert split.json()["created"] == created[len(before) :] and _link(ref)["split_into"] == created
+    assert f"Depends on: {splits.short(created[0])}, {splits.short(created[1])}" in tracker.created[-1].body
+    assert ref not in _asked(client) and _shown(client, goal)[ref]["held_buttons"] == []
+    _sweep(client, goal)
+    assert len(tracker.created) == 3, "nothing is filed twice"
+    assert len(ledger.read(ref=ref)) == 1, "a person's Split is no try of Muxxy's, done or not"
+
+
+def test_a_part_a_person_leaves_incomplete_is_not_filed_and_the_issue_waits_as_before(world, large):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    large["rejected"].add("Two")
+    _sweep(client, goal)
+    sent, waits = list(large["sent"]), _link(ref)["held_reason"]
+
+    left = {"ref": ref, "issues": [{"title": "Two", "body": "Do it."}]}
+    refused = client.post(f"/v1/goals/{goal['id']}/issues/split", json=left, headers=OPERATOR)
+
+    assert refused.status_code == 422 and "Two: needs" in refused.json()["detail"]
+    assert large["sent"] == sent and (_link(ref)["held_kind"], _link(ref)["held_reason"]) == ("size", waits)
+
+
+@pytest.mark.parametrize("stands", ["filed just now", "waiting", "done"])
+def test_run_as_one_task_takes_back_the_parts_that_were_filed(world, large, unplanned, stands):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    large["rejected"].add("Two")
+    _sweep(client, goal)
+    [first] = _link(ref)["split_into"]
+    closed: list[str] = []
+
+    async def close_unplanned(part: str) -> bool:
+        closed.append(part)
+        tracker.issues[part].state = "closed"
+        return True
+
+    tracker.close_unplanned = close_unplanned
+    done = stands == "done"
+    if stands != "filed just now":
+        _sweep(client, goal)
+        assert _link(first)["goal_id"] == goal["id"]
+    if done:
+        tracker.issues[first].state = "closed"
+        _sweep(client, goal)
+        assert _link(first)["state"] == "closed"
+        assert _link(ref)["state"] == "open", "its parts are not all filed, so it is not done with them"
+
+    ran = client.post(f"/v1/goals/{goal['id']}/issues/run-anyway", json={"ref": ref}, headers=OPERATOR)
+
+    assert ran.status_code == 200, ran.text
+    assert closed == ([] if done else [first]), "its work is not done twice"
+    assert _payloads(events, "issue_released")[-1]["ref"] == ref
+    unplanned.discard(ref)
+    _sweep(client, goal)
+    task = _task(tasks, ref)
+    assert task is not None and task["complexity"] == "high" and _link(ref)["split_into"] is None
+    assert (splits.short(first) in task["description"]) is done, "its brief names the work done already"
+    part = _task(tasks, first)
+    assert len(tracker.created) == 1 and (part is None or done or part["status"] == "canceled")
+
+
+def test_a_set_aside_issue_with_parts_that_were_filed_takes_them_back_as_it_runs(world, every_level, large, unplanned):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    changed = client.patch(f"/v1/goals/{goal['id']}", json={"autonomy": "yolo"}, headers=OPERATOR)
+    assert changed.status_code == 200, changed.text
+    large["rejected"].add("Two")
+    _sweep(client, goal)
+    [first] = _link(ref)["split_into"]
+    assert _link(ref)["set_aside"]
+    taken: list[str] = []
+
+    async def close_unplanned(part: str) -> bool:
+        taken.append(part)
+        return True
+
+    tracker.close_unplanned = close_unplanned
+
+    tried = client.post(f"/v1/goals/{goal['id']}/set-aside/retry", json={"ref": ref}, headers=OPERATOR)
+
+    assert tried.status_code == 200, tried.text
+    assert taken == [first] and _link(ref)["run_anyway"] and _link(ref)["split_into"] is None
+
+
+def test_a_changed_text_is_split_anew_when_no_part_of_the_split_before_was_filed(world, large, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    large["rejected"].add("One")
+    _sweep(client, goal)
+    at = f"/v1/goals/{goal['id']}/issues/split-drafts"
+
+    # A person who splits it now gets a split of what it says now.
+    tracker.issues[ref].body += "\n\nOnly the sizing card."
+    client.post(at, json={"ref": ref}, headers=OPERATOR)
+    assert ["Only the sizing card." in issue.body for issue in large["drafted"]] == [False, True]
+    # So do they once a sweep has sized its new words, which Muxxy has no try left to split.
+    _sweep(client, goal)
+    client.post(at, json={"ref": ref}, headers=OPERATOR)
+    assert len(large["drafted"]) == 3 and _link(ref)["held_kind"] == "size"
+
+    # Muxxy's own next try splits the new words too.
+    _tries(monkeypatch, 2)
+    large["rejected"].clear()
+    sizer.answers[ref]["split"] = ["Four", "Five"]
+    tracker.issues[ref].body += "\n\nAnd its test."
+    _sweep(client, goal)
+    assert "And its test." in large["drafted"][-1].body and [i.title for i in tracker.created] == ["Four", "Five"]
+
+
+def test_a_persons_own_split_of_a_changed_text_gets_no_part_of_the_split_before(world, large):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    large["rejected"].add("One")
+    _sweep(client, goal)
+    large["rejected"].clear()
+
+    tracker.issues[ref].body += "\n\nOnly the sizing card."
+    own = [{"title": title, "body": f"Do {title}.\n\n{COMPLETE}"} for title in ("Mine", "Mine too")]
+    split = client.post(f"/v1/goals/{goal['id']}/issues/split", json={"ref": ref, "issues": own}, headers=OPERATOR)
+    assert split.status_code == 201, split.text
+    _sweep(client, goal)
+
+    assert [issue.title for issue in tracker.created] == ["Mine", "Mine too"]
+
+
+@pytest.mark.parametrize("tries", [1, 2], ids=["no try left", "a try left"])
+def test_a_split_stands_as_it_was_made_once_a_part_is_filed_whatever_the_issue_says_then(
+    world,  # noqa: F811
+    large,
+    monkeypatch,
+    tries,
+):
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    _tries(monkeypatch, tries)
+    large["rejected"].add("Two")
+    _sweep(client, goal)
+    large["rejected"].clear()
+
+    tracker.issues[ref].body += "\n\nOnly the sizing card."
+    _sweep(client, goal)
+
+    # Muxxy takes the try it has. With none left the issue asks its owner, who gets the missing parts to change.
+    if tries == 2:
+        assert [issue.title for issue in tracker.created] == PARTS and ref not in _asked(client)
+    else:
+        assert [issue.title for issue in tracker.created] == ["One"] and ref in _asked(client)
+        at = f"/v1/goals/{goal['id']}/issues/split-drafts"
+        drafts = client.post(at, json={"ref": ref}, headers=OPERATOR).json()["drafts"]
+        assert [draft["title"] for draft in drafts] == ["Two", "Three"]
+    assert len(large["drafted"]) == 1
+
+
+def test_a_changed_text_that_fits_one_run_goes_on_to_its_plan(world, large):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+    large["rejected"].add("One")
+    _sweep(client, goal)
+
+    del sizer.answers[ref]
+    tracker.issues[ref].body += "\n\nOnly the sizing card."
+
+    assert _sweep(client, goal)["unplanned"] == [ref] and _link(ref)["held_kind"] == "after_plan"
+
+
+def test_a_split_a_restart_cut_short_is_finished_by_the_next_sweep_and_by_no_other_work_at_once(world, large):  # noqa: F811
+    client, events, tracker, tasks, sizer = world
+    goal, ref = large["goal"], large["ref"]
+
+    async def stop(title: str) -> None:
+        if title == "Two":
+            raise RuntimeError("the planner stopped")
+
+    large["during"] = stop
+    with pytest.raises(RuntimeError):
+        client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert _link(ref)["held_kind"] == "split" and len(_link(ref)["split_into"]) == 1
+
+    async def beside(title: str) -> None:
+        # A sweep that looks while the parts are being filed leaves them to the work that is at it.
+        result = SweepResult(goal["id"])
+        await taking_in.finish(goal, tracker.issues[ref], _link(ref), tracker, events, result)
+        assert result.split == [] and not taking_in._claim_rest(goal["id"], _link(ref), events)
+
+    large["during"] = beside
+    _sweep(client, goal)
+
+    assert [issue.title for issue in tracker.created] == PARTS and len(large["drafted"]) == 1
+    assert _link(ref)["split_into"] == [issue.ref for issue in tracker.created]
+    assert [r["outcome"] for r in ledger.read(ref=ref)] == ["done"]

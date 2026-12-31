@@ -10,6 +10,9 @@ sweep makes it one task, whose brief names the parts done already (splits.with_d
 them. It runs as one whatever its size, and Muxxy does not split it again by itself (split_undone,
 auto_split.py).
 
+Run as one task on an issue whose split is unfinished (splits.unfinished) is the same undo (`run_as_one`): the parts
+filed before one could not be are taken back, so no work is done twice.
+
 The undo is refused (409) while a part is at work, naming that part: taking it back would throw its run or its
 pull request away. The card says the same (splits.undo_offer, served with the goal's issues by board.py).
 """
@@ -82,11 +85,32 @@ def _closed(ref: str, events: Any, who: str) -> None:
     link_changes.record(events, changed, who)
 
 
-async def _part_rows(goal_id: str, parts: list[str], tasks: Any) -> list[dict]:
+async def _linked(goal_id: str, ref: str, writer: Any, events: Any, who: str) -> dict | None:
+    """The link of a part. One filed since the goal last looked has none yet, and gets it here: a part with no link
+    could not be taken from the goal, whose next sweep would take it in."""
+    if link := await asyncio.to_thread(_link, ref):
+        return link
+    with inbound.reading(splits.short(ref), "Try again"):
+        part = await writer.read(ref)
+
+    def save() -> dict | None:
+        changed: list[link_changes.Change] = []
+        with db.session(work.current(), autocommit=True) as conn:
+            store.save_link(
+                conn, ref, goal_id, part.repo, part.state, part.depends_on, title=part.title[:300], changed=changed
+            )
+            link = store.link(conn, ref)
+        link_changes.record(events, changed, who)
+        return link
+
+    return await asyncio.to_thread(save)
+
+
+async def _part_rows(goal_id: str, parts: list[str], writer: Any, tasks: Any, events: Any, who: str) -> list[dict]:
     """Each part the goal still holds, as the Board has it: its link with its task's status and pull request."""
     rows = []
     for ref in parts:
-        link = await asyncio.to_thread(_link, ref)
+        link = await _linked(goal_id, ref, writer, events, who)
         if link is None or link["goal_id"] != goal_id or link.get("dropped"):
             continue
         task: dict = {}
@@ -126,7 +150,8 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
                 f"{ref} has a task of its own, {own['id']}, which is {own['status']}, and an issue has one task.",
                 "Its parts run in its place. To do their work as one, open a new issue for it.",
             )
-    rows = await _part_rows(goal_id, parts, tasks)
+    writer = goal_tracker(tracker, goal)
+    rows = await _part_rows(goal_id, parts, writer, tasks, events, who)
     stands = {row["ref"]: splits.part_stands(row) for row in rows}
     if busy := [r for r, stand in stands.items() if stand == "at_work"]:
         # The full ref, as every route's errors name an issue: the answer's scrubber keeps it whole.
@@ -135,7 +160,7 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         raise errors.NotNow(f"{nested[0]} was split too.", "Undo its split first.")
     back = [row for row in rows if stands[row["ref"]] == "back"]
     done = [{"ref": row["ref"], "title": row.get("title")} for row in rows if stands[row["ref"]] == "done"]
-    if not back:
+    if not back and not splits.unfinished(link):
         raise errors.NotNow(f"every part of {ref} is done.", "It closes by itself, so nothing is left to undo.")
     # A part's task that waits to start is canceled first: one left would start after its issue left the goal.
     for row in back:
@@ -152,7 +177,6 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         actor=who,
         tags={"goal_id": goal_id},
     )
-    writer = goal_tracker(tracker, goal)
     refused: list[str] = []
     said = splits.taken_back(ref)
     for row in back:
@@ -175,6 +199,32 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         # One goal's issue in its tracker: that goal's work, so Muxxy Health counts it as work, not a defect.
         log.warning("could not tell %s its split was undone: %s", ref, err, extra={"problem": "work"})
     return {"ref": ref, "taken_back": taken, "done": [d["ref"] for d in done], "errors": refused}
+
+
+async def run_as_one(
+    goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, who: str, read: str | None = None
+) -> None:
+    """A person lets a held issue run whatever its size and gaps, recorded as `issue_released`. READ: as
+    store.run_anyway says. One held with some parts of an unfinished split takes them back first (`undo`)."""
+    goal_id, ref = goal["id"], link["ref"]
+
+    def release() -> None:
+        with db.session(work.current(), autocommit=True) as conn:
+            store.run_anyway(conn, goal_id, ref, read)
+
+    if splits.unfinished(link):
+        undone = await undo(goal, link, tracker, tasks, events, who)
+        for left in undone["errors"]:
+            # Most often the tracker did not take the close. The part has left the goal, so nothing works on it.
+            log.warning("%s runs as one task, and a part of it is open: %s", ref, left, extra={"problem": "outside"})
+    else:
+        await asyncio.to_thread(release)
+    events.emit(
+        "issue_released",
+        {"ref": ref, "goal_id": goal_id, "held_reason": link["held_reason"]},
+        actor=who,
+        tags={"goal_id": goal_id},
+    )
 
 
 def register(

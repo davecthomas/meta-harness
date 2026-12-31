@@ -1240,7 +1240,8 @@ async def _size(
         # One issue the sizer fails on goes on with the size it had; the sweep goes on to the next. A try within the
         # wait after one that failed paid for nothing, and is not logged again.
         if err.paid:
-            log.warning("could not size %s: %s", issue.ref, err.reason, extra={"problem": "outside"})
+            # The record carries the error, so System health reads from it whether Muxxy or another system failed.
+            log.warning("could not size %s: %s", issue.ref, err.reason, exc_info=err, extra={"problem": "outside"})
         if size:
             return size, recorded
         # Its approved plan already judged what one task can do: the issue runs unsized.

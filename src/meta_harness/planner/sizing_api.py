@@ -22,7 +22,9 @@ goal) even when GitHub refuses an issue partway: what was created is the
 split. So later sweeps keep that reason, and an issue split once is
 not split again (409); Run anyway still makes it a task. While a split is
 creating its issues (split_into is empty), Run anyway is refused (409) until
-the split ends.
+the split ends. An issue whose own split Muxxy could not finish filing is the
+exception (taking_in.py): its split gives and files the parts that are missing,
+and Run anyway takes back the ones it has (undo_split.py).
 
 Registered by the planner service's create_app, which hands over what the routes share with the rest.
 """
@@ -49,6 +51,7 @@ from meta_harness.planner import (
     sizing,
     splits,
     store,
+    taking_in,
     undo_split,
 )
 from meta_harness.supervisor import failures
@@ -177,11 +180,10 @@ def register(
             )
         return goal, link, link["task_id"]
 
-    async def to_split(goal_id: str, ref: str) -> tuple[dict, dict, str | None]:
+    async def to_split(goal_id: str, ref: str) -> tuple[dict, dict, str | None, Any]:
         """outgrown(), then still_open(): the issue may be split, and the tracker still has it open."""
         goal, link, failed_task = await asyncio.to_thread(outgrown, goal_id, ref)
-        await still_open(ref)
-        return goal, link, failed_task
+        return goal, link, failed_task, await still_open(ref)
 
     def sweep_if_active(goal: dict) -> None:
         if goal["status"] == "active":
@@ -197,29 +199,22 @@ def register(
         read = copies.text_hash(issue.title, issue.body)
         if not any(link.get(key) for key in ready.SETTLED):
             await ready.move_in(goal_tracker(tracker, goal), ref)
-
-        def release() -> dict:
-            with db.session(autocommit=True) as conn:
-                return store.run_anyway(conn, goal_id, ref, read)
-
-        was = await asyncio.to_thread(release)
-        events.emit(
-            "issue_released",
-            {"ref": ref, "goal_id": goal_id, "held_reason": was["held_reason"]},
-            actor=who,
-            tags={"goal_id": goal_id},
-        )
+        await undo_split.run_as_one(goal, link, tracker, tasks, events, who, read)
         sweep_if_active(goal)
         return {"goal_id": goal_id, "ref": ref, "run_anyway": True}
 
     @app.post("/v1/goals/{goal_id}/issues/split", status_code=201, openapi_extra=spoken.route(SPLIT_UNSPOKEN))
     async def split(goal_id: str, body: SplitIn, who: str = Depends(operator)) -> dict:
         """Create the smaller issues a held one splits into, each a complete issue with the goal's label. An issue
-        whose failed task outgrew one run is split the same way, and its task closes once the parts exist."""
+        whose failed task outgrew one run is split the same way, and its task closes once the parts exist. One whose
+        parts Muxxy could not file gets the ones that are missing."""
         ref = await issue_words.ref_of(goal_id, body.ref, body.words)
-        goal, link, failed_task = await to_split(goal_id, ref)
+        goal, link, failed_task, issue = await to_split(goal_id, ref)
         parts = [(i.title, i.body) for i in body.issues]
-        created = await split_issue(goal, link, parts, tracker, events, who, failed_task)
+        if await taking_in.unfiled(goal, issue, link):
+            created = await taking_in.split_on(goal, issue, link, parts, goal_tracker(tracker, goal), events, who)
+        else:
+            created = await split_issue(goal, link, parts, tracker, events, who, failed_task)
         if failed_task:
             await close_replaced(tasks, goal_id, ref, failed_task, created)
         sweep_if_active(goal)
@@ -228,10 +223,13 @@ def register(
     @app.post("/v1/goals/{goal_id}/issues/split-drafts", openapi_extra=spoken.route(SPLIT_DRAFTS_SPOKEN))
     @spend.records("split_drafted")
     async def split_drafts(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
-        """The parts of a held issue as a model drafts them, each a complete issue to edit before splitting.
+        """The parts of a held issue as a model drafts them, each a complete issue to edit before splitting. For one
+        whose parts Muxxy could not file, the ones that are missing, with no model call.
         502 when the issue cannot be read or the model cannot draft them, saying what to do."""
         ref = await issue_words.ref_of(goal_id, body.ref, body.words)
-        goal, link, _ = await to_split(goal_id, ref)
+        goal, link, _, now = await to_split(goal_id, ref)
+        if left := await taking_in.unfiled(goal, now, link):
+            return {"ref": ref, "drafts": left}
         with inbound.reading(ref, "Try Split again"):
             issue = await goal_tracker(tracker, goal).read(ref)
             titles = list(((link.get("sizing") or {}).get("split")) or [])
