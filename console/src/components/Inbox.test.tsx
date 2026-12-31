@@ -358,7 +358,7 @@ test("a need to send a health problem to the self-healing goal carries its butto
   show();
 
   fireEvent.click(await screen.findByRole("button", { name: "Needs you, 1 items" }));
-  expect((await screen.findByRole("link", { name: "the sweep stopped" })).getAttribute("href"), "the problem's own card").toBe("/sysadmin/health?q=sig-1&view=all");
+  expect((await screen.findByRole("link", { name: "Send to the self-healing goal: the sweep stopped" })).getAttribute("href"), "the problem's own card").toBe("/sysadmin/health?q=sig-1&view=all");
   const before = reads;
   fireEvent.click(await screen.findByRole("button", { name: "Send to the self-healing goal" }));
 
