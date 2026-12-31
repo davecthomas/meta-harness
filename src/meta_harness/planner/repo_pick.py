@@ -7,7 +7,8 @@ the goal needs, and gives each with a reason. `plan_one` (service.py) saves them
 `repo_reasons`, then plans as it does for any goal: every reader of a goal's repos finds them there.
 
 The repos offered are those `reach.offered` lists for the goal's owner with write access, most recently pushed
-first, at most `max_repos`. The model's names are checked against that list, so a repo it made up is dropped.
+first, at most `max_repos`. A model that names a repo outside that list is asked again with what was wrong
+(`_only_listed`). When its last answer still names one, the listed repos of that answer are kept and the rest dropped.
 Its reasons go through the writing pass as the plan's summary does. A saved goal also keeps the repos its picked
 issues are in, first, whatever the model names: the store lets go of a picked issue outside the goal's repos. An
 answer with no repo is `{}`, so the goal's owner is asked to choose (actions.py `no_repo_found`) and the model is
@@ -28,6 +29,7 @@ Settings: config/planner.json's repo_pick (engine, model, max_response_tokens, m
 
 import asyncio
 import json
+from collections.abc import Callable
 from functools import cache
 from typing import Any
 
@@ -104,6 +106,24 @@ def check_settings() -> None:
         value = config.get(key)
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise RuntimeError(f"{PLANNER_CONFIG_PATH.name}: repo_pick.{key} must be a positive whole number")
+
+
+def _only_listed(listed: set[str], named: Callable[[dict[str, Any]], list[str]]) -> ai.Check:
+    """The check (ai.Check) of an answer that names repos: each must be one the model was offered. Without it, a
+    misspelled name reads as "no repo fits". An answer that names none passes, since that is what it says.
+
+    listed: the names offered. named: reads the names an answer gives."""
+
+    def unusable(data: dict[str, Any]) -> str | None:
+        odd = [f'"{name[:100]}"' for name in dict.fromkeys(named(data)) if name not in listed]
+        if not odd:
+            return None
+        return (
+            f"The list has no repo named {' or '.join(odd)}. "
+            "Name a repo exactly as listed, or leave it out when none fits."
+        )
+
+    return unusable
 
 
 async def _offered(goal: dict[str, Any], most: int, held: list[str]) -> list[dict[str, Any]]:
@@ -185,7 +205,13 @@ async def pick(goal: dict[str, Any], spec_text: str | None = None, request: work
             ),
             SCHEMA,
             max_tokens=int(config["max_response_tokens"]),
+            check=_only_listed(
+                listed, lambda data: [str(item.get("name") or "").strip() for item in data.get("repos") or []]
+            ),
         )
+    except ai.UnusableAnswer as err:
+        # Each answer named a repo that is not listed. The listed ones in the last answer still count.
+        answer = err.answer
     except errors.MuxxyError as err:
         raise planning.PlanError(f"the repos for {named} could not be picked: {err}") from err
     chosen: dict[str, str] = {}
@@ -248,8 +274,8 @@ def _earlier(goal: dict[str, Any], ref: str, listed: set[str]) -> list[dict[str,
 
 async def place(goal: dict[str, Any], issue: Issue, repos: list[dict[str, Any]]) -> tuple[str, str] | None:
     """The one repo of `repos` the issue's work is done in, with a reason; None when the model named none of
-    them. `repos` are the ones the goal's owner can push to, as the code host lists them; the most recently
-    pushed `max_repos` are offered.
+    them, or still names another when its asks run out. `repos` are the ones the goal's owner can push to, as the
+    code host lists them; the most recently pushed `max_repos` are offered.
 
     Raises:
         planning.PlanError: The model call failed.
@@ -286,7 +312,10 @@ async def place(goal: dict[str, Any], issue: Issue, repos: list[dict[str, Any]])
             ),
             PLACE_SCHEMA,
             max_tokens=int(config["max_response_tokens"]),
+            check=_only_listed(listed, lambda data: [name] if (name := str(data.get("repo") or "").strip()) else []),
         )
+    except ai.UnusableAnswer:
+        return None
     except errors.MuxxyError as err:
         raise planning.PlanError(
             f"the repo for {issue.ref} could not be picked: {err}. The watch picks it again at its next look"

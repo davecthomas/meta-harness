@@ -1,8 +1,9 @@
 """What each planner feature does with a finished answer it cannot use: its check goes with its model call (ai.ask), so
 the model is asked again with what was wrong, and the feature fails only once the asks run out.
 
-The model is a mock HTTP Gateway. What `ai.ask` does with a check is in tests/test_ai.py, and an update's check in
-tests/planner/test_updates.py, since its goal gets an update whatever the model says.
+The model is a mock HTTP Gateway. What `ai.ask` does with a check is in tests/test_ai.py. Two features go on with the
+last answer when the asks run out, so their checks are tested with them: an update in tests/planner/test_updates.py, and
+the pick of a repo in tests/planner/test_repo_pick.py.
 """
 
 import json

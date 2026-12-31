@@ -2041,8 +2041,9 @@ A goal with no repos cannot be planned. Before `plan_one` (`planner/service.py`)
 (`planner/repo_pick.py`) asks one model, under the job `write`, which of the owner's writable repos the goal
 needs. The model reads the goal's title, statement and specification text, and each repo's name, description,
 language and last push, as data. The repos are those `reach.offered` lists for the owner with `write` access,
-most recently pushed first, at most `repo_pick.max_repos` of `config/planner.json`. A name not in that list is
-dropped, and each reason goes through `outbound.plain`.
+most recently pushed first, at most `repo_pick.max_repos` of `config/planner.json`. When the model names a repo that
+is not in that list, `ai.ask` asks it again and says which name is not there. If its last answer still has such a name,
+Muxxy drops the name and keeps the listed repos of that answer. Each reason goes through `outbound.plain`.
 
 The save takes every pick for a Muxxy dev's goal. When its picked issues are in Muxxy's own repo, the goal gets that
 repo and `repo_pick.pick` asks no model. When they are in another repo, the model never sees Muxxy's. When they are in
@@ -2287,7 +2288,9 @@ a goal that is not paused a look:
    earlier issues of the same tracker project did their work (`store.repos_of_earlier`): each repo with how many
    of them became a task there and the titles of the latest. Earlier issues weigh more than a repo's name or
    description, which alone sent issues to the wrong repo. The repo and its reason are kept on the link
-   (`issue_link.repo`, `issue_link.repo_reason`). No pick, or a named repo the owner cannot push to, joins the
+   (`issue_link.repo`, `issue_link.repo_reason`). When the model names a repo it was not offered, `ai.ask` asks it
+   again, as for a goal's repos ([Picking repos](#picking-repos)). If its last answer still names one, there is no pick.
+   No pick, or a named repo the owner cannot push to, joins the
    goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the limit is
    left alone. A repo a Muxxy dev's goal cannot add beside the ones it has (`muxxy_devs.apart`) is not offered to
    the model. The watch holds an
