@@ -134,10 +134,18 @@ def plan_reason(parts: int, why: str = "") -> str:
     return f"{said}: {why}" if why else said
 
 
+def unfinished(link: dict) -> bool:
+    """Whether some of the issue's parts are filed and another could not be: it is held for its size with the parts it
+    has, until a Split files the rest or it runs as one (taking_in.py)."""
+    return bool(link.get("split_into")) and link.get("held_kind") == "size"
+
+
 def was_split(link: dict) -> bool:
     """Whether the plan or the operator already split the issue, so nothing is left to choose about its split."""
     from meta_harness.supervisor import failures
 
+    if unfinished(link):
+        return False
     return bool(link.get("split_into")) or failures.hold_of(link) in ("split", "by_plan")
 
 
@@ -288,8 +296,8 @@ def is_part(body: str) -> bool:
 
 
 def is_replaced(link: dict) -> bool:
-    """Whether the issue was split and its parts run in its place (not run anyway as one)."""
-    return bool(link.get("split_into")) and not link.get("run_anyway")
+    """Whether the issue was split and its parts run in its place (not run anyway as one, with every part filed)."""
+    return bool(link.get("split_into")) and not link.get("run_anyway") and not unfinished(link)
 
 
 def replaced_done(link: dict, by_ref: dict[str, dict]) -> bool:
@@ -377,8 +385,10 @@ def taken_back(original: str) -> str:
 
 
 def undone(back: list[str], done: list[str]) -> str:
-    """The comment the original gets once its split is undone: the parts it took back, and the ones done."""
-    said = f"Undid the split: this issue takes back {_names(back)} and does their work as one task."
+    """The comment the original gets once its split is undone: the parts it took back, and the ones done. BACK is empty
+    for an unfinished split whose filed parts are all done."""
+    does = f"takes back {_names(back)} and does their work" if back else "does the rest of its work"
+    said = f"Undid the split: this issue {does} as one task."
     if done:
         said += (
             f" {_names(done)} {'is' if len(done) == 1 else 'are'} done already, and its task leaves that work as it is."

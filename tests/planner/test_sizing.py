@@ -3,6 +3,7 @@
 
 import dataclasses
 import json
+import logging
 import uuid
 
 import httpx
@@ -11,11 +12,11 @@ from meta_harness import ai, code_hosts
 from meta_harness import retrying
 import pytest
 
-from meta_harness import db
+from meta_harness import db, errors
 from fastapi.testclient import TestClient
 
 from meta_harness.config import kinds
-from meta_harness.planner import copies, needs, progress, sizing, splits
+from meta_harness.planner import copies, issue_builder, needs, progress, sizing, splits
 from meta_harness.planner.service import create_app
 from meta_harness.planner.sizing import size_issue  # as it is, before conftest.py turns it off with no gateway
 from meta_harness.planner.tracker import Issue
@@ -371,16 +372,20 @@ def test_a_strict_goal_runs_an_issue_whose_checks_the_model_doubts_with_the_doub
     assert _payloads(events, "issue_sized")[-1]["missing"] == []
 
 
-def test_a_planned_goals_issue_the_sizer_cannot_size_runs_unsized(world):
+def test_a_planned_goals_issue_the_sizer_cannot_size_runs_unsized(world, caplog):
     # Its approved plan already judged what one task can do: a sizer that fails does not hold its work.
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
     sizer.fail = True
     ref = tracker.add(REPO, _number(), body=f"Fix it.\n\n{CHECKS}", labels=[goal["label"]])
 
-    swept = _sweep(client, goal)
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
+        swept = _sweep(client, goal)
 
     assert _task(tasks, ref) is not None and swept["errors"] == []
+    # System health reads whose failure it is from the error the record carries.
+    [said] = [r for r in caplog.records if r.getMessage().startswith(f"could not size {ref}: ")]
+    assert isinstance(errors.carried(said), issue_builder.Incomplete)
 
 
 def test_an_issue_is_run_unsized_when_sizing_is_off(world):

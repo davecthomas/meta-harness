@@ -379,7 +379,7 @@ def facts(
                 "set_aside": link.get("set_aside") if link["state"] == "open" else None,
                 "refused": link.get("refused_reason"),
                 "waits_on": store.waits_of(link.get("depends_on") or [], link),
-                "replaced_by": link.get("split_into") or None,
+                "replaced_by": None if splits.unfinished(link) else link.get("split_into") or None,
             }
         )
     return {
