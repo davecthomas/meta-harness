@@ -76,10 +76,12 @@ def test_a_merge_names_only_what_merged_and_links_all_four_records(monkeypatch: 
     assert merge == {
         "id": "e2",
         "at": NOW.isoformat(),
+        "action": "merged",
         "line": [PR, " merged."],
         "context": [TASK, " · ", ISSUE, " · ", GOAL],
     }
     assert pickup["line"] == ["Muxxy picked up ", ISSUE, "."]
+    assert pickup["action"] == "issue_added"
     assert pickup["context"] == [TASK, " · ", GOAL]
     session.assert_called_once_with()
     tasks.assert_called_once_with(conn, None, None, None, 1, ids=["t"])
@@ -100,6 +102,7 @@ def test_show_earlier_orders_by_time_across_pages_and_keeps_each_event_once(
     ]
     answer = feed.activity(reader, 3, NOW)
     assert [item["id"] for item in answer["items"]] == ["e1", "e3", "e2"]
+    assert [item["action"] for item in answer["items"]] == ["goal_met", "watch", "watch_stopped"]
     assert not answer["more"]
     assert answer["items"][0]["line"] == ["Goal met: ", GOAL, "."]
     assert answer["items"][1]["line"] == ["Muxxy resumed watching for new issues in ", GOAL, "."]
@@ -162,6 +165,7 @@ def test_starts_and_stops_exclude_unchanged_status_checks_and_model_calls(record
         ]
     }
     stopped, started = feed.activity(reader, 20, NOW)["items"]
+    assert (started["action"], stopped["action"]) == ("run", "failed")
     assert started["line"] == ["Task ", TASK, " started."]
     assert stopped["line"] == ["Task ", TASK, " failed."]
     requested = set(reader.read.call_args.kwargs["event_type"].split(","))
@@ -236,8 +240,9 @@ def test_route_requires_operator_and_serves_increasing_prefixes_up_to_5000(recor
         client.headers["Authorization"] = "Bearer operator"
         first = client.get(path).json()
         earlier = client.get(path, params={"limit": 5000}).json()
-        assert len(first["items"]) == 20 and first["more"]
+        assert len(first["items"]) == 10 and first["more"]
         assert len(earlier["items"]) == 21 and not earlier["more"]
-        assert earlier["items"][:20] == first["items"]
+        assert earlier["items"][:10] == first["items"]
+        assert first["items"][0]["id"] == "e21" and first["items"][-1]["id"] == "e12"
         assert client.get(path, params={"limit": 0}).status_code == 422
         assert client.get(path, params={"limit": 5001}).status_code == 422

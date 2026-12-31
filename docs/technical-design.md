@@ -3273,10 +3273,11 @@ the same buttons. Open goals uses the paged goal list and the standing each goal
 watch with no work left or blocker says "Watching for new issues" (`planner/goal_standing.py`). Task spend
 today is the UTC day's total in USD from `GET /v1/overview/spend-today`, independent of the history window.
 
-`GET /v1/overview/activity` (`planner/overview_activity.py`) returns the newest changes the reader can see
-in the last 24 hours. The planner supplies the words and links to each goal, task, PR and issue. An issue
-without a tracker URL opens on the goal's Work tab by its full ref. Show earlier activity requests a longer
-list. The store replaces the list on changes, on reconnect and once a minute as older work leaves the window.
+The Overview asks `GET /v1/overview/activity` (`planner/overview_activity.py`) for the 10 newest changes the
+reader can see in the last 24 hours. The planner supplies the action, words and links to each goal, task, PR
+and issue. An issue without a tracker URL opens on the goal's Work tab by its full ref. Activity uses the
+Board's icons for shared actions and remembers whether the reader folded it. The store replaces the list
+on changes, on reconnect and once a minute as older work leaves the window.
 No history entry decides what needs a person now.
 
 Opening the Overview requests no report or narrative. Only older clients ask for reports, and the sweep
@@ -5593,7 +5594,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -6228,8 +6229,10 @@ both raises an error.
   The sysadmin's Overview asks the same route for `?window=24h`. `planner/active_users.py` uses the same
   work rule with exact times, not daily buckets. For each active account it gives the latest work, goals
   and PRs open now, and PRs Muxxy created during the window. The run service records the host's original
-  creation time once per PR. Publishing to an existing PR does not prove creation. Missing evidence gives
-  an unknown count. The planner sends `user_activity_changed` to sysadmins without any names or work IDs.
+  creation time once per PR. Publishing to an existing PR does not prove creation. `planner/pull_history.py`
+  checks recent PRs with missing records, including closed PRs, against GitHub's creation time and the opening
+  task in the description. The summary lists unverified PRs separately from confirmed counts.
+  The planner sends `user_activity_changed` to sysadmins without any names or work IDs.
   It prompts a new read, as does the store's one-minute clock.
 
   The tab draws the picked figure with `SeriesChart`. All users, the

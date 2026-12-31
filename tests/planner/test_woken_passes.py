@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from meta_harness import passes
 from meta_harness.events import following
 from meta_harness.events.following import Follower
-from meta_harness.planner import former_devs, label_watch
+from meta_harness.planner import former_devs, label_watch, pull_history
 from meta_harness.planner.service import create_app
 from meta_harness.trackers import accounts
 
@@ -40,7 +40,7 @@ class Log(Events):
 @pytest.fixture
 def turns(monkeypatch) -> dict[str, int]:
     """How many times each woken pass did its work, whose own work these tests do not look at."""
-    found = dict.fromkeys(WOKEN, 0)
+    found = dict.fromkeys(WOKEN | {"PR history"}, 0)
 
     def counted(name: str) -> Any:
         async def turn(*args: Any) -> None:
@@ -51,6 +51,7 @@ def turns(monkeypatch) -> dict[str, int]:
     monkeypatch.setattr(former_devs, "turn", counted(former_devs.NAME))
     monkeypatch.setattr(label_watch, "turn", counted("label watch"))
     monkeypatch.setattr(accounts, "turn", counted("tracker sign-in check"))
+    monkeypatch.setattr(pull_history, "turn", counted("PR history"))
     return found
 
 
@@ -66,7 +67,7 @@ def client(migrated, registry, turns, monkeypatch, log) -> Iterator[TestClient]:
     every = passes.every
 
     def only_the_woken(name: str, *args: Any, **kwargs: Any) -> Any:
-        return every(name, *args, **kwargs) if name in WOKEN or name == "user activity" else None
+        return every(name, *args, **kwargs) if name in turns or name == "user activity" else None
 
     monkeypatch.setattr(passes, "every", only_the_woken)
     _people((ROOT, "admin", False, "active"), (PAT, "user", True, "active"))
@@ -89,6 +90,12 @@ def client(migrated, registry, turns, monkeypatch, log) -> Iterator[TestClient]:
 
 def _by_event() -> dict[str, int]:
     return {name: passes.status(name).by_event for name in WOKEN}
+
+
+def test_the_planner_checks_pr_history_at_startup_without_a_page_view(
+    client: TestClient, turns: dict[str, int]
+) -> None:
+    assert turns["PR history"] == 1
 
 
 def test_a_role_taken_away_wakes_the_pass_that_ends_a_former_muxxy_devs_work(client, turns):

@@ -11,7 +11,7 @@ from meta_harness.costs import model_source
 from meta_harness.planner import activity, goal_types, user_activity as usage
 
 # An opening is evidence a PR existed, not evidence of when Muxxy created it.
-PULL_EVENTS = (usage.CREATION, "pull_request_opened", *activity.END_TYPES)
+PULL_EVENTS = (usage.CREATION, "pull_request_opened", "pull_request_summary", *activity.END_TYPES)
 RECENT = ",".join((*usage.GOAL_EVENTS, *PULL_EVENTS, *model_source.TASK_COSTS))
 Call = tuple[str | None, str | None, str | None, datetime]
 
@@ -45,8 +45,8 @@ class Account:
     goals: int
     created: set[str] = field(default_factory=set)
     opened: set[str] = field(default_factory=set)
-    missing_creation: bool = False
-    missing_state: bool = False
+    missing_creation: set[str] = field(default_factory=set)
+    missing_state: set[str] = field(default_factory=set)
 
 
 def accounts(
@@ -98,50 +98,70 @@ def _older(events: list[dict], since: datetime) -> bool:
     return False
 
 
-def count_pulls(people: dict[str, Account], tasks: list[dict], history: dict[str, list[dict]], since: datetime) -> None:
-    """Count current PRs and check for missing creation facts, including PRs a task no longer holds.
+@dataclass
+class Pull:
+    """One PR across tasks. Only tasks in the PR's repo may look up its opening."""
 
-    Tasks can share a PR, so a creation or an end recorded on one applies to every copy. A goal that adopted
-    someone else's PR did not create it.
-    """
-    known = {key for account in people.values() for key in account.created}
-    candidates: dict[str, set[str]] = defaultdict(set)
-    detached: dict[str, set[str]] = defaultdict(set)
-    ended: set[str] = set()
+    held: set[str] = field(default_factory=set)
+    detached: set[str] = field(default_factory=set)
+    candidates: dict[str, str] = field(default_factory=dict)
+    ended: bool = False
+    known: bool = False
+
+
+def pull_records(tasks: list[dict], history: dict[str, list[dict]], since: datetime) -> dict[str, Pull]:
+    """Find the same gaps for the summary and the background check, even after a task changed PRs."""
+    records: dict[str, Pull] = defaultdict(Pull)
     for task in tasks:
         who = task["who"]
         current = code_hosts.pull_key(task["pr_url"] or "")
         for key, events in _by_pull(task, history.get(task["id"], [])).items():
-            held = bool(current and key == current)
+            pull = records[key or f"?{task['id']}"]
+            held = bool(key and key == current)
             older = (held and task["updated_at"] < since) or _older(events, since)
-            if key and older:
-                known.add(key)
-            elif not goal_types.adopts(task):
-                candidates[who].add(key)
+            if not goal_types.adopts(task):
+                pull.candidates[task["id"]] = who
             if not key:
-                people[who].missing_state = True
+                pull.detached.add(who)
                 continue
+            if older or any(e["event_type"] == usage.CREATION and usage.creation(e)[1] for e in events):
+                pull.known = True
             view = {"pr_url": key, "status": task["status"] if held else None}
             if (held and task.get("outcome")) or activity.pr_state(view, events) in ("merged", "closed"):
-                ended.add(key)
+                pull.ended = True
             elif held:
-                people[who].opened.add(key)
+                pull.held.add(who)
             elif not older:
-                detached[who].add(key)
-    for who, account in people.items():
-        account.opened -= ended
-        account.missing_state |= bool(detached[who] - ended - account.opened)
-        account.missing_creation = bool(candidates[who] - known)
+                pull.detached.add(who)
+    return records
 
 
-def _counts(accounts: Iterable[Account]) -> dict[str, int | None]:
-    """An unknown count makes its total unknown too."""
+def count_pulls(people: dict[str, Account], tasks: list[dict], history: dict[str, list[dict]], since: datetime) -> None:
+    """A creation or an end on one task applies to every copy of the same PR."""
+    known = {key for account in people.values() for key in account.created}
+    for key, pull in pull_records(tasks, history, since).items():
+        if not pull.known and key not in known:
+            for who in pull.candidates.values():
+                people[who].missing_creation.add(key)
+        if not pull.ended:
+            for who in pull.held:
+                people[who].opened.add(key)
+            for who in pull.detached - pull.held:
+                people[who].missing_state.add(key)
+
+
+def _counts(accounts: Iterable[Account]) -> dict[str, int]:
+    """Keep confirmed counts and report gaps separately. Count each PR once in the total."""
     rows = list(accounts)
-    return {
-        "open_goals": sum(a.goals for a in rows),
-        "open_prs": None if any(a.missing_state for a in rows) else len({pr for a in rows for pr in a.opened}),
-        "created_prs": None if any(a.missing_creation for a in rows) else len({pr for a in rows for pr in a.created}),
-    }
+    counts = {"open_goals": sum(a.goals for a in rows)}
+    opened = {pr for a in rows for pr in a.opened}
+    counts["open_prs"] = len(opened)
+    counts["created_prs"] = len({pr for a in rows for pr in a.created})
+    if state := {pr for a in rows for pr in a.missing_state} - opened:
+        counts["unverified_open"] = len(state)
+    if creation := {pr for a in rows for pr in a.missing_creation}:
+        counts["unverified_created"] = len(creation)
+    return counts
 
 
 def answer(since: datetime, people: dict[str, Account]) -> dict[str, Any]:

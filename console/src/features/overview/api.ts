@@ -1,15 +1,21 @@
 import type { Need } from "../goals/needActions";
 import { HEALTH_PACE } from "../admin/api";
-import { listed, query, read, send, shows } from "../../client";
+import { listed, read, send, shows } from "../../client";
 import type { Served } from "../../said";
 import type { InformItem, ServerNeed } from "./needsYou";
 
 // The planner supplies each reference separately. Never guess what a number in the text refers to.
 export type ActivityPart = string | { kind: "goal" | "task" | "issue" | "pr"; id: string; label: string; goal_id?: string };
-interface Entry { id: string; at: string; line: ActivityPart[]; context: ActivityPart[] }
-interface Feed { items: Entry[]; more: boolean }
+interface Entry { id: string; at: string; action: string; line: ActivityPart[]; context: ActivityPart[] }
+interface Feed { items: Entry[] }
 
-export interface WorkCounts { open_goals: number; open_prs: number | null; created_prs: number | null }
+export interface WorkCounts {
+  open_goals: number;
+  open_prs: number | null;
+  created_prs: number | null;
+  unverified_open?: number;
+  unverified_created?: number;
+}
 interface ActiveAccounts {
   since: string;
   count: number;
@@ -79,10 +85,10 @@ export const overviewApi = {
       { method: "POST", body: JSON.stringify({ keys }) },
       { shows: shows(NEEDS, (_marked: { read: number }, now: NeedsServed | null) => (now ? without(now, keys) : null)) },
     ),
-  overviewActivity: (limit: number) =>
-    read<Feed>("/v1/overview/activity" + query({ limit }), {
+  overviewActivity: () =>
+    read<Feed>("/v1/overview/activity?limit=10", {
       on: ["goal", "task", "issue", "plan", "needs"], every: ROLLING,
-    }, (answer: Feed) => ({ items: listed<Entry>(answer, "items"), more: answer.more })),
+    }, (answer: Feed) => ({ items: listed<Entry>(answer, "items") })),
   activeAccounts: () =>
     read<ActiveAccounts>("/v1/sysadmin/users/activity?window=24h", {
       on: ["user_activity"], every: ROLLING,
