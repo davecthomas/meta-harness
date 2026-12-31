@@ -36,6 +36,8 @@ NOT_CHECKED = (
     "the redact stage could not check the text, so it was not posted. Try again; if it keeps failing, read the "
     "service's log for the stage's error"
 )
+# What issue_builder._for_model raises when the check for credentials fails on an issue's own text.
+UNREAD = "Muxxy could not check the text for credentials, so no model read it"
 # The hold of an issue that joined a goal whose owner is asked to plan again (sweep.py).
 PLAN_AGAIN = "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
 
@@ -206,6 +208,35 @@ def test_a_draft_no_answer_satisfied_is_logged_as_muxxys_own_fault_and_never_as_
 
     [record] = [r for r in caplog.records if "could not make" in r.getMessage()]
     assert type(errors.carried(record)) is ai.UnusableAnswer and problems.mark(record) == problems.DEFECT
+
+
+@pytest.mark.parametrize("body", ["Fix the card.\n\nPaths: console", COMPLETE], ids=["completing", "sizing"])
+def test_an_issue_whose_own_text_the_credential_check_fails_on_goes_to_its_plan_and_stops_no_other_issue(
+    world,  # noqa: F811
+    unplanned,
+    drafts,
+    stopped,
+    caplog,
+    body,
+):
+    """The check runs before a model reads the issue. Its failure left `take_in` as it was and ended the goal's whole
+    sweep, on every sweep, so the goal planned none of its new issues."""
+    client, events, tracker, tasks, sizer = world
+    goal = _goal(client)
+    ref = tracker.add(REPO, _number(), body=f"{body}\n\nA line the check fails on.", labels=[goal["label"]])
+    other = tracker.add(REPO, _number(), body=COMPLETE, labels=[goal["label"]])
+    unplanned.update({ref, other})
+    stopped.append("A line the check fails on.")
+
+    with caplog.at_level(logging.WARNING, "meta_harness.planner"):
+        swept = _sweep(client, goal)
+        assert sorted(swept["unplanned"]) == sorted([ref, other]), "both go on to their plan"
+        assert ref not in drafts["asked"] and ref not in sizer.calls, "no model read the text that was not checked"
+        assert _link(other)["size"] == "small", "the goal's other issue is taken in as any is"
+        assert sorted(_sweep(client, goal)["unplanned"]) == sorted([ref, other])
+
+    said = f"could not make {ref} ready as goal {goal['id']} took it in: {UNREAD}"
+    assert _could_not(caplog) == [(said, outbound.Blocked)], "once, while its text is the same"
 
 
 def _wait_over(goal: dict, ref: str) -> None:
