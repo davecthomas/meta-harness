@@ -2146,10 +2146,12 @@ YOLO goal's own decision, writes them to the ticket before it becomes a task (`p
 is the issue builder's (`issue_builder.write_sections`), which Fix with AI and an issue a goal takes in use too:
 `Tracker.add_section` through `outbound.prepare`, as Muxxy's words. Their provenance line names the goal as a comment's
 does (`issue_builder.signed_in`), so the issue never reads as one the goal created. Checks go under `Acceptance checks`,
-or `More acceptance checks` when the ticket has that heading, and paths under `Paths` or `More paths`. A check or path
-the ticket holds already is not written twice (`completing.plan_adds`, which Fix with AI's draft uses too). The issue is
-then sized again so its card updates. A ticket whose task has not ended is left as it is, as Fix with AI leaves it
-(`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.
+or `More acceptance checks` when the ticket has that heading, and paths under `Paths` or `More paths`. Approval writes
+each check and path that Muxxy does not read in the ticket yet (`completing.plan_adds`, which Fix with AI's draft uses
+too). It also writes one that only a sentence names, since Muxxy reads both parts by their exact form. It never writes
+again what Muxxy already reads there, its own earlier sections included, so an approval that resumes adds nothing.
+The issue is then sized again so its card updates. A ticket whose task has not ended is left as it is, as Fix with AI
+leaves it (`IssueInRun`). A ticket the tracker refuses is logged and left as it was: the approval goes on.
 
 **Fix with AI drafts from the repo.** `fix_issue.fix_draft` first offers what the goal's latest plan added to the ticket
 (`plan_view.added`) and the ticket lacks, with no model call. The model drafts only the marked parts that leaves.

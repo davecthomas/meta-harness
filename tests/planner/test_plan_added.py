@@ -3,6 +3,7 @@
 """The checks and Paths a planning run worked out for a kept issue (issue_planned v2): the plan view serves them,
 and approving the plan writes them to the ticket (planner/fix_issue.py Fixer.add_planned)."""
 
+import asyncio
 import dataclasses
 import uuid
 
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db
 from meta_harness.planner import plan_view, plans, store
+from meta_harness.planner.fix_issue import Fixer
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import acceptance_checks, issue_paths
 from meta_harness.run_service import provenance
@@ -112,9 +114,31 @@ def test_approving_writes_the_checks_and_paths_to_the_ticket_and_sizes_it_again(
     assert len(_payloads(events, "issue_sized")) == sized + 1 and sizer.calls[-1] == ref
 
 
-def test_a_ticket_that_has_the_headings_gets_more_sections(world):
+def test_what_a_ticket_names_only_in_a_sentence_is_written_once(world):
     client, events, github, tasks, sizer = world
-    body = "Do it.\n\nPaths: console\n\n## Acceptance checks\n\n- make lint"
+    goal, ref = _goal_with_issue(client, github, "Change src/export.py and run make test.")
+    with db.connect(autocommit=True) as conn:
+        store.add_refs(conn, goal["id"], [(ref, REPO)])
+    fixer = Fixer(github, tasks, events, None)
+    item = {"ref": ref, "checks": ["make test"], "paths": ["src/export.py"]}
+
+    assert asyncio.run(fixer.add_planned(goal, item)) == ["Acceptance checks", "Paths"]
+    assert github.issues[ref].checks == ["make test"] and github.issues[ref].paths == ["src/export.py"]
+    # An approval that resumes reads the sections Muxxy wrote.
+    assert asyncio.run(fixer.add_planned(goal, item)) == []
+    assert len(github.sections) == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Do it.\n\nPaths: console\n\n## Acceptance checks\n\n- make lint",
+        "## Paths\n\nChange tests/planner.\n\n## Acceptance checks\n\nRun make test.",
+    ],
+    ids=["with both parts", "over sentences"],
+)
+def test_a_ticket_that_has_the_headings_gets_more_sections(world, body):
+    client, events, github, tasks, sizer = world
     goal, ref = _goal_with_issue(client, github, body)
     _plan(client, events, tasks, goal, [("issue_planned", {"ref": ref, **V2})])
 

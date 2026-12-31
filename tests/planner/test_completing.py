@@ -12,6 +12,7 @@ import pytest
 from meta_harness import ai
 from meta_harness.planner import completing
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
+from meta_harness.trackers.base import with_section
 
 
 def _issue(body: str = "") -> Issue:
@@ -40,6 +41,8 @@ def test_a_doubted_part_goes_under_its_own_heading():
     issue.checks = ["make test"]
     assert completing.heading_for("acceptance_checks", issue) == "More acceptance checks"
     assert completing.heading_for("paths", issue) == "Paths"
+    # A heading over a sentence is taken, though the issue lacks the part.
+    assert completing.heading_for("paths", _issue("## Paths\n\nChange src/a.py.")) == "More paths"
     sized = {"missing": ["testable_outcome"], "doubts": [{"part": "acceptance_checks", "reason": "old parser"}]}
     assert completing.marked_parts(sized) == {"acceptance_checks": "old parser", "testable_outcome": ""}
 
@@ -82,10 +85,38 @@ def test_a_plan_adds_only_the_checks_and_paths_the_issue_does_not_hold():
 
     assert adds == {
         "acceptance_checks": "- `uv run pytest -q tests/a`\n- `npm test`",
-        "paths": "Paths: console/src",
-    }
+        "paths": "Paths: docs/guide.md, console/src",
+    }, "a sentence that names docs/guide.md is not a Paths: line"
     assert completing.plan_adds(issue, ["make test"], ["src/a"]) == {}, "what it holds is added once"
     assert list(completing.plan_adds(_issue(), [], ["src/b"])) == ["paths"]
+
+
+def test_a_plan_adds_a_check_and_a_path_the_issue_names_only_in_a_sentence():
+    issue = _issue("Change src/export.py and run make test.")
+
+    adds = completing.plan_adds(issue, ["make test"], ["src/export.py"])
+
+    assert adds == {"acceptance_checks": "- `make test`", "paths": "Paths: src/export.py"}
+
+
+@pytest.mark.parametrize("body", ["Do it.", "Paths: src/z\n\n## Tests\n\n- make lint"], ids=["lacks both", "has both"])
+@pytest.mark.parametrize(
+    ("checks", "paths"),
+    [
+        (["make test"], ["src/a.py"]),
+        (["`uv  run pytest -q` "], ["./src/a/", "/src/b"]),
+        (["echo `date` now"], ["src/a, src/b"]),
+    ],
+    ids=["plain", "spaces and slashes", "backticks and a comma"],
+)
+def test_a_plan_adds_nothing_to_an_issue_that_has_its_sections(body: str, checks: list[str], paths: list[str]) -> None:
+    issue = _issue(body)
+    adds = completing.plan_adds(issue, checks, paths)
+    assert list(adds) == ["acceptance_checks", "paths"]
+    for part, text in adds.items():
+        body = with_section(body, completing.heading_for(part, issue), completing.section_text(part, text))
+
+    assert completing.plan_adds(_issue(body), checks, paths) == {}
 
 
 # Files of a repo, and an issue that names five of them in prose with no `Paths:` line, as a person writes one. It
