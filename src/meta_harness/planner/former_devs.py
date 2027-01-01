@@ -6,10 +6,10 @@ GitHub App does it, since the change is no one's own any more. Making a Muxxy de
 still hold the repo (users.is_muxxy_dev).
 
 `turn` finds that work from the records alone, so nothing depends on the press that took the role away: the press runs
-one at once, and the planner runs one when a role changes or an account ends, and one every EVERY_SECONDS, which
-finish what GitHub or a restart left. Until then
-nothing of theirs lands, since a push and a merge each ask who holds the repo (run_service/repo_holder.py), and their
-goal starts again only once they may hold it (store.update).
+one at once, and the planner runs one as it starts and when a role changes or an account ends. A turn that GitHub did
+not let end it all runs again after a wait that grows (passes.on). Until then nothing of theirs lands, since a push and
+a merge each ask who holds the repo (run_service/repo_holder.py), and their goal starts again only once they may hold it
+(store.update).
 """
 
 import asyncio
@@ -31,7 +31,6 @@ log = logging.getLogger("meta_harness.planner")
 
 NAME = "work of former Muxxy devs"
 ONE_GOAL = "work of a former Muxxy dev on one goal"
-EVERY_SECONDS = 300.0
 # Why their goal paused, which they read at the top of its page, and why each of its tasks was canceled.
 GOAL_WHY = "You no longer work on Muxxy's own repo as a Muxxy dev."
 TASK_WHY = "its goal's owner no longer works on Muxxy's own repo as a Muxxy dev"

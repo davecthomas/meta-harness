@@ -2,11 +2,12 @@
 
 A repo whose deploy publishes a release of its version, as this one's does in its last step
 (`.github/workflows/deploy.yml`), ships a merge in the first release whose commit holds the merge commit: the
-merge's own release, or the release of a later merge whose deploy replaced the merge's own. The planner looks every
-five minutes, for each merge whose checks were recorded in the last day and whose version is not recorded yet, and
-records the release it finds as `shipped_version`, once per merge. The release may be published after the checks
-end, so a merge is looked at again on each pass for a day. A repo with no matching release gets no version, and its
-timeline stays as it was.
+merge's own release, or the release of a later merge whose deploy replaced the merge's own. The planner looks when a
+merge's checks are recorded, for each merge whose checks were recorded in the last day and whose version is not recorded
+yet, and records the release it finds as `shipped_version`, once per merge. The release may be published after the
+checks end, and GitHub sends Muxxy nothing then, so the planner looks again every five minutes while a merge waits for
+its version (`look_again`), for a day at most. A repo with no matching release gets no version, and its timeline stays
+as it was.
 
 The merge message's `Meta-Harness-Version` line is never read here: it names the version of Muxxy that did the
 work, not the version the change shipped in.
@@ -28,8 +29,8 @@ from meta_harness.tasks.client import TaskApiError, TaskClient
 
 log = logging.getLogger("meta_harness.planner")
 
-# How often the planner looks for releases.
-EVERY_SECONDS = 5 * 60.0
+# How long the planner waits to look for releases again while a merge waits for its version.
+AGAIN_SECONDS = 5 * 60.0
 # How long after a merge's checks are recorded its release is looked for.
 LOOK_FOR = timedelta(hours=24)
 # The longest a merge's checks are recorded after the merge: the run service waits up to two hours for them
@@ -91,6 +92,12 @@ def waiting(events: Events, now: datetime) -> list[Merge]:
             continue
         merges[key] = Merge(key[0], key[1], at)
     return list(merges.values())
+
+
+def look_again(events: Events, now: datetime | None = None) -> float | None:
+    """The seconds until the planner looks for releases again: AGAIN_SECONDS while a merge waits for its version, and
+    None when none does, so nothing looks until the next merge's checks are recorded."""
+    return AGAIN_SECONDS if waiting(events, now or datetime.now(UTC)) else None
 
 
 class _Reads:

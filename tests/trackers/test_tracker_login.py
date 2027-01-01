@@ -298,8 +298,6 @@ def checks(monkeypatch):
     """A check against a configuration of Jira and GitHub, keeping each account it finds in a list."""
     monkeypatch.setattr(accounts.registry, "document", lambda: {"trackers": {"jira": {}, "github": {}}})
     monkeypatch.setattr(accounts, "_found", {})
-    monkeypatch.setattr(accounts, "_last", [])
-    monkeypatch.setattr(accounts, "_asked", [False])
     recorded: list[tuple[str, Account]] = []
     monkeypatch.setattr(accounts, "record", lambda scheme, account: recorded.append((scheme, account)))
     return recorded
@@ -386,29 +384,6 @@ async def test_whether_muxxy_writes_under_a_persons_name(checks, monkeypatch):
     assert accounts.kept("jira") is None and accounts.posts_as_person("jira")
 
 
-async def test_the_pass_checks_at_start_then_each_hour_or_soon_after_a_save_of_the_trackers(checks, monkeypatch):
-    asked: list[int] = []
-
-    async def check(trackers, events=None):
-        asked.append(1)
-
-    monkeypatch.setattr(accounts, "check", check)
-    await accounts.turn(Planner(), Events())
-    await accounts.turn(Planner(), Events())
-    assert len(asked) == 1, "checked as it starts, then not again before the hour"
-
-    accounts.saved("repos")
-    await accounts.turn(Planner(), Events())
-    assert len(asked) == 1, "a save of another kind asks nothing"
-    accounts.saved("trackers")
-    await accounts.turn(Planner(), Events())
-    assert len(asked) == 2
-
-    monkeypatch.setattr(accounts, "_last", [accounts._last[0] - accounts.CHECK_SECONDS])
-    await accounts.turn(Planner(), Events())
-    assert len(asked) == 3
-
-
 @pytest.mark.db
 async def test_removing_a_tracker_ends_its_deadlines_but_a_missing_adapter_does_not(
     checks: object, conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
@@ -423,33 +398,15 @@ async def test_removing_a_tracker_ends_its_deadlines_but_a_missing_adapter_does_
 
 
 @pytest.mark.db
-async def test_a_tick_between_sign_in_checks_is_not_a_success(checks: object, conn: psycopg.Connection) -> None:
+async def test_a_check_that_fails_and_the_one_after_it_are_each_recorded(
+    checks: object, conn: psycopg.Connection
+) -> None:
     migrations.apply(conn)
     events = Events()
-    await accounts.turn(Planner(jira=TrackerError("Jira did not answer"), github=Login()), events)
+    await accounts.check(Planner(jira=TrackerError("Jira did not answer"), github=Login()), events)
     [failed] = [source for source in scheduled.coverage(conn) if source.name.startswith("tracker sign-in check:")]
     assert failed.name == "tracker sign-in check:jira"
     assert failed.passed is False and failed.interval_seconds == accounts.CHECK_SECONDS
-    good = Planner(jira=Login())
-    await accounts.turn(good, events)
-    assert failed in scheduled.coverage(conn)
-    accounts.saved("trackers")
-    await accounts.turn(good, events)
+    await accounts.check(Planner(jira=Login()), events)
     [passed] = [source for source in scheduled.coverage(conn) if source.name == failed.name]
     assert passed.passed is True and passed.failures == 0
-
-
-async def test_a_check_that_could_not_run_is_tried_again_at_the_next_look(checks, monkeypatch):
-    tries: list[int] = []
-
-    async def check(trackers, events=None):
-        tries.append(1)
-        if len(tries) == 1:
-            raise RuntimeError("the configuration could not be read")
-
-    monkeypatch.setattr(accounts, "check", check)
-    with pytest.raises(RuntimeError):
-        await accounts.turn(Planner(), Events())
-    assert accounts._last == [], "no check ran, so none is counted"
-    await accounts.turn(Planner(), Events())
-    assert len(tries) == 2 and accounts._last

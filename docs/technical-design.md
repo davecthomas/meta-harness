@@ -3534,8 +3534,8 @@ The first two kinds are milestones (`planner/milestones.py`): a person's first m
 their first goal met. A third celebrated kind, `trusted`, is a Muxxy dev's first time at Trusted: `trust.tell` adds
 it with a link to their level in Settings, and its key makes it once for each person. Muxxy's own events decide the
 milestones: `pull_request_merged`, which the Activity tab counts merges
-from, and `goal_met`. A goal's milestones are its owner's, and a sysadmin goal is nobody's. A pass (`milestones`,
-every 15 seconds, on the leader) reads those events after where it last read, kept in `planner.milestone_read`.
+from, and `goal_met`. A goal's milestones are its owner's, and a sysadmin goal is nobody's. Each of those events wakes
+a pass (`milestones`, on the leader), which reads them after where it last read, kept in `planner.milestone_read`.
 It reads again the last 1,000 positions, as the event service's tail does, for an event that commits late. A
 person's first of each kind adds their notice; a later one adds nothing. So the pass acts on each event once, and
 no page reads the event log for it. The migration that made the store kept every milestone reached before it as already
@@ -4706,8 +4706,9 @@ step of the task's path reads "Live", "The deploy failed" or, when the deploy ch
 (`activities._live`, `console/src/features/tasks/path.ts`).
 
 The **shipped version** is the release a merge shipped in. This repo's deploy publishes `v<version>` as a release in
-its last step. Every five minutes the planner looks at each merge whose checks were recorded in the last 24 hours and
-whose version isn't recorded yet (`planner/shipped.py`). It reads the repo's releases as the goal's operator, oldest
+its last step. When a merge's checks are recorded, the planner looks at each merge whose checks were recorded in the
+last 24 hours and whose version isn't recorded yet (`planner/shipped.py`). GitHub sends Muxxy nothing when a release
+is published, so the planner looks again every five minutes while a merge waits for its version. It reads the repo's releases as the goal's operator, oldest
 first from the merge on, and takes the first whose commit is the merge commit or holds it. When a newer merge
 replaced the merge's own deploy, that is the newer merge's release. It records `shipped_version` once per merge, with
 the tag and the release's page. The task's path then shows "Shipped in v1.20.5" after the merge's checks, linked to
@@ -5812,7 +5813,8 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | The Task Manager decides who has a task | `task_standing` | Nothing. | The goal's owner, in Needs you. |
 | A task stops, with no step left that Muxxy takes by itself | `task_stopped` | Nothing. | Every sysadmin but the goal's owner, in the Inbox. |
 | A person presses a step on a stopped task, its issue is being split, or its error is fixed | `task_stop_changed` | The Task Manager looks at the task again. | The goal's owner, in Needs you. |
-| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The Task Manager looks at the task, and at those that waited on the merge. The user activity pass looks again. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
+| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The Task Manager looks at the task, and at those that waited on the merge. On `pull_request_merged`, the milestones pass adds the owner's notice when it is their first merge. The user activity pass looks again. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
+| The checks of a merge commit end | `merge_checks` | The shipped version pass looks for the release the merge shipped in, and again every five minutes until it finds one or a day has passed. | Nobody. |
 | The checks of a base branch ran | `base_check_ran` | The goal turn files the fix for a branch that fails, or removes one no longer needed. The Task Manager moves the tasks that waited on the branch. | Nobody. |
 | An issue joins or leaves a goal, closes or reopens | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` | On `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, the goal turn takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left. On `issue_closed`, `issue_dropped`, `issue_added`, the Task Manager looks at the issue's task, and at those that waited on the issue. | The goal's owner, in Needs you. |
 | An issue is held, or its hold ends | `issue_released`, `issue_held` | On `issue_released`, the goal turn goes on with the issue and frees the issues that waited on it. | The goal's owner, in Needs you. |
@@ -6964,8 +6966,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   (`planner/former_devs.py`). Their goals there pause, Muxxy cancels their tasks there, and the GitHub App closes
   their open pull requests there, each with a comment that says why. The comment names no one. A task whose run is
   live is canceled before GitHub is asked anything, so it stops whatever GitHub answers. The planner also finds this
-  work from its records, when a role changes or an account ends and every five minutes, so a GitHub failure delays it
-  and loses nothing. A merged pull request
+  work from its records, as it starts and when a role changes or an account ends, and tries again what GitHub did not
+  let end, so a GitHub failure delays it and loses nothing. A merged pull request
   stays. Their trust record starts over in the same write as the role, once, and what Muxxy then closes adds nothing
   to it. Making a Muxxy dev a sysadmin ends nothing, and their record stays. A former dev's goal there starts again
   only once they are a Muxxy dev again (`store.update`), and until then Muxxy pushes and merges nothing of it.

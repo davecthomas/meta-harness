@@ -215,8 +215,6 @@ def tracker_sign_ins_read_afresh():
     jira.SIGN_INS.__init__()
     # Nor what a planner's check of a sign-in found.
     accounts._found.clear()
-    accounts._last.clear()
-    accounts._asked[0] = False
 
 
 @pytest.fixture(autouse=True)
