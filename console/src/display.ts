@@ -221,7 +221,7 @@ export function dateRange(from: Moment, to: Moment): string {
 // Dec 20, 2026" for a custom range (days null), and "on Dec 20, 2026" when that is one day.
 export function daysInWords(days: number | null, from: Moment, to: Moment): string {
   if (days !== null) return `Over the Past ${days} Days`;
-  return date(from) === date(to) ? `on ${date(from)}` : `From ${date(from)} to ${date(to)}`;
+  return date(from) === date(to) ? `on ${date(from)}` : `From ${dateRange(from, to)}`;
 }
 
 // A time of day: "3:04 PM"; de-DE "15:04".
