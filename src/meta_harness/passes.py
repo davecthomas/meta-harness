@@ -1,11 +1,12 @@
 """Every piece of background work a service starts (AGENTS.md).
 
-A service starts a pass that repeats with `every`, and a piece of work behind a request with `once`. A repeating
-pass says which events wake it before its time (`on`), or `why` no event can. Work whose
-answer the caller waits for, beside other work or under a time limit, starts with `awaited`. Reads that need
-nothing of each other run side by side in `together`, which stops the rest when one fails. A part of
-a turn that must not stop the parts after it runs in `part`. Each runs
-under this module's care: it is named, its failure is caught, logged as that pass's own problem and kept, and
+A service starts a pass that repeats with `on`: it runs as the service starts, and then only when an event says that
+something changed, or when something it waits for falls due. A pass on a timer (`every`) is the exception. It says
+which events wake it before its time (`on`), or `why` no event can, and tests/test_passes.py lists each one. A piece of
+work behind a request starts with `once`. Work whose answer the caller waits for, beside other work or under a time
+limit, starts with `awaited`. Reads that need nothing of each other run side by side in `together`, which stops the
+rest when one fails. A part of a turn that must not stop the parts after it runs in `part`. Each runs under this
+module's care: it is named, its failure is caught, logged as that pass's own problem and kept, and
 `status` says when it last ran and why it last failed, so the page that shows its results can say so. A pass that
 fails every time used to look the same as one with nothing to do, and a task started behind a request and never
 awaited lost its failure altogether.
@@ -20,15 +21,18 @@ timed in memory ran again on each one.
 A deploy starts a service's new copy beside the old one, and the old one stops once the new one serves
 (deploy/vm/services.sh, swap_slot). Both serve requests for those seconds, but a service's own work, whose effects
 are shared, runs in one copy at a time: the one that leads (`lead`). A service that does such work bids to lead when
-it starts. Its `every` and `once` work waits until it leads, and so does other work that must not run twice, through
-`leading` (the planner's goal lock and its requests that change something). Work that keeps this copy's own state,
+it starts. Its `on`, `every` and `once` work waits until it leads, and so does other work that must not run twice,
+through `leading` (the planner's goal lock and its requests that change something). Work that keeps this copy's own state,
 such as a cache or a claim this copy holds, runs in every copy (`everywhere`). A copy lets its lead go only once all
 it started has ended (`resign`), and the next copy takes over what it left before it changes anything. A process
 that never bid, such as a test's or a command's, leads at once.
 
-An event only says when to look. A pass that names event types (`on`) reads the current records at each turn and
-decides from them, so a lost, late or repeated event does no harm. The service's follower (events/following.py) hands
-each event to `hear`, and the timer still runs the pass, on a clock no event moves.
+An event only says when to look. A pass that names event types reads the current records at each turn and decides
+from them, so a late or repeated event does no harm. The service's follower (events/following.py) hands each event to
+`hear`, and hears again what came while its connection was lost. The timer of a pass that has one still runs it, on a
+clock no event moves. A pass with none makes up for what it missed by looking at everything again: after a turn or a
+part of one failed, when its copy takes the lead, and once the follower hears the log for the first time. No pass
+writes a retry of its own.
 """
 
 from __future__ import annotations
@@ -43,9 +47,10 @@ import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from typing import Any, TypeVar, overload
 
-from meta_harness import db, display, errors, said
+from meta_harness import db, display, errors, retrying, said
 from meta_harness.events import problem
 from meta_harness.events.types import CHANGES, OWN
 from meta_harness.work import Work
@@ -67,6 +72,13 @@ WOKEN_AT_ONCE = 4
 # How many woken turns in a row a pass may cause itself for one item. Its next wake of itself for that item waits for
 # the timer: a turn that changes nothing records nothing, so only a defect gets this far.
 SELF_WAKES = 5
+# The name of the pass that hears the event log in a service (events/following.py).
+FOLLOWING = "following events"
+# How long a pass with no timer (`on`) waits after a turn that failed before it looks at everything again, and how long
+# events of an item it kept waking itself for stay unheard (SELF_WAKES). Each wait doubles while that goes on, up to the
+# longest.
+AGAIN_FIRST = timedelta(seconds=30)
+AGAIN_LONGEST = timedelta(minutes=15)
 # How many of the events a pass recorded are remembered, to know them when they come back.
 OWN_EVENTS = 2_000
 # How often a copy that does not lead asks again, and how often the leader checks the connection that holds its lead.
@@ -90,7 +102,8 @@ class Status:
     # The text of the last failure, as a person may read it; empty once a run works.
     last_error: str = ""
     seconds: float = 0.0
-    # How many turns the timer started, and how many an event did.
+    # How many turns the timer started, and how many an event did. For a pass with no timer (`on`), by_timer counts its
+    # looks at everything: as it starts, when something falls due and to make up for what it missed.
     by_timer: int = 0
     by_event: int = 0
     # The event types that wake the pass, or why no event can. Neither for a part of a turn or work behind a request.
@@ -190,11 +203,22 @@ async def run(name: str, body: Callable[[], Awaitable[Any]]) -> Any:
 
 async def part(name: str, body: Callable[[], Awaitable[Any]]) -> Any:
     """Runs one part of a larger turn, whose failure must not stop the parts after it: the failure is recorded
-    and logged under the part's own name, and None is returned."""
+    and logged under the part's own name, and None is returned. The turn of a pass with no timer counts as failed
+    then, so the pass comes back to what the part left undone (`on`)."""
     try:
         return await run(name, body)
     except Exception:  # noqa: BLE001 - recorded and logged by run; the turn goes on
+        _part_failed()
         return None
+
+
+def _part_failed() -> None:
+    """Tells the running turn of a pass, when there is one, that something in it failed."""
+    if (turn := _turning.get()) is not None:
+        turn.failed = True
+        if turn.over:
+            # Work the turn left behind (`once`) failed after the turn had ended.
+            turn.wakes.again()
 
 
 log = logging.getLogger(__name__)
@@ -303,8 +327,7 @@ async def _hold(bid: _Lead) -> None:
         if bid.takeover is not None and not bid.took_over:
             await bid.takeover()
             bid.took_over = True
-        bid.taken += 1
-        bid.now.set()
+        _take_up(bid)
         log.info("this %s leads: it does the %s's own work", bid.service, bid.service)
         while await asyncio.to_thread(_holds, bid.conn):
             await asyncio.sleep(LEAD_CHECK_SECONDS)
@@ -314,6 +337,15 @@ async def _hold(bid: _Lead) -> None:
         await _let_go(bid)
         raise
     await _let_go(bid)
+
+
+def _take_up(bid: _Lead) -> None:
+    """This process leads from now on. Its waiting passes are stirred: a pass with no timer heard nothing while this
+    copy did not lead, so it looks at everything now."""
+    bid.taken += 1
+    bid.now.set()
+    for wakes in list(_waking):
+        wakes.stir()
 
 
 async def _let_go(bid: _Lead) -> None:
@@ -593,6 +625,10 @@ class WakesNotSaid(errors.Fault):
     """A repeating pass was started with neither the events that wake it nor why no event can, or with both."""
 
 
+class NotFollowed(errors.Fault):
+    """A pass that only events wake was started in a process that hears none."""
+
+
 @dataclass
 class _Wake:
     """The events that have woken a pass and wait for its next turn."""
@@ -651,6 +687,35 @@ class _Wakes:
         self._rows: dict[Item, tuple[int, frozenset[str]]] = {}
         # The items the pass is not woken for until the timer's next turn.
         self._stopped: frozenset[Item] = frozenset()
+        # When a pass with no timer looks at everything to make up for events it did not hear: those that named an item
+        # in _stopped, and those recorded before the follower heard the log. math.inf while there are none.
+        self._unheard = math.inf
+        # The same for what failed turns left undone: when it looks, how many failed since a look at everything worked,
+        # and when the last of them failed.
+        self._again, self._tries, self._failed = math.inf, 0, -math.inf
+
+    @property
+    def look_at(self) -> float:
+        """When a pass with no timer looks at everything to make up for what it missed (`_Due`). math.inf: never, since
+        it missed nothing. The timer of a pass that has one comes back by itself, so it does not ask."""
+        return min(self._unheard, self._again)
+
+    def log_heard(self) -> None:
+        """The service hears the event log from now on. An event recorded before then woke nothing, and a look at
+        everything that came first may have missed it too."""
+        with self._lock:
+            self._unheard = time.monotonic()
+        self.stir()
+
+    def again(self) -> None:
+        """A turn failed, or a part of it or work it left behind did. Failures that go on do not put off the look that
+        an earlier one waits for."""
+        with self._lock:
+            self._failed = now = time.monotonic()
+            self._tries += 1
+            again = now + retrying.wait_after(self._tries, AGAIN_FIRST, AGAIN_LONGEST).total_seconds()
+            self._again = min(self._again, again) if self._again > now else again
+        self.stir()
 
     @property
     def pending(self) -> bool:
@@ -698,9 +763,16 @@ class _Wakes:
                     self._rows.pop(item, None)
             over = {item: self._rows[item][1] for item in named.items if own and self._row(item) >= SELF_WAKES}
             self._stopped |= over.keys()
+            for item, types in over.items():
+                # Each stop in the same row adds to it, so a pass that has no timer waits longer each time.
+                count = self._row(item)
+                wait = retrying.wait_after(count - SELF_WAKES + 1, AGAIN_FIRST, AGAIN_LONGEST)
+                self._unheard = min(self._unheard, time.monotonic() + wait.total_seconds())
+                self._rows[item] = count + 1, types
             if not over:
                 self._wake(named, frozenset() if own else named.items, recorder)
         if over:
+            self.stir()
             log.error(
                 "the %s pass woke itself %s times in a row for %s, by recording %s. Events do not wake it for that "
                 "again until its timer does. To fix: make its turn record an event only when it changed something",
@@ -738,7 +810,12 @@ class _Wakes:
         if recorder is not None and not recorder.by_timer and not recorder.over:
             wake.after.add(recorder)
         _wait_for(wake.answered, self.name)
-        self.loop.call_soon_threadsafe(self._stir.set)
+        self.stir()
+
+    def stir(self) -> None:
+        """Ends the pass's wait, so it looks at what is next. From any thread."""
+        if not self.loop.is_closed():
+            self.loop.call_soon_threadsafe(self._stir.set)
 
     def next_up(
         self, now: float, busy: Collection[str | None], room: int
@@ -812,7 +889,7 @@ class _Wakes:
         with self._lock:
             if not by_timer:
                 return self._take(None) if None in self._pending else None
-            self._stopped = frozenset()
+            self._stopped, self._unheard = frozenset(), math.inf
             return None if beside else self._pending.pop(None, None)
 
     def _ended(self, wake: _Wake, named: set[Item]) -> None:
@@ -837,7 +914,7 @@ class _Wakes:
         said = wake.woken if wake is not None else None
         woken = Woken.on_time(said) if by_timer or said is None else said
         known.by_timer, known.by_event = known.by_timer + by_timer, known.by_event + (not by_timer)
-        running = _Turn(self, by_timer, None if by_timer else wake)
+        running, began = _Turn(self, by_timer, None if by_timer else wake), time.monotonic()
         before = _turning.set(running)
         try:
             with Work.for_deployment(self.name).run():
@@ -850,6 +927,11 @@ class _Wakes:
                 self.timer_ended = time.monotonic()
             if wake is not None and not by_timer:
                 self._ended(wake, running.named)
+            if running.failed:
+                self.again()
+            elif woken.everything and self._failed < began:
+                # Only a look at everything that began after the last failure makes up for it.
+                self._again, self._tries = math.inf, 0
             _answer(wake)
 
     def drop(self) -> None:
@@ -882,6 +964,8 @@ class _Turn:
     # What the events this turn recorded named, of those that wake the pass. Each turn keeps its own: the timer's turn
     # of a pass may run beside an event's turn (`every`), and what one recorded says nothing of the other.
     named: set[Item] = field(default_factory=set)
+    # Whether it failed, or a part of it did (`part`).
+    failed: bool = False
     # Whether it has ended.
     over: bool = False
 
@@ -897,6 +981,13 @@ def hear(event: dict[str, Any]) -> None:
     each event it reads (events/following.py), from any thread."""
     for wakes in list(_waking):
         wakes.hear(event)
+
+
+def log_heard() -> None:
+    """The service's follower hears the event log for the first time (events/following.py). Each pass with no timer
+    looks at everything again: what was recorded before now, it was not woken for."""
+    for wakes in list(_waking):
+        wakes.log_heard()
 
 
 def recorded(event: dict[str, Any]) -> None:
@@ -1017,9 +1108,67 @@ def every(
     if not on:
         return _keep(asyncio.create_task(kept(), name=name))
     wakes = _Wakes(name, on, everywhere, per_goal, apart)
+    return _begun(wakes, _Timer(wakes, seconds), turn, beside_timer or per_goal)
+
+
+def on(
+    name: str,
+    turn: Callable[[Woken], Awaitable[Any]],
+    *,
+    on: tuple[str | On, ...],
+    wait: Callable[[], float | None] | None = None,
+    everywhere: bool = False,
+    beside_timer: bool = False,
+    per_goal: bool = False,
+    apart: float | None = None,
+) -> asyncio.Task[Any]:
+    """Starts a service's own repeating work that only events wake, and returns its task, which the service cancels as
+    it stops. Muxxy does work when something changed, so this is how repeating work starts. A timer (`every`) is the
+    exception.
+
+    Its first turn runs as it starts, and another each time this copy takes the lead. Each looks at everything, with
+    the `Woken` a timer's turn has. After that, a turn runs for the events of the types in `on`, as `every` says: one
+    turn at a time, at least WOKEN_APART_SECONDS apart, unless `beside_timer`, `per_goal` or `apart` says otherwise.
+    With beside_timer, an event's turn runs beside a look at everything.
+
+    wait: for work that also waits for a time its records hold, such as the end of a hold. It is asked after each turn,
+    off the event loop, for the seconds until the next such time, or None when there is none. The pass looks at
+    everything then. Each answer takes the place of the last. What is due already, and the turn left as it was, is
+    looked at again WOKEN_APART_SECONDS later.
+
+    A turn that fails is recorded and logged as in `every`. With no timer to come back to what it left undone, the pass
+    looks at everything again AGAIN_FIRST later, and waits twice as long after each failure, up to AGAIN_LONGEST, until
+    such a look works. A turn that works for other items meanwhile does not put that off. A turn fails when a `part` of
+    it does, so a turn that goes on past a failed part needs no retry of its own. A pass that keeps waking itself for
+    one item is stopped as in `every`, and looks at everything after the same growing wait.
+
+    Raises:
+        WakesNotSaid: It names no event.
+        NotFollowed: Nothing in this process hears events.
+    """
+    if not on:
+        raise WakesNotSaid(
+            f"The {name} pass names no event that wakes it, and it has no timer.",
+            "Name its events in `on`, or start it with passes.every and say why no event can wake it.",
+        )
+    if not running(FOLLOWING):
+        raise NotFollowed(
+            f"Nothing in this process hears events, so nothing would wake the {name} pass.",
+            "Start the service's follower first (following.start), as the planner does.",
+        )
+    known = status(name)
+    known.on, known.why = _types(on), ""
+    wakes = _Wakes(name, on, everywhere, per_goal, apart)
+    return _begun(wakes, _Due(wakes, wait), turn, beside_timer or per_goal)
+
+
+def _begun(
+    wakes: _Wakes, due: _Timer, turn: Callable[[Woken], Awaitable[Any]], beside_each_other: bool
+) -> asyncio.Task[Any]:
+    """Starts the turns of a pass that events wake, and has events wake it until it ends."""
     _waking.append(wakes)
-    turns = _beside if beside_timer or per_goal else _turns
-    task = _keep(asyncio.create_task(turns(wakes, seconds, turn), name=name))
+    turns = _beside if beside_each_other else _turns
+    task = _keep(asyncio.create_task(turns(wakes, due, turn), name=wakes.name))
 
     def ended(done: asyncio.Task[Any]) -> None:
         _waking.remove(wakes)
@@ -1029,28 +1178,85 @@ def every(
     return task
 
 
-async def _turns(wakes: _Wakes, seconds: float | Callable[[], float], turn: Callable[[Woken], Awaitable[Any]]) -> None:
-    """The turns of a pass that events wake (`every`), one after another: the timer's when it is due, and between
-    them one for the events that came."""
-    due, woken_at, lead = time.monotonic(), -math.inf, wakes.lead()
+class _Timer:
+    """When the next look at everything of a pass that events wake is due, by its timer (`every`)."""
+
+    # Whether a copy that takes the lead again looks at everything at once, also when no event waits.
+    at_each_lead = False
+
+    def __init__(self, wakes: _Wakes, seconds: float | Callable[[], float]) -> None:
+        self._wakes, self._seconds, self._at = wakes, seconds, time.monotonic()
+
+    @property
+    def at(self) -> float:
+        return self._at
+
+    def is_due(self, now: float, lead: int) -> bool:
+        """Whether the pass looks at everything now: it is due, or this copy took the lead since its last look, the
+        lead numbered `lead`. What came before it took the lead was dropped."""
+        return now >= self.at or (lead != self._wakes.lead() and (self._wakes.pending or self.at_each_lead))
+
+    async def looked(self, ended: float) -> None:
+        """A look at everything ended then. The next is due its pace later."""
+        self._at = ended + await _pace(self._wakes.name, self._seconds)
+
+    async def woken(self) -> None:
+        """An event's turn ended. A pace that got shorter, as a saved setting makes it, holds from now. One that did
+        not moves nothing."""
+        self._at = min(self._at, time.monotonic() + await _pace(self._wakes.name, self._seconds))
+
+
+class _Due(_Timer):
+    """When the next look at everything of a pass with no timer (`on`) is due: as it starts, when something it waits
+    for falls due, and when it has missed something (`_Wakes.look_at`)."""
+
+    at_each_lead = True
+
+    def __init__(self, wakes: _Wakes, wait: Callable[[], float | None] | None) -> None:
+        def left() -> float:
+            found = wait() if wait is not None else None
+            return math.inf if found is None else found
+
+        super().__init__(wakes, math.inf if wait is None else left)
+        # When its last look at everything ended.
+        self._looked = -math.inf
+
+    @property
+    def at(self) -> float:
+        return min(self._at, self._wakes.look_at)
+
+    async def looked(self, ended: float) -> None:
+        self._looked = ended
+        await self.woken()
+
+    async def woken(self) -> None:
+        """A turn ended, so the pass is asked again how long it waits, as the deployment's own work."""
+        with Work.for_deployment(self._wakes.name).run():
+            left = await _pace(self._wakes.name, self._seconds)
+        self._at = max(time.monotonic() + left, self._looked + self._wakes.apart)
+
+
+async def _turns(wakes: _Wakes, due: _Timer, turn: Callable[[Woken], Awaitable[Any]]) -> None:
+    """The turns of a pass that events wake (`every`, `on`), one after another: a look at everything when it is due,
+    and between them one for the events that came."""
+    woken_at, lead = -math.inf, wakes.lead()
     while True:
         if not wakes.everywhere and not leads():
             wakes.drop()
             await leading()
         now = time.monotonic()
         apart = woken_at + wakes.apart
-        # What came before this copy took the lead was dropped, so its first turn looks at everything.
-        if now >= due or (wakes.pending and lead != wakes.lead()):
+        if due.is_due(now, lead):
             lead = wakes.lead()
             await wakes.turn(turn, by_timer=True)
-            due = time.monotonic() + await _pace(wakes.name, seconds)
+            await due.looked(time.monotonic())
         elif wakes.pending and now >= apart:
             woken_at = now
             await wakes.turn(turn, by_timer=False)
-            # A pace that got shorter, as a saved setting makes it, holds from now. One that did not moves nothing.
-            due = min(due, time.monotonic() + await _pace(wakes.name, seconds))
+            await due.woken()
         else:
-            await wakes.stirred((min(due, apart) if wakes.pending else due) - now)
+            next_at = min(due.at, apart) if wakes.pending else due.at
+            await wakes.stirred(None if next_at == math.inf else next_at - now)
             continue
         # A pass with no wait still lets the rest of the service run.
         await asyncio.sleep(0)
@@ -1066,12 +1272,12 @@ def _beside_turn(wakes: _Wakes, work: Coroutine[Any, Any, None], wake: _Wake | N
     return task
 
 
-async def _beside(wakes: _Wakes, seconds: float | Callable[[], float], turn: Callable[[Woken], Awaitable[Any]]) -> None:
-    """The turns of a pass whose turns run beside each other (`every`, beside_timer and per_goal), each as work of its
-    own: the timer's when it is due, and one for each line of events that came (`_Wakes`). A line has one turn at a
+async def _beside(wakes: _Wakes, due: _Timer, turn: Callable[[Woken], Awaitable[Any]]) -> None:
+    """The turns of a pass whose turns run beside each other (beside_timer and per_goal), each as work of its own: a
+    look at everything when it is due, and one for each line of events that came (`_Wakes`). A line has one turn at a
     time, so a pass with one line has one event's turn at a time, beside its timer's. The lines of a pass whose goals
     have a turn each have theirs at once, WOKEN_AT_ONCE of them at most."""
-    due, lead = time.monotonic(), wakes.lead()
+    lead = wakes.lead()
     # The timer's turn while it runs, and each line's woken turn while it does.
     timed: asyncio.Task[None] | None = None
     woken: dict[str | None, asyncio.Task[None]] = {}
@@ -1082,15 +1288,14 @@ async def _beside(wakes: _Wakes, seconds: float | Callable[[], float], turn: Cal
                 await leading()
             if timed is not None and timed.done():
                 # Its next turn is due from when this one ended, as it is when the turns take turns.
-                timed, due = None, wakes.timer_ended + await _pace(wakes.name, seconds)
+                timed = None
+                await due.looked(wakes.timer_ended)
             if ended := [line for line, task in woken.items() if task.done()]:
                 for line in ended:
                     del woken[line]
-                # A pace that got shorter, as a saved setting makes it, holds from now. One that did not moves nothing.
-                due = min(due, time.monotonic() + await _pace(wakes.name, seconds))
+                await due.woken()
             now = time.monotonic()
-            # What came before this copy took the lead was dropped, so its first turn looks at everything.
-            if timed is None and (now >= due or (wakes.pending and lead != wakes.lead())):
+            if timed is None and due.is_due(now, lead):
                 lead = wakes.lead()
                 timed = _beside_turn(wakes, wakes.turn(turn, by_timer=True, beside=True))
                 # It answers no wake, so `settled` waits for the turn itself, as for a turn a wake started.
@@ -1099,7 +1304,7 @@ async def _beside(wakes: _Wakes, seconds: float | Callable[[], float], turn: Cal
             for line, wake in starts:
                 woken[line] = _beside_turn(wakes, wakes.turn(turn, by_timer=False, taken=wake), wake)
             if timed is None:
-                next_at = min(next_at, due)
+                next_at = min(next_at, due.at)
             # Until an event comes or a turn ends, or the timer's turn or a line's next one is due.
             await wakes.stirred(None if next_at == math.inf else max(0.0, next_at - time.monotonic()))
     finally:
@@ -1167,6 +1372,7 @@ async def when_due(name: str, seconds: float, body: Callable[[], Awaitable[Any]]
         raise
     except Exception as err:  # noqa: BLE001 - recorded and logged under the part's name; the turn goes on
         _Run(status(name)).ended(err)
+        _part_failed()
         return None
     if not taken:
         return None

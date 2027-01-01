@@ -1887,10 +1887,6 @@ def create_app(
                     on=("config_changed",),
                 )
             )
-        # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
-        # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
-        health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
-
         # What this release's files add to the configuration is saved before this copy serves, so its first request
         # reads it: in every copy, as a deploy starts each one. The copy it replaces reads it for those seconds, as
         # the worker does until it restarts.

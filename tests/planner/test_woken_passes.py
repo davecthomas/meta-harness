@@ -64,12 +64,13 @@ def log() -> Log:
 def client(migrated, registry, turns, monkeypatch, log) -> Iterator[TestClient]:  # noqa: F811
     monkeypatch.setattr(passes, "_statuses", {})
     monkeypatch.setattr(following, "start", lambda *args: [])
-    every = passes.every
+    for how in ("every", "on"):
+        start = getattr(passes, how)
 
-    def only_the_woken(name: str, *args: Any, **kwargs: Any) -> Any:
-        return every(name, *args, **kwargs) if name in turns or name == "user activity" else None
+        def only_the_woken(name: str, *args: Any, start: Any = start, **kwargs: Any) -> Any:
+            return start(name, *args, **kwargs) if name in turns or name == "user activity" else None
 
-    monkeypatch.setattr(passes, "every", only_the_woken)
+        monkeypatch.setattr(passes, how, only_the_woken)
     _people((ROOT, "admin", False, "active"), (PAT, "user", True, "active"))
     app = create_app(
         log,

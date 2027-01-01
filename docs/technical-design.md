@@ -546,8 +546,8 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
 - **History and a live view, in one place.** Every event has a position, and a stream can resume from one.
 - **The spending record.** Admission and budget checks add up `attempt_finished` events.
 - **When to look.** An event tells a service that something changed, so it looks at once. What it does comes from the
-  current records, never from the event. A lost, late or repeated event does no harm, and each repeating pass also
-  runs on a timer ([Background work](#background-work)).
+  current records, never from the event. A late or repeated event does no harm. A service that lost its connection
+  reads on from where it was, and a pass that failed looks at everything again ([Background work](#background-work)).
 - **Access rules.** A console user sees events about their own goals and the goals their role reads
   ([Users](#users)). Admins also see some that belong to nobody, and a sysadmin's read of one goal or task sees its
   events, whoever's it is.
@@ -5713,7 +5713,8 @@ its events and the functions that may write it:
 #### What each change tells
 
 A part of Muxxy that depends on a change says so in one place for its kind: a page in `CHANGES` (`events/types.py`), a
-pass in the `on` of its `passes.every`, and a person in `planner/needs.py`, `informs.BUILDERS` or `notices.KINDS`.
+pass in the `on` of its `passes.on` or `passes.every`, and a person in `planner/needs.py`, `informs.BUILDERS` or
+`notices.KINDS`.
 `signals.table()` (`src/meta_harness/signals.py`) reads those declarations and builds this table. An event wakes each
 pass named here, unless the row says the pass finds the change at its next timer turn. A row that says "On" before a
 pass names the events of the row that wake it. A pass may name only some events of a type (`passes.On`): the goal turn
@@ -5758,26 +5759,38 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A deploy starts or ends | `deploy_window` | The health release check confirms which fixes the release still contains. | Nobody. |
-| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. | Nobody. |
+| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. On `health_problem_changed`, the permission check asks GitHub for the App's permissions while a missing one is open. | Nobody. |
 | A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check asks the task service which tasks are still blocked. | Nobody. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the permission check. Every other pass also has a timer. These have nothing else: PR history, admission, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
 ### Background work
 
-`passes.py` runs all work that no caller waits for. `passes.every` starts a service's repeating pass, and
-`passes.once` starts work behind a request.
+`passes.py` runs all work that no caller waits for. `passes.on` and `passes.every` start a service's repeating pass,
+and `passes.once` starts work behind a request.
 
-Each `passes.every` says which event types wake the pass (`on`), or why no event can (`why`). A call with neither or
-both raises an error.
+Muxxy does work when something changed, so a repeating pass starts with `passes.on` and names the event types that wake
+it. A pass on a timer (`passes.every`) is the exception. It names the events that wake it sooner (`on`), or says why no
+event can (`why`). A call with neither or both raises an error. `tests/test_passes.py` lists each pass on a timer
+(`STILL_TO_MOVE`), and fails one that is not on the list. A pass that reads a tracker keeps its timer, since a tracker
+sends Muxxy no event.
 
-- **The timer:** a pass runs when its service starts, and again a set time after its last timer turn ended. A turn that
-  an event started never makes that later. The pass reads its pace again after such a turn, so a pace that got shorter
-  holds from then.
+- **A pass with no timer:** it looks at everything once as its service starts. After that, it runs for the events it
+  named. It looks at everything again in four cases:
+  - **A time in its records falls due.** The pass gives the seconds until then (`wait`), which is asked after each turn.
+  - **A turn failed, or a part of one did.** The wait is 30 seconds, and doubles with each failure up to 15 minutes. It
+    starts over once a look at everything works.
+  - **Its copy takes the lead.** Events did not wake it while another copy led.
+  - **The service hears the event log for the first time.** An event from before then woke nothing.
+- **A pass needs the follower:** `passes.on` raises an error in a process that does not follow the event log
+  (`following.start`), since nothing would wake the pass there. The planner and the task service follow it.
+- **The timer:** a pass with one runs when its service starts, and again a set time after its last timer turn ended. A
+  turn that an event started never makes that later. The pass reads its pace again after such a turn, so a pace that got
+  shorter holds from then.
 - **A wake:** an event of a type in `on` starts a turn at once, or once the running turn ends. Such turns start at
   least 10 seconds apart, so ten events make one turn. The turn gets a `Woken`, which holds the goals, tasks, issues
   and repos the events named. `everything` is true for a timer's turn and for an event that names none of these.
@@ -5798,14 +5811,16 @@ both raises an error.
   event. `goal_changed` wakes the sweep and the Task Manager only when it says the goal's status changed. The Task
   Manager wakes for an `outside_observed` event only when it says a system went down or came back (`outside.changed`).
 - **One copy:** a pass wakes only in the copy that leads its service, unless it runs in every copy (`everywhere`). A
-  copy that takes the lead starts with a timer turn, which covers what it did not hear.
+  copy that takes the lead starts with a look at everything, which covers what it did not hear.
 - **A pass that wakes itself:** a turn can record an event that wakes its own pass. After five such turns in a row for
-  one goal, task, issue or repo, events stop waking the pass for it until the next timer turn. One error names the
+  one goal, task, issue or repo, events stop waking the pass for it until the next timer turn. A pass with no timer
+  looks at everything 30 seconds later, and waits twice as long each time it is stopped again. One error names the
   pass, the item and the event types. The row ends when an event from elsewhere names the item, or when a turn woken
   for it records no event that names the item and wakes the pass. A timer turn does not end it, so a pass that still wakes itself after one
   stops again at its next event.
 - **What each pass did:** `passes.statuses()` counts the turns an event started and those the timer started, and gives
-  each pass's `on` or `why`. The Health page's Events part lists the planner's.
+  each pass's `on` or `why`. For a pass with no timer, each look at everything counts with the timer's. The Health
+  page's Events part lists the planner's.
 
 ### The watchdog
 
@@ -5997,8 +6012,11 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   (`health_problem.applies`, `applies_reason`). A problem seen in the last hour applies. After that, a cause
   Muxxy can check applies while the check fails (`health/checks.py`): a permission the GitHub App lacked, against
   what its installation grants now (`GitHubApps.granted`, read at most once in five minutes), and a setting the
-  settings check holds, against each service's newest `settings_checked` report. A settings page's place names
-  such a setting, as `config:system_health.assignee`. While a check cannot be made, the last answer stands. Any
+  settings check holds, against each service's newest `settings_checked` report. A service sends one as it starts and
+  one each time its settings change (`fallback.report`), so its newest stands until it sends another. A settings page's
+  place names such a setting, as `config:system_health.assignee`. The `health permissions` pass stores these reports
+  (`health/setup_feed.py`). It asks GitHub for the App's permissions only while a problem that names a missing one is
+  open: after changes, and every five minutes. While a check cannot be made, the last answer stands. Any
   other outage is over after that hour, and any other problem applies for a day after its last sighting. A
   problem whose fix is under way, waits on its deploy, was verified or came back, and one a sysadmin dismissed,
   is served as it stands (`rules.STANDS`). A problem that no longer applies moves out of All open.

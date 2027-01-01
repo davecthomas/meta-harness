@@ -219,7 +219,7 @@ def _trackers(projects: dict) -> dict:
 @pytest.fixture
 def reported(monkeypatch, api, parts):  # noqa: F811
     """The planner, sending its settings report to its events each time it changes, as it does once started
-    (cli._report_settings), and its trackers configuration as it was once the test ends."""
+    (fallback.report), and its trackers configuration as it was once the test ends."""
     events = parts[0]
     monkeypatch.setattr(fallback, "DEFAULTED", {})
     monkeypatch.setattr(fallback, "_resend", lambda: events.emit("settings_checked", fallback.checked("planner")))

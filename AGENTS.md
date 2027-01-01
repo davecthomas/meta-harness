@@ -129,12 +129,16 @@ is. Its Classes section lists the main classes.
 - Who a piece of work is for, who pays for it and who it acts as on the code host are said with a `Work`
   (`src/meta_harness/work.py`): `Work.from_request`, `Work.for_goal`, `Work.for_task`, `Work.as_user` or
   `Work.for_deployment`, then `run()`. Nothing else sets those values; `tests/test_work.py` fails code that does.
-- Background work is started with `passes.every` (a service's repeating work), `passes.once` (work behind a
-  request) or `passes.awaited` (work whose answer the caller waits for), and a part of a turn that must not stop
-  the rest runs in `passes.part` (`src/meta_harness/passes.py`). Each is named, runs as the deployment's own work
-  or the request's, and a failure is recorded under its name. No service writes its own loop or calls
-  `asyncio.create_task`: `tests/test_passes.py` fails one that does. Each `passes.every` says which event types wake
-  the pass (`on`) or why no event can (`why`). An event says only when to look: the turn decides from the records.
+- Background work is started with `passes.on` (a service's repeating work, which only events wake), `passes.once`
+  (work behind a request) or `passes.awaited` (work whose answer the caller waits for), and a part of a turn that must
+  not stop the rest runs in `passes.part` (`src/meta_harness/passes.py`). Each is named, runs as the deployment's own
+  work or the request's, and a failure is recorded under its name. A `passes.on` turn that fails, or has a part that
+  fails, runs again after a growing wait, so no pass writes a retry. One whose records hold a deadline gives the
+  seconds until it (`wait`). No service writes its own loop or calls `asyncio.create_task`: `tests/test_passes.py`
+  fails one that does. An event says only when to look: the turn decides from the records.
+- A timer is the exception. `passes.every` is for work that no event can wake, such as reading a tracker, and says so
+  (`why`), or names the events that wake it sooner (`on`). Each one is on the `STILL_TO_MOVE` list in
+  `tests/test_passes.py`, which never grows.
 - A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
   is not there (`src/meta_harness/inbound.py`), which also holds the refusals a route may need: `NotAllowed`,
   `Refused` (a list of reasons), `TooLarge`, `TooMany` and `NotReady`. No code builds an `HTTPException`:

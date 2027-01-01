@@ -209,6 +209,27 @@ def test_setup_rechecks_expire_immediately_and_cannot_revive_from_a_late_report(
     assert decide(newer, expired, LINES, newer.end).status == "active"
 
 
+def test_a_setting_that_recovered_stays_so_when_its_check_goes_out_of_date_with_no_new_failure() -> None:
+    """Its check may run only while the problem is open (setup_feed), so it goes out of date once it is over."""
+    check = END + 10 * MINUTE
+    passed = replace(SETUP, end=check, valid_until=check + 6 * MINUTE, checked_at=check, passed=True)
+    expired = decide(passed, decide(SETUP, None, LINES, END), LINES, check)
+    later = check + HOUR
+    assert decide(replace(passed, end=later), expired, LINES, later) == expired
+
+    failed = Occurrence(later + MINUTE)
+    failing = replace(passed, end=failed.at, failures=(LAST, failed))
+    reopened = decide(failing, expired, LINES, failed.at)
+    assert reopened.status == "unknown" and reopened.last_known == expired
+    # The next check answers that failure too, so it does not count as new again once this check is out of date.
+    check = failed.at + MINUTE
+    again = replace(failing, end=check, valid_until=check + 6 * MINUTE, checked_at=check)
+    recovered = decide(again, reopened, LINES, check)
+    assert (recovered.status, recovered.reason, recovered.reset) == ("expired", "recovered", check)
+    later = check + HOUR
+    assert decide(replace(again, end=later), recovered, LINES, later) == recovered
+
+
 def test_eight_day_setup_fails_even_during_a_deploy_but_a_stopped_check_is_unknown() -> None:
     restart = deploys.Window(END - MINUTE, END)
     old = replace(SETUP, failures=(Occurrence(END - 8 * DAY),), excluded=(restart,), checked_at=END, passed=False)
