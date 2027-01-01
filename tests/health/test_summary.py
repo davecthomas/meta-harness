@@ -12,7 +12,7 @@ import httpx
 import psycopg
 import pytest
 
-from meta_harness import outbound
+from meta_harness import ai, outbound, problems
 from meta_harness.health import assess, filing, spend, store, summary
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
@@ -38,12 +38,13 @@ SAID = "Goal updates stop once a goal hits its cap. The goal itself keeps workin
 
 class Model:
     """The health_issue job behind a fake gateway, a summary for each ask, and the health_check job beside it, which
-    calls each problem a bug."""
+    calls each problem a bug. first: the summaries it gives before `said`, one for each ask."""
 
-    def __init__(self, fail: bool = False, said: str = SAID, cost: str = "0.0020") -> None:
+    def __init__(self, fail: bool = False, said: str = SAID, cost: str = "0.0020", first: tuple[str, ...] = ()) -> None:
         self.asked: list[dict] = []
         self.fail = fail
         self.said = said
+        self.first = list(first)
         self.cost = cost
 
     def summaries(self) -> list[dict]:
@@ -56,7 +57,7 @@ class Model:
             if self.fail:
                 return httpx.Response(200, json={"data": None, "finish_reason": "length"})
             if "summary" in asked["response_schema"]["properties"]:
-                data: dict = {"summary": self.said}
+                data: dict = {"summary": self.first.pop(0) if self.first else self.said}
             else:
                 data = {"verdict": "bug", "reports": REPORTS, "reason": "R.", "cites": [], "title": "The cap logs an "
                         "error", "problem": "P.", "fix": "F.", "tests": "T."}  # fmt: skip
@@ -285,6 +286,38 @@ def test_a_failed_summary_leaves_the_card_without_one_and_is_tried_again_an_hour
     monkeypatch.setattr(summary, "_keep", lambda *a: (_ for _ in ()).throw(RuntimeError("no database")))
     assert _run(Model(), NOW + timedelta(hours=1, minutes=1)) == []
     assert _row(conn)["summary_failed_at"] == NOW + timedelta(hours=1, minutes=1)
+
+
+def test_an_empty_summary_is_asked_for_again_with_what_was_wrong_and_counts_as_one_call(conn) -> None:
+    _seed(conn)
+    model = Model(first=(" \n",))
+
+    assert _run(model) == ["sig-loud"]
+
+    first, second = model.asked
+    assert second["prompt"].startswith(first["prompt"]) and "- It has no summary." in second["prompt"]
+    assert "It has no summary." not in first["prompt"] and second["cache"] == "bypass"
+    row = _row(conn)
+    assert row["summary"] == SAID and row["summary_failed_at"] is None
+    assert _spent(conn) == [("sig-loud", spend.SUMMARY, Decimal("0.004"))], "one call, at what both asks cost"
+
+
+def test_a_summary_every_ask_leaves_empty_waits_an_hour_and_counts_as_one_failed_call(conn, caplog) -> None:
+    _seed(conn)
+    model = Model(said="")
+
+    assert _run(model) == []
+
+    assert len(model.asked) == ai.ASKS
+    assert _row(conn)["summary"] is None and _row(conn)["summary_failed_at"] == NOW
+    assert _spent(conn) == [("sig-loud", spend.SUMMARY_FAILED, Decimal(0))]
+    [failed] = [r for r in caplog.records if "could not summarize" in r.getMessage()]
+    assert failed.getMessage() == (
+        "system health could not summarize problem sig-loud: FilingError: Muxxy could not use the model's answer after "
+        "3 tries. It has no summary. It is tried again in an hour"
+    )
+    assert problems.mark(failed) == "defect"
+    assert _run(model, NOW + timedelta(minutes=30)) == [] and len(model.asked) == ai.ASKS
 
 
 def test_a_filed_issue_opens_with_what_its_check_says_and_the_next_step_and_no_summary_is_written(conn) -> None:

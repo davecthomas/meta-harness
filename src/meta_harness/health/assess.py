@@ -33,8 +33,9 @@ files nothing and leaves a closed issue closed, and the Health page shows why. U
 asks whether to file a high defect, but a normal suggestion stays optional (health/policy.py). A sysadmin's
 File issue always files, and the issue says what the check found.
 
-A check that fails is not tried again for its problem for a day, and none is tried once FAILURES_PER_DAY failed in
-the last day: each try may be paid for.
+An answer with no known verdict, or without a part its verdict needs, is asked for again at once, told what was wrong
+(ai.ask). A check that fails is not tried again for its problem for a day, and none is tried once FAILURES_PER_DAY
+failed in the last day: each try may be paid for, and one try is up to ai.ASKS asks.
 """
 
 import asyncio
@@ -345,26 +346,33 @@ def evidence(
     return {key: filing.scrub(value, named) if value else missing for key, value in parts.items()}
 
 
+def _said(data: dict[str, Any], named: dict[str, str]) -> dict[str, str]:
+    """The words of the model's answer, scrubbed, by part; "" for an empty one. Its check (_unusable) and what is kept
+    (_answer) both read them."""
+    lines = {key: " ".join(str(data.get(key) or "").split()) for key in ("reports", "reason", "title")}
+    texts = {key: str(data.get(key) or "").strip() for key in ("problem", "fix", "tests")}
+    return {key: filing.scrub(text, named) for key, text in (lines | texts).items()}
+
+
+def _unusable(data: dict[str, Any], named: dict[str, str]) -> str | None:
+    """What is wrong with the model's answer (ai.Check): a verdict Muxxy does not know, or an empty part that its
+    verdict needs."""
+    verdict = str(data.get("verdict") or "")
+    if verdict not in rules.VERDICTS:
+        return f"Its verdict is {verdict[:40]!r}, which is not one of {', '.join(rules.VERDICTS)}."
+    said = _said(data, named)
+    needed = ["reports", "reason", *(["title", "problem", "fix", "tests"] if verdict == rules.BUG else [])]
+    left = [key for key in needed if not said[key]]
+    return f"It left these parts empty: {', '.join(left)}." if left else None
+
+
 async def _answer(
     problem: dict[str, Any], named: dict[str, str], data: dict[str, Any], model: str, usd: str, now: datetime,
     closed: datetime | None,
 ) -> Check:  # fmt: skip
-    """The model's answer as a check: its words scrubbed, what it reports and why through the writing pass, a cite
-    kept only when it reads as path:line, and a digest of each file it read.
-
-    Raises:
-        filing.FilingError: The answer named no verdict, or left a part empty that its verdict needs.
-    """
-    verdict = str(data.get("verdict") or "")
-    if verdict not in rules.VERDICTS:
-        raise filing.FilingError(f"the model answered {verdict!r}, which is no verdict. {AGAIN}")
-    said = {
-        key: filing.scrub(" ".join(str(data.get(key) or "").split()), named) for key in ("reports", "reason", "title")
-    }
-    said |= {key: filing.scrub(str(data.get(key) or "").strip(), named) for key in ("problem", "fix", "tests")}
-    needed = ["reports", "reason", *(["title", "problem", "fix", "tests"] if verdict == rules.BUG else [])]
-    if empty := [key for key in needed if not said[key]]:
-        raise filing.FilingError(f"the model left {', '.join(empty)} empty. {AGAIN}")
+    """The model's answer, one Muxxy can use (_unusable), as a check: its words scrubbed, what it reports and why
+    through the writing pass, a cite kept only when it reads as path:line, and a digest of each file it read."""
+    verdict, said = str(data["verdict"]), _said(data, named)
     cites = [cite for cite in (str(c).strip() for c in data.get("cites") or []) if CITE.match(cite)][:CITES]
     reports, reason = await outbound.plain([said["reports"], said["reason"]], reader=outbound.ENGINEER)
     read = await asyncio.to_thread(digests, [str(problem["path"] or ""), *(c.split(":")[0] for c in cites)])
@@ -528,7 +536,9 @@ async def checked(
         system = prompts.render(SYSTEM)
         shown = filing.within(INPUT, int(config["evidence_chars"]), **parts)
         await asyncio.to_thread(model_permission.check, permit)
-        data, model, usd = await filing.structured(system, shown, SCHEMA, transport, AGAIN, job=JOB, config=config)
+        data, model, usd = await filing.structured(
+            system, shown, SCHEMA, transport, AGAIN, job=JOB, config=config, check=lambda data: _unusable(data, named)
+        )
         # The writing pass over a response can itself spend money.
         await asyncio.to_thread(model_permission.check, permit)
         found = await _answer(problem, named, data, model, usd, now, closed)

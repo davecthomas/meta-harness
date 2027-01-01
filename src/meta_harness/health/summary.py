@@ -17,8 +17,9 @@ more than MOST_PER_DAY calls go out in a day, counted in `planner.health_spend` 
 answered or failed; nothing is counted when no call went out. Summaries need the job to have a model; System
 health's settings do not hold them. A summary is written again only when its priority rose, its kind changed, it
 came back after a fix, or its newest message's template changed. One that fails leaves the card without a summary,
-is logged, and is tried again an hour later. While summaries wait, the Health page says why (`summary_held`), and
-the planner logs each new reason once.
+is logged, and is tried again an hour later. An empty summary is first asked for again at once, told what was wrong
+(ai.ask), and all of that counts as one call of the day's, though each ask is paid for. While summaries wait, the
+Health page says why (`summary_held`), and the planner logs each new reason once.
 """
 
 import asyncio
@@ -33,7 +34,7 @@ import httpx
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import db, outbound, user_keys
+from meta_harness import ai, db, outbound, user_keys
 from meta_harness import prompts
 from meta_harness.config import skills as shipped_skills
 from meta_harness.health import authorization, decision_store, decisions, filing, model_permission, replay_guard
@@ -41,7 +42,8 @@ from meta_harness.health import rules, spend, store
 
 log = logging.getLogger("meta_harness.health")
 
-# How many calls may go out in a day: each is paid for.
+# How many summaries may be tried in a day. One try is up to ai.ASKS paid asks, when the model's answers are empty,
+# and each ask is under the spend limits (ai.ask).
 MOST_PER_DAY = 100
 DAY = timedelta(days=1)
 # How long a summary that failed waits before it is tried again.
@@ -259,6 +261,11 @@ def _failed(permit: authorization.Permit, err: BaseException, now: datetime) -> 
     )  # fmt: skip
 
 
+def _said(data: dict[str, Any], named: dict[str, str]) -> str:
+    """The summary an answer holds, on one line and scrubbed; "" for none. Its check and what is kept both read it."""
+    return filing.scrub(" ".join(str(data.get("summary") or "").split()), named)
+
+
 async def _one(
     problem: dict[str, Any], permit: authorization.Permit, transport: httpx.AsyncBaseTransport | None, now: datetime
 ) -> bool:
@@ -276,7 +283,14 @@ async def _one(
         await asyncio.to_thread(_failed, permit, err, now)
         return False
     try:
-        data, _, usd_cost = await filing.structured(system, shown, SCHEMA, transport, AGAIN)
+        data, _, usd_cost = await filing.structured(
+            system,
+            shown,
+            SCHEMA,
+            transport,
+            AGAIN,
+            check=lambda data: ai.empty({"summary": _said(data, named)}, "summary"),
+        )
     except Exception as err:  # noqa: BLE001 - one problem's failure never ends the pass
         # A call refused before it left (no payer named, no key) is not counted.
         if getattr(err, "sent", not isinstance(err, (user_keys.NoPayer, user_keys.NoKeys))):
@@ -287,11 +301,8 @@ async def _one(
     # The call answered, so it counts, whatever happens to its text.
     await asyncio.to_thread(spend.record, signature, spend.SUMMARY, usd_cost, now)
     try:
-        text = filing.scrub(" ".join(str(data.get("summary") or "").split()), named)
-        if not text:
-            raise filing.FilingError(f"the model left the summary empty. {AGAIN}")
         await asyncio.to_thread(model_permission.check, permit)
-        checked = await outbound.prepare(text, outbound.for_console(redact=True))
+        checked = await outbound.prepare(_said(data, named), outbound.for_console(redact=True))
         kept = cut(str(checked))
         if not kept:
             raise filing.FilingError(f"the summary has no sentence or word to keep. {AGAIN}")

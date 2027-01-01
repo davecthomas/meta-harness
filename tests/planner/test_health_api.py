@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, kept
+from meta_harness import ai, db, errors, kept
 from meta_harness.health import decision_store, decisions, filing, policy, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.health.settings import Settings
@@ -492,7 +492,7 @@ def filing_on(monkeypatch) -> Iterator[tuple[TestClient, Filed]]:
 
     monkeypatch.setattr(health_settings, "current", lambda: replace(HEALTH))
 
-    async def checked(system, shown, schema, transport, again, job=filing.JOB, config=None):
+    async def checked(system, shown, schema, transport, again, job=filing.JOB, config=None, check=None):
         data = {"verdict": "bug", "reports": "The planner reports the update failed.", "reason": "It fails.",
                 "cites": [], "title": "The update cannot be written", "problem": "It fails.", "fix": "Write it.",
                 "tests": "A test."}  # fmt: skip
@@ -658,6 +658,30 @@ def test_a_filing_that_fails_in_an_unforeseen_way_answers_with_what_to_do(filing
     monkeypatch.setattr(filing, "file", broken)
     failed = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
     assert failed.status_code == 500 and "Try File issue again later" in failed.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("cause", "status"),
+    [
+        # An answer Muxxy could not use is a fault of its own, which no other system's return fixes.
+        (ai.UnusableAnswer("Its verdict is 'maybe'.", ai.Answer({"verdict": "maybe"}, "claude:m", "0.01", {})), 500),
+        (errors.OutsideError("the HTTP Gateway did not answer"), 502),
+    ],
+    ids=["an answer Muxxy could not use", "an outage"],
+)
+def test_a_check_that_fails_answers_by_what_made_it_fail(
+    filing_on, monkeypatch, cause: errors.MuxxyError, status: int
+) -> None:
+    from meta_harness.health import filing
+
+    client, _ = filing_on
+
+    async def failed(*args, **kwargs):
+        raise filing.FilingError("Muxxy could not check the problem. Try File issue again later") from cause
+
+    monkeypatch.setattr(filing, "file", failed)
+    answer = client.post("/v1/sysadmin/health/sig-err/file", headers=ROOT)
+    assert answer.status_code == status and "Try File issue again later" in answer.json()["detail"]
 
 
 def test_a_press_on_a_causes_card_acts_on_every_line_that_logged_it(client: TestClient) -> None:

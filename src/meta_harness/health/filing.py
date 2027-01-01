@@ -361,15 +361,17 @@ async def structured(
     again: str,
     job: str = JOB,
     config: dict[str, Any] | None = None,
+    check: ai.Check | None = None,
 ) -> tuple[dict[str, Any], str, str]:
     """One call of a System health job through the HTTP Gateway, with the charter and the writing rules after its
     system prompt: what the check of a problem's code (health/assess.py, the health_check job, with its config) and
     the summary (health/summary.py, this module's health_issue job) both ask. Returns the model's data, the model as
-    engine:model, and what the call cost. again: what to do after a failure, ending each message.
+    engine:model, and what the call cost. again: what to do after a failure, ending each message. check: what makes
+    an answer one the caller can use (ai.ask).
 
     Raises:
         FilingError: The job has no model, the gateway is not set, cannot be reached after its retries, refused,
-            answered what is not JSON, or the model did not finish.
+            answered what is not JSON, the model did not finish, or the check rejected each of its answers.
     """
     config = config or settings()
     try:
@@ -382,6 +384,7 @@ async def structured(
             schema,
             max_tokens=int(config["max_response_tokens"]),
             transport=transport,
+            check=check,
         )
     except errors.MuxxyError as err:
         # One error for every way the call fails (meta_harness/ai.py), said as this feature's with what to do.
