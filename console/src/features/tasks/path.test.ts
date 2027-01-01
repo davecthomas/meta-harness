@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, mergedBy, onBaseToo, pictured, rows, steps, totals, withBaseFailures, withWait } from "./path";
+import { STEP_EVENTS, linkLabel, mergeChecksTitle, mergedBy, onBaseToo, pictured, rows, steps, totals, withBaseFailures, withWait } from "./path";
 import { leaks } from "../../said";
 
 let n = 0;
@@ -155,11 +155,6 @@ test("a run that handed its work to a stronger model at its turn checkpoint is n
   const path = steps([...START(), ...run(1, "task", "standard", 600, "1.20", "step_up", stopped), ...run(2, "task", "complex", 300, "2.00")]);
   expect(path[1]).toMatchObject({ title: "Task run", tone: "plain", usd: 1.2 });
   expect(path[1].detail).toBe("It was still going at its turn checkpoint, so a stronger model goes on from its work");
-});
-
-test("candidates read short", () => {
-  expect(candidateName("harness:pi-careful/claude:claude-opus-5-5")).toBe("pi-careful · claude-opus-5-5");
-  expect(candidateName("someone")).toBe("someone");
 });
 
 test("a task waiting for the code host's checks says so, after its pull request opens and after each fix run", () => {

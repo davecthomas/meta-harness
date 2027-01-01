@@ -1,7 +1,7 @@
 import type { MhEvent } from "./api";
-import { money, moneyText, number, timeWithSeconds } from "./display";
+import { modelName, modelNames, money, moneyText, number, timeWithSeconds } from "./display";
 import { markdownParts, textOf, type Part } from "./code/parts";
-import { callParts, fileShown, modelCallText, modelName, outputParts, outputText, sent, type OutputText, type Shown } from "./toolCalls";
+import { callModel, callParts, fileShown, modelCallText, outputParts, outputText, sent, type OutputText, type Shown } from "./toolCalls";
 import { checksAgainWords, mergedOnApproval, withBaseFailures } from "./features/tasks/path";
 import { sayServed, type Served } from "./said";
 import type { ChecksPayload, MergeChecksPayload } from "./features/tasks/api";
@@ -118,7 +118,7 @@ export function describe(e: MhEvent): Line | null {
     case "task_status_changed": return line("status", `status ${p.from} → ${p.to}${p.reason ? ": " + moneyText(String(p.reason)) : ""}`);
     case "task_admitted": return line("info", "admitted by the scheduler");
     case "task_held": return line("warn", `held: ${moneyText(String(p.reason ?? ""))}`);
-    case "task_routed": return line("info", `routed to tier ${p.tier} (${p.method}): ${(p.candidates ?? []).join(", ")}`);
+    case "task_routed": return line("info", `routed to tier ${p.tier} (${p.method}): ${modelNames(p.candidates ?? [])}`);
     case "run_prompt": return { ...line("info", `prompt (${p.template})`), detail: String(p.prompt ?? ""), detailParts: markdownParts(String(p.prompt ?? "")) };
     case "run_guidance": {
       // The repository's AGENTS.md files the run follows, read at its task's base commit (run_service/guidance.py).
@@ -130,7 +130,7 @@ export function describe(e: MhEvent): Line | null {
     case "model_call":
       // A call that failed carries its error, and no model, tokens or cost.
       if (!p.model) return line("error", modelCallText(p));
-      return line("model", `model ${modelName(p)}  ${modelCallText(p)}`);
+      return line("model", `model ${callModel(p)}  ${modelCallText(p)}`);
     case "tool_call": {
       const tool = String(p.tool ?? "");
       return { ...lineOf(e, "tool", callParts(tool, p.args)), call: p.tool_call_id ? { id: String(p.tool_call_id), shown: fileShown(tool, p.args) } : undefined };
@@ -149,7 +149,7 @@ export function describe(e: MhEvent): Line | null {
     // A wait for the code host's checks prints nothing while it lasts, so its start and its end are said.
     case "attempt_finished": {
       const pushed = p.tier === "fix" && p.decision === "finished" ? ". Its changes go to the pull request, and the code host's checks run on them: several minutes with nothing to print" : "";
-      return line("status", `attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${money(p.spent_usd)}${pushed}`);
+      return line("status", `attempt ${p.attempt}${p.candidate ? ` on ${modelName(String(p.candidate))}` : ""}: ${p.decision}, ${money(p.spent_usd)}${pushed}`);
     }
     case "pull_request_opened": return line("status", `pull request ${p.pr_url} opened. Waiting for the code host's checks: several minutes with nothing to print`);
     case "pull_request_checks": return line(p.state === "failed" ? "error" : "status", checksLine(p as ChecksPayload));
@@ -215,7 +215,7 @@ export function fold(facts: TileFacts, e: MhEvent): TileFacts {
   const p = e.payload ?? {};
   switch (e.event_type) {
     case "turn_started": return { ...facts, turn: Number(p.turn) || facts.turn };
-    case "model_call": return { ...facts, usd: facts.usd + (Number(p.usd) || 0), model: p.model ? modelName(p) : facts.model };
+    case "model_call": return { ...facts, usd: facts.usd + (Number(p.usd) || 0), model: p.model ? callModel(p) : facts.model };
     case "task_status_changed": return { ...facts, status: p.to };
     default: return facts;
   }

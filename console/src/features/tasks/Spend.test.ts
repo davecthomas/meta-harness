@@ -17,7 +17,8 @@ test("a task's spend adds its model calls by model, and lists each attempt's cos
   ]);
   expect(spend.usd).toBeCloseTo(0.75);
   expect(spend.input).toBe(1500);
-  expect(spend.byModel).toEqual({ "claude:claude-sonnet-5": 0.5, "openai-responses:gpt-6-sol": 0.25 });
+  // Each model by its name alone, without the engine that called it.
+  expect(spend.byModel).toEqual({ "claude-sonnet-5": 0.5, "gpt-6-sol": 0.25 });
   expect(spend.byAttempt.map((a) => a.usd)).toEqual([0.5, 0.25]);
 });
 

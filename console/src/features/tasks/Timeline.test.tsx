@@ -65,7 +65,7 @@ test("a model call opens to the exact version that answered, when, and its reque
   const [answered, failed, old] = within(turn).getAllByTestId("said-details");
   expect(answered.textContent).toBe(`Modelclaude-sonnet-5-20260301${dateTimeWithZone(at)}Request ID 0b3f8c1d2e4a`);
   expect(failed.textContent).toBe(`Details${dateTimeWithZone(at)}Request ID 9f2e7a6b5c4d`);
-  expect(old.textContent).toBe("Modelclaude:claude-sonnet-5");
+  expect(old.textContent).toBe("Modelclaude-sonnet-5");
   expect(turn.textContent).not.toContain("msg_1");
 });
 
@@ -83,16 +83,17 @@ test("the scheduler's hold and its admission show as items", () => {
   ]);
 });
 
-test("a model's id and a route's candidates are kept for Details, and the line says what happened", () => {
+test("a route's models and an attempt's model are kept for Details by name alone, and the line says what happened", () => {
   const list = entries([
-    ev("task_routed", { tier: "standard", candidates: ["pi-careful/claude:claude-opus-5-5"] }),
-    ev("attempt_finished", { attempt: 1, candidate: "pi-careful/claude:claude-opus-5-5", decision: "finished", spent_usd: "0.40" }),
+    // Two profiles that run one model name it once.
+    ev("task_routed", { tier: "standard", candidates: ["harness:pi-careful/claude:claude-opus-5-5", "harness:pi-lean/claude:claude-opus-5-5", "harness:pi-lean/openai-responses:gpt-6-sol"] }),
+    ev("attempt_finished", { attempt: 1, candidate: "harness:pi-careful/claude:claude-opus-5-5", decision: "finished", spent_usd: "0.40" }),
   ]);
   const [routed, attempt] = list.map((e) => (e.kind === "status" ? e : null));
   expect(routed?.text).toBe("Routed to tier standard");
-  expect(routed?.hidden).toBe("pi-careful/claude:claude-opus-5-5");
+  expect(routed?.hidden).toBe("claude-opus-5-5, gpt-6-sol");
   expect(attempt?.text).toBe("Attempt 1: finished, $0.40");
-  expect(attempt?.hidden).toBe("pi-careful/claude:claude-opus-5-5");
+  expect(attempt?.hidden).toBe("claude-opus-5-5");
 });
 
 test("an opened call shows the readable view first, the switch shows its raw JSON, and a long output folds", () => {

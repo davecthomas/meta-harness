@@ -1,6 +1,7 @@
 import { Badge, Code, Group, Stack, Text, Tooltip } from "@mantine/core";
 import type { MhEvent } from "../../api";
 import { money, numberShort } from "../../display";
+import { askedModel } from "../../toolCalls";
 
 // What a task's model calls cost, live: the total, the tokens, the cost by model and by attempt, and what the
 // run under way has cost so far (the model calls since the last attempt finished).
@@ -22,7 +23,7 @@ export function spendOf(events: MhEvent[]): TaskSpend {
     const p = e.payload ?? {};
     if (e.event_type === "model_call" && p.model) {
       const usd = Number(p.usd) || 0;
-      const name = p.engine ? `${p.engine}:${p.model}` : String(p.model);
+      const name = askedModel(p);
       out.usd += usd;
       out.underWay += usd;
       // Every input token the model read: the gateway's count leaves out what the turn wrote to the cache.

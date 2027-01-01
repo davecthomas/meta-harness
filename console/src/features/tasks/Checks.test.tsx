@@ -195,7 +195,10 @@ test("the terminal says when a wait for checks starts and how it ends", () => {
   const text = (type: string, payload: Record<string, unknown>) => terminalLine(ev(type, at, payload))?.text.slice(timeWithSeconds(at).length + 1);
   expect(text("pull_request_opened", { pr_url: "https://github.com/o/r/pull/9" })).toBe("pull request https://github.com/o/r/pull/9 opened. Waiting for the code host's checks: several minutes with nothing to print");
   expect(text("attempt_finished", { attempt: 3, tier: "fix", candidate: "harness:a/b:c", decision: "finished", spent_usd: "0.1" })).toContain("the code host's checks run on them");
-  expect(text("attempt_finished", { attempt: 1, tier: "standard", candidate: "harness:a/b:c", decision: "finished", spent_usd: "0.1" })).toBe("attempt 1 on harness:a/b:c: finished, $0.10");
+  // The attempt's model by its name alone, and no "on" for a run that names none, as a planning run does.
+  expect(text("attempt_finished", { attempt: 1, tier: "standard", candidate: "harness:a/b:c", decision: "finished", spent_usd: "0.1" })).toBe("attempt 1 on c: finished, $0.10");
+  expect(text("attempt_finished", { attempt: 1, tier: "plan", candidate: "", decision: "finished", spent_usd: "0.1" })).toBe("attempt 1: finished, $0.10");
+  expect(text("task_routed", { tier: "standard", method: "classifier", candidates: ["harness:pi-lean/claude:claude-sonnet-5", "harness:pi-careful/openai-responses:gpt-6-sol"] })).toBe("routed to tier standard (classifier): claude-sonnet-5, gpt-6-sol");
   expect(text("pull_request_checks", { state: "passed", failed: [], head_sha: "d778a1925124" })).toBe("checks passed at d778a19");
   expect(text("pull_request_checks", { state: "failed", failed: ["tests"] })).toBe("checks failed: tests");
   expect(text("pull_request_reviewed", { round: 1, verdict: "changes", findings: 2 })).toBe("review round 1: 2 findings, changes asked");
