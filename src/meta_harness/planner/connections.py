@@ -53,10 +53,11 @@ _USE_IS_DUE = cast(
 
 
 class Connected(NamedTuple):
-    """Whose a connection is, and the name its app gave itself."""
+    """Whose a connection is, and the name its app gave itself. first_use: this is the first time it was used."""
 
     owner: str
     app: str
+    first_use: bool = False
 
 
 def _same(one: str | None, other: str | None) -> bool:
@@ -138,14 +139,15 @@ def stands(conn: psycopg.Connection, connection: str) -> Connected | None:
     """Whose a connection that stands is, or None. It writes down that the connection was used, at most once a
     minute, which is what keeps one in use from ending."""
     row = conn.execute(
-        f"SELECT owner, app, {_USE_IS_DUE} FROM planner.app_connection WHERE id = %s AND {_STANDS}",
+        f"SELECT owner, app, {_USE_IS_DUE}, last_used_at IS NULL FROM planner.app_connection "
+        f"WHERE id = %s AND {_STANDS}",
         (connection,),
     ).fetchone()
     if row is None:
         return None
     if row[2]:
         conn.execute("UPDATE planner.app_connection SET last_used_at = now() WHERE id = %s", (connection,))
-    return Connected(str(row[0]), str(row[1]))
+    return Connected(str(row[0]), str(row[1]), first_use=row[3])
 
 
 def take_goal(conn: psycopg.Connection, connection: str) -> datetime | None:

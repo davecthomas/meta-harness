@@ -6137,6 +6137,22 @@
     ],
     "additionalProperties": true
   },
+  "app_first_used v1": {
+    "type": "object",
+    "properties": {
+      "app": {
+        "type": "string"
+      },
+      "connection": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "app",
+      "connection"
+    ],
+    "additionalProperties": true
+  },
   "task_wait_changed v1": {
     "type": "object",
     "properties": {
