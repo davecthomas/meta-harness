@@ -1608,6 +1608,14 @@ def plan_covers(conn: psycopg.Connection, goal_id: str, ref: str, seen: frozense
     return any(parent not in seen and plan_covers(conn, goal_id, parent, seen | {ref}) for (parent,) in parents)
 
 
+def parts_of_split(conn: psycopg.Connection, goal_id: str) -> dict[str, list[str]]:
+    """The issues each of the goal's split issues was split into, by the split issue's ref."""
+    rows = conn.execute(
+        "SELECT ref, split_into FROM planner.issue_link WHERE goal_id = %s AND cardinality(split_into) > 0", (goal_id,)
+    ).fetchall()
+    return dict(rows)
+
+
 def split_part(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     """Whether the issue is a part one of the goal's issues was split into."""
     found = conn.execute(

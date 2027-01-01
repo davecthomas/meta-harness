@@ -258,7 +258,11 @@ def deploy_servers(keys: str | None, there: dict[str, tuple[str, str]] | None, o
                 # On stdout, for the deploy to quote in its issue: SSH writes lines of its own to stderr.
                 click.echo(str(err))
                 raise SystemExit(1) from err
+            # The scheduler looks at a server only once an event says that it is there.
+            events = clients.events("scheduler")
+            servers.tell_changes(events)
             click.echo(f"recorded: {', '.join(sorted(there)) or 'no added server'}")
+            _send_what_changed(events)
             return
         with db.session(autocommit=True) as conn, restart.deciding(conn):
             now = datetime.now(UTC)
@@ -661,13 +665,13 @@ def _admission():
 @click.option("--port", default=8304, show_default=True)
 @OWN
 def scheduler_serve(host: str, port: int, own: int | None) -> None:
-    """Run Muxxy's scheduler: an admission pass every MH_ADMISSION_SECONDS. It bids to lead the admission
-    (passes.lead), since two copies admitting at once could start one task twice."""
+    """Run Muxxy's scheduler: an admission pass when an event says that something changed. It bids to lead the
+    admission (passes.lead), since two copies admitting at once could start one task twice."""
     _check_event_key()
     from meta_harness.scheduler.service import create_app
 
     _serve_logs("scheduler")
-    app = create_app(_admission(), lead=True)
+    app = create_app(_admission(), lead=True, follow=True)
     _run(app, host, port, own)
 
 

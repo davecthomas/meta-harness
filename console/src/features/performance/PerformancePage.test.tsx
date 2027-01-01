@@ -207,12 +207,12 @@ test("a regular user sees the key numbers and the goal costs of their own goals,
   );
   expect(screen.getByTestId("board-bar-muxxy").textContent).toContain("Muxxy on your goals");
   const week = rangeDays(7);
-  expect(all).toContain(`/v1/performance?from=${week.from}&to=${week.to}`);
+  expect(all).toContain(`/v1/performance?from=${week.from}&to=${week.to}&bucket=day`);
   expect(all).toContain(`/v1/costs/goals?from=${week.from}&to=${week.to}`);
 
   const month = rangeDays(30);
   fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
-  await waitFor(() => expect(all).toContain(`/v1/performance?from=${month.from}&to=${month.to}`));
+  await waitFor(() => expect(all).toContain(`/v1/performance?from=${month.from}&to=${month.to}&bucket=day`));
   await waitFor(() => expect(all).toContain(`/v1/costs/goals?from=${month.from}&to=${month.to}`));
   expect(screen.getByTestId("own-scope")).toBeTruthy();
 });
@@ -324,7 +324,7 @@ test("the key numbers are large, each a median and an average, for the days in v
   expect(screen.getByTestId("cost-per-goal").textContent).toContain("2 goals");
   expect(screen.getByTestId("key-numbers-note").textContent).toContain("12 tasks finished in this range, 9 merged");
   // The numbers follow the page's own time filter, and sit under it.
-  expect(all.some((url) => /^\/v1\/performance\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d$/.test(url))).toBe(true);
+  expect(all.some((url) => /^\/v1\/performance\?from=\d{4}-\d\d-\d\d&to=\d{4}-\d\d-\d\d&bucket=day$/.test(url))).toBe(true);
   const range = screen.getByRole("radiogroup", { name: "Range" });
   expect(range.compareDocumentPosition(key) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByTestId("tries-to-green").textContent).toContain("1median");

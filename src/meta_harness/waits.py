@@ -77,17 +77,23 @@ ISSUE_HOLDS = {
 }
 
 QUEUED_HOLDS = {
-    "goal_budget": Ends(person="raises the goal's budget", asked="what the goal has spent and set aside"),
-    "goal_status": Ends(person="approves or resumes the goal", asked="whether the goal runs"),
-    "goal_parallel": Ends(asked="how many of the goal's tasks run"),
-    "system_parallel": Ends(asked="how many tasks run"),
+    "goal_budget": Ends(
+        events=("goal_changed", "goal_grant_returned", "config_changed"),
+        after="24 hours, for what a run set aside that was never recorded",
+        person="raises the goal's budget",
+    ),
+    "goal_status": Ends(events=("goal_changed",), person="approves or resumes the goal"),
+    "goal_parallel": Ends(events=("task_status_changed", "goal_changed")),
+    "system_parallel": Ends(
+        events=("sandbox_slot_freed", "task_status_changed", "config_changed", "server_state_changed")
+    ),
     "goal_unread": Ends(asked="the goal, until it can be read"),
-    "repo_area": Ends(asked="whether another task still holds the same files"),
+    "repo_area": Ends(events=("task_status_changed",)),
     "issue": Ends(asked="the task's issue, once a minute"),
-    "kill_switch": Ends(person="turns the kill switch off", asked="whether the kill switch is on"),
-    "draining": Ends(asked="whether the deploy has ended"),
+    "kill_switch": Ends(events=("kill_switch_changed",), person="turns the kill switch off"),
+    "draining": Ends(events=("kill_switch_changed",), after="the time the deploy gave it"),
     "start_failed": Ends(asked="the start of the task's run, again"),
-    "outside": Ends(asked="whether the system answers"),
+    "outside": Ends(events=("outside_observed",), asked="whether the system answers"),
 }
 
 # After it, rules.GOES_STALE turns the wait into a stop that asks a person (loop.WAIT_LONGEST).

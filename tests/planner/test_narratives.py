@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db
+from meta_harness import db, outbound
 from meta_harness.costs import model_source
 from meta_harness.planner import narratives, store
 
@@ -32,6 +32,8 @@ class Writer:
         # The goal each call's work names, which the call's cost is counted on.
         self.about: list[str] = []
         self.fails = False
+        # Why a call fails, after the model was paid for its answer.
+        self.why: Exception = narratives.NarrativeError("the HTTP Gateway is unreachable")
         # Set, the model answers only once it is: a test holds a write there.
         self.held: threading.Event | None = None
 
@@ -39,7 +41,8 @@ class Writer:
         if self.held is not None:
             assert await asyncio.to_thread(self.held.wait, 5), "the write was held too long"
         if self.fails:
-            raise narratives.NarrativeError("the HTTP Gateway is unreachable")
+            spend.record(work.current(), narratives.SPEND, "0.003", "engine:cheap")
+            raise self.why
         self.calls.append((system.text, prompt.text, reader.text))
         self.about.append(work.current().goal_id)
         who = "product" if "product manager" in reader.text else "developer"
@@ -77,6 +80,11 @@ def _settled(client, path: str, persona: str):
             return answer
         time.sleep(0.01)
     raise AssertionError("the narrative was still being written")
+
+
+def _written(events: Events) -> list[dict]:
+    """The `narrative_written` events the event service kept."""
+    return [event for event in events.stored.values() if event["event_type"] == "narrative_written"]
 
 
 def _read(client, goal_id: str, persona: str):
@@ -149,6 +157,43 @@ def test_a_narrative_that_cannot_be_written_now_is_served_as_stored_and_says_so(
     writer.fails = True
     older = _read(client, goal["id"], "product").json()
     assert older["text"] == kept["text"] and older["stale"] is True and "couldn't be written just now" in older["why"]
+
+
+@pytest.mark.parametrize("why", [narratives.NarrativeError("no answer"), outbound.Blocked("still not plain")])
+def test_a_write_that_fails_tells_the_page_to_read_again_once_its_reason_is_kept(world, clock, monkeypatch, why):
+    """A write that failed recorded no event, so the page read every few seconds to learn why. Its event comes once the
+    reason is kept, so the read it brings finds the reason, and it holds what the failed call cost."""
+    client, events, _, writer = world
+    goal = _goal(client, _label())
+    order: list[str] = []
+    keep, emit = narratives.Failed.keep, events.emit
+
+    def kept(failed: narratives.Failed, *args: str) -> None:
+        order.append("reason")
+        keep(failed, *args)
+
+    def emitted(event_type: str, payload: dict | None = None, **fields) -> str:
+        order.append(event_type)
+        return emit(event_type, payload, **fields)
+
+    monkeypatch.setattr(narratives.Failed, "keep", kept)
+    monkeypatch.setattr(events, "emit", emitted)
+    writer.fails, writer.why = True, why
+
+    assert _read(client, goal["id"], "product").status_code == 503
+
+    assert order[-2:] == ["reason", "narrative_written"]
+    [told] = _written(events)
+    assert told["tags"] == {"goal_id": goal["id"]}, "the goal's page hears it"
+    assert (told["payload"]["model"], told["payload"]["usd_cost"]) == ("engine:cheap", "0.003")
+
+    # The next writes are for the same facts: each has an event of its own, which the event service keeps.
+    clock[0] += narratives.FAILED_FOR_S
+    assert _read(client, goal["id"], "product").status_code == 503
+    writer.fails = False
+    clock[0] += narratives.FAILED_FOR_S
+    assert _read(client, goal["id"], "product").status_code == 200
+    assert len(_written(events)) == 3
 
 
 def test_a_refused_read_tried_again_at_once_says_why_again_and_starts_no_second_write(world, clock):
@@ -404,7 +449,7 @@ def test_a_narrative_written_again_for_facts_it_had_before_records_its_event_and
         set_status(goal["id"], status)
         assert _read(client, goal["id"], "product").json()["text"].endswith(f"number {len(writer.calls)}.")
 
-    written = [e["payload"] for e in events.stored.values() if e["event_type"] == "narrative_written"]
+    written = [e["payload"] for e in _written(events)]
     assert len(writer.calls) == 3 and len(written) == 3, "each write is recorded"
     assert written[0]["digest"] == written[2]["digest"] != written[1]["digest"]
     assert counted(events, goal["id"]) == Decimal("0.006"), "the goal's cost counts all three"

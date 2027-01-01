@@ -13,7 +13,7 @@ from meta_harness.scheduler.service import create_app
 
 
 def test_spoken_answers_a_hash_and_the_kill_switch_entries() -> None:
-    app = create_app(None, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={})  # type: ignore[arg-type]
+    app = create_app(None, operator_keys={"op-key": "op@example.com"}, service_keys={})  # type: ignore[arg-type]
     with TestClient(app) as client:
         answer = client.get("/v1/spoken")
     assert answer.status_code == 200
@@ -23,7 +23,7 @@ def test_spoken_answers_a_hash_and_the_kill_switch_entries() -> None:
 
 
 def _entries() -> dict[str, spoken.Spoken | spoken.Unspoken | None]:
-    app = create_app(None, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={})  # type: ignore[arg-type]
+    app = create_app(None, operator_keys={"op-key": "op@example.com"}, service_keys={})  # type: ignore[arg-type]
     found = {}
     for one in spoken.api_routes(app):
         for method in one.methods or ():
@@ -45,7 +45,7 @@ def test_the_kill_switch_read_is_a_sysadmins() -> None:
 
 
 def test_turning_on_the_kill_switch_asks_first() -> None:
-    app = create_app(None, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={})  # type: ignore[arg-type]
+    app = create_app(None, operator_keys={"op-key": "op@example.com"}, service_keys={})  # type: ignore[arg-type]
     found = next(one for one in spoken.entries(app, "scheduler") if one["id"] == "POST /v1/kill-switch")
     service = _Scheduler()
     catalog = talk_catalog.Catalog({"scheduler": lambda: {"hash": "h", "entries": [found]}})

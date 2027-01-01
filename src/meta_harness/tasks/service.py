@@ -1607,12 +1607,14 @@ def create_app(
         days: int = Query(30, ge=1, le=365),
         first: date | None = Query(default=None, alias="from"),
         last: date | None = Query(default=None, alias="to"),
+        bucket: str = Query("day", pattern="^(day|week)$"),
         who: Caller = Depends(caller),
     ) -> dict:
         """What the work cost for the tasks whose last run finished in a range: from one day to another (UTC,
         both included), or with neither the last `days`. The cost per task, per pull request and per goal, the
         dollar-hours per successfully completed task and the tries to green, each as an average and a median,
-        the first-try green rate, and the total, wasted, review-loop and planning spend (tasks/performance.py)."""
+        the first-try green rate, and the total, wasted, review-loop and planning spend (tasks/performance.py).
+        `rates` says how fast each big figure moves per `bucket`, a day or a week, as its chart's trend does."""
         until = datetime.now(timezone.utc)
         since = until - timedelta(days=days)
         if first or last:
@@ -1630,7 +1632,7 @@ def create_app(
             mine = store.seen(conn, ids)
             recorded = [e for e in recorded if e.get("task_id") in mine]
             goals, types = store.goals_of(conn, sorted(mine))
-        numbers = performance.summary(recorded, goals, since, until, types)
+        numbers = performance.with_rates(recorded, goals, since, until, types, bucket)
         mine = numbers["dollar_hours_per_completed_task"]
         return {
             "since": since.isoformat(),

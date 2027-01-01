@@ -273,7 +273,7 @@ export function LabelTip({ label, info, named }: { label: ReactNode; info: strin
   return (
     <Group gap={6} wrap="nowrap" component="span">
       <span>{label}</span>
-      <Tooltip label={info} multiline maw={340} withArrow>
+      <Tooltip label={info} multiline maw={340} withArrow events={{ hover: true, focus: true, touch: true }}>
         <ActionIcon variant="transparent" color="gray" size="xs" aria-label={named ?? `What ${name} is`}>
           <IconInfoCircle size={15} />
         </ActionIcon>

@@ -605,6 +605,12 @@ def ref_of(
     )
 
 
+def version_of(ref: str) -> int | None:
+    """The version a review task read, from its external ref (ref_of). None for a ref that names none."""
+    parts = ref.split(":")
+    return int(parts[2]) if len(parts) > 2 and parts[2].isdecimal() else None
+
+
 def _insert(subject: Subject, columns: dict[str, Any], on_conflict: sql.Composable) -> sql.Composed:
     """An insert of a review's row with these columns, then what it does when the version has one (ON CONFLICT)."""
     names = sql.SQL(", ").join(map(sql.Identifier, columns))

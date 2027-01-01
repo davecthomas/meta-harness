@@ -71,7 +71,8 @@ Ensure that recording a creation or detecting a reopen also signals a change
 after the write. Notify sysadmins through `user_activity_changed` on the
 existing stream, with no names or work IDs. The shared store refreshes the
 summary on that signal and once a minute for quiet expirations and costs
-posted without an event. Use the same pace for the feed's rolling cutoff.
+posted without an event. The feed has no pace: the page drops each entry as
+it turns a day old.
 
 ## Every mention is a link
 

@@ -1,108 +1,104 @@
-import { useState, type ReactNode } from "react";
-import { Card, Group, SimpleGrid, Text, Tooltip } from "@mantine/core";
+import { useState } from "react";
+import { SimpleGrid, Text } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
-import { pressKeys } from "../../components/press";
+import { StatTile, type Heading } from "../../components/StatTile";
 import { dollarHours, money, number, share } from "../../display";
-import type { Both } from "./api";
+import type { Both, Rates } from "./api";
 import { BoardChart, RankCard } from "./Leaderboard";
-import { MetricDialog, type ChartedFigure } from "./MetricChart";
+import { MetricDialog, bucketFor, rateInfo, type ChartedFigure } from "./MetricChart";
 import { useData } from "../../data";
 
-// The Performance page's key numbers, large: what a task, a pull request and a goal cost, and the dollar-hours a
-// successfully completed task takes, each as an average and a median, for the tasks whose last run finished in
-// the days in view (GET /v1/performance). Dollar-hours is the one that says which harness, model and thinking
-// level to run each kind of task on: dollars times hours for every attempt, over the share of checks that passed.
-
-const DOLLAR_HOURS =
-  "Each run's cost in dollars times its length in hours, added up for the tasks shown. Muxxy divides that total by the share of each " +
-  "task's checks that passed, counting the repo's checks and the merge. Lower is better, and failed work raises it.";
+// The Performance page's key numbers: what a task, a pull request and a goal cost, and the dollar-hours a successfully
+// completed task takes, each as a median and an average, for the tasks whose last run finished in the days in view
+// (GET /v1/performance). Dollar-hours is the one that says which harness, model and thinking level to run each kind of
+// task on: dollars times hours for every attempt, over the share of checks that passed. Each is a StatTile with the
+// rate its chart's trend line moves at, per day or per week as the chart counts (bucketFor).
 
 const NONE: Both = { average: null, median: null, count: 0 };
 
+// How each number is worked out, for its "i".
+const INFO = {
+  dollar_hours_per_completed_task:
+    "For each run, Muxxy multiplies its cost in dollars by its length in hours. The average adds these up for all tasks, then divides by how many tasks succeeded. " +
+    "A task counts as one success when its checks passed and it merged, and as half when only one of those is true. The median is the merged task in the middle. Lower is better.",
+  tries_to_green:
+    "Muxxy counts the runs each merged task took: its first run plus each fix run. Review runs do not count. The average is all those runs divided by the number of merged tasks. " +
+    "The median is the task in the middle. 1 means a task merged with no fix.",
+  first_try_green: "Muxxy counts the merged tasks that needed no fix run, then divides by all merged tasks. Higher is better.",
+  cost_per_task:
+    "Muxxy adds up what each task's runs cost: coding, fixes and reviews. It counts each task whose last run finished in these days, merged or not. " +
+    "The average is the total divided by the number of tasks. The median is the task in the middle.",
+  cost_per_pull_request:
+    "Muxxy adds up what each task's runs cost, for tasks that opened a pull request. The average is the total divided by the number of those tasks. The median is the task in the middle.",
+  cost_per_goal:
+    "Muxxy adds up what each goal's tasks cost, with planning. It counts the tasks whose last run finished in these days. " +
+    "The average is the total divided by the number of goals. The median is the goal in the middle.",
+};
+
 const dh = (value: number | null): string => (value === null ? "none" : dollarHours(value));
+const cost = (value: number | null) => (value === null ? "none" : money(value));
+const tries = (value: number | null) => (value === null ? "none" : number(value, value % 1 ? 1 : 0));
+const firstTry = (value: number | null) => (value === null ? "none" : share(value));
 
-// A big figure. Pressing it opens the figure over the days in view (MetricDialog).
-function Big(props: { label: string; both: Both; show: (value: number | null) => string; of: string; help?: string; testid: string; onOpen: () => void }) {
-  const label = <Text size="xs" c="dimmed" tt="uppercase" fw={600}>{props.label}</Text>;
-  return (
-    <FigureCard label={props.label} testid={props.testid} onOpen={props.onOpen}>
-      {props.help ? <Tooltip label={props.help} multiline maw={360}>{label}</Tooltip> : label}
-      {/* Each number on a line of its own width: side by side in a narrow card, the second was cut off. */}
-      <Group gap="lg" mt={6} align="flex-end" wrap="wrap">
-        <div style={{ whiteSpace: "nowrap" }}>
-          <Text fz={32} fw={700} lh={1.1}>{props.show(props.both.median)}</Text>
-          <Text size="xs" c="dimmed">median</Text>
-        </div>
-        <div style={{ whiteSpace: "nowrap" }}>
-          <Text fz={32} fw={700} lh={1.1}>{props.show(props.both.average)}</Text>
-          <Text size="xs" c="dimmed">average</Text>
-        </div>
-      </Group>
-      <Text size="xs" c="dimmed" mt={6}>{props.both.count ? `${props.both.count} ${props.of}` : `No ${props.of} in this range`}</Text>
-    </FigureCard>
-  );
-}
+type Metric = Exclude<keyof Rates, "rank">;
 
-const TRIES =
-  "How many runs a task took before it merged: its first run plus each fix run. Review runs do not count. " +
-  "1 means the first run's pull request merged with no fix.";
-
-// A card that opens its figure's chart: pressed with the pointer, Enter or Space, and said as a button.
-function FigureCard(props: { label: string; testid: string; onOpen: () => void; children: ReactNode }) {
-  return (
-    <Card
-      withBorder
-      padding="lg"
-      data-testid={props.testid}
-      role="button"
-      tabIndex={0}
-      aria-label={`${props.label}: show it over time`}
-      onClick={props.onOpen}
-      onKeyDown={pressKeys(props.onOpen)}
-      className="mh-choice"
-      style={{ cursor: "pointer" }}
-    >
-      {props.children}
-    </Card>
-  );
-}
+// Each big number with a median and an average: its label, how a value reads, what its count counts, and how its rate
+// reads and which way is good. A cost is better falling, so each is.
+const BOTH: { metric: Exclude<Metric, "first_try_green">; testid: string; label: string; show: (value: number | null) => string; of: string; speed?: (speed: number) => string }[] = [
+  { metric: "dollar_hours_per_completed_task", testid: "dollar-hours", label: "Dollar-hours per successful task", show: dh, of: "merged tasks", speed: (v) => number(v, 3) },
+  { metric: "tries_to_green", testid: "tries-to-green", label: "Tries until merged", show: tries, of: "merged tasks", speed: (v) => number(v, 2) },
+  { metric: "cost_per_task", testid: "cost-per-task", label: "Cost per task", show: cost, of: "tasks" },
+  { metric: "cost_per_pull_request", testid: "cost-per-pr", label: "Cost per pull request", show: cost, of: "pull requests" },
+  { metric: "cost_per_goal", testid: "cost-per-goal", label: "Cost per goal", show: cost, of: "goals" },
+];
 
 // from, to: the days in view, the page's own time filter. own: the answer is of the person's own goals alone (the
 // costs answer's scope), so the words say the figures are theirs. GET /v1/performance decides which tasks count.
 export function KeyNumbers({ from, to, own = false }: { from: string; to: string; own?: boolean }) {
-  const { data: found, error } = useData(api.performance({ from, to }), { keep: true });
-  const cost = (value: number | null) => (value === null ? "none" : money(value));
-  const tries = (value: number | null) => (value === null ? "none" : number(value, value % 1 ? 1 : 0));
-  const first = found?.first_try_green;
+  const bucket = bucketFor(from, to);
+  const { data: found, error } = useData(api.performance({ from, to, bucket }), { keep: true });
   const [open, setOpen] = useState<ChartedFigure | null>(null);
-  const FIGURES: Record<string, ChartedFigure> = {
-    dollar_hours_per_completed_task: { metric: "dollar_hours_per_completed_task", label: "Dollar-hours per successful task", show: dh },
-    tries_to_green: { metric: "tries_to_green", label: "Tries until merged", show: tries },
-    first_try_green: { metric: "first_try_green", label: "Merged on the first try", show: (v) => (v === null ? "none" : share(v)) },
-    cost_per_task: { metric: "cost_per_task", label: "Cost per task", show: cost },
-    cost_per_pull_request: { metric: "cost_per_pull_request", label: "Cost per pull request", show: cost },
-    cost_per_goal: { metric: "cost_per_goal", label: "Cost per goal", show: cost },
-  };
   if (error) return <ErrorAlert error={error} />;
   if (!found) return null;
+  // With no rates, as from a server before them, each number shows with no rate.
+  const rate = (metric: keyof Rates, rest: Omit<Heading, "value" | "per"> = {}): Heading => ({ value: found.rates?.[metric], per: bucket, ...rest });
+  const tile = (row: (typeof BOTH)[number]) => {
+    const both = found[row.metric] ?? NONE;
+    return (
+      <StatTile
+        key={row.metric}
+        data-testid={row.testid}
+        label={row.label}
+        values={[{ value: row.show(both.median), caption: "median" }, { value: row.show(both.average), caption: "average" }]}
+        rate={rate(row.metric, row.speed ? { show: row.speed } : {})}
+        note={both.count ? `${number(both.count)} ${row.of}` : `No ${row.of} in this range`}
+        info={`${INFO[row.metric]} ${rateInfo(bucket)}`}
+        onClick={() => setOpen({ metric: row.metric, label: row.label, show: row.show })}
+        action="show it over time"
+      />
+    );
+  };
+  const first = found.first_try_green;
+  const [dollars, triesRow, ...costs] = BOTH;
   return (
     <>
       {/* Seven numbers: four and three across on a wide page, so none sits alone on a row. */}
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} mb="xs" data-testid="key-numbers">
-        <Big testid="dollar-hours" label="Dollar-hours per successful task" both={found.dollar_hours_per_completed_task} show={dh} of="merged tasks" help={DOLLAR_HOURS} onOpen={() => setOpen(FIGURES.dollar_hours_per_completed_task)} />
-        {found.leaderboard && <RankCard board={found.leaderboard} own={own} />}
-        <Big testid="tries-to-green" label="Tries until merged" both={found.tries_to_green ?? NONE} show={tries} of="merged tasks" help={TRIES} onOpen={() => setOpen(FIGURES.tries_to_green)} />
-        <FigureCard label="Merged on the first try" testid="first-try-green" onOpen={() => setOpen(FIGURES.first_try_green)}>
-          <Tooltip label="The share of merged tasks whose first run's pull request merged with no fix run." multiline maw={360}>
-            <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Merged on the first try</Text>
-          </Tooltip>
-          <Text fz={32} fw={700} lh={1.1} mt={6}>{first?.rate == null ? "none" : share(first.rate)}</Text>
-          <Text size="xs" c="dimmed" mt={6}>{first?.of ? `${first.count} of ${first.of} merged tasks` : "No merged tasks in this range"}</Text>
-        </FigureCard>
-        <Big testid="cost-per-task" label="Cost per task" both={found.cost_per_task} show={cost} of="tasks" onOpen={() => setOpen(FIGURES.cost_per_task)} />
-        <Big testid="cost-per-pr" label="Cost per pull request" both={found.cost_per_pull_request} show={cost} of="pull requests" onOpen={() => setOpen(FIGURES.cost_per_pull_request)} />
-        <Big testid="cost-per-goal" label="Cost per goal" both={found.cost_per_goal} show={cost} of="goals" onOpen={() => setOpen(FIGURES.cost_per_goal)} />
+        {tile(dollars)}
+        {found.leaderboard && <RankCard board={found.leaderboard} own={own} rate={rate("rank")} />}
+        {tile(triesRow)}
+        <StatTile
+          data-testid="first-try-green"
+          label="Merged on the first try"
+          value={firstTry(first?.rate ?? null)}
+          rate={rate("first_try_green", { show: share, good: "up" })}
+          note={first?.of ? `${number(first.count)} of ${number(first.of)} merged tasks` : "No merged tasks in this range"}
+          info={`${INFO.first_try_green} ${rateInfo(bucket, "share")}`}
+          onClick={() => setOpen({ metric: "first_try_green", label: "Merged on the first try", show: firstTry })}
+          action="show it over time"
+        />
+        {costs.map(tile)}
       </SimpleGrid>
       {found.leaderboard && <BoardChart board={found.leaderboard} own={own} />}
       {/* A deploy's test tasks belong to no goal, so they are never among a person's own. */}

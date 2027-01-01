@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { percent } from "../display";
@@ -79,8 +79,54 @@ test("a tile's rate is a line of its own between the value and the note", () => 
   expect(month.textContent).toBe("Per month–Too few days");
 });
 
+test("a tile shows two captioned numbers side by side, then its rate and its note", () => {
+  const { container } = render(
+    <MantineProvider theme={theme}>
+      <StatTile label="Cost per task" values={[{ value: "$4.50", caption: "median" }, { value: "$5.67", caption: "average" }]} rate={{ value: -0.12, per: "day" }} note="12 tasks" />
+    </MantineProvider>,
+  );
+  const tile = container.querySelector(".mantine-Card-root")!;
+  expect(tile.textContent).toBe("Cost per task$4.50median$5.67averageFalling $0.12 per day12 tasks");
+  // Each number is the size of a tile's one value, and may wrap like it.
+  expect(screen.getByText("$5.67").style.overflowWrap).toBe("anywhere");
+  expect(screen.getByText("$5.67").parentElement!.previousElementSibling!.textContent).toBe("$4.50median");
+});
+
+// A tile that opens something when pressed, with an "i" that says how its number is worked out.
+function pressable() {
+  const press = vi.fn();
+  render(
+    <MantineProvider theme={theme}>
+      <StatTile label="Cost per task" value="$4.50" info="The total divided by the tasks." onClick={press} action="show it over time" />
+    </MantineProvider>,
+  );
+  return { press, tile: screen.getByRole("button", { name: "Cost per task: show it over time" }), info: screen.getByRole("button", { name: "About Cost per task" }) };
+}
+
+test("a pressed tile opens what it opens, from a button that covers the whole card", () => {
+  const { press, tile } = pressable();
+  fireEvent.click(tile);
+  expect(press).toHaveBeenCalledTimes(1);
+  // A real button, which Enter and Space press, whose area covers the card (mh-card-link in styles.css).
+  expect(tile.tagName).toBe("BUTTON");
+  expect(tile.className).toContain("mh-card-link-target");
+  expect(tile.closest(".mantine-Card-root")!.className).toContain("mh-card-link");
+  // The "i" sits beside it, not inside it: one control never holds another.
+  expect(tile.contains(screen.getByRole("button", { name: "About Cost per task" }))).toBe(false);
+});
+
+test("a pressable tile's i shows what it means, from the pointer or the keyboard, and never presses the tile", async () => {
+  const { press, info } = pressable();
+  fireEvent.click(info);
+  fireEvent.keyDown(info, { key: "Enter" });
+  fireEvent.keyDown(info, { key: " " });
+  expect(press).not.toHaveBeenCalled();
+  act(() => info.focus());
+  expect((await screen.findByRole("tooltip")).textContent).toBe("The total divided by the tasks.");
+});
+
 // The pages that still draw a tile of their own. The list only shrinks: draw a StatTile in a StatGrid.
-const NOT_MOVED = new Set(["features/performance/KeyNumbers.tsx", "features/performance/Leaderboard.tsx"]);
+const NOT_MOVED = new Set(["features/performance/Leaderboard.tsx"]);
 
 test("only the tile draws a rate's arrow, so every figure that is heading somewhere says so alike", () => {
   const own = Object.entries(sources)

@@ -4,6 +4,8 @@ import { Anchor, Card, Group, Modal, Stack, Table, Text } from "@mantine/core";
 import symbol from "../../brand/muxxy-symbol-small.svg";
 import type { Board, BoardRow } from "./api";
 import { cssPercent, dollarHours, number } from "../../display";
+import { StatTile, type Heading } from "../../components/StatTile";
+import { rateInfo } from "./MetricChart";
 
 // Where Muxxy's dollar-hours per successful task stands among measured harness and model pairs: its rank as a
 // big number, the whole board in a dialog with Muxxy in its place, and every figure on one line, on a
@@ -99,26 +101,40 @@ export function BoardChart({ board, own = false }: { board: Board; own?: boolean
   );
 }
 
-// The rank, large, with the board one press away.
-export function RankCard({ board, own = false }: { board: Board; own?: boolean }) {
+// How the rank is worked out, and its rate, for its "i".
+const RANK_INFO =
+  "Muxxy puts its average dollar-hours in a list with the coding tools and models on the leaderboard, cheapest first. " +
+  "The rank is its place in that list, so 1 is the cheapest.";
+
+// The rank, large, with the board one press away. rate: the places it gains each day or week, so a move toward first
+// place rises and is good. The tile has no chart, so only its link opens anything.
+export function RankCard({ board, own = false, rate }: { board: Board; own?: boolean; rate?: Heading }) {
   const [open, setOpen] = useState(false);
   const mine = board.rows.find((r) => r.muxxy);
   if (board.rows.length === 0) return null;
+  const per = rate?.per === "week" ? "week" : "day";
   return (
-    <Card withBorder padding="lg" data-testid="board-rank">
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Rank on dollar-hours</Text>
-      <Text fz={32} fw={700} lh={1.1} mt={6}>{board.rank === null ? "none" : `${board.rank} of ${board.of}`}</Text>
-      <Text size="xs" c="dimmed" mt={6}>
-        {mine && board.multiple_of_best !== null
-          ? board.rank === 1
-            ? `The cheapest, at ${dollarHours(mine.value)}`
-            : `${dollarHours(mine.value)}, ${number(board.multiple_of_best, board.multiple_of_best >= 10 ? 0 : 1)} times the cheapest`
-          : own
-            ? "None of your tasks finished in this range, so there is nothing to rank"
-            : "No task finished in this range, so there is nothing to rank"}
-        {" · "}
-        <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)}>Show the leaderboard</Anchor>
-      </Text>
+    <>
+      <StatTile
+        data-testid="board-rank"
+        label="Rank on dollar-hours"
+        value={board.rank === null ? "none" : `${number(board.rank)} of ${number(board.of)}`}
+        rate={rate && { show: (places) => `${number(places, 1)} places`, ...rate, good: "up" }}
+        info={`${RANK_INFO} ${rateInfo(per, "rank")} Rising means moving toward 1.`}
+        note={
+          <>
+            {mine && board.multiple_of_best !== null
+              ? board.rank === 1
+                ? `The cheapest, at ${dollarHours(mine.value)}`
+                : `${dollarHours(mine.value)}, ${number(board.multiple_of_best, board.multiple_of_best >= 10 ? 0 : 1)} times the cheapest`
+              : own
+                ? "None of your tasks finished in this range, so there is nothing to rank"
+                : "No task finished in this range, so there is nothing to rank"}
+            {" · "}
+            <Anchor component="button" type="button" size="xs" onClick={() => setOpen(true)}>Show the leaderboard</Anchor>
+          </>
+        }
+      />
       <Modal opened={open} onClose={() => setOpen(false)} title="Harness Efficiency Leaderboard" size="lg">
         <Stack gap="sm">
           <Table striped withTableBorder data-testid="board-table">
@@ -141,6 +157,6 @@ export function RankCard({ board, own = false }: { board: Board; own?: boolean }
           </Table>
         </Stack>
       </Modal>
-    </Card>
+    </>
   );
 }

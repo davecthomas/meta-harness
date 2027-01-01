@@ -54,6 +54,7 @@ READS = (
     "/v1/goals/{id}/change",
     "/v1/goals/{id}/document-review",
     "/v1/goals/{id}/issues",
+    "/v1/goals/{id}/lanes",
     "/v1/goals/{id}/left-open",
     "/v1/goals/{id}/left-out",
     "/v1/goals/{id}/narrative",

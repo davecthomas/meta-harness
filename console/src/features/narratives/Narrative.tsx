@@ -21,15 +21,11 @@ function remembered(): string {
   }
 }
 
-// A narrative summary for one kind of reader, for passing on: of a goal, or across goals on the Overview. It
-// is folded until asked for, so opening a page writes nothing. The reader is picked from the ones the planning
-// configuration lists, and the text is copied with one button. The store reads an open one again when what it is
-// about changes, and on a pace while the planner writes it (narratives/api.ts).
-export function Narrative({ title, goalId = null }: {
-  title: string;
-  // The goal the narrative is about; none for the one across the running goals.
-  goalId?: string | null;
-}) {
+// A goal's narrative summary for one kind of reader, for passing on. It is folded until asked for, so opening a page
+// writes nothing. The reader is picked from the ones the planning configuration lists, and the text is copied with one
+// button. The store reads an open one again when what it is about changes, and when the planner's writing of it ends
+// (narratives/api.ts).
+export function Narrative({ title, goalId }: { title: string; goalId: string }) {
   const [opened, setOpened] = useState(false);
   const [chosen, setChosen] = useState(remembered);
   // The text last copied, and whether the browser took it: a new text shows Copy again.
@@ -42,9 +38,7 @@ export function Narrative({ title, goalId = null }: {
   const shown = opened && persona ? api.narrative(goalId, persona) : null;
   const held = useData(shown);
   const { data: read, error, loading } = held;
-  // A narrative being written is read on a pace until it is there.
   const writing = beingWritten(held);
-  useData(shown && writing ? api.narrative(goalId, persona, true) : null);
 
   function choose(next: string) {
     setChosen(next);

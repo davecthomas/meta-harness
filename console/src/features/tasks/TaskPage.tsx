@@ -155,7 +155,7 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
   // The code host's checks, read while someone can see them: on the Checks tab, and while the task waits for
   // them, when the timeline's step and the line above the terminal say how they stand. Read again at each step.
   const newestStep = page.stepsOf(task?.id ?? taskId).at(-1);
-  const checksRead = useChecks(built?.id ?? taskId, !!built?.pr_url && (tab === "checks" || waitsForChecks(newestStep)), builtEvents.length, tab === "checks" ? params.get("sha") : null);
+  const checksRead = useChecks(built?.id ?? taskId, !!built?.pr_url && (tab === "checks" || waitsForChecks(newestStep)), builtEvents.length, tab === "checks" ? params.get("sha") : null, !!built?.ended);
   const checks = checksRead.checks;
 
   // Whether the task's facts are unfolded: closed unless this browser last left them open.

@@ -436,7 +436,10 @@ async def record_attempt(record: AttemptRecord) -> None:
         # An outage longer than the call's own tries. Left as it is, Temporal would not try it again (errors_interceptor).
         raise ApplicationError(str(err), type="EventsUnavailable") from err
     # Only once the event is stored is the spend counted as spent, so the goal holds its grant back till then.
-    await asyncio.to_thread(goal_grants.release, record.task_id)
+    goal_id = await asyncio.to_thread(goal_grants.release, record.task_id)
+    if goal_id:
+        # It wakes the scheduler, which may now start a task that waited for the goal's budget.
+        events.emit("goal_grant_returned", {"goal_id": goal_id})
     # Last, so a retry of this activity after a failure above counts the run once.
     await observe_models(record)
 

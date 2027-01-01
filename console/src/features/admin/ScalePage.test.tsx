@@ -198,7 +198,7 @@ test("a planner that has yet to restart, which serves no model of the servers, s
   expect(screen.queryByTestId("scale-slider")).toBeNull();
 });
 
-test("the task sandboxes in use and the servers are read again on each change and every 15 seconds, and the cost model is not", async () => {
+test("the task sandboxes in use and the servers are read again on each change and by no clock, and the cost model is not", async () => {
   fakeTime();
   const reads: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
@@ -215,10 +215,12 @@ test("the task sandboxes in use and the servers are read again on each change an
   // A drain, and the most task sandboxes at once: the cost model changes with the config too.
   await act(() => changed({ kinds: ["config"] }));
   expect(read()).toEqual(["/v1/costs/scale", ...both]);
-  // Another user's task, and a server that stops, are told by no event.
-  await pass(15_000);
-  expect(read(), "both on one pace, so the tile and the boxes agree").toEqual(both);
-  expect([api.costsScaleNow(), api.costsScaleServers()].map(({ about }) => about.every?.ms)).toEqual([15_000, 15_000]);
+  // Any user's task that got or left a task sandbox.
+  await act(() => changed({ kinds: ["sandboxes"] }));
+  expect(read()).toEqual(both);
+  await pass(50_000);
+  expect(read(), "nothing changed").toEqual([]);
+  expect([api.costsScaleNow(), api.costsScaleServers()].map(({ about }) => about.every)).toEqual([undefined, undefined]);
 });
 
 test("a price list problem points at its field", () => {

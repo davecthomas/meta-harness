@@ -3,14 +3,15 @@
 `scheduler.server` has a row for the main server and one for each server that holds only task sandboxes. Only this file
 names the table.
 
-- The look (`look`), every LOOK_SECONDS: each added server's sandbox agent says whether it is ready, its room, its
-  commit and its disk (run_service/sandbox_agent.py), and hears which runs are placed there. The main server's row is
-  filled here.
+- The look (`look`): each added server's sandbox agent says whether it is ready, its room, its commit and its disk
+  (run_service/sandbox_agent.py), and hears which runs are placed there. The main server's row is filled here. A look
+  follows each change of what runs, and while there is an added server another comes every LOOK_SECONDS (`until_look`).
 - The places (`places`): one admission pass gives each run a place on the server with the most free ones.
 - The room (`added_room`): what the added servers hold, which the most sandboxes at once adds to the main server's
   (config/store.py max_parallel).
 - The changes (`tell_changes`): after each look, one event for each server that stands otherwise than when that was last
-  told. It wakes what adds and removes servers (costs/autoscale.py), which reads them here (`added`).
+  told. It wakes what adds and removes servers (costs/autoscale.py), which reads them here (`added`). A deploy's command
+  tells a server it adds or removes the same way, which starts the looks (`was_added`).
 
 An added server gets a run only when it is ready, answered its last look, runs the main server's commit and is not being
 removed. It never gets more than its room, and what it holds of runs that left it counts until it is gone. One whose
@@ -409,6 +410,19 @@ def tell_moved(events: Any, run_id: str, task_id: str | None, was_on: str, now_o
     events.emit("run_moved", payload, task_id=task_id, run_id=run_id, actor="scheduler")
 
 
+def was_added(event: dict[str, Any]) -> bool:
+    """Whether a `server_state_changed` event says that a server was added, so it is to be looked at. Every other change
+    of a server's state is one a look found."""
+    return (event.get("payload") or {}).get("state") == "starting"
+
+
+def until_look() -> float | None:
+    """The seconds until the added servers are asked again, None while there is none. A server that stops tells nobody, so
+    each is asked for as long as it is there."""
+    with db.session(autocommit=True) as conn:
+        return LOOK_SECONDS if added_names(conn) else None
+
+
 def tell_changes(events: Any) -> None:
     """Tells each change of a server's state since the last look: one `server_state_changed` for each server that stands
     otherwise than when that was last told, by what a person reads of it (shown), or that is gone. The state told last is
@@ -443,18 +457,20 @@ def tell_changes(events: Any) -> None:
         events.emit("server_state_changed", payload, actor="scheduler")
 
 
-async def look(placed: Mapping[str, Collection[str]]) -> None:
+async def look(placed: Mapping[str, Collection[str]]) -> list[str]:
     """Asks every server how it is, side by side, and keeps what each says. placed: the runs that hold a place on each
-    added server, by its name, all of them as they were just read: its agent removes what it has of any other run."""
+    added server, by its name, all of them as they were just read: its agent removes what it has of any other run.
+    Returns the added servers that may take a run now and could not before this look (_answered)."""
 
-    def asks(server: Server) -> Callable[[], Awaitable[None]]:
+    def asks(server: Server) -> Callable[[], Awaitable[bool]]:
         return lambda: _look_at(server, placed.get(server.name, ()))
 
     added = await asyncio.to_thread(_added)
     # One server's answer that cannot be kept stops no other's.
-    await passes.together(
+    _, *roomier = await passes.together(
         passes.part("main server look", _look_here), *(passes.part("added server look", asks(s)) for s in added)
     )
+    return [server.name for server, more in zip(added, roomier, strict=True) if more]
 
 
 def _added() -> list[Server]:
@@ -550,9 +566,9 @@ class _Answer(BaseModel):
     holds: list[str] | None = None
 
 
-async def _look_at(server: Server, runs: Collection[str]) -> None:
+async def _look_at(server: Server, runs: Collection[str]) -> bool:
     """Asks one added server's agent how it is. One that does not answer, or whose answer lacks something, gets no new
-    run until it does."""
+    run until it does. Returns whether it may take a run now that it could not before (_answered)."""
     try:
         async with asyncio.timeout(ANSWER_WITHIN), clients.sandbox_agent(server, LOOKS) as agent:
             found = _Answer.model_validate(await agent.look(sorted(runs)))
@@ -564,7 +580,8 @@ async def _look_at(server: Server, runs: Collection[str]) -> None:
     except errors.MuxxyError as err:
         await asyncio.to_thread(_silent, server.name, str(err))
     else:
-        await asyncio.to_thread(_answered, server.name, found)
+        return await asyncio.to_thread(_answered, server.name, found)
+    return False
 
 
 def _silent(name: str, err: str) -> None:
@@ -597,18 +614,21 @@ def _silent(name: str, err: str) -> None:
         )
 
 
-def _answered(name: str, found: _Answer) -> None:
-    """Keeps what a server said of itself. One that a task sandbox did not start on lately stays out all the same."""
+def _answered(name: str, found: _Answer) -> bool:
+    """Keeps what a server said of itself. One that a task sandbox did not start on lately stays out all the same.
+    Returns whether it may take a run now that it could not before: it is ready again, has more room, or holds something
+    no more that took a place."""
     told = said.capped(found.why)
     with db.session(autocommit=True) as conn, conn.transaction():
         row = conn.execute(
-            "SELECT ready, why, coalesce(start_failed_at > now() - make_interval(mins => %s), false) "
+            "SELECT ready, why, coalesce(start_failed_at > now() - make_interval(mins => %s), false), "
+            f"ready AND coalesce({_ANSWERS}, false), coalesce(room, 0), coalesce(holds, '{{}}') "
             "FROM scheduler.server WHERE name = %s FOR UPDATE",
             (KEPT_OUT_MINUTES, name),
         ).fetchone()
         if row is None:
-            return
-        was_ready, before, kept_out = row
+            return False
+        was_ready, before, kept_out, took, had_room, held = row
         ready = found.ready and not kept_out
         stays_out = (before if before.startswith(NOT_STARTED) else NOT_STARTED) if kept_out else ""
         conn.execute(
@@ -638,3 +658,4 @@ def _answered(name: str, found: _Answer) -> None:
         )
     elif ready and not was_ready:
         log.info("server %s is ready for task sandboxes", name)
+    return ready and (not took or (found.room or 0) > had_room or bool(set(held) - set(found.holds or ())))
