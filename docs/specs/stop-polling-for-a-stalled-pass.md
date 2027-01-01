@@ -1,75 +1,126 @@
-# Stop polling the screen for a stalled health pass
-
-Fleshed out by a later agent. Two changes. They ship separately if that is easier.
+# Stop polling for Muxxy's own failures
 
 ## Why
 
-The console reads `GET /v1/needs` every minute while it is open. Each read builds the whole list. The edge then warns that the read took over half a second. That warning is VL-16884.
+Muxxy tells its pages and its passes of a change with an event. A few timers remain whose only job is to notice that a part of Muxxy failed. Each one reads on a pace and finds nothing.
 
-Before 31 Dec 2026 the list had no timer. A `needs` or `config` event made the console read it again. `tests/planner/test_needs.py` failed if the read had a pace. Pull request 2218 deleted that rule and pointed the list at `HEALTH_PACE`, the Health page's 60 second timer. The comment on the new test says a stalled health pass sends no event.
+**The screen watches for a stopped health pass.** Since pull request 2218 (Dec 31, 2026) the console reads `GET /v1/needs` every minute for each signed-in person, with the tab in view or not. Each of those reads builds the whole list, since the kept answer lasts one 60-second window (`needs.served`). A build takes 0.5 to 3 seconds. Issue VL-16884 is about that slow build, and was first seen on Dec 18, before this timer. The Health page and a goal with a health problem read on the same timer. The Overview reads `GET /v1/supervisor` every minute to notice a Task Manager that stopped.
 
-A stalled health pass means the health pass has not finished for 2 minutes. On the next read, the list says Muxxy missed its last check. That line comes from the clock. The pass that would send an event is the one that stopped.
+The timer only shows one line sooner on a tab nobody touches. A stopped health pass is one that has not finished for 2 minutes (`decisions.STALL`). Every read and every action already works that out from the clock, and Muxxy starts no new work while the pass is late (`Record.current`).
 
-A read or an action already recomputes that decision from the clock, and refuses new work while the pass is late. The minute timer only makes the warning show with no click. The saved list also expires every 60 seconds, so each of those reads builds the whole list again.
+**Nothing restarts a service that stays up and stops working.** systemd restarts a service that exits (`Restart=always`). Cloud Monitoring emails a sysadmin when the planner stops reporting (`deploy/terraform/platform/health.tf`). No unit sets a watchdog.
 
-The other timers are smaller. The Health page, its events section, and a goal with a health problem poll only while that page is open.
+**A watch looks for a change that recorded no event.** Since pull request 1978 (Dec 22, 2026) the planner reads every goal, every open issue and every open task once per minute (`events/announced.py`). Production's event log holds no `change_found` event: the watch has found nothing. A test already fails a write that records no event (`tests/events/test_announced.py`), and each pass's own timer covers one that got through.
 
-A process that has stopped working is a heartbeat's job. The screen waits for an event.
+**The other timers cost little.** Production on Jan 1, 2027, 37 minutes after its services last started, on 16 cores with a load of 0.5: the planner used 8.5% of one core, the task service 6%, the event service 4%, the scheduler 1.5% and the worker under 1%. The scheduler's share includes admission every 3 seconds. This spec leaves those timers as they are.
 
-A process that exits is already restarted. The service units set `Restart=always`. What is missing is a process that stays up and stops making progress. Once a minute the planner writes three ages to Cloud Monitoring (`src/meta_harness/health/telemetry.py`). They say how long since the health pass finished, how long since it read events, and whether event delivery worked. `deploy/terraform/platform/health.tf` alerts on those ages. Nothing restarts the unit. The report covers the planner only.
+## The rule
+
+- Muxxy makes the change: an event says so.
+- The change is outside Muxxy, or comes only with time: a timer, with its reason (`why`).
+- A timer whose only job is to notice that a part of Muxxy failed: none. systemd restarts a service that is stuck. A pass that fails logs an error, and that error is an event.
 
 ## What to build
 
-### The screen stops polling
+### systemd restarts a stuck service
 
-Remove the minute timer from the Needs list. Read it again only on a `needs` or `config` event.
+A service tells systemd every 30 seconds that it still works. systemd ends a service that has said nothing for 120 seconds and starts it again. This is systemd's watchdog (`WatchdogSec`).
 
-Remove the same kind of timer from the other reads added to notice a stalled pass:
+- `passes.py` sends the message: `WATCHDOG=1`, to the socket that `NOTIFY_SOCKET` names. It sends from a pass that runs in every copy of the service. The first message goes as the service starts.
+- The message says one thing: the service's event loop turns. It reads no database, calls no other service and looks at no pass's result. A service whose database or tracker is down is alive, and a restart would not help it.
+- With no `NOTIFY_SOCKET`, as in a test or on a laptop, it sends nothing and fails nothing.
+- `environment.py` declares `NOTIFY_SOCKET`.
+- The planner, the task service, the scheduler, the event service and the worker each start the pass.
+- Their five unit files set `WatchdogSec=120`. `Restart=always` is already there.
+- systemd takes the message from a unit's main process alone. A service that serves from a child process also sets `NotifyAccess=all`.
+- The restart is a hard stop. The worker's activities start again on the next worker, as they do after a crash.
 
-- `GET /v1/sysadmin/health` uses `HEALTH_PACE`.
-- `GET /v1/sysadmin/health/events` has its own 60 second timer. Its reason is that a quiet check and a finished pass record no event the page reads.
-- `GET /v1/goals/{id}` uses `HEALTH_PACE` when the goal has a health problem.
+The sender ships before the unit files change. A deploy installs the new unit files while the old code still runs (`install_units` in `deploy/vm/services.sh`). Old code sends nothing, and systemd may then restart it every two minutes. A rollback installs the older release's own unit files.
 
-Leave the health brief's timer. Its reason is different: a problem's change is told only to people who read the problems.
+### The screen stops watching for a stopped pass
 
-A dead event stream is already handled. While the stream is down, the console reads what is on screen every 15 seconds (`DOWN_MS` in `console/src/data.ts`), then once more when the stream opens.
+Remove the minute timer from these reads. Each is then read again on its events alone:
 
-Put back the test that the Needs read has no pace.
+- `GET /v1/needs`, in `console/src/features/overview/api.ts`. It keeps `always: true`.
+- `GET /v1/sysadmin/health`, in `console/src/features/admin/api.ts`.
+- `GET /v1/goals/{id}` for a goal with a health problem, in `console/src/features/goals/api.ts`.
+- `GET /v1/supervisor`, in `console/src/features/tasks/api.ts`.
 
-### A heartbeat restarts a stuck service
+Delete `HEALTH_PACE`.
 
-Run it outside the service it watches. A stuck planner must not be the thing that notices itself.
+The console already covers the rest. A read that fails is tried again after 30 seconds (`READ_AGAIN_MS`). While the stream of changes is down, everything on screen is read every 15 seconds (`DOWN_MS`), and once more when the stream opens.
 
-For each long-running service on the VM, notice when the process is up but has stopped making progress, and restart that unit.
+Update each place that describes these timers, in `docs/technical-design.md` and in the comments of the code and its tests.
 
-The planner's three ages can start the planner's check. The other services need their own sign of life. systemd already restarts a process that has exited. This heartbeat is for one that has not.
+### The watch for a change with no event goes
 
-The console does not poll for this, and it does not become an item in Needs you.
+- Remove the `announced changes` pass from `planner/service.py`, and what it runs in `events/announced.py`: `check`, `watch`, `CHECK` and `EVERY_SECONDS`. Keep `FIELDS` and whatever `tests/events/test_announced.py` reads.
+- Nothing records `change_found` after this. Its type stays registered, since a merged schema is never removed. Take it out of the `on` of the sweep and of the Task Manager, and write the signals table again (`uv run python -m meta_harness.signals`).
+- Retire the scheduled check `planner`, `announced changes` (`scheduled.Check.retire`), so System health counts no missed run.
+- The Health page's Events part loses its line for this watch (`WATCH` in `health/event_checks.py`, and the console's part).
+- Update the design's Announced changes section and its Event service section, which describe the watch.
 
 ## Leave alone
 
-- Making `GET /v1/needs` faster. After this, one real `needs` event can still be a slow read. That is a separate change.
-- The server cache of the Needs list (`needs.served`), including its 60 second window.
-- The check that drops that list when a health ask's `valid_until` has passed.
-- Sending mail. Muxxy does not send mail.
-- Restarting a machine. This restarts a service unit.
+- Every other timer. Most read something outside Muxxy or something that comes only with time, such as the needs watch, which finds an issue that nothing has moved for 15 minutes. A few read what Muxxy itself changes, such as admission, health changes and milestones. Those break the rule and stay, because they cost little. A new timer follows the rule.
+- The events check. One event per minute for each service shows that events arrive.
+- The timers of the Health page's Events part and of the health brief. They run only while that page is open.
+- How `emit` sends. An event still in a service's memory when systemd ends the service is lost. That is rare, and each pass's own timer covers it.
+- `GET /v1/needs` itself: how long a build takes (issue VL-16884), its kept answer with the 60-second window, and the check of a health ask's `valid_until`.
+- `health/telemetry.py` and the Cloud Monitoring alerts. They tell a person. The restart reads none of the three ages: a planner whose database is down reports a late pass, and it is alive.
+- The HTTP Gateway, Temporal, Postgres and the sandbox agent. The scheduler's server look already finds a server that stopped answering.
+- Restarting a machine. This restarts a service.
 
-## Paths
+## Build order
 
-- `console/src/features/overview/api.ts`
-- `console/src/features/admin/api.ts`
-- `console/src/features/goals/api.ts`
-- `tests/planner/test_needs.py`
-- `src/meta_harness/health/telemetry.py`
-- `deploy/terraform/platform/health.tf`
-- `deploy/vm/units/`
-- The heartbeat, placed beside the units it restarts
+Four pull requests. The first three go in this order, each live on production before the next merges. The fourth needs none of the others.
 
-## Checks
+### 1. The sender
 
-- The Needs read has no `every` pace, and the test that forbids one is back.
-- The Health page, its events section, and a goal with a health problem do not read on a timer to catch a stalled pass.
-- The health brief still has its timer.
-- A service that exits still comes back from `Restart=always`.
-- The heartbeat restarts a service that stays up and stops reporting.
-- The console has no new read whose job is to notice that restart.
+Paths: `src/meta_harness/passes.py`, `src/meta_harness/environment.py`, `src/meta_harness/planner/service.py`, `src/meta_harness/tasks/service.py`, `src/meta_harness/scheduler/service.py`, `src/meta_harness/events/service.py`, `src/meta_harness/run_service/worker.py`, `docs/technical-design.md`
+
+Checks:
+
+- With a socket named in `NOTIFY_SOCKET`, the pass sends `WATCHDOG=1` to it.
+- With none, it sends nothing and the pass does not fail.
+- Each of the five services starts the pass, in every copy.
+- No module but `environment.py` reads `NOTIFY_SOCKET`.
+
+### 2. The unit files
+
+Paths: `deploy/vm/units/mh-planner@.service`, `deploy/vm/units/mh-tasks@.service`, `deploy/vm/units/mh-scheduler@.service`, `deploy/vm/units/mh-events@.service`, `deploy/vm/units/mh-worker.service`, `tests/test_deploy.py`, `docs/technical-design.md`
+
+Checks:
+
+- Each of the five unit files sets `WatchdogSec=120` and `Restart=always`.
+- No other unit file sets `WatchdogSec`.
+
+### 3. The screen
+
+Paths: `console/src/features/overview/api.ts`, `console/src/features/admin/api.ts`, `console/src/features/goals/api.ts`, `console/src/features/tasks/api.ts`, `tests/planner/test_needs.py`, `docs/technical-design.md`
+
+Checks:
+
+- The read of `GET /v1/needs` has no pace, and the test that fails one is back in `tests/planner/test_needs.py`.
+- The reads of the Health page, of a goal with a health problem and of `GET /v1/supervisor` have no pace.
+- `HEALTH_PACE` is gone from the console's source.
+- The health brief and the Health page's Events part keep their timers.
+
+### 4. The watch
+
+Paths: `src/meta_harness/events/announced.py`, `src/meta_harness/planner/service.py`, `src/meta_harness/health/event_checks.py`, `console/src/features/admin`, `tests/events/test_announced.py`, `docs/technical-design.md`
+
+Checks:
+
+- The planner starts no pass named `announced changes`, and no code records `change_found`.
+- `tests/events/test_announced.py` still fails a write of a declared field that records no event.
+- The scheduled check `planner`, `announced changes` is retired.
+- The signals table in `docs/technical-design.md` is up to date (`tests/test_signals.py`).
+- The Health page's Events part shows no line for the watch.
+
+## After the unit files deploy
+
+A sysadmin checks this once on production. No test can.
+
+- Stop the scheduler's process without ending it: `sudo systemctl kill -s STOP 'mh-scheduler@*'`. Within three minutes systemd ends it and starts it again, and `journalctl -u 'mh-scheduler@*'` says the watchdog did.
+- A day later, `journalctl --since -1d | grep -i watchdog` shows no other restart.
