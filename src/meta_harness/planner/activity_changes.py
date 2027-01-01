@@ -7,16 +7,15 @@ from meta_harness.events.client import Events
 
 
 async def notify(events: Events, wake: passes.Woken) -> None:
-    """Send one notice for a batch of changes. A timer can also answer a pending wake."""
+    """Send one notice for a batch of changes. A look at everything sends one only for the changes that waited for it."""
     if wake.types or wake.several:
         events.emit("user_activity_changed", {})
 
 
 def start(events: Events) -> asyncio.Task:
     """Follow changes across accounts. A notice without a goal, task or owner reaches only admins."""
-    return passes.every(
+    return passes.on(
         "user activity",
-        60,
         lambda wake: notify(events, wake),
         on=(
             "goal_created",

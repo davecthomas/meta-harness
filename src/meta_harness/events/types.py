@@ -1987,6 +1987,9 @@ REGISTRY: list[EventType] = [
             ["signature", "state", "from", "reason"],
         ),
     ),
+    # What a feed of System health stored differs from what it had (health/feeds.py), so System health decides again.
+    # feed: which one. A string, so that a new feed needs no new version of the event.
+    EventType("health_evidence_changed", 1, _object({"feed": {"type": "string"}}, ["feed"])),
     # The planner filed an issue for an open security alert on a repo's code host (planner/security_alerts.py):
     # a code scanning or dependency alert of high or critical severity. ref is the issue.
     EventType(
@@ -2780,6 +2783,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     # A goal that stopped watching is no longer offered Stop watching beside its budget's raise (actions.asks).
     "goal_watch_set": ("goal", "needs"),
     "guardrail_blocked": (),
+    # No page reads evidence: a decision it changes is a health_problem_changed.
+    "health_evidence_changed": (),
     "health_goal_started": ("health", "needs"),
     "health_issue_filed": ("health", "needs"),
     "health_problem_changed": ("health", "needs"),

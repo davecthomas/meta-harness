@@ -2,13 +2,14 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock, call
 
 import psycopg
 import pytest
 
 from meta_harness import migrations, passes
 from meta_harness.events import following
-from meta_harness.health import decisions, evidence, report_feed, rules, scheduled, service
+from meta_harness.health import decisions, evidence, feeds, report_feed, rules, scheduled, service
 
 pytestmark = pytest.mark.db
 MONDAY = datetime(2026, 12, 7, tzinfo=UTC)
@@ -140,9 +141,7 @@ def test_a_lost_event_is_over_once_the_planner_has_read_the_log_after_it(
     source: str, delay: int, complete: bool, expected: str
 ) -> None:
     now = MONDAY + timedelta(seconds=2)
-    span = report_feed.Coverage(
-        MONDAY - WEEK, MONDAY, now + WAIT, complete, checked_at=MONDAY + timedelta(seconds=delay)
-    )
+    span = report_feed.Coverage(MONDAY - WEEK, MONDAY, complete, checked_at=MONDAY + timedelta(seconds=delay))
     report = report_feed.Report(f"{source}:sig", "sig", source, "defect", MONDAY, None, None)
     rows = {"sig": {"logger": "meta_harness.events.lost"}}
     signals = evidence._losses([report], dict.fromkeys(report_feed.SOURCES, span), rows, {}, now)
@@ -153,18 +152,24 @@ def test_a_lost_event_is_over_once_the_planner_has_read_the_log_after_it(
 async def test_two_services_run_the_same_check_and_a_cancellation_is_no_pass(conn: psycopg.Connection) -> None:
     planner = scheduled.Check("planner", "ping", 60, 30)
     task = scheduled.Check("task service", "ping", 60, 30)
+    events = Mock()
     with pytest.raises(RuntimeError, match="lost"):
-        async with planner.observe():
+        async with planner.observe(events):
             raise RuntimeError("lost")
-    async with task.observe():
+    async with task.observe(events):
         pass
     with pytest.raises(asyncio.CancelledError):
-        async with planner.observe():
+        async with planner.observe(events):
             raise asyncio.CancelledError
     failed, passed = scheduled.coverage(conn)
     assert failed.service == "planner" and failed.failures == 1 and failed.passed is False
     assert passed.service == "task service" and passed.failures == 0 and passed.passed is True
     assert passed.started_at <= passed.ended_at == passed.last_good_at
+    told = [call(feeds.CHANGED, {"feed": feeds.CHECKS})]
+    assert events.emit.call_args_list == told * 2, "a canceled check has no answer"
+    async with task.observe(events):
+        pass
+    assert events.emit.call_args_list == told * 2, "a check that goes on passing on time changes nothing"
 
 
 async def test_a_second_turn_before_the_check_is_due_records_nothing(conn: psycopg.Connection) -> None:
@@ -172,7 +177,7 @@ async def test_a_second_turn_before_the_check_is_due_records_nothing(conn: psyco
     conn.execute("DELETE FROM planner.pass_due WHERE name = %s", (check.name,))
 
     async def review() -> None:
-        async with check.observe(from_start=True):
+        async with check.observe(Mock(), from_start=True):
             raise RuntimeError("the review failed")
 
     await passes.when_due(check.name, check.seconds, review)
@@ -191,7 +196,7 @@ async def test_a_failed_receipt_leaves_the_old_deadline_and_the_pass_goes_on(
         raise psycopg.OperationalError("database offline")
 
     async def turn() -> str:
-        async with check.observe():
+        async with check.observe(Mock()):
             return "done"
 
     monkeypatch.setattr(scheduled.Check, "finish", down)

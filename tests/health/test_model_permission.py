@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from meta_harness import prompts
+from meta_harness.events import following
 from meta_harness.health import assess, authorization, decision_store, decisions, filing, policy, settings, store
 from meta_harness.run_service import writing
 
@@ -116,11 +117,11 @@ def test_a_second_scope_invalidates_an_existing_claim_and_blocks_summaries(
     assert model.asked == [] and _spent(conn) == []
 
 
-def test_a_stalled_pass_blocks_both_calls_even_with_an_earlier_claim(
-    conn: psycopg.Connection, live: decisions.Record
+def test_an_unheard_event_stream_blocks_both_calls_even_with_an_earlier_claim(
+    conn: psycopg.Connection, live: decisions.Record, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     permit = authorization.obtain(SIGNATURE, "assess")
-    conn.execute("UPDATE planner.health_generation SET completed_at=%s", (NOW - decisions.STALL,))
+    monkeypatch.setattr(following, "hears", lambda: False)
     model = Model()
     with authorization.working(permit), pytest.raises(authorization.Stale):
         asyncio.run(assess.checked(store.one(conn, SIGNATURE, NOW), {}, None, model.transport(), NOW))

@@ -1,7 +1,8 @@
-"""The planner's passes that events wake (passes.every `on`): what a request changed is acted on at once, with no wait
-for the timer."""
+"""The planner's passes that events wake (passes.on, passes.every): what a request changed is acted on at once, with no
+wait for a timer."""
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from meta_harness import passes
 from meta_harness.events import following
 from meta_harness.events.following import Follower
-from meta_harness.planner import former_devs, label_watch, pull_history
+from meta_harness.planner import activity_changes, former_devs, label_watch, milestones, shipped
 from meta_harness.planner.service import create_app
 from meta_harness.trackers import accounts
 
@@ -20,7 +21,13 @@ from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, m
 pytestmark = pytest.mark.db
 
 ROOT, PAT = "dave@example.com", "pat@example.com"
-WOKEN = {former_devs.NAME, "label watch", "tracker sign-in check"}
+# The jobs that only events wake, each with its events, and the two that keep a timer as well.
+ONLY_EVENTS = {
+    former_devs.NAME: ("user_role_changed", "user_deprovisioned"),
+    "milestones": ("pull_request_merged", "goal_met"),
+    "shipped version": ("merge_checks",),
+}
+WOKEN = {*ONLY_EVENTS, "label watch", "tracker sign-in check"}
 
 
 class Log(Events):
@@ -32,7 +39,7 @@ class Log(Events):
 
     def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str:
         event_id = super().emit(event_type, payload, **fields)
-        event = {"event_id": event_id, "event_type": event_type, "payload": payload or {}, "goal_id": None, **fields}
+        event = {"event_type": event_type, "payload": payload or {}, "goal_id": None, **fields, "event_id": event_id}
         self.follower.hear(event)
         return event_id
 
@@ -40,7 +47,7 @@ class Log(Events):
 @pytest.fixture
 def turns(monkeypatch) -> dict[str, int]:
     """How many times each woken pass did its work, whose own work these tests do not look at."""
-    found = dict.fromkeys(WOKEN | {"PR history"}, 0)
+    found = dict.fromkeys(WOKEN, 0)
 
     def counted(name: str) -> Any:
         async def turn(*args: Any) -> None:
@@ -50,9 +57,21 @@ def turns(monkeypatch) -> dict[str, int]:
 
     monkeypatch.setattr(former_devs, "turn", counted(former_devs.NAME))
     monkeypatch.setattr(label_watch, "turn", counted("label watch"))
-    monkeypatch.setattr(accounts, "turn", counted("tracker sign-in check"))
-    monkeypatch.setattr(pull_history, "turn", counted("PR history"))
+    monkeypatch.setattr(accounts, "check", counted("tracker sign-in check"))
+    monkeypatch.setattr(shipped, "record", counted("shipped version"))
+
+    def read(*args: Any) -> int:
+        found["milestones"] += 1
+        return 0
+
+    monkeypatch.setattr(milestones, "turn", read)
     return found
+
+
+@pytest.fixture
+def waits() -> dict[str, Any]:
+    """What each pass with no timer is given to say how long it waits (passes.on `wait`), by its name."""
+    return {}
 
 
 @pytest.fixture
@@ -61,14 +80,26 @@ def log() -> Log:
 
 
 @pytest.fixture
-def client(migrated, registry, turns, monkeypatch, log) -> Iterator[TestClient]:  # noqa: F811
+def client(migrated, registry, turns, waits, monkeypatch, log) -> Iterator[TestClient]:  # noqa: F811
     monkeypatch.setattr(passes, "_statuses", {})
-    monkeypatch.setattr(following, "start", lambda *args: None)
+    timer = passes.every
+
+    async def hears() -> None:
+        """The test hands the follower each event itself (Log)."""
+
+    monkeypatch.setattr(
+        following,
+        "start",
+        lambda *args: timer(passes.FOLLOWING, 3600, hears, everywhere=True, why="A test's own follower."),
+    )
     for how in ("every", "on"):
         start = getattr(passes, how)
 
         def only_the_woken(name: str, *args: Any, start: Any = start, **kwargs: Any) -> Any:
-            return start(name, *args, **kwargs) if name in turns or name == "user activity" else None
+            if name not in turns and name != "user activity":
+                return None
+            waits[name] = kwargs.get("wait")
+            return start(name, *args, **kwargs)
 
         monkeypatch.setattr(passes, how, only_the_woken)
     _people((ROOT, "admin", False, "active"), (PAT, "user", True, "active"))
@@ -93,10 +124,34 @@ def _by_event() -> dict[str, int]:
     return {name: passes.status(name).by_event for name in WOKEN}
 
 
-def test_the_planner_checks_pr_history_at_startup_without_a_page_view(
-    client: TestClient, turns: dict[str, int]
+@pytest.mark.parametrize("name", ONLY_EVENTS)
+def test_a_job_that_only_events_wake_runs_as_the_planner_starts_and_then_for_its_own_events_alone(
+    client: TestClient, turns: dict[str, int], log: Log, name: str
 ) -> None:
-    assert turns["PR history"] == 1
+    assert passes.status(name).by_timer == 1, "it looks at everything as it starts"
+    for event_type in (*(each for types in ONLY_EVENTS.values() for each in types), "task_status_changed"):
+        did = turns[name]
+        client.portal.call(log.follower.hear, {"event_id": event_type, "event_type": event_type, "goal_id": None})
+        client.portal.call(passes.settled)
+        assert turns[name] == did + (event_type in ONLY_EVENTS[name]), event_type
+    assert passes.status(name).by_timer == 1, "and no clock starts a turn of it"
+
+
+def test_the_milestones_are_woken_by_each_event_its_turn_reads() -> None:
+    assert set(ONLY_EVENTS["milestones"]) == milestones.MILESTONES.keys()
+
+
+def test_only_the_shipped_version_looks_again_with_no_event_and_only_while_a_merge_waits_for_its_version(
+    client: TestClient, log: Log, waits: dict[str, Any]
+) -> None:
+    assert {name for name, wait in waits.items() if wait is not None} == {"shipped version"}
+    left = waits["shipped version"]
+    assert left() is None
+    merge, now = {"merge_sha": "a" * 40}, datetime.now(UTC).isoformat()
+    log.emit("merge_checks", merge, task_id="t-1", time_utc=now)
+    assert left() == 300
+    log.emit("shipped_version", merge, task_id="t-1", time_utc=now)
+    assert left() is None
 
 
 def test_a_role_taken_away_wakes_the_pass_that_ends_a_former_muxxy_devs_work(client, turns):
@@ -108,14 +163,19 @@ def test_a_role_taken_away_wakes_the_pass_that_ends_a_former_muxxy_devs_work(cli
     assert turns[former_devs.NAME] == did[former_devs.NAME] + 2
 
 
-def test_a_saved_configuration_wakes_the_label_watch_and_the_tracker_sign_in_check(client, turns):
+@pytest.mark.parametrize(
+    ("kind", "woken"),
+    [("system_health", {"label watch"}), ("trackers", {"label watch", "tracker sign-in check"})],
+)
+def test_a_saved_configuration_wakes_the_label_watch_and_one_of_the_trackers_their_sign_in_check(
+    client, turns, kind, woken
+):
     before, did = _by_event(), dict(turns)
-    document = client.get("/v1/config/system_health", headers=OPERATOR).json()["document"]
-    answer = client.put("/v1/config/system_health", json={"document": document}, headers=OPERATOR)
+    document = client.get(f"/v1/config/{kind}", headers=OPERATOR).json()["document"]
+    answer = client.put(f"/v1/config/{kind}", json={"document": document}, headers=OPERATOR)
     assert answer.status_code == 200, answer.text
-    for name in ("label watch", "tracker sign-in check"):
-        assert _by_event()[name] == before[name] + 1 and turns[name] == did[name] + 1
-    assert _by_event()[former_devs.NAME] == before[former_devs.NAME]
+    assert _by_event() == {name: count + (name in woken) for name, count in before.items()}
+    assert turns == {name: count + (name in woken) for name, count in did.items()}
 
 
 @pytest.mark.parametrize(
@@ -127,6 +187,12 @@ def test_private_work_prompts_one_refresh_without_a_name_or_work_id(client: Test
     client.portal.call(log.follower.hear, {"event_id": "private", "event_type": kind, "goal_id": "g-private"})
     client.portal.call(passes.settled)
     assert log.events[start:] == [("user_activity_changed", {})]
+    assert passes.status("user activity").by_timer == 1, "and no clock starts a turn of it"
+
+
+async def test_a_look_at_everything_says_nothing_changed(log: Log) -> None:
+    await activity_changes.notify(log, passes.Woken(everything=True))
+    assert log.events == []
 
 
 def test_the_page_of_passes_can_say_what_wakes_each(client):

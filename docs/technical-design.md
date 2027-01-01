@@ -528,7 +528,7 @@ succeed or fail together, and locks.
 APIs. Temporal and sandboxes do not use this database. [Data model](#data-model) says which package owns what.
 
 **When it fails.** systemd restarts it with the same data. Failed scheduler passes run again, and activities follow
-their retry rules. The event service reconnects, and its streams also look for new events every five seconds. The data
+their retry rules. The event service reconnects, and each open stream then reads what was saved meanwhile. The data
 disk has the only live copy. A snapshot is taken each day and kept for 14 days. Losing the disk can lose the changes
 since the last one.
 
@@ -969,7 +969,7 @@ limit of twice its usual time or more counts as failed on both. Repo health offe
 The last deploy is running, passed, failed or stopped. A stopped deploy ended before it finished, which is no failure
 of the change. A check's usual time is its newest passing run's, as the wait for a pull request's checks reads it
 (`CodeHost.usual_seconds`). The check names it shows are `CodeHost.check_names`, which a run's and a plan's prompts read
-too. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
+too. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. The checks are read from the code host when a page asks and the last read is a minute old, or a change to the repo's checks dropped it. The page is served the last read with `renewing`, and the console reads it again a moment later. So a page waits on the code host only for a repo not read since the planner started, and an unreachable code host leaves the last read in place for ten minutes. With no page open, nothing reads it. The Activity tab
 opens with the pull requests Muxxy has merged, in every repo and all time (`GET /v1/activity/merged?tz=`,
 `activity.merged`). It shows the total and a chart of the merges in each bucket from the first merge to today, dated
 in the viewer's zone. The bucket follows the span: a day up to 90 days, a week up to two years and a month after that
@@ -3534,8 +3534,8 @@ The first two kinds are milestones (`planner/milestones.py`): a person's first m
 their first goal met. A third celebrated kind, `trusted`, is a Muxxy dev's first time at Trusted: `trust.tell` adds
 it with a link to their level in Settings, and its key makes it once for each person. Muxxy's own events decide the
 milestones: `pull_request_merged`, which the Activity tab counts merges
-from, and `goal_met`. A goal's milestones are its owner's, and a sysadmin goal is nobody's. A pass (`milestones`,
-every 15 seconds, on the leader) reads those events after where it last read, kept in `planner.milestone_read`.
+from, and `goal_met`. A goal's milestones are its owner's, and a sysadmin goal is nobody's. Each of those events wakes
+a pass (`milestones`, on the leader), which reads them after where it last read, kept in `planner.milestone_read`.
 It reads again the last 1,000 positions, as the event service's tail does, for an event that commits late. A
 person's first of each kind adds their notice; a later one adds nothing. So the pass acts on each event once, and
 no page reads the event log for it. The migration that made the store kept every milestone reached before it as already
@@ -4706,13 +4706,15 @@ step of the task's path reads "Live", "The deploy failed" or, when the deploy ch
 (`activities._live`, `console/src/features/tasks/path.ts`).
 
 The **shipped version** is the release a merge shipped in. This repo's deploy publishes `v<version>` as a release in
-its last step. Every five minutes the planner looks at each merge whose checks were recorded in the last 24 hours and
-whose version isn't recorded yet (`planner/shipped.py`). It reads the repo's releases as the goal's operator, oldest
-first from the merge on, and takes the first whose commit is the merge commit or holds it. When a newer merge
-replaced the merge's own deploy, that is the newer merge's release. It records `shipped_version` once per merge, with
-the tag and the release's page. The task's path then shows "Shipped in v1.20.5" after the merge's checks, linked to
-the release. A release published after the checks end is found on a later pass. After 24 hours the planner stops
-looking, and a repo with no matching release shows no version. The merge message's `Meta-Harness-Version` line is
+its last step. When a merge's checks are recorded, the planner looks at each merge whose checks were recorded in the
+last 24 hours and whose version isn't recorded yet (`planner/shipped.py`). GitHub sends Muxxy nothing when a release
+is published, so the planner looks again every five minutes while a merge waits for its version. It reads the repo's
+releases as the goal's operator, oldest first from the merge on, and takes the first whose commit is the merge commit
+or holds it. When a newer merge replaced the merge's own deploy, that is the newer merge's release. It records
+`shipped_version` once per merge, with the tag and the release's page. The task's path then shows "Shipped in v1.20.5"
+after the merge's checks, linked to the release. A release published after the checks end is found on a later pass.
+After 24 hours the planner stops looking, and a repo with no matching release shows no version. The merge message's
+`Meta-Harness-Version` line is
 never used: it names the version of Muxxy that did the work.
 
 - **Closed:** the task closes if checks pass, only the base's failures and stops remain, or no checks appear within
@@ -5748,6 +5750,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   only for the types that something in the service wants, and hands each event out once, to the kept answers and to
   the passes. After a lost connection it starts 1,000 positions back, so it hears an event that committed late. A
   connection that sends nothing for 15 seconds is lost: the stream sends a line at least every 5 seconds.
+- **An open stream reads the log only for news:** it reads as it opens and each time an append commits, through any
+  copy of the event service, which Postgres tells every copy (`CommitSignal`). It also reads once the connection that
+  hears of commits is back after a loss. Each read first checks that its user still has access. A change of a user's
+  role or access is an event too, so it wakes every stream, and the stream of a user who lost access closes.
 - **An event's goal:** `GET /v1/events/tail?goals=true` adds `goal_id` to each event, from its tags, its payload or its
   task, and null when it names none. The stream also starts by saying the position it starts from.
 - **Reading each event once:** a reader that keeps a record of each event keeps its own place in the log and reads
@@ -5812,35 +5818,37 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | The Task Manager decides who has a task | `task_standing` | Nothing. | The goal's owner, in Needs you. |
 | A task stops, with no step left that Muxxy takes by itself | `task_stopped` | Nothing. | Every sysadmin but the goal's owner, in the Inbox. |
 | A person presses a step on a stopped task, its issue is being split, or its error is fixed | `task_stop_changed` | The Task Manager looks at the task again. | The goal's owner, in Needs you. |
-| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The Task Manager looks at the task, and at those that waited on the merge. The user activity pass looks again. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
+| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The Task Manager looks at the task, and at those that waited on the merge. On `pull_request_merged`, the milestones pass adds the owner's notice when it is their first merge. The user activity pass looks again. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
+| The checks of a merge commit end | `merge_checks` | The shipped version pass looks for the release the merge shipped in, and again every five minutes until it finds one or a day has passed. | Nobody. |
 | The checks of a base branch ran | `base_check_ran` | The goal turn files the fix for a branch that fails, or removes one no longer needed. The Task Manager moves the tasks that waited on the branch. | Nobody. |
 | An issue joins or leaves a goal, closes or reopens | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` | On `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, the goal turn takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left. On `issue_closed`, `issue_dropped`, `issue_added`, the Task Manager looks at the issue's task, and at those that waited on the issue. | The goal's owner, in Needs you. |
 | An issue is held, or its hold ends | `issue_released`, `issue_held` | On `issue_released`, the goal turn goes on with the issue and frees the issues that waited on it. | The goal's owner, in Needs you. |
 | An issue is split into parts, or its split is undone | `issue_split`, `issue_split_undone` | The Task Manager looks at the issue's stopped task. | The goal's owner, in Needs you. |
-| A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. The scheduler starts or holds its queued tasks. The user activity pass looks again. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
+| A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. The scheduler starts or holds its queued tasks. On `goal_met`, the milestones pass adds the owner's notice when it is their first goal met. The user activity pass looks again. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. The user activity pass looks again. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
-| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The scheduler starts as many tasks as the settings now allow. The server plan checks whether the work needs more or fewer servers. The health check looks again. The permission check looks again. | Nobody. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker, when the save was of the trackers. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The scheduler starts as many tasks as the settings now allow. The server plan checks whether the work needs more or fewer servers. The health check looks again. The permission check looks again. | Nobody. |
 | A service reports the settings it uses | `settings_checked` | The permission check checks which settings still need a change. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
 | A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. The scheduler stops the running tasks, or starts queued ones again. | Nobody. |
-| A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. The user activity pass looks again. | Nobody. |
+| A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | The pass for former Muxxy devs ends what a former dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. The user activity pass looks again. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | On `user_key_set`, `github_connected`, the Task Manager looks at the stopped tasks that wait for the user's key or connection. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while a system they need is down, and starts them once it is back. The look at the servers records whether task sandboxes start on the main server. | Nobody. |
-| Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
+| Muxxy logs an error or a warning | `service_problem` | The problem reader reads the log, then reads it again once the newest events have settled. System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
-| A deploy starts or ends | `deploy_window` | The health release check confirms which fixes the release still contains. | Nobody. |
+| A deploy starts or ends | `deploy_window` | System health keeps the deploy at its next look. | Nobody. |
+| What System health knows changes | `health_evidence_changed` | The health check reassesses the next step, and looks again when a time it waits for comes. The release check confirms which fixes a new release still contains. | Nobody. |
 | A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. On `health_problem_changed`, the permission check asks GitHub for the App's permissions while a missing one is open. On `health_problem_changed`, the scheduler starts a repair that System health now lets start. | Nobody. |
 | A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check asks the task service which tasks are still blocked. | Nobody. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | What the run left there is removed once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | The look at the servers records the main server's machine type. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | How many servers the work needs changes, or what adding or removing them waits for | `vm_size_planned` | The server plan looks again while a deploy adds or removes servers. | Every sysadmin when they have to decide, in Needs you. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. The scheduler starts runs on a server that is ready, and those a stopped one held on another. The look at the servers asks a new server whether it is ready. | Nobody. |
-| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the server plan, the scheduler, the permission check, the look at the servers. Every other pass also has a timer. These have nothing else: PR history, cost harvest, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the server plan, the scheduler, the health check, the permission check, the release check, the problem reader, the task impact check, the milestones pass, the look at the servers, the shipped version pass, the user activity pass, the pass for former Muxxy devs. Every other pass also has a timer. These have nothing else: cost harvest, following events, health indicators, health traffic, live health, model catalog, needs watch, outside watch, repo lessons, run-folders, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5927,7 +5935,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   can miss records and proves nothing about coverage.
   A service with no problem sends nothing and runs no timer. System health reads that as no problem, since
   [systemd restarts a service that stopped working](#the-watchdog). So what it knows of a service reaches as far as
-  the planner has read the event log (`report_feed.coverage`). It is unknown only when the planner could not read the log.
+  the planner has read the event log (`report_feed.coverage`). It is unknown only when the planner could not read the
+  log or does not hear the event stream, since then it may have missed a report.
   The reporter leaves out the event client's own lines, since a client that cannot send cannot
   report that. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the Health page.
 - **Error kinds** (`errors.py`): every error class derives from a kind, by who can fix it. `YoursToFix` (the person
@@ -5972,8 +5981,9 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   On a lost reply it checks for the same block at the expected revision before accepting the write.
 
   **[Freshness checks](specs/system-health-freshness.md#test-the-decisions-alongside-production).**
-  The planner runs `health/service.py` every 30 seconds. Separate passes collect reports, task blocks,
-  permissions and request times. `health/evidence.py` joins those records with check results and deploy windows.
+  Separate passes of the planner collect the evidence: reports, task blocks, releases, permissions and request times.
+  One more pass, `health decisions` (`health/service.py`), decides each problem's state from what they stored.
+  `health/evidence.py` joins those records with check results and deploy windows.
   `health/policy.py` decides whether each problem is active, worth watching, expired or unknown.
   `health/decisions.py` chooses the next step and who can take it. A high priority alone never asks a person.
   `health/decision_store.py` saves each decision and records changes in the same transaction.
@@ -5983,7 +5993,28 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   Under the new policy, `health/presentation.py` supplies the same decisions to Health, Needs you and goal pages.
   `health/selection.py` checks the whole selection before a command. `health/authorization.py` checks each
   tracker step. `health/dispatch.py` checks the task and attempt again before a repair starts.
-  `health/delivery.py` retries changes under the original event ID and gives each recipient a stable notice ID.
+  `health/delivery.py` sends the changes at the end of each decisions turn. A failed send runs the pass again, under
+  the original event ID. Each recipient gets a stable notice ID.
+
+  **When these passes run.** A feed that stored something new records `health_evidence_changed`, with the feed's name
+  (`health/feeds.py`). It stores first and then records the event, which wakes the decisions. A feed that read what it
+  already had records nothing.
+
+  - **Time alone:** a problem stays quiet long enough, a dismissal ends, a check is late. Each decisions turn works
+    out the earliest such time and keeps it (`health_generation.next_at`), and the pass looks again then. To find
+    when a problem has been quiet long enough, `service.aged` asks the decision rules what they say later.
+  - **How long a decision stands:** until its evidence changes or its own deadline comes. It reads as Unknown after that
+    deadline, until the next turn. Every decision reads as Unknown while the planner does not hear the event stream
+    (`Record.current`), and then no command may act on it.
+  - **The newest reports:** the reader leaves an event until it is a minute old, and looks again at that time
+    (`health_report_reader.left_at`).
+  - **Releases:** the release check looks when the sweep stored a deploy or a fix reached production. It asks the code
+    host once whether a release contains a fix, since that answer never changes.
+  - **What still has a timer:** `health traffic` reads the request times each minute, since Cloud Run sends Muxxy no
+    event. `health indicators` sends the gauges to Cloud Monitoring each minute, so their silence shows that the planner
+    stopped.
+  - **A late pass:** the gauges count the decisions as late while a turn does not end, or once two turns in a row
+    failed. A pass with nothing to do is not late.
 
   **Review and switch.** A signed-in sysadmin previews the change with `GET /v1/sysadmin/health-switch`.
   This read-only preview lists problems, repairs and
@@ -6536,9 +6567,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   The sysadmin's Overview asks the same route for `?window=24h`. `planner/active_users.py` uses the same
   work rule with exact times, not daily buckets. For each active account it gives the latest work, goals
   and PRs open now, and PRs Muxxy created during the window. The run service records the host's original
-  creation time once per PR. Publishing to an existing PR does not prove creation. `planner/pull_history.py`
-  checks recent PRs with missing records, including closed PRs, against GitHub's creation time and the opening
-  task in the description. The summary lists unverified PRs separately from confirmed counts.
+  creation time once per PR. Publishing to an existing PR does not prove creation. The summary lists unverified PRs
+  separately from confirmed counts.
   The planner sends `user_activity_changed` to sysadmins without any names or work IDs.
   It prompts a new read, as does the store's one-minute clock.
 
@@ -6964,8 +6994,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   (`planner/former_devs.py`). Their goals there pause, Muxxy cancels their tasks there, and the GitHub App closes
   their open pull requests there, each with a comment that says why. The comment names no one. A task whose run is
   live is canceled before GitHub is asked anything, so it stops whatever GitHub answers. The planner also finds this
-  work from its records, when a role changes or an account ends and every five minutes, so a GitHub failure delays it
-  and loses nothing. A merged pull request
+  work from its records, as it starts and when a role changes or an account ends, and tries again what GitHub did not
+  let end, so a GitHub failure delays it and loses nothing. A merged pull request
   stays. Their trust record starts over in the same write as the role, once, and what Muxxy then closes adds nothing
   to it. Making a Muxxy dev a sysadmin ends nothing, and their record stays. A former dev's goal there starts again
   only once they are a Muxxy dev again (`store.update`), and until then Muxxy pushes and merges nothing of it.
@@ -7508,7 +7538,7 @@ name used more than once in the code has its module beside it.
 
 | Class | Parent | Purpose |
 |---|---|---|
-| `CommitSignal` | none | Wakes tail handlers when an event append commits. |
+| `CommitSignal` | none | Wakes tail handlers when an event append commits, and when it hears of commits again after a loss. |
 | `EventClient` | none; meets `Events`, `EventReader` | Sends and reads events through the event service. |
 | `EventType` | none (dataclass) | Defines an event version's schema and retention class. |
 | `Follower` | none | Reads the live stream for one service and hands each event once to its kept answers and passes. |

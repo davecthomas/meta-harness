@@ -14,10 +14,12 @@ from typing import TYPE_CHECKING, Any, Literal
 import psycopg
 
 from meta_harness import code_hosts, db
+from meta_harness.events import following
 from meta_harness.health import (
     authorization,
     decision_store,
     decisions,
+    feeds,
     model_permission,
     policy,
     reading,
@@ -69,7 +71,8 @@ def _deployment(facts: dict[str, Any], now: datetime) -> tuple[str, datetime] | 
 
 
 def _pending(now: datetime) -> list[tuple[str, str, str]]:
-    """Bound code host reads per pass. Check only immutable commit IDs from completed releases."""
+    """Each release with a deployed fix it was not checked for. Check only immutable commit IDs from completed
+    releases, whose answer never changes."""
     with db.session() as conn:
         return conn.execute(
             "SELECT p.fix_repo, d.commit, p.fix_sha FROM planner.health_problem p "
@@ -78,8 +81,7 @@ def _pending(now: datetime) -> list[tuple[str, str, str]]:
             "AND p.fix_repo <> '' AND p.fix_sha ~ '^[0-9a-f]{40}$' AND d.commit ~ '^[0-9a-f]{40}$' "
             "AND d.ended_at <= %s AND d.outcome IN ('updated', 'booted') "
             "AND NOT (d.fix_checks ? (p.fix_repo || ':' || p.fix_sha)) "
-            # An unreadable repo must not take every slot on every pass.
-            "GROUP BY p.fix_repo, d.commit, p.fix_sha ORDER BY random() LIMIT 10",
+            "GROUP BY p.fix_repo, d.commit, p.fix_sha",
             ([rules.FIX_MERGED, rules.VERIFIED, rules.REGRESSED], now),
         ).fetchall()
 
@@ -93,13 +95,13 @@ def _record_check(repo: str, commit: str, sha: str, contains: bool) -> None:
         )
 
 
-async def check_releases(now: datetime) -> None:
-    """Check ancestry off the decision pass. A failed read leaves the release unproven for retry."""
+async def check_releases(events: Any, now: datetime) -> None:
+    """Check ancestry off the decision pass. A failed read leaves the release unproven, and the pass tries again."""
     pending = await asyncio.to_thread(_pending, now)
     if not pending:
         return
     host = code_hosts.of()
-    failure = None
+    failure, checked = None, False
     for repo, commit, sha in pending:
         try:
             contains = await host.contains(repo, commit, sha)
@@ -107,6 +109,9 @@ async def check_releases(now: datetime) -> None:
             failure = err
             continue
         await asyncio.to_thread(_record_check, repo, commit, sha, contains)
+        checked = True
+    if checked:
+        feeds.changed(events, feeds.RELEASES)
     if failure:
         raise failure
 
@@ -198,7 +203,7 @@ def _route(fix: Fix, recent: policy.RouteEvidence, settled: policy.RouteEvidence
     )
 
 
-def _covered(inputs: "Inputs", item: decisions.Record, now: datetime) -> bool:
+def _covered(inputs: "Inputs", item: decisions.Record) -> bool:
     """A fresh test does not cover a gap in the report stream or an unreadable task owner."""
     if not inputs.delivery_ok:
         return False
@@ -206,12 +211,9 @@ def _covered(inputs: "Inputs", item: decisions.Record, now: datetime) -> bool:
     if owner is None and not inputs.complete:
         return False
     source = inputs.signals.get(f"monitor:{item.source}")
-    if not source and item.source in report_feed.SOURCES and item.kind != "scheduled":
-        if inputs.reader_at is None or not now - report_feed.LAG <= inputs.reader_at <= now:
-            return False
-    return all(
-        monitor.evidence.passed is True and now < monitor.evidence.valid_until for monitor in (owner, source) if monitor
-    )
+    if not source and item.source in report_feed.SOURCES and item.kind != "scheduled" and inputs.reader_at is None:
+        return False
+    return all(monitor.evidence.passed is True for monitor in (owner, source) if monitor)
 
 
 def observe(
@@ -257,7 +259,7 @@ def observe(
                 item.kind,
             ):
                 evidence = _signal(conn, fix, signal.evidence, now)
-        if through < now - store.WEEK or not _covered(inputs, item, now) or (registered and not fix.registered):
+        if through < now - store.WEEK or not _covered(inputs, item) or (registered and not fix.registered):
             # Once deploy records age out we cannot reconstruct a missing version chain.
             evidence = replace(evidence, valid_until=now)
         if evidence.valid_until > now and (dropped := inputs.signals.get(f"loss:{item.source}")):
@@ -293,7 +295,7 @@ def gate(
     generation = decision_store.generation(conn, lock=True)
     if generation.live == "legacy":
         return "legacy"
-    if generation.live != decisions.GENERATION or not generation.completed_at or not generation.delivery_ok:
+    if generation.live != decisions.GENERATION or not generation.completed_at or not following.hears():
         return "wait"
     if not (row := current_fix(conn, problem)):
         return "wait"
@@ -318,7 +320,6 @@ def gate(
         or item.dismissed
         or item.blocked
         or not generation.completed_at == item.evaluated_at <= now < item.valid_until
-        or now >= generation.completed_at + decisions.STALL
         or item.decision.status == "unknown"
         or not _linked(conn, item, row["fix_task_id"], trial=False)
     ):

@@ -192,45 +192,15 @@ FROM planner.console_user u LEFT JOIN ({GOALS_BY}) g ON g.email = u.email
 # Keep older open PRs, including drafts and those on canceled tasks. An old end need not be read again unless
 # the task changed or we saw a PR event for it in the window.
 PULL_ROWS = f"""
-SELECT task.id, {WHOSE} AS who, task.repo, task.pr_url, task.status, task.updated_at, goal.goal_type, goal.pull_request,
+SELECT task.id, {WHOSE} AS who, task.pr_url, task.status, task.updated_at, goal.goal_type, goal.pull_request,
        ending.outcome
 {TASK_GOAL}
 LEFT JOIN planner.ended_pull_request ending ON ending.task_id = task.id AND ending.pr_url = task.pr_url
-WHERE (task.id = ANY(%(touched)s) OR
+WHERE {WHOSE} = ANY(%(users)s)
+  AND (task.id = ANY(%(touched)s) OR
        (task.pr_url IS NOT NULL AND (task.updated_at >= %(since)s OR
-                                    (%(include_old)s AND task.status <> 'closed' AND ending.outcome IS NULL))))
+                                    (task.status <> 'closed' AND ending.outcome IS NULL))))
 """
-
-
-def _pull_rows(cur: Any, events: list[dict], since: datetime, users: list[str] | None = None) -> list[dict]:
-    """The summary includes older open PRs for active accounts. Recovery needs recent PRs across all accounts."""
-    touched = {e["task_id"] for e in events if e["event_type"] in active_users.PULL_EVENTS and e.get("task_id")}
-    query = PULL_ROWS if users is None else f"{PULL_ROWS} AND {WHOSE} = ANY(%(users)s)"
-    return cur.execute(
-        query, {"users": users, "touched": list(touched), "since": since, "include_old": users is not None}
-    ).fetchall()
-
-
-def missing_creations(pool: db.Pool, reader: EventReader, since: datetime) -> dict[str, set[str]]:
-    """Recent PRs without an opening, by PR key and possible opening tasks.
-
-    Include finished tasks and people whose only work was the missing creation. A publication summary can
-    survive even if the task never got its PR URL. Only look up a PR using a task of that same repo.
-    """
-    recent = pages.every(reader.read, event_type=",".join(active_users.PULL_EVENTS), since=since.isoformat())
-    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
-        tasks = _pull_rows(cur, recent, since)
-    repos = {task["id"]: task["repo"].lower() for task in tasks}
-    history = activity.task_events(reader, list(repos), active_users.PULL_EVENTS)
-    missing = {}
-    for key, pull in active_users.pull_records(tasks, history, since).items():
-        if pull.known:
-            continue
-        repo, _, number = key.rpartition("/")
-        same_repo = {task for task in pull.candidates if repos[task] == repo}
-        if number.isdigit() and same_repo:
-            missing[key] = same_repo
-    return missing
 
 
 def summary(pool: db.Pool, reader: EventReader, now: datetime) -> dict[str, Any]:
@@ -258,7 +228,8 @@ def summary(pool: db.Pool, reader: EventReader, now: datetime) -> dict[str, Any]
         people = active_users.accounts(since, now, open_goals, goals, tasks, events, calls)
         if not people:
             return active_users.answer(since, people)
-        pulls = _pull_rows(cur, events, since, list(people))
+        touched = {e["task_id"] for e in events if e["event_type"] in active_users.PULL_EVENTS and e.get("task_id")}
+        pulls = cur.execute(PULL_ROWS, {"users": list(people), "touched": list(touched), "since": since}).fetchall()
     history = activity.task_events(reader, [task["id"] for task in pulls], active_users.PULL_EVENTS)
     active_users.count_pulls(people, pulls, history, since)
     return active_users.answer(since, people)

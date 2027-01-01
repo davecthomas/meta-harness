@@ -96,6 +96,11 @@ class Occurrence:
     units: tuple[str, ...] = ()
 
 
+# The `valid_until` of evidence, and of a decision, that stands until something changes. Every other one is a time the
+# product names, such as when a check is due or a dismissal ends.
+NO_DEADLINE = datetime(9000, 1, 1, tzinfo=UTC)
+
+
 @dataclass(frozen=True)
 class SignalEvidence:
     """One scoped signal and measurement version through the last complete interval.
@@ -124,6 +129,12 @@ class SignalEvidence:
     fixed_at: datetime | None = None
     retired_at: datetime | None = None
     quiet_through: datetime | None = None
+
+    def later(self, by: timedelta) -> "SignalEvidence":
+        """The same evidence once this time has passed and nothing new came."""
+        end = self.end + by
+        quiet = self.quiet_through + by if self.quiet_through else None
+        return replace(self, end=end, since=max(self.since, end - _WEEK), quiet_through=quiet)
 
 
 CRITICAL = "critical"
@@ -190,6 +201,17 @@ class RouteEvidence:
     available: bool | None
     fixed_at: datetime | None = None
     excluded: tuple[deploys.Window, ...] = ()
+
+    def later(self, by: timedelta) -> "RouteEvidence":
+        """The same evidence once this time has passed and nobody read the route. by: whole minutes."""
+        end = self.end + by
+        known = None if self.available is None else answered(self.minutes, end)
+        return replace(self, end=end, since=max(self.since, end - _WEEK), available=known)
+
+
+def answered(minutes: tuple[latency.Minute, ...], end: datetime) -> bool:
+    """Whether no request of the route failed in the window before this time."""
+    return not any(m.failures and m.start >= end - LatencyPolicy().window for m in minutes)
 
 
 @dataclass(frozen=True)

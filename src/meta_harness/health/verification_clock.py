@@ -92,6 +92,11 @@ class Clock:
     reset_sequence: int | None = None
     passed_sequence: int | None = None
 
+    def needs(self) -> timedelta:
+        """How much more covered time the fix needs, for a clock that waits for nothing but time. A clock that passed
+        its longest gap by the least amount has enough (`_enough_time`)."""
+        return max(rules.DAY, self.longest_gap + timedelta.resolution) - self.credited
+
     @property
     def verified(self) -> bool:
         """A past verification is not a current all-clear when coverage or ownership changed."""

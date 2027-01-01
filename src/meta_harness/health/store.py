@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
 from meta_harness.events import problem as reports
-from meta_harness.health import deploys, policy, reading, rules, trend
+from meta_harness.health import deploys, feeds, policy, reading, rules, trend
 from meta_harness.health.reading import SETTLED
 from meta_harness.planner import store as planner_store
 from meta_harness.run_service import rows as run_rows
@@ -666,6 +666,15 @@ CURRENT = "(last_seen >= %s OR state = ANY(%s) OR (state = %s AND verified_at >=
 VERSIONED = "*, xmin::text::bigint AS revision"
 
 
+# What the decisions read of a problem as the Health page shows it (decisions.result, evidence.gather, fix_feed.observe).
+DECIDES = (
+    "state", "kind", "kind_chosen", "priority", "last_seen", "fix_at", "dismissed", "fix", "check", "issue", "buttons",
+    "goal_id", "task_id", "pattern", "held", "left_out", "goal_ended", "regressed",
+)  # fmt: skip
+# DECIDES of each problem as the last sweep left it. None before the first.
+_decided_by: dict[str, list[Any]] | None = None
+
+
 def sweep(
     events: Any,
     outage: Callable[[dict[str, Any]], bool] = lambda problem: False,
@@ -676,15 +685,18 @@ def sweep(
 ) -> None:
     """Reads what was reported since the last sweep and works out every problem again, with the sysadmin's lines
     for a high defect (the System health settings' `high.*`) and their `suggestions`. It records each problem
-    whose answer to "does it still apply" changed, so every open page follows. Never raises: system
-    health is worth no sweep of the planner's, and a failure here is logged and tried again at the next."""
+    whose answer to "does it still apply" changed, so every open page follows. It also says when the deploys changed,
+    or anything the decisions read of a problem, whoever changed it (feeds.changed). Never raises: system health is
+    worth no sweep of the planner's, and a failure here is logged and tried again at the next."""
+    global _decided_by
     changed: list[dict[str, Any]] = []
     # One time for both reads: a sighting settles with the deploy it was logged in, never before it.
     read_at = now or datetime.now(UTC)
+    new_deploys = 0
     try:
         with db.session(autocommit=True) as conn:
             try:
-                deploys.ingest(conn, events, read_at)
+                new_deploys = deploys.ingest(conn, events, read_at)
                 ingest(conn, events, read_at)
             except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below
                 # The event service's own reads retry and log their failure; this says what it held up.
@@ -694,8 +706,14 @@ def sweep(
                     extra={"problem": "outside"},
                 )
             refresh(conn, outage, lines, now=now, suggestions=suggestions, check=check, changed=changed)
+            read = {s: [p.get(name) for name in DECIDES] for s, p in candidates(conn, read_at).items()}
         from meta_harness.health import verifying
 
+        if new_deploys:
+            feeds.changed(events, feeds.DEPLOYS)
+        if read != _decided_by:
+            feeds.changed(events, feeds.PROBLEMS)
+            _decided_by = read
         for problem in changed:
             why = problem["applies_reason"] or "it was not seen again"
             reason = "it applies again" if applying(problem) else f"it no longer applies: {why}"

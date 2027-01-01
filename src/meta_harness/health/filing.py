@@ -1163,7 +1163,7 @@ def _due(now: datetime, how: str) -> list[tuple[str, Record | None]]:
                 and item.step.owner == "muxxy"
                 and item.step != REGRESSION  # verifying.advance holds the deployment claim.
                 and replay_guard.fresh(item, generation)
-                and item.current(now, generation.completed_at).step.claim in actions
+                and item.current(now).step.claim in actions
             ]
             again = [item.signature for item in candidates if item.step == REASSESS]
             if not again:

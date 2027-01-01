@@ -8,17 +8,18 @@ This reads what the run service and the planner already record of them, and deci
 standing checks (`base_check_ran`), the fix task for a failing base (`planner.base_fix`), the checks re-run
 for failing by chance (`remedy_applied`), and the merges a deploy check said were live (`merge_checks`).
 The answer is kept by who may see it and dropped by a change to a repo's base or checks (`kept.py`). The code
-host is read by a repeating pass, never while a page waits, once a repo has been read. That one read serves every
-caller, so what it says of a repo is shown only to a caller who may read the repo on GitHub (`_shown`). It is
-kept in `kept.py` too, as each repo's last good read, so a repo that left every open goal and the registry drops
-out once the pass stops reading it. Each repo is read with access that reaches it (`readers`).
+host is read when a page asks and the last read is old, behind the answer the page gets, never while a page waits once a
+repo has been read. That one read serves every caller, so what it says of a repo is shown only to a caller who may read
+the repo on GitHub (`reach.readable`). It is kept in `kept.py` too, as each repo's last good read. Each repo is read
+with access that reaches it (`readers`).
 """
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import Depends, FastAPI
 
@@ -282,7 +283,7 @@ def readers(
     """Each repo with an open goal or a registry entry, by name, with whose GitHub access the code host is read for
     it: the deployment's own ("") when the deployment names a GitHub App for the repo's owner, else a person an
     open goal working there acts as, as that goal's own work reads it (`Work.for_goal`). A repo Muxxy reaches only
-    through a person's connection has no App, so a read as the deployment fails on every pass. Of the goals' people
+    through a person's connection has no App, so a read as the deployment always fails. Of the goals' people
     (by goal id), the first whose GitHub connection works reads it, else the first, whose failed read says to
     reconnect. A repo no goal acts as a person in is read as the deployment, whose refusal says why. reaches:
     whether the deployment's own access reaches a repo. connected: whether a person's connection works. Both are
@@ -320,16 +321,25 @@ def _reaches(name: str) -> bool:
     return True
 
 
-# How often the checks each repo shows are read again from the code host, off any page's wait.
-RENEW_SECONDS = 30.0
-# The most a kept answer stands without an event dropping it.
+# The most a kept answer stands without an event dropping it, and the age past which a page has the code host read again.
 KEPT_SECONDS = 60.0
-# How long the code host's last good read of a repo is shown once the pass stops renewing it: a repo that left
-# every open goal and the registry drops out after this long.
+# How long the code host's last good read of a repo is shown while newer reads fail or find no checks.
 LAST_READ_SECONDS = 600.0
+# What drops the answers built from a repo's last read once the code host has been read again.
+HOST_READ = "repo health read"
 # Who the code host's reads are kept for: one read serves every caller, and `reach.readable` holds each answer to the
 # repos its caller may read.
 EVERY_CALLER = "every caller"
+
+
+class HostRead(NamedTuple):
+    """What the code host says of one repo: how long each check usually takes, every check's name, the deploy job's
+    newest run, and when it was read (monotonic)."""
+
+    usual: dict[str, int]
+    names: list[str]
+    deployed: dict | None
+    at: float
 
 
 REPO_HEALTH_SPOKEN = spoken.Spoken(
@@ -347,14 +357,16 @@ def register(
     last_deploy: Callable[[str, str], Awaitable[dict | None]] | None = None,
     check_names: Callable[[str], Awaitable[list[str]]] | None = None,
 ) -> None:
-    """Adds the route and `app.state.renew_repo_health`, the turn of the pass that reads the code host again.
+    """Adds the route.
 
-    The answer is kept by who may see it (`kept.py`) and dropped by a change to a repo's base or checks. What
-    the code host said of each repo is kept apart, as its last good read, and renewed by the pass, so a page's
-    read never waits on the code host once it has been read, and an unreachable host leaves the last read in
-    place for LAST_READ_SECONDS. Each answer holds it only for the repos its caller may read (`reach.readable`)."""
+    The answer is kept by who may see it (`kept.py`) and dropped by a change to a repo's base or checks. What the code
+    host said of each repo is kept apart, as its last good read. A page that asks once it is KEPT_SECONDS old, or a
+    change dropped it, is served the last read, and the code host is read behind it: the answer says `renewing`, and
+    the console reads it again a moment later. So a page waits on the code host only for a repo not read since this
+    copy started, and with no page open nothing reads it. Each answer holds it only for the repos its caller may read
+    (`reach.readable`)."""
     answers = kept.Answers()
-    # Each repo's usual check times, check names and last deploy as the code host last said them.
+    # What the code host last said of each repo.
     host = kept.Answers()
 
     def names() -> dict[str, str]:
@@ -364,60 +376,64 @@ def register(
         found = readers(goals, (r.name for r in repos.registry().values()), _reaches, acting.connected)
         return {name: reader for name, reader in found.items() if "/" in name and not name.startswith(("/", "."))}
 
-    async def read_host(name: str) -> tuple[tuple[dict[str, int], list[str], dict | None], bool]:
+    async def read_host(name: str) -> HostRead:
         usual = await usual_seconds(name)
         every = await check_names(name) if check_names is not None else []
         listed = repos.get(name)
         deploy = (listed.deploy_check if listed else "") or repos.found_deploy_check(every or usual)
         ran = await last_deploy(name, deploy) if deploy and last_deploy is not None else None
-        # A read that finds no checks leaves the last good one in place.
-        return (usual, every, ran or None), bool(usual) or host.last((name.lower(),), EVERY_CALLER) is None
+        return HostRead(usual, every, ran or None, time.monotonic())
 
-    async def renew_one(name: str, reader: str) -> tuple[dict[str, int], list[str], dict | None] | None:
-        """Read one repo from the code host as `reader` (readers), whoever's work asks, and keep the read as its
-        last good one. A read that fails, or finds no checks, leaves what was kept. None when it fails."""
+    async def read_again(name: str, reader: str) -> tuple[HostRead, bool]:
+        """One repo as the code host says it now, read as `reader` (readers), whoever's page asks, since the read serves
+        every caller. A read that fails, or finds no checks, gives the last good one while that is at most
+        LAST_READ_SECONDS old."""
+        last: HostRead | None = host.last((name.lower(),), EVERY_CALLER)
+        found = None
         try:
-            with work.current().acting(reader).run():
-                return await host.answer_async(
-                    (name.lower(),),
-                    EVERY_CALLER,
-                    lambda: read_host(name),
-                    last_good=LAST_READ_SECONDS,
-                    renew=True,
-                )
+            with work.Work.for_deployment("repo health").acting(reader).run():
+                found = await read_host(name)
         except Exception as err:  # noqa: BLE001 - the code host's failure leaves the last answer in place
             log.warning(
                 "repo health: could not read %s from the code host: %s", name, err, extra={"problem": "outside"}
             )
-            return None
+        if last is not None:
+            # The answers built from the last read are built again from this one.
+            answers.drop(HOST_READ)
+            less = found is None or (last.usual and not found.usual)
+            if less and time.monotonic() - last.at < LAST_READ_SECONDS:
+                return last, True
+        return found or HostRead({}, [], None, time.monotonic()), True
 
-    async def renew() -> None:
-        """One turn of the pass that reads every repo's checks again."""
-        for name, reader in (await asyncio.to_thread(names)).items():
-            await renew_one(name, reader)
-
-    app.state.renew_repo_health = renew
+    async def host_says(name: str, reader: str) -> tuple[HostRead, bool]:
+        """What the code host last said of a repo, and whether it is being read again."""
+        return await host.at_once(
+            "repo health",
+            (name.lower(),),
+            EVERY_CALLER,
+            lambda: read_again(name, reader),
+            kinds=("repo",),
+            seconds=KEPT_SECONDS,
+        )
 
     async def build(who: str) -> tuple[dict, bool]:
-        usual: dict[str, dict[str, int]] = {}
-        deploys: dict[str, dict] = {}
-        every: dict[str, list[str]] = {}
         shown = await reach.readable(who)
-        for name, reader in (await asyncio.to_thread(names)).items():
-            key = name.lower()
-            if shown is not None and key not in shown:
-                # Its row has Muxxy's own data, and no check names, check times or last deploy.
-                continue
-            # The page waits on the code host only for a repo it has no read of yet.
-            found = host.last((key,), EVERY_CALLER) or await renew_one(name, reader)
-            usual[key], every[key], ran = found or ({}, [], None)
-            if ran:
-                deploys[key] = ran
+        # A repo the caller may not read has Muxxy's own data in its row, and no check names, check times or last deploy.
+        read = {
+            name.lower(): (name, reader)
+            for name, reader in (await asyncio.to_thread(names)).items()
+            if shown is None or name.lower() in shown
+        }
+        said_of = dict(zip(read, await asyncio.gather(*(host_says(*each) for each in read.values())), strict=True))
+        usual = {key: found.usual for key, (found, _) in said_of.items()}
+        every = {key: found.names for key, (found, _) in said_of.items()}
+        deploys = {key: found.deployed for key, (found, _) in said_of.items() if found.deployed}
         found = await asyncio.to_thread(gather, tasks, events, usual, deploys, every)
         # A base whose failed checks an outage holds is not counted as failing (run_service/base_repair.py), nor one
         # whose checks only stopped (_with_host).
         failing = sum(1 for r in found if r["base"] and r["base"]["state"] == FAILING and not r["held_by"])
-        return {"repos": found, "failing": failing}, True
+        answer = {"repos": found, "failing": failing}
+        return {**answer, "renewing": True} if any(again for _, again in said_of.values()) else answer, True
 
     @app.get("/v1/repos/health", openapi_extra=spoken.route(REPO_HEALTH_SPOKEN))
     async def repos_health(who: str = Depends(operator)) -> dict:
@@ -430,6 +446,6 @@ def register(
             ("repos",),
             kept.audience(owners.asking_role(), who),
             lambda: build(who),
-            kinds=("repo",),
+            kinds=("repo", HOST_READ),
             seconds=KEPT_SECONDS,
         )

@@ -8,7 +8,7 @@ import psycopg
 import pytest
 
 from meta_harness import db, migrations, problems
-from meta_harness.health import deploys, rules, store
+from meta_harness.health import deploys, feeds, rules, store
 import goal_rows
 
 
@@ -33,6 +33,11 @@ class Events:
         self.events = events
         self.windows = windows or []
         self.reads = 0
+        self.told: list[dict] = []
+
+    def emit(self, kind: str, payload: dict, **fields: str) -> None:
+        if kind == feeds.CHANGED:
+            self.told.append(payload)
 
     def read(self, from_position: int = 0, limit: int = 500, **filters: str) -> dict:
         if filters == {"event_type": deploys.EVENT}:

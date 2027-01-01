@@ -77,7 +77,7 @@ async def names(repo: str) -> list[str]:
     """The names of the repo's own checks, as the code host's check_names gives them from the kept read: what Repo
     health shows and what the planning prompt says each repo runs. A local repo has none, which check_names says
     without a read. They are kept for the read they come from, by its commit and its checks' names, since finding a
-    skipped check's name asks the code host again (check_names) and Repo health's pass asks every turn. So a new
+    skipped check's name asks the code host again (check_names) and Repo health asks for every repo it shows. So a new
     read, or one that stands in for a failed read, works them out again."""
     if code_hosts.is_local(repo):
         return await code_hosts.of().check_names(repo, None)

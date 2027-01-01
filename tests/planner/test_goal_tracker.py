@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from datetime import timedelta
 
 from meta_harness import db, passes
-from meta_harness.planner import service, sweep
+from meta_harness.planner import sweep
 from meta_harness.planner.service import create_app
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
@@ -703,7 +703,7 @@ def test_the_trackers_list_serves_what_the_last_check_of_each_sign_in_found(worl
     assert by["github"]["login"] is None
 
 
-def test_the_planner_starts_the_sign_in_check_and_a_save_of_the_trackers_asks_for_one(monkeypatch):
+def test_the_planner_starts_the_sign_in_check_each_hour_in_every_copy(monkeypatch):
     started = []
     monkeypatch.setattr(
         passes, "every", lambda name, seconds, turn, everywhere=False, **_: started.append((name, seconds, everywhere))
@@ -716,11 +716,7 @@ def test_the_planner_starts_the_sign_in_check_and_a_save_of_the_trackers_asks_fo
     with TestClient(app):
         pass
     # In each copy, since it only reads, and its configuration page shows what this copy found.
-    assert ("tracker sign-in check", tracker_accounts.TICK_SECONDS, True) in started
-
-    monkeypatch.setattr(tracker_accounts, "_asked", [False])
-    service._config_saved("trackers", {})
-    assert tracker_accounts._asked == [True]
+    assert ("tracker sign-in check", tracker_accounts.CHECK_SECONDS, True) in started
 
 
 def test_every_account_muxxy_signed_in_with_is_kept_for_its_tracker_with_up_to_when_its_changes_are_muxxys(migrated):  # noqa: F811

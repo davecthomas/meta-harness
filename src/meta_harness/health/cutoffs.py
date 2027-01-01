@@ -1,6 +1,6 @@
 """Proof of what each reader actually saw, taken in the same snapshot as the cleanup."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -20,6 +20,8 @@ from meta_harness.health import (
     store,
 )
 
+# How long ago the older method may have read the log last. It reads on a timer (`live health`), so a gap means a fault.
+_LAG = timedelta(minutes=5)
 _LEGACY = "The old Health log is missing reports. Check the planner before switching."
 _REPORTS = "Some service reports are missing or out of date. Check System health before switching."
 _DEPLOYS = "The deploy records disagree with the event log. Check the deploy history before switching."
@@ -161,9 +163,9 @@ def check(conn: psycopg.Connection, inputs: service.Inputs, now: datetime) -> tu
     ):
         return {}, _REPORTS
     clock = store.read_through(conn)
-    if not clock or clock < now - report_feed.LAG or through > now - reading.SETTLED:
+    if not clock or clock < now - _LAG or through > now - reading.SETTLED:
         return {}, _LEGACY
-    if not checked or not caught_up or not now - report_feed.LAG <= checked <= now:
+    if not checked or not caught_up or checked > now:
         return {}, _REPORTS
     spans = report_feed.coverage(conn, now)
     if not all(span.complete for span in spans.values()) or inputs.reader_at != min(s.end for s in spans.values()):
