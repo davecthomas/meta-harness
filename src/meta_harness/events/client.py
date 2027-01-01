@@ -22,7 +22,7 @@ import queue
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Collection, Iterator
+from collections.abc import AsyncGenerator, Callable, Collection, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -114,6 +114,23 @@ class Events(Protocol):
     def read(
         self, from_position: int = 0, limit: int = 500, before_position: int | None = None, **filters: str
     ) -> dict[str, Any]: ...
+
+
+def newest_from_each(
+    events: Events, event_type: str, most: int, sender: Callable[[dict[str, Any]], str | None]
+) -> dict[str, list[dict[str, Any]]]:
+    """The newest events of a type by who sent them, each sender's newest first. It is for an event whose newest stands
+    until its sender sends another, such as a service's settings (`settings_checked`).
+
+    most: how many of the type's newest events are read, from every sender together. A sender with none among them is
+    left out. sender: who sent an event, or None to leave it out. A caller with rules of its own, such as whose clock
+    dates an event, goes down a sender's list to the first that meets them."""
+    page = events.read(0, most, before_position=2**62, event_type=event_type)["events"]
+    found: dict[str, list[dict[str, Any]]] = {}
+    for event in sorted(page, key=lambda event: int(event["position"])):
+        if (who := sender(event)) is not None:
+            found.setdefault(who, []).append(event)
+    return {who: sent[::-1] for who, sent in found.items()}
 
 
 @dataclass

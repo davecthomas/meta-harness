@@ -637,6 +637,10 @@ def _symptom(signal: _Signal, as_of: datetime, was_unknown: bool) -> Decision | 
         ):
             return previous
     if kind != "monitoring" and (as_of >= evidence.valid_until or evidence.missed):
+        if kind == rules.SETUP and previous and previous.status == "expired" and not signal.result.last_failure:
+            # A check that is asked only while a problem is open (setup_feed) goes out of date once it is over.
+            # Without a new failure that is no reason to open it again.
+            return previous
         return signal.unknown()
     if kind == "impact":
         if not was_unknown and (not previous or previous.status == "expired"):
@@ -645,6 +649,10 @@ def _symptom(signal: _Signal, as_of: datetime, was_unknown: bool) -> Decision | 
     checked = evidence.checked_at
     if checked is not None and evidence.passed is True and not signal.result.last_failure:
         if previous and previous.status == "expired":
+            if kind == rules.SETUP and previous.reset and any(f.at > previous.reset for f in signal.history):
+                # This check answers a failure after the last recovery. Move the recovery past it, or the failure
+                # counts as new again once the check is out of date.
+                return signal.expired("recovered", checked)
             return previous
         if not previous and not signal.history and not was_unknown:
             return None

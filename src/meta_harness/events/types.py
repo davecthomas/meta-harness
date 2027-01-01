@@ -1014,8 +1014,9 @@ REGISTRY: list[EventType] = [
     EventType("needs_changed", 1, _object({"goal_id": {"type": "string"}}, [])),
     # A deployment-wide change, without the names or work IDs of the people it concerns.
     EventType("user_activity_changed", 1, _object({})),
-    # A service's startup: the settings with a safe default that were set badly, so it runs on the default
-    # (fallback.py). The newest for a service is what needs the operator; an empty list clears it.
+    # A service's settings report, sent as it starts and each time it changes: the settings with a safe default that
+    # were set badly, so it runs on the default (fallback.py). The newest for a service is what needs the operator; an
+    # empty list clears it.
     EventType(
         "settings_checked",
         1,

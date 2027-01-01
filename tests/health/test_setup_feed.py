@@ -27,12 +27,16 @@ MINUTE = timedelta(minutes=1)
 ENV = setup_feed.Target("worker", "env", "environment:MH_WAIT")
 CONFIG = setup_feed.Target("planner", "config", "config:system_health.project")
 APP = setup_feed.Target("planner", "app", "github_app:actions=write")
+ANSWERED = NOW - timedelta(days=1)
 
 
 @pytest.fixture(autouse=True)
 def clock(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Mock:
     migrations.apply(conn)
-    conn.execute("TRUNCATE planner.health_setup, planner.health_problem, planner.health_sighting")
+    conn.execute(
+        "TRUNCATE planner.health_setup, planner.health_problem, planner.health_sighting, planner.health_permission, "
+        "planner.health_decision, planner.health_transition"
+    )
     conn.execute(
         "INSERT INTO planner.health_problem "
         "(signature, service, kind, level, message, path, fix_at, first_seen, last_seen) VALUES "
@@ -65,16 +69,28 @@ def test_no_check_and_a_check_that_never_answered_are_distinct(conn: psycopg.Con
     assert results[ENV].passed is None and results[ENV].valid_until <= NOW
 
 
-async def test_reading_the_same_report_never_renews_its_deadline(conn: psycopg.Connection, clock: Mock) -> None:
+@pytest.mark.parametrize("age", [timedelta(hours=1), timedelta(days=8)])
+async def test_a_report_stands_with_its_own_date_until_its_service_sends_another(
+    conn: psycopg.Connection, clock: Mock, age: timedelta
+) -> None:
+    """A service that runs for a week with no change sent its settings once, as it started."""
     events = Mock()
     events.read.return_value = {"events": [_event("worker", 1, NOW)]}
     await setup_feed.collect(events, None)
-    clock.now.return_value = NOW + 5 * MINUTE
+    later = NOW + age
+    clock.now.return_value = later
+    # Read again, or aged out of the page that is read, it is the same report with the same date.
     await setup_feed.collect(events, None)
-    deadline = NOW + 6 * MINUTE
-    assert setup_feed.read(conn, deadline - timedelta(microseconds=1))[ENV] == setup_feed.Result(NOW, True, deadline)
-    assert setup_feed.read(conn, deadline)[ENV] == setup_feed.Result(NOW, None, deadline)
+    events.read.return_value = {"events": []}
+    await setup_feed.collect(events, None)
+    assert setup_feed.read(conn, later)[ENV] == setup_feed.Result(NOW, True, later + 6 * MINUTE)
     assert conn.execute("SELECT count(*) FROM planner.health_setup WHERE source = 'worker'").fetchone() == (1,)
+
+    events.read.return_value = {"events": [_event("worker", 2, later, "MH_WAIT")]}
+    await setup_feed.collect(events, None)
+    assert setup_feed.read(conn, later)[ENV] == setup_feed.Result(later, False, later + 6 * MINUTE)
+    kept = conn.execute("SELECT count(*) FROM planner.health_setup WHERE source = 'worker'").fetchone()
+    assert kept == ((1,) if age > timedelta(days=7) else (2,)), "an older one goes after a week"
 
 
 async def test_only_the_latest_report_from_the_right_service_counts(conn: psycopg.Connection) -> None:
@@ -102,31 +118,44 @@ async def test_an_unreadable_report_cannot_mean_a_setting_was_fixed(conn: psycop
     assert result.passed is None and result.valid_until <= NOW
 
 
-async def test_a_failed_poll_breaks_coverage_until_a_new_report_arrives(conn: psycopg.Connection, clock: Mock) -> None:
+async def test_a_failed_read_of_the_event_log_keeps_each_stored_report_and_fails_the_turn(
+    conn: psycopg.Connection, clock: Mock
+) -> None:
+    """A turn that failed runs again by itself (passes.on), so what the read missed still arrives."""
     events = Mock()
-    old = _event("worker", 1, NOW)
-    events.read.side_effect = [
-        {"events": [old]},
-        ConnectionError(),
-        {"events": [old]},
-        {"events": [old, _event("worker", 2, NOW + 3 * MINUTE)]},
-    ]
+    events.read.side_effect = [{"events": [_event("worker", 1, NOW)]}, ConnectionError()]
     await setup_feed.collect(events, None)
-    assert setup_feed.read(conn, NOW)[ENV].passed is True
     clock.now.return_value = NOW + MINUTE
-    await setup_feed.collect(events, None)
-    assert setup_feed.read(conn, NOW + MINUTE)[ENV].passed is None
-    clock.now.return_value = NOW + 2 * MINUTE
-    await setup_feed.collect(events, None)
-    assert setup_feed.read(conn, NOW + 2 * MINUTE)[ENV].passed is None
-    clock.now.return_value = NOW + 3 * MINUTE
-    await setup_feed.collect(events, None)
-    assert setup_feed.read(conn, NOW + 3 * MINUTE)[ENV].passed is True
+    with pytest.raises(ConnectionError):
+        await setup_feed.collect(events, None)
+    results = setup_feed.read(conn, NOW + MINUTE)
+    assert results[ENV] == setup_feed.Result(NOW, True, NOW + 7 * MINUTE)
+    assert results[CONFIG].passed is None, "the planner never sent one"
+    assert conn.execute("SELECT source FROM planner.health_setup").fetchall() == [("worker",)]
+
+
+def decided(conn: psycopg.Connection, status: str, target: setup_feed.Target = APP) -> None:
+    """Store what System health decided of a problem."""
+    item = decisions.result(
+        target.key,
+        target.source,
+        rules.SETUP,
+        policy.Decision(1, status, "setup", NOW, rules.NORMAL if status == "active" else None),
+        None,
+        NOW,
+        NOW + MINUTE,
+        row={},
+        filing="off",
+        signature=target.signature,
+        fix_at=target.place,
+    )
+    decision_store.save(conn, item, {}, None, live=False)
 
 
 async def test_permission_reads_are_fresh_and_independent_of_the_event_service(
     conn: psycopg.Connection, clock: Mock
 ) -> None:
+    decided(conn, "active")
     events = Mock()
     events.read.side_effect = ConnectionError()
     apps = SimpleNamespace(
@@ -138,16 +167,86 @@ async def test_permission_reads_are_fresh_and_independent_of_the_event_service(
             ]
         )
     )
-    await setup_feed.collect(events, apps)
-    assert setup_feed.read(conn, NOW)[APP] == setup_feed.Result(NOW, False, NOW + 6 * MINUTE)
-    clock.now.return_value = NOW + MINUTE
-    await setup_feed.collect(events, apps)
+
+    async def collect(now: datetime) -> None:
+        clock.now.return_value = now
+        with pytest.raises(ConnectionError):
+            await setup_feed.collect(events, apps)
+
+    await collect(NOW)
+    deadline = NOW + 6 * MINUTE
+    assert setup_feed.read(conn, NOW)[APP] == setup_feed.Result(NOW, False, deadline)
+    # GitHub's answer counts from when it was asked, and reading it again never renews that.
+    assert setup_feed.read(conn, deadline - timedelta(microseconds=1))[APP].passed is False
+    assert setup_feed.read(conn, deadline)[APP] == setup_feed.Result(NOW, None, deadline)
+    await collect(NOW + MINUTE)
     assert setup_feed.read(conn, NOW + MINUTE)[APP] == setup_feed.Result(NOW + MINUTE, True, NOW + 7 * MINUTE)
-    clock.now.return_value = NOW + 2 * MINUTE
-    await setup_feed.collect(events, apps)
+    await collect(NOW + 2 * MINUTE)
     result = setup_feed.read(conn, NOW + 2 * MINUTE)[APP]
     assert result.passed is None and result.valid_until <= NOW + 2 * MINUTE
     assert apps.granted.await_count == 3
+
+
+@pytest.mark.parametrize(
+    ("decisions_held", "asked"),
+    [
+        ({APP: "active"}, True),
+        ({APP: "unknown"}, True),
+        ({APP: "expired"}, False),
+        # Another kind of setting is the service's own to report, so GitHub has nothing to say of it.
+        ({APP: "expired", ENV: "active"}, False),
+    ],
+)
+async def test_github_is_asked_only_while_a_missing_permission_is_open(
+    conn: psycopg.Connection, decisions_held: dict[setup_feed.Target, str], asked: bool
+) -> None:
+    # GitHub answered after each problem was last seen, which was eight days ago.
+    conn.execute(
+        "INSERT INTO planner.health_setup (source, checked_at, position, received_at, facts) "
+        "VALUES ('github', %s, 0, %s, '{}')",
+        (ANSWERED, ANSWERED),
+    )
+    for target, status in decisions_held.items():
+        decided(conn, status, target)
+    # The decision alone says whether it is open, also once the week's sweep took the problem's own row.
+    for problems in ("kept", "swept"):
+        if problems == "swept":
+            conn.execute("DELETE FROM planner.health_problem")
+        conn.execute("DELETE FROM planner.health_setup WHERE checked_at > %s", (ANSWERED,))
+        apps = SimpleNamespace(granted=AsyncMock(return_value={"acme": {"actions": "read"}}))
+        await setup_feed.collect(Mock(read=Mock(return_value={"events": []})), apps)
+        assert apps.granted.await_count == asked
+        rows = conn.execute("SELECT checked_at FROM planner.health_setup ORDER BY 1").fetchall()
+        assert rows == [(ANSWERED,), (NOW,)][: 1 + asked]
+        assert setup_feed.until_asked_again() == (setup_feed.SECONDS if asked else None)
+
+
+async def test_a_missing_permission_that_is_not_open_is_asked_about_once_each_time_it_is_seen(
+    conn: psycopg.Connection, clock: Mock
+) -> None:
+    """Some get no decision, such as one seen only while a deploy ran. It must not keep GitHub asked for good."""
+    apps = SimpleNamespace(granted=AsyncMock(return_value={"acme": {"actions": "write"}}))
+    events = Mock(read=Mock(return_value={"events": []}))
+    for turn in range(2):
+        await setup_feed.collect(events, apps)
+        assert apps.granted.await_count == 1 and setup_feed.until_asked_again() is None
+    conn.execute("UPDATE planner.health_problem SET last_seen=%s WHERE signature='app'", (NOW + MINUTE,))
+    clock.now.return_value = NOW + 2 * MINUTE
+    assert setup_feed.until_asked_again() == setup_feed.SECONDS
+    await setup_feed.collect(events, apps)
+    assert apps.granted.await_count == 2 and setup_feed.until_asked_again() is None
+
+
+def test_the_permission_check_has_no_timer_and_waits_only_for_github(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service.passes, "every", Mock())
+    listens = Mock()
+    monkeypatch.setattr(service.passes, "on", listens)
+    service.start(Mock(), Mock(), Mock())
+    service.start(Mock(), Mock(), None)
+    with_app, without = listens.call_args_list
+    assert with_app.args[0] == without.args[0] == "health permissions"
+    assert set(with_app.kwargs["on"]) == {"config_changed", "settings_checked", "health_problem_changed"}
+    assert with_app.kwargs["wait"] is setup_feed.until_asked_again and without.kwargs["wait"] is None
 
 
 async def test_a_different_installation_cannot_answer_for_an_unreadable_one(conn: psycopg.Connection) -> None:

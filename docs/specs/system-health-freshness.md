@@ -259,9 +259,11 @@ Reading an old settings report again does not advance the check time.
 
 - **Setup.** A named invalid setting or missing permission opens Active immediately.
   A fresh failing check keeps it active regardless of age. A matching passing check expires it on that pass,
-  even inside the first hour. Check permissions and report effective settings every five minutes and after changes.
-  A source that stops reporting goes Unknown. For setup with no direct check, keep the first report active for 24 hours
-  after the last failure, then expire as quiet. Show that no check exists.
+  even inside the first hour. Each service reports its effective settings as it starts and after each change. Its newest
+  report stands until it sends another. A service that has sent none goes Unknown. While a missing permission is open,
+  ask GitHub for the permissions every five minutes and after changes. A permission goes Unknown when GitHub gives no
+  answer for it. Once it recovers, it stays so until a new failure. For setup with no direct check, keep the first report
+  active for 24 hours after the last failure, then expire as quiet. Show that no check exists.
 - **Dependency outage.** Open Active when the dependency reports a matching outage or three final failures occur
   within five minutes without a later success. One or two failures stay Watching.
   A successful retry of the same operation clears the local symptom. A provider status change alone cannot clear a local failure.

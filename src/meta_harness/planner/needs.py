@@ -47,6 +47,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import access_levels, acting, db, github_user, kept, outside, owners, spoken
 from meta_harness.config import model_alerts
+from meta_harness.events.client import newest_from_each
 from meta_harness.shown import task_name
 from meta_harness import said as plain_words
 from meta_harness.health import destination
@@ -353,18 +354,17 @@ def plan_need(found: list[dict]) -> dict | None:
     return next((need for need in found if need["action"] in PLAN_ACTIONS), None)
 
 
-# How many of the newest settings reports are read: each service starts often enough that its newest is among them.
+# How many of the newest settings reports are read. A service sends one as it starts and one for each change of its
+# settings, so each service's newest is among them.
 SETTINGS_REPORTS = 100
 
 
 def settings_reports(events: Any) -> list[dict]:
     """Each service's newest `settings_checked` report: which of its settings fell back to their default."""
-    page = events.read(0, SETTINGS_REPORTS, before_position=2**62, event_type="settings_checked")["events"]
-    newest: dict[str, dict] = {}
-    for event in sorted(page, key=lambda e: e["position"]):
-        payload = event.get("payload") or {}
-        newest[str(payload.get("service") or "")] = payload
-    return list(newest.values())
+    sent = newest_from_each(
+        events, "settings_checked", SETTINGS_REPORTS, lambda e: str((e.get("payload") or {}).get("service") or "")
+    )
+    return [newest[0].get("payload") or {} for newest in sent.values()]
 
 
 def held_by(task: dict) -> str | None:

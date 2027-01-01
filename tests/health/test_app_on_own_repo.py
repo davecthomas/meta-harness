@@ -3,6 +3,7 @@
 
 import ast
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ LISTS_REPOS = {"metadata": "read"}
 @pytest.fixture(autouse=True)
 def nothing_known(monkeypatch):
     monkeypatch.setattr(checks, "_lacked", {})
+    monkeypatch.setattr(checks, "_answered_for", "")
 
 
 def _sets(path: Path) -> list[dict[str, str]]:
@@ -61,8 +63,8 @@ def _lines(caplog) -> list[logging.LogRecord]:
 def test_a_missing_permission_is_named_once_with_where_to_grant_it(caplog):
     full = checks.asked()
     lacking = {name: level for name, level in full.items() if name != "workflows"} | {"issues": "read"}
-    assert checks.own_repo(OWN, {"Acme": lacking}) == {"workflows": "write", "issues": "write"}
-    assert checks.own_repo(OWN, {"Acme": lacking}) == {"workflows": "write", "issues": "write"}
+    assert checks.own_repo(OWN, lambda: {"Acme": lacking}) == {"workflows": "write", "issues": "write"}
+    assert checks.own_repo(OWN, lambda: {"Acme": lacking}) == {"workflows": "write", "issues": "write"}
     [line] = _lines(caplog)
     assert "acme/muxxy, its own repo: issues: write, workflows: write" in line.getMessage()
     fix_at = getattr(line, "fix_at", "")
@@ -76,20 +78,51 @@ def test_a_missing_permission_is_named_once_with_where_to_grant_it(caplog):
         found = checks.checker(lambda grants=grants: {"Acme": grants}, lambda: None)(problem)
         assert found is not None and found.fails is fails
 
-    # One that is granted and then taken away is said again.
-    assert checks.own_repo(OWN, {"Acme": full}) == {}
-    checks.own_repo(OWN, {"Acme": lacking})
-    assert len(_lines(caplog)) == 2
+
+def _asking(answers: list) -> tuple[list[int], Callable[[], dict | None]]:
+    """What asks GitHub in a test: it gives the answers in turn, then the last again, and counts each time."""
+    asked: list[int] = []
+
+    def grants():
+        asked.append(len(asked))
+        return answers[min(len(asked), len(answers)) - 1]
+
+    return asked, grants
+
+
+def test_github_is_asked_once_after_a_start_and_then_only_while_the_app_lacks_something(caplog, monkeypatch):
+    full = checks.asked()
+    lacking = {name: level for name, level in full.items() if name != "workflows"}
+    asked, grants = _asking([{"acme": lacking}, {"acme": lacking}, {"acme": full}])
+    # While something is missing, each look asks: nothing tells Muxxy when GitHub grants it.
+    assert checks.own_repo(OWN, grants) == checks.own_repo(OWN, grants) == {"workflows": "write"}
+    assert checks.own_repo(OWN, grants) == {} and len(asked) == 3
+    # Once nothing is missing, GitHub is not asked again, however often the job looks.
+    assert checks.own_repo(OWN, grants) == checks.own_repo(OWN, grants) == {} and len(asked) == 3
+    assert len(_lines(caplog)) == 1
+
+    # A planner that starts asks once, since its version may need a permission the last one did not.
+    monkeypatch.setattr(checks, "_answered_for", "")
+    assert checks.own_repo(OWN, grants) == {} and len(asked) == 4
+    assert checks.own_repo(OWN, grants) == {} and len(asked) == 4
+    # Another repo named as Muxxy's own is asked about once too.
+    assert checks.own_repo("acme/other", grants) == {} and len(asked) == 5
+
+
+def test_a_look_that_github_did_not_answer_asks_again_at_the_next(caplog):
+    asked, grants = _asking([None, {"acme": checks.asked()}])
+    assert checks.own_repo(OWN, grants) == {} and checks.own_repo(OWN, grants) == {} and len(asked) == 2
+    assert checks.own_repo(OWN, grants) == {} and len(asked) == 2 and _lines(caplog) == []
 
 
 @pytest.mark.parametrize("grants", [None, {}, {"other": {"contents": "read"}}])
 def test_nothing_is_said_when_what_the_app_holds_on_the_repo_is_not_known(caplog, grants):
-    assert checks.own_repo(OWN, grants) == {} and checks.own_repo("", {"acme": {}}) == {}
+    assert checks.own_repo(OWN, lambda: grants) == {} and checks.own_repo("", lambda: {"acme": {}}) == {}
     assert _lines(caplog) == []
 
 
 def test_an_answer_that_is_not_known_forgets_nothing(caplog):
-    checks.own_repo(OWN, {"acme": {}})
-    checks.own_repo(OWN, None)
-    checks.own_repo(OWN, {"acme": {}})
+    checks.own_repo(OWN, lambda: {"acme": {}})
+    checks.own_repo(OWN, lambda: None)
+    checks.own_repo(OWN, lambda: {"acme": {}})
     assert len(_lines(caplog)) == 1

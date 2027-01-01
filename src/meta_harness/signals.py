@@ -1,9 +1,9 @@
 """What each change in Muxxy tells, in one table: the change, its events, what Muxxy does next and who hears of it.
 
 A part of Muxxy that acts on a change says so in the one place for its kind: a page in `CHANGES` (events/types.py), a
-pass in the `on` of its `passes.every`, a person in `planner/needs.py`, `informs.BUILDERS` or `notices.KINDS`. Those
-are spread over the code, so `table` reads them and writes one map. `ROWS` holds only what no declaration says: a
-change in words, what a pass does about it, and whose need it is.
+pass in the `on` of its `passes.on` or `passes.every`, a person in `planner/needs.py`, `informs.BUILDERS` or
+`notices.KINDS`. Those are spread over the code, so `table` reads them and writes one map. `ROWS` holds only what no
+declaration says: a change in words, what a pass does about it, and whose need it is.
 
 The design document holds the table between two marker lines (docs/technical-design.md, "What each change tells"),
 and tests/test_signals.py fails when it differs from what this builds. To write it again:
@@ -48,11 +48,13 @@ class NotMapped(errors.Fault):
 
 @dataclass(frozen=True)
 class Pass:
-    """A pass as the code declares it (`passes.every`): its name, the event types that wake it, or why none can."""
+    """A pass as the code declares it: its name, the event types that wake it, or why none can, and whether it runs on
+    a timer (`passes.every`) or only when something wakes it (`passes.on`)."""
 
     name: str
     on: tuple[str, ...]
     why: str
+    timer: bool = True
 
 
 @dataclass(frozen=True)
@@ -233,7 +235,10 @@ ROWS = (
     Row(
         "A problem changes or its code check finishes",
         ("health_problem_changed", "health_problem_checked"),
-        {"health decisions": "reassesses the next step"},
+        {
+            "health decisions": "reassesses the next step",
+            "health permissions": "asks GitHub for the App's permissions while a missing one is open",
+        },
     ),
     Row(
         "A fault blocks a task or the task can continue",
@@ -290,22 +295,23 @@ def _value(node: ast.expr, module: str) -> Any:
 
 
 def passes_declared(src: Path = SRC) -> dict[str, Pass]:
-    """Every pass the services start, by its name, read from its `passes.every`: each starts inside its service, so
-    only the source says them all."""
+    """Every pass the services start, by its name, read from its `passes.every` or `passes.on`: each starts inside its
+    service, so only the source says them all."""
     found = {}
     for path in sorted(src.rglob("*.py")):
         module = ".".join(("meta_harness", *path.relative_to(src).with_suffix("").parts))
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and ast.unparse(node.func) == "passes.every":
+            if isinstance(node, ast.Call) and (call := ast.unparse(node.func)) in ("passes.every", "passes.on"):
                 given = {k.arg: _value(k.value, module) for k in node.keywords if k.arg in ("on", "why")}
                 name = _value(node.args[0], module)
-                found[name] = Pass(name, tuple(given.get("on", ())), given.get("why", ""))
+                timer = call == "passes.every"
+                found[name] = Pass(name, tuple(given.get("on", ())), given.get("why", ""), timer)
     return found
 
 
 def unmapped(declared: Iterable[Pass]) -> list[str]:
     """What the code declares and no row says: an event that wakes a pass, tells a person or announces a change, and a
-    kind of notice with no words."""
+    kind of notice with no words. Also a row that says what a pass does about a change it never hears of."""
     declared = list(declared)
     started = {one.name for one in declared}
     named = {event: f"wakes the {one.name} pass" for one in declared for event in one.on}
@@ -315,6 +321,12 @@ def unmapped(declared: Iterable[Pass]) -> list[str]:
     known = {event for row in ROWS for event in row.events}
     missing = [f"{event}, which {why}, is in no row of ROWS" for event, why in named.items() if event not in known]
     missing += [f"the {kind} notice has no words in NOTICES" for kind in notices.KINDS if kind not in NOTICES]
+    missing += [
+        f"{row.what}: the {one.name} pass has no timer, and none of the row's events wakes it"
+        for row in ROWS
+        for one in declared
+        if one.name in row.then and not one.timer and not set(one.on) & set(row.events)
+    ]
     acting = {name for row in ROWS for name in row.then}
     return missing + [f"ROWS names the {name} pass, which no service starts" for name in sorted(acting - started)]
 
@@ -364,9 +376,11 @@ def table() -> str:
     lines = ["| The change | Its events | What Muxxy does next | Who is told |", "|---|---|---|---|"]
     lines += [f"| {row.what} | {_codes(row.events)} | {_follows(row, declared)} | {_told(row)} |" for row in ROWS]
     timed = ", ".join(CALLED.get(one.name, one.name) for one in declared if not one.on)
+    woken = ", ".join(CALLED.get(one.name, one.name) for one in declared if not one.timer)
     lines.append(
-        f"| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. "
-        f"These have nothing else: {timed}. | Whoever hears of the change it leads to. |"
+        f"| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in "
+        f"their records wakes them: {woken}. Every other pass also has a timer. These have nothing else: {timed}. "
+        f"| Whoever hears of the change it leads to. |"
     )
     return "\n".join(lines)
 

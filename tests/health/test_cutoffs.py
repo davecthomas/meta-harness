@@ -105,7 +105,7 @@ def _settings(source: str, at: datetime) -> events.NewEvent:
     return events.NewEvent(uuid4(), "settings_checked", 1, at, source, payload={"service": source, "defaulted": []})
 
 
-def _seed(conn: psycopg.Connection, *, legacy: bool = True) -> service.Inputs:
+def _seed(conn: psycopg.Connection, *, legacy: bool = True, settings_at: datetime = END) -> service.Inputs:
     identity = str(uuid4())
     payload = {
         **_old().payload,
@@ -133,7 +133,7 @@ def _seed(conn: psycopg.Connection, *, legacy: bool = True) -> service.Inputs:
             _interval("tasks"),
             _interval("scheduler"),
             _interval("worker"),
-            *[_settings(source, END) for source in report_feed.SOURCES],
+            *[_settings(source, settings_at) for source in report_feed.SOURCES],
         ],
     )
     conn.execute(
@@ -371,6 +371,12 @@ def test_a_late_lower_position_blocks_the_next_replay(
         inputs = _seed(source)
         assert not cutoffs.check(source, inputs, NOW)[1]
     assert reason in cutoffs.check(source, inputs, NOW)[1]
+
+
+def test_a_services_newest_settings_report_counts_however_old_it_is(source: psycopg.Connection) -> None:
+    """A service sends its settings as it starts and when they change, so a quiet service's report is old."""
+    inputs = _seed(source, settings_at=NOW - timedelta(days=9))
+    assert cutoffs.check(source, inputs, NOW)[1] == ""
 
 
 @pytest.mark.parametrize(

@@ -791,17 +791,21 @@ def test_an_environment_value_between_0_and_a_minute_is_held_to_a_minute_and_log
 
 
 def test_the_planner_always_starts_the_pass_and_asks_its_pace_before_each_wait(parts, monkeypatch):
-    started = []
+    """The label watch keeps its timer, whatever other passes do. A tracker sends Muxxy no event, so a goal that
+    watches a label finds its new issues only by reading the tracker on a pace."""
+    started, no_timer = [], []
     monkeypatch.setattr(
         passes, "every", lambda name, seconds, turn, everywhere=False, **_: started.append((name, seconds))
     )
+    monkeypatch.setattr(passes, "on", lambda name, turn, **_: no_timer.append(name))
     events, tracker, tasks = parts
     app = create_app(
         events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=1, titler=_no_title
     )
     with TestClient(app):
         pass
-    assert ("label watch", label_watch.pace) in started
+    assert [seconds for name, seconds in started if name == "label watch"] == [label_watch.pace]
+    assert no_timer and "label watch" not in no_timer
 
     document = advanced_values.given(monkeypatch, label_watch_seconds=0)
     assert label_watch.pace() == label_watch.OFF_SECONDS == 60, "off: the pass reads the setting again in a minute"

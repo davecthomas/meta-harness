@@ -118,14 +118,6 @@ _LISTED: dict[str, tuple[str, str]] = {}
 _MATCHED: dict[tuple[str, str], tuple[str, float]] = {}
 # How long a search that matched no account stands before the tracker is asked again.
 MATCH_SECONDS = 600.0
-# Sends this process's settings report again (fallback.checked), so Needs you follows a change; None until installed.
-_report: Callable[[], object] | None = None
-
-
-def install_report(report: Callable[[], object]) -> None:
-    """How the planner sends its `settings_checked` report again when what System health turned off changes."""
-    global _report
-    _report = report
 
 
 @dataclass(frozen=True)
@@ -339,9 +331,9 @@ def _turned_off(name: str, value: Any, why: str) -> None:
     raw = json.dumps(value)[:200]
     if fallback.DEFAULTED.get(key, {}).get("value") == raw:
         return
+    fallback.note(key, {"setting": key, "value": raw, "default": "System health off", "fix": remedied(why)})
     # The log call's template is kept, so the Health page's problem for it, and a dismissal of it, still apply.
     log.error("System health is off: %s. %s", *_said(why), extra={"problem": "setup", "fix_at": f"{PLACE}.{name}"})
-    fallback.DEFAULTED[key] = {"setting": key, "value": raw, "default": "System health off", "fix": remedied(why)}
 
 
 def _said(why: str) -> tuple[str, str]:
@@ -482,10 +474,11 @@ def snapshot(conn: psycopg.Connection, *, lock: bool) -> Settings:
 
 def current() -> Settings:
     """The settings in use: the active version where services read the database, else the deployment's file.
-    Never raises for a bad setting: it turns System health off. Needs you follows what it turned off."""
+    Never raises for a bad setting: it turns System health off. Needs you follows what it turned off, since each
+    change is sent in the planner's settings report (fallback.note, fallback.clear)."""
     from meta_harness.config import store
 
-    before = {k: v for k, v in fallback.DEFAULTED.items() if k.startswith(f"{KIND}.")}
+    before = {key for key in list(fallback.DEFAULTED) if key.startswith(f"{KIND}.")}
     marked: set[str] = set()
 
     def defaulted(name: str, value: Any, default: Any, rule: str) -> Any:
@@ -498,14 +491,8 @@ def current() -> Settings:
 
     settings = _effective(store.current_document(KIND), _others(), defaulted, off)
     # A setting fixed since it was recorded leaves Needs you.
-    for key in set(before) - marked:
-        fallback.DEFAULTED.pop(key, None)
-    after = {k: v for k, v in fallback.DEFAULTED.items() if k.startswith(f"{KIND}.")}
-    if after != before and _report is not None:
-        try:
-            _report()
-        except Exception as err:  # noqa: BLE001 - the report is a notice; the next change sends it again
-            log.warning("System health could not report its settings again: %s", err, extra={"problem": "outside"})
+    for key in before - marked:
+        fallback.clear(key)
     return settings
 
 

@@ -1,6 +1,6 @@
 """Proof of what each reader actually saw, taken in the same snapshot as the cleanup."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from itertools import zip_longest
 from typing import Any
 
@@ -19,7 +19,6 @@ from meta_harness.health import (
     report_feed,
     scheduled,
     service,
-    setup_feed,
     store,
 )
 
@@ -197,7 +196,8 @@ def _edge(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
 
 
 def _setup(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
-    """A receipt for a previous report cannot clear a setting that is failing again."""
+    """A receipt for a previous report cannot clear a setting that is failing again. A service's newest report
+    stands until it sends another, so its age does not count."""
     receipts = {
         source: (position, at, facts)
         for source, position, at, facts in conn.execute(
@@ -210,11 +210,7 @@ def _setup(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
     if len(reports) != len(report_feed.SOURCES):
         return None
     for source, position, at, version, payload in reports:
-        if (
-            version != 1
-            or source != payload.get("service")
-            or not at <= now < at + timedelta(seconds=setup_feed.SECONDS) + setup_feed.TIMEOUT
-        ):
+        if version != 1 or source != payload.get("service") or at > now:
             return None
         names = [entry["setting"] for entry in payload["defaulted"]]
         if not all(names) or receipts.get(source) != (position, at, names):

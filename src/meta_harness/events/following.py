@@ -2,13 +2,15 @@
 
 An event says when to look, never what to do: a page, a kept answer or a pass reads the current records again, so a
 lost, late or repeated event does no harm. `Follower` reads the event service's live stream and hands each event to
-what wants it in this service: the answers it keeps (kept.py) and the passes that named the event's type (`on`,
-passes.every). A reader that makes a record of each event, such as System health, reads the log itself and keeps its
-place.
+what wants it in this service: the answers it keeps (kept.py) and the passes that named the event's type
+(passes.on, passes.every). A reader that makes a record of each event, such as System health, reads the log itself and
+keeps its place.
 
 A service starts its follower, and the check that an event it records comes back to it, with `start`. Both run in
-every copy of the service, since each copy keeps answers of its own. While the stream cannot be read, kept answers
-that an event would drop are not served, and passes go on by their timers.
+every copy of the service, since each copy keeps answers of its own. A pass with no timer starts after them, since
+only the follower wakes it. While the stream cannot be read, kept answers that an event would drop are not served, and
+passes with a timer go on by it. A new connection reads what came meanwhile, so the other passes are woken for it then.
+Before the first connection there is no place to read on from, so each of them looks at everything once it opens.
 """
 
 from __future__ import annotations
@@ -152,7 +154,9 @@ class Follower:
         self._open.set()
         if line.startswith("id: "):
             position = int(line.removeprefix("id: "))
-            self._first = position if self._first is None else self._first
+            if self._first is None:
+                self._first = position
+                passes.log_heard()
             self._newest = max(self._newest, position)
         elif line.startswith("data: "):
             self.hear(json.loads(line.removeprefix("data: ")))
@@ -216,7 +220,7 @@ def start(service: str, events: Events, stream: Stream) -> list[asyncio.Task[Any
 
     return [
         passes.every(
-            "following events",
+            passes.FOLLOWING,
             follower.pace,
             follower.turn,
             everywhere=True,
