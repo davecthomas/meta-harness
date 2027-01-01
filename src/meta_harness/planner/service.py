@@ -2854,9 +2854,17 @@ def create_app(
         ),
     )
     def my_settings(who: str = Depends(operator)) -> dict:
-        """The signed-in user's own settings, or the defaults when they have saved none."""
+        """The signed-in user's own settings, or the defaults when they have saved none. Their coding models are
+        served as `overrides.picks` reads them, so the menus on Settings show the model that runs."""
         with app.state.pool.connection() as conn:
-            return settings.read(conn, who).model_dump(mode="json")
+            found = settings.read(conn, who).model_dump(mode="json")
+        found["overrides"]["models"] = coding_models(found["overrides"]["models"])
+        return found
+
+    def coding_models(saved: dict[str, list[str]]) -> dict[str, list[str]]:
+        """A user's coding models as they are saved and served: one model for each kind of task they picked one
+        for, as `overrides.picks` reads what they saved. With none saved, the tiers are not read."""
+        return overrides.as_saved(config_store.current_document("tiers"), {"models": saved}) if saved else {}
 
     @app.put(
         "/v1/me/settings",
@@ -2870,14 +2878,20 @@ def create_app(
         body.planner.repos = await goal_repos(body.planner.repos, who, together=False)
         # A repo's settings are kept by its name in lower case, as the registry reads names.
         body.overrides.repos = {name.strip().lower(): value for name, value in body.overrides.repos.items()}
+        # Their coding models are saved as they are read: one model for a kind of task, and nothing for a pick the
+        # tiers no longer name or for a tier that is gone. So no pick can stop a save.
+        body.overrides.models = coding_models(body.overrides.models)
         mine = body.overrides.model_dump(mode="json")
-        reasons = overrides.check(mine, *sysadmin_defaults(), config_store.current_document("tiers"))
-        if reasons:
-            raise errors.YoursToFix(". ".join(reasons))
+        defaults = sysadmin_defaults()
 
         def write() -> tuple[dict, dict]:
             with app.state.pool.connection() as conn:
                 before = settings.read(conn, who).model_dump(mode="json")
+                # Judged against what they had saved, so a limit the sysadmin's ceiling has since dropped below
+                # stops no save of anything else.
+                reasons = overrides.check(mine, *defaults, before["overrides"])
+                if reasons:
+                    raise errors.YoursToFix(". ".join(reasons))
                 return before, settings.write(conn, who, body).model_dump(mode="json")
 
         before, saved = await asyncio.to_thread(write)
@@ -2903,11 +2917,13 @@ def create_app(
     def my_defaults(who: str = Depends(operator)) -> dict:
         """The sysadmin's defaults for what a user may override, for the Settings page to show beside each
         field: the planner's voice, the spend limit of a task of each size, the planning spend limits, and the
-        most one task may spend; and a new goal's default overage, which New goal starts from."""
+        most one task may spend; the coding models this user may pick from, with Muxxy's choice for each kind of
+        task; and a new goal's default overage, which New goal starts from."""
         from meta_harness.planner import voice as planner_voice
 
         planning_document, ceiling = sysadmin_defaults()
         policy = config_store.current_document("task_policy")
+        tiers_document = config_store.current_document("tiers")
         return {
             "voice": planner_voice.of(planning_document),
             # Task spend limit by size, which the Advanced settings hold.
@@ -2928,12 +2944,15 @@ def create_app(
             "budget_policy": config_store.budget_policy(fresh=True),
             # The levels of autonomy the sysadmin offers, least to most: the only ones a goal may take.
             "autonomy_modes": kinds.autonomy_modes(policy),
-            # Each kind of task with the models that run it, and every model a user may pick for one.
+            # What the Coding models menus on Settings show: each kind of task with its description and Muxxy's
+            # choice, and the models this user's keys can run.
+            "coding": overrides.coding(tiers_document, user_keys_api.providers_of(who)),
+            # Each kind of task with its harness pairs, and every pair: a Settings page opened before the menus
+            # reads these two.
             "tiers": [
-                {"name": name, "models": models}
-                for name, models in overrides.tier_models(config_store.current_document("tiers")).items()
+                {"name": name, "models": models} for name, models in overrides.tier_models(tiers_document).items()
             ],
-            "models": overrides.allowed_models(config_store.current_document("tiers")),
+            "models": overrides.allowed_models(tiers_document),
             # The registry's checks and deploy check for each repo it lists.
             "repos": {
                 name: {"default_checks": repo.default_checks, "deploy_check": repo.deploy_check}

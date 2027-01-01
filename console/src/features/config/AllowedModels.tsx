@@ -2,9 +2,9 @@ import { useId, useState } from "react";
 import { Button, Checkbox, Group, Paper, Stack, Switch, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconSearch } from "@tabler/icons-react";
 import { SectionTitle } from "../../components/ui";
-import { dateTimeWithZone, moneyAsSet, number } from "../../display";
+import { dateTimeWithZone, modelRate, moneyAsSet, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
-import { choices, configured, deprecation, hasCodingLimit, KINDS, lostKinds, providerName, rate, TYPES, uses, type Entry } from "./catalog";
+import { choices, configured, deprecation, hasCodingLimit, KINDS, lostKinds, providerName, TYPES, uses, type Entry } from "./catalog";
 import { Reasons, type Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
 import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
@@ -68,8 +68,8 @@ function ModelRow({ row, showDescription, catalog, jobs, checked, readOnly, togg
   const statusId = useId();
   const warning = checked && !!deprecation(listed, catalog);
   const work = kinds.map((kind) => TYPES[kind]).join(" · ");
-  const input = rate(listed, "input_per_1m");
-  const output = rate(listed, "output_per_1m");
+  const input = modelRate(listed, "input_per_1m");
+  const output = modelRate(listed, "output_per_1m");
   const missingLimit = row.selectable && kinds.includes("completions") && !hasCodingLimit(row);
   return (
     <Table.Tr className="model-row" data-deprecated={warning || undefined}>

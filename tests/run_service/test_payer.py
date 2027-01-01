@@ -94,6 +94,7 @@ def test_a_run_uses_only_models_of_a_provider_its_owner_has_a_key_for():
         routing.with_a_key([one("claude")], ["openai"], "complex")
     assert "no model for a complex task can run with the goal's owner's keys" in str(none.value)
     assert "Add one in Settings, under Model keys" in str(none.value), "it says what to do"
+    assert str(none.value).endswith("or pick a model for complex tasks under Coding models"), "where Settings has it"
 
 
 def test_a_pinned_pair_runs_only_with_a_key_for_its_own_provider(monkeypatch):
@@ -111,6 +112,35 @@ def test_a_pinned_pair_runs_only_with_a_key_for_its_own_provider(monkeypatch):
     assert routing.pin_runs_on("claude:m, openai-responses:m", "ana@example.com"), "one of the pairs is enough"
     monkeypatch.setattr(user_keys_api, "standing", lambda email: "none")
     assert not routing.pin_runs_on("openai-responses:m", "ana@example.com")
+
+
+def test_a_tier_runs_for_a_person_whose_pick_is_the_one_model_their_keys_can_run(monkeypatch):
+    from meta_harness import overrides
+    from meta_harness.planner import user_keys_api
+    from meta_harness.run_service import routing
+    from meta_harness.run_service.shared import Candidate
+
+    def pair(engine: str, model: str) -> Candidate:
+        profile, _, inner = model.partition("/")
+        inner_engine, _, name = inner.partition(":")
+        return Candidate(label=f"{engine}:{model}", profile_name=profile, engine=inner_engine, model=name, profile={})
+
+    tiers = {
+        "tiers": [
+            {"name": "standard", "models": ["harness:lean/openai-responses:luna"]},
+            {"name": "complex", "models": ["harness:careful/claude:opus"]},
+        ]
+    }
+    saved: dict = {}
+    monkeypatch.setattr(routing, "_router_document", lambda: tiers)
+    monkeypatch.setattr(routing, "candidate", pair)
+    monkeypatch.setattr(overrides, "of", lambda email: saved)
+    monkeypatch.setattr(user_keys_api, "standing", lambda email: "profile")
+    monkeypatch.setattr(user_keys_api, "providers_of", lambda email: ["openai"])
+
+    assert not routing.runs_on("complex", "ana@example.com"), "the sysadmin's list for it needs a key she lacks"
+    saved["models"] = {"complex": ["openai-responses:luna"]}
+    assert routing.runs_on("complex", "ana@example.com"), "her pick runs first, and her key can run it"
 
 
 def test_the_route_asks_who_the_task_is_for_and_gets_their_models_and_providers(monkeypatch, tmp_path):

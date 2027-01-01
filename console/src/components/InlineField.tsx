@@ -40,6 +40,15 @@ export interface DraftProps<T> {
   invalid: boolean;
 }
 
+// What a menu kind's own control is given: the value to show, which is the new one while its commit is in flight, how
+// to pick another, whether it can be changed now, and the field's marks (busy, Saved) to draw inside itself.
+export interface MenuProps {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  marks: ReactNode;
+}
+
 type Kinds =
   | { kind: "text"; value: string | null; onCommit: Commit<string> }
   | { kind: "textarea"; value: string | null; onCommit: Commit<string> }
@@ -83,6 +92,9 @@ type Kinds =
       heading?: boolean;
     }
   | { kind: "checkboxes"; value: string[]; data: FieldOption[]; onCommit: Commit<string[]> }
+  // A menu that is its own input, drawn by `input`: it commits when another option is picked, as a switch does when
+  // it is flipped, with no edit mode.
+  | { kind: "menu"; value: string; onCommit: Commit<string>; input: (menu: MenuProps) => ReactNode }
   | { kind: "tags"; value: string[]; onCommit: Commit<string[]>; data?: string[] };
 
 export type InlineFieldProps = Base & Kinds;
@@ -110,7 +122,7 @@ function refusal(result: CommitResult): string[] | null {
 
 // The one way a value edits where it is shown. Hovering shows a pencil; clicking the value or the pencil
 // turns it into its input. Enter or leaving the field commits, Escape cancels, and a multi-line field commits
-// with Ctrl/Cmd+Enter. A switch or checkboxes commit on change. A refused value keeps the input open with
+// with Ctrl/Cmd+Enter. A switch, checkboxes or a menu commit on change. A refused value keeps the input open with
 // the reason under it. On a thing the viewer can only read (access.ts Holds), the field shows its value.
 export function InlineField(given: InlineFieldProps) {
   const props: InlineFieldProps = useMayChange() || given.readOnly ? given : { ...given, readOnly: true };
@@ -140,7 +152,7 @@ export function InlineField(given: InlineFieldProps) {
   };
   const [hover, setHover] = useState(false);
   const [saved, setSaved] = useState(false);
-  // A switch's or the checkboxes' value while its commit is in flight.
+  // A switch's, the checkboxes' or a menu's value while its commit is in flight.
   const [pending, setPending] = useState<any>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -250,7 +262,7 @@ export function InlineField(given: InlineFieldProps) {
     <>
       {props.changed && <Badge size="xs" color="yellow" variant="light" tt="none">not saved</Badge>}
       {busy && <Loader size="xs" />}
-      {saved && <Text size="xs" c="teal" fw={500}>Saved</Text>}
+      {saved && <Text span size="xs" c="teal" fw={500}>Saved</Text>}
     </>
   );
   const reasonsBlock = shownReasons.length > 0 && (
@@ -259,7 +271,7 @@ export function InlineField(given: InlineFieldProps) {
     </Stack>
   );
 
-  // A switch and checkboxes are their own input: they commit on change, with no edit mode.
+  // A switch, checkboxes and a menu are their own input: they commit on change, with no edit mode.
   if (props.kind === "switch") {
     const checked = pending === undefined ? props.value : Boolean(pending);
     return (
@@ -293,6 +305,20 @@ export function InlineField(given: InlineFieldProps) {
           {marks}
         </Group>
         {props.data.length === 0 && <Text size="sm" c="dimmed">{props.empty ?? "None to choose from"}</Text>}
+        {reasonsBlock}
+      </Stack>
+    );
+  }
+  if (props.kind === "menu") {
+    const menu: MenuProps = {
+      value: pending === undefined ? props.value : pending,
+      onChange: (v) => void commit(v, { direct: true }),
+      disabled: !!props.readOnly || busy,
+      marks: props.changed || busy || saved ? marks : null,
+    };
+    return (
+      <Stack gap={2}>
+        {props.input(menu)}
         {reasonsBlock}
       </Stack>
     );

@@ -394,6 +394,42 @@ export function moneyText(text: string | null | undefined): string | null {
   return text.replace(AMOUNT, (_, whole: string, cents: string | undefined) => money(`${whole.replace(/,/g, "")}${cents ?? ""}`));
 }
 
+// A model as a person reads it: its name alone, without the engine that calls it or the harness profile it runs on.
+// "harness:pi-lean/claude:claude-opus-5-6" and "claude:claude-opus-5-6" both read "claude-opus-5-6". A classifier's
+// engine with no model reads as it is.
+export function modelName(model: string): string {
+  const pair = model.startsWith("harness:") ? model.slice(model.indexOf("/") + 1) : model;
+  return pair.slice(pair.indexOf(":") + 1) || pair;
+}
+
+// What a model's price is written from, as the gateway's catalog lists the model (features/config/api.ts,
+// CatalogModel): the kinds of work it does and its prices for 1 million tokens.
+export interface PricedModel {
+  kinds: readonly string[];
+  input_per_1m: string | null;
+  output_per_1m: string | null;
+}
+
+// One of a model's two prices as the catalog gives it, or null when it lists none. An embedding model has no output
+// price.
+export function modelRate(model: PricedModel | undefined, key: "input_per_1m" | "output_per_1m"): string | null {
+  if (!model || (key === "output_per_1m" && model.kinds.includes("embedding"))) return null;
+  return model[key] ?? null;
+}
+
+// A model's price for 1 million tokens, in and out: "$2.00 in, $10.00 out". An embedding model has the one price.
+// withUnit: the price says what it is for, as a list that mixes text and voice models needs.
+export function modelPrice(model: PricedModel, withUnit = false): string {
+  const input = modelRate(model, "input_per_1m");
+  const output = modelRate(model, "output_per_1m");
+  if (input === null && output === null) return "No price listed";
+  const incoming = input === null ? "Input price unknown" : `${moneyAsSet(input, 2)} in`;
+  const outgoing = output === null ? "output price unknown" : `${moneyAsSet(output, 2)} out`;
+  const rates = model.kinds.includes("embedding") ? incoming : `${incoming}, ${outgoing}`;
+  if (!withUnit) return rates;
+  return `${rates} / ${model.kinds.includes("speech") ? "1M audio tokens" : "1M tokens"}`;
+}
+
 // Machine forms: what the console sends to the API, stores, or has the browser draw. People never read them, so they
 // never take the locale. They live here so that no other file needs a call that writes a number.
 

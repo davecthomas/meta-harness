@@ -2,7 +2,8 @@ import { useState, type ReactNode } from "react";
 import { Button, Group } from "@mantine/core";
 import { sortRows, type SortState } from "../../components/sort";
 import { DataTable } from "../../components/ui";
-import { rate, type Entry } from "./catalog";
+import { modelRate } from "../../display";
+import type { Entry } from "./catalog";
 import { hasDescription } from "./ModelDescription";
 import { ModelHelp, modelLabel } from "./ModelHelp";
 
@@ -26,7 +27,7 @@ export function ProviderModels({ provider, rows, children }: {
   const by = costs.find((key) => key === sort?.column);
   const initial = [...rows].sort(byFamily);
   const ordered = by && sort ? sortRows(initial, (row) => {
-    const value = rate(row.listed, by);
+    const value = modelRate(row.listed, by);
     return value === null ? null : Number(value);
   }, sort.direction) : initial;
   const press = (column: Cost) => setSort({ column, direction: by === column && sort?.direction === 1 ? -1 : 1 });

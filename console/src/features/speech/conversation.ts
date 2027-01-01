@@ -18,7 +18,7 @@ import type { PageEntry } from "./pages";
 // `commands` frame: Muxxy reaches routes and pages without one. The planner sends `started`, the words of both sides,
 // whose turn it is, what to say next, Muxxy's voice as bytes, `understood` for what it took each thing said to mean,
 // `ask` and `answered` around a question, `open` for a page to open, `fill` for what to fill in on the form and the
-// button to press, and last `ended`. Each side ignores a frame it does not know.
+// button to press, `ending` when Muxxy stops listening, and last `ended`. Each side ignores a frame it does not know.
 
 // off: no conversation, and nothing to show. opening: the press was made and the conversation has not started yet.
 // listening, speaking: the conversation is on, and Muxxy's voice is silent or playing. ended: it is over, or the
@@ -432,6 +432,8 @@ export function converse(parts: Parts): Conversation {
     // One at a time: each is made against what the one before it left.
     if (frame.type === "fill") return void (fills = fills.then(() => fillForm(mine, frame)));
     if (!on()) return;
+    // Muxxy stops listening: the microphone goes back now, as at a press, and the last frame says why.
+    if (frame.type === "ending") return end();
     if (frame.type === "transcript" && (frame.role === "user" || frame.role === "assistant") && typeof frame.text === "string") said(frame.role, frame.text, frame.final === true);
     else if (frame.type === "user_speech_started") show({ you: true });
     else if (frame.type === "user_speech_ended") show({ you: false });
