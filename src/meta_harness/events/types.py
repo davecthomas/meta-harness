@@ -2611,6 +2611,35 @@ REGISTRY: list[EventType] = [
         _object({"repo": {"type": "string"}, "areas": {"type": "array", "items": {"type": "string"}}}, ["repo"]),
     ),
     EventType("task_held", 1, _object({"reason": {"type": "string"}}, ["reason"])),
+    # A run asked for its task sandbox's slot, and was given it or waits for it (scheduler/service.py). Its ids are in the
+    # payload, so the event is no line of a task's own log.
+    EventType(
+        "sandbox_slot_asked",
+        1,
+        _object({"run_id": {"type": "string"}, "waits": {"type": "boolean"}}, ["run_id", "waits"]),
+        "short",
+    ),
+    # A place on a server is free again: a run gave its slot back or gave it up, or a look found room on a server.
+    # server: its name (run_service/sandbox.py), null for a run that waited for a slot and no longer does.
+    EventType("sandbox_slot_freed", 1, _object({"server": {"type": ["string", "null"]}}, ["server"]), "short"),
+    # Which runs hold a slot, which wait for one, how many tasks are in flight, or the most sandboxes at once changed
+    # (scheduler/slots.py InUse). The minute's demand was saved just before.
+    EventType(
+        "sandboxes_changed",
+        1,
+        _object(
+            {
+                "alive": {"type": "integer"},
+                "waiting": {"type": "integer"},
+                "in_flight": {"type": "integer"},
+                "slots": {"type": ["integer", "null"]},
+            },
+            ["alive", "waiting", "in_flight", "slots"],
+        ),
+        "short",
+    ),
+    # A goal's run was recorded, so the goal holds no more of its budget for it (run_service/goal_grants.py).
+    EventType("goal_grant_returned", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"]), "short"),
     EventType(
         "kill_switch_changed",
         1,
@@ -2740,6 +2769,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "goal_changed": ("goal", "task", "issue", "needs"),
     "goal_created": ("goal", "needs"),
     "goal_drafted": (),
+    "goal_grant_returned": (),
     "goal_met": ("goal", "needs"),
     "goal_similarity_judged": (),
     # Each of a goal's needs names it by its title.
@@ -2844,7 +2874,10 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "run_moved": ("task",),
     "run_provenance": (),
     "run_service_lost": ("task", "needs"),
+    "sandbox_slot_asked": (),
+    "sandbox_slot_freed": (),
     "sandbox_wait": ("task",),
+    "sandboxes_changed": ("sandboxes",),
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),
@@ -2939,6 +2972,8 @@ CHANGED = (
     "account",
     # The deployment's configuration, its switches, its size and its public pages.
     "config",
+    # Which runs hold or wait for a task sandbox, on each server.
+    "sandboxes",
     # Which systems outside Muxxy are down.
     "outside",
     # Who may sign in.
@@ -2952,7 +2987,7 @@ CHANGED = (
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).
-EVERYONES = ("config", "outside")
+EVERYONES = ("config", "sandboxes", "outside")
 # The kinds that are a person's own. An event that names one reaches the person who did it.
 OWN = ("account",)
 
