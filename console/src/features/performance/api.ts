@@ -109,6 +109,20 @@ export interface Performance {
   hours: number;
   // Where the dollar-hours figure stands among measured harness and model pairs.
   leaderboard?: Board;
+  // How fast each big figure moves per day or week, as the asked bucket says: the slope of its chart's trend line,
+  // positive when it rises. rank is the places gained toward first on the leaderboard. Null with no trend, such as
+  // with tasks on fewer than two days; absent from a server before it.
+  rates?: Rates;
+}
+
+export interface Rates {
+  dollar_hours_per_completed_task: number | null;
+  tries_to_green: number | null;
+  first_try_green: number | null;
+  cost_per_task: number | null;
+  cost_per_pull_request: number | null;
+  cost_per_goal: number | null;
+  rank: number | null;
 }
 
 // One place on the board: a measured harness and model, or Muxxy, with its dollar-hours per successful task.
@@ -144,7 +158,8 @@ export interface GoalCosts {
 
 // The performance feature's calls; src/api.ts spreads them into `api`.
 export const performanceApi = {
-  performance: (span: { from: string; to: string }) => read<Performance>("/v1/performance" + query(span), { on: ["task", "spend"] }),
+  // bucket: whether each figure's rate is per day or per week (bucketFor in MetricChart.tsx).
+  performance: (span: { from: string; to: string; bucket: "day" | "week" }) => read<Performance>("/v1/performance" + query(span), { on: ["task", "spend"] }),
   performanceSeries: (span: { from: string; to: string; bucket: "day" | "week" }) =>
     read<PerformanceSeries>("/v1/performance/series" + query(span), { on: ["task", "spend"] }),
   goalCosts: (span: { from: string; to: string }) => read<GoalCosts>("/v1/costs/goals" + query(span), { on: ["spend"] }),

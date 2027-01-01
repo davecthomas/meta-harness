@@ -5040,7 +5040,9 @@ does not read as an identifier. `payer` is the email of the user whose key paid.
 gives a feature the same fields for the try that answered. The events for a goal's title, draft and update, an issue's
 size, an Overview report or answer, and an answer about a task hold its `request_id` beside `usd_cost`.
 
-`tasks/performance.py` defines the cost measures.
+`tasks/performance.py` defines the cost measures. `GET /v1/performance` also gives each big figure's rate, per day or per
+week as its `bucket` asks: the slope of the trend line the figure's chart draws. The rank's rate is the places it gains
+each day or week on the leaderboard.
 
 A task's row carries `run_seconds`, the total time of its finished runs (0 for a task that never ran), and
 `running_since`, the start of the run going now or null. A run starts at its `run_prompt` event and ends at its

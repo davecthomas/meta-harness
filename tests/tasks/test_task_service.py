@@ -1559,6 +1559,34 @@ def test_the_performance_numbers_are_read_from_the_run_events_of_the_days_asked(
     assert api.get("/v1/performance", params={"days": 0}, headers=_as(CALLER_KEY)).status_code == 422
 
 
+def test_the_performance_numbers_say_how_fast_each_moves_by_the_day_or_week_asked(api, events):
+    """GET /v1/performance gives each big figure's rate, the slope of its chart's trend (tasks/performance.py)."""
+    from datetime import datetime, timedelta, timezone
+
+    today = datetime.now(timezone.utc).replace(hour=12, minute=0, second=0, microsecond=0)
+    for n, (days_ago, usd) in enumerate(((3, "2.00"), (1, "4.00")), 1):
+        tid = _ended(api, "ready")["id"]
+        ended = today - timedelta(days=days_ago)
+        for kind, payload, at in (
+            ("run_prompt", {"run_id": f"r-{n}", "kind": "task"}, ended - timedelta(hours=1)),
+            ("attempt_finished", {"tier": "standard", "spent_usd": usd}, ended),
+        ):
+            events.emit(kind, payload, task_id=tid, run_id=f"r-{n}", time_utc=at.isoformat())
+    for position, event in enumerate(events.events, start=1):
+        event[2]["position"] = position
+    span = {"from": (today - timedelta(days=6)).date().isoformat(), "to": today.date().isoformat()}
+
+    by_day = api.get("/v1/performance", params=span, headers=_as(CALLER_KEY)).json()
+    by_week = api.get("/v1/performance", params={**span, "bucket": "week"}, headers=_as(CALLER_KEY)).json()
+
+    series = api.get("/v1/performance/series", params=span, headers=_as(CALLER_KEY)).json()
+    assert by_day["rates"]["cost_per_task"] == series["metrics"]["cost_per_task"]["trend"]["slope"] == 1.0
+    assert set(by_day["rates"]) >= {"cost_per_goal", "first_try_green", "rank"}
+    # Seven days are one week: one value is no trend.
+    assert by_week["rates"]["cost_per_task"] is None
+    assert api.get("/v1/performance", params={**span, "bucket": "hour"}, headers=_as(CALLER_KEY)).status_code == 422
+
+
 def test_a_task_the_kill_switch_stopped_stays_stopped_until_a_person_retries_it(api):
     made = {**_task(), "goal_id": "g-switch"}
     task = api.post("/v1/tasks", json=made, headers=_as(SERVICE_KEY)).json()

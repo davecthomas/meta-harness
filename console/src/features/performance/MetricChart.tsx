@@ -74,11 +74,22 @@ export function MetricLines({ series, metric, show, bucket, buckets, label }: { 
   );
 }
 
-// The dialog a big figure opens: the figure over the days in view. A range over five weeks is shown a week
-// at a time, so each point stands on enough tasks to mean something.
-export function MetricDialog({ figure, from, to, onClose }: { figure: ChartedFigure; from: string; to: string; onClose: () => void }) {
+// Whether a big figure over the days from `from` to `to` is counted a day or a week at a time: a range over five
+// weeks is counted a week at a time, so each point stands on enough tasks to mean something. The chart and the rate on
+// each big number both use it, so the rate is the slope of the chart's trend line.
+export function bucketFor(from: string, to: string): "day" | "week" {
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
-  const bucket: "day" | "week" = days > 35 ? "week" : "day";
+  return days > 35 ? "week" : "day";
+}
+
+// The words that end each big number's "i": how its rate is worked out, from each day's or week's value (what).
+export function rateInfo(unit: "day" | "week", what = "average"): string {
+  return `For the rate, Muxxy takes each ${unit}'s ${what} and finds the straight line that fits them best. The rate is how much that line moves in a ${unit}.`;
+}
+
+// The dialog a big figure opens: the figure over the days in view, a day or a week at a time (bucketFor).
+export function MetricDialog({ figure, from, to, onClose }: { figure: ChartedFigure; from: string; to: string; onClose: () => void }) {
+  const bucket = bucketFor(from, to);
   const { data: found, error: failed } = useData(api.performanceSeries({ from, to, bucket }), { keep: true });
   const error = failed && `${failed.replace(/\.$/, "")}. Close this and press the figure again.`;
   const series = found?.metrics[figure.metric];
