@@ -654,10 +654,6 @@ export interface UserActivityAnswer {
 const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number } | null) =>
   found && { ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) };
 
-// The pace of the two reads that say what the task sandboxes are used for: one pace, so the tile and the servers' boxes
-// agree. It is how often the scheduler looks at each server (scheduler/servers.py LOOK_SECONDS).
-const SANDBOXES_PACE = { ms: 15_000, why: "no event says that a server stopped, or that another user's task got a task sandbox" };
-
 // The old endpoints for File, Send and Undo took no body.
 const selectionBody = (selection?: HealthSelection): string | undefined => selection === undefined ? undefined : JSON.stringify({ selection });
 
@@ -676,11 +672,11 @@ export const adminApi = {
   costsHarnesses: (span: { from: string; to: string; source?: "model" }) => read<HarnessCompare>("/v1/costs/harnesses" + query(span), { on: [] }),
   costsScale: () =>
     read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so a deploy's progress shows as it adds and removes servers" } }),
-  // What fills the VM now, apart from the rest of the page: every task that starts, waits or ends changes it, and the
-  // rest is slow to work out. A drain's start and end are a change of config.
-  costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"], every: SANDBOXES_PACE }),
+  // What fills the servers now, apart from the rest of the page, which is slow to work out. `sandboxes` says that any
+  // user's task got or left a task sandbox, and `config` that a server stopped or is ready, or a drain began or ended.
+  costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["sandboxes", "task", "config"] }),
   // Its rows are keyed by run and two may hold one task, so it names no `rows`: each change reads it again.
-  costsScaleServers: () => read<TaskServers>("/v1/costs/scale/servers", { on: ["task", "config"], every: SANDBOXES_PACE }),
+  costsScaleServers: () => read<TaskServers>("/v1/costs/scale/servers", { on: ["sandboxes", "task", "config"] }),
   // Adds, removes or keeps a server, starts the deploy for what is asked for, or sets or raises the limit on their cost. What
   // shows it is read again at the answer: Scale and cost, and the needs.
   scaleServers: (asked: ServersAsked) =>
