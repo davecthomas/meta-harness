@@ -119,7 +119,7 @@ def row(kind: str, which: str = "") -> Row:
         raise NoSuchKind(f"There is no kind of thing named {kind}.", f"Use one of: {', '.join(ROWS)}.")
     if which and which not in found.narrows:
         remedy = f"Use one of: {', '.join(found.narrows)}." if found.narrows else "Leave `which` out."
-        raise NoSuchKind(f"A {found.called[0]} cannot be narrowed by {which}.", remedy)
+        raise NoSuchKind(f"The kind `{kind}` cannot be narrowed by `{which}`.", remedy)
     return found
 
 

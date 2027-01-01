@@ -119,6 +119,11 @@ async def goals(source: Any, *, goal: str = "", task: str = "", which: str = "",
 # Tasks.
 
 
+# What the Overview says of a task whose run has stopped, by its status. That a task started is said only for the
+# moment it did: where a task that still runs stands is its stage.
+STOPPED_SAYS = {status: words for status, (mark, words) in overview_activity.STATUS.items() if mark != "run"}
+
+
 def task_rows(source: Any) -> list[dict[str, Any]]:
     """The person's tasks as the Tasks page lists them, which leaves out a deploy's smoke tasks."""
     return [row for row in source.tasks.list(None, None, None) if row.get("task_type") != performance.SMOKE]
@@ -131,12 +136,10 @@ def task_title(row: dict[str, Any]) -> str:
 def task_thing(row: dict[str, Any]) -> Thing:
     """One task: where it stands, by when its status last changed, which the Tasks page calls Last updated."""
     title, stage, status = task_title(row), shown.stage(row), str(row.get("status") or "")
-    # The Overview says that a task started, for the moment it did. What one that runs still is at is its stage.
-    at_rest = status in overview_activity.STATUS and status != "running"
     return {
         "id": str(row["id"]),
         "name": title,
-        "says": f"{title}{overview_activity.STATUS[status][1] if at_rest else said.TASK_STANDS[stage]}",
+        "says": f"{title}{STOPPED_SAYS.get(status) or said.TASK_STANDS[stage]}",
         "at": row.get("status_changed_at") or row.get("updated_at") or row.get("created_at"),
         "goal_id": str(row.get("goal_id") or ""),
         "task_id": str(row["id"]),
