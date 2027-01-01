@@ -211,6 +211,7 @@ def test_a_conversation_opens_in_silence_and_sound_and_frames_pass_both_ways(ser
         "do",
         "open",
         "form",
+        "stop_listening",
     ]
     assert skills.shipped_text(talk.SKILL) in start["system_prompt"] and "Tone:" in start["system_prompt"]
     first, second = gateway.results

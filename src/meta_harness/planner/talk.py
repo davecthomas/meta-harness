@@ -13,8 +13,9 @@ in) and `end`. An older console also sends `commands` first, which is read and i
 `started`, the gateway's own frames a person's screen draws (`PASSED`), `understood` for each thing Muxxy
 understood, `suggest` (things the person can say: about their open page until they speak, then after each tool
 call), `ask`, `answered`, `open` and `fill` (a question to show, the question over, the page to open, what to fill
-in on the form and the button to press), and last `ended`, with why the conversation ended and what it cost. Each
-side ignores a frame it does not know, since a deploy runs an old one of either beside a new one.
+in on the form and the button to press), `ending` when Muxxy stops listening (talk_ending.py), and last `ended`, with
+why the conversation ended and what it cost. Each side ignores a frame it does not know, since a deploy runs an old
+one of either beside a new one.
 
 No sound and none of the words are kept. For each tool call, and each reply with none, the planner keeps one
 line of what Muxxy understood, which holds no words either (talk_lines.py). One log line says who talked, for
@@ -45,6 +46,7 @@ from meta_harness.planner import (
     planning,
     talk_actions,
     talk_catalog,
+    talk_ending,
     talk_form,
     talk_lines,
     talk_page,
@@ -153,6 +155,8 @@ class _Held:
     heard: bool = False
     # Which of the model's turns answers what the person last said, for the model's side open now.
     turns: talk_turns.Turns = field(default_factory=talk_turns.Turns)
+    # How long Muxxy has listened with nothing useful heard.
+    listening: talk_ending.Listening = field(default_factory=talk_ending.Listening)
     # Database pool for checking that the person's access and role still hold; None in tests without a database.
     pool: Any = None
     guard: access.Guard = field(init=False)
@@ -173,6 +177,7 @@ class _Held:
         self.talked = self.heard = True
         self.console.speaks(words)
         self.turns.spoke()
+        self.listening.spoke(typed=words is not None)
 
 
 def _open_access(held: _Held) -> access.Revoked | None:
@@ -393,6 +398,8 @@ async def _answered(
     result and the console what the person can say next. A call made before the person has spoken has no line."""
     line = talk_lines.called(held.conversation, name, result, failed, took) if held.talked else None
     if line is not None:
+        if line.ended != talk_lines.MISSED:
+            held.listening.helped()
         await _understood(held, line, str(call.get("tool_call_id") or ""))
     await talk.send(
         {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}
@@ -420,15 +427,39 @@ def _beside(held: _Held) -> dict[str, Beside]:
 async def _runs(held: _Held, talk: ai.Conversation, call: dict[str, Any], name: str, tool: Beside) -> None:
     """Answers one call to a tool that runs beside the model's frames."""
     took = talk_tools.Took()
-    result, failed = await tool(call.get("input"), took)
-    if held.revoked is not None:
-        # The conversation is ending: neither the model nor the page is told more.
-        return
-    try:
-        await _answered(held, talk, call, name, result, failed, took)
-    except ai.AiError:
-        # The model's side went while the tool ran. What it did stands, the page shows it, and the person can ask again.
-        pass
+    with held.listening.working():
+        result, failed = await tool(call.get("input"), took)
+        if held.revoked is not None:
+            # The conversation is ending: neither the model nor the page is told more.
+            return
+        try:
+            await _answered(held, talk, call, name, result, failed, took)
+        except ai.AiError:
+            # The model's side went while the tool ran. What it did stands, the page shows it, and the person can ask
+            # again.
+            pass
+
+
+async def _stops(held: _Held, call: dict[str, Any]) -> None:
+    """Ends the conversation because the person asked Muxxy to stop listening. A tool call still under way finishes
+    first, so a change asked for in the same breath is made and has its line."""
+    # Nothing more the person says goes to the model.
+    held.talk = None
+    held.session.called.append(talk_ending.STOP)
+    if held.runs:
+        await asyncio.wait(set(held.runs), timeout=talk_ending.FINISH_SECONDS)
+    if held.talked:
+        line = talk_lines.called(held.conversation, talk_ending.STOP, {"ran": True}, False, talk_tools.Took())
+        await _understood(held, line, str(call.get("tool_call_id") or ""))
+    held.reason = YOU
+    await _to(held.person, talk_ending.ENDING)
+
+
+async def _hears_nothing(held: _Held) -> None:
+    """Returns once Muxxy has listened long enough with nothing useful heard."""
+    await held.opened.wait()
+    while (left := held.listening.left(replying=held.turns.due)) > 0:
+        await asyncio.sleep(min(left, talk_ending.LOOK_SECONDS))
 
 
 async def _from_model(held: _Held, talk: ai.Conversation) -> None:
@@ -436,12 +467,14 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
     beside = _beside(held)
     async for frame in talk:
         if isinstance(frame, bytes):
+            held.listening.plays(frame)
             await held.person.send(frame)
             continue
         kind = frame.get("type")
         if kind == "session.started":
             held.id = talk.id
             held.turns = talk_turns.Turns()
+            held.listening.opened(frame.get("output_sample_rate_hertz"))
             if not held.opened.is_set():
                 await _to(
                     held.person,
@@ -459,19 +492,26 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
             held.heard = False
             held.turns.call()
             name = str(frame.get("name") or "")
+            if name == talk_ending.STOP:
+                await _stops(held, frame)
+                return
             if (tool := beside.get(name)) is not None:
                 running = passes.once(f"talk: {name}", _runs(held, talk, frame, name, tool), everywhere=True)
                 held.runs.add(running)
                 running.add_done_callback(held.runs.discard)
                 continue
             took = talk_tools.Took()
-            result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)
-            await _answered(held, talk, frame, name, result, failed, took)
+            with held.listening.working():
+                result, failed = await talk_tools.answer(held.session, name, frame.get("input"), took)
+                await _answered(held, talk, frame, name, result, failed, took)
         elif kind == "session.ended":
             held.reason = GATEWAY_REASONS.get(str(frame.get("reason") or ""), FAILED)
         elif kind in PASSED:
             if kind == "user_speech_started":
                 held.turns.speaking()
+                held.listening.speaking = True
+            elif kind == "interrupted":
+                held.listening.cut_off()
             elif kind == "user_speech_ended":
                 if await _check_revoked(held):
                     return
@@ -503,7 +543,8 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
         return
     if await _check_revoked(held):
         return
-    system, tools = instructions(), [*talk_tools.schemas(), talk_actions.OPEN_SCHEMA, talk_form.FORM_SCHEMA]
+    system = instructions()
+    tools = [*talk_tools.schemas(), talk_actions.OPEN_SCHEMA, talk_form.FORM_SCHEMA, talk_ending.STOP_SCHEMA]
     mine = works.current()
     # What the person sends is read from the first opening to the end, across every opening after it.
     up: asyncio.Task[None] | None = None
@@ -521,13 +562,18 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
                         if held.pool is not None and held.guard.user
                         else None
                     )
-                    active = {up, down} | ({watch} if watch is not None else set())
+                    hush = passes.awaited("talk: hear nothing useful", _hears_nothing(held), everywhere=True)
+                    active = {up, down, hush} | ({watch} if watch is not None else set())
                     try:
                         await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
                         if watch is not None and watch.done():
                             watch.result()
                         elif down.done():
                             down.result()
+                        elif hush.done() and not held.revoked:
+                            hush.result()
+                            held.reason, held.says = QUIET, talk_ending.NOTHING_HEARD
+                            await _to(held.person, talk_ending.ENDING)
                         elif not held.revoked:
                             up.result()
                             # The person ended it or left. Leaving the block ends the model's side.
@@ -537,9 +583,9 @@ async def _run(held: _Held, model: str, transport: httpx.AsyncBaseTransport | No
                         held.talk = None
                         # A call still under way has no model to answer: the console's word on it is dropped.
                         if held.revoked is not None:
-                            await passes.ended(up, down, watch, *held.runs)
+                            await passes.ended(up, down, watch, hush, *held.runs)
                         else:
-                            await passes.ended(down, watch, *held.runs)
+                            await passes.ended(down, watch, hush, *held.runs)
             except ai.AiError as err:
                 if held.revoked is not None:
                     return
