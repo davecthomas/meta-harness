@@ -1,11 +1,10 @@
 """How Muxxy's own events are doing, for the Health page's Events part (docs/technical-design.md, "System health").
 
-Pages and passes act on what an event tells them, so an event that is late, lost or never sent leaves them behind.
+Pages and passes act on what an event tells them, so an event that is late or lost leaves them behind.
 Muxxy checks for each, and `read` serves what the checks found, with each pass of the planner:
 
     arrival    whether an event the planner sends comes back, and how fast (events/following.py)
     loss       whether a service lost an event it could not send (events/client.py)
-    changes    whether each change that others act on had its event (events/announced.py)
 
 A check that finds something logs it, and System health keeps the line as a problem with the file that logged it. So a
 line that is not good carries its newest problem's own words and signature, by which the page links to the problem's
@@ -25,12 +24,12 @@ from meta_harness.health import decision_store, decisions, rules, scheduled
 # The file each check logs from, as System health keeps it (problems.where).
 ARRIVAL = "src/meta_harness/events/following.py"
 LOSS = "src/meta_harness/events/client.py"
+# A check that no pass runs (announced.CHECK): the file it logged from, and its name. System health reads its past runs
+# and problems by them.
 CHANGES = "src/meta_harness/events/announced.py"
-# The pass that looks for a change with no event (announced.watch).
 WATCH = "announced changes"
 # What a line says when System health has no problem of what is wrong.
 NOT_BACK = "The last event the planner sent did not come back."
-WATCH_FAILED = "The planner could not look for changes with no event: {why}"
 # What people call the passes whose own names say less.
 NAMES = {
     "sweep": "goal turn",
@@ -62,25 +61,13 @@ def _problems(conn: psycopg.Connection, now: datetime) -> dict[str, dict[str, An
         rows = cur.execute(
             "SELECT DISTINCT ON (path) path, signature, message, last_seen FROM planner.health_problem "
             "WHERE path = ANY(%s) AND last_seen >= %s ORDER BY path, last_seen DESC",
-            ([ARRIVAL, LOSS, CHANGES], now - rules.DAY),
+            ([ARRIVAL, LOSS], now - rules.DAY),
         ).fetchall()
     return {row["path"]: row for row in rows}
 
 
 def _moment(seconds: float | None) -> datetime | None:
     return datetime.fromtimestamp(seconds, UTC) if seconds else None
-
-
-def _changes(problem: dict[str, Any] | None) -> dict[str, Any]:
-    """The line on changes: not good while the watch logged one in the last day. While the watch's own turns fail it
-    cannot tell, and the line says why."""
-    watch = passes.status(WATCH)
-    at = _moment(watch.last_ended)
-    if problem:
-        return _line(False, problem=problem)
-    if watch.failing:
-        return _line(None, at, says=WATCH_FAILED.format(why=watch.last_error))
-    return _line(True if at else None, at)
 
 
 def _passes() -> list[dict[str, Any]]:
@@ -152,7 +139,6 @@ def read(conn: psycopg.Connection, now: datetime | None = None) -> dict[str, Any
                 [i for i in current if i.key.startswith("loss:")],
                 generation.reader_at if completed and generation.delivery_ok else None,
             ),
-            "changes": _status([i for i in current if i.key.endswith(f":{WATCH}")], passed.get(WATCH)),
             "passes": _passes(),
         }
     problems = _problems(conn, now)
@@ -162,6 +148,5 @@ def read(conn: psycopg.Connection, now: datetime | None = None) -> dict[str, Any
     return {
         "arrival": {**arrival, "seconds": check.seconds if check else None},
         "loss": _line(LOSS not in problems, problem=problems.get(LOSS)),
-        "changes": _changes(problems.get(CHANGES)),
         "passes": _passes(),
     }

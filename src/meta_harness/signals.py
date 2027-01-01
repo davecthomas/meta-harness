@@ -256,12 +256,6 @@ ROWS = (
         ("server_state_changed",),
         {VM_SIZE: "records a server that is ready or gone, and asks for another in the place of one that stays down"},
     ),
-    Row(
-        "A change was saved with no event",
-        (announced.FOUND,),
-        {GOAL_TURN: "looks at the goal that changed", TASK_MANAGER: "looks at the open tasks"},
-        owes=OWNER,
-    ),
 )
 
 # Who an Inbox item tells (informs.BUILDERS), when that is not simply every sysadmin.

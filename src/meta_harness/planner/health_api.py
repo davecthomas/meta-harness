@@ -322,8 +322,8 @@ def register(
 
     @app.get("/v1/sysadmin/health/events", openapi_extra=spoken.route(EVENTS_SPOKEN))
     def events_part(who: str = Depends(operator)) -> dict:
-        """Whether events arrive, whether any was lost and whether each change had one, with the newest problem of
-        each that is not so, and what each pass of the planner did."""
+        """Whether events arrive and whether any was lost, with the newest problem of each that is not so, and what
+        each pass of the planner did."""
         with db.session(Work.for_deployment("the checks of Muxxy's own events"), autocommit=True) as conn:
             return event_checks.read(conn)
 

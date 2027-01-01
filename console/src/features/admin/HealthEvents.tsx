@@ -11,9 +11,8 @@ import { dateTimeWithZone, number, quickDuration, timeOrDay } from "../../displa
 import type { EventCheck, HealthEvents as Events, PassStatus } from "./api";
 import { problemCard } from "./healthQuery";
 
-// The Health page's Events part: whether Muxxy's own events arrive, whether any was lost and whether each change had
-// one, a line each, and each background pass of the planner once opened. The planner decides how each line stands
-// (health/event_checks.py).
+// The Health page's Events part: whether Muxxy's own events arrive and whether any was lost, a line each, and each
+// background pass of the planner once opened. The planner decides how each line stands (health/event_checks.py).
 
 // What each line says when its check finds nothing wrong, finds something, and has not run yet.
 interface Words {
@@ -23,7 +22,6 @@ interface Words {
 }
 
 const LOSS: Words = { good: "No event lost in the last day", bad: "Events were lost in the last day", waiting: "" };
-const CHANGES: Words = { good: "Every change had its event", bad: "A change had no event", waiting: "Not checked yet: whether every change had its event" };
 const arrival = (seconds: number | null): Words => ({
   good: `Events arrive in ${quickDuration((seconds ?? 0) * 1000)}`,
   bad: "An event did not arrive",
@@ -103,7 +101,6 @@ function Lines({ data }: { data: Events }) {
     <Stack gap={6}>
       <Check name="arrival" check={data.arrival} words={arrival(data.arrival.seconds)} />
       <Check name="loss" check={data.loss} words={LOSS} />
-      <Check name="changes" check={data.changes} words={CHANGES} />
     </Stack>
   );
 }

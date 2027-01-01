@@ -1552,16 +1552,6 @@ def name_and_title(conn: psycopg.Connection, task_id: str) -> dict[str, Any] | N
         return cur.fetchone()
 
 
-def announced_tasks(
-    conn: psycopg.Connection, left_out: list[str], task_ids: list[str]
-) -> list[tuple[str, str, str | None]]:
-    """The id, status and goal of each task whose status is none of left_out, and of each of task_ids whatever its
-    status."""
-    return conn.execute(
-        "SELECT id, status, goal_id FROM tasks.task WHERE NOT status = ANY(%s) OR id = ANY(%s)", (left_out, task_ids)
-    ).fetchall()
-
-
 def person_retries(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
     """How many times a person has sent the task back, None for no such task."""
     return conn.execute("SELECT person_retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()

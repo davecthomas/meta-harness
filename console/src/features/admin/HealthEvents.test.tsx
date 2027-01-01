@@ -15,7 +15,6 @@ const FINE = { good: true, at: NOW, says: "", signature: "" };
 const EVENTS: Events = {
   arrival: { ...FINE, seconds: 0.31 },
   loss: { ...FINE, at: null },
-  changes: FINE,
   passes: [
     { name: "goal turn", on: [], why: "It reads every goal at each turn.", by_event: 0, by_timer: 1240, last_ran: null, last_error: "no room" },
     { name: "label watch", on: ["config_changed", "goal_created"], why: "", by_event: 3, by_timer: 12, last_ran: NOW, last_error: "" },
@@ -34,16 +33,15 @@ function draw(events: Partial<Events> = {}, status = 200) {
   );
 }
 
-const states = () => ["arrival", "loss", "changes"].map((name) => screen.getByTestId(`events-${name}`).getAttribute("data-state"));
+const states = () => screen.getAllByTestId(/^events-/).map((line) => line.getAttribute("data-state"));
 
-test("three lines say that events arrive, that none was lost and that every change had one", async () => {
+test("two lines say that events arrive and that none was lost", async () => {
   draw();
   const part = await screen.findByTestId("health-events");
   expect(within(part).getByRole("heading", { name: "Events" })).toBeTruthy();
   expect(screen.getByTestId("events-arrival").textContent).toBe(`Events arrive in 0.3 sChecked ${timeOrDay(NOW)}`);
   expect(screen.getByTestId("events-loss").textContent).toBe("No event lost in the last day");
-  expect(screen.getByTestId("events-changes").textContent).toBe(`Every change had its eventChecked ${timeOrDay(NOW)}`);
-  expect(states()).toEqual(["good", "good", "good"]);
+  expect(states()).toEqual(["good", "good"]);
   expect(within(part).queryByRole("link")).toBeNull();
   expect(within(part).queryByText("goal turn")).toBeNull();
 });
@@ -69,11 +67,11 @@ test("a problem System health has not kept yet has words and no link", async () 
 
 test("a check that has not run says so, and one that cannot tell says why", async () => {
   const unknown = { good: null, at: null, says: "", signature: "" };
-  const why = "The planner could not look for changes with no event: no room";
-  draw({ arrival: { ...unknown, seconds: null }, changes: { ...unknown, says: why } });
+  const why = "Muxxy is waiting for a current event check.";
+  draw({ arrival: { ...unknown, seconds: null }, loss: { ...unknown, says: why } });
   expect((await screen.findByTestId("events-arrival")).textContent).toBe("Not checked yet: whether events arrive");
-  expect(screen.getByTestId("events-changes").textContent).toBe(why);
-  expect(states()).toEqual(["info", "good", "warn"]);
+  expect(screen.getByTestId("events-loss").textContent).toBe(why);
+  expect(states()).toEqual(["info", "warn"]);
 });
 
 test("opening the part lists each pass: what wakes it or why no event can, its turns and its last error", async () => {

@@ -5,12 +5,16 @@ only the copy that leads changes anything (passes.lead): its own work, and every
 import asyncio
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, inbound, passes, work
+from meta_harness.events import announced
+from meta_harness.health import scheduled
 from meta_harness.planner import intake
 from meta_harness.planner.service import create_app
 
@@ -20,7 +24,7 @@ from .test_planning import WritingTracker, _feature, _planned, draft
 pytestmark = pytest.mark.db
 
 
-def _old_copy_leads() -> object:
+def _old_copy_leads() -> psycopg.Connection:
     """A connection holding the planner's lead, as the copy a deploy replaces does until it has stopped."""
     old = db.session(work.Work.for_deployment("the planner a deploy replaces"), autocommit=True)
     assert passes.take_lead(old, "planner")
@@ -65,6 +69,42 @@ def test_a_planner_beside_the_one_that_leads_serves_reads_at_once_and_takes_over
         if not old.closed:
             old.close()
     assert passes.leads(), "a planner that stopped holds no bid"
+
+
+@pytest.mark.overlapping
+def test_the_check_no_pass_runs_is_retired_as_the_planner_takes_over_and_never_while_the_old_one_leads(
+    monkeypatch, conn
+):
+    """System health counts a missed run of every check it expects (health/scheduled.py). The planner that a deploy
+    replaces runs this one until it stops, and each run puts the check back."""
+    monkeypatch.setattr(passes, "LEAD_ASK_SECONDS", 0.02)
+    check, key = announced.CHECK, "check:planner:announced changes"
+    asked: list[tuple[str, bool]] = []
+    retire = scheduled.Check.retire
+
+    def noted(self: scheduled.Check) -> None:
+        asked.append((self.name, passes.leads()))
+        retire(self)
+
+    def expected() -> set[str]:
+        return {f"check:{one.service}:{one.name}" for one in scheduled.coverage(conn)}
+
+    monkeypatch.setattr(scheduled.Check, "retire", noted)
+    check.finish(check.start(datetime.now(UTC)), datetime.now(UTC), True)
+    old = _old_copy_leads()
+    try:
+        with TestClient(_app()) as client:
+            assert client.get("/health").json()["leads"] is False
+            assert asked == [] and key in expected(), "the old copy still runs the check"
+
+            old.close()
+            assert client.portal is not None
+            client.portal.call(asyncio.wait_for, passes.leading(), 2)
+            assert asked == [(check.name, False)], "it is retired in the takeover, before this copy leads"
+            assert key not in expected() and key in scheduled.retired(conn)
+    finally:
+        if not old.closed:
+            old.close()
 
 
 @pytest.mark.overlapping

@@ -1384,9 +1384,9 @@ def reached(woken: Woken, found: list[dict], before: Mapping[str, standing.Stand
     return ids
 
 
-# The events that tell of a blocker: one says that its task stopped or started, the other finds a close whose own event
-# was lost. Each reaches a task that waits for that issue, whatever its condition.
-BLOCKER_MOVED = frozenset({"task_status_changed", "change_found"})
+# The event that tells of a blocker: its task stopped or started. It reaches a task that waits for that issue, whatever
+# its condition.
+BLOCKER_MOVED = "task_status_changed"
 
 
 async def _whose(repo: str) -> str:
@@ -1401,7 +1401,7 @@ def _ends_wait(one: Woken, blockers: Collection[str], kept: standing.Standing) -
     names, and those of the tasks it names. No condition has code of its own here."""
     about = {kind: set(kept.about.get(kind) or ()) for kind in waiting.ABOUT}
     issues = {waiting.name(ref) for ref in blockers}
-    if one.types & BLOCKER_MOVED and issues & about[waiting.ISSUES]:
+    if BLOCKER_MOVED in one.types and issues & about[waiting.ISSUES]:
         return True
     ends = waits.STOPPED.get(kept.condition)
     if ends is None or not one.types & set(ends.events):
