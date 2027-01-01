@@ -42,8 +42,6 @@ SAVED, APPROVED = "plan_saved", "plan_approved"
 # How many events one read asks for: a thing has several, and some record nothing a person is told of. A search for only
 # the closed pull requests, say, passes over the rest, so each of its reads asks for more.
 EVENTS_PER_READ, EVENTS_PER_NARROWED_READ = 100, 500
-# How many goals one read asks for while it looks for the last one that started.
-GOALS_PER_READ = 25
 # The most reads one search makes, since a person waits on the answer: the newest 1,000 events, or 5,000 when narrowed.
 READS_MOST = 10
 
@@ -77,22 +75,16 @@ async def _goal_of(source: Any, goal: str, task: str) -> str:
 
 def goal_rows(source: Any, most: int, sort: str = "started", **asked: Any) -> list[dict[str, Any]]:
     """The person's goals as the goal list orders and gives them, ended ones too: the one that started last first, and
-    no more than `most`. One that has not started counts from when it was created. asked: the list's own filters and
-    offset (goals_page in planner/service.py). A conversation given no such read has none."""
+    no more than `most`. One that has not started counts from when it was created. asked: the list's own
+    filters (goals_page in planner/service.py). A conversation given no such read has none."""
     read = source.reads.goal_page
     return read(limit=most, sort=sort, descending=True, **asked)["goals"] if read is not None else []
 
 
 def last_started(source: Any) -> dict[str, Any] | None:
-    """The goal that started last. The list holds a goal that has not started by when it was created, so those are
-    passed over, a page at a time."""
-    offset = 0
-    while True:
-        rows = goal_rows(source, GOALS_PER_READ, offset=offset)
-        began = next((row for row in rows if row.get("started_at")), None)
-        if began is not None or len(rows) < GOALS_PER_READ:
-            return began
-        offset += GOALS_PER_READ
+    """The goal that started last. The list orders one that has not started by when it was created, so it is asked for
+    those that have."""
+    return next(iter(goal_rows(source, 1, started=True)), None)
 
 
 def last_created(source: Any) -> dict[str, Any] | None:

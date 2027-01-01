@@ -16,8 +16,8 @@ def goal_page(goals: list[dict]) -> Callable[..., dict]:
           "created": lambda goal: goal.get("created_at") or ""}  # fmt: skip
 
     def page(
-        *, limit: int, sort: str, descending: bool, offset: int = 0, statuses: list[str] | None = None,
-        of_type: str = "", ids: list[str] | None = None,
+        *, limit: int, sort: str, descending: bool, statuses: list[str] | None = None,
+        of_type: str = "", ids: list[str] | None = None, started: bool = False,
     ) -> dict:  # fmt: skip
         fits = [
             dict(goal)
@@ -25,9 +25,10 @@ def goal_page(goals: list[dict]) -> Callable[..., dict]:
             if (not statuses or goal["status"] in statuses)
             and (not of_type or goal.get("type") == of_type)
             and (ids is None or goal["id"] in ids)
+            and (not started or goal.get("started_at"))
         ]
         fits.sort(key=by[sort], reverse=descending)
-        return {"goals": fits[offset:][:limit], "total": len(fits)}
+        return {"goals": fits[:limit], "total": len(fits)}
 
     return page
 

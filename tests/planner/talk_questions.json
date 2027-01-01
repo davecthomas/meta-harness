@@ -3,7 +3,8 @@
     "goals": [
       {"id": "g-export", "title": "Export button", "goal_type": "spec", "status": "met", "created_at": "2026-12-03T10:00:00+00:00", "started_at": "2026-12-04T10:00:00+00:00"},
       {"id": "g-guide", "title": "Write a guide", "goal_type": "spec", "status": "canceled", "created_at": "2026-12-01T10:00:00+00:00", "started_at": "2026-12-01T11:00:00+00:00"},
-      {"id": "g-build", "title": "Speed up the build", "goal_type": "issues", "status": "active", "created_at": "2026-12-02T10:00:00+00:00", "started_at": "2026-12-05T10:00:00+00:00"}
+      {"id": "g-build", "title": "Speed up the build", "goal_type": "issues", "status": "active", "created_at": "2026-12-02T10:00:00+00:00", "started_at": "2026-12-05T10:00:00+00:00"},
+      {"id": "g-docs", "title": "Plan the docs", "goal_type": "issues", "status": "paused", "created_at": "2026-12-06T10:00:00+00:00", "started_at": null}
     ],
     "tasks": [
       {"id": "t-button", "goal_id": "g-export", "title": "Add the button", "status": "closed", "priority": 0, "pr_url": "https://github.com/acme/web/pull/2", "status_changed_at": "2026-12-07T22:57:00+00:00"},
@@ -28,7 +29,8 @@
   "questions": [
     {"question": "What was the last task that ran?", "tool": "task", "input": {"name": "most recent"}, "fact": {"title": "Add the button"}},
     {"question": "What did the review say?", "after": {"tool": "task", "input": {"name": "most recent"}}, "tool": "task", "input": {}, "fact": {"parts.review.newest.0.says": "Review 2 of its pull request found nothing to change."}},
-    {"question": "How is my last goal going?", "tool": "goal", "input": {"name": "most recent"}, "fact": {"title": "Speed up the build"}},
+    {"question": "How is my last goal going?", "tool": "goal", "input": {"name": "most recent"}, "fact": {"title": "Plan the docs"}},
+    {"question": "Which goal started last?", "tool": "goal", "input": {"name": "most recent started"}, "fact": {"title": "Speed up the build"}},
     {"question": "What's new?", "tool": "look", "input": {}, "fact": {"things.0.says": "Task Add the button finished."}},
     {"question": "What happened with Speed up the build?", "tool": "look", "input": {"of": "Speed up the build"}, "fact": {"things.0.says": "PR acme/web#1 opened."}},
     {"question": "What is the newest goal from a document?", "tool": "look", "input": {"kind": "goal", "which": "spec"}, "fact": {"things.0.name": "Export button"}},

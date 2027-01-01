@@ -529,6 +529,7 @@ def page_goals(
     system_health: bool | None = None,
     keep: Callable[[dict], bool] | None = None,
     ids: list[str] | None = None,
+    started: bool = False,
 ) -> tuple[list[dict], int]:
     """One page of goals, newest first, and how many match in all. limit None: every goal that matches. sort: one
     of GOAL_SORTS, ordering the whole list before the page is cut; the goals that tie, and a blank, keep newest first. A goal its owner deleted (goal_cleanup.py) is
@@ -536,7 +537,8 @@ def page_goals(
     Goals page's Only mine lists them; a sysadmin's list holds every user's goal without it. system_health: True
     keeps only System health goals (audience sysadmin), False leaves them out, None keeps both. keep: a filter SQL
     cannot make, such as a goal's type (goal_types.only). Every goal the other filters match is read and asked, and
-    the page and the count are of the ones it keeps. ids: only these goals."""
+    the page and the count are of the ones it keeps. ids: only these goals. started: only the goals that have
+    started."""
     conditions = (["status = ANY(%s)"] if statuses else []) + ([] if deleted else ["deleted_at IS NULL"])
     values: list = [statuses] if statuses else []
     if system_health is not None:
@@ -545,6 +547,8 @@ def page_goals(
     if ids is not None:
         conditions.append("id = ANY(%s)")
         values.append(ids)
+    if started:
+        conditions.append("started_at IS NOT NULL")
     where, params = _seen(f"WHERE {' AND '.join(conditions)}" if conditions else "", values, mine)
     tie = "created_at DESC, id"
     order = sorting.order_by(GOAL_SORTS, sort, descending, tie) if sort in GOAL_SORTS else tie

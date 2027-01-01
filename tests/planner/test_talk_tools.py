@@ -8,7 +8,7 @@ import talk_lists
 
 from meta_harness import display, errors, said
 from meta_harness import work as works
-from meta_harness.planner import talk_actions, talk_catalog, talk_tools, things_work
+from meta_harness.planner import talk_actions, talk_catalog, talk_tools
 
 from .test_things import Events
 
@@ -352,8 +352,7 @@ async def test_most_recent_finds_the_persons_newest_goal_finished_or_not(session
     assert (await talk_tools.goal(session, {"name": name}))["title"] == title
 
 
-async def test_the_goal_that_started_last_is_found_behind_a_page_of_newer_ones_that_have_not(session, monkeypatch):
-    monkeypatch.setattr(things_work, "GOALS_PER_READ", 2)
+async def test_the_goal_that_started_last_is_found_behind_newer_ones_that_have_not(session, monkeypatch):
     unstarted = [DATED[2] | {"id": f"g-{n}", "created_at": _at(f"07-0{n}")} for n in range(1, 5)]
     _dated(session, monkeypatch, [*DATED, *unstarted])
     assert (await talk_tools.goal(session, {"name": "most recent started"}))["title"] == "Done one"
