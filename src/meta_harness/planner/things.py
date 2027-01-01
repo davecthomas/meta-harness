@@ -1,5 +1,5 @@
 """The kinds of thing a goal's page and a task's page show, and how each is found and said
-(docs/specs/voice-says-what-the-console-shows.md).
+(docs/technical-design.md, "Talk with Muxxy").
 
 `ROWS` holds one row for each kind: the words people use for it, how its things are found newest first, what a
 person may narrow it by, the kinds that belong to one, and the page that shows one. `look` gives the newest things
@@ -7,9 +7,9 @@ of a kind as Muxxy says them, finished or not, and `new` what happened last, of 
 a goal, a plan or a task shows beside what its own tool answers with.
 
 Both read through the clients a conversation holds, as the person asking, so the row rules and
-`owners.event_clause` decide what they get. A finder lives in a module of finders (things_work.py) and imports
-nothing from here, so a new kind is a new finder and one row below. A kind with no list route is found by its
-events, through `things_events.newest`.
+`owners.event_clause` decide what they get. A finder lives in a module of finders (things_work.py, things_more.py)
+and imports nothing from here, so a new kind is a new finder and one row below. A kind with no list route is found by
+its events, through `things_events.newest`.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from meta_harness import display, errors, passes, shown
-from meta_harness.planner import goal_types, overview_activity, things_events, things_work
+from meta_harness.planner import goal_types, overview_activity, things_events, things_more, things_work
 
 # One thing as a finder gives it. It holds:
 #   `id`       what tells it from the others of its kind;
@@ -239,3 +239,16 @@ async def card(
     # A part that names nothing stays when that is not to say there is none: it could not be read, or there may be more.
     shows = [part for part in told if part.get("unread") or part.get("more") or part["newest"]]
     return {**when, "parts": shows, "page": of.page}
+
+
+# The kinds read from a goal's own rows and events (things_more.py).
+ROWS |= {
+    of.name: of
+    for of in (
+        Row("issue", ("issue", "ticket"), things_more.issues, page="goal.work"),
+        Row("plan_review", ("plan review",), things_more.plan_reviews, page="goal.plan"),
+        Row("document_review", ("document review",), things_more.document_reviews, page="goal.overview"),
+        Row("update", ("update", "progress report"), things_more.goal_updates, page="goal.overview"),
+        Row("deploy", ("deploy", "release", "what went live"), things_more.deploys, page="page:/repos"),
+    )
+}

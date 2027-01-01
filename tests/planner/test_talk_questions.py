@@ -20,13 +20,15 @@ from typing import Any
 import goal_rows
 import httpx
 import jsonschema
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from meta_harness import db, remote
 from meta_harness.events import service as event_service
 from meta_harness.events.client import EventClient, new_event
-from meta_harness.planner import talk_api, talk_tools, things
+from meta_harness.planner import store, talk_api, talk_tools, things
 from meta_harness.planner.service import create_app
 from meta_harness.tasks import service as task_service
 from meta_harness.tasks.client import TaskClient
@@ -68,9 +70,9 @@ def _did(events: EventClient, owner: str, asked: dict[str, Any] | None = None) -
     """Writes the file's work, and what happened for one question, as this person's own."""
     work = {**FILE["work"], "events": [*FILE["work"]["events"], *(asked or {}).get("events", [])]}
     told = json.dumps(work)
-    for one in (*work["goals"], *work["tasks"]):
-        # Another person has a goal and a task of the same name, so each has ids of its own.
-        told = told.replace(f'"{one["id"]}"', f'"{one["id"]}-{uuid.uuid4().hex[:8]}"')
+    for each in (*(one["id"] for one in (*work["goals"], *work["tasks"])), *(one["ref"] for one in work["issues"])):
+        # Another person has a goal, a task and an issue of the same name, so each has ids of its own.
+        told = told.replace(f'"{each}"', f'"{each}-{uuid.uuid4().hex[:8]}"')
     work = json.loads(told)
     with db.connect(autocommit=True) as conn:
         for goal in work["goals"]:
@@ -83,12 +85,49 @@ def _did(events: EventClient, owner: str, asked: dict[str, Any] | None = None) -
                 "%(pr_url)s, %(status_changed_at)s)",
                 task,
             )
+        for issue in work["issues"]:
+            told = {key: issue[key] for key in ("task_id", "title")}
+            store.save_link(conn, issue["ref"], issue["goal_id"], "acme/web", issue["state"], [], **told)
+            at = (issue["last_seen_at"], issue["ref"])
+            conn.execute("UPDATE planner.issue_link SET last_seen_at = %s WHERE ref = %s", at)
+        recorded = [
+            *(_reviewed(conn, one) for one in work["reviews"]),
+            *(_updated(conn, one) for one in work["updates"]),
+        ]
     events.append(
         [
             new_event(one["type"], "test", one["payload"], task_id=one.get("task"), time_utc=one["at"])
-            for one in work["events"]
+            for one in (*work["events"], *recorded)
         ]
     )
+
+
+def _reviewed(conn: psycopg.Connection, one: dict[str, Any]) -> dict[str, Any]:
+    """Writes a finished review of a goal's plan or document, each problem it found still open and one that blocks.
+    Returns the event that records it."""
+    findings = [
+        {"id": f"f-{n}", "severity": "blocking", "says": "It names no test.", "status": "open"}
+        for n in range(one["problems"])
+    ]
+    conn.execute(
+        f"INSERT INTO planner.{one['of']}_review (goal_id, version, round, task_id, reviewer, state, findings) "
+        "VALUES (%s, %s, %s, 't-1', 'a:b', 'done', %s)",
+        (one["goal_id"], one["version"], one["round"], Jsonb(findings)),
+    )
+    told = {"state": "done", "findings": one["problems"], "blocking": one["problems"]}
+    payload = {**{key: one[key] for key in ("goal_id", "version", "round")}, **told}
+    return {"type": f"{one['of']}_review_finished", "at": one["at"], "payload": payload}
+
+
+def _updated(conn: psycopg.Connection, one: dict[str, Any]) -> dict[str, Any]:
+    """Writes one of a goal's updates as it was saved. Returns the event that records it."""
+    conn.execute(
+        "INSERT INTO planner.goal_update (goal_id, number, digest, headline, body, created_at) "
+        "VALUES (%(goal_id)s, %(number)s, %(number)s::text, %(headline)s, 'More.', %(at)s)",
+        one,
+    )
+    payload = {"goal_id": one["goal_id"], "number": one["number"], "model": "m", "usd_cost": "0"}
+    return {"type": "goal_update_written", "at": one["at"], "payload": payload}
 
 
 @pytest.fixture
@@ -160,7 +199,7 @@ def test_a_person_is_told_of_no_one_elses_work(ask: Ask, events: EventClient) ->
     """Every read is made as the person who talks, so another person's goal, and what belongs to it, gives nothing."""
     ana, bo = _person(), _person()
     _did(events, ana)
-    kinds = ("", "goal", "plan", "task", "run", "pull_request", "checks", "review")
+    kinds = ("", *things.ROWS)
     looks = [{"tool": "look", "input": {"kind": kind} if kind else {}} for kind in kinds]
     named = {"tool": "look", "input": {"kind": "checks", "of": "Export button"}}
 

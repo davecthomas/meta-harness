@@ -167,7 +167,10 @@ def touching(work: list[outside_work.Piece], system: str) -> Affects:
 FINDERS: list[Callable[[Reader], Awaitable[list[Condition]]]] = [systems]
 EVERYWHERE: list[Callable[[], Awaitable[list[Condition]]]] = [own_systems]
 
-UNSPOKEN = spoken.Unspoken("It says where each page shows a notice. GET /v1/outside answers which systems are down.")
+UNSPOKEN = spoken.Unspoken(
+    "It tells each page which notices to show. GET /v1/outside says which systems are down and what each holds.",
+    answered_by="GET /v1/outside",
+)
 
 
 def _answer(found: list[Condition]) -> dict[str, Any]:

@@ -708,7 +708,9 @@ def create_app(
     @app.get(
         "/health",
         openapi_extra=spoken.route(
-            spoken.Unspoken("Only probes call it, to see that the task service and its database answer.")
+            spoken.Unspoken(
+                "Only probes call it, to see that the task service and its database answer.", never=spoken.Never.PROGRAM
+            )
         ),
     )
     def health() -> dict[str, str]:
@@ -927,7 +929,8 @@ def create_app(
         "/v1/tasks",
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "The Tasks page filters, sorts and pages this list. A spoken request reads one task at a time."
+                "The Tasks page filters, sorts and pages this list. Muxxy says the tasks that changed last, or those at one stage.",
+                answered_by="task",
             )
         ),
     )
@@ -1044,7 +1047,10 @@ def create_app(
     @app.get(
         "/v1/tasks/{task_id}/seed",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It is the text a document fix starts with, too long to read aloud.")
+            spoken.Unspoken(
+                "Only the run service reads it: the text that a document fix's first commit adds.",
+                never=spoken.Never.PROGRAM,
+            )
         ),
     )
     def read_seed(task_id: str, who: Caller = Depends(caller)) -> dict:
@@ -1511,9 +1517,7 @@ def create_app(
     @app.get(
         "/v1/tasks/{task_id}/workflow-change",
         openapi_extra=spoken.route(
-            spoken.Unspoken(
-                "The task's page shows the workflow change with its files and digest, too long to read aloud."
-            )
+            spoken.Unspoken("It returns the whole change to the repo's workflow files.", never=spoken.Never.TOO_LONG)
         ),
     )
     def workflow_change(task_id: str, who: Caller = Depends(caller)) -> dict:

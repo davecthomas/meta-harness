@@ -157,11 +157,12 @@ class Spoken:
 
 
 class Never(enum.Enum):
-    """Why nothing Muxxy says can hold what a closed route holds. These are the only three reasons."""
+    """Why nothing Muxxy says can hold what a closed route holds. These are the only four reasons."""
 
     TOO_LONG = "Its text is too long to say, such as a diff, a file or a terminal. `open` shows it."
     FORM = "It is a form's own data."
     SETTINGS = "It is the person's own settings."
+    PROGRAM = "No page shows it, since only a probe or another program calls it."
 
 
 @dataclass(frozen=True)
@@ -293,7 +294,11 @@ def register(app: FastAPI, service: str) -> None:
 
     @app.get(
         "/v1/spoken",
-        openapi_extra=route(Unspoken("It lists what Muxxy can do by voice, so a spoken request for it has no use.")),
+        openapi_extra=route(
+            Unspoken(
+                "It lists what Muxxy can do by voice, which a conversation reads when it opens.", never=Never.PROGRAM
+            )
+        ),
     )
     def spoken() -> dict[str, Any]:
         found = entries(app, service)

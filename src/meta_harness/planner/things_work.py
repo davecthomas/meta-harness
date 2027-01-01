@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -63,7 +63,7 @@ def _of(what: str, title: str) -> str:
     return f"{what} of {title}" if title else what
 
 
-async def _goal_of(source: Any, goal: str, task: str) -> str:
+async def goal_of(source: Any, goal: str, task: str) -> str:
     """The goal a search is held to: the one named, else the named task's. "" for none."""
     if goal or not task:
         return goal
@@ -96,6 +96,12 @@ def goal_title(row: dict[str, Any]) -> str:
     return store.goal_title(row.get("title"), str(row.get("statement") or ""))
 
 
+def titles_of(source: Any, goal_ids: Iterable[str | None]) -> dict[str, str]:
+    """The titles of these goals, by id. One that was deleted, or that the person may not read, is left out."""
+    ids = sorted({str(each) for each in goal_ids if each})
+    return {str(row["id"]): goal_title(row) for row in goal_rows(source, len(ids), ids=ids)} if ids else {}
+
+
 def goal_thing(row: dict[str, Any]) -> Thing:
     """One goal: that it started, or was created when it has not, at that time, then where it stands now."""
     title, started = goal_title(row), row.get("started_at")
@@ -125,7 +131,7 @@ def _narrowed(which: str) -> dict[str, Any]:
 
 async def goals(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
     """The person's goals by when each started, else when it was created. task: only the task's own goal."""
-    only = await _goal_of(source, goal, task)
+    only = await goal_of(source, goal, task)
     if task and not only:
         return []
     held = {"ids": [only]} if only else {}
@@ -366,18 +372,13 @@ def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
 
 def _goal_titles(source: Any) -> Titles:
     """The titles of the goals some events are about, as the person may read them."""
-
-    def titles(events: list[dict[str, Any]]) -> dict[str, str]:
-        ids = sorted({str(event["payload"]["goal_id"]) for event in events if event["payload"].get("goal_id")})
-        return {str(row["id"]): goal_title(row) for row in goal_rows(source, len(ids), ids=ids)} if ids else {}
-
-    return titles
+    return lambda events: titles_of(source, (event["payload"].get("goal_id") for event in events))
 
 
 async def plans(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
     """The versions of the goals' plans by when each was saved or approved. task: only its goal's. A search held to one
     goal gives it no title, as _task_titles gives a named task none, so nothing is read for one."""
-    only = await _goal_of(source, goal, task)
+    only = await goal_of(source, goal, task)
     if task and not only:
         return []
     titles: Titles = (lambda events: {only: ""}) if only else _goal_titles(source)

@@ -251,7 +251,11 @@ def register_routes(
 
     @app.get(
         PAYER_PATH,
-        openapi_extra=spoken.route(spoken.Unspoken("Only Muxxy's services call this, to learn who pays for a task.")),
+        openapi_extra=spoken.route(
+            spoken.Unspoken(
+                "Only Muxxy's services call this, to learn who pays for a task.", never=spoken.Never.PROGRAM
+            )
+        ),
     )
     async def payer(task_id: str, who: str = Depends(operator)) -> dict:
         """Whose keys pay for a task's runs, for the run service as it asks the gateway for a run's grant:

@@ -189,7 +189,9 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any, tracker: T
     @app.get(
         "/v1/trust/changes/{task_id}",
         openapi_extra=spoken.route(
-            spoken.Unspoken("Only Muxxy's own services ask who wrote a change and who must approve it.")
+            spoken.Unspoken(
+                "Only Muxxy's own services ask who wrote a change and who must approve it.", never=spoken.Never.PROGRAM
+            )
         ),
     )
     async def change_standing(task_id: str, who: str = Depends(operator)) -> dict:

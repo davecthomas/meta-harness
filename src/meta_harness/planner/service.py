@@ -2445,7 +2445,7 @@ def create_app(
     @app.get(
         "/health",
         openapi_extra=spoken.route(
-            spoken.Unspoken("Service probes call it to see the planner is up, and a person has nothing to ask.")
+            spoken.Unspoken("Service probes call it to see that the planner is up.", never=spoken.Never.PROGRAM)
         ),
     )
     def health() -> dict[str, Any]:
@@ -2519,7 +2519,9 @@ def create_app(
     @app.get(
         "/v1/pulls/{task_id}/attempts",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It compares a task's attempts side by side, and the Task page's Attempts tab does that.")
+            spoken.Unspoken(
+                "It compares a task's attempts side by side. Muxxy says how each run ended.", answered_by="run"
+            )
         ),
     )
     async def attempt_compare(task_id: str, who: str = Depends(operator)) -> dict:
@@ -2551,7 +2553,7 @@ def create_app(
     @app.get(
         "/v1/pulls/{task_id}/diff",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It returns a pull request's patches, and the Task page's Changes tab shows them.")
+            spoken.Unspoken("It returns the patch of each file a pull request changes.", never=spoken.Never.TOO_LONG)
         ),
     )
     async def pull_diff(task_id: str, who: str = Depends(operator)) -> dict:
@@ -2604,7 +2606,10 @@ def create_app(
     @app.get(
         "/v1/pulls/{task_id}/checks",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It reads the code host's checks for the Task page, which asks it again as they run.")
+            spoken.Unspoken(
+                "It asks the code host for each check as it runs. Muxxy says how the checks of each commit ended.",
+                answered_by="checks",
+            )
         ),
     )
     async def pull_checks(task_id: str, sha: str | None = Query(None), who: str = Depends(operator)) -> dict:
@@ -2884,7 +2889,9 @@ def create_app(
 
     @app.get(
         "/v1/me/defaults",
-        openapi_extra=spoken.route(spoken.Unspoken("It gives the Settings page the default shown beside each field.")),
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It gives Settings and New goal the default of each field.", never=spoken.Never.FORM)
+        ),
     )
     def my_defaults(who: str = Depends(operator)) -> dict:
         """The sysadmin's defaults for what a user may override, for the Settings page to show beside each
@@ -2930,7 +2937,10 @@ def create_app(
     @app.get(
         "/v1/repos/{owner}/{name}/checks",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It fills the list a sysadmin picks a repo's deploy check from, on the Repos page.")
+            spoken.Unspoken(
+                "It fills the list a sysadmin picks a repo's deploy check from, on the Repos page.",
+                never=spoken.Never.FORM,
+            )
         ),
     )
     async def repo_checks(owner: str, name: str, who: str = Depends(operator)) -> dict:
@@ -3040,7 +3050,10 @@ def create_app(
     @app.get(
         "/v1/trackers/{scheme}/choices/{setting}",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It fills the pick lists for a tracker's settings, on New goal and the Trackers page.")
+            spoken.Unspoken(
+                "It fills the pick lists for a tracker's settings, on New goal and the Trackers page.",
+                never=spoken.Never.FORM,
+            )
         ),
     )
     async def tracker_choices(scheme: str, setting: str, request: Request, who: str = Depends(operator)) -> dict:
@@ -3060,7 +3073,12 @@ def create_app(
         mine = await asyncio.to_thread(assignees.account_of, who, scheme)
         return {"choices": found, "suggested": assignees.suggested(found, who), "mine": mine}
 
-    @app.get("/v1/labels", openapi_extra=spoken.route(spoken.Unspoken("It fills the label pick list on New goal.")))
+    @app.get(
+        "/v1/labels",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("It fills the label pick list on New goal.", never=spoken.Never.FORM)
+        ),
+    )
     async def labels(
         repo: str | None = None,
         tracker: str | None = None,
@@ -3089,9 +3107,7 @@ def create_app(
 
     @app.get(
         "/v1/repos/{owner}/{name}/issues",
-        openapi_extra=spoken.route(
-            spoken.Unspoken("It fills the issue picker on New goal, and a person cannot page through it by voice.")
-        ),
+        openapi_extra=spoken.route(spoken.Unspoken("It fills the issue picker on New goal.", never=spoken.Never.FORM)),
     )
     async def repo_issues(
         owner: str,
@@ -4749,6 +4765,7 @@ def create_app(
             search=lambda text: search(q=text, who=""),
             goal_page=goals_page,
             attempts=lambda task_id: task_attempts.recorded(events, task_id),
+            issues=lambda goal_id: goal_issues(goal_id, ""),
         ),
         clients.scheduler(),
     )

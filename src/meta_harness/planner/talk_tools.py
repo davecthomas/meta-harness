@@ -28,7 +28,7 @@ from meta_harness import ai, clients, errors, owners, passes, shown
 from meta_harness import said as plain_words
 from meta_harness import work as works
 from meta_harness.outbound import findings as plain_lines
-from meta_harness.planner import goal_moves, plan_view, things_work
+from meta_harness.planner import goal_moves, plan_view, things_more, things_work
 from meta_harness.planner import needs as needs_list
 from meta_harness.planner import talk_catalog, talk_form, talk_page, things
 from meta_harness.planner.goal_search import cosine
@@ -74,6 +74,8 @@ class Reads:
     goal_page: Callable[..., dict] | None = None
     # Each run of a task that ended, oldest first, as its page's Attempts tab reads them (task_attempts.recorded).
     attempts: Callable[[str], list[dict]] | None = None
+    # One goal's issues as its Work tab shows them (GET /v1/goals/{goal_id}/issues).
+    issues: Callable[[str], Awaitable[dict]] | None = None
 
 
 @dataclass
@@ -588,7 +590,8 @@ def _look_schema() -> dict[str, Any]:
         "look",
         "The newest things of one kind, finished ones too, each with when it happened. With no kind, what is new: the "
         "last things that happened. Call it for a list, for `what's new`, and for a kind no other tool answers about. "
-        "`more` says whether there are others. To show a thing, give `open` its `page` as the `id`, with its `task` "
+        "`more` says whether there are others. Issues with no goal named are those of the "
+        f"{things_more.GOALS} goals that started last, so say that an older goal may have a newer one. To show a thing, give `open` its `page` as the `id`, with its `task` "
         "when it has one, else its `goal`.",
         kind="The kind of thing, by the words people use for it. Leave it out for what is new. "
         + "; ".join(f"`{row.name}`: {', '.join(row.called)}" for row in rows),

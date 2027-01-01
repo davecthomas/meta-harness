@@ -3640,6 +3640,54 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   with a need and it has left the list, "next" goes on from where that need stood. Every call is answered once:
   a tool that failed, or one the model made up, answers with an error in plain words and the conversation goes
   on.
+- **The kinds of thing** (`planner/things.py`). `ROWS` has one row for each kind of thing a goal's page or a task's
+  page shows, and one for what went live. A row holds the words people use for the kind, where its things are found,
+  the words it can be narrowed by, the kinds that belong to one, and the page that shows one.
+
+  | Kind | One thing is | Found in | Page |
+  |---|---|---|---|
+  | `goal` | A goal | The goal list | The goal |
+  | `plan` | A version of a goal's plan | `plan_saved`, `plan_approved` | The goal's Plan tab |
+  | `plan_review` | A review of one plan version | `plan_review_finished` | The goal's Plan tab |
+  | `document_review` | A review of one version of a goal's document | `document_review_finished` | The goal's Overview tab |
+  | `update` | One of a goal's updates | The saved updates of a goal named, else `goal_update_written` | The goal's Overview tab |
+  | `issue` | One of a goal's issues | The issues its Work tab shows | The goal's Work tab |
+  | `task` | A task | The task list | The task |
+  | `run` | A run of a task that ended | The task's attempts | The task's Attempts tab |
+  | `pull_request` | A task's pull request | `pull_request_created`, `pull_request_merged`, `pull_request_closed` | The task's Changes tab |
+  | `checks` | The checks of one commit | `pull_request_checks`, `merge_checks` | The task's Checks tab |
+  | `review` | One round of a task's review | `pull_request_reviewed` | The task's Reviews tab |
+  | `deploy` | A merge that went live | The `merge_checks` that say `live` | Repos |
+
+  The finders (`planner/things_work.py`, `planner/things_more.py`) give a kind's things newest first, ended ones too,
+  and read as the person asking. For a kind with no list they read the events in the table. An update, a plan review
+  and a document review say what their saved row says, as their page does, so no answer here asks a model.
+
+  `look` gives up to eight things of a kind and says whether there are more. It also says so when a search stopped
+  before it had looked everywhere. With no goal named, `issue` reads the five goals that started last. A search of
+  events stops after five pages: of nine events each for `plan_review`, `document_review` and `update`, and of 200
+  merge records for `deploy`. With no kind, `look` gives what is new: the Overview's activity, however old.
+
+  The `goal`, `plan` and `task` tools add what the page shows beside their own answer (`things.card`): when it
+  happened, the newest things of each kind that belongs to it, and the page of each.
+
+  `tests/planner/talk_questions.json` holds real questions, each with the call that answers it and a fact the answer
+  must hold. The test runs each call with no model, and fails a kind that has no question.
+- **Most recent.** In place of a name, `most recent` is the newest one, ended or not, for a question and a change
+  alike: the goal that started last, or was created last when it has not started, and the task whose status changed
+  last. `most recent started` is the one that started last, and `most recent created` the one created last.
+- **A question Muxxy cannot answer.** The skill has Muxxy call `find` before it says so. A `find` that finds nothing
+  ends its line as `missed` (What Muxxy understood, below), so the log shows how often Muxxy had no answer.
+  It keeps no words of the question.
+- **A route closed to voice** is `spoken.Unspoken` (`spoken.py`). A GET of the planner or the task service also says
+  one of two things:
+
+  - `answered_by`: the kind, or the route open to voice, that says what it holds. The kind `task` answers for the task list.
+  - `never`: why nothing Muxxy says can hold it. `spoken.Never` has the four reasons: its text is too long to say, it
+    is a form's own data, it is the person's own settings, or only a probe or another program calls it.
+
+  That a page shows it is no reason. `tests/test_spoken_routes.py` fails a closed GET that says neither, unless it is
+  on the test's list of those still to move, which only gets shorter.
 - **Which goal or task.** A tool takes a name: the title, or the words the person used. One whose title is the
   name is it; else the only one the palette's search finds for the name. When several fit, the answer holds
   their titles (`which`) and Muxxy asks which. With no name a tool answers about the one the conversation is on:

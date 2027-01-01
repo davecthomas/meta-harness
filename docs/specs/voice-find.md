@@ -181,10 +181,10 @@ as the person, reaches what the console's `run` tool does not, and it meets ever
   the tool schema lists them:
   - `most recent started`: the person's goal, or task, that started last;
   - `most recent created`: the one created last, started or not;
-  - `most recent`: the one that started last, else the one created last.
+  - `most recent`: the goal that started last, else the one created last, or the task whose status changed last.
 
   Each picks from all of them, finished or not. A change the one found cannot take says why
-  (`docs/specs/voice-says-what-the-console-shows.md`).
+  (`docs/technical-design.md`, "Talk with Muxxy").
 
   `talk_tools.meant` reads them from the person's own goals or tasks, as the goal list and the task list serve
   them. The question before a change reads back the title it found, so a person hears which goal Muxxy means.
