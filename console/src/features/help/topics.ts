@@ -676,6 +676,7 @@ export const TOPICS: Topic[] = [
           ["Cost per task, pull request and goal", "The median and average of each."],
         ],
       },
+      { kind: "text", text: "The arrow on each number shows whether it is rising or falling, and how fast. Green means it is getting better." },
     ],
   },
   {

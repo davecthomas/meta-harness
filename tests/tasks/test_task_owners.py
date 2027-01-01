@@ -115,6 +115,31 @@ def test_performance_adds_up_only_the_runs_of_the_users_own_tasks(api, events): 
     assert api.get("/v1/performance?days=1", headers=_as(SERVICE_KEY)).json()["tasks"] >= 1
 
 
+def test_the_performance_rates_are_of_the_users_own_tasks_only(api, events):  # noqa: F811
+    from datetime import UTC, datetime, timedelta
+
+    ana, bo = _user("ana"), _user("bo")
+    today = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0)
+    for n, (days_ago, usd) in enumerate(((3, "2.00"), (1, "4.00")), 1):
+        task, ended = _made(api, ana), today - timedelta(days=days_ago)
+        for step, (kind, payload, at) in enumerate(
+            (
+                ("run_prompt", {"run_id": f"r{n}", "kind": "task"}, ended - timedelta(hours=1)),
+                ("attempt_finished", {"tier": "standard", "spent_usd": usd}, ended),
+            )
+        ):
+            at_utc = at.isoformat()
+            events.emit(kind, payload, task_id=task["id"], run_id=f"r{n}", position=2 * n + step, time_utc=at_utc)
+    span = f"from={(today - timedelta(days=6)).date().isoformat()}&to={today.date().isoformat()}"
+
+    hers = api.get(f"/v1/performance?{span}", headers=_for(ana)).json()["rates"]
+    his = api.get(f"/v1/performance?{span}", headers=_for(bo)).json()["rates"]
+
+    # $2 three days ago and $4 yesterday: rising $1 a day for her, and no trend for him, who has no tasks.
+    assert hers["cost_per_task"] == 1.0
+    assert set(his.values()) == {None}
+
+
 def test_a_service_calling_for_a_user_gets_that_users_tasks_only(api):  # noqa: F811
     """The planner calls the task service inside a user's request: search, activity, a pull request's routes.
     It names the user it calls for, and the answer is theirs alone. With no name it read every user's."""

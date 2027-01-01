@@ -54,7 +54,9 @@ test("pressing a big figure shows it over the days in view, with its median, the
 test("a share is charted as a share, with no median, and a figure opens from the keyboard too", async () => {
   show();
   const card = await screen.findByRole("button", { name: "Merged on the first try: show it over time" });
-  fireEvent.keyDown(card, { key: "Enter" });
+  // A real button, which Enter and Space press.
+  expect(card.tagName).toBe("BUTTON");
+  fireEvent.click(card);
   const dialog = await screen.findByTestId("metric-dialog");
   const chart = await within(dialog).findByTestId("metric-chart");
   expect(chart.querySelector('path[data-series="median"]')).toBeNull();

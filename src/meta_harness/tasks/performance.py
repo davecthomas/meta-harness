@@ -22,6 +22,9 @@ there on the first try, with one run and no fix.
 The average is that ratio over the range's tasks. The median is the middle task's own Σ(D × H), among the tasks
 that merged. Spend on tasks that did not merge is the wasted spend. Nothing is stored: it is read from the
 events each time (tasks/reviewers.py reads them the same way).
+
+Each big figure also has a rate: how fast it moves per day or week, the slope of the trend line its chart draws
+(series). The rank on the leaderboard has one too, from each bucket's place on the board (rates).
 """
 
 from collections import defaultdict
@@ -30,6 +33,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from statistics import median
 from typing import Any
+
+from meta_harness.tasks import leaderboard
 
 # The events a run is paired from (run_spans): it starts at its run_prompt and ends at its attempt_finished.
 RUN_EVENT_TYPES = ("run_prompt", "attempt_finished")
@@ -282,10 +287,12 @@ def series(
     until: datetime,
     types: dict[str, str] | None = None,
     bucket: str = "day",
+    tasks_found: dict[str, dict] | None = None,
 ) -> dict:
     """Each big Performance figure over [since, until), a day or a week at a time: for each bucket its average,
     median and count (the share and its count for the first-try figure), with the figure over the whole range
     and a trend line through the buckets' values. A bucket with no task has no value: it is a gap, not a zero.
+    tasks_found: per_task(events) when the caller worked it out already.
 
     Raises:
         ValueError: bucket is not day or week.
@@ -293,7 +300,7 @@ def series(
     if bucket not in BUCKETS:
         raise ValueError(f"bucket {bucket!r} is not one of {', '.join(BUCKETS)}")
     step = timedelta(days=BUCKETS[bucket])
-    found = per_task(events)
+    found = tasks_found if tasks_found is not None else per_task(events)
     starts: list[datetime] = []
     at = since
     while at < until:
@@ -316,3 +323,55 @@ def series(
             }
         metrics[name]["trend"] = trend(values)
     return {"bucket": bucket, "buckets": [start.date().isoformat() for start in starts], "metrics": metrics}
+
+
+def rates(
+    events: list[dict],
+    goals: dict[str, str | None],
+    since: datetime,
+    until: datetime,
+    types: dict[str, str] | None = None,
+    bucket: str = "day",
+    tasks_found: dict[str, dict] | None = None,
+) -> dict[str, float | None]:
+    """How fast each big figure moves per bucket, positive when it rises: the slope of the trend line its chart
+    draws (series), so a figure's rate and its chart always agree. `rank` is the places on the leaderboard gained
+    per bucket, from each bucket's average dollar-hours placed on the board, so a move toward first place is
+    positive. None for a figure with no trend, such as one with a value in fewer than two buckets.
+
+    Raises:
+        ValueError: bucket is not day or week.
+    """
+    charted = series(events, goals, since, until, types, bucket, tasks_found)["metrics"]
+    found: dict[str, float | None] = {
+        name: metric["trend"]["slope"] if metric["trend"] else None for name, metric in charted.items()
+    }
+    places: list[float | None] = []
+    for value in charted["dollar_hours_per_completed_task"]["average"]:
+        place = leaderboard.board(value)["rank"] if value is not None else None
+        places.append(float(place) if place is not None else None)
+    line = trend(places)
+    # A lower place is a better one: a falling place is places gained.
+    found["rank"] = 0.0 - line["slope"] if line else None
+    return found
+
+
+def with_rates(
+    events: list[dict],
+    goals: dict[str, str | None],
+    since: datetime,
+    until: datetime,
+    types: dict[str, str] | None = None,
+    bucket: str = "day",
+) -> dict:
+    """The Performance page's numbers (summary) with how fast each moves (rates), worked out from one reading of
+    the events, so the numbers and their rates are of the same tasks.
+
+    Raises:
+        ValueError: bucket is not day or week.
+    """
+    found = per_task(events)
+    return {
+        **summary(events, goals, since, until, types, found),
+        "rates": rates(events, goals, since, until, types, bucket, found),
+    }

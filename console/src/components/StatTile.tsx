@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Card, Group, Text } from "@mantine/core";
+import { Card, Group, Text, UnstyledButton } from "@mantine/core";
 import { IconArrowRight, IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { money } from "../display";
 import { LabelTip } from "./ui";
@@ -33,12 +33,23 @@ export function Rate({ value, per, show = money, good = "down" }: Heading) {
   );
 }
 
+// A value drawn with a caption under it, such as a median beside an average.
+export interface Captioned {
+  value: ReactNode;
+  caption: string;
+}
+
+// A value as a screen reader hears it in the tile's name: words and numbers as they are, and anything else as loading.
+const spoken = (value: ReactNode): string => (typeof value === "string" || typeof value === "number" ? String(value) : "loading");
+
 // One number a page leads with: its label, the value, where it is heading, and a note or a link where there is one.
 // Every page's tiles are this one, in a StatGrid, so a value is never cut off: the grid gives each tile room for its
 // value and wraps to another row before it squeezes one, and a value too long for its tile breaks onto a second line.
 export function StatTile(props: {
   label: string;
-  value: ReactNode;
+  // The value, or values: two or more side by side, each with its caption, such as a median and an average.
+  value?: ReactNode;
+  values?: Captioned[];
   // Where a value counted over days is heading, on a line of its own under the value. A count of right now has none.
   rate?: Heading;
   // A caption under the value. One that explains why there is no value (explains) is set larger.
@@ -46,23 +57,53 @@ export function StatTile(props: {
   explains?: boolean;
   // The value is drawn as one that needs attention.
   alert?: boolean;
-  // Where the whole tile goes, or what pressing it does, and the words that say so.
+  // Where the whole tile goes, or what pressing it does, and the words that say so: link shows them, and action says
+  // them to a screen reader alone, for a tile with no link.
   to?: string;
   onClick?: () => void;
   link?: string;
-  // What the value means or how it is worked out, shown by an "i" beside the label. A tile with `to` or `onClick`
-  // is a button itself, so it takes no info.
+  action?: string;
+  // What the value means or how it is worked out, shown by an "i" beside the label. A tile with `to` is a link
+  // itself, so it takes no info. Pressing the "i" of a tile with `onClick` shows the info and does not press the tile.
   info?: string;
+  "data-testid"?: string;
 }) {
+  const shown = props.values ? props.values.map((one) => `${spoken(one.value)} ${one.caption}`).join(", ") : spoken(props.value);
+  const said = props.action ? `${props.label}: ${props.action}` : `${props.label}: ${shown}. ${props.link ?? ""}`;
+  // A tile that is pressed is a card whose label is a button that covers the whole card (mh-card-link in styles.css).
+  // Its "i" sits beside that button and above it: a button cannot hold another. A press of the "i", with the pointer
+  // or the keyboard, is the "i"'s alone.
+  const label =
+    props.onClick && !props.to ? (
+      <UnstyledButton className="mh-card-link-target" onClick={props.onClick} aria-label={said} style={{ font: "inherit", textTransform: "inherit", color: "inherit" }}>
+        {props.label}
+      </UnstyledButton>
+    ) : (
+      props.label
+    );
+  const number = (value: ReactNode) => (
+    <Text fz={28} fw={650} lh={1.1} c={props.alert ? "red" : undefined} style={{ fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere", minWidth: 0 }}>
+      {value ?? "–"}
+    </Text>
+  );
   const body = (
     <>
       <Text size="xs" c="dimmed" tt="uppercase" fw={600} component="div">
-        {props.info && !props.to && !props.onClick ? <LabelTip label={props.label} info={props.info} named={`About ${props.label}`} /> : props.label}
+        {props.info && !props.to ? <LabelTip label={label} info={props.info} named={`About ${props.label}`} /> : label}
       </Text>
       <Group justify="space-between" align="flex-end" mt={6} wrap="wrap" gap="xs">
-        <Text fz={28} fw={650} lh={1.1} c={props.alert ? "red" : undefined} style={{ fontVariantNumeric: "tabular-nums", overflowWrap: "anywhere", minWidth: 0 }}>
-          {props.value ?? "–"}
-        </Text>
+        {props.values ? (
+          <Group gap="lg" align="flex-end" wrap="wrap">
+            {props.values.map((one) => (
+              <div key={one.caption} style={{ minWidth: 0 }}>
+                {number(one.value)}
+                <Text size="xs" c="dimmed">{one.caption}</Text>
+              </div>
+            ))}
+          </Group>
+        ) : (
+          number(props.value)
+        )}
         {props.link && <Text size="sm" c="var(--mantine-color-anchor)">{props.link}</Text>}
       </Group>
       {(props.rate || props.note) && (
@@ -73,11 +114,11 @@ export function StatTile(props: {
       )}
     </>
   );
-  const said = `${props.label}: ${typeof props.value === "string" || typeof props.value === "number" ? props.value : "loading"}. ${props.link ?? ""}`;
   const style = { cursor: "pointer", textDecoration: "none", color: "inherit", textAlign: "left" as const };
-  if (props.to) return <Card withBorder padding="lg" component={Link} to={props.to} style={style} aria-label={said}>{body}</Card>;
-  if (props.onClick) return <Card withBorder padding="lg" component="button" type="button" onClick={props.onClick} style={style} aria-label={said}>{body}</Card>;
-  return <Card withBorder padding="lg">{body}</Card>;
+  const testid = props["data-testid"];
+  if (props.to) return <Card withBorder padding="lg" component={Link} to={props.to} style={style} aria-label={said} data-testid={testid}>{body}</Card>;
+  if (props.onClick) return <Card withBorder padding="lg" className="mh-card-link mh-choice" data-testid={testid}>{body}</Card>;
+  return <Card withBorder padding="lg" data-testid={testid}>{body}</Card>;
 }
 
 // The row of tiles: as many across as fit at `least` wide each, so seven tiles on a narrow page become two rows

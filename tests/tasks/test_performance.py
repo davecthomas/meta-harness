@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from meta_harness.tasks import performance
+from meta_harness.tasks import leaderboard, performance
 
 NOW = datetime(2026, 11, 24, 12, tzinfo=timezone.utc)
 
@@ -129,6 +129,66 @@ def test_a_trend_needs_two_values_and_a_week_bucket_groups_seven_days():
         assert "hour" in str(err)
     else:
         raise AssertionError("an hour bucket is refused")
+
+
+def _on_days(*days: tuple[float, str, float]) -> list[dict]:
+    """A merged task for each (days ago, dollars, hours it ran), its run ending that many days before NOW."""
+    specs: list[tuple] = []
+    for n, (ago, usd, hours) in enumerate(days, 1):
+        task, ended = f"t-{n}", ago * 24
+        specs += _run(task, f"r-{n}", "standard", usd, ended + hours, ended)
+        specs.append((task, None, "pull_request_merged", {"pr_url": f"u{n}", "head_sha": "a"}, ended))
+    return _events(*specs)
+
+
+def test_each_figures_rate_is_the_slope_of_its_charts_trend_line_by_day_and_by_week():
+    """The rate on each big number and the trend line in its chart are one line, so they never disagree."""
+    recorded = _on_days((20, "2.00", 1), (13, "4.00", 1), (6, "9.00", 2), (1, "3.00", 0.5))
+    goals = {"t-1": "g-1", "t-2": "g-1", "t-3": "g-2", "t-4": "g-3"}
+    since, until = datetime(2026, 11, 1, tzinfo=timezone.utc), datetime(2026, 11, 25, tzinfo=timezone.utc)
+
+    for bucket in ("day", "week"):
+        charted = performance.series(recorded, goals, since, until, {}, bucket)["metrics"]
+        found = performance.rates(recorded, goals, since, until, {}, bucket)
+
+        assert set(found) == {*performance.CHARTED, "rank"}
+        for name in performance.CHARTED:
+            assert found[name] == charted[name]["trend"]["slope"], (bucket, name)
+            assert found[name] is not None, (bucket, name)
+
+
+def test_the_numbers_and_their_rates_come_from_one_reading_of_the_events():
+    recorded = _on_days((3, "2.00", 1), (1, "4.00", 1))
+    since = NOW - timedelta(days=7)
+
+    found = performance.with_rates(recorded, {}, since, NOW, {}, "day")
+
+    assert {k: v for k, v in found.items() if k != "rates"} == performance.summary(recorded, {}, since, NOW, {})
+    assert found["rates"] == performance.rates(recorded, {}, since, NOW, {}, "day")
+    # $2 three days ago and $4 yesterday: rising $1 a day.
+    assert found["rates"]["cost_per_task"] == 1.0
+
+
+def test_with_tasks_on_one_day_no_figure_has_a_rate():
+    recorded = _on_days((1, "2.00", 1), (1, "4.00", 1))
+
+    found = performance.rates(recorded, {}, NOW - timedelta(days=7), NOW, {}, "day")
+
+    assert found == dict.fromkeys([*performance.CHARTED, "rank"])
+
+
+def test_the_rank_rate_is_places_gained_each_day_toward_first_place(monkeypatch):
+    """Each day's average is placed on the board. A move from third place to first is a rise."""
+    rows = [{"harness": h, "model": "m", "dollar_hours_per_successful_task": v} for h, v in (("a", 1.0), ("b", 5.0))]
+    monkeypatch.setattr(leaderboard, "measured", lambda path=None: {"ranking": rows})
+    # Each task merged with no checks recorded, so it is half a success. 20 dollar-hours a success (third), then 4
+    # (second), then 0.5 (first): two places gained in two days.
+    recorded = _on_days((3, "10.00", 1), (2, "2.00", 1), (1, "0.50", 0.5))
+
+    found = performance.rates(recorded, {}, NOW - timedelta(days=4), NOW, {}, "day")
+
+    assert found["rank"] == 1.0
+    assert found["dollar_hours_per_completed_task"] < 0
 
 
 def test_the_first_record_is_the_date_of_the_earliest_event():
