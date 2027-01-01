@@ -67,10 +67,15 @@ def world(migrated, registry, monkeypatch):  # noqa: F811
         yield client, asking, events, tasks
 
 
-def _talk(client: TestClient, asking: list[Asking], calls: list[tuple[str, dict]]) -> list[tuple[dict, bool]]:
-    """One conversation whose model makes these calls: each tool's answer, with whether it was an error."""
+def _talk(
+    client: TestClient, asking: list[Asking], calls: list[tuple[str, dict]], headers: dict[str, str] = OPERATOR
+) -> list[tuple[dict, bool]]:
+    """One conversation whose model makes these calls: each tool's answer, with whether it was an error. headers: who
+    holds it."""
     asking.append(Asking(calls))
-    with client.websocket_connect("/v1/me/talk", headers=OPERATOR) as ws:
+    with client.websocket_connect("/v1/me/talk", headers=headers) as ws:
+        # A console sends its pages first. One that sends none is waited for.
+        ws.send_json({"type": "pages", "pages": []})
         assert [ws.receive_json()["type"] for _ in range(2)] == ["started", "suggest"]
         ws.send_json({"type": "text", "text": "How is it going?"})
         said: list[str] = []

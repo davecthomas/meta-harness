@@ -82,7 +82,7 @@ def _item(*line: str | dict, context: tuple = ()) -> dict:
 @pytest.fixture
 def news(monkeypatch) -> News:
     told = News(_item("Task ", TASK, " finished.", context=(" · ", GOAL)))
-    monkeypatch.setattr(overview_activity, "latest", told, raising=False)
+    monkeypatch.setattr(overview_activity, "latest", told)
     return told
 
 
@@ -229,6 +229,18 @@ def test_open_takes_a_task_found_by_look_by_its_own_name(talking, checks):
     one = asyncio.run(talk_tools.look(talking, {"kind": "task"}))["things"][0]
     _open(talking, screen, id=one["page"], task=one["task"])
     assert [sent["address"] for _, sent in screen.frames] == ["/tasks/t-3"]
+
+
+async def test_a_thing_held_to_one_goal_or_task_has_its_title_and_so_its_page(talking, checks, monkeypatch):
+    """A finder gives no title of what whoever asked named, and `open` needs one."""
+    checks.found = [_check(1, task="")]
+    [one] = (await talk_tools.look(talking, {"kind": "checks", "of": "fix the test"}))["things"]
+    assert (one["task"], one["page"]) == ("Fix the test", "task.spend")
+    # A task's words stand for its goal here, so the title is the goal's.
+    monkeypatch.setitem(things.ROWS, "plan", things.Row("plan", ("plan",), checks, page="goal"))
+    checks.found = [{"id": "p-1", "name": "Version 1 of the plan", "says": "It was saved.", "at": AT}]
+    [one] = (await talk_tools.look(talking, {"kind": "plan", "of": "fix the test"}))["things"]
+    assert (one["goal"], one["page"]) == ("Export button", "goal")
 
 
 @pytest.mark.parametrize(

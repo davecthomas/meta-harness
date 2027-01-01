@@ -9,7 +9,7 @@ import talk_lists
 
 from meta_harness import display, said
 from meta_harness.events import types
-from meta_harness.planner import goal_types, talk_tools, things, things_work
+from meta_harness.planner import goal_types, membership, talk_tools, things, things_work
 
 PULL = "https://github.com/acme/web/pull/{}"
 GOALS = [
@@ -174,6 +174,22 @@ async def test_a_kind_is_narrowed_by_each_word_its_row_names(kind, which, names)
     assert which in things.ROWS[kind].narrows
     found = await things.look(_source(*TOLD), kind, which=which, most=8)
     assert [one["name"] for one in found["things"]] == names
+
+
+async def test_a_search_held_to_one_goal_or_task_gives_its_own_alone(monkeypatch):
+    source = _source(*TOLD)
+    assert [one["name"] for one in await things_work.goals(source, task="t-1", most=8)] == ["Export button"]
+    assert await things_work.goals(source, goal="g-2", which="open", most=8) == []
+    assert [one["name"] for one in await things_work.tasks(source, task="t-3", most=8)] == ["Task 3"]
+    assert await things_work.tasks(source, task="t-3", which="done", most=8) == []
+    # A task whose issue left the goal is passed over, and the next one is given in its place.
+    monkeypatch.setattr(membership, "gone", lambda tasks: {"t-2"})
+    assert [one["name"] for one in await things_work.tasks(source, goal="g-2", most=1)] == ["Task 3"]
+
+
+def test_several_of_a_kind_are_said_in_the_plural():
+    assert [row.many for row in things.ROWS.values()][:7] == [
+        "goals", "plans", "tasks", "runs", "pull requests", "checks", "reviews of a pull request"]  # fmt: skip
 
 
 def test_a_goal_is_narrowed_by_every_type_there_is():
