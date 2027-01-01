@@ -1,0 +1,17 @@
+/* The menu a model is picked from (ModelMenu.tsx). Closed, it is two lines tall: the model's name and its price under
+   it. Open, each option has the model's name on the left and its price on the right. The selectors name two classes,
+   so they win over Mantine's own whichever file loads last. */
+.mh-model-menu .mantine-InputBase-input { height: auto; padding-block: 8px; text-align: left; line-height: 1.35; }
+.mh-model-menu-line { display: flex; align-items: center; justify-content: space-between; gap: var(--mantine-spacing-md); min-width: 0; }
+.mh-model-menu-shown { display: flex; flex-direction: column; min-width: 0; }
+.mh-model-menu-name { font-weight: 600; overflow-wrap: anywhere; }
+.mh-model-menu-detail { color: var(--mantine-color-dimmed); }
+.mh-model-menu-line > .mh-model-menu-detail { flex: none; white-space: nowrap; }
+.mh-model-menu-marks { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+/* The option picked now is filled when the list opens, as the option the keys are on is. Once the keys are on another
+   option, that one alone is filled. A filled option's price takes the option's own text color. */
+.mh-model-menu-options:not(:has([data-combobox-selected])) [data-combobox-active] { background-color: var(--mantine-primary-color-filled); color: var(--mantine-color-white); }
+.mh-model-menu-options [data-combobox-selected] .mh-model-menu-detail,
+.mh-model-menu-options:not(:has([data-combobox-selected])) [data-combobox-active] .mh-model-menu-detail { color: inherit; }
+/* The option for no model of one's own stands apart from the models under it. */
+.mh-model-menu-options .mh-model-menu-models { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--mantine-color-default-border); }

@@ -162,8 +162,9 @@ def pinned_all(pin: str) -> list[Candidate]:
 
 def router(models: dict[str, list[str]] | None = None) -> AiRouteClassifier:
     """The classify-only ai-api-unified router: over the active tiers version, or models.json's `router`.
-    models: a user's own candidates for a tier, by tier name, in place of the sysadmin's (overrides.py). They
-    apply where the tiers are read from the database, which is every deployment with users."""
+    models: a user's own coding models as saved, by tier name: each pick is tried before the sysadmin's list for its
+    tier (overrides.tiers). They apply where the tiers are read from the database, which is every deployment with
+    users."""
     if _from_database():
         from meta_harness import overrides
         from meta_harness.config import store
@@ -235,8 +236,8 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
         if tier:
             raise ValueError(
                 f"no model for a {tier} task can run with the goal's owner's keys: its models need a key for "
-                f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick other coding models for {tier} "
-                "tasks under Planner, spend limits and models"
+                f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick a model for {tier} tasks "
+                "under Coding models"
             )
         raise ValueError(
             "no model for this task can run with the goal's owner's keys. Its models need a key for "
@@ -246,7 +247,7 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
 
 
 def runs_on(tier: str, email: str) -> bool:
-    """Whether the keys that pay for this user's work can run a model of the tier, with the user's own models for it."""
+    """Whether the keys that pay for this user's work can run a model of the tier, their own pick for it included."""
     from meta_harness import overrides
 
     models = overrides.tier_models(overrides.tiers(_router_document(), overrides.of(email))).get(tier) or []

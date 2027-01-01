@@ -6,8 +6,8 @@ import { api, ApiError, type ModelReplacement } from "../../api";
 import { useAction, type Run } from "../../action";
 import { ActionButton } from "../../components/ActionButton";
 import { SectionTitle } from "../../components/ui";
-import { number } from "../../display";
-import { modelLabelWithPrice, price, stops } from "./catalog";
+import { modelPrice, number } from "../../display";
+import { modelLabelWithPrice, stops } from "./catalog";
 import { Reasons } from "./ConfigViews";
 import { hasDescription, ModelDescription } from "./ModelDescription";
 import { ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
@@ -68,8 +68,8 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
         </div>
         <div className="replacement-price">
           <span className="model-column">Price per 1M tokens</span>
-          <Text size="sm" c="dimmed">{price(model)}</Text>
-          {next && <Text size="sm" fw={600}>→ {price(next)}</Text>}
+          <Text size="sm" c="dimmed">{modelPrice(model)}</Text>
+          {next && <Text size="sm" fw={600}>→ {modelPrice(next)}</Text>}
         </div>
       </div>
       {jobs.includes(jobName("similar_goals")) && <Notice tone="warning" mx="sm" mb="sm">{EMBEDDING_WARNING}</Notice>}
