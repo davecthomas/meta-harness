@@ -153,7 +153,7 @@ def create_app(
         # Each turn waits for this copy to lead (passes.on).
         started: list[asyncio.Task[Any]] = []
         if follow:
-            started += following.start("scheduler", admission.events, admission.events)
+            started.append(following.start("scheduler", admission.events))
             started.append(
                 passes.on(
                     "server look",

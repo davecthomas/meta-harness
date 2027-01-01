@@ -68,9 +68,9 @@ def follows(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def turn() -> None:
         return None
 
-    def start(service: str, *_: Any) -> list[asyncio.Task[Any]]:
+    def start(service: str, *_: Any) -> asyncio.Task[Any]:
         services.append(service)
-        return [passes.every(passes.FOLLOWING, 3600, turn, everywhere=True, why="A test's own.")]
+        return passes.every(passes.FOLLOWING, 3600, turn, everywhere=True, why="A test's own.")
 
     monkeypatch.setattr(following, "start", start)
     return services
