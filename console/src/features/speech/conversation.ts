@@ -1,6 +1,7 @@
 import { NotSent, unsent, type Failure } from "../../action";
 import type { Ticket } from "../../api";
 import { KINDS, refused, retries, waitBefore, type Change } from "../../client";
+import { viewerZone } from "../../display";
 import { errorMore, errorText } from "../../errorText";
 import { holds, stateOf, type Filled, type SpokenForm } from "./form";
 import type { PageEntry } from "./pages";
@@ -11,8 +12,8 @@ import type { PageEntry } from "./pages";
 // the console can do for the person (Can).
 //
 // What goes over the socket is the planner's contract (src/meta_harness/planner/talk.py). The console sends the
-// ticket first and the pages it can open second, then sound as bytes the whole time, `text` for a suggestion or
-// an answer pressed, `page` when the open page or its tab changes, `form` when the form on it changes and null once it has none,
+// ticket first and the pages it can open with the viewer's time zone second, then sound as bytes the whole time, `text`
+// for a suggestion or an answer pressed, `page` when the open page or its tab changes, `form` when the form on it changes and null once it has none,
 // `opened` for each page it was told to open, `filled` for each form it was told to fill in and `end`. It sends no
 // `commands` frame: Muxxy reaches routes and pages without one. The planner sends `started`, the words of both sides,
 // whose turn it is, what to say next, Muxxy's voice as bytes, `understood` for what it took each thing said to mean,
@@ -253,9 +254,10 @@ export function converse(parts: Parts): Conversation {
     show({ state: "ended", you: false, asked: null, say: [], ...why });
   }
 
-  // Tells Muxxy the pages the console can open for the person. It goes before anything but the ticket.
+  // Tells Muxxy the pages the console can open for the person, and the time zone the console writes times in, so Muxxy
+  // says a time as the page shows it. It goes before anything but the ticket.
   function tellPages(): void {
-    socket?.send(JSON.stringify({ type: "pages", pages: can.pages }));
+    socket?.send(JSON.stringify({ type: "pages", pages: can.pages, zone: viewerZone() }));
   }
 
   // The form as a frame holds it, with its version, or null when the open page has none.
