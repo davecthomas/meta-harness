@@ -9,7 +9,7 @@ import talk_lists
 
 from meta_harness import display, said
 from meta_harness.events import types
-from meta_harness.planner import goal_types, membership, talk_tools, things, things_work
+from meta_harness.planner import goal_types, membership, review_run, talk_tools, things, things_work, updates
 
 PULL = "https://github.com/acme/web/pull/{}"
 GOALS = [
@@ -25,7 +25,7 @@ GOALS = [
 
 
 def _task(n: int, status: str, changed: str, **also: object) -> dict:
-    return {"id": f"t-{n}", "title": f"Task {n}", "status": status, "goal_id": "g-2", "pr_url": None,
+    return {"id": f"t-{n}", "title": f"Task {n}", "status": status, "goal_id": "g-2", "pr_url": None, "repo": "acme/web",
             "created_at": "2026-12-01T00:00:00+00:00", "updated_at": "2026-12-31T00:00:00+00:00",
             "status_changed_at": changed, **also}  # fmt: skip
 
@@ -99,6 +99,15 @@ def _review(n: int, at: str, round_no: int, verdict: str, findings: int = 0) -> 
         "round": round_no, "verdict": verdict, "reviewer": "r", "head_sha": "a", "findings": findings}  # fmt: skip
 
 
+def _goal_review(noun: str, at: str, goal: str, version: int | str, round_no: int = 1) -> tuple:
+    return f"{noun}_review_finished", "", at, {
+        "goal_id": goal, "version": version, "round": round_no, "state": "done", "findings": 0, "blocking": 0}  # fmt: skip
+
+
+def _update(at: str, goal: str, number: int) -> tuple:
+    return "goal_update_written", "", at, {"goal_id": goal, "number": number, "model": "m", "usd_cost": "0"}
+
+
 TOLD = (
     ("plan_saved", "", "03T10:00", {"goal_id": "g-2", "version": 1, "source": "planned", "drafts": 2}),
     ("plan_saved", "", "03T11:00", {"goal_id": "g-2", "version": 2, "source": "edited", "drafts": 3}),
@@ -111,8 +120,25 @@ TOLD = (
     _review(2, "06T10:40", 2, "clean"),
     _pull("pull_request_created", 1, "06T11:00", created_at="2026-12-06T11:00:00+00:00"),
     _pull("pull_request_merged", 2, "07T22:00", repo="acme/web"),
-    ("merge_checks", "t-2", "07T22:50", {"merge_sha": "m1", "state": "passed"}),
+    ("merge_checks", "t-2", "07T22:50", {"merge_sha": "m1", "state": "passed", "deploy_check": "Deploy", "live": True}),
+    # It went live while another check still ran, so its checks have no outcome yet.
+    ("merge_checks", "t-1", "07T23:10", {"merge_sha": "m2", "state": "pending", "deploy_check": "D", "live": True}),
+    _goal_review("plan", "03T10:30", "g-2", 1),
+    _goal_review("plan", "05T10:30", "g-1", 1),
+    _goal_review("document", "01T10:30", "g-1", "v1"),
+    _goal_review("document", "03T10:30", "g-2", "v1", 2),
+    _update("04T09:00", "g-1", 1),
+    _update("04T10:00", "g-2", 1),
+    _update("05T10:00", "g-2", 2),
 )
+ISSUES = {
+    "g-1": [{"ref": "jira:VL-1", "title": "Cache the build", "says": "Running now.", "task_id": "t-1",
+             "changed_at": "2026-12-05T10:00:00+00:00"}],
+    "g-2": [{"ref": "jira:VL-2", "title": "Add the button", "says": "Done.", "task_id": "t-2",
+             "changed_at": "2026-12-07T22:57:00+00:00"},
+            {"ref": "jira:VL-3", "title": "", "says": "Not picked up.", "task_id": None,
+             "changed_at": "2026-12-03T10:00:00+00:00"}],
+}  # fmt: skip
 RUNS = {
     "t-2": [
         {"attempt": 1, "run_id": "r-1", "decision": "next_candidate", "why": "Its sandbox stopped.",
@@ -123,6 +149,10 @@ RUNS = {
 }  # fmt: skip
 
 
+async def _issues(goal_id: str) -> dict:
+    return {"issues": [dict(row) for row in ISSUES.get(goal_id, [])]}
+
+
 def _source(*told: tuple, tasks: Tasks | None = None, zone: str = "UTC") -> talk_tools.Session:
     reads = talk_tools.Reads(
         goals=lambda: [dict(goal) for goal in GOALS if goal["status"] != "met"],
@@ -131,10 +161,29 @@ def _source(*told: tuple, tasks: Tasks | None = None, zone: str = "UTC") -> talk
         search=lambda text: {},
         goal_page=talk_lists.goal_page(GOALS),
         attempts=lambda task_id: RUNS.get(task_id, []),
+        issues=_issues,
     )
     return talk_tools.Session(tasks or Tasks(), events=Events(*told), reads=reads, zone=zone)
 
 
+@pytest.fixture
+def saved(monkeypatch) -> None:
+    """The stored reviews and updates that the events of TOLD name, as their owners' modules read them."""
+
+    def review(subject: review_run.Subject, goal_id: str, *, version: int | str) -> dict:
+        return {"says": f"The {subject.noun} review found nothing."}
+
+    def latest(goal_id: str, limit: int) -> list[dict]:
+        told = [(at, each["number"]) for kind, _, at, each in TOLD
+                if kind == "goal_update_written" and each["goal_id"] == goal_id]  # fmt: skip
+        rows = [{"number": n, "headline": "It moves.", "created_at": f"2026-12-{at}:00+00:00"} for at, n in told]
+        return rows[::-1][:limit]
+
+    monkeypatch.setattr(review_run, "current", review)
+    monkeypatch.setattr(updates, "latest", latest)
+
+
+@pytest.mark.usefixtures("saved")
 @pytest.mark.parametrize(
     ("kind", "names"),
     [
@@ -147,6 +196,11 @@ def _source(*told: tuple, tasks: Tasks | None = None, zone: str = "UTC") -> talk
         ("pull_request", ["PR acme/web#2 of Task 2", "PR acme/web#1 of Task 1"]),
         ("checks", ["Checks after the merge of Task 2", "Checks of Task 2", "Checks of Task 2"]),
         ("review", ["Review 2 of Task 2", "Review 1 of Task 2"]),
+        ("issue", ["VL-2: Add the button", "VL-1: Cache the build", "VL-3"]),
+        ("plan_review", ["Review of plan version 1 for Speed up the build", "Review of plan version 1 for Export button"]),
+        ("document_review", ["Document review 2 for Export button", "Document review 1 for Speed up the build"]),
+        ("update", ["Update 2 on Export button", "Update 1 on Export button", "Update 1 on Speed up the build"]),
+        ("deploy", ["Task 1", "Task 2"]),
     ],
 )  # fmt: skip
 async def test_look_gives_the_newest_of_a_kind_first_with_finished_ones_among_them(kind, names):

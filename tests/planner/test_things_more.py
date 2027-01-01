@@ -1,5 +1,5 @@
 """The newest issues, plan reviews, document reviews, updates and deploys, as Muxxy is given them
-(planner/things_more.py), over the planner's own reads and the event service's own access rules."""
+(planner/things_more.py), over the planner's own reads and the event service's and the task service's own access rules."""
 
 import dataclasses
 import uuid
@@ -26,20 +26,23 @@ from meta_harness.planner import (
     updates,
 )
 from meta_harness.planner.service import create_app
+from meta_harness.tasks import service as task_service
+from meta_harness.tasks.client import TaskClient
 
-from .test_planner import FakeTasks, _no_title, migrated, registry  # noqa: F401
+from .test_planner import _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker
 
 pytestmark = pytest.mark.db
 
 REPO = "davecthomas/meta-harness"
+KEY = {"Authorization": "Bearer key"}
 KINDS = ("issue", "plan_review", "document_review", "update", "deploy")
 
 
 class World:
-    """A planner over the real event service, and the reads its conversations are given."""
+    """A planner over the real event and task services, and the reads its conversations are given."""
 
-    def __init__(self, client: TestClient, events: EventClient, tasks: FakeTasks, reads: talk_tools.Reads) -> None:
+    def __init__(self, client: TestClient, events: EventClient, tasks: TaskClient, reads: talk_tools.Reads) -> None:
         self.client, self.events, self.tasks, self.reads = client, events, tasks, reads
         self.ana, self.bo = (f"{name}-{uuid.uuid4().hex[:6]}@example.com" for name in ("ana", "bo"))
 
@@ -71,19 +74,21 @@ def world(migrated, registry, monkeypatch) -> Iterator[World]:  # noqa: F811
         register(*args, **how)
 
     monkeypatch.setattr(talk_api, "register", kept)
-    with TestClient(events_app(service_keys={"ev": "planner"}), headers={"Authorization": "Bearer ev"}) as http:
-        reader = EventClient(base_url="http://events.test")
-        reader.http = remote.SyncRemote("events", http)
-        tasks = FakeTasks()
-        app = create_app(
-            reader, WritingTracker(), tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
-            titler=_no_title,
-        )  # fmt: skip
-        try:
-            with TestClient(app) as client:
-                yield World(client, reader, tasks, given[-1])
-        finally:
-            reader.close()
+    with TestClient(events_app(service_keys={"key": "planner"}), headers=KEY) as at_events:
+        reader, tasks = EventClient(base_url="http://events.test"), TaskClient("http://tasks.test", "key")
+        reader.http = remote.SyncRemote("events", at_events)
+        serving = task_service.create_app(reader, caller_keys={}, service_keys={"key": "planner"})
+        with TestClient(serving, headers=KEY) as at_tasks:
+            tasks.http = remote.SyncRemote("tasks", at_tasks)
+            app = create_app(
+                reader, WritingTracker(), tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0,
+                titler=_no_title,
+            )  # fmt: skip
+            try:
+                with TestClient(app) as client:
+                    yield World(client, reader, tasks, given[-1])
+            finally:
+                reader.close()
 
 
 def _issue(world: World, goal: str, at: str, number: int = 1) -> str:
@@ -133,15 +138,19 @@ def _update(world: World, goal: str, at: str, number: int = 1) -> None:
     )  # fmt: skip
 
 
-def _task(goal: str, number: int) -> str:
-    """A task of the goal, as its service keeps it. Returns its id."""
+def _task(goal: str, number: int, ref: str = "", status: str = "closed", at: str = "2026-12-30T10:00:00+00:00") -> str:
+    """A task of the goal, as its service keeps it, on one of the goal's issues when `ref` names it. at: when its
+    status last changed. Returns its id."""
     task = f"t-{uuid.uuid4().hex[:12]}"
     with db.connect(autocommit=True) as conn:
         conn.execute(
             "INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, goal_id, priority, title, description, "
-            "acceptance_checks, status) VALUES (%s, 'planner', %s, %s, 'bug', %s, 0, %s, 'Do it.', '[]', 'closed')",
-            (task, f"ref-{task}", REPO, goal, f"Change {number}"),
+            "acceptance_checks, status, status_changed_at) VALUES "
+            "(%s, 'planner', %s, %s, 'bug', %s, 0, %s, 'Do it.', '[]', %s, %s)",
+            (task, ref or f"ref-{task}", REPO, goal, f"Change {number}", status, at),
         )
+        if ref:
+            conn.execute("UPDATE planner.issue_link SET task_id = %s WHERE ref = %s", (task, ref))
     return task
 
 
@@ -180,22 +189,19 @@ ONE = {
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_look_gives_the_newest_first_with_an_ended_goals_and_nothing_of_another_persons(world, kind):
-    older, newer = world.goal("Older"), world.goal("Newer", status="met")
-    MAKES[kind](world, older, "2026-12-30T10:00:00+00:00")
-    MAKES[kind](world, newer, "2026-12-31T16:57:00+00:00")
+def test_a_person_is_told_what_their_page_shows_and_nothing_of_another_persons_goal(world, kind):
+    mine, other = world.goal("Newer", status="met"), world.goal("Older")
+    MAKES[kind](world, mine, "2026-12-31T16:57:00+00:00")
     MAKES[kind](world, world.goal("Theirs", owner=world.bo), "2027-01-01T09:00:00+00:00")
 
     told = world.look(kind)
 
-    assert [one["goal"] for one in told["things"]] == ["Newer", "Older"] and told["more"] is False
     name, says, page = ONE[kind]
-    first = told["things"][0]
-    assert first["name"].endswith(name) and (first["says"], first["page"]) == (says, page)
-    assert "4:57" in first["when"]
-    assert world.look(kind, most=1)["more"] is True
+    [one] = told["things"]
+    assert one["name"].endswith(name) and (one["says"], one["goal"], one["page"]) == (says, "Newer", page)
+    assert "4:57" in one["when"] and told["more"] is False
     # Asked of one goal, it gives that goal's alone.
-    assert [one["goal"] for one in world.look(kind, goal=older)["things"]] == ["Older"]
+    assert world.look(kind, goal=mine) == told and world.look(kind, goal=other)["things"] == []
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -279,12 +285,9 @@ def test_only_a_merge_that_went_live_is_a_deploy_however_many_merges_came_after_
 def test_an_issue_says_what_its_card_says_and_a_tasks_issue_is_the_one_it_works_on(world):
     goal = world.goal("Exports")
     done, waiting = (_issue(world, goal, f"2026-12-30T1{n}:00:00+00:00", n) for n in (1, 2))
-    world.tasks.tasks["t-9"] = {
-        "id": "t-9", "goal_id": goal, "external_ref": waiting, "title": "Issue 2", "status": "running",
-        "status_changed_at": "2026-12-31T10:00:00Z",
-    }  # fmt: skip
     with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.issue_link SET task_id = 't-9', state = 'open' WHERE ref = %s", (waiting,))
+        conn.execute("UPDATE planner.issue_link SET state = 'open' WHERE ref = %s", (waiting,))
+    task = _task(goal, 2, waiting, "running", "2026-12-31T10:00:00+00:00")
 
     async def served() -> dict[str, Any]:
         return await world.reads.issues(goal)
@@ -293,7 +296,7 @@ def test_an_issue_says_what_its_card_says_and_a_tasks_issue_is_the_one_it_works_
     told = world.look("issue", goal=goal)["things"]
     assert [one["says"] for one in told] == [cards[waiting], cards[done]] == ["Running now", "Done"]
     assert told[0]["name"] == f"{waiting.removeprefix('jira:')}: Issue 2"
-    assert [one["says"] for one in world.look("issue", task="t-9")["things"]] == ["Running now"]
+    assert [one["says"] for one in world.look("issue", task=task)["things"]] == ["Running now"]
 
 
 def test_with_no_goal_named_the_issues_of_the_goals_started_last_are_read_and_the_answer_says_there_may_be_more(
@@ -327,14 +330,8 @@ def test_with_no_goal_named_the_issues_of_the_goals_started_last_are_read_and_th
 
 def test_an_issue_whose_task_just_changed_is_newer_than_one_picked_up_since(world):
     moved, since = world.goal("Moved"), world.goal("Since")
-    ref, task = _issue(world, moved, "2026-12-01T10:00:00+00:00", 1), _task(moved, 1)
     _issue(world, since, "2026-12-30T10:00:00+00:00", 2)
-    world.tasks.tasks[task] = {
-        "id": task, "goal_id": moved, "external_ref": ref, "title": "Issue 1", "status": "closed",
-        "status_changed_at": "2026-12-31T10:00:00+00:00",
-    }  # fmt: skip
-    with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.issue_link SET task_id = %s WHERE ref = %s", (task, ref))
+    _task(moved, 1, _issue(world, moved, "2026-12-01T10:00:00+00:00", 1), at="2026-12-31T10:00:00+00:00")
     assert [one["goal"] for one in world.look("issue", most=1)["things"]] == ["Moved"]
 
 

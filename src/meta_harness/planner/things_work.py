@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -100,6 +100,12 @@ def last_created(source: Any) -> dict[str, Any] | None:
 
 def goal_title(row: dict[str, Any]) -> str:
     return store.goal_title(row.get("title"), str(row.get("statement") or ""))
+
+
+def titles_of(source: Any, goal_ids: Iterable[str | None]) -> dict[str, str]:
+    """The titles of these goals, by id. One that was deleted, or that the person may not read, is left out."""
+    ids = sorted({str(each) for each in goal_ids if each})
+    return {str(row["id"]): goal_title(row) for row in goal_rows(source, len(ids), ids=ids)} if ids else {}
 
 
 def goal_thing(row: dict[str, Any]) -> Thing:
@@ -363,12 +369,7 @@ def _plan(event: dict[str, Any], known: dict[str, str]) -> Thing | None:
 
 def _goal_titles(source: Any) -> Titles:
     """The titles of the goals some events are about, as the person may read them."""
-
-    def titles(events: list[dict[str, Any]]) -> dict[str, str]:
-        ids = sorted({str(event["payload"]["goal_id"]) for event in events if event["payload"].get("goal_id")})
-        return {str(row["id"]): goal_title(row) for row in goal_rows(source, len(ids), ids=ids)} if ids else {}
-
-    return titles
+    return lambda events: titles_of(source, (event["payload"].get("goal_id") for event in events))
 
 
 async def plans(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:

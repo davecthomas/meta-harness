@@ -16,14 +16,12 @@ from collections.abc import AsyncIterator, Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness import errors, passes, said, shown
+from meta_harness import errors, passes, said
 from meta_harness.planner import (
     document_review,
-    overview_activity,
     plan_review,
     review_run,
     splits,
-    store,
     things_events,
     things_work,
     updates,
@@ -64,15 +62,9 @@ def _given(found: list[dict[str, Any]], most: int, page: list[dict[str, Any]], s
     return Cut(found) if len(found) < most and len(page) == size else found[:most]
 
 
-async def _named(events: Iterable[dict[str, Any]]) -> overview_activity.Records:
-    """The goals and the tasks these events are about, as the Overview's Activity reads them for the same person."""
-    return await asyncio.to_thread(overview_activity._records, tuple(events))
-
-
-def _goal(known: overview_activity.Records, goal_id: str) -> dict[str, str]:
-    """A thing's goal: its id and its title."""
-    row = known.goals[goal_id]
-    return {"goal_id": goal_id, "goal": store.goal_title(row["title"], row["statement"] or "")}
+async def _titles(source: Any, goal_ids: Iterable[str | None]) -> dict[str, str]:
+    """The titles of the goals a page of events is about, by id, of those the person may read."""
+    return await asyncio.to_thread(things_work.titles_of, source, list(goal_ids))
 
 
 def _at(thing: dict[str, Any]) -> datetime:
@@ -129,24 +121,24 @@ async def _reviews(
     found: dict[tuple[str, Any], dict[str, Any]] = {}
     page: list[dict[str, Any]] = []
     async for page in _back(source, (review_run.finished(subject),), goal=goal, task=task, size=most):
-        known = await _named(page)
+        titles = await _titles(source, (event["payload"]["goal_id"] for event in page))
         for event in page:
             payload = event["payload"]
             goal_id, version = payload["goal_id"], payload["version"]
-            if (goal_id, version) in found or goal_id not in known.goals:
+            if (goal_id, version) in found or goal_id not in titles:
                 continue
             review = await asyncio.to_thread(review_run.current, subject, goal_id, version=version)
             if review is None:
                 continue
-            of = _goal(known, goal_id)
             found[goal_id, version] = {
                 "id": f"{goal_id}:{version}",
                 "name": said.REVIEW_NAMES[subject.noun].format(
-                    version=version, round=payload["round"], goal=of["goal"]
+                    version=version, round=payload["round"], goal=titles[goal_id]
                 ),
                 "says": review["says"],
                 "at": event["time_utc"],
-                **of,
+                "goal_id": goal_id,
+                "goal": titles[goal_id],
             }
         if len(found) >= most:
             break
@@ -160,21 +152,26 @@ async def goal_updates(source: Any, *, goal: str, task: str, which: str, most: i
     told: Counter[str] = Counter()
     page: list[dict[str, Any]] = []
     async for page in _back(source, ("goal_update_written",), goal=goal, task=task, size=most):
-        known = await _named(page)
+        titles = await _titles(source, (event["payload"]["goal_id"] for event in page))
         # A goal's updates are numbered in order, so its newest rows are those its events named so far.
         told.update(event["payload"]["goal_id"] for event in page)
         written = {
             (goal_id, row["number"]): row
-            for goal_id in known.goals
+            for goal_id in titles
             for row in await asyncio.to_thread(updates.latest, goal_id, told[goal_id])
         }
         for event in page:
             goal_id, number = event["payload"]["goal_id"], event["payload"]["number"]
             if row := written.get((goal_id, number)):
-                of = _goal(known, goal_id)
-                name = said.UPDATE_NAME.format(number=number, goal=of["goal"])
                 found.append(
-                    {"id": f"{goal_id}:{number}", "name": name, "says": row["headline"], "at": row["created_at"], **of}
+                    {
+                        "id": f"{goal_id}:{number}",
+                        "name": said.UPDATE_NAME.format(number=number, goal=titles[goal_id]),
+                        "says": row["headline"],
+                        "at": row["created_at"],
+                        "goal_id": goal_id,
+                        "goal": titles[goal_id],
+                    }
                 )
         if len(found) >= most:
             break
@@ -186,21 +183,25 @@ async def deploys(source: Any, *, goal: str, task: str, which: str, most: int) -
     found, page = [], []
     async for page in _back(source, ("merge_checks",), goal=goal, task=task, size=PAGE):
         live = [event for event in page if event["payload"].get("live") is True]
-        known = await _named(live)
+        ids = sorted({str(event["task_id"]) for event in live})
+        merged = {row["id"]: row for row in await asyncio.to_thread(source.tasks.of_ids, ids)} if ids else {}
+        titles = await _titles(source, (row.get("goal_id") for row in merged.values()))
         for event in live:
-            merged = known.tasks.get(event["task_id"])
-            if merged is None or (merged["goal_id"] and merged["goal_id"] not in known.goals):
+            row = merged.get(event["task_id"])
+            goal_id = str((row or {}).get("goal_id") or "")
+            if row is None or (goal_id and goal_id not in titles):
                 continue
-            name = shown.task_name(merged)
+            name = things_work.task_title(row)
             found.append(
                 {
-                    "id": event["event_id"],
+                    "id": f"{row['id']}/{event['payload']['merge_sha']}",
                     "name": name,
-                    "says": said.went_live(merged["repo"]),
+                    "says": said.went_live(row["repo"]),
                     "at": event["time_utc"],
-                    "task_id": merged["id"],
+                    "goal_id": goal_id,
+                    "task_id": row["id"],
+                    "goal": titles.get(goal_id, ""),
                     "task": name,
-                    **(_goal(known, merged["goal_id"]) if merged["goal_id"] else {}),
                 }
             )
         if len(found) >= most:
