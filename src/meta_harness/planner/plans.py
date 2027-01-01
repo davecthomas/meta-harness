@@ -1424,7 +1424,7 @@ def runs(conn: psycopg.Connection, goal_id: str) -> list[Run]:
     return found
 
 
-def of_issue(found: list[Run], ref: str) -> list[Run]:
+def of_issue(found: Collection[Run], ref: str) -> list[Run]:
     """Of a goal's planning runs (runs), those that planned the issue, oldest first."""
     return [run for run in found if ref in run.planned]
 
