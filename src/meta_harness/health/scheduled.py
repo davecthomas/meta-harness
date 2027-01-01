@@ -1,4 +1,4 @@
-"""Facts from scheduled checks. The event delivery checks must work even when no event can reach the planner.
+"""Facts from scheduled checks. They reach System health with no event, so they hold while none arrives.
 
 Only an actual check opens a run. A wake, a cached answer or a skipped turn says nothing about its outcome.
 Keep the deadline until a result arrives, even across restarts. Missing a deadline never changes a failure streak.
@@ -20,6 +20,9 @@ log = logging.getLogger(__name__)
 
 # A lock on the evidence tables must not hold up a service's own work.
 _LIMIT = "SET LOCAL statement_timeout = '1s'"
+# The name of a check that no service runs: an earlier release sent an event each minute and waited for it to come
+# back. A copy a deploy is replacing can still write a result of it, so `coverage` and `retired` go by the name.
+EVENTS_CHECK = "events check"
 _COVERAGE = (
     "SELECT service, name, interval_seconds, timeout_seconds, expected_at, first_run, last_run, started_at, ended_at, "
     "passed, last_good_at, failures FROM planner.health_check"
@@ -55,14 +58,15 @@ class Coverage:
 
 
 def coverage(conn: psycopg.Connection) -> list[Coverage]:
-    """Read all schedules, including a first run that has not answered."""
+    """Read all schedules, including a first run that has not answered, without EVENTS_CHECK."""
     with conn.cursor(row_factory=class_row(Coverage)) as cur:
-        return cur.execute(_COVERAGE + " ORDER BY service, name").fetchall()
+        return cur.execute(_COVERAGE + " WHERE name <> %s ORDER BY service, name", (EVENTS_CHECK,)).fetchall()
 
 
-def retired(conn: psycopg.Connection) -> dict[str, datetime]:
-    """Only a recorded withdrawal can expire a missing schedule and its missed-deadline warning."""
-    return {
+def retired(conn: psycopg.Connection, now: datetime) -> dict[str, datetime]:
+    """Only a recorded withdrawal can expire a missing schedule and its missed-deadline warning. EVENTS_CHECK is
+    withdrawn whatever its rows say."""
+    return {f"check:{check.service}:{check.name}": now for check in EVENTS_CHECKS} | {
         f"check:{service}:{name}": at
         for service, name, at in conn.execute(
             "SELECT service, name, retired_at FROM planner.health_retired_check r "
@@ -197,3 +201,7 @@ class Check:
                     await asyncio.to_thread(self.finish, run, datetime.now(UTC), result.passed, from_start=from_start)
                 except Exception:  # noqa: BLE001 - the previous deadline still stands
                     log.debug("could not record the result of %s", self.name, exc_info=True)
+
+
+# EVENTS_CHECK in each service that ran it, for the planner to retire as it starts.
+EVENTS_CHECKS = tuple(Check(service, EVENTS_CHECK, 60.0, 60.0) for service in ("planner", "task service"))
