@@ -109,7 +109,7 @@ async def test_a_drain_past_its_end_time_ends_at_the_next_pass_and_tasks_start(r
 
 async def test_a_drain_an_admin_sets_has_no_end_time_and_stays(repo, events):  # noqa: F811
     admission, _ = _admission(Tasks(), events=events)
-    app = create_app(admission, interval=0, operator_keys={"op-key": ADA}, service_keys={})
+    app = create_app(admission, operator_keys={"op-key": ADA}, service_keys={})
     headers = {"Authorization": "Bearer op-key"}
     # A deploy's drain is on already: the admin's takes its end time away, since only a person ends theirs.
     _mh("scheduler", "drain", "on", "--minutes", "210")

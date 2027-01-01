@@ -148,7 +148,7 @@ def test_each_services_newest_report_decides_what_needs_the_operator():
     class Events:
         def read(self, from_position=0, limit=500, before_position=None, **filters):
             assert filters == {"event_type": "settings_checked"}
-            bad = {"setting": "MH_ADMISSION_SECONDS", "value": "x", "default": "3.0", "fix": "Set it"}
+            bad = {"setting": "MH_TASKS_URL", "value": "x", "default": "http://127.0.0.1:8302", "fix": "Set it"}
             return {
                 "events": [
                     {"position": 1, "payload": {"service": "planner", "defaulted": [{**bad, "setting": "MH_A"}]}},
@@ -160,12 +160,10 @@ def test_each_services_newest_report_decides_what_needs_the_operator():
 
     found = actions.for_settings(needs.settings_reports(Events()))
 
-    assert [(n["action"], n["asks"], n["title"]) for n in found] == [
-        ("fix_setting", "Fix a setting", "MH_ADMISSION_SECONDS")
-    ]
+    assert [(n["action"], n["asks"], n["title"]) for n in found] == [("fix_setting", "Fix a setting", "MH_TASKS_URL")]
     assert (
-        found[0]["what"]
-        == "MH_ADMISSION_SECONDS is set to 'x', which the scheduler cannot use, so it uses the default, 3.0. Set it."
+        found[0]["what"] == "MH_TASKS_URL is set to 'x', which the scheduler cannot use, so it uses the default, "
+        "http://127.0.0.1:8302. Set it."
     )
 
 

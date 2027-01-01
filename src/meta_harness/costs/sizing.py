@@ -5,8 +5,8 @@ The rule, from the scheduler's record (`scheduler.demand_minute`), where wanted 
 waiting for one:
 
 - A day's demand is the most sandboxes wanted for `autoscale_minutes` minutes in a row: the lowest minute of each run
-  of that many minutes, and the highest of those. A minute with no row wanted none. A day is a UTC day, as on every
-  page of costs.
+  of that many minutes, and the highest of those. A minute with no row wanted what the last pass before it found. A day
+  is a UTC day, as on every page of costs.
 - The slots needed are the highest level the demand reached on `autoscale_repeat_days` of the last `autoscale_days`
   days, today included, no two of them next to each other. Any day boundary can cut one burst in two, so of the days
   in a row that reached a level, the first, the third and so on count (`counted`). A day with no record joins none.

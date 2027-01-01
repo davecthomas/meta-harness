@@ -20,14 +20,17 @@ slot says which. An ask that is given its slot at once, with none held before, g
 server that stopped answering gives its slot up as its workflow asks again, and is next in line for one on another. So
 does one whose sandbox did not start on such a server (`give_up`), in the line from when it first asked.
 
-The pass also records the minute's demand (`record_demand`). Once a day it deletes what is older than KEPT_DAYS
-(`delete_old`).
+The pass also records the minute's demand (`record_demand`), which holds until the next pass records another. Once a day
+it deletes what is older than KEPT_DAYS (`delete_old`).
+
+An ask, a slot given back or given up, and room a look finds on a server each send an event that wakes a pass (service.py).
+What frees a slot with no event has a time in its row, and `next_due` says when the next of them comes.
 """
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, LiteralString
+from typing import Any, LiteralString, NamedTuple
 
 import psycopg
 from psycopg.rows import dict_row
@@ -100,6 +103,27 @@ class Standing:
     on: dict[str, set[str]]
 
 
+class Released(NamedTuple):
+    """What a release did. had_slot: whether the run had a slot, given back now or before. ended: whether this release
+    ended something: a slot the run held, or its wait for one. server: where the slot was, None for a run that only
+    waited."""
+
+    had_slot: bool
+    ended: bool
+    server: str | None
+
+
+class InUse(NamedTuple):
+    """The task sandboxes as a page shows them (costs/vm_use.py, costs/server_use.py), for a pass to see whether they
+    changed: each run that holds a slot, with its server, what waits for one, how many tasks are in flight, and the most
+    sandboxes at once. A smoke task's are left out."""
+
+    held: frozenset[tuple[str, str]]
+    waiting: frozenset[str]
+    in_flight: int
+    slots: int | None
+
+
 def ask(
     run_id: str,
     task_id: str | None = None,
@@ -118,7 +142,8 @@ def ask(
 
     A run that may wait and holds a slot on a server that stopped answering (servers.lost) gives it up here, and waits
     for one on another. It is next in line (standing). An ask that cannot wait never moves a run: its step may only have
-    restarted. The row says moved_from, the server a run that waited for such a slot was on, once it is given at once."""
+    restarted. The row says moved_from, the server a run that waited for such a slot was on, once it is given at once, and
+    changed, whether the ask changed who holds a slot or waits for one. One asked again while the run waits does not."""
     with db.session(autocommit=True) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "INSERT INTO scheduler.sandbox_slot AS slot (run_id, task_id, workflow_id, sandbox_limit_bytes, asked_at) "
@@ -128,6 +153,7 @@ def ask(
             "WHERE slot.released_at IS NOT NULL",
             (run_id, task_id, workflow_id, sandbox_limit_bytes),
         )
+        changed = cur.rowcount > 0
         # The workflow asks before it knows the sandbox's memory limit, which the Lease step then names.
         cur.execute(
             "UPDATE scheduler.sandbox_slot SET sandbox_limit_bytes = %s "
@@ -140,6 +166,7 @@ def ask(
             "WHERE run_id = %s AND given_at IS NOT NULL AND server = ANY(%s)",
             (run_id, gone),
         )
+        changed = changed or cur.rowcount > 0
         cur.execute(
             f"SELECT given_at, server, {IN_FLIGHT} AS in_flight FROM scheduler.sandbox_slot slot WHERE run_id = %s",
             (run_id,),
@@ -148,14 +175,18 @@ def ask(
         assert found is not None, "the row was written in this transaction"
         moved_from = found["server"] if found["given_at"] is None else None
         if not (may_wait and found["in_flight"] and found["given_at"] is None):
-            if not _give(conn, run_id) and not may_wait:
+            if _give(conn, run_id):
+                changed = True
+            elif not may_wait:
                 cur.execute("UPDATE scheduler.sandbox_slot SET given_at = now() WHERE run_id = %s", (run_id,))
-        elif (kept := _take_kept(conn, str(task_id))) and kept not in gone:
-            _give(conn, run_id, kept)
+        elif kept := _take_kept(conn, str(task_id)):
+            changed = True
+            if kept not in gone:
+                _give(conn, run_id, kept)
         cur.execute("SELECT * FROM scheduler.sandbox_slot WHERE run_id = %s", (run_id,))
         row = cur.fetchone()
     assert row is not None, "the row was written in this transaction"
-    return {**row, "moved_from": moved_from if row["given_at"] else None}
+    return {**row, "moved_from": moved_from if row["given_at"] else None, "changed": changed}
 
 
 def _give(conn: psycopg.Connection, run_id: str, server: str = CONTROL) -> bool:
@@ -178,10 +209,10 @@ def give(run_id: str, server: str = CONTROL) -> bool:
         return _give(conn, run_id, server)
 
 
-def give_up(run_id: str, why: str, servers_fault: bool) -> bool:
+def give_up(run_id: str, why: str, servers_fault: bool) -> str | None:
     """The run's sandbox did not start on the added server its slot is on. The run waits for a slot on another, from
     when it first asked. servers_fault: the cause is the server's own, which then gets no new run for a while
-    (servers.start_failed). False for a run that holds no slot there."""
+    (servers.start_failed). Returns that server, None for a run that holds no slot on one."""
     with db.session(autocommit=True) as conn, conn.transaction():
         row = conn.execute(
             "SELECT server FROM scheduler.sandbox_slot WHERE run_id = %s AND given_at IS NOT NULL "
@@ -189,7 +220,7 @@ def give_up(run_id: str, why: str, servers_fault: bool) -> bool:
             (run_id,),
         ).fetchone()
         if row is None:
-            return False
+            return None
         servers.may_hold(conn, row[0], run_id)
         if servers_fault:
             servers.start_failed(conn, row[0], why)
@@ -198,7 +229,7 @@ def give_up(run_id: str, why: str, servers_fault: bool) -> bool:
             "WHERE run_id = %s",
             (row[0], run_id),
         )
-    return True
+    return row[0]
 
 
 def keep(task_id: str, server: str = CONTROL) -> None:
@@ -229,13 +260,13 @@ def _take_kept(conn: psycopg.Connection, task_id: str) -> str | None:
     return kept[0] if kept else None
 
 
-def release(run_id: str, sandbox_peak_bytes: int | None = None, database_peak_bytes: int | None = None) -> bool:
-    """Gives a run's slot back, with the most memory its sandbox and its database used. True when the run had a slot:
-    a run whose sandbox never started, or was started by a worker from before slots, has none. The first time it was
-    given back is kept, and so is the larger peak, so a second release changes nothing, and one that comes after a
-    pass freed the slot still adds the peaks. A run that still waits for its slot no longer asks for one."""
+def release(run_id: str, sandbox_peak_bytes: int | None = None, database_peak_bytes: int | None = None) -> Released:
+    """Gives a run's slot back, with the most memory its sandbox and its database used. A run whose sandbox never
+    started, or was started by a worker from before slots, had none. The first time it was given back is kept, and so is
+    the larger peak, so a second release changes nothing, and one that comes after a pass freed the slot still adds the
+    peaks. A run that still waits for its slot no longer asks for one."""
     with db.session(autocommit=True) as conn, conn.transaction():
-        conn.execute("DELETE FROM scheduler.sandbox_slot WHERE run_id = %s AND given_at IS NULL", (run_id,))
+        waited = conn.execute("DELETE FROM scheduler.sandbox_slot WHERE run_id = %s AND given_at IS NULL", (run_id,))
         given_back = conn.execute(
             "UPDATE scheduler.sandbox_slot SET released_at = COALESCE(released_at, now()), "
             "sandbox_peak_bytes = GREATEST(sandbox_peak_bytes, %s), "
@@ -245,7 +276,9 @@ def release(run_id: str, sandbox_peak_bytes: int | None = None, database_peak_by
         ).fetchone()
         if given_back and given_back[1]:
             servers.may_hold(conn, given_back[0], run_id)
-    return given_back is not None
+    if given_back is None:
+        return Released(False, waited.rowcount > 0, None)
+    return Released(True, given_back[1], given_back[0] or CONTROL)
 
 
 def standing() -> Standing:
@@ -319,6 +352,13 @@ def waits(conn: psycopg.Connection) -> tuple[int, datetime | None]:
 def queued_for_one(conn: psycopg.Connection) -> dict[str, datetime]:
     """Each queued task that waits for a free sandbox and nothing else, with since when: the second half of `waits`."""
     return dict(conn.execute(QUEUED_FOR_ONE).fetchall())
+
+
+def in_use_now(conn: psycopg.Connection, in_flight: int, limit: int | None) -> InUse:
+    """Who holds a slot and who waits for one now (InUse), with these tasks in flight and this most at once."""
+    runs = (run.run_id for run in waiting_runs(conn) if not run.smoke)
+    held_now = frozenset((slot.run_id, slot.server) for slot in in_use(conn))
+    return InUse(held_now, frozenset((*runs, *queued_for_one(conn))), in_flight, limit)
 
 
 def _count(conn: psycopg.Connection, which: LiteralString) -> int:
@@ -395,6 +435,23 @@ def free_stale(moved_on: Collection[str] = (), stopping: bool = False, pending: 
     return freed
 
 
+def next_due(pending: Collection[str] = ()) -> datetime | None:
+    """When a pass next frees a slot by its time alone (free_stale): a slot kept for a first run that did not ask, or one
+    whose sandbox started longer ago than a sandbox may be alive. None while no slot is held. pending: the repairs whose
+    start is not confirmed, which keep theirs."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT min(given_at) FILTER (WHERE run_id = task_id), min(given_at) FROM scheduler.sandbox_slot "
+            "WHERE released_at IS NULL AND given_at IS NOT NULL AND (task_id IS NULL OR task_id <> ALL(%s))",
+            (list(pending),),
+        ).fetchone()
+    kept, held_since = row or (None, None)
+    found = [kept + timedelta(minutes=KEEP_MINUTES)] if kept else []
+    if held_since:
+        found.append(held_since + _longest_alive() + timedelta(minutes=GRACE_MINUTES))
+    return min(found, default=None)
+
+
 def _longest_alive() -> timedelta:
     """The most time a sandbox may be alive after it starts: one attempt of a run on the harness profile that gives it
     the most, or a check of the base branch, whose sandbox takes a slot too (run_service/base_checks.py)."""
@@ -407,17 +464,27 @@ def _longest_alive() -> timedelta:
 def record_demand(conn: psycopg.Connection, queued: int, in_flight: int, limit: int | None) -> bool:
     """Records the minute's demand as one pass found it, each figure the larger of this pass's and the minute's so
     far. queued: the queued tasks that wait for a slot and nothing else, counted as waiting with the runs that wait
-    for one. limit: the most sandboxes at once. True when this pass began the minute."""
-    found = (held(conn), waiting(conn) + queued, in_flight, limit)
+    for one. limit: the most sandboxes at once. True when this pass began the minute.
+
+    A pass runs only when something changed, so what it found last holds until the next one (last_alive, last_waiting).
+    A minute that begins later therefore starts from what the row before it left."""
+    alive, waits_now = held(conn), waiting(conn) + queued
+    found = {"alive": alive, "waiting": waits_now, "in_flight": in_flight, "slots": limit}
     began = conn.execute(
-        "INSERT INTO scheduler.demand_minute (minute, alive, waiting, in_flight, slots, by_sandbox) "
-        "VALUES (date_trunc('minute', now()), %s, %s, %s, %s, true) ON CONFLICT (minute) DO NOTHING",
+        "INSERT INTO scheduler.demand_minute "
+        "(minute, alive, waiting, in_flight, slots, by_sandbox, last_alive, last_waiting) "
+        "SELECT date_trunc('minute', now()), GREATEST(%(alive)s, before.last_alive), "
+        "GREATEST(%(waiting)s, before.last_waiting), %(in_flight)s, %(slots)s, true, %(alive)s, %(waiting)s "
+        "FROM (SELECT 1) AS one LEFT JOIN (SELECT last_alive, last_waiting FROM scheduler.demand_minute "
+        "WHERE minute < date_trunc('minute', now()) ORDER BY minute DESC LIMIT 1) AS before ON true "
+        "ON CONFLICT (minute) DO NOTHING",
         found,
     ).rowcount
     if not began:
         conn.execute(
-            "UPDATE scheduler.demand_minute SET alive = GREATEST(alive, %s), waiting = GREATEST(waiting, %s), "
-            "in_flight = GREATEST(in_flight, %s), slots = GREATEST(slots, %s), by_sandbox = true "
+            "UPDATE scheduler.demand_minute SET alive = GREATEST(alive, %(alive)s), "
+            "waiting = GREATEST(waiting, %(waiting)s), in_flight = GREATEST(in_flight, %(in_flight)s), "
+            "slots = GREATEST(slots, %(slots)s), by_sandbox = true, last_alive = %(alive)s, last_waiting = %(waiting)s "
             "WHERE minute = date_trunc('minute', now())",
             found,
         )
@@ -425,29 +492,60 @@ def record_demand(conn: psycopg.Connection, queued: int, in_flight: int, limit: 
 
 
 def delete_old() -> None:
-    """Deletes each minute's demand, and each slot given back, from more than KEPT_DAYS ago."""
+    """Deletes each minute's demand, and each slot given back, from more than KEPT_DAYS ago. The newest minute stays,
+    since it says how the demand stands now."""
     with db.session(autocommit=True) as conn:
         conn.execute(
-            "DELETE FROM scheduler.demand_minute WHERE minute < now() - make_interval(days => %s)", (KEPT_DAYS,)
+            "DELETE FROM scheduler.demand_minute WHERE minute < now() - make_interval(days => %s) "
+            "AND minute < (SELECT max(minute) FROM scheduler.demand_minute)",
+            (KEPT_DAYS,),
         )
         conn.execute(
             "DELETE FROM scheduler.sandbox_slot WHERE released_at < now() - make_interval(days => %s)", (KEPT_DAYS,)
         )
 
 
+# Each minute from start until end that has a demand, up to the one now: the minutes recorded, and those after each, which
+# wanted what the last pass before them left.
+_MINUTES: LiteralString = (
+    "WITH kept AS (SELECT *, lead(minute) OVER (ORDER BY minute) AS next FROM scheduler.demand_minute "
+    "WHERE minute < %(end)s AND minute >= coalesce("
+    "(SELECT max(minute) FROM scheduler.demand_minute WHERE minute < %(start)s), %(start)s)), "
+    "minutes AS (SELECT minute, alive, waiting, slots, by_sandbox FROM kept WHERE minute >= %(start)s "
+    "UNION ALL SELECT later, last_alive, last_waiting, slots, true FROM kept, generate_series("
+    "greatest(minute + interval '1 minute', %(start)s), "
+    "least(coalesce(next, %(end)s) - interval '1 minute', date_trunc('minute', now())), interval '1 minute') AS later "
+    "WHERE last_alive IS NOT NULL) "
+)
+
+
 def demand_by_day(conn: psycopg.Connection, start: datetime, end: datetime) -> list[tuple[Any, ...]]:
     """Each UTC day's demand from start until end, for the days with a record: the day, whether any minute counted
     sandboxes, the most slots, how many minutes had work waiting, and, for each minute that wanted a sandbox, the minute
-    (since the epoch), the sandboxes alive and the work waiting, as three lists in order."""
+    (since the epoch), the sandboxes alive and the work waiting, as three lists in order. A day in which nothing changed
+    has the demand that held through it (_MINUTES)."""
     wanted = "FILTER (WHERE by_sandbox AND alive + waiting > 0)"
     return conn.execute(
-        "SELECT (minute AT TIME ZONE 'UTC')::date, bool_or(by_sandbox), max(slots), "
+        _MINUTES + "SELECT (minute AT TIME ZONE 'UTC')::date, bool_or(by_sandbox), max(slots), "
         "count(*) FILTER (WHERE by_sandbox AND waiting > 0), "
         f"array_agg((extract(epoch FROM minute) / 60)::integer ORDER BY minute) {wanted}, "
         f"array_agg(alive ORDER BY minute) {wanted}, array_agg(waiting ORDER BY minute) {wanted} "
-        "FROM scheduler.demand_minute WHERE minute >= %s AND minute < %s GROUP BY 1",
-        (start, end),
+        "FROM minutes GROUP BY 1",
+        {"start": start, "end": end},
     ).fetchall()
+
+
+def demand_since(conn: psycopg.Connection) -> datetime | None:
+    """Since which minute the demand has been what it is now, None while nothing is wanted. A level of demand counts only
+    after some minutes in a row (costs/sizing.py), and no event says that they have passed."""
+    row = conn.execute(
+        "WITH newest AS (SELECT last_alive + last_waiting AS wanted FROM scheduler.demand_minute "
+        "ORDER BY minute DESC LIMIT 1) "
+        "SELECT coalesce((SELECT max(minute) + interval '1 minute' FROM scheduler.demand_minute "
+        "WHERE alive + waiting <> wanted OR last_alive + last_waiting IS DISTINCT FROM wanted), "
+        "(SELECT min(minute) FROM scheduler.demand_minute)) FROM newest WHERE wanted > 0"
+    ).fetchone()
+    return row[0] if row else None
 
 
 def memory_used(conn: psycopg.Connection, since: datetime) -> tuple[int, int | None, int] | None:

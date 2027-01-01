@@ -212,6 +212,12 @@ async def part(name: str, body: Callable[[], Awaitable[Any]]) -> Any:
         return None
 
 
+def left_undone() -> None:
+    """Says that the running turn leaves something undone that no event will say can be done now, such as a message it
+    could not send. The turn goes on, and the pass comes back to it as it does after a failed part (`on`)."""
+    _part_failed()
+
+
 def _part_failed() -> None:
     """Tells the running turn of a pass, when there is one, that something in it failed."""
     if (turn := _turning.get()) is not None:

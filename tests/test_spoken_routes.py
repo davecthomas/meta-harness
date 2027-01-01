@@ -97,7 +97,7 @@ def apps() -> dict[str, FastAPI]:
             _NoEvents(), None, _NoTasks(), operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0
         ),  # type: ignore[arg-type]
         "tasks": tasks_app(_NoEvents(), caller_keys={"key": "ops"}, service_keys={}),  # type: ignore[arg-type]
-        "scheduler": scheduler_app(None, interval=0, operator_keys={"op-key": "op@example.com"}, service_keys={}),  # type: ignore[arg-type]
+        "scheduler": scheduler_app(None, operator_keys={"op-key": "op@example.com"}, service_keys={}),  # type: ignore[arg-type]
         "events": events_app(service_keys={"tasks": "key"}),
         "edge": edge_app(),
     }
