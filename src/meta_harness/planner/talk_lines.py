@@ -26,7 +26,7 @@ from psycopg.rows import dict_row
 
 from meta_harness import db, passes
 from meta_harness import said as plain_words
-from meta_harness.planner import talk_actions, talk_tools
+from meta_harness.planner import talk_actions, talk_ending, talk_tools
 from meta_harness.work import Work
 
 # How a line ended: a command ran, a page opened or a form was filled in; a command came back as a question; the planner or the
@@ -47,6 +47,7 @@ TOOLS = (
     talk_actions.DO,
     talk_actions.OPEN,
     talk_actions.FORM,
+    talk_ending.STOP,
 )
 # How many of a person's conversations the log serves, and the longest reason a line keeps.
 CONVERSATIONS, REASON_MOST = 50, 300
@@ -66,6 +67,7 @@ NAMED = {"goal": "the goal '{}'", "plan": "the plan for '{}'", "task": "the task
 # The end of a line's sentence, by how it ended.
 ENDS = {RAN: "Done.", ASKED: "Asked you first.", UNCLEAR: "Asked you for more.", MISSED: "Found nothing."}
 REPLIED = "Understood what you said, and answered it."
+STOPPED = "Understood that you were done, and stopped listening."
 # The name a failed write is recorded and logged under.
 KEEPING = "talk: a line of what Muxxy understood"
 COLUMNS = (
@@ -149,6 +151,8 @@ def _says(line: Line) -> str:
     """The line in one sentence for the person: what Muxxy understood, and how it ended."""
     if not line.tool and line.ended == ANSWERED:
         return REPLIED
+    if line.tool == talk_ending.STOP:
+        return STOPPED
     if line.tool == talk_actions.TOOL:
         named = f", '{line.about_title}'" if line.about_title else ""
         asked = f": {line.label.rstrip('.')}{named}" if line.label else ""
