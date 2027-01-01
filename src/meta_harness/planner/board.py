@@ -673,8 +673,8 @@ def place(
     set_aside_button, already_done and undo_split. needs:
     the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. tasks: every
     task the goal made, so an issue planned again opens the build it had. runs: the goal's planning runs (plans.runs):
-    an issue with no build opens the newest that planned it, and a need about one marks each issue it was given. The
-    row of a stuck issue takes its need's sentence and buttons as its held_said and held_buttons. A row
+    an issue with no build opens the newest that planned it. The row of a stuck issue takes its need's sentence and
+    buttons as its held_said and held_buttons. A row
     in Needs attention loses its `set_aside`, so no page lists it as set aside too. Each row's `standing`, what moves an
     issue with no task next, is read here and taken off the row, so no page works anything out from it."""
     by_id = {task["id"]: task for task in tasks}

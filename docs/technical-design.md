@@ -932,11 +932,15 @@ MCP's progress read the same answer. `tests/planner/test_issue_standing.py` chec
 hold, and fails a new file that reads what holds an issue.
 
 **What an issue's box is.** One function in `planner/board.py` (`opens`) serves each issue two fields. `card` is false for
-a split issue whose parts run in its place (`split_in_place`), and true otherwise. `opens` says what its box opens: a
-`task` (`task_id`), the `parts` of a split issue (each with its `ref` and `task_id`), or `waiting` for any other issue
-with no task. A `waiting` one has what its standing names: `said` (its sentence), `run` (the planning run that has the
-issue, never another run of the goal), `waits_for` (the open issues it waits on) and `need_key` (the need that moves
-it, whose shared button the panel draws). The Board draws no card
+a split issue whose parts run in its place (`split_in_place`), and true otherwise. `opens` says what its box opens, and
+`to` is the console path it goes to, or null when it opens the panel (`page_of`). The Board, the Table and the apps
+read `to` and hold no rule of their own. The kinds are: a `task` (`task_id`) for an issue with a build, the `parts` of
+a split issue (each with its `ref`, its `task_id` and its own `to`), or `waiting` for any other issue. An issue
+planned again after a build has a link with no task, and it still opens its build (`membership.builds`). A `waiting`
+one has what its standing names: `said` (its sentence), `run` (the newest planning run that planned it or is planning
+it, from `plans.runs`), `waits_for` (the open issues it waits on) and `need_key` (the need that moves it, whose shared
+button the panel draws). With a `run` it goes to `/tasks/<run>?issue=<ref>`, the ref encoded whole, from the second
+the run starts until the issue has a build. The Board draws no card
 for an issue whose `card` is false, so no column and no "N of M tasks done" counts it. Its parts keep their "Split from"
 line. The Table lists it as split into its parts.
 
@@ -945,7 +949,20 @@ has no issue, so it would have no card. `GET /v1/goals/{id}/issues` serves these
 goal's tasks, less those an issue's card shows and those whose issue left the goal (`membership.current`). Each is
 placed by the same rules as an issue (`board.own_link`, then `place`), with `ref` `task:<id>` and a `stage`: Review,
 Improve or Plan (`board.own_stage`). The Work tab draws each on the Board and the Table, opening its task. It
-lists the same tasks as the Spend tab, less those whose issue left, and says "No issues yet" only when the goal has no task of any kind.
+says "No issues yet" only when the goal has no task of any kind. A planning run, and the review of its plan, gets a card
+only when the run was given no issue, or an issue the goal has no link for yet (`board.own_tasks`): every other run
+shows on the page of each issue it was given. A link the goal had counts, so a run's card does not come back when its
+issue is split or left out. The Spend tab lists every task of the goal, these runs too.
+
+**An issue's plan and its build on one page.** A task's page shows the issue's planning runs and its build as lanes,
+oldest first: the Planner's, then the Builder's, and again when the issue is planned after a build.
+`GET /v1/goals/{id}/lanes` (`planner/lanes.py`) answers the runs and the build for `issue=<ref>` or `run=<task id>`.
+The page reads it in `console/src/features/tasks/useIssuePage.ts` and follows the task in the last lane: the status,
+the banners, the moves and the steering are that task's, and the pull request, the checks, the reviews and the spend
+are the build's. `lanes.ts` places each task's steps, cutting a build made over where each later planning run starts.
+`useTaskLog.ts` keeps each task's events apart, and reads a task that joins an open page whole. The page is the same
+from the run's address and from the build's, and every link and tab on it keeps `issue` (`taskAddress.ts`). A task
+with no goal, or with no planning run on record, draws as one task.
 
 **Issues another goal took.** An issue has one `planner.issue_link` row, so a new goal that takes an ended goal's issue
 deletes the old row. `store.move_link` is the one place that does it, for another goal's link: it deletes the link and
@@ -2582,7 +2599,7 @@ open, since `epics.close` waits for `met`. No sweep takes a paused goal's issues
 shows it as Planned (`goal_types.ending`), and its one move is **Build this plan** (`goal_moves.planned_only`). Needs
 you lists the same step (`build_plan`, which no autonomy level takes), and the Work tab shows it above the issues,
 each of which reads Not built yet. The planner writes one update after the approval, saying what Build this plan
-starts. The approved plan links the planner task that wrote it. Build this plan resumes the goal. It becomes
+starts. The approved plan links the planning run that wrote it. Build this plan resumes the goal. It becomes
 `active`, with its stop `build` ([Goal types](#goal-types)). Its first sweep builds the issues
 as they are in the tracker, with no new plan.
 
@@ -3451,10 +3468,9 @@ task's buttons offer first. For a change a failed task's run needs that has not 
 it. A review loop that stopped on such a change goes back to review with the retry waits, so its fix says to retry
 once the change is on the default branch. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
-and its line (`planner/board.py`). Each issue on `GET /v1/goals/{id}` serves the planning run that planned it
-(`planning_run`, from `plans.planned_by`), and its task's page links that run. `GET /v1/goals/{id}/lanes`
+and its line (`planner/board.py`). `GET /v1/goals/{id}/lanes`
 (`planner/lanes.py`) serves every run that planned one issue, from the moment the first starts, with the issue's build
-(`plans.runs_of`). The plan serves its decision, with its blocking findings and Review again. A step
+(`plans.runs_of`), and the task's page draws them as lanes. The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
 file. It allows a rule on a record's raw fields only where the rule draws a served state, or reads another thing's
 status such as an HTTP answer.
