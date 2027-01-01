@@ -3583,15 +3583,16 @@ The planner holds the conversation (`planner/talk.py`). A person's console opens
 runs under that person's own `Work`, so their key pays and each tool reads only what they may see.
 
 - **Frames.** Sound is bytes both ways. The console sends `pages` first (the pages it can open for the person),
-  then `text` (words typed, or a suggestion pressed), `page` (the page the person has open), `form` (that page's
-  form, null once it has none), `opened` and `filled` (what came of a page to open and a form to fill in) and
-  `end`. A `page` frame holds the page's `address` (its path, with `?tab=` for the open tab), its `title`, and
-  the ids of the `goal` and the `task` in its path. The planner sends `started` with the sample rates and the
-  time limit, then the gateway's own `transcript`, `user_speech_started`, `user_speech_ended`, `interrupted` and
-  `turn_end` frames as they are, an `understood` frame for each thing Muxxy understood, `suggest` frames with
-  things to say, `ask` and `answered` around a question, `open` and `fill` for a page and a form, and last one
-  `ended` frame before it closes the socket. Each side ignores a frame it does not know, so an old console and a
-  new planner run side by side.
+  then `text` (words typed, or a suggestion pressed), `page` (the page the person has open), `form` (that
+  page's form, null once it has none), `opened` and `filled` (what came of a page to open and a form to fill
+  in) and `end`. A `page` frame holds the page's `address` (its path, with `?tab=` for the open tab), its
+  `title`, and the ids of the `goal` and the `task` in its path. The `pages` frame also holds the viewer's time
+  zone (`zone`, kept as `Session.zone`), so Muxxy can say a time as the console writes it. The planner sends
+  `started` with the sample rates and the time limit, then the gateway's own `transcript`,
+  `user_speech_started`, `user_speech_ended`, `interrupted` and `turn_end` frames as they are, an `understood`
+  frame for each thing Muxxy understood, `suggest` frames with things to say, `ask` and `answered` around a
+  question, `open` and `fill` for a page and a form, and last one `ended` frame before it closes the socket.
+  Each side ignores a frame it does not know, so an old console and a new planner run side by side.
 - **The person speaks first.** The planner sends the model no words of its own, so Muxxy says nothing until the
   person does. The console offers things to say about the open page meanwhile (What to say next, below).
 - **The open page** (`planner/talk_page.py`). The `pages` frame lists each page's address as a pattern, such as
