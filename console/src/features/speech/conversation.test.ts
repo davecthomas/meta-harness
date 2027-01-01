@@ -127,6 +127,20 @@ test("Muxxy is told the open page at the start and at each change, once each", a
   ]);
 });
 
+test("the planner's `ending` frame gives the microphone back at once and plays nothing more, and its last frame says why", async () => {
+  const { conversation, sounds, started } = fakeTalk();
+  conversation.press();
+  const socket = await started();
+  socket.hears.frame(JSON.stringify({ type: "ending" }));
+  expect(sounds[0].closed).toBe(true);
+  expect(conversation.shown()).toMatchObject({ state: "ended", ended: null, failed: null });
+  socket.hears.frame(PCM(4));
+  expect(sounds[0].played).toEqual([]);
+  const says = "Muxxy heard nothing it could help with for a while.";
+  socket.hears.frame(JSON.stringify({ type: "ended", reason: "quiet", says, usd: "0.02" }));
+  expect(conversation.shown().ended).toEqual({ reason: "quiet", says, usd: "0.02" });
+});
+
 test("the planner's `ended` frame ends the conversation with its sentence and its cost, and the microphone goes back", async () => {
   const { conversation, sounds, started } = fakeTalk();
   conversation.press();

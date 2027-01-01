@@ -498,7 +498,7 @@ export const TOPICS: Topic[] = [
     slug: "talk",
     title: "Talk with Muxxy",
     blocks: [
-      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone, then speak. Press again to end the conversation. The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
+      { kind: "text", text: "Press Talk with Muxxy in the header, or press `⌘.` or `Ctrl+.`. Let your browser use the microphone, then speak. To end the conversation, press again or say \"Stop listening\". The button throbs while Muxxy listens. Your own [model key](#set-up) pays for it." },
       {
         kind: "list",
         items: [
@@ -513,6 +513,7 @@ export const TOPICS: Topic[] = [
           "Talk over Muxxy at any time, and it stops to listen.",
         ],
       },
+      { kind: "text", text: "Muxxy also stops listening about 45 seconds after its last useful reply if you ask for nothing else." },
       { kind: "text", text: "Before most things that change something, such as a merge, Muxxy asks and shows the question. It goes ahead only when you clearly say yes, or press the question's button. Say no, or press No, to leave it as it is. Pausing a goal happens at once, because resuming it puts it back." },
       { kind: "text", text: "When Muxxy does the wrong thing, look at What Muxxy understood in your [Settings](/settings). It lists what Muxxy took each request to mean and how it ended, with none of your words." },
     ],
