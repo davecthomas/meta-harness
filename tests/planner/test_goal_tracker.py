@@ -708,6 +708,7 @@ def test_the_planner_starts_the_sign_in_check_and_a_save_of_the_trackers_asks_fo
     monkeypatch.setattr(
         passes, "every", lambda name, seconds, turn, everywhere=False, **_: started.append((name, seconds, everywhere))
     )
+    monkeypatch.setattr(passes, "on", lambda *_, **__: None)
     app = create_app(
         Events(), Trackers([FakeGitHub(), FakeJira()]), FakeTasks(), operator_keys={"op-key": "dave@example.com"},
         service_keys={}, sweep_seconds=1, titler=_no_title,

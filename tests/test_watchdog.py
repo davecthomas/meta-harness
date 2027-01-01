@@ -141,7 +141,6 @@ async def test_the_worker_tells_systemd_before_it_connects_to_anything(
     monkeypatch.setattr(worker, "_configure_logging", lambda: None)
     monkeypatch.setattr(worker.routing, "validate", lambda: [])
     monkeypatch.setattr(worker.events, "emit", lambda *args: None)
-    monkeypatch.setattr(worker.fallback, "install_resend", lambda send: None)
     monkeypatch.setattr(worker.Client, "connect", connect)
     with pytest.raises(Connects):
         await worker.main()

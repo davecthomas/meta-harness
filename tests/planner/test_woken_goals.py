@@ -191,12 +191,13 @@ def world(migrated, registry, monkeypatch, caplog) -> Iterator[World]:  # noqa: 
     monkeypatch.setenv("MH_SUPERVISOR_SECONDS", str(HOUR))
     clock = Clock()
     monkeypatch.setattr(passes, "time", clock)
-    every = passes.every
+    for how in ("every", "on"):
+        start = getattr(passes, how)
 
-    def only_these(name: str, *args: Any, **kwargs: Any) -> Any:
-        return every(name, *args, **kwargs) if name in (SWEEP, TASK_MANAGER) else None
+        def only_these(name: str, *args: Any, start: Any = start, **kwargs: Any) -> Any:
+            return start(name, *args, **kwargs) if name in (SWEEP, TASK_MANAGER) else None
 
-    monkeypatch.setattr(passes, "every", only_these)
+        monkeypatch.setattr(passes, how, only_these)
     with db.connect(autocommit=True) as conn:
         # The goals other tests left, which a timer's turn would go over too.
         conn.execute("TRUNCATE planner.goal CASCADE")

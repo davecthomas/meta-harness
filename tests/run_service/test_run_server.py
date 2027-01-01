@@ -341,7 +341,6 @@ async def test_the_worker_runs_more_activities_at_once_than_temporal_would_by_it
     monkeypatch.setattr(worker, "_configure_logging", lambda: None)
     monkeypatch.setattr(worker.routing, "validate", lambda: [])
     monkeypatch.setattr(worker.events, "emit", lambda *args: None)
-    monkeypatch.setattr(worker.fallback, "install_resend", lambda send: None)
     monkeypatch.setattr(worker.Client, "connect", connect)
     monkeypatch.setattr(worker, "Worker", build)
     with pytest.raises(Built, match="^500$"):

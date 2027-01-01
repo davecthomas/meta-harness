@@ -483,7 +483,6 @@ class Reporter(logging.Handler):
     async def report(self) -> None:
         """List the batches the planner must see, even when this process has been quiet."""
         self._finish(stopped=False)
-        fallback.report_if_due(self.service, self._emit)
 
     def _finish(self, *, stopped: bool) -> None:
         """Serialize a timer or shutdown with log delivery. Only a running reporter sends a stop."""
@@ -521,6 +520,10 @@ class Reporter(logging.Handler):
             self._incomplete = False
         finally:
             self._sending.now = False
+
+    def report_settings(self) -> None:
+        """Send which settings this service runs on a default for, and send them again whenever that changes."""
+        fallback.report(self.service, self._emit)
 
     def close(self) -> None:
         """Queue held records and give the outbox a bounded wait, even if the timer just emptied the batches."""
@@ -625,7 +628,9 @@ def install(
 @asynccontextmanager
 async def reporting() -> AsyncIterator[None]:
     """Report until this service finishes shutting down. Uvicorn re-raises SIGTERM after lifespan shutdown,
-    so logging.shutdown may never run. The request-driven edge has no timer and its last send is best effort."""
+    so logging.shutdown may never run. The request-driven edge has no timer and its last send is best effort.
+    Each other service also sends the settings it runs on a default for here, once as it starts: it has read those it
+    checks at startup by now, and the event service takes its reports under its own name."""
     from meta_harness import passes
 
     root = logging.getLogger()
@@ -636,6 +641,7 @@ async def reporting() -> AsyncIterator[None]:
     timer = None
     if reporter.service != "console":
         await reporter.report()
+        reporter.report_settings()
         timer = passes.every(
             "problem reports",
             REPORT_SECONDS,

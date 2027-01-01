@@ -2,14 +2,16 @@
 
 A bad setting used to stop its service at startup, naming it. For a setting whose default does no harm, such as
 how often a loop runs, the owner chose otherwise on 2026-11-24 (VL-14520): the service uses the default, logs an
-error naming the setting, the value and the rule, and records it in its startup event (`settings_checked`), which
-the planner shows in what needs the operator until the setting is fixed and the service restarted. A setting
-whose default could cost money, widen access or hide a mistake still stops its service: those are not read here.
+error naming the setting, the value and the rule, and records it. A setting whose default could cost money, widen
+access or hide a mistake still stops its service: those are not read here.
+
+A service sends what it recorded as one event, `settings_checked`, once as it starts (`report`) and again each time the
+record changes. Its newest report stands until it sends another: the planner shows it in what needs the operator, and
+System health checks a setting problem against it (health/setup_feed.py). Nothing sends it by the clock.
 """
 
 import logging
 import math
-import time
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
@@ -19,20 +21,22 @@ from meta_harness.events import problem
 log = logging.getLogger("meta_harness.settings")
 DEFAULTED_MESSAGE = "%s is %r, which is not %s: using %s. %s"
 
-# This process's settings that fell back to their default, by name: what its startup event reports.
+# This process's settings that fell back to their default, by name: what its report says.
 DEFAULTED: dict[str, dict[str, str]] = {}
-# Sends this process's report again (checked), for a setting read while the service runs; None until the service
-# installs it at startup.
+# Sends this process's report (checked), for a setting read while the service runs; None until the service sends its
+# first (report).
 _resend: Callable[[], object] | None = None
-REPORT_SECONDS = 300.0
-_next_report: dict[str, float] = {}
 
 
-def install_resend(resend: Callable[[], object]) -> None:
-    """How this process sends its `settings_checked` report again, so what needs the operator follows a setting
-    read while the service runs, such as the task policy against the VM's room."""
+def report(service: str, emit: Callable[..., object]) -> None:
+    """Sends this process's settings as a `settings_checked` event now, and from now on again each time the record of
+    them changes (note, clear, defaulted), so what needs the operator follows a setting read while the service runs,
+    such as the task policy against the VM's room. problems.reporting calls it once as a service starts, and nothing
+    else does. service: the service's name, as its problem reports give it. emit: its event client's."""
     global _resend
-    _resend = resend
+    source = problem.source_id(service)
+    _resend = lambda: emit("settings_checked", checked(source))  # noqa: E731
+    _send_again()
 
 
 def note(name: str, entry: dict[str, str]) -> bool:
@@ -75,12 +79,12 @@ def _send_again() -> None:
 
 
 def defaulted(name: str, raw: str, default: Any, rule: str, place: str | None = None, fix: str | None = None) -> Any:
-    """Record that a setting fell back, log it as an error, and return the default. place: where it is fixed
-    (problems.FIX_AT) when that is no setting of the environment, such as a console settings page. fix: what to do,
-    when the setting is not one a person sets by hand, such as one a deploy writes. A setting read on each use, such
-    as the default of an Advanced setting, is logged once for the same value."""
+    """Record that a setting fell back, send the report again, log it as an error, and return the default. place:
+    where it is fixed (problems.FIX_AT) when that is no setting of the environment, such as a console settings page.
+    fix: what to do, when the setting is not one a person sets by hand, such as one a deploy writes. A setting read on
+    each use, such as the default of an Advanced setting, is sent and logged once for the same value."""
     fix = fix or f"Set {name} to {rule}, or remove it to keep {default}, then restart the service"
-    if DEFAULTED.get(name) == {"setting": name, "value": raw[:200], "default": str(default), "fix": fix}:
+    if not note(name, {"setting": name, "value": raw[:200], "default": str(default), "fix": fix}):
         return default
     # A setting set wrong is the sysadmin's to fix, not a defect (docs/technical-design.md).
     log.error(
@@ -92,7 +96,6 @@ def defaulted(name: str, raw: str, default: Any, rule: str, place: str | None = 
         fix,
         extra={"problem": "setup", "fix_at": place or f"environment:{name}"},
     )
-    DEFAULTED[name] = {"setting": name, "value": raw[:200], "default": str(default), "fix": fix}
     return default
 
 
@@ -144,13 +147,3 @@ def address(setting: environment.Setting) -> str:
 def checked(service: str) -> dict[str, Any]:
     """The settings this process is running on a default for, including changes after startup."""
     return {"service": service, "defaulted": list(DEFAULTED.values())}
-
-
-def report_if_due(service: str, emit: Callable[..., object]) -> None:
-    """Report effective settings on the continuous reporter's minute pass, even when nothing changed."""
-    source = problem.source_id(service)
-    now = time.monotonic()
-    if now < _next_report.get(source, 0):
-        return
-    emit("settings_checked", checked(source))
-    _next_report[source] = now + REPORT_SECONDS

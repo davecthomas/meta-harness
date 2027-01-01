@@ -1625,7 +1625,7 @@ def create_app(
             )
             lines, suggestions = health_rules.Lines(), True
         # What the App lacks on Muxxy's own repo is logged before a Muxxy dev's task meets it.
-        health_checks.own_repo(muxxy_devs.own_repo(), app_grants())
+        health_checks.own_repo(muxxy_devs.own_repo(), app_grants)
         health_store.sweep(
             events,
             lambda problem: actions.waits_out(problem, systems),
@@ -1887,10 +1887,6 @@ def create_app(
                     on=("config_changed",),
                 )
             )
-        # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
-        # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
-        health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
-
         # What this release's files add to the configuration is saved before this copy serves, so its first request
         # reads it: in every copy, as a deploy starts each one. The copy it replaces reads it for those seconds, as
         # the worker does until it restarts.

@@ -53,8 +53,6 @@ def _served(app: Any) -> Any:
 def _journal_logs(tag: str) -> None:
     """A service's log lines: every logger's INFO and above on stdout, tagged, with its level where the journal
     reads it, and uvicorn's own warnings and errors through the same handler."""
-    import logging
-
     from meta_harness import logs
 
     logs.configure(f"[{tag}] %(message)s")
@@ -377,24 +375,6 @@ def _planner_parts():
     return clients.events("planner"), trackers.connected(), clients.tasks()
 
 
-def _report_settings(events_client, service: str) -> None:
-    """Record, once at startup, which settings fell back to their default (fallback.py): the planner shows the
-    newest for each service in what needs the operator. One that cannot be recorded is logged; the service runs."""
-    from meta_harness import fallback
-    from meta_harness.costs.api import harvest_seconds
-    from meta_harness.planner.service import supervisor_seconds
-
-    if service == "planner":
-        # Read now, so a bad one is in the report rather than found later.
-        supervisor_seconds()
-        harvest_seconds()
-    try:
-        fallback.report_if_due(service, events_client.emit)
-    except Exception as err:  # noqa: BLE001 - the report is a notice; the service still starts
-        logging.getLogger("meta_harness.settings").warning("could not record %s's settings: %s", service, err)
-    fallback.install_resend(lambda: events_client.emit("settings_checked", fallback.checked(service)))
-
-
 @planner.command("serve")
 @click.option("--host", default="127.0.0.1", show_default=True)
 @click.option("--port", default=8303, show_default=True)
@@ -404,12 +384,15 @@ def planner_serve(host: str, port: int, own: int | None) -> None:
     planner's own work (passes.lead): a copy started beside it serves at once and does that work once this one
     stops."""
     _check_event_key()
-    from meta_harness.planner.service import create_app
+    from meta_harness.costs.api import harvest_seconds
+    from meta_harness.planner.service import create_app, supervisor_seconds
 
     events_client, tracker, tasks_client = _planner_parts()
     _serve_logs("planner")
     app = create_app(events_client, tracker, tasks_client, lead=True)
-    _report_settings(events_client, "planner")
+    # Read now, so a bad one is in the settings report the planner sends as it starts (problems.reporting).
+    supervisor_seconds()
+    harvest_seconds()
     _run(app, host, port, own)
 
 
@@ -685,7 +668,6 @@ def scheduler_serve(host: str, port: int, own: int | None) -> None:
 
     _serve_logs("scheduler")
     app = create_app(_admission(), lead=True)
-    _report_settings(clients.events("scheduler"), "scheduler")
     _run(app, host, port, own)
 
 

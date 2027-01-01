@@ -269,7 +269,7 @@ async def test_each_scheduler_copy_reports_pending_records_every_minute(
     clock, wall = [0.0], [1_000_000.0]
     log = Log(wall)
     reporter = _restarted(log, clock, wall, "scheduler")
-    monkeypatch.setattr(fallback, "_next_report", {})
+    monkeypatch.setattr(fallback, "_resend", None)
     monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
     every = Mock(return_value=None)
     monkeypatch.setattr(passes, "every", every)
@@ -311,16 +311,17 @@ async def test_each_scheduler_copy_reports_pending_records_every_minute(
     store.validate(store.NewEvent(uuid.uuid4(), problem.INTERVAL, 1, datetime.now(UTC), "scheduler", payload=busy))
 
 
-async def test_tasks_refresh_unchanged_settings_on_the_running_reporter(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_running_service_sends_its_settings_once_however_long_it_runs_and_again_for_a_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from meta_harness.tasks import service
 
     wall = [1_000_000.0]
     log = Log(wall)
     reporter = _restarted(log, [0.0], wall, "tasks")
     monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
-    monkeypatch.setattr(fallback, "_next_report", {})
+    monkeypatch.setattr(fallback, "_resend", None)
     monkeypatch.setattr(fallback, "DEFAULTED", {})
-    monkeypatch.setattr(fallback, "time", Mock(monotonic=lambda: wall[0]))
     monkeypatch.setattr(service.db, "pool", Mock())
     every = Mock(return_value=None)
     monkeypatch.setattr(passes, "every", every)
@@ -330,13 +331,17 @@ async def test_tasks_refresh_unchanged_settings_on_the_running_reporter(monkeypa
     async with app.router.lifespan_context(app):
         name, seconds, turn = every.call_args.args
         assert (name, seconds) == ("problem reports", 60)
-        wall[0] += 300
+        for seconds in (60, 300, 86400):
+            wall[0] += seconds
+            await turn()
+        [started] = log.read(event_type="settings_checked")["events"]
+        assert started["payload"] == fallback.checked("tasks")
+        assert [entry["setting"] for entry in started["payload"]["defaulted"]] == ["MH_WAIT"]
+        fallback.defaulted("MH_LATER", "-1", 1, "positive")
+        wall[0] += 60
         await turn()
-        wall[0] += 300
-        await turn()
-    start, first, second = log.read(event_type="settings_checked")["events"]
-    assert start["payload"] == first["payload"] == second["payload"] == fallback.checked("tasks")
-    assert start["time_utc"] < first["time_utc"] < second["time_utc"]
+    _, changed = log.read(event_type="settings_checked")["events"]
+    assert changed["payload"] == fallback.checked("tasks") and len(changed["payload"]["defaulted"]) == 2
 
 
 def test_a_restart_batches_repeated_defaults_by_setting_without_changing_the_signature(
@@ -371,21 +376,6 @@ def test_a_restart_batches_repeated_defaults_by_setting_without_changing_the_sig
     ]
 
 
-async def test_the_first_timer_turn_does_not_repeat_the_startup_settings_report(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    wall = [1_000_000.0]
-    log = Log(wall)
-    monkeypatch.setattr(fallback, "_next_report", {})
-    monkeypatch.setattr(fallback, "_resend", None)
-    cli._report_settings(log, "scheduler")
-    reporter = _restarted(log, [0.0], wall, "scheduler")
-    await reporter.report()
-    reporter.close()
-    [settings] = log.read(event_type="settings_checked")["events"]
-    assert settings["payload"] == fallback.checked("scheduler")
-
-
 async def test_interval_overflow_records_a_gap_and_a_restart_has_a_new_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -417,7 +407,9 @@ async def test_worker_flushes_records_logged_while_temporal_stops(monkeypatch: p
     monkeypatch.setattr(worker, "_configure_logging", lambda: None)
     monkeypatch.setattr(worker.routing, "validate", lambda: [])
     monkeypatch.setattr(worker, "events", Mock())
-    monkeypatch.setattr(worker.fallback, "install_resend", lambda send: None)
+    monkeypatch.setattr(fallback, "_resend", None)
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setenv("MH_SCHEDULER_URL", "nowhere")
     monkeypatch.setattr(worker.Client, "connect", AsyncMock())
     monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", lambda sig, stop: stop())
     monkeypatch.setattr(passes, "every", Mock(return_value=None))
@@ -433,6 +425,11 @@ async def test_worker_flushes_records_logged_while_temporal_stops(monkeypatch: p
         "failed at stop",
     ]
     assert log.flushed == 1
+    # Its settings go out once, under the name System health knows it by, with the bad one it read as it started.
+    [settings] = log.read(event_type="settings_checked")["events"]
+    assert settings["payload"]["service"] == "worker"
+    assert [entry["setting"] for entry in settings["payload"]["defaulted"]] == ["MH_SCHEDULER_URL"]
+    worker.events.emit.assert_not_called()
 
 
 def test_a_busy_batch_stays_bounded_and_starts_the_next_one_with_fresh_ids(monkeypatch: pytest.MonkeyPatch) -> None:

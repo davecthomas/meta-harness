@@ -151,6 +151,39 @@ async def test_it_asks_for_what_kept_answers_and_passes_want_and_again_once_a_pa
     await passes.ended(pass_)
 
 
+async def test_a_pass_with_no_timer_looks_again_once_the_log_is_first_heard_and_not_after_a_lost_connection():
+    """A first connection sends only what is written after it. What was written since the pass's first look, as in a
+    deploy that restarts the event service too, wakes nothing. A later connection goes on from where the last was."""
+
+    class Down(Log):
+        up = asyncio.Event()
+
+        async def live(self, *args: Any) -> AsyncGenerator[str, None]:
+            await self.up.wait()
+            async for line in super().live(*args):
+                yield line
+
+    looks: asyncio.Queue[passes.Woken] = asyncio.Queue()
+    log = Down(newest=7)
+    follower = Follower("test", log)
+    started = [
+        passes.every(passes.FOLLOWING, 0, follower.turn, everywhere=True, why="It is what hears the events."),
+        passes.on("frees waiters", looks.put, on=("issue_closed",)),
+    ]
+    try:
+        assert (await looks.get()).by_timer
+        log.up.set()
+        assert (await looks.get()).by_timer
+        await log.read()
+        log.lose()
+        await log.read()
+        log.write(_event())
+        assert not (await looks.get()).by_timer and looks.empty()
+        assert [start for start, *_ in log.asked] == [-1, 7]
+    finally:
+        await passes.ended(*started)
+
+
 async def test_a_late_event_wakes_its_pass_and_one_that_comes_twice_wakes_it_once():
     woken: list[passes.Woken] = []
 
