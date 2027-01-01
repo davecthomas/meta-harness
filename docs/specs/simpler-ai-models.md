@@ -30,7 +30,11 @@ one's provider fails, and the sysadmin's list covers that.
 
 ## What we want
 
+The pictures are mockups. Where a picture and the text differ, the text is right.
+
 ### 1. People pick one model for each kind of task
+
+![Settings, with the Coding models section and the menu for standard tasks open](simpler-ai-models/settings.png)
 
 - Settings has a **Coding models** section with one menu each for Easy, Standard and Complex tasks. Each menu starts on
   **Muxxy's choice**, and names the first model in the sysadmin's list that the person's keys can run.
@@ -52,6 +56,8 @@ one's provider fails, and the sysadmin's list covers that.
 
 ### 2. A new model is offered as a replacement everywhere
 
+![AI models, with five newer versions at the top, then the coding tasks and Muxxy's own work](simpler-ai-models/sysadmin.png)
+
 - Muxxy reads the gateway's model list every hour. When a model in use has a newer version, **AI models shows it at the
   top**, and the AI models tab shows how many there are. This panel takes over Models to replace, so a model that is
   going away shows here too.
@@ -68,8 +74,8 @@ one's provider fails, and the sysadmin's list covers that.
   for a classifier. Where the newer one does not run on an engine, the row says which place keeps the old one.
 - In the code, `replacements._rows` and `_check` take only models that are going away. They gain the newer versions as a
   second source. `_swapped` is reused.
-- **A new model can code on the day it arrives.** Muxxy caps how long one reply can be, with a number for each model and
-  a default for the rest (`config/output_limits.json`). A run already uses the default. But validation fails for a model
+- **A new model can code on the day it arrives.** Muxxy caps how long one reply can be. `config/output_limits.json`
+  holds a number for each model and a default for the rest. A run already uses the default. But validation fails for a model
   that has no number of its own. Those checks go: in `routing.validate`, `kinds.check_tiers`, `replacements._problem`,
   `ai_models._tier_choices` and the console's `hasCodingLimit`. `_problem` keeps the line that maps coding to
   completions. Text that says a coding model needs a limit goes too.
@@ -94,6 +100,8 @@ Regular users lose read access to AI models, its tiers, Harness profiles and Ski
 and would say that no run uses a skill if it could not. Links to those pages hide for them, `ScaleMemory` included.
 
 ### 4. The sysadmin picks each model once
+
+![AI models, with unsaved changes and the warning about missing reviews](simpler-ai-models/sysadmin-warning.png)
 
 - **Allowed models goes from the page.** A picker offers every active model that can do the job and whose provider the
   deployment has a key for. The newest version of each comes first, and **Show older versions** lists the rest. The
@@ -120,6 +128,10 @@ and would say that no run uses a skill if it could not. Links to those pages hid
 - **The rest folds under More settings**: harness profiles, thinking levels, tier names and descriptions, adding and
   removing tiers, the classifiers, the default tier, and what happens when a tier fails.
 
+### On a phone
+
+![Both pages at phone width](simpler-ai-models/phone.png)
+
 ## Not doing
 
 - **Blocking a provider for one repo**, such as when a client does not allow it. That is a repo setting, and needs its
@@ -128,12 +140,22 @@ and would say that no run uses a skill if it could not. Links to those pages hid
 - **A notice in each sysadmin's inbox.** The events that exist don't name the new models. The count on the tab is enough
   to start with.
 
-## Build order
+## Suggested build plan
 
-Each part is one pull request, in the order above. Part 1 is small and unblocks Settings. The warning in part 4 ships
-with part 2. Part 4 is last, since its checks must stop reading `allowed` first.
+This is a suggestion, and the builder may split the work another way. Each step is one pull request that works by
+itself. They go one at a time, since they share files.
 
-If a release with part 1 is rolled back, the older service runs the sysadmin's list for a person with a pick, and that
+| Step | What it builds | Why here |
+|---|---|---|
+| 1. Three menus in Settings | Part 1: the menus, how a saved list is read, and the order models are tried | It is small, and it unblocks Settings for people with an old pick |
+| 2. Newer versions | Part 2: the panel, both Replace buttons and the default reply length. From part 4: the warning and its button | A swap can leave someone without reviews, so the warning comes with it |
+| 3. Model names alone | Part 3: the pages, messages and pull request text, and who can open which Configuration pages | It touches many files but not how work runs, so it is easier to review by itself |
+| 4. One list fewer | The rest of part 4: the checks stop reading `allowed`, then the list goes from the page, and More settings folds the rest | It needs the warning from step 2 |
+
+**In step 4, the checks change before the page does.** Otherwise a save or a return to an old version could fail over a
+list that nobody can see.
+
+**If a release with step 1 is rolled back**, the older service runs the sysadmin's list for a person with a pick. That
 person can't save Settings until the release is back. That is accepted.
 
 ## Tests
