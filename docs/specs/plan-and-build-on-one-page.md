@@ -41,8 +41,10 @@ page needs every run, from the moment the first one starts. The records already 
 
 - **An issue the goal had already:** each run that was given it. `items` is not read for this. A revised plan
   copies the decisions of the plan before it.
-- **An issue a plan created:** the run that created it, and each run before it back to the last approved plan.
-  Approval sets `tracked` on its version, so that says which plans were approved.
+- **An issue a plan created:** the run that wrote the version that created it, and each run before it, back to the
+  approved version before that one. The creating version is approved too, so the walk starts there and does not stop on
+  it. A version is approved when its `tracked` is not null. False counts: it means the new issues went to Muxxy's own
+  tracker.
 - **A part of a split issue:** the runs of the issue it came from, then its own.
 - **An issue that moved to another goal:** only the runs of the goal that holds it now. A goal's owner may not read
   another goal's runs.
@@ -247,9 +249,9 @@ Each step ships alone, and each leaves the product working. None stores anything
 ## Tests
 
 - `tests/planner`, for `runs_of`: an issue given to one run, and to one continued, resized, reviewed and revised;
-  planned again after a build; created by a plan; a part of a split; moved to another goal. While its plan waits for
-  approval it has its run. A later plan that copies its decision
-  adds nothing.
+  planned again after a build; created by a plan; a part of a split; moved to another goal. An issue created by a
+  plan's third run has all three, with `tracked` true and with it false, and none from the approved plan before. While
+  its plan waits for approval it has its run. A later plan that copies its decision adds nothing.
 - `tests/planner`, for the route: a run given one issue that it then splits; a run given several, and none; a review;
   an issue left out, removed, closed, and with no link yet; another goal's issue and run; a reader who may not read
   the goal.
