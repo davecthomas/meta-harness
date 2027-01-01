@@ -141,6 +141,11 @@ is. Its Classes section lists the main classes.
   `tests/test_inbound.py` fails a file that does. A WebSocket a caller opens is taken with `inbound.accept`,
   which gives a `Socket`: a caller who has gone is a value it returns. The same test fails a file that reads
   one another way.
+- A GET closed to voice (`spoken.Unspoken`) says what answers in its place, `answered_by`: a kind in `things.ROWS`
+  (`src/meta_harness/planner/things.py`) or a `Spoken` route. When nothing can, it says why with `never`, one of the
+  reasons in `spoken.Never`. That a page shows it is no reason. `tests/test_spoken_routes.py` fails a closed GET of the
+  planner or the task service that gives neither. A new kind of thing on a goal's page or a task's page comes with its
+  row in `things.ROWS` and its question in `tests/planner/talk_questions.json`.
 - A list of files still to move (`NOT_MOVED` in a test) never grows, and no count in one rises.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
   request adds it to the interface. Every coding run and review loads the `design-and-scope` skill

@@ -1,5 +1,5 @@
 """The kinds of thing a goal's page and a task's page show, and how each is found and said
-(docs/specs/voice-says-what-the-console-shows.md).
+(docs/technical-design.md, "Talk with Muxxy").
 
 `ROWS` holds one row for each kind: the words people use for it, how its things are found newest first, what a
 person may narrow it by, the kinds that belong to one, and the page that shows one. `look` gives the newest things
@@ -7,9 +7,9 @@ of a kind as Muxxy says them, finished or not, and `new` what happened last, of 
 a goal, a plan or a task shows beside what its own tool answers with.
 
 Both read through the clients a conversation holds, as the person asking, so the row rules and
-`owners.event_clause` decide what they get. A finder lives in a module of finders (things_work.py) and imports
-nothing from here, so a new kind is a new finder and one row below. A kind with no list route is found by its
-events, through `things_events.newest`.
+`owners.event_clause` decide what they get. A finder lives in a module of finders (things_work.py, things_more.py)
+and imports nothing from here, so a new kind is a new finder and one row below. A kind with no list route is found by
+its events, through `things_events.newest`.
 """
 
 from __future__ import annotations
