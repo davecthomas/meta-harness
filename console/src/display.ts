@@ -217,6 +217,13 @@ export function dateRange(from: Moment, to: Moment): string {
   return `${date(from)} to ${date(to)}`;
 }
 
+// The days a page covers, in words for a title: "Over the Past 90 Days" for a count of days, "From Dec 1, 2026 to
+// Dec 20, 2026" for a custom range (days null), and "on Dec 20, 2026" when that is one day.
+export function daysInWords(days: number | null, from: Moment, to: Moment): string {
+  if (days !== null) return `Over the Past ${days} Days`;
+  return date(from) === date(to) ? `on ${date(from)}` : `From ${date(from)} to ${date(to)}`;
+}
+
 // A time of day: "3:04 PM"; de-DE "15:04".
 export function time(value: Moment): string {
   return dated("time", { timeStyle: "short" }, value);
