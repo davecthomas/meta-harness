@@ -34,7 +34,7 @@ def no_fallbacks(monkeypatch):
     monkeypatch.setattr(fallback, "DEFAULTED", {})
     monkeypatch.setattr(settings, "_LISTED", {})
     monkeypatch.setattr(settings, "_MATCHED", {})
-    monkeypatch.setattr(settings, "_report", None)
+    monkeypatch.setattr(fallback, "_resend", None)
 
 
 @pytest.fixture(autouse=True)
@@ -167,11 +167,13 @@ def test_any_other_bad_setting_turns_system_health_off_and_the_planner_starts(
 
 def test_a_fixed_setting_leaves_needs_you_and_the_report_is_sent_again(monkeypatch, document):
     sent = []
-    settings.install_report(lambda: sent.append(dict(fallback.DEFAULTED)))
-    served(monkeypatch, {**document, "assignee": "acc-ana", "issue_type": " Bug"})
-    assert not settings.current().enabled and "system_health.issue_type" in sent[-1]
+    fallback.report("planner", lambda kind, payload: sent.append([one["setting"] for one in payload["defaulted"]]))
+    served(monkeypatch, {**document, "assignee": "acc-ana", "issue_type": " Bug", "suggestions": "maybe"})
+    assert not settings.current().enabled and not settings.current().enabled
+    assert sent == [[], ["system_health.issue_type"], ["system_health.issue_type", "system_health.suggestions"]]
     served(monkeypatch, {**document, "assignee": "acc-ana"})
-    assert settings.current().enabled and "system_health.issue_type" not in sent[-1]
+    assert settings.current().enabled and settings.current().enabled
+    assert len(sent) == 5 and sent[-1] == [], "one report for each change, and none for the same settings again"
 
 
 def test_a_stored_document_with_a_removed_key_loads_and_ignores_it(monkeypatch, document):

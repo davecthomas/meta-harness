@@ -279,11 +279,12 @@ def start(tasks: Any, events: Any, apps: Any) -> list[asyncio.Task[Any]]:
             lambda woken: asyncio.to_thread(impact_feed.collect, tasks),
             on=("task_impact_changed",),
         ),
-        passes.every(
+        passes.on(
             "health permissions",
-            setup_feed.SECONDS,
             lambda woken: setup_feed.collect(events, apps),
-            on=("config_changed", "settings_checked"),
+            on=("config_changed", "settings_checked", "health_problem_changed"),
+            # Nothing tells Muxxy when GitHub grants a permission, so a missing one is checked again by time.
+            wait=setup_feed.until_asked_again if apps is not None else None,
         ),
         passes.every(
             "health reports",

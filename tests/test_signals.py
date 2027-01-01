@@ -27,13 +27,18 @@ def test_every_pass_is_read_from_the_source_with_what_wakes_it() -> None:
     assert declared["work of former Muxxy devs"].on == ("user_role_changed", "user_deprovisioned")
     assert declared["admission"].why and not declared["admission"].on
     assert all(bool(one.on) != bool(one.why) for one in declared.values())
+    assert declared["label watch"].timer and not declared["health permissions"].timer
 
 
 def test_an_event_type_a_pass_names_with_a_test_of_its_events_is_read_as_the_type(tmp_path: Path) -> None:
     (tmp_path / "service.py").write_text(
-        'passes.every("sweep", 60, turn, on=("goal_met", passes.On("goal_changed", wakes.status_changed)))'
+        'passes.every("sweep", 60, turn, on=("goal_met", passes.On("goal_changed", wakes.status_changed)))\n'
+        'passes.on("harvest", turn, on=(passes.On("goal_met", wakes.status_changed),), wait=left)'
     )
-    assert signals.passes_declared(tmp_path) == {"sweep": Pass("sweep", ("goal_met", "goal_changed"), "")}
+    assert signals.passes_declared(tmp_path) == {
+        "sweep": Pass("sweep", ("goal_met", "goal_changed"), ""),
+        "harvest": Pass("harvest", ("goal_met",), "", timer=False),
+    }
 
 
 def test_each_event_is_registered_and_in_one_row() -> None:
@@ -60,6 +65,18 @@ def test_what_the_code_declares_and_no_row_says_is_found(monkeypatch: pytest.Mon
 def test_a_row_that_names_a_pass_no_service_starts_is_found() -> None:
     declared = [one for one in signals.passes_declared().values() if one.name != "label watch"]
     assert signals.unmapped(declared) == ["ROWS names the label watch pass, which no service starts"]
+
+
+def test_a_row_that_says_what_a_pass_with_no_timer_does_about_a_change_it_never_hears_of_is_found() -> None:
+    """The timer of any other pass finds the change at its next turn. One with no timer never does."""
+    declared = signals.passes_declared()
+    watch = replace(declared["label watch"], on=("config_changed",))
+    assert signals.unmapped([*(declared | {"label watch": watch}).values()]) == []
+    alone = replace(watch, timer=False)
+    assert signals.unmapped([*(declared | {"label watch": alone}).values()]) == [
+        "A goal starts or stops watching a label: the label watch pass has no timer, and none of the row's events "
+        "wakes it"
+    ]
 
 
 def test_a_row_says_what_wakes_a_pass_and_what_its_timer_finds() -> None:

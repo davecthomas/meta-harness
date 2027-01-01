@@ -1,7 +1,11 @@
 """Direct setup evidence for the comparison pass. Only collection talks to another service.
 
 An absent result means there is no direct check. A result with no answer means the check
-exists but cannot vouch for this problem. Neither a poll nor a retry dates a settings report.
+exists but cannot vouch for this problem. Reading a settings report again never changes its date.
+
+A service sends its settings as it starts and when they change (fallback.py), so its newest report
+stands until it sends another. Nothing tells Muxxy when GitHub grants the App a permission, so GitHub
+is asked every few minutes, but only while a problem that names a missing permission is open.
 """
 
 import asyncio
@@ -17,13 +21,15 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, fallback, problems
 from meta_harness.events import problem
-from meta_harness.health import checks, reading, report_feed, rules, store
+from meta_harness.events.client import newest_from_each
+from meta_harness.health import checks, decision_store, reading, report_feed, rules, store
 from meta_harness.health.decisions import Record
 from meta_harness.health.destination import ENVIRONMENT
 
 log = logging.getLogger(__name__)
-SECONDS = fallback.REPORT_SECONDS
-# Allow a minute for the next scheduled report to arrive.
+# How often GitHub is asked for the App's permissions while a missing one is open, and how long an answer counts.
+SECONDS = 300.0
+# Allow a minute for the next answer to arrive.
 TIMEOUT = timedelta(minutes=1)
 _GITHUB = "github"
 # A registered check without any receipt must not use the reader's clock as a check time.
@@ -57,45 +63,49 @@ class _Report:
     facts: list[str] | dict[str, dict[str, str] | None] | None
 
 
+def _sender(event: dict[str, Any]) -> str | None:
+    source = event.get("source") or (event.get("payload") or {}).get("service")
+    return source if source in report_feed.SOURCES else None
+
+
+def _names(event: dict[str, Any], source: str) -> list[str] | None:
+    """The settings a report lists, or None for one this code cannot read."""
+    payload = event.get("payload") or {}
+    entries = payload.get("defaulted")
+    if (
+        event.get("schema_version", 1) == 1
+        and source == payload.get("service")
+        and isinstance(entries, list)
+        and all(
+            isinstance(entry, dict) and isinstance(entry.get("setting"), str) and entry["setting"] for entry in entries
+        )
+    ):
+        return [entry["setting"] for entry in entries]
+    return None
+
+
 def _settings(events: Any) -> dict[str, _Report]:
     """Keep only setting names, never their values. Order late arrivals by the producer's clock."""
-    page = events.read(0, store.PAGE, before_position=2**62, event_type="settings_checked")["events"]
     now = datetime.now(UTC)
     found: dict[str, _Report] = {}
-    for event in sorted(page, key=reading.position, reverse=True):
-        payload = event.get("payload") or {}
-        source = event.get("source") or payload.get("service")
-        if source not in report_feed.SOURCES:
-            continue
-        stamp = event.get("time_utc")
-        at = reading.at(event) if isinstance(stamp, str) and stamp.endswith(("Z", "+00:00")) else None
-        position = reading.position(event)
-        previous = found.get(source)
-        if at is None or at > now:
-            # A malformed time cannot outrank a later report every time we reread this page.
-            if previous is None:
-                found[source] = _Report(now, position, None)
-            continue
-        if previous is not None and previous.at >= at:
-            continue
-        entries = payload.get("defaulted")
-        names = None
-        if (
-            event.get("schema_version", 1) == 1
-            and source == payload.get("service")
-            and isinstance(entries, list)
-            and all(
-                isinstance(entry, dict) and isinstance(entry.get("setting"), str) and entry["setting"]
-                for entry in entries
-            )
-        ):
-            names = [entry["setting"] for entry in entries]
-        found[source] = _Report(at, position, names)
+    for source, sent in newest_from_each(events, "settings_checked", store.PAGE, _sender).items():
+        for event in sent:
+            stamp = event.get("time_utc")
+            at = reading.at(event) if isinstance(stamp, str) and stamp.endswith(("Z", "+00:00")) else None
+            position = reading.position(event)
+            previous = found.get(source)
+            if at is None or at > now:
+                # A malformed time cannot outrank a later report every time we reread this page.
+                if previous is None:
+                    found[source] = _Report(now, position, None)
+            elif previous is None or previous.at < at:
+                found[source] = _Report(at, position, _names(event, source))
     return found
 
 
 def _save(reports: dict[str, _Report]) -> None:
-    """Store each observation once, even if the collector saw the same report on several turns."""
+    """Store each observation once, even if the collector saw the same report on several turns. A source's newest
+    stays however old it is, since it stands until the source sends another."""
     received = datetime.now(UTC)
     with db.session() as conn:
         with conn.cursor() as cur:
@@ -113,31 +123,65 @@ def _save(reports: dict[str, _Report]) -> None:
                     for source, report in reports.items()
                 ],
             )
-        conn.execute("DELETE FROM planner.health_setup WHERE checked_at <= %s", (received - store.WEEK,))
+        conn.execute(
+            "DELETE FROM planner.health_setup s WHERE checked_at <= %s AND EXISTS "
+            "(SELECT FROM planner.health_setup n WHERE n.source = s.source "
+            "AND (n.checked_at, n.position) > (s.checked_at, s.position))",
+            (received - store.WEEK,),
+        )
+
+
+def _missing_permission_open() -> bool:
+    """Whether System health holds a missing permission that GitHub's answer could close: one whose decision has not
+    expired, or one seen since GitHub last answered, whatever was decided of it before."""
+    with db.session() as conn:
+        if any(
+            record.kind == rules.SETUP
+            and checks.permissions(record.fix_at or "")
+            and record.decision.status != "expired"
+            for record in decision_store.load(conn).values()
+        ):
+            return True
+        row = conn.execute(
+            "SELECT max(checked_at) FROM planner.health_setup WHERE source = %s AND facts IS NOT NULL", (_GITHUB,)
+        ).fetchone()
+        answered = row[0] if row and row[0] else _NEVER
+        return any(
+            checks.permissions(target.place) and problem_row["last_seen"] > answered
+            for target, problem_row in _problems(conn)
+        )
+
+
+def until_asked_again() -> float | None:
+    """The seconds until GitHub is asked again, or None while no missing permission is open."""
+    return SECONDS if _missing_permission_open() else None
+
+
+async def _ask_github(apps: Any) -> None:
+    """Store what each App installation grants now, or that GitHub could not say."""
+    grants = None
+    try:
+        # GitHubApps.granted omits unreadable installations. Do not let the one that did
+        # answer look like the only configured App.
+        found = await apps.granted()
+        configured = getattr(apps, "apps", None)
+        grants = {owner: found.get(owner) for owner in configured} if isinstance(configured, dict) else found
+    except Exception:  # noqa: BLE001 - an unavailable installation is not a failed permission check
+        log.debug("Could not read GitHub App grants", exc_info=True)
+    await asyncio.to_thread(_save, {_GITHUB: _Report(datetime.now(UTC), 0, grants)})
 
 
 async def collect(events: Any, apps: Any) -> None:
-    """Read effective settings and uncached grants independently. One failed read cannot clear the other."""
-    try:
-        reports = await asyncio.to_thread(_settings, events)
-    except Exception:  # noqa: BLE001 - the service client logs failed reads; record the gap
-        log.debug("Could not read settings reports", exc_info=True)
-        reports = {}
-    for source in report_feed.SOURCES:
-        reports.setdefault(source, _Report(datetime.now(UTC), 0, None))
-    await asyncio.to_thread(_save, reports)
+    """Read uncached grants while a missing permission is open, then the services' settings reports. One failed read
+    cannot clear the other.
 
-    grants = None
-    if apps is not None:
-        try:
-            # GitHubApps.granted omits unreadable installations. Do not let the one that did
-            # answer look like the only configured App.
-            found = await apps.granted()
-            configured = getattr(apps, "apps", None)
-            grants = {owner: found.get(owner) for owner in configured} if isinstance(configured, dict) else found
-        except Exception:  # noqa: BLE001 - an unavailable installation is not a failed permission check
-            log.debug("Could not read GitHub App grants", exc_info=True)
-    await asyncio.to_thread(_save, {_GITHUB: _Report(datetime.now(UTC), 0, grants)})
+    Raises:
+        remote.Unreachable, remote.Refused: The event log could not be read. What is stored stands, and the pass
+            tries again.
+    """
+    if apps is not None and await asyncio.to_thread(_missing_permission_open):
+        await _ask_github(apps)
+    await asyncio.to_thread(_save, await asyncio.to_thread(_settings, events))
 
 
 def _problems(conn: psycopg.Connection) -> Iterator[tuple[Target, dict[str, Any]]]:
@@ -220,7 +264,10 @@ def _targets(
 def read(
     conn: psycopg.Connection, now: datetime, known: Iterable[report_feed.Report | Record] = ()
 ) -> dict[Target, Result]:
-    """Match only the reporting service's setting or the installation and levels named by the problem."""
+    """Match only the reporting service's setting or the installation and levels named by the problem.
+
+    A service's newest settings report answers however old it is. GitHub's answer counts for a few minutes, since
+    nothing tells Muxxy of a permission that changes."""
     rows = conn.execute(
         "SELECT DISTINCT ON (source) source, checked_at, facts FROM planner.health_setup "
         "WHERE checked_at <= %s ORDER BY source, checked_at DESC, position DESC",
@@ -231,7 +278,7 @@ def read(
     for target, name in _targets(conn, known, latest).items():
         wanted = checks.permissions(target.place)
         at, facts = latest.get(_GITHUB if wanted else target.source, (_NEVER, None))
-        until = at + timedelta(seconds=SECONDS) + TIMEOUT
+        until = (at if wanted else now) + timedelta(seconds=SECONDS) + TIMEOUT
         if facts is not None and wanted:
             facts = checks.grants_for(facts, name)
         if facts is None:

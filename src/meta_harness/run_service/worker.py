@@ -243,16 +243,9 @@ async def _work() -> None:
     # the run folder sweep, a model call and the writing pass.
     advanced.check_settings(WORKER_READS)
     # The scheduler's address, which each run records its sandbox's slot with (scheduler/client.py). Read now, so a bad
-    # one is in the report below rather than found at the first run.
+    # one is in the settings report the worker sends as it starts to report (problems.reporting, below), rather than
+    # found at the first run.
     fallback.address(environment.MH_SCHEDULER_URL)
-    # Which settings fell back to their default (fallback.py), for what needs the operator. A report that cannot
-    # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
-    # falls back or is fixed, so a sysadmin's save clears it with no restart.
-    try:
-        fallback.report_if_due("worker", events.emit)
-    except Exception as err:  # noqa: BLE001
-        print(f"[worker] could not record its settings: {err}", flush=True)
-    fallback.install_resend(lambda: events.emit("settings_checked", fallback.checked("worker")))
     client = await Client.connect(TEMPORAL_ADDRESS, namespace=TEMPORAL_NAMESPACE)
     worker = Worker(
         client,

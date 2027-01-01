@@ -274,7 +274,7 @@ def test_a_project_with_no_pickup_status_takes_in_nothing_and_needs_you_says_why
     client, events, _, tasks, _ = untracked
     goal, (first, second) = make_running(["One", "Draft two"])
     make_running.pickup = ""
-    # The planner sends its settings report each time it changes, as it does once started (cli._report_settings).
+    # The planner sends its settings report each time it changes, as it does once started (fallback.report).
     monkeypatch.setattr(fallback, "_resend", lambda: events.emit("settings_checked", fallback.checked("planner")))
 
     assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
