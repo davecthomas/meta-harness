@@ -149,7 +149,7 @@ The monitoring problem uses the pass and cursor status directly. It requires no 
 On every read and command the same service checks the decision deadline and the last successful health pass.
 Reevaluate overdue decisions or return Unknown and deny new work. If the pass stalls for two minutes, report that failure on reads.
 Cap Health and Needs caches at the earlier of their decision deadline and one minute.
-The console reads these on an event, never on a timer: systemd restarts a planner that is stuck (`docs/specs/stop-polling-for-a-stalled-pass.md`). Show a failed read as stale, never as a current all-clear.
+The console reads these on an event, never on a timer: every read works a late pass out from the clock, and Cloud Monitoring emails a sysadmin (`docs/specs/stop-polling-for-a-stalled-pass.md`). Show a failed read as stale, never as a current all-clear.
 The planner records pass completion, event round-trip checks and reader progress outside the event stream.
 Publish these health indicators to Cloud Monitoring every minute. Alert on missing reports, a stalled pass or failed event delivery.
 Configure the sysadmin destination through the platform stack. Test delivery without the planner or event service before switching.
