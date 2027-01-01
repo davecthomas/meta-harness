@@ -400,7 +400,8 @@ def router(
         "/v1/config/{kind}",
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "It returns a whole configuration document. GET /v1/config says each one's version and who edited it.",
+                "It returns a whole configuration document: use the Configuration page to read one. GET /v1/config says each "
+                "one's version and who edited it.",
                 never=spoken.Never.TOO_LONG,
             )
         ),
@@ -413,7 +414,7 @@ def router(
         "/v1/config/{kind}/versions",
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "It returns each version's whole document, with who saved it, when and their note.",
+                "It returns each version's whole document: use the Configuration page to see its versions.",
                 never=spoken.Never.TOO_LONG,
             )
         ),
