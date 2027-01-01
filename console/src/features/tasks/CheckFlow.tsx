@@ -1,20 +1,24 @@
-import { useState, type ReactNode } from "react";
-import { Text } from "@mantine/core";
-import { IconChecks, IconCircleX, IconClock, IconPlayerStop } from "@tabler/icons-react";
+import type { ReactNode } from "react";
+import { Group, Text, UnstyledButton } from "@mantine/core";
+import { IconChecks, IconChevronDown, IconChevronRight, IconCircleX, IconClock, IconPlayerStop } from "@tabler/icons-react";
 import type { PullCheck, PullChecks, PullFlow } from "../../api";
 import { StatusIcon } from "../../components/StatusIcon";
 import { BOX_BORDER_WIDTH, BOX_EDGE_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
-import { duration } from "../../display";
+import { duration, number } from "../../display";
 import { DiagramCard } from "../../diagram/Card";
 import { columnsWidth, Flow, type FlowNode } from "../../diagram/Flow";
 import { place } from "../../diagram/layout";
 import { LINE, LINE_WIDTH } from "../../diagram/line";
 import { KIND_COLORS } from "./kinds";
-import { ended, endedAs, jobName, ran, replacedNote } from "./checkState";
+import { ended, endedAs, jobName, ran, replacedNote, stateOf, STATE_WORDS, type CheckState } from "./checkState";
 
 // Room around the job columns: the checks card, the line the workflows share, and each workflow's own box.
 // The task's path widens that stage by this, so the jobs sit side by side instead of scrolling inside the card.
 const PICTURE_PAD = 110;
+
+// What the "Other checks" box is called in the set of opened boxes, whose other names are workflow files' paths. No
+// file's path ends in a slash.
+export const OTHER = "other/";
 
 // A job still going uses the Working mark every other running thing uses (StatusIcon), and its edge is blue,
 // the color the task's path uses for now. One that has not started is a wait: the clock, and a dashed box.
@@ -58,43 +62,51 @@ function nodesOf(flow: PullFlow, byName: Map<string, PullCheck>): JobNode[] {
   return nodes;
 }
 
-function passed(flow: PullFlow, byName: Map<string, PullCheck>): boolean {
-  const known = flow.jobs.flatMap((job) => job.checks).map((name) => byName.get(name)).filter((check): check is PullCheck => !!check);
-  return known.length > 0 && known.every((check) => ended(check) && endedAs(check) === "passed");
-}
+// The states a closed box counts, in the order it says them: bad news first.
+const COUNTED: CheckState[] = ["failed", "stopped", "onBase", "held", "running", "queued", "passed", "skipped"];
 
-function passedLine(flow: PullFlow, byName: Map<string, PullCheck>): string {
-  const known = flow.jobs.flatMap((job) => job.checks).map((name) => byName.get(name)).filter((check): check is PullCheck => !!check);
-  const skipped = known.filter((check) => check.skipped).length;
-  const parts: string[] = [];
-  if (known.length - skipped) parts.push(`${known.length - skipped} passed`);
-  if (skipped) parts.push(`${skipped} skipped`);
-  return parts.join(", ");
+// How a box's checks stand, as one line: "1 failed, 2 running, 8 passed". The words are the Checks table's.
+export function countLine(checks: readonly PullCheck[], held: boolean, onBase: (name: string) => boolean): string {
+  const states = checks.map((check) => stateOf(check, held, onBase(check.name)));
+  return COUNTED.flatMap((state) => {
+    const count = states.filter((s) => s === state).length;
+    if (!count) return [];
+    const words = state === "onBase" && count > 1 ? "fail on the default branch too" : STATE_WORDS[state].toLowerCase();
+    return [`${number(count)} ${words}`];
+  }).join(", ");
 }
 
 function showRow(name: string) {
   document.getElementById(`check-${name}`)?.scrollIntoView({ block: "center" });
 }
 
-// Whether a workflow is drawn as one closed box: its checks have all passed, and nobody opened it. A later read whose
-// checks are running or failed draws the jobs, even of a workflow that was closed before.
-function closed(flow: PullFlow, byName: Map<string, PullCheck>, opened: ReadonlySet<string>): boolean {
-  return passed(flow, byName) && !opened.has(flow.path);
-}
-
-// How wide the stage must be to hold this commit's jobs side by side: at least one job. While the step still waits,
-// workflows close by themselves as they pass, and the stages must not move under someone watching. So the width is then
-// the deepest workflow, open or closed. opened: the checks are over, and these are the workflows a person opened. Nothing
-// closes by itself there, so the width is the deepest workflow drawn open, and a finished task keeps its stages narrow.
-export function pictureWidth(checks: PullChecks, opened?: ReadonlySet<string>): number {
-  const byName = new Map(checks.checks.map((check) => [check.name, check]));
+// How wide the stage must be to hold the jobs of the opened workflows side by side: the deepest of them, and at least
+// one job. checks: null before the commit's read has answered. opened: the boxes a person opened.
+export function pictureWidth(checks: PullChecks | null, opened: ReadonlySet<string>): number {
+  const byName = new Map(checks?.checks.map((check) => [check.name, check]));
   let columns = 1;
-  for (const flow of checks.flows ?? []) {
-    if (opened && closed(flow, byName, opened)) continue;
+  for (const flow of checks?.flows ?? []) {
+    if (!opened.has(flow.path)) continue;
     const nodes = nodesOf(flow, byName);
     if (nodes.length) columns = Math.max(columns, place(nodes).columns.length);
   }
   return columnsWidth(columns) + PICTURE_PAD;
+}
+
+// The row that opens and closes a part of the picture, its arrow first. What it opens is drawn under it, outside the
+// row, since a job's box is a control of its own. under: what a closed part says of itself, inside the control, so a
+// click anywhere on a closed box opens it.
+export function FoldRow({ open, onToggle, children, under }: { open: boolean; onToggle: () => void; children: ReactNode; under?: ReactNode }) {
+  const Arrow = open ? IconChevronDown : IconChevronRight;
+  return (
+    <UnstyledButton onClick={onToggle} w="100%" aria-expanded={open}>
+      <Group gap={6} wrap="nowrap" align="flex-start">
+        <Arrow size={14} style={{ flexShrink: 0, marginTop: 3 }} aria-hidden />
+        {children}
+      </Group>
+      {under}
+    </UnstyledButton>
+  );
 }
 
 function JobCard({ node, held, onBase, now, onRow }: { node: JobNode; held: boolean; onBase: boolean; now: number; onRow?: (name: string) => void }) {
@@ -178,54 +190,47 @@ function Branch({ children }: { children: ReactNode }) {
   );
 }
 
-function OneFlow({ flow, byName, held, onBase, now, stacked, opened, onOpen, onRow }: { flow: PullFlow; byName: Map<string, PullCheck>; held: boolean; onBase: (name: string) => boolean; now: number; stacked: boolean; opened: ReadonlySet<string>; onOpen: (path: string) => void; onRow?: (name: string) => void }) {
-  const nodes = nodesOf(flow, byName);
-  if (!nodes.length) return null;
-  if (closed(flow, byName, opened)) {
-    return (
-      <Branch>
-        <DiagramCard
-          edge="teal"
-          icon={<IconChecks size={15} color={KIND_COLORS.checks} style={iconStyle} />}
-          title={<Text size="sm" fw={600} style={{ flex: 1 }}>{flow.name}</Text>}
-          onClick={() => onOpen(flow.path)}
-          testId={`flow-closed-${flow.path}`}
-        >
-          <Text size="xs" c="dimmed">{passedLine(flow, byName)}</Text>
-        </DiagramCard>
-      </Branch>
-    );
-  }
+// What every box of the picture needs to draw its checks.
+interface Shown {
+  held: boolean;
+  onBase: (name: string) => boolean;
+  opened: ReadonlySet<string>;
+  onToggle: (box: string) => void;
+}
+
+// One box of the picture, a workflow or "Other checks", in the same frame open and closed. Closed, it counts its
+// checks. Open, it draws them (children). id: what the box is called in the set of opened boxes.
+function CheckBox({ id, name, nodes, held, onBase, opened, onToggle, testId, children }: Shown & { id: string; name: string; nodes: JobNode[]; testId: string; children: ReactNode }) {
+  const open = opened.has(id);
   const shown = workflowFace(nodes, held, onBase);
   return (
     <Branch>
-      <Frame edge={shown.edge} dashed={shown.dashed} testId={`flow-open-${flow.path}`}>
-        <div style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 8 }}>
+      <Frame edge={shown.edge} dashed={shown.dashed} testId={testId}>
+        <FoldRow open={open} onToggle={() => onToggle(id)} under={!open && <Text size="xs" c="dimmed">{countLine(nodes.map((node) => node.check), held, onBase)}</Text>}>
           {shown.mark}
-          <Text size="sm" fw={700} style={{ flex: 1 }}>{flow.name}</Text>
-        </div>
-        <Flow stacked={stacked} nodes={nodes} label={`${flow.name}: the jobs in the order they run`} card={(node) => <JobCard node={node} held={held} onBase={onBase(node.id)} now={now} onRow={onRow} />} />
+          <Text size="sm" fw={700} style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{name}</Text>
+        </FoldRow>
+        {open && <div style={{ marginTop: 8 }}>{children}</div>}
       </Frame>
     </Branch>
   );
 }
 
-// The commit's workflows, each its own box on one line: none waits on another. A workflow whose checks have
-// all passed starts closed. A check that is no job of these is "Other checks", with no lines between them.
+// The commit's workflows, each its own box on one line: none waits on another. A check that is no job of these is in
+// "Other checks", with no lines between them. Every box is closed until a person opens it.
 // stacked: the job columns run down the page. onRow: a job with no log, which the timeline uses to open the
 // Checks tab at that row. now: the clock the page counts a running job by, the same one the table uses.
-// past: the step no longer waits for these checks. opened, onOpen: the passed workflows a person opened, by their
-// paths, for a caller that sizes the picture by them. Without them the diagram keeps its own.
-export function CheckDiagram({ checks, held, now, past = false, stacked = false, opened, onOpen, onRow }: { checks: PullChecks; held: boolean; now: number; past?: boolean; stacked?: boolean; opened?: ReadonlySet<string>; onOpen?: (path: string) => void; onRow?: (name: string) => void }) {
-  const [own, setOwn] = useState<ReadonlySet<string>>(new Set());
+// past: the step no longer waits for these checks. opened, onToggle: the boxes a person opened, by their workflow's
+// path or OTHER, and what opens or closes one. The caller keeps them, since it sizes the picture by them.
+export function CheckDiagram({ checks, held, now, past = false, stacked = false, opened, onToggle, onRow }: { checks: PullChecks; held: boolean; now: number; past?: boolean; stacked?: boolean; opened: ReadonlySet<string>; onToggle: (box: string) => void; onRow?: (name: string) => void }) {
   const flows = checks.flows ?? [];
   const byName = new Map(checks.checks.map((check) => [check.name, check]));
   if (!flows.length) return null;
   const named = new Set(flows.flatMap((flow) => flow.jobs.flatMap((job) => job.checks)));
-  const loose = checks.checks.filter((check) => !named.has(check.name));
-  const onBase = (name: string) => new Set(checks.inherited ?? []).has(name);
-  const looseNodes: JobNode[] = loose.map((check) => ({ id: check.name, needs: [], check }));
-  const looseFace = looseNodes.length ? workflowFace(looseNodes, held, onBase) : null;
+  const loose: JobNode[] = checks.checks.filter((check) => !named.has(check.name)).map((check) => ({ id: check.name, needs: [], check }));
+  const inherited = new Set(checks.inherited ?? []);
+  const shown: Shown = { held, onBase: (name) => inherited.has(name), opened, onToggle };
+  const jobCard = (node: JobNode) => <JobCard key={node.id} node={node} held={held} onBase={inherited.has(node.id)} now={now} onRow={onRow} />;
   const together = past
     ? "These ran at the same time. None waited on another."
     : checks.of === "merge"
@@ -236,21 +241,19 @@ export function CheckDiagram({ checks, held, now, past = false, stacked = false,
       <Text size="xs" c="dimmed" mb={8} data-testid="checks-together">{together}</Text>
       <div style={{ position: "relative", marginLeft: 18, display: "flex", flexDirection: "column", gap: 12 }}>
         <div aria-hidden style={{ position: "absolute", left: -16, top: 18, bottom: 18, width: LINE_WIDTH, background: LINE }} />
-        {flows.map((flow) => (
-          <OneFlow key={flow.path} flow={flow} byName={byName} held={held} onBase={onBase} now={now} stacked={stacked} opened={opened ?? own} onOpen={onOpen ?? ((path) => setOwn((paths) => new Set(paths).add(path)))} onRow={onRow} />
-        ))}
-        {looseFace && (
-          <Branch>
-            <Frame edge={looseFace.edge} dashed={looseFace.dashed} testId="flow-other">
-              <div style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 8 }}>
-                {looseFace.mark}
-                <Text size="sm" fw={700} style={{ flex: 1 }}>Other checks</Text>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {looseNodes.map((node) => <JobCard key={node.id} node={node} held={held} onBase={onBase(node.id)} now={now} onRow={onRow} />)}
-              </div>
-            </Frame>
-          </Branch>
+        {flows.map((flow) => {
+          const nodes = nodesOf(flow, byName);
+          if (!nodes.length) return null;
+          return (
+            <CheckBox key={flow.path} {...shown} id={flow.path} name={flow.name} nodes={nodes} testId={`flow-${opened.has(flow.path) ? "open" : "closed"}-${flow.path}`}>
+              <Flow stacked={stacked} nodes={nodes} label={`${flow.name}: the jobs in the order they run`} card={jobCard} />
+            </CheckBox>
+          );
+        })}
+        {loose.length > 0 && (
+          <CheckBox {...shown} id={OTHER} name="Other checks" nodes={loose} testId="flow-other">
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>{loose.map(jobCard)}</div>
+          </CheckBox>
         )}
       </div>
     </div>

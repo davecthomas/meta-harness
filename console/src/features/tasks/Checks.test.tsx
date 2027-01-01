@@ -7,7 +7,7 @@ import { changed, READS_AGAIN } from "../../data";
 import { describe as terminalLine } from "../../terminal";
 import { theme } from "../../theme";
 import { Checks, checksLabel, checksLine, useChecks, useCommitChecks } from "./Checks";
-import { CheckDiagram } from "./CheckFlow";
+import { CheckDiagram, countLine } from "./CheckFlow";
 import { NowLine } from "./TaskPath";
 import { timeWithSeconds } from "../../display";
 
@@ -126,7 +126,7 @@ test("a commit the task no longer waits on is read once and when the task record
   });
   const reads = (sha: string) => asked.filter((url) => url === `/v1/pulls/t-1/checks?sha=${sha}`).length;
   function Each() {
-    return <p data-testid="each">{useCommitChecks("t-1", ["old", "done"]).map((checks) => checks?.checks.length ?? "none").join(" ")}</p>;
+    return <p data-testid="each">{useCommitChecks("t-1", ["old", "done"]).map(({ checks }) => checks?.checks.length ?? "none").join(" ")}</p>;
   }
   render(<Each />);
   expect(screen.getByTestId("each").textContent).toBe("none none");
@@ -250,7 +250,7 @@ test("a workflow's jobs are drawn in the order they wait, a box opens its log, a
     flows,
     checks: [going("sandbox", 240), check("tests"), check("scan", { url: null, status: "queued", ended: null, started_at: null, completed_at: null, seconds: null })],
   };
-  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /><CheckDiagram checks={data} held={false} now={NOW} /></MantineProvider>);
+  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /><CheckDiagram checks={data} held={false} now={NOW} opened={new Set([".github/workflows/ci.yml"])} onToggle={() => undefined} /></MantineProvider>);
 
   expect(screen.getByTestId("checks-running").textContent).toContain("so far");
   expect(screen.getByTestId("checks-together").textContent).toContain("None waits on another");
@@ -262,27 +262,26 @@ test("a workflow's jobs are drawn in the order they wait, a box opens its log, a
   fireEvent.click(screen.getByTestId("flow-scan"));
   expect(scroll).toHaveBeenCalled();
 
-  // A workflow whose checks have all passed starts closed, and opens when its box is clicked.
-  cleanup();
-  const done: PullChecks = { ...CHECKS, state: "passed", passed: 1, total: 1, flows: [{ name: "e2e", path: "e2e.yml", jobs: [{ id: "all", needs: [], checks: ["tests"] }] }], checks: [check("tests")] };
-  render(<MantineProvider theme={theme}><CheckDiagram checks={done} held={false} now={NOW} /></MantineProvider>);
-  expect(screen.queryByTestId("flow-tests")).toBeNull();
-  fireEvent.click(screen.getByTestId("flow-closed-e2e.yml"));
-  expect(screen.getByTestId("flow-tests")).toBeTruthy();
-
   // On a step that has ended, the line over the workflows is in the past tense.
   cleanup();
-  render(<MantineProvider theme={theme}><CheckDiagram checks={data} held={false} now={NOW} past /></MantineProvider>);
+  render(<MantineProvider theme={theme}><CheckDiagram checks={data} held={false} now={NOW} past opened={new Set()} onToggle={() => undefined} /></MantineProvider>);
   expect(screen.getByTestId("checks-together").textContent).toBe("These ran at the same time. None waited on another.");
+});
 
-  // A closed box is only the one whose checks have passed. A later read that is running draws the jobs.
-  cleanup();
-  const closed = render(<MantineProvider theme={theme}><CheckDiagram checks={done} held={false} now={NOW} /></MantineProvider>);
-  expect(screen.getByTestId("flow-closed-e2e.yml")).toBeTruthy();
-  const again: PullChecks = { ...done, checks: [check("tests", { status: "in_progress", ended: null, completed_at: null, seconds: null })] };
-  closed.rerender(<MantineProvider theme={theme}><CheckDiagram checks={again} held={false} now={NOW} /></MantineProvider>);
-  expect(screen.queryByTestId("flow-closed-e2e.yml")).toBeNull();
-  expect(screen.getByTestId("flow-tests").textContent).toContain("so far");
+const some = (count: number, more: Partial<PullCheck> = {}, name = "job") => Array.from({ length: count }, (_, i) => check(`${name}-${i}`, more));
+const RUNS = { status: "in_progress", ended: null } as const;
+const QUEUED = { status: "queued", ended: null } as const;
+test.each<[string, PullCheck[], string, { held?: boolean }?]>([
+  ["every check passed", some(11), "11 passed"],
+  ["some were skipped", [...some(5, { skipped: true }), ...some(1)], "1 passed, 5 skipped"],
+  ["every check was skipped", some(2, { skipped: true }), "2 skipped"],
+  ["one of each, bad news first", [...some(1, { skipped: true }), ...some(1), ...some(1, QUEUED), ...some(1, RUNS), ...some(1, { ended: "stopped" }), ...some(1, { ended: "failed" })], "1 failed, 1 stopped, 1 running, 1 waiting to start, 1 passed, 1 skipped"],
+  ["an ending the server did not name", some(2, { ended: null }), "2 stopped"],
+  ["one that fails on the default branch too", [...some(3), ...some(1, { ended: "failed" }, "base")], "1 fails on the default branch too, 3 passed"],
+  ["two that fail on the default branch too", [...some(1, { ended: "failed" }), ...some(2, { ended: "failed" }, "base")], "1 failed, 2 fail on the default branch too"],
+  ["an outside system holds the task", [...some(1), ...some(2, { ended: "failed" })], "2 did not pass, 1 passed", { held: true }],
+])("a closed box counts its checks by state: %s", (_, checks, said, { held = false } = {}) => {
+  expect(countLine(checks, held, (name) => name.startsWith("base"))).toBe(said);
 });
 
 test("a matrix job GitHub skipped before expanding is named without the unfilled variable", () => {
@@ -292,9 +291,8 @@ test("a matrix job GitHub skipped before expanding is named without the unfilled
     checks: [check(name, { skipped: true, seconds: 0 })],
     flows: [{ name: "control plane", path: "ci.yml", jobs: [{ id: "parts", needs: [], checks: [name] }] }],
   };
-  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /><CheckDiagram checks={data} held={false} now={NOW} /></MantineProvider>);
-  // A workflow of only skipped jobs starts closed. The job's title is the words around the unfilled expression.
-  fireEvent.click(screen.getByTestId("flow-closed-ci.yml"));
+  render(<MantineProvider theme={theme}><Checks checks={data} error={null} retries={READS_AGAIN} /><CheckDiagram checks={data} held={false} now={NOW} opened={new Set(["ci.yml"])} onToggle={() => undefined} /></MantineProvider>);
+  // The job's title is the words around the unfilled expression.
   expect(screen.getByTestId(`flow-${name}`).textContent).toContain("control plane tests part");
   expect(screen.getByTestId(`flow-${name}`).textContent).not.toContain("${{");
   expect(screen.getByTestId(`check-${name}`).textContent).not.toContain("${{");
@@ -306,7 +304,7 @@ test("on a narrow screen the jobs of one workflow run down the page", () => {
     flows: [{ name: "ci", path: "ci.yml", jobs: [{ id: "test", needs: [], checks: ["tests"] }, { id: "after", needs: ["test"], checks: ["sandbox"] }] }],
     checks: [going("sandbox", 240), check("tests")],
   };
-  render(<MantineProvider theme={theme}><CheckDiagram checks={data} held={false} now={NOW} stacked /></MantineProvider>);
+  render(<MantineProvider theme={theme}><CheckDiagram checks={data} held={false} now={NOW} stacked opened={new Set(["ci.yml"])} onToggle={() => undefined} /></MantineProvider>);
   const flow = screen.getByRole("group", { name: /jobs in the order they run/ });
   expect(flow.getAttribute("data-stacked")).toBe("true");
   expect(flow.style.flexDirection).toBe("column");
