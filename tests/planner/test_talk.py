@@ -575,6 +575,23 @@ async def test_a_pages_frame_after_commands_gives_pages_to_that_conversation_alo
     assert catalog.entries("c2") == []
 
 
+@pytest.mark.parametrize(
+    ("sent", "zone"),
+    [
+        ({"zone": "Europe/Paris"}, "Europe/Paris"),
+        ({"zone": "Mars/Olympus_Mons"}, ""),
+        ({"zone": ["Europe/Paris"]}, ""),
+        ({}, ""),
+    ],
+    ids=["known", "unknown", "not a name", "an older console"],
+)
+async def test_the_time_zone_the_console_sends_is_kept_when_the_services_know_it(sent: dict, zone: str):
+    held = talk._Held(Person(_frame("pages", pages=[], **sent)), talk_tools.Session(None))
+    # The conversation goes on whatever zone was sent.
+    assert await talk._first(held) == (True, None)
+    assert held.session.zone == zone
+
+
 async def test_a_console_that_sends_only_commands_or_a_page_first_works_as_before():
     catalog = talk_catalog.Catalog({})
     only = talk._Held(

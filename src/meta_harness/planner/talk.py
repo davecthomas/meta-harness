@@ -5,16 +5,16 @@ side through `ai.converse`, under the person's own `Work`, and passes sound and 
 answers only from what its tools return (talk_tools.py), and its instructions are the locked skill
 `talk-with-muxxy`.
 
-Between the console and the planner, sound is bytes both ways. The console sends `pages` first (what it can
-open for the person), then `text` (words typed, or a suggestion pressed), `page` (the page the person has open:
-talk_page.py), `form` (the form on its open page that voice can fill in, or null once there is none: talk_form.py),
-`opened` and `filled` (what a page it was asked to open did, and a form it was asked to fill in) and `end`. An older
-console also sends `commands` first, which is read and ignored. The planner sends `started`, the gateway's own frames
-a person's screen draws (`PASSED`), `understood` for each thing Muxxy understood, `suggest` (things the person can
-say: about their open page until they speak, then after each tool call), `ask`, `answered`, `open` and `fill` (a question to show, the question over, the
-page to open, what to fill in on the form and the button to press), and last `ended`, with why the conversation ended
-and what it cost. Each side ignores a frame it does not know, since a deploy runs an old one of either beside a new
-one.
+Between the console and the planner, sound is bytes both ways. The console sends `pages` first (what it can open
+for the person, and the person's time zone), then `text` (words typed, or a suggestion pressed), `page` (the page
+the person has open: talk_page.py), `form` (the form on its open page that voice can fill in, or null once there is
+none: talk_form.py), `opened` and `filled` (what a page it was asked to open did, and a form it was asked to fill
+in) and `end`. An older console also sends `commands` first, which is read and ignored. The planner sends
+`started`, the gateway's own frames a person's screen draws (`PASSED`), `understood` for each thing Muxxy
+understood, `suggest` (things the person can say: about their open page until they speak, then after each tool
+call), `ask`, `answered`, `open` and `fill` (a question to show, the question over, the page to open, what to fill
+in on the form and the button to press), and last `ended`, with why the conversation ended and what it cost. Each
+side ignores a frame it does not know, since a deploy runs an old one of either beside a new one.
 
 No sound and none of the words are kept. For each tool call, and each reply with none, the planner keeps one
 line of what Muxxy understood, which holds no words either (talk_lines.py). One log line says who talked, for
@@ -36,7 +36,7 @@ from typing import Any
 import httpx
 import psycopg
 
-from meta_harness import access, ai, errors, inbound, owners, passes, prompts
+from meta_harness import access, ai, display, errors, inbound, owners, passes, prompts
 from meta_harness.talk_frames import FAILED, LIMIT, OFF, QUIET, TIME, YOU
 from meta_harness import talk_frames
 from meta_harness import work as works
@@ -325,11 +325,18 @@ async def _taken(held: _Held, frame: str | bytes) -> bool:
     return True
 
 
+def _zone_sent(frame: dict[str, Any]) -> str:
+    """The person's time zone, as a console's `pages` frame holds it. "" for none, as an older console sends, and for
+    one the services do not know, so a time is then said in the deployment's zone and the conversation goes on."""
+    zone = frame.get("zone")
+    return zone if isinstance(zone, str) and zone in display.time_zones() else ""
+
+
 async def _first(held: _Held) -> tuple[bool, str | bytes | None]:
-    """Takes what a console sends before the conversation opens: its pages, once. An older console sends a
-    `commands` frame first, which is ignored. Returns whether the person is still there, and their first frame
-    when it is something else, for `_from_person` to take: a console from before pages sends its open page first,
-    and has none. A console that sends no pages is waited for no longer than `COMMANDS_WITHIN` in all."""
+    """Takes what a console sends before the conversation opens: its pages and the person's time zone, once. An older
+    console sends a `commands` frame first, which is ignored. Returns whether the person is still there, and their
+    first frame when it is something else, for `_from_person` to take: a console from before pages sends its open page
+    first, and has none. A console that sends no pages is waited for no longer than `COMMANDS_WITHIN` in all."""
     deadline = time.monotonic() + COMMANDS_WITHIN
     while True:
         try:
@@ -348,6 +355,7 @@ async def _first(held: _Held) -> tuple[bool, str | bytes | None]:
             continue
         if kind != "pages":
             return True, frame
+        held.session.zone = _zone_sent(sent)
         if held.session.catalog is not None:
             # This conversation's own pages: no other conversation finds them.
             held.session.catalog.set_pages(held.conversation, talk_catalog.pages_sent(sent))

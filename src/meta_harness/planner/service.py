@@ -210,6 +210,7 @@ from meta_harness.planner import (
     talk,
     talk_api,
     talk_tools,
+    task_attempts,
     user_keys_api,
     yolo,
     planning_spend,
@@ -244,7 +245,7 @@ from meta_harness.trackers import accounts as tracker_accounts
 from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source, read_each
-from meta_harness.supervisor import explain, failures, ledger, pulls
+from meta_harness.supervisor import failures, ledger, pulls
 from meta_harness.supervisor.loop import PassResult, Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
 from meta_harness.health import assess as health_assess
@@ -2528,31 +2529,14 @@ def create_app(
         workspace. waiting says the task waits for an operator to pick one, and pickable which ones it waits on."""
         task = await asyncio.to_thread(tasks.get, task_id)
         with inbound.reading("the task's attempts", "Reload the page to try again"):
-            page = await asyncio.to_thread(events.read, 0, 500, task_id=task_id, event_type="attempt_finished")
-        found = []
-        for event in page["events"]:
-            p = event["payload"]
-            entry = {
-                "attempt": p.get("attempt"),
-                "run_id": event.get("run_id"),
-                "candidate": p.get("candidate"),
-                "decision": p.get("decision"),
-                "detail": p.get("detail"),
-                # What the attempt's failure was, in words, when a rule knows it (supervisor/explain.py).
-                # A run that handed its work over at its turn checkpoint (step_up) did not fail either.
-                "why": explain.named(p.get("detail"))
-                if p.get("decision") not in ("finished", "step_up") and p.get("detail")
-                else None,
-                "spent_usd": p.get("spent_usd"),
-                "files": [],
-                "patch": "",
-            }
-            if p.get("decision") == "finished" and event.get("run_id"):
+            found = await asyncio.to_thread(task_attempts.recorded, events, task_id)
+        for entry in found:
+            entry |= {"files": [], "patch": ""}
+            if entry["decision"] == "finished" and entry["run_id"]:
                 try:
-                    entry |= await code_hosts.workspace_diff(task_id, event["run_id"])
+                    entry |= await code_hosts.workspace_diff(task_id, entry["run_id"])
                 except Exception as err:  # noqa: BLE001 - one unreadable workspace says why and shows the rest
                     entry["patch"] = f"could not read the workspace: {err}"
-            found.append(entry)
         waiting = (
             task["status"] == "running" and not task.get("pr_url") and task.get("reason_kind") == "attempts_to_pick"
         )
@@ -4746,6 +4730,12 @@ def create_app(
             found, _ = store.page_goals(conn, list(store.OPEN_GOAL_STATUSES), 100, 0)
         return rows(found)
 
+    def goals_ever() -> list[dict]:
+        """The asking person's goals, ended ones too, newest first, each as every list shows it."""
+        with app.state.pool.connection() as conn:
+            found, _ = store.page_goals(conn, None, None, 0)
+        return rows(found)
+
     def plan_as_shown(goal_id: str) -> dict:
         """The goal's plan as its page shows it to whoever asks, without its figures for one who may not see the
         goal's spend (owners.spend_shown)."""
@@ -4765,6 +4755,8 @@ def create_app(
             goal=lambda goal_id: rows([load(goal_id)])[0],
             plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
+            every_goal=goals_ever,
+            attempts=lambda task_id: task_attempts.recorded(events, task_id),
         ),
         clients.scheduler(),
     )

@@ -58,12 +58,13 @@ def world(migrated, registry, monkeypatch):  # noqa: F811
             return httpx.Response(101, extensions={remote.WIRE: asking[-1].wire})
         return httpx.Response(404, json={"detail": "not in this test"})
 
+    events, tasks = Events(), FakeTasks()
     app = create_app(
-        Events(), WritingTracker(), FakeTasks(), operator_keys={"op-key": "dave"}, service_keys={},
+        events, WritingTracker(), tasks, operator_keys={"op-key": "dave"}, service_keys={},
         sweep_seconds=0, titler=_no_title, gateway_transport=httpx.MockTransport(gateway),
     )  # fmt: skip
     with TestClient(app) as client:
-        yield client, asking
+        yield client, asking, events, tasks
 
 
 def _talk(client: TestClient, asking: list[Asking], calls: list[tuple[str, dict]]) -> list[tuple[dict, bool]]:
@@ -83,7 +84,7 @@ def _talk(client: TestClient, asking: list[Asking], calls: list[tuple[str, dict]
 
 @pytest.mark.db
 def test_the_tools_answer_from_the_planners_own_goal_list_goal_row_plan_and_search(world):
-    client, asking = world
+    client, asking, _, _ = world
     made = client.post(
         "/v1/goals",
         json={"statement": "Speed up the build by caching dependencies.", "title": "Speed up the build",
@@ -113,3 +114,32 @@ def test_the_tools_answer_from_the_planners_own_goal_list_goal_row_plan_and_sear
         its_plan[0] == {"plan": None, "says": shown["decision"]["says"]} if not shown["plan"] else its_plan[0]["says"]
     )
     assert missing[1] is False and missing[0]["found"] == 0 and "No goal fits that name." in missing[0]["tell"]
+
+
+@pytest.mark.db
+def test_most_recent_finds_an_ended_goal_and_a_tasks_runs_are_the_attempts_tabs(world):
+    client, asking, events, tasks = world
+    made = client.post(
+        "/v1/goals",
+        json={"statement": "Split the test job.", "title": "Split the test job",
+              "repos": ["davecthomas/meta-harness"], "label": "y"},
+        headers=OPERATOR,
+    ).json()  # fmt: skip
+    assert client.post(f"/v1/goals/{made['id']}/cancel", headers=OPERATOR).status_code == 200
+    moment = "2026-12-06T10:00:00+00:00"
+    tasks.tasks["t-run"] = {"id": "t-run", "title": "Add a cache", "status": "failed", "pr_url": None, "goal_id": None,
+                            "created_at": moment, "status_changed_at": moment}  # fmt: skip
+    events.emit(
+        "attempt_finished",
+        {"attempt": 1, "candidate": "a", "decision": "final", "spent_usd": "1"},
+        task_id="t-run",
+        run_id="t-run:run-1",
+    )
+
+    goal, task = _talk(client, asking, [("goal", {"name": "most recent"}), ("task", {"name": "most recent"})])
+
+    assert goal[1] is False and (goal[0]["title"], goal[0]["status"]) == (made["title"], "canceled")
+    assert task[1] is False and task[0]["title"] == "Add a cache"
+    shown = client.get("/v1/pulls/t-run/attempts", headers=OPERATOR).json()["attempts"]
+    run = next(part for part in task[0]["parts"] if part["kind"] == "run")
+    assert run["count"] == len(shown) == 1 and run["newest"][0]["name"] == f"Attempt {shown[0]['attempt']}"

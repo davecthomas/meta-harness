@@ -31,11 +31,14 @@ from meta_harness.work import Work
 
 # How a line ended: a command ran, a page opened or a form was filled in; a command came back as a question; the planner or the
 # console refused it; a tool failed or the console said nothing in time; a tool answered, or Muxxy replied with
-# no tool call; the answer asked the person for more.
+# no tool call; the answer asked the person for more; `find` found nothing.
 RAN, ASKED, REFUSED, FAILED, ANSWERED, UNCLEAR = "ran", "asked", "refused", "failed", "answered", "unclear"
+MISSED = "missed"
 # The tool a kept line may name that the planner no longer offers, and what a line says a command was given:
 # an amount or words.
 TOOL, AMOUNT, WORDS = "run", talk_actions.AMOUNT, talk_actions.WORDS
+# The tool whose empty answer is a miss. Another tool's answer may hold a count of its own called `found`.
+FIND = "find"
 # The tools a line names. A tool the model made up is named by none.
 TOOLS = (
     *(tool.name for tool in talk_tools.TOOLS),
@@ -57,11 +60,11 @@ TOPICS = {
     # With no kind. With one, the line names the kind, which is its label (_topic).
     "look": "what is new",
     "page": "the page you have open",
-    "find": "what Muxxy can do for you",
+    FIND: "what Muxxy can do for you",
 }
 NAMED = {"goal": "the goal '{}'", "plan": "the plan for '{}'", "task": "the task '{}'"}
-# The end of a command's sentence, by how it ended.
-ENDS = {RAN: "Done.", ASKED: "Asked you first.", UNCLEAR: "Asked you for more."}
+# The end of a line's sentence, by how it ended.
+ENDS = {RAN: "Done.", ASKED: "Asked you first.", UNCLEAR: "Asked you for more.", MISSED: "Found nothing."}
 REPLIED = "Understood what you said, and answered it."
 # The name a failed write is recorded and logged under.
 KEEPING = "talk: a line of what Muxxy understood"
@@ -119,8 +122,8 @@ class Line:
         return {"type": "understood", "conversation": self.conversation, "call": call, **self.shown()}
 
 
-def ended(result: dict[str, Any], failed: bool, took: talk_tools.Took) -> str:
-    """How a call ended, from what it returned to the model and what the planner made of it."""
+def ended(tool: str, result: dict[str, Any], failed: bool, took: talk_tools.Took) -> str:
+    """How a call of a tool ended, from what it returned to the model and what the planner made of it."""
     if took.refused:
         return REFUSED
     if failed or took.failed:
@@ -131,6 +134,8 @@ def ended(result: dict[str, Any], failed: bool, took: talk_tools.Took) -> str:
         return RAN
     if result.get("which") or result.get("tell"):
         return UNCLEAR
+    if tool == FIND and not result.get("found"):
+        return MISSED
     return ANSWERED
 
 
@@ -185,7 +190,7 @@ def _made(line: Line) -> Line:
 
 def called(conversation: str, tool: str, result: dict[str, Any], failed: bool, took: talk_tools.Took) -> Line:
     """The line for one tool call: what it returned to the model, and what the planner made of it (took)."""
-    how = ended(result, failed, took)
+    how = ended(tool, result, failed, took)
     found = took.found
     return _made(
         Line(
