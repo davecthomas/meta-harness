@@ -3649,7 +3649,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   has the task's goal too. When the open page shows no goal or task of that kind, the answer names the page and
   Muxxy asks which one is meant. The name `most recent` means the newest, finished or not, for a question and a change
   alike: the goal that started last, or was created last if it has not started, and the task whose status changed last.
-  One function decides all of this for every tool (`talk_tools.meant`).
+  One function decides all of this (`talk_tools.meant`). `look` uses it for `open page` and `most recent`, and matches
+  any other words in its `of` against goals and tasks together, a whole title first (`talk_tools._belonging`). For a
+  kind that belongs to goals, such as a plan, a task stands for its goal.
 - **A goal by voice** (`planner/talk_actions.py`). Muxxy creates a goal through the create route, as the person. One
   that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
   types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or
