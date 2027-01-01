@@ -6,7 +6,7 @@ import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
 import { fakeTalk } from "./features/speech/fakeTalk";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, PAST_DUE_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -518,6 +518,90 @@ test("a read with a pace is read on it while a part shows it, at the fastest pac
   expect(text("a")).toBe("null");
   await act(() => vi.advanceTimersByTimeAsync(20_000));
   expect(times("/checks")).toBe(7);
+});
+
+// An answer that names when it goes out of date, as the end of a hold or of a day is named.
+const HOLD = read<{ until: string | null }>("/hold", { on: ["task"], until: (hold) => hold.until });
+const at = (ms: number) => new Date(ms).toISOString();
+
+test("a read whose answer names a time is read once then, and never again until the answer names another", async () => {
+  vi.useFakeTimers();
+  const first = Date.now() + 120_000;
+  let until: string | null = at(first);
+  answers.set("/hold", () => ({ until }));
+  render(<><Shows name="a" of={HOLD} /><Shows name="b" of={HOLD} /></>);
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect(times("/hold")).toBe(1);
+  // The service still names the time that passed: nothing new is due.
+  await act(() => vi.advanceTimersByTimeAsync(PAST_DUE_MS));
+  expect(times("/hold")).toBe(2);
+  await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+  expect(times("/hold")).toBe(2);
+  // A change brings another time, and then none.
+  until = at(Date.now() + 5000);
+  await act(() => changed({ kinds: ["task"] }));
+  expect(times("/hold")).toBe(3);
+  until = null;
+  await act(() => vi.advanceTimersByTimeAsync(5000 + PAST_DUE_MS));
+  expect(times("/hold")).toBe(4);
+  await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+  expect(times("/hold")).toBe(4);
+});
+
+test("a time further off than a browser's timer can wait starts no read, and no part showing the read means none either", async () => {
+  vi.useFakeTimers();
+  answers.set("/hold", () => ({ until: at(Date.now() + 90 * 86_400_000) }));
+  const page = render(<Shows name="a" of={HOLD} />);
+  await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+  expect(times("/hold")).toBe(1);
+  answers.set("/hold", () => ({ until: at(Date.now() + 5000) }));
+  await act(() => changed({ kinds: ["task"] }));
+  expect(times("/hold")).toBe(2);
+  page.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(times("/hold")).toBe(2);
+});
+
+test("a tab out of view reads an answer whose time came meanwhile when it is looked at, and no other", async () => {
+  vi.useFakeTimers();
+  answers.set("/settings", () => "s");
+  answers.set("/hold", () => ({ until: at(first) }));
+  const first = Date.now() + 5000;
+  render(<><Shows name="hold" of={HOLD} /><Shows name="s" of={SETTINGS} /></>);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const looked = async (away: boolean) => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(away);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  };
+  // Looked at again before the time: nothing is read.
+  await looked(true);
+  await looked(false);
+  expect(times("/hold")).toBe(1);
+  await looked(true);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(times("/hold")).toBe(1);
+  await looked(false);
+  expect([times("/hold"), times("/settings")]).toEqual([2, 1]);
+  await looked(true);
+  await looked(false);
+  expect(times("/hold")).toBe(2);
+  vi.restoreAllMocks();
+});
+
+test("a row that arrives with a time of its own is read again then", async () => {
+  vi.useFakeTimers();
+  const held = { id: "t-1", until: null as string | null };
+  const one = read<typeof held>("/tasks/t-1", { on: ["task"], task: "t-1", row: "task", until: (row) => row.until });
+  answers.set("/tasks/t-1", () => held);
+  render(<Shows name="one" of={one} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(() => putRow("task", { ...held, until: at(Date.now() + 5000) } as typeof held));
+  expect(times("/tasks/t-1")).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(5000 + PAST_DUE_MS));
+  expect(times("/tasks/t-1")).toBe(2);
 });
 
 test("a tab out of view notes what changed and reads it when looked at, except what the person is notified of", async () => {
