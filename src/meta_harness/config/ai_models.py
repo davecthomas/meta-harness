@@ -384,7 +384,7 @@ EMBEDDING_CHANGE = "Search goals uses a single embedding model. Change it under 
 NO_LIST = "Muxxy needs the gateway's first complete model list. Try again after it arrives."
 # The classifiers' place. A job's is job:<key> and a tier's tier:<name> (kinds.tier_place).
 CLASSIFIER = "classifier"
-CLASSIFIERS_DO = "Read each task and say which kind of task it is. Muxxy tries them in order"
+CLASSIFIERS_DO = "Read each task and say which kind it is. Muxxy tries them in order"
 
 
 @dataclass(frozen=True)

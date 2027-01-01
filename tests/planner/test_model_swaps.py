@@ -1,0 +1,187 @@
+"""What follows a saved replacement of AI models (planner/model_swaps.py): each person's own pick of a replaced model
+becomes the new one, and each person with a goal underway that ran on a replaced model gets one notice for the save."""
+
+import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+import pytest
+from psycopg.types.json import Jsonb
+
+import goal_rows
+from meta_harness import db, display, migrations, overrides, said, work
+from meta_harness.planner import actions, model_swaps, notices, settings
+from meta_harness.tasks import store as task_store
+
+pytestmark = pytest.mark.db
+
+DEPLOYMENT = work.Work.for_deployment("a test's look at settings, goals and notices")
+OLD, NEW = "claude:claude-opus-5-5", "claude:claude-opus-5-6"
+LUNA, NEXT_LUNA = "openai-responses:gpt-5.6-luna", "openai-responses:gpt-6-luna"
+ONE = (
+    "The sysadmin replaced claude-opus-5-5 with claude-opus-5-6. Work running now finishes on claude-opus-5-5. "
+    "Work that starts next uses claude-opus-5-6."
+)
+
+
+class Events:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+
+    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str:
+        self.events.append((event_type, payload or {}, fields))
+        return "id"
+
+    def of(self, event_type: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        return [(payload, fields) for name, payload, fields in self.events if name == event_type]
+
+
+@pytest.fixture(autouse=True)
+def migrated() -> None:
+    with db.connect() as conn:
+        migrations.apply(conn)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE planner.user_settings")
+    overrides.forget()
+
+
+def _user(name: str) -> str:
+    return f"{name}-{uuid.uuid4().hex[:6]}@example.com"
+
+
+def _picks(person: str, models: dict[str, list[str]]) -> None:
+    with db.session(DEPLOYMENT, autocommit=True) as conn:
+        saved = settings.UserSettings(overrides=settings.Overrides(models=models))
+        settings.write(conn, person, saved)
+
+
+def _saved(person: str) -> dict[str, list[str]]:
+    with db.session(DEPLOYMENT, autocommit=True) as conn:
+        return settings.read(conn, person).overrides.models
+
+
+def _ran(owner: str, model: str, status: str = "active") -> str:
+    """A goal of the owner's with one task that ended a run on the model. Returns the goal's id."""
+    with db.session(DEPLOYMENT, autocommit=True) as conn:
+        goal_id = goal_rows.insert(conn, owner, status=status)
+        task = task_store.NewTask(
+            external_ref=f"ref-{uuid.uuid4().hex[:10]}",
+            repo="o/r",
+            task_type="bug",
+            priority=2,
+            title="Fix the thing",
+            description="It is broken.",
+            acceptance_checks=["make test"],
+            goal_id=goal_id,
+        )
+        task_id = task_store.create(conn, "planner", task, internal=True)[0]["id"]
+        conn.execute(
+            "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
+            "decision, detail, spent_usd, ended_at, limits) VALUES (%s, %s, 1, 'standard', %s, 'pi-lean', %s, 'final', "
+            "'', %s, %s, %s)",
+            (
+                f"r-{uuid.uuid4().hex[:10]}",
+                task_id,
+                f"harness:pi-lean/{model}",
+                model,
+                Decimal("1.50"),
+                datetime.now(UTC),
+                Jsonb({}),
+            ),
+        )
+    return goal_id
+
+
+def _told(person: str) -> list[dict[str, Any]]:
+    found = notices.due(work.Work.as_user(person, "a test's read of their notices"))
+    return [notice for notice in found if notice["kind"] == notices.MODELS_REPLACED]
+
+
+def test_one_function_names_a_model_for_people_whatever_form_it_is_saved_in() -> None:
+    assert display.model_name("harness:pi-lean/claude:claude-opus-5-6") == "claude-opus-5-6"
+    assert display.model_name("claude:claude-opus-5-6") == "claude-opus-5-6"
+    assert display.model_name("openai-decisions") == "openai-decisions", "an engine alone reads as it is"
+    # What needs the sysadmin names a model the same way.
+    title, _ = actions.model_said("harness:pi-lean/claude:claude-opus-4-1", "retired", None, ["Plan a goal"])
+    assert title == "claude-opus-4-1 no longer works."
+
+
+def test_the_notice_says_one_swap_as_the_spec_gives_it_and_several_the_same_way() -> None:
+    assert said.models_replaced([["claude-opus-5-5", "claude-opus-5-6"]]) == ONE
+    assert said.models_replaced([["claude-opus-5-5", "claude-opus-5-6"], ["gpt-5.6-luna", "gpt-6-luna"]]) == (
+        "The sysadmin replaced claude-opus-5-5 with claude-opus-5-6 and gpt-5.6-luna with gpt-6-luna. "
+        "Work running now finishes on claude-opus-5-5 and gpt-5.6-luna. "
+        "Work that starts next uses claude-opus-5-6 and gpt-6-luna."
+    )
+    assert notices.KINDS[notices.MODELS_REPLACED].line({"swaps": [["claude-opus-5-5", "claude-opus-5-6"]]}) == ONE
+
+
+def test_each_pick_of_a_replaced_model_becomes_the_new_one_in_the_form_it_was_saved_and_a_longer_list_stays() -> None:
+    ana, bo, cy, dee = _user("ana"), _user("bo"), _user("cy"), _user("dee")
+    _picks(ana, {"easy": [OLD], "complex": [LUNA]})
+    _picks(bo, {"standard": [f"harness:pi-careful/{OLD}"]})
+    _picks(cy, {"easy": [OLD, LUNA], "standard": ["claude:claude-sonnet-5-5"]})
+    _picks(dee, {})
+    events = Events()
+
+    model_swaps.after(events, {OLD: NEW}, {"version": 7}, "root@example.com")
+
+    assert _saved(ana) == {"easy": [NEW], "complex": [LUNA]}
+    assert _saved(bo) == {"standard": [f"harness:pi-careful/{NEW}"]}, "a pick saved as a pair stays a pair"
+    assert _saved(cy) == {"easy": [OLD, LUNA], "standard": ["claude:claude-sonnet-5-5"]}, "their own order is theirs"
+    # Each person whose pick moved is told on their own Settings page, and the event says who made the change.
+    told = {
+        payload["owner"]: (payload["changes"], fields["actor"])
+        for payload, fields in events.of("user_settings_changed")
+    }
+    assert told == {
+        ana: ({"overrides.models.easy": {"from": [OLD], "to": [NEW]}}, "root@example.com"),
+        bo: (
+            {
+                "overrides.models.standard": {
+                    "from": [f"harness:pi-careful/{OLD}"],
+                    "to": [f"harness:pi-careful/{NEW}"],
+                }
+            },
+            "root@example.com",
+        ),
+    }
+
+
+def test_a_moved_pick_is_what_the_persons_next_work_reads() -> None:
+    ana = _user("ana")
+    _picks(ana, {"easy": [OLD]})
+    assert overrides.of(ana)["models"] == {"easy": [OLD]}, "their pick is remembered"
+
+    model_swaps.after(Events(), {OLD: NEW}, {"version": 7}, "root@example.com")
+
+    assert overrides.of(ana)["models"] == {"easy": [NEW]}, "what was remembered of it is dropped"
+
+
+def test_a_person_whose_goal_underway_ran_on_a_replaced_model_gets_one_notice_for_the_save() -> None:
+    ana, bo, cy = _user("ana"), _user("bo"), _user("cy")
+    _ran(ana, OLD)
+    _ran(ana, LUNA)
+    _ran(ana, "claude:claude-sonnet-5-5")
+    _ran(bo, "claude:claude-sonnet-5-5")
+    _ran(cy, OLD, status="met")
+    events = Events()
+    swaps = {OLD: NEW, LUNA: NEXT_LUNA, "openai-responses:gpt-6-sol": "openai-responses:gpt-6.1-sol"}
+
+    model_swaps.after(events, swaps, {"version": 7}, "root@example.com")
+
+    (notice,) = _told(ana)
+    assert notice["says"] == (
+        "The sysadmin replaced claude-opus-5-5 with claude-opus-5-6 and gpt-5.6-luna with gpt-6-luna. "
+        "Work running now finishes on claude-opus-5-5 and gpt-5.6-luna. "
+        "Work that starts next uses claude-opus-5-6 and gpt-6-luna."
+    ), "it names each replaced model their goals used, and no other"
+    assert notice["celebrate"] is False
+    assert _told(bo) == [], "their goal ran on no replaced model"
+    assert _told(cy) == [], "their goal has ended"
+    assert [payload["owner"] for payload, _ in events.of("user_notice_due")] == [ana]
+    # Telling of the same saved version again adds no second notice, and the next version is told of.
+    assert model_swaps.tell(events, swaps, 7) == [] and len(_told(ana)) == 1
+    assert model_swaps.tell(events, {OLD: NEW}, 8) == [ana] and len(_told(ana)) == 2
+    assert _told(ana)[-1]["says"] == ONE

@@ -96,6 +96,7 @@ from meta_harness.planner import (
     later_work,
     link_changes,
     branch_checks,
+    model_swaps,
     person_hold_api,
     lanes,
     person_steps,
@@ -2438,7 +2439,13 @@ def create_app(
     app.include_router(pickup_api.router(operator, bound_tracker))
     app.include_router(
         config_api.router(
-            lambda: app.state.pool, operator, events, in_use, _config_saved, key_sets=user_keys_api.key_sets
+            lambda: app.state.pool,
+            operator,
+            events,
+            in_use,
+            _config_saved,
+            key_sets=user_keys_api.key_sets,
+            on_replaced=functools.partial(model_swaps.after, events),
         )
     )
 

@@ -129,15 +129,17 @@ def seed_planning() -> dict[str, Any]:
 def check_planning(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = None) -> list[str]:
     """Problems with the planning configuration. The candidate's profile is checked against the profiles when
     others holds them: a planning run records its plan with create_issue, so its profile must have it."""
+    from meta_harness.config import ai_models
+
     reasons = []
     candidate = document.get("candidate")
     profile = ""
-    if not isinstance(candidate, str) or not candidate.startswith("harness:") or "/" not in candidate:
+    if not isinstance(candidate, str) or not candidate.startswith(ai_models.PAIR) or "/" not in candidate:
         reasons.append(
             "candidate must be harness:<profile>/<engine>:<model>: the profile and model a planning task runs on"
         )
     else:
-        profile, _, pair = candidate.removeprefix("harness:").partition("/")
+        profile, pair = ai_models.split(candidate)
         if not profile or ":" not in pair or not all(pair.split(":", 1)):
             reasons.append("candidate must be harness:<profile>/<engine>:<model>: pick a profile and a model")
     known = (others or {}).get("profiles", {}).get("profiles")
@@ -582,9 +584,11 @@ def check_task_policy(
     reasons += check_turn_limits(document.get("max_turns_by_size"))
     if others is not None:
         profiles = (others.get("profiles") or {}).get("profiles", {})
+        from meta_harness.config import ai_models
+
         for pair in reviewers:
-            profile, slash, inner = pair.removeprefix("harness:").partition("/")
-            if not pair.startswith("harness:") or not slash or ":" not in inner:
+            profile, inner = ai_models.split(pair)
+            if not pair.startswith(ai_models.PAIR) or "/" not in pair or ":" not in inner:
                 reasons.append(f"reviewer {pair} is not harness:<profile>/<engine>:<model>")
             elif profile not in profiles:
                 reasons.append(
@@ -659,6 +663,7 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
 
 
 def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    from meta_harness.config import ai_models
     from meta_harness.run_service.routing import profile_errors
 
     profiles = document.get("profiles")
@@ -691,7 +696,8 @@ def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) 
     tiers = models.get("router") or others.get("tiers") or {}
     for tier in tiers.get("tiers", []):
         for model in tier.get("models", []):
-            name = str(model).removeprefix("harness:").split("/", 1)[0]
+            on, bare = ai_models.split(model)
+            name = on or bare.split("/", 1)[0]
             if name not in profiles:
                 reasons.append(
                     f"tier {tier.get('name')} still uses the profile {name}. Change the tier first, then remove the profile"

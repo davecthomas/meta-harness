@@ -38,6 +38,9 @@ FIRST_GOAL_MET = "first_goal_met"
 TRUSTED = "trusted"
 # A sysadmin stopped one of the person's goals: its key names the goal and the stop, so each stop is told.
 GOAL_STOPPED = "goal_stopped"
+# A sysadmin replaced models that the person's goals underway ran on: its key names the saved version, so each
+# replacement is told once (model_swaps.py).
+MODELS_REPLACED = "models_replaced"
 # A notice is added for its person by whatever finds it, such as a pass that acts for nobody or a sysadmin's
 # request. A write that returns its row is held to the read rule, so it is written as the deployment's own work.
 ADDS = Work.for_deployment("notices: add one for a person")
@@ -67,6 +70,7 @@ KINDS: dict[str, Kind] = {
         "trust_level_changed",
     ),
     GOAL_STOPPED: Kind(lambda facts: said.sysadmin_stopped(str(facts.get("reason") or "")), False, "goal_changed"),
+    MODELS_REPLACED: Kind(lambda facts: said.models_replaced(facts.get("swaps") or []), False, "config_changed"),
 }
 
 

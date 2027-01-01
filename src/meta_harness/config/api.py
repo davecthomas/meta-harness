@@ -342,7 +342,7 @@ def router(
 
     @api.post(
         "/v1/config/ai-models/draft",
-        openapi_extra=spoken.route(spoken.Unspoken("The AI models page sends it the unsaved draft it holds.")),
+        openapi_extra=spoken.route(spoken.Unspoken("It checks the unsaved draft the AI models page holds.")),
     )
     def draft_models(body: DraftIn, who: str = Depends(operator)) -> dict:
         """The page's state for a draft, in the form a save would store it. It saves nothing: opening the review
