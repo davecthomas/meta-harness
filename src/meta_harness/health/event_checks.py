@@ -54,6 +54,11 @@ def _line(good: bool | None, at: datetime | None = None, problem: dict[str, Any]
     }
 
 
+# The answer's `changes` line, which says "not checked yet" and nothing wrong. A console that loaded before the watch was
+# removed still reads this line, and goes blank without it.
+NOT_CHECKED = _line(None)
+
+
 def _problems(conn: psycopg.Connection, now: datetime) -> dict[str, dict[str, Any]]:
     """The newest problem of the last day that each check's file logged, by that file. One a sysadmin dismissed counts:
     what it says still happened."""
@@ -139,6 +144,7 @@ def read(conn: psycopg.Connection, now: datetime | None = None) -> dict[str, Any
                 [i for i in current if i.key.startswith("loss:")],
                 generation.reader_at if completed and generation.delivery_ok else None,
             ),
+            "changes": NOT_CHECKED,
             "passes": _passes(),
         }
     problems = _problems(conn, now)
@@ -148,5 +154,6 @@ def read(conn: psycopg.Connection, now: datetime | None = None) -> dict[str, Any
     return {
         "arrival": {**arrival, "seconds": check.seconds if check else None},
         "loss": _line(LOSS not in problems, problem=problems.get(LOSS)),
+        "changes": NOT_CHECKED,
         "passes": _passes(),
     }

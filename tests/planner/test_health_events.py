@@ -8,13 +8,14 @@ from datetime import UTC, datetime, timedelta
 from types import ModuleType
 from typing import Any
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, passes, problems, signals
 from meta_harness.costs import autoscale
 from meta_harness.events import client as event_client, following
-from meta_harness.health import event_checks
+from meta_harness.health import decisions, event_checks
 
 from .test_health_api import ROOT, _as, client  # noqa: F401
 from .test_planner import migrated  # noqa: F401
@@ -58,9 +59,21 @@ def test_each_line_is_good_while_its_check_finds_nothing(
     now = datetime.now(UTC)
     monkeypatch.setattr(following, "_checked", following.Check(now, 0.31))
     found = _read(client)
-    assert found.keys() == {"arrival", "loss", "passes"}
     assert found["arrival"] == {"good": True, "at": now.isoformat(), "seconds": 0.31, "says": "", "signature": ""}
     assert found["loss"] == {"good": True, "at": None, "says": "", "signature": ""}
+
+
+@pytest.mark.parametrize("live", ["legacy", decisions.GENERATION])
+def test_the_answer_keeps_a_changes_line_for_a_console_from_before_the_watch_was_removed(
+    conn: psycopg.Connection, live: str
+) -> None:
+    """Without the line, a console loaded before this change goes blank on the Health page: it reads `good` of it. A
+    deploy moves the planner before the console, so a page loaded in between is such a console too."""
+    with conn.transaction(force_rollback=True):
+        conn.execute("UPDATE planner.health_generation SET live = %s", (live,))
+        found = event_checks.read(conn)
+    assert found.keys() == {"arrival", "loss", "changes", "passes"}
+    assert found["changes"] == {"good": None, "at": None, "says": "", "signature": ""}
 
 
 def test_a_line_whose_check_has_not_answered_yet_is_neither(client: TestClient) -> None:  # noqa: F811

@@ -6009,7 +6009,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   doing, a line for each check: how fast the planner's last test event came back
   ([the events check](#event-service)), and whether an event was lost in the last day. A line that is not good gives
   the words of its newest problem and links to that problem's card. Muxxy finds the problem by the file that logged
-  it, and a dismissed one counts. Opened, the part lists the planner's passes: what wakes each or why no event can, its
+  it, and a dismissed one counts. The answer has an empty `changes` line too: a console loaded before the page dropped
+  that line still reads it. Opened, the part lists the planner's passes: what wakes each or why no event can, its
   turns by event and by timer, when it last ran and its last error.
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
