@@ -54,10 +54,7 @@ ON_A_TIMER = {
     "planner/service.py: supervisor",
     "planner/service.py: sweep",
     "planner/service.py: tracker sign-in check",
-    "planner/service.py: vm_size_plan.NAME",
     "run_service/worker.py: run-folders",
-    "scheduler/service.py: admission",
-    "scheduler/service.py: server look",
     "watchdog.py: systemd watchdog",
 }
 WHY = "A test's pass, which no event wakes."
@@ -1438,10 +1435,11 @@ async def test_a_pass_with_no_timer_looks_at_everything_when_what_it_waits_for_f
 
 
 class Fails(Listens):
-    """A pass whose first turns fail, this many, each as a whole or in one part of it."""
+    """A pass whose first turns fail, this many, each as a whole, in one part of it, or by saying that it left something
+    undone."""
 
-    def __init__(self, times: int, in_a_part: bool = False, **said: Any) -> None:
-        self.left, self.in_a_part = times, in_a_part
+    def __init__(self, times: int, how: str = "whole", **said: Any) -> None:
+        self.left, self.how = times, how
         self.worked = asyncio.Event()
         super().__init__("issue_closed", **said)
 
@@ -1453,20 +1451,23 @@ class Fails(Listens):
             self.worked.set()
             return
         self.left -= 1
-        await (passes.part("a part", fails) if self.in_a_part else fails())
+        if self.how == "says so":
+            passes.left_undone()
+        else:
+            await (passes.part("a part", fails) if self.how == "part" else fails())
 
 
 @pytest.mark.usefixtures("followed")
 @pytest.mark.parametrize("beside_timer", [False, True])
-@pytest.mark.parametrize("in_a_part", [False, True])
+@pytest.mark.parametrize(("how", "failures"), [("whole", 8), ("part", 8), ("says so", 0)])
 async def test_a_pass_with_no_timer_makes_up_for_a_failed_turn_after_a_wait_that_grows_and_starts_over(
-    waits: Waits, in_a_part: bool, beside_timer: bool
+    waits: Waits, how: str, failures: int, beside_timer: bool
 ) -> None:
-    async with Fails(8, in_a_part, beside_timer=beside_timer) as pass_:
+    async with Fails(8, how, beside_timer=beside_timer) as pass_:
         await pass_.worked.wait()
         assert pass_.woken == [EVERYTHING] * 9
         assert pass_.gaps == [30, 60, 120, 240, 480, 900, 900, 900]
-        assert passes.status("a part" if in_a_part else "woken").failures == 8
+        assert passes.status("a part" if how == "part" else "woken").failures == failures
         # The look that worked starts the wait over, also for a turn an event woke.
         pass_.left = 1
         pass_.worked.clear()

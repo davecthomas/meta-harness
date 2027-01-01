@@ -34,11 +34,14 @@ ENDS = "<!-- signals.table() ends -->"
 
 GOAL_TURN, TASK_MANAGER = "sweep", "supervisor"
 SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "VM size plan"
+ADMISSION, SERVER_LOOK = "admission", "server look"
 # How the table names the passes a reader knows by another name.
 CALLED = {
     **{name: f"the {called}" for name, called in event_checks.NAMES.items()},
     former_devs.NAME: "Muxxy",
     "user activity": "the user activity pass",
+    ADMISSION: "the scheduler",
+    SERVER_LOOK: "the look at the servers",
 }
 
 
@@ -81,11 +84,16 @@ OWNER = "The goal's owner"
 ROWS = (
     Row("A goal starts", ("goal_created",)),
     Row("A document review ends", ("document_review_finished",)),
-    Row("A task is created, routed or restarted", ("task_created", "task_routed", "task_restarted")),
+    Row(
+        "A task is created, routed or restarted",
+        ("task_created", "task_routed", "task_restarted"),
+        {ADMISSION: "starts the new task, or says what it waits for"},
+    ),
     Row("A run, an attempt or a writing check ends", ("run_finished", "attempt_finished", "writing_checked")),
     Row(
         "Muxxy creates a pull request, links one to a task or starts its checks again",
         ("pull_request_created", "pull_request_opened", "pull_request_checks_restarted"),
+        {ADMISSION: "keeps the files of the pull request from other tasks"},
     ),
     Row("A user is invited", ("user_invited",)),
     Row("User activity changes", ("user_activity_changed",), also="The sysadmin's Overview reads the counts again"),
@@ -95,9 +103,53 @@ ROWS = (
         {
             GOAL_TURN: "closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left",
             TASK_MANAGER: "gives a failed task its next step",
+            ADMISSION: "starts a queued task, and those that waited for what an ended one held",
         },
-        also="The scheduler starts a queued task at its next turn",
         owes=OWNER,
+    ),
+    Row(
+        "The Task Manager starts a task again whose run was lost",
+        ("task_recovered",),
+        {ADMISSION: "starts the task again"},
+    ),
+    Row(
+        "A person cancels a running task, writes to it or answers what it asked",
+        (
+            "task_cancel_requested",
+            "operator_message",
+            "attempt_chosen",
+            "budget_decision",
+            "finding_dismissed",
+            "review_proceeded",
+            "operator_review_claimed",
+            "operator_review_released",
+            "operator_review_submitted",
+            "workflow_change_approved",
+        ),
+        {ADMISSION: "hands it to the task's run"},
+    ),
+    Row(
+        "A task's run asks for a task sandbox",
+        ("sandbox_slot_asked",),
+        {ADMISSION: "gives it one on the server with the most room, or keeps its turn"},
+    ),
+    Row(
+        "A task sandbox ends, or a server has room again",
+        ("sandbox_slot_freed",),
+        {ADMISSION: "gives the place to the run or task that waited longest"},
+    ),
+    Row(
+        "How many task sandboxes run or are waited for changes",
+        ("sandboxes_changed",),
+        {
+            SERVER_LOOK: "reads each server's disk, and asks each added one what it still holds",
+            VM_SIZE: "checks whether the work needs more or fewer servers",
+        },
+    ),
+    Row(
+        "A run that ended gives back what it set aside of its goal's budget",
+        ("goal_grant_returned",),
+        {ADMISSION: "starts the goal's tasks that waited for it"},
     ),
     Row("The Task Manager decides who has a task", ("task_standing",), owes=OWNER),
     Row("A task stops, with no step left that Muxxy takes by itself", ("task_stopped",)),
@@ -148,7 +200,11 @@ ROWS = (
     Row(
         "A goal changes or is met",
         ("goal_changed", "goal_met"),
-        {GOAL_TURN: "starts a goal that waited on it", TASK_MANAGER: "holds or moves its tasks"},
+        {
+            GOAL_TURN: "starts a goal that waited on it",
+            TASK_MANAGER: "holds or moves its tasks",
+            ADMISSION: "starts or holds its queued tasks",
+        },
         owes=OWNER,
     ),
     Row(
@@ -176,6 +232,8 @@ ROWS = (
             SIGN_IN: "tries Muxxy's sign-in to each issue tracker",
             LABEL_WATCH: "looks for new issues at the pace now set",
             TASK_MANAGER: "decides each open task by what was saved",
+            ADMISSION: "starts as many tasks as the settings now allow",
+            VM_SIZE: "checks whether the work needs more or fewer servers",
         },
     ),
     Row(
@@ -196,7 +254,10 @@ ROWS = (
     Row(
         "The kill switch goes on or off, or a deploy ends",
         ("kill_switch_changed",),
-        {TASK_MANAGER: "looks at each open task again"},
+        {
+            TASK_MANAGER: "looks at each open task again",
+            ADMISSION: "stops the running tasks, or starts queued ones again",
+        },
     ),
     Row(
         "A user's role changes, or their access ends",
@@ -217,8 +278,11 @@ ROWS = (
     Row(
         "A system outside Muxxy goes down or comes back",
         ("outside_observed",),
-        {TASK_MANAGER: "goes on with the tasks that waited on the system"},
-        also="The scheduler holds queued tasks while it is down",
+        {
+            TASK_MANAGER: "goes on with the tasks that waited on the system",
+            ADMISSION: "holds queued tasks while a system they need is down, and starts them once it is back",
+            SERVER_LOOK: "records whether task sandboxes start on the main server",
+        },
     ),
     Row(
         "Muxxy logs an error or a warning",
@@ -238,6 +302,7 @@ ROWS = (
         {
             "health decisions": "reassesses the next step",
             "health permissions": "asks GitHub for the App's permissions while a missing one is open",
+            ADMISSION: "starts a repair that System health now lets start",
         },
     ),
     Row(
@@ -248,18 +313,28 @@ ROWS = (
     Row(
         "A server stops or is removed, and a run on it starts again on another",
         ("run_moved",),
-        {"server look": "removes what the run left there, once the server answers again"},
+        also="What the run left there is removed once the server answers again",
     ),
     Row(
         "Servers are added or removed",
         ("machine_size_changed",),
-        {VM_SIZE: "checks whether the work needs more or fewer"},
+        {SERVER_LOOK: "records the main server's machine type"},
         owes="Every sysadmin",
+    ),
+    Row(
+        "How many servers the work needs changes, or what adding or removing them waits for",
+        ("vm_size_planned",),
+        {VM_SIZE: "looks again while a deploy adds or removes servers"},
+        owes="Every sysadmin when they have to decide",
     ),
     Row(
         "A server starts, stops answering, is ready again or is gone",
         ("server_state_changed",),
-        {VM_SIZE: "records a server that is ready or gone, and asks for another in the place of one that stays down"},
+        {
+            VM_SIZE: "records a server that is ready or gone, and asks for another in the place of one that stays down",
+            ADMISSION: "starts runs on a server that is ready, and those a stopped one held on another",
+            SERVER_LOOK: "asks a new server whether it is ready",
+        },
     ),
 )
 

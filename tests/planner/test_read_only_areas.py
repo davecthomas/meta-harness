@@ -92,7 +92,7 @@ def test_every_service_holds_every_route_to_the_access_table():
     apps = {
         "planner": _planner(),
         "tasks": tasks_app(Events(), caller_keys={"op": "ops"}, service_keys={"svc": "planner"}),
-        "scheduler": scheduler_app(object(), interval=0, operator_keys={"op": "ops"}, service_keys={}),  # type: ignore[arg-type]
+        "scheduler": scheduler_app(object(), operator_keys={"op": "ops"}, service_keys={}),  # type: ignore[arg-type]
         "events": events_app(service_keys={"svc": "planner"}),
     }
     for name, app in apps.items():

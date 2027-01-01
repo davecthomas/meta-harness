@@ -129,6 +129,54 @@ def test_production_adds_one_server_when_the_demand_calls_for_it_and_leaves_the_
     assert _sizes(conn) == [("e2-highmem-16", 12, []), ("e2-highmem-16", 19, [ONE])]
 
 
+# When the pass runs with no event.
+
+
+def _due(planner: Planner) -> timedelta:
+    left = autoscale.until_due()
+    assert left is not None
+    return timedelta(seconds=round(left))
+
+
+def test_with_nothing_open_the_plan_waits_for_the_next_day_and_for_demand_to_have_held(conn, planner):
+    assert planner.turn() == "" and _due(planner) == 6 * HOUR, "the next UTC day, from 18:00"
+    # The demand as a pass left it a minute ago. 10 minutes of it make a level.
+    conn.execute(
+        "INSERT INTO scheduler.demand_minute (minute, alive, waiting, in_flight, slots, by_sandbox, last_alive, "
+        "last_waiting) VALUES (%s, 3, 0, 3, 12, true, 3, 0)",
+        (NOW - MINUTE,),
+    )
+    planner.turn()
+    assert _due(planner) == 9 * MINUTE
+    planner.turn(after=9 * MINUTE)
+    assert _due(planner) == 6 * HOUR - 9 * MINUTE, "that turn had it, so it counts no more"
+
+
+def test_while_a_deploy_may_run_for_an_ask_the_plan_looks_every_five_minutes(conn, planner):
+    """Google Cloud tells Muxxy nothing of the servers a deploy makes or deletes, and no event says that it is over."""
+    planner.spare = 15
+    wants(conn, 11, days=7)
+    assert planner.turn() == "adding" and _due(planner) == 5 * MINUTE
+    assert deploy_takes(conn, planner.now) == {ONE: SMALL}
+    there(conn, ONE)
+    planner.turn(after=10 * MINUTE)
+    assert asks(conn) == [([ONE], "auto-scaling", "done")] and _due(planner) == 5 * MINUTE, "its last steps still run"
+    deploy_ends(planner.now)
+    planner.turn(after=MINUTE)
+    assert _due(planner) > HOUR
+
+
+def test_a_server_that_is_not_ready_is_looked_at_once_it_has_been_so_for_half_an_hour(conn, planner):
+    wants(conn, 3)
+    there(conn, ONE, "not_ready", since=NOW - 10 * MINUTE)
+    recorded(conn, ONE)
+    planner.on = False
+    planner.turn()
+    assert _due(planner) == 20 * MINUTE
+    planner.turn(after=20 * MINUTE)
+    assert _due(planner) != timedelta(0), "its time has come, and the turn had it"
+
+
 # With the switch off.
 
 

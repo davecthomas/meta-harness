@@ -237,6 +237,15 @@ def under_way(found: Ask, now: datetime) -> bool:
     return found.over_at is None or found.over_at < found.deploy_at
 
 
+def any_under_way(conn: psycopg.Connection, now: datetime) -> bool:
+    """Whether a deploy started for any ask, or one that took it, may still run (`under_way`), also for an ask that was
+    replaced since."""
+    rows = conn.execute(
+        f"SELECT {COLUMNS} FROM costs.size_ask WHERE {FOR_SERVERS} AND deploy_at > %s", (now - DEPLOY_MOST,)
+    ).fetchall()
+    return any(under_way(Ask(*row), now) for row in rows)
+
+
 def over(conn: psycopg.Connection, began: datetime, now: datetime) -> None:
     """Records that the deploy which began then is over, whatever came of it: for each ask it took, and each it was
     started for. One deploy runs at a time, so any that took an ask before it is over too. A deploy started since it

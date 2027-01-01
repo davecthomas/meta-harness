@@ -18,6 +18,9 @@ at most one deploy by itself in 24 hours (restart.ONE_START_IN), for whatever it
 open ask too. An ask no deploy could make true is not made again until a sysadmin presses Try again (by_hand.py).
 
 An open ask changes with what there should be until a deploy takes it.
+
+A turn follows each change of what the task sandboxes hold or wait for, of a server's state and of a saved setting. What
+changes with time alone has a time in the records, and `until_due` says when the next comes.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ import asyncio
 import logging
 import math
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, time, timedelta, UTC
 from typing import Any
 
 import psycopg
@@ -37,13 +40,15 @@ from meta_harness.config import store as config
 from meta_harness.costs import added, fleet as fleets, machine, restart, sizing
 from meta_harness.costs.fleet import Fleet
 from meta_harness.run_service.shared import server_said
-from meta_harness.scheduler import servers
+from meta_harness.scheduler import servers, slots
 
 log = logging.getLogger("meta_harness.costs")
 
-# The pass, as passes.every names it.
+# The pass, as passes.on names it.
 NAME = "VM size plan"
-EVERY_SECONDS = 300.0
+# How often the pass looks while an ask is open or a deploy runs for one. The deploy makes and deletes servers on Google
+# Cloud and says in the records when it takes an ask and when it is over, and neither sends Muxxy an event.
+DEPLOY_LOOK_SECONDS = 300.0
 EVENT = "vm_size_planned"
 # How long a person's ask that failed is told, unless something else is asked for first.
 FAILURE_TOLD = timedelta(days=7)
@@ -199,6 +204,33 @@ async def turn(events: Any, sized: asyncio.Future[Any] | None = None) -> sizing.
             log.warning("auto-scaling could not start a deploy: %s", why, extra={"problem": "outside"})
             await asyncio.to_thread(restart.not_started, asked)
     return plan
+
+
+def until_due() -> float | None:
+    """The seconds until the next time at which a turn has something to do and no event says so. It is asked after each
+    turn, and a time that turn already had counts no more.
+
+    - A new UTC day, since the rule reads the last days.
+    - The demand as it is now has held for as many minutes as a level has to (sizing.held_level), today or since it
+      changed.
+    - An added server has not been ready for REPLACE_AFTER.
+    - A person's ask that failed has been told for FAILURE_TOLD.
+    - DEPLOY_LOOK_SECONDS, while an ask is open or a deploy runs for one."""
+    with db.session(autocommit=True) as conn:
+        now = datetime.now(UTC)
+        plan, failed, since = sizing.kept(conn), restart.failed(conn), slots.demand_since(conn)
+        looked = plan.worked_out_at.astimezone(UTC) if plan else now
+        today = datetime.combine(looked, time(), UTC)
+        times = [today + timedelta(days=1)]
+        if since:
+            times.append(max(since, today) + timedelta(minutes=sizing.rule().minutes))
+        times += [s.unready_since + fleets.REPLACE_AFTER for s in servers.added(conn) if s.unready_since]
+        if failed and failed.settled_at and not failed.muxxys:
+            times.append(failed.settled_at + FAILURE_TOLD)
+        left = [(at - now).total_seconds() for at in times if at > looked]
+        if restart.open_ask(conn) or restart.any_under_way(conn, now):
+            left.append(DEPLOY_LOOK_SECONDS)
+    return min(left, default=None)
 
 
 def _decide(events: Any) -> tuple[sizing.Plan | None, restart.Ask | None]:

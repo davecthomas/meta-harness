@@ -25,7 +25,7 @@ def test_every_pass_is_read_from_the_source_with_what_wakes_it() -> None:
     assert declared["label watch"].on == ("config_changed", "goal_watch_set")
     # Its name is a constant of another module, which only the planner's own names lead to.
     assert declared["work of former Muxxy devs"].on == ("user_role_changed", "user_deprovisioned")
-    assert declared["admission"].why and not declared["admission"].on
+    assert declared["needs watch"].why and not declared["needs watch"].on
     assert all(bool(one.on) != bool(one.why) for one in declared.values())
     assert declared["label watch"].timer and not declared["health permissions"].timer
 

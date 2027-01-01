@@ -22,6 +22,7 @@ from meta_harness.scheduler import holds, servers, slots
 from meta_harness.scheduler.client import SchedulerClient, Slot
 from meta_harness.scheduler.service import create_app
 
+from .served import ADMISSION, LOOK, Heard, hear, serving
 from .test_admission import LATER, Events, Tasks, _admission, migrated, repo  # noqa: F401
 from .test_slots import Told, _in_flight, _run, _slot, goals, nothing_recorded, scheduler  # noqa: F401
 
@@ -402,15 +403,16 @@ def test_a_moved_run_of_a_task_the_scheduler_did_not_start_goes_to_the_main_serv
     [run_id] = _hold(ONE, 1)
     _set(ONE, "removed_at = now()")
 
-    with TestClient(create_app(admission, interval=0, operator_keys={}, service_keys={"svc": "service"})) as client:
+    with TestClient(create_app(admission, operator_keys={}, service_keys={"svc": "service"})) as client:
         client.headers["Authorization"] = "Bearer svc"
         for _ in range(2):
             answer = client.post("/v1/slots", json={"run_id": run_id, "may_wait": True})
             assert answer.json() == {"given": True, "server": None}
 
     assert _on(run_id) == CONTROL
-    ((kind, payload, _),) = events.emitted
-    assert (kind, payload["from_server"], payload["to_server"]) == ("run_moved", ONE, CONTROL), "told once"
+    assert [kind for kind, *_ in events.emitted] == ["sandbox_slot_asked", "run_moved"], "each told once"
+    moved = events.emitted[1][1]
+    assert (moved["from_server"], moved["to_server"]) == (ONE, CONTROL)
 
 
 def test_a_run_that_starts_again_after_its_release_is_placed_anew():
@@ -709,24 +711,31 @@ def test_the_scheduler_does_not_start_with_a_key_someone_could_guess(monkeypatch
     assert stopped.exit_code == 1 and "MH_SERVERS_KEY has fewer than 32 characters" in stopped.output
 
 
-async def test_the_scheduler_looks_at_the_servers_every_15_seconds(agents, monkeypatch):
-    _server(ONE)
-    runs = _hold(ONE, 1)
-    turns: dict[str, tuple[float, Any]] = {}
-    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, **_: turns.update({name: (seconds, turn)}))
-    admission, _ = _admission(Tasks())
-    app = create_app(admission, interval=3, operator_keys={}, service_keys={})
-    async with app.router.lifespan_context(app):
-        seconds, turn = turns["server look"]
-        assert seconds == 15
-        await turn()
-        assert agents.told == {ONE: runs}
+async def test_the_scheduler_looks_at_the_servers_every_15_seconds_while_there_is_one(agents, monkeypatch):
+    """A server that stops tells nobody, so each added one is asked on a pace. With none, nothing asks a server."""
+    admission, _ = _admission(Tasks(), events=Heard())
+    async with serving(admission, monkeypatch) as waiting:
+        await waiting.on(ADMISSION)
+        await passes.settled()
+        assert await waiting.on(LOOK) is None and agents.told == {}
+        before = passes.status(LOOK).by_event
+        for said in ({"state": "ready"}, {"state": "not_answering"}):
+            hear("server_state_changed", {"server": ONE, **said})
+        await passes.settled()
+        assert passes.status(LOOK).by_event == before, "a look found those changes itself"
+
+        # A deploy's command adds one, and tells it.
+        servers.add(ONE, "10.10.1.2")
+        runs = _hold(ONE, 1)
+        servers.tell_changes(admission.events)
+        await passes.settled()
+        assert round(await waiting.on(LOOK) or 0) == 15 and agents.told == {ONE: runs}
 
         agents.told.clear()
         monkeypatch.setattr(slots, "placed", lambda: 1 / 0)
-        with pytest.raises(ZeroDivisionError):
-            await turn()
-    assert agents.told == {}, "a server told of no run would remove them all, so none is asked"
+        hear("sandboxes_changed")
+        await passes.settled()
+        assert agents.told == {}, "a server told of no run would remove them all, so none is asked"
 
 
 async def test_the_scheduler_fills_the_main_servers_row_itself(agents, monkeypatch):
@@ -946,16 +955,26 @@ def test_how_long_a_server_has_not_been_ready_is_counted_through_every_state_but
     assert since() is None
 
 
-async def test_the_scheduler_tells_the_changes_after_each_look(agents, monkeypatch):
+async def test_the_scheduler_tells_the_changes_after_each_look_and_gives_runs_the_room_it_found(
+    agents,
+    repo,  # noqa: F811
+    monkeypatch,
+):
+    """A queued task that waits for a place starts as the look finds one, with no other event."""
+    tasks, events = Tasks(), Heard()
+    admission, started = _admission(tasks, events=events, max_running=9)
+    running = [tasks.add(repo) for _ in range(2)]
+    await admission.pass_once()
+    assert started == running, "the main server holds 2"
+    waits = tasks.add(repo)
     servers.add(ONE, "10.10.1.2")
-    turns: dict[str, Any] = {}
-    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, **_: turns.update({name: turn}))
-    admission, _ = _admission(Tasks())
-    app = create_app(admission, interval=3, operator_keys={}, service_keys={})
-    async with app.router.lifespan_context(app):
-        await turns["server look"]()
-    told = [payload for kind, payload, _ in admission.events.emitted if kind == "server_state_changed"]
+    async with serving(admission, monkeypatch) as waiting:
+        await waiting.on(LOOK)
+        await passes.settled()
+        assert started == [*running, waits] and _on(waits) == ONE
+    told = [payload for kind, payload, _ in events.emitted if kind == "server_state_changed"]
     assert told == [{"server": ONE, "state": "ready", "from_state": None}]
+    assert [payload for kind, payload, _ in events.emitted if kind == "sandbox_slot_freed"] == [{"server": ONE}]
 
 
 def test_the_added_servers_are_read_with_the_runs_each_holds():

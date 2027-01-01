@@ -284,7 +284,7 @@ async def test_each_scheduler_copy_sends_a_held_repeat_within_a_minute_and_then_
     monkeypatch.setattr(fallback, "_resend", None)
     monkeypatch.setattr(logging.getLogger(), "handlers", [reporter])
     monkeypatch.setattr(passes, "_bids", AsyncMock())
-    app = create_app(Mock(), interval=0, operator_keys={}, service_keys={}, lead=lead)
+    app = create_app(Mock(), operator_keys={}, service_keys={}, lead=lead)
     cli._served(app)
     async with app.router.lifespan_context(app):
         reporter.emit(_record(logging.ERROR, "failed %s", "first"))

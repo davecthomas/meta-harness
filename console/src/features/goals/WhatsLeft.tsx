@@ -383,11 +383,10 @@ export function WhatsLeft({ goalId, ended, followUp, planning = false, autonomy 
   const action = useAction();
   const navigate = useNavigate();
   const writes = followUp && (ended || asked);
-  // Read through the store, again whenever the goal changes, its suggestions' writing and its follow-ups included.
+  // Read through the store, again whenever the goal changes, the end of its suggestions' writing and its follow-ups
+  // included.
   const stored = useData(api.nextSteps(goalId, writes));
-  // A writing that fails sends no change of the goal: suggestions being written are read on a pace until they are there.
   const writing = beingWritten(stored);
-  useData(writing ? api.nextSteps(goalId, writes, true) : null);
   const read = stored.data;
   // An item checked that a later read says can no longer start a goal leaves the picks, and is not sent.
   const open = followUp ? startable(read, planning) : new Set<string>();

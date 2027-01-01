@@ -2,19 +2,21 @@
 (scheduler/slots.py)."""
 
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
+import jsonschema
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import clients, db, local_repos, outside, remote
+from meta_harness.events.types import by_key
 from meta_harness.run_service import routing, sandbox, slot_activities, workflows
 from meta_harness.run_service.workflows import run_timeout
-from meta_harness.scheduler import slots
+from meta_harness.scheduler import servers, slots
 from meta_harness.scheduler.admission import set_draining
 from meta_harness.scheduler.client import SchedulerClient, Slot
 from meta_harness.scheduler.service import create_app
@@ -66,7 +68,7 @@ def _age(run_id: str, minutes: float) -> None:
 def scheduler():
     """The run service's client, on the scheduler's own routes."""
     admission, _ = _admission(Tasks(), events=Events())
-    app = create_app(admission, interval=0, operator_keys={}, service_keys={"svc-key": "service"})
+    app = create_app(admission, operator_keys={}, service_keys={"svc-key": "service"})
     with TestClient(app) as served:
 
         def forward(request: httpx.Request) -> httpx.Response:
@@ -119,9 +121,85 @@ def test_a_run_that_starts_another_sandbox_after_its_release_holds_its_slot_agai
     assert _slot("t-1-base")["sandbox_peak_bytes"] == 2 * GB, "the most the run used, over both sandboxes"
 
 
+def test_each_change_of_who_has_or_waits_for_a_slot_is_told_once(goals):
+    """A pass gives the free slots, and only these events wake it for them."""
+    events = Events()
+    admission, _ = _admission(Tasks(), goals, events=events)
+    app = create_app(admission, operator_keys={}, service_keys={"svc-key": "service"})
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO scheduler.repo_area_lock (task_id, repo, area, expires_at) "
+            "VALUES ('t-1', 'test/r', '', 'infinity')"
+        )
+
+    def told() -> list[tuple[str, dict[str, Any]]]:
+        found = [(kind, payload) for kind, payload, task_id in events.emitted if task_id is None]
+        for kind, payload in found:
+            jsonschema.validate(payload, by_key()[(kind, 1)].json_schema)
+        events.emitted.clear()
+        return found
+
+    with TestClient(app, headers={"Authorization": "Bearer svc-key"}) as client:
+
+        def ask(run_id: str) -> None:
+            client.post("/v1/slots", json={"run_id": run_id, "task_id": "t-1", "may_wait": True}).raise_for_status()
+
+        def release(run_id: str) -> None:
+            client.post(f"/v1/slots/{run_id}/release", json={}).raise_for_status()
+
+        ask("t-1:run-1")
+        assert told() == [("sandbox_slot_asked", {"run_id": "t-1:run-1", "waits": True})]
+        ask("t-1:run-1")
+        assert told() == [], "its workflow asks again every 10 minutes"
+        release("t-1:run-1")
+        assert told() == [("sandbox_slot_freed", {"server": None})], "it waits no more"
+
+        client.post("/v1/slots", json={"run_id": "t-2-base"}).raise_for_status()
+        assert told() == [("sandbox_slot_asked", {"run_id": "t-2-base", "waits": False})]
+        for _ in range(2):
+            release("t-2-base")
+        assert told() == [("sandbox_slot_freed", {"server": "control"})], "a second release frees nothing"
+
+        servers.add("mh-server-1", "10.10.1.2")
+        client.post("/v1/slots", json={"run_id": "t-3-base"}).raise_for_status()
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE scheduler.sandbox_slot SET server = 'mh-server-1' WHERE run_id = 't-3-base'")
+        told()
+        for _ in range(2):
+            client.post(
+                "/v1/slots/t-3-base/start-failed", json={"why": "docker run failed", "servers_fault": False}
+            ).raise_for_status()
+        assert told() == [("sandbox_slot_freed", {"server": "mh-server-1"})]
+
+
+async def test_a_pass_tells_who_holds_and_waits_for_a_task_sandbox_only_when_it_changed(repo):  # noqa: F811
+    tasks, events = Tasks(), Events()
+    admission, started = _admission(tasks, events=events, max_running=1)
+
+    async def told() -> list[dict[str, Any]]:
+        events.emitted.clear()
+        await admission.pass_once()
+        found = [payload for kind, payload, _ in events.emitted if kind == "sandboxes_changed"]
+        for payload in found:
+            jsonschema.validate(payload, by_key()[("sandboxes_changed", 1)].json_schema)
+        return found
+
+    assert await told() == [{"alive": 0, "waiting": 0, "in_flight": 0, "slots": 1}], "a pass after a start tells it"
+    assert await told() == []
+    first = tasks.add(repo, priority=1)
+    assert await told() == [{"alive": 1, "waiting": 0, "in_flight": 1, "slots": 1}]
+    second = tasks.add(repo)
+    assert await told() == [{"alive": 1, "waiting": 1, "in_flight": 1, "slots": 1}]
+    # As many as before, and another task's.
+    tasks.tasks[first]["status"] = "ready"
+    third = tasks.add(repo)
+    assert await told() == [{"alive": 1, "waiting": 1, "in_flight": 1, "slots": 1}]
+    assert started == [first, second] and third not in started
+
+
 def test_a_release_of_a_run_that_had_no_slot_is_no_error(scheduler):
     scheduler.release_slot("t-old:run-1", GB)
-    assert slots.release("t-old:run-1") is False
+    assert slots.release("t-old:run-1") == (False, False, None)
 
 
 def test_a_caller_with_no_key_of_a_service_or_operator_is_refused(scheduler):
@@ -228,6 +306,70 @@ def test_one_minutes_row_keeps_the_larger_of_each_figure():
         slots.record_demand(conn, queued=0, in_flight=0, limit=None)
         rows = conn.execute("SELECT alive, waiting, in_flight, slots FROM scheduler.demand_minute").fetchall()
     assert rows == [(0, 3, 4, 12)]
+
+
+def _days(since: datetime) -> list[tuple[Any, ...]]:
+    """Each day's demand since then: how many minutes wanted a sandbox, the most alive and the most waiting."""
+    with db.connect(autocommit=True) as conn:
+        rows = slots.demand_by_day(conn, since, datetime.now(UTC) + timedelta(days=1))
+    return [
+        (day, recorded, len(minutes or []), max(alive or [0]), max(waiting or [0]))
+        for day, recorded, _, _, minutes, alive, waiting in sorted(rows)
+    ]
+
+
+def _recorded(minute: datetime, alive: int, waiting: int, last: tuple[int, int] | None) -> None:
+    """A minute a pass recorded, and what the last pass in it found."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO scheduler.demand_minute "
+            "(minute, alive, waiting, in_flight, slots, by_sandbox, last_alive, last_waiting) "
+            "VALUES (%s, %s, %s, 0, 12, true, %s, %s)",
+            (minute, alive, waiting, *(last or (None, None))),
+        )
+
+
+def test_a_day_in_which_nothing_changed_has_the_demand_that_held_through_it():
+    """No pass runs then, so no row is written, and a day with no record would keep a server nobody needs."""
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    noon = today - timedelta(days=3) + timedelta(hours=12)
+    _recorded(noon, alive=5, waiting=1, last=(2, 1))
+    _recorded(today - timedelta(hours=1), alive=2, waiting=1, last=(0, 0))
+    found = _days(today - timedelta(days=4))
+    assert found[:3] == [
+        ((today - timedelta(days=3)).date(), True, 12 * 60, 5, 1),
+        ((today - timedelta(days=2)).date(), True, 24 * 60, 2, 1),
+        ((today - timedelta(days=1)).date(), True, 23 * 60 + 1, 2, 1),
+    ]
+    assert found[3] == (today.date(), True, 0, 0, 0), "today wanted none so far, which is a record too"
+    # Asked only for the days after the row, which still holds.
+    assert _days(today - timedelta(days=2))[0] == found[1]
+
+
+def test_a_minute_recorded_by_the_scheduler_from_before_this_holds_for_itself_alone():
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    _recorded(today - timedelta(days=2), alive=5, waiting=0, last=None)
+    assert _days(today - timedelta(days=3)) == [((today - timedelta(days=2)).date(), True, 1, 5, 0)]
+
+
+def test_a_new_minute_begins_with_what_the_last_one_left():
+    """Two task sandboxes ran until a moment ago, so this minute wanted them as well."""
+    with db.connect() as conn:
+        now = conn.execute("SELECT date_trunc('minute', now())").fetchone()
+        assert now is not None
+        conn.execute(
+            "INSERT INTO scheduler.demand_minute "
+            "(minute, alive, waiting, in_flight, by_sandbox, last_alive, last_waiting) VALUES (%s, 4, 0, 4, true, 2, 0)",
+            (now[0] - timedelta(minutes=7),),
+        )
+        assert slots.demand_since(conn) == now[0] - timedelta(minutes=6), "after the minute that wanted 4"
+        slots.record_demand(conn, queued=0, in_flight=0, limit=12)
+        row = conn.execute(
+            "SELECT alive, last_alive FROM scheduler.demand_minute ORDER BY minute DESC LIMIT 1"
+        ).fetchone()
+        assert row == (2, 0) and slots.demand_since(conn) is None, "nothing is wanted now"
+        slots.record_demand(conn, queued=3, in_flight=0, limit=12)
+        assert slots.demand_since(conn) == now[0] + timedelta(minutes=1), "the minutes after this one want 3"
 
 
 async def test_a_drain_records_the_limit_and_the_sandboxes_still_alive(repo):  # noqa: F811

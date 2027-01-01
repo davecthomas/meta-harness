@@ -18,8 +18,8 @@ Settings are the planning configuration's `narratives` (the model, goal drafting
 limit) and three on the Advanced settings (config/advanced.py): whether they are written (Narratives and What's left
 suggestions), the readers (Narrative readers), and what they may cost in a day, UTC (Daily cap on narratives and
 What's left suggestions). Past that, a narrative that is stored is served as it is, marked as older than the goal,
-and one that is not says so. A call that fails does the same. Each narrative written is a `narrative_written` event
-with what it cost.
+and one that is not says so. A call that fails does the same. Each writing ends with a `narrative_written` event with
+what it cost, whether or not it gave a narrative: the event tells a page to read again, and the read says which.
 """
 
 import asyncio
@@ -324,8 +324,7 @@ def _now() -> float:
 class Failed:
     """Why the last background write for each key failed, with the facts it was for: a narrative, or a goal's next
     steps (next_steps.py). Every read of those facts says why for FAILED_FOR_S, and the first read after that
-    writes again. A page that reads on a pace while a write is under way stops on the reason, and asks for no new
-    model call every few seconds."""
+    writes again. So the read that follows a failed write's event says the reason, and asks for no new model call."""
 
     def __init__(self) -> None:
         self._why: dict[Hashable, tuple[str, str, float]] = {}
@@ -351,12 +350,23 @@ class Failed:
         self._why.pop(key, None)
 
 
+def tried(tries: list[spend.Try]) -> dict[str, str]:
+    """The model and the cost that the event of a failed write holds, from the calls it made: no model and no cost when
+    it made none. The writing pass's calls are left out, as from a narrative that was written: they have an event of
+    their own."""
+    calls = [one for one in tries if one.purpose == SPEND]
+    return {
+        "model": calls[-1].model if calls else "",
+        "usd_cost": str(sum((one.usd for one in calls), Decimal(0))),
+    }
+
+
 class Narratives:
     """Serves each narrative from storage, and writes one, in the background, only when its facts have changed.
 
     A narrative takes a model call and the writing pass, which together can outlast what a browser, or the
     proxy in front of the edge, waits for an answer. So a read never waits for one: it answers at once with
-    what is stored and `writing: true`, the write goes on by itself, and the page reads again until it is there.
+    what is stored and `writing: true`, the write goes on by itself, and its event tells the page to read again.
     """
 
     def __init__(self, tasks: Any, events: Any, writer: Writer | None = None) -> None:
@@ -375,33 +385,47 @@ class Narratives:
         prompt: prompts.Prompt,
         reader: prompts.Prompt,
     ) -> None:
-        """Writes and stores one narrative. A failure is kept for the next read to say."""
+        """Writes and stores one narrative. A failure is kept for the next read to say, and then recorded as the same
+        event as a narrative that was written: it tells the page to read again."""
         scope, name = key
         started = time.monotonic()
         about = "" if scope.startswith(OVERVIEW) else scope
-        try:
-            # The Overview has its goals' narratives written, and its request names none of them.
-            with work.current().on(about).run():
-                text, model, cost = await self.writer(system, prompt, reader)
-            replaced = await asyncio.to_thread(_save, scope, name, digest, text, model, cost)
-            self.events.emit(
-                "narrative_written",
-                {"scope": scope, "persona": name, "digest": digest, "model": model, "usd_cost": cost},
-                actor="planner",
-                tags={"goal_id": about} if about else {},
-                event_id=stable_event_id("narrative_written", scope, name, digest, since=replaced),
-            )
-            log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
-        except outbound.Blocked as err:
-            log.warning("the narrative of %s for %s was left out: %s", scope, name, err, extra={"problem": "work"})
-            self._failed.keep(key, digest, "what I wrote didn't come out in plain words, so I left it out")
-        except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
-            # Most often the model call failed.
-            log.warning(
-                "the narrative of %s for %s could not be written: %s", scope, name, err, extra={"problem": "outside"}
-            )
-            # The error is in the log; a person reads what happened and what to do.
-            self._failed.keep(key, digest, "it couldn't be written just now. Open this again in a minute")
+        with spend.counted() as tries:
+            try:
+                # The Overview has its goals' narratives written, and its request names none of them.
+                with work.current().on(about).run():
+                    text, model, cost = await self.writer(system, prompt, reader)
+                replaced = await asyncio.to_thread(_save, scope, name, digest, text, model, cost)
+                self.events.emit(
+                    "narrative_written",
+                    {"scope": scope, "persona": name, "digest": digest, "model": model, "usd_cost": cost},
+                    actor="planner",
+                    tags={"goal_id": about} if about else {},
+                    event_id=stable_event_id("narrative_written", scope, name, digest, since=replaced),
+                )
+                log.info("the narrative of %s for %s was written in %.0f s", scope, name, time.monotonic() - started)
+                return
+            except outbound.Blocked as err:
+                log.warning("the narrative of %s for %s was left out: %s", scope, name, err, extra={"problem": "work"})
+                self._failed.keep(key, digest, "what I wrote didn't come out in plain words, so I left it out")
+            except Exception as err:  # noqa: BLE001 - nobody awaits this task: whatever fails is said to the next read
+                # Most often the model call failed.
+                log.warning(
+                    "the narrative of %s for %s could not be written: %s",
+                    scope,
+                    name,
+                    err,
+                    extra={"problem": "outside"},
+                )
+                # The error is in the log; a person reads what happened and what to do.
+                self._failed.keep(key, digest, "it couldn't be written just now. Open this again in a minute")
+        # Each failure has an event id of its own: the stable one belongs to the narrative written after it.
+        self.events.emit(
+            "narrative_written",
+            {"scope": scope, "persona": name, "digest": digest, **tried(tries)},
+            actor="planner",
+            tags={"goal_id": about} if about else {},
+        )
 
     async def _fresh(
         self,
