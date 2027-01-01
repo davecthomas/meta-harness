@@ -3,10 +3,9 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, type Task } from "../../api";
-import { useData } from "../../data";
+import { PAST_DUE_MS, useData } from "../../data";
 import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
-import { MANAGER_CLAIM_MS } from "./api";
 import { describe, TaskActions } from "./TaskActions";
 import { TaskManagerPanel } from "./TaskManagerPanel";
 import PANEL from "../../../../tests/panel_cases.json";
@@ -101,7 +100,7 @@ function Page({ first }: { first: Task }) {
 // The served sentence for a claim that ran out: the same words at every level (moves.served, said.fixed).
 const fixed = (text: string) => ({ text, raw: "", raw_by: "muxxy", kind: null, wordings: { "casual.low": text }, until: null, refs: [] });
 
-test("while the Task Manager retries, the store reads the task on a pace, and the reason comes once its 2 minutes end", async () => {
+test("while the Task Manager retries, the store reads the task once its 2 minutes end, and the reason comes", async () => {
   // On a fake clock: a real one made this pass or fail by how busy the machine was (main, 2026-12-02).
   fakeTime("2026-12-11T10:00:00Z");
   const until = "2026-12-11T10:01:00Z";
@@ -127,17 +126,17 @@ test("while the Task Manager retries, the store reads the task on a pace, and th
   await pass(59_000);
   expect(screen.getByText(SAYS)).toBeTruthy();
   expect(screen.getByTestId("task-manager-panel").textContent).toContain(PANEL.opens.supervisor);
-  await pass(MANAGER_CLAIM_MS);
+  expect(urls.length).toBe(1);
+  await pass(1000 + PAST_DUE_MS);
   expect(screen.queryByText(SAYS)).toBeNull();
   const panel = screen.getByTestId("task-manager-panel");
   expect(panel.textContent).toContain(PANEL.opens.operator);
   expect(panel.textContent).toContain(NOT);
   expect(document.body.textContent?.split(NOT).length).toBe(2);
   expect(within(panel).getByRole("button", { name: /Retry/ })).toBeTruthy();
-  // Nothing is coming now, so the pace ends.
-  const read = urls.length;
-  await pass(5 * MANAGER_CLAIM_MS);
-  expect(urls.length).toBe(read);
+  // Nothing is coming now, so nothing is read again.
+  await pass(3_600_000);
+  expect(urls.length).toBe(2);
 });
 
 test("Merge shows only when the server offers it: a task Muxxy merges itself is served no merge", () => {

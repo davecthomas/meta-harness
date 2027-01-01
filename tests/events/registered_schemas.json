@@ -6136,5 +6136,17 @@
       "goal_id"
     ],
     "additionalProperties": true
+  },
+  "task_wait_changed v1": {
+    "type": "object",
+    "properties": {
+      "waiting_on": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "waiting_on"
+    ],
+    "additionalProperties": true
   }
 }

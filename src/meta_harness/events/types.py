@@ -2645,6 +2645,9 @@ REGISTRY: list[EventType] = [
     ),
     # A goal's run was recorded, so the goal holds no more of its budget for it (run_service/goal_grants.py).
     EventType("goal_grant_returned", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"]), "short"),
+    # The workflow of a running task held for an answer wrote the task again: it took the answer, so the task waits no
+    # more, or waits for what is short now. waiting_on: what it waits for, empty for nothing.
+    EventType("task_wait_changed", 1, _object({"waiting_on": {"type": "string"}}, ["waiting_on"]), "short"),
     EventType(
         "kill_switch_changed",
         1,
@@ -2922,6 +2925,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     # Every sysadmin's Inbox tells of one in another user's goal. Its owner's pages read the standing.
     "task_stopped": ("needs",),
     "task_unblocked": ("task",),
+    "task_wait_changed": ("task", "needs"),
     "tests_run": (),
     "post_withheld": (),
     "tool_call": (),
