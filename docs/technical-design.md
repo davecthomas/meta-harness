@@ -568,9 +568,9 @@ Muxxy reports its own trouble with events on System health:
   since the event service restarts at every deploy. Once it has not heard the stream for 30 seconds, its pass fails and
   is logged, and it connects every 15 seconds until it hears the stream again. From the loss until then, passes run on
   their timers, and answers kept until an event are built again for each request.
-- **The events check:** every minute the planner and the task service each record a `debug_ping` event and wait up to
-  30 seconds for their follower to hear it. One that does not come back is an error that names the service.
-  `following.last_check()` holds the last result, and the Health page shows the planner's.
+- **Whether events arrive:** the stream sends a line at least every 5 seconds, so a service hears it with no event to
+  send. `following.hears()` says whether its follower heard the stream in the last 30 seconds. The Health page, System
+  health's decisions and the email alert all read the planner's answer.
 
 ## GitHub
 
@@ -5765,7 +5765,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
-| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the permission check. Every other pass also has a timer. These have nothing else: PR history, admission, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the permission check. Every other pass also has a timer. These have nothing else: PR history, admission, cost harvest, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5844,15 +5844,15 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   The `health_operation` tag identifies a single request or pass. For a batch, `health_operations` records each occurrence time
   and its operation ID when known. Retries and nested steps share an ID. A final worker failure has its own ID.
   A batch without an operation ID tells the planner when a problem occurred, not how many operations failed.
-  Each copy of the planner, task service, scheduler and worker sends pending
-  batches every minute. A full batch also goes out at once. On a clean stop, `problems.reporting` sends held
+  In the planner, task service, scheduler and worker, the first record held starts a timer that sends what is held
+  a minute later, once. A full batch also goes out at once. On a clean stop, `problems.reporting` sends held
   records after the worker or app finishes and waits up to five seconds for delivery. The app does this before
   Uvicorn re-raises SIGTERM (`cli._served`). The edge sends repeats on the next matching request after a minute.
   It has no timer. A final send from the edge
   can miss records and proves nothing about coverage.
-  Each continuous reporter sends `service_problem_interval` at startup, every minute and on a clean stop.
-  It names the process, the interval and the reports the planner should have received. A quiet interval
-  lists no reports. Missing reports, a gap between intervals or an incomplete list cannot prove quiet.
+  A service with no problem sends nothing and runs no timer. System health reads that as no problem, since
+  [systemd restarts a service that stopped working](#the-watchdog). So what it knows of a service reaches as far as
+  the planner has read the event log (`report_feed.coverage`). It is unknown only when the planner could not read the log.
   The reporter leaves out the event client's own lines, since a client that cannot send cannot
   report that. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the Health page.
 - **Error kinds** (`errors.py`): every error class derives from a kind, by who can fix it. `YoursToFix` (the person
@@ -5888,7 +5888,7 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   The reporter keeps the final attempt number separate from the ID. A task ID in a message alone cannot
   establish that the operation blocked that task.
   `health/scheduled.py` records each check's deadline, result and failure count outside the event stream.
-  It covers event delivery, tracker sign-ins and security alerts. A missed check
+  It covers tracker sign-ins and security alerts. A missed check
   supplies no result. Removing a tracker ends its schedule without erasing past runs.
   `tasks/health_impact.py` records when a fault blocks a task and when work can resume. Only services can
   read `GET /v1/tasks/health-impact`. The read includes blocked tasks even when no report identifies the fault.
@@ -6040,12 +6040,12 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   The page offers search and filters over the week. Admins can dismiss a problem or choose its kind and undo either
   choice. Each sweep keeps those choices (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
   The page's Events part (`GET /v1/sysadmin/health/events`, `health/event_checks.py`) says how Muxxy's own events are
-  doing, a line for each check: how fast the planner's last test event came back
-  ([the events check](#event-service)), and whether an event was lost in the last day. A line that is not good gives
-  the words of its newest problem and links to that problem's card. Muxxy finds the problem by the file that logged
-  it, and a dismissed one counts. The answer has an empty `changes` line too: a console loaded before the page dropped
-  that line still reads it. Opened, the part lists the planner's passes: what wakes each or why no event can, its
-  turns by event and by timer, when it last ran and its last error.
+  doing in two lines: whether the planner hears the event stream ([Event service](#event-service)), and whether an
+  event was lost in the last day. While the planner does not hear the stream, its line says so and what to check. The
+  line for a lost event gives the words of its newest problem and links to that problem's card. Muxxy finds the problem
+  by the file that logged it, and a dismissed one counts. The answer has an empty `changes` line and an empty `seconds`
+  too: a console loaded before the page dropped them still reads them. Opened, the part lists the planner's passes:
+  what wakes each or why no event can, its turns by event and by timer, when it last ran and its last error.
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
   type (GitHub has none), with their label, through the issue builder ([Filing an issue](#filing-an-issue)):
