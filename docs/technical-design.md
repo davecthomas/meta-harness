@@ -3608,15 +3608,16 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
 - **Tools** (`planner/talk_tools.py`). The model says only what a tool returned. A tool is its schema, the
   coroutine that answers it and what it offers to say next, and a new one is an entry in `TOOLS`. Each answers
   from the planner's own reads as its pages are served them (`Reads`, which `planner/service.py` fills), so a
-  tool builds nothing of its own, and no answer holds an id, a link or a path.
+  tool builds nothing of its own. No answer holds a link or a path. The ids it holds are the ones a tool takes back: a
+  need's key, a found entry's id, and a `page`, which `open` takes.
 
   | Tool | Returns | From |
   |---|---|---|
   | `needs` | How many things need the person, and one of them: the first, or the one after the need the model names by its key. Its sentence as a page draws it and what it asks | `needs.gather` |
   | `goals` | The person's open goals, newest first: how many, and the first eight by title with where each stands | The goal list's rows |
-  | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs | The goal's row, its tasks, the needs list |
-  | `plan` | One goal's plan: its tasks by title, what it may spend, its open questions, what it asks now with its buttons' labels, and its review's open findings | The plan as its page shows it |
-  | `task` | One task: its stage, why it waits in the sentence its row serves, whether it has a pull request, what it has cost and what it needs | The Task API, the needs list |
+  | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs. `when` it started, or was created if it has not. Its newest tasks (`parts`) and its `page` | The goal's row, its tasks, the needs list |
+  | `plan` | One goal's plan: its tasks by title, new ones and picked issues alike. What it may spend, its open questions and its review's open findings. What it asks now, with its buttons' labels. `when` it was last saved or approved, and its `page` | The plan as its page shows it, the plan's events |
+  | `task` | One task: its stage, and why it waits in the sentence its row serves. Whether it has a pull request, what it has cost and what it needs. `when` its status last changed. Its runs that ended, pull request, checks and reviews (`parts`) and its `page` | The Task API, the needs list, the task's events |
   | `look` | The newest things of one kind, ended ones too, each with when it happened and a page `open` takes, and whether there are more. With no kind, what happened last. It can be held to one goal or one task | The table of kinds (`planner/things.py`), the Overview's activity |
   | `page` | The page the person has open and what it shows, the `task` or the `goal` tool's answer about the one on it, and what the person can ask, open and do there (`offers`) | The `page` frame, those tools, the catalog |
   | `find` | The entries that fit what the person wants, by meaning, or by words when no embedding can be made | The catalog |
@@ -3626,6 +3627,13 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   `page` gives the entries that take the page's own goal or task, up to 40: the questions first, then the pages, then
   the changes, those that run at once before the rest. `more` counts what is left out, which `find` still finds. A task's cost is the total its spend route adds up,
   and is left out for a person who may not see it.
+
+  `when`, `parts` and `page` are the answer's card (`things.card`, `planner/things.py`). That module holds a table with a
+  row for each kind of thing: how its newest ones are found, the kinds that belong to one, and the console page that
+  shows it. The finders are in `planner/things_work.py`. They read what has no list route from its newest events
+  (`planner/things_events.py`), and a task's runs as its Attempts tab does (`planner/task_attempts.py`). A part gives how
+  many there are and the newest few. It says `more` when it did not count them all, and `unread` when its read failed.
+  A part with none is left out.
 
   What a goal or a task needs comes from the needs list, never from its own fields. When the person has dealt
   with a need and it has left the list, "next" goes on from where that need stood. Every call is answered once:
@@ -3686,7 +3694,11 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   the open page. So "it" and "tell me more" need no name. The name `open page` always means
   the one on the open page, whatever Muxxy last spoke of: "this task" and "the one I have open" use it. A task's page
   has the task's goal too. When the open page shows no goal or task of that kind, the answer names the page and
-  Muxxy asks which one is meant. One function decides all of this for every tool (`talk_tools.meant`).
+  Muxxy asks which one is meant. The name `most recent` means the newest, finished or not, for a question and a change
+  alike: the goal that started last, or was created last if it has not started, and the task whose status changed last.
+  One function decides all of this (`talk_tools.meant`). `look` uses it for `open page` and `most recent`, and matches
+  any other words in its `of` against goals and tasks together, a whole title first (`talk_tools._belonging`). For a
+  kind that belongs to goals, such as a plan, a task stands for its goal.
 - **A goal by voice** (`planner/talk_actions.py`). Muxxy creates a goal through the create route, as the person. One
   that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
   types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or

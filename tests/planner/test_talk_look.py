@@ -5,6 +5,7 @@ import asyncio
 import uuid
 
 import pytest
+from planner import test_talk_tools
 from planner.test_talk_actions import Opens, _open
 from planner.test_talk_page import PAGES
 from planner.test_talk_tools import TASKS, session  # noqa: F401
@@ -137,12 +138,17 @@ async def test_look_with_no_kind_gives_what_is_new_however_long_ago(talking, che
         ("", "Write the docs", ("", "t-3")),
         # No task has a plan or a task of its own, so a task's words stand for its goal.
         ("plan", "Fix the test", ("g-2", "")),
+        # A goal is titled "Write the docs index". The task's whole title is what the person said.
+        ("checks", "write the docs", ("", "t-3")),
+        ("plan", "write the docs", ("g-2", "")),
         # The open page shows a task, which has checks. Its goal has the tasks.
         ("checks", "open page", ("", "t-2")),
         ("task", "Open page", ("g-2", "")),
     ],
 )
-async def test_of_holds_it_to_one_goal_or_one_task(talking, checks, news, kind, of, held):
+async def test_of_holds_it_to_one_goal_or_one_task(talking, checks, news, monkeypatch, kind, of, held):
+    longer = {"id": "g-7", "title": "Write the docs index", "status": "active"}
+    monkeypatch.setattr(test_talk_tools, "GOALS", [*test_talk_tools.GOALS, longer])
     talking.page = talk_page.Open("A task", "One task.", task="t-2")
     await talk_tools.look(talking, {"kind": kind, "of": of})
     goal, task = held
@@ -221,6 +227,18 @@ def test_open_takes_the_page_and_the_title_a_look_answer_gives(talking, checks):
     result, failed, _ = _open(talking, screen, id=one["page"], task=one["task"])
     assert not failed and result == {"opened": "What it spent.", "about": "Fix the test"}
     assert [(kind, sent["address"]) for kind, sent in screen.frames] == [("open", "/tasks/t-2?tab=spend")]
+
+
+def test_open_is_to_be_given_the_task_of_a_thing_that_has_one(talking, checks):
+    """A thing of a task names its goal too. With the goal alone, `open` shows the task the conversation is on."""
+    checks.found = [_check(1, goal="Export button", task="Write the docs")]
+    talking.on(goal="g-2", task="t-2")
+    one = asyncio.run(talk_tools.look(talking, {"kind": "checks"}))["things"][0]
+    screen = Opens({"ok": True})
+    _open(talking, screen, id=one["page"], task=one["task"])
+    assert [sent["address"] for _, sent in screen.frames] == ["/tasks/t-3?tab=spend"]
+    [schema] = [each for each in talk_tools.schemas() if each["name"] == "look"]
+    assert "with its `task` when it has one, else its `goal`" in schema["description"]
 
 
 def test_open_takes_a_task_found_by_look_by_its_own_name(talking, checks):

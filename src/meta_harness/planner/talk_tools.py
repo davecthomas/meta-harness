@@ -230,7 +230,8 @@ SCHEMA_NO_NAME = (
 # What a card adds to an answer about one goal, one plan or one task (things.card).
 SCHEMA_CARD = (
     "`when` is {when}. `parts` holds {parts}: for each kind that has any, how many there are and the newest, each with "
-    "where it stands and when. A part marked `unread` could not be read just now, so say that and not that it has none. "
+    "where it stands and when. `more` in place of a count says there are, or may be, more than it names. A part marked "
+    "`unread` could not be read just now, so say that and not that it has none. "
     "`page` is the id of the page that shows it, which `open` takes."
 )
 # How a call names a goal or a task it is about.
@@ -399,8 +400,14 @@ RECENT = ("most recent started", "most recent created", "most recent")
 
 def _start(one: dict) -> str:
     """When a task started, or "" if it has not: it has once it is past queued. Its work_began_at is set only by a
-    send-back, so a first run falls back to the row's other times."""
+    send-back, so a first run falls back to the row's other times.
+
+    A task's row does not say when its first run began, so finished tasks go by when each was created. Nor does it say
+    whether a canceled one ever ran: one with no pull request and no send-back counts as never started, which is how
+    a canceled goal leaves the tasks that were still queued."""
     if shown.stage(one) == shown.QUEUED:
+        return ""
+    if one.get("status") == "canceled" and not one.get("pr_url") and not one.get("work_began_at"):
         return ""
     # A task that ended last changed as it ended, so when it was created is closer to its start.
     began = one.get("created_at") if _ended("task", one) else one.get("updated_at") or one.get("created_at")
@@ -583,8 +590,8 @@ def _look_schema() -> dict[str, Any]:
         "look",
         "The newest things of one kind, finished ones too, each with when it happened. With no kind, what is new: the "
         "last things that happened. Call it for a list, for `what's new`, and for a kind no other tool answers about. "
-        "`more` says whether there are others. To show a thing, give `open` its `page` as the `id`, with its `goal` or "
-        "its `task`.",
+        "`more` says whether there are others. To show a thing, give `open` its `page` as the `id`, with its `task` "
+        "when it has one, else its `goal`.",
         kind="The kind of thing, by the words people use for it. Leave it out for what is new. "
         + "; ".join(f"`{row.name}`: {', '.join(row.called)}" for row in rows),
         of="The goal or the task they belong to: its title, the words the person called it by, "
@@ -614,8 +621,9 @@ def _looks_for(kind: str, which: str) -> None:
 
 async def _belonging(session: Session, name: str, kind: str) -> tuple[Found | None, dict[str, Any] | None]:
     """The goal or the task that things of a kind belong to, or what to tell the model in its place. The words are
-    matched against goals and tasks alike, as `meant` matches one of them. A kind that is no part of a task belongs to
-    a goal: a goal is looked for first, and a task stands for its goal."""
+    matched against goals and tasks alike, as `meant` matches one of them: a whole title first. A kind that is no part
+    of a task belongs to a goal: words that are no title are looked for in goals first, and a task stands for its
+    goal."""
     task_row = things.ROWS.get("task")
     of_task = not kind or (task_row is not None and kind in task_row.parts)
     if name.casefold() == OPEN_PAGE or name.casefold() in RECENT:
@@ -626,8 +634,9 @@ async def _belonging(session: Session, name: str, kind: str) -> tuple[Found | No
     else:
         found = await asyncio.to_thread(reads(session).search, name)
         goals_fit, tasks_fit = ([(each, one) for one in found.get(f"{each}s") or []] for each in ("goal", "task"))
-        fits = [*goals_fit, *tasks_fit] if of_task else goals_fit or tasks_fit
-        fit, instead = _fitting(name, _meant_by_title(session, _same(name, fits)) or fits, "goal or task")
+        both = [*goals_fit, *tasks_fit]
+        fits = both if of_task else goals_fit or tasks_fit
+        fit, instead = _fitting(name, _meant_by_title(session, _same(name, both)) or fits, "goal or task")
         about, one = fit or ("", None)
     if one is None:
         return None, instead

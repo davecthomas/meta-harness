@@ -37,11 +37,6 @@ GOALS = 5
 NEVER = datetime.min.replace(tzinfo=UTC)
 
 
-class Cut(list[dict[str, Any]]):
-    """What a finder gives when it stopped before it had looked everywhere, so there may be more than these. `look`
-    says so (planner/things.py)."""
-
-
 async def _back(
     source: Any, types: tuple[str, ...], *, goal: str, task: str, size: int
 ) -> AsyncIterator[list[dict[str, Any]]]:
@@ -59,7 +54,7 @@ async def _back(
 def _given(found: list[dict[str, Any]], most: int, page: list[dict[str, Any]], size: int) -> list[dict[str, Any]]:
     """What a search of events gives. page, size: the last page it read and how many that could hold. A full one that
     left the search short means that it stopped at PAGES pages with events still unread."""
-    return Cut(found) if len(found) < most and len(page) == size else found[:most]
+    return things_events.StoppedEarly(found) if len(found) < most and len(page) == size else found[:most]
 
 
 async def _titles(source: Any, goal_ids: Iterable[str | None]) -> dict[str, str]:
@@ -83,7 +78,7 @@ async def issues(source: Any, *, goal: str, task: str, which: str, most: int) ->
     served = await passes.together(*(_issues_of(source, row) for row in goals[:GOALS]))
     found = [one for each in served for one in each if not task or one["task_id"] == task]
     newest = sorted(found, key=_at, reverse=True)[:most]
-    return Cut(newest) if len(goals) > GOALS else newest
+    return things_events.StoppedEarly(newest) if len(goals) > GOALS else newest
 
 
 async def _issues_of(source: Any, goal: dict[str, Any]) -> list[dict[str, Any]]:
