@@ -1,17 +1,21 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { forget } from "../../data";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import type { TalkLog } from "./api";
+import { fakeTalk } from "./fakeTalk";
 import { UnderstoodSection } from "./UnderstoodSection";
 
 afterEach(() => {
   cleanup();
+  forget();
   vi.unstubAllGlobals();
 });
 
-function show(log: TalkLog | { detail: string }, status = 200) {
+function show(log: TalkLog | { detail: string }, status = 200, { conversation } = fakeTalk()) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
@@ -20,7 +24,7 @@ function show(log: TalkLog | { detail: string }, status = 200) {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <UnderstoodSection />
+        <UnderstoodSection conversation={conversation} />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -54,6 +58,28 @@ test("each conversation lists what Muxxy understood in order, and marks what did
   ]);
   expect(conversations[0].textContent).toContain("Dec 13, 2026");
   expect([...document.querySelectorAll("[data-ended]")].map((line) => line.querySelector("svg") !== null)).toEqual([false, true, false, true]);
+});
+
+test("each thing Muxxy understands in this page's conversation is read as it is said, and nothing is read by the clock", async () => {
+  fakeTime();
+  const talk = fakeTalk();
+  const log: TalkLog = { conversations: [] };
+  const asked = show(log, 200, talk);
+  await pass(3_600_000);
+  expect(asked).toHaveLength(1);
+  talk.conversation.press();
+  await pass(0);
+  const socket = await talk.started();
+  await pass(0);
+  expect(asked).toHaveLength(1);
+  // The planner keeps the line, then says it.
+  const says = "Understood: Pause the goal, 'Export button'. Done.";
+  log.conversations.push({ conversation: "a", lines: [{ at: "2026-12-13T18:05:00+00:00", ended: "ran", says }] });
+  await act(async () => socket.hears.frame(JSON.stringify({ type: "understood", ended: "ran", says })));
+  await pass(0);
+  expect(screen.getByTestId("understood").textContent).toContain(says);
+  await pass(3_600_000);
+  expect(asked).toHaveLength(2);
 });
 
 test("someone who has never talked with Muxxy has no section", async () => {

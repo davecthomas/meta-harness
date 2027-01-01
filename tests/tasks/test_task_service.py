@@ -437,6 +437,27 @@ def test_a_task_held_for_budget_stays_running_is_listed_as_waiting_and_records_t
     assert ended["waiting_on"] is None
 
 
+@pytest.mark.parametrize("held_for", ["budget", "review", "operator_review"])
+def test_a_hold_that_its_workflow_ends_or_writes_again_tells_the_tasks_page(api, events, held_for):
+    """No status moves as the workflow takes the answer to a hold, so the page was told nothing of it."""
+    tid = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()["id"]
+
+    def write(**fields) -> None:
+        moved = api.post(f"/v1/tasks/{tid}/status", json={"status": "running", **fields}, headers=_as(SERVICE_KEY))
+        assert moved.status_code == 200, moved.text
+
+    def told() -> list[dict]:
+        return [p for kind, p, fields in events.events if kind == "task_wait_changed" and fields["task_id"] == tid]
+
+    write()
+    write(reason="held", waiting_on=held_for)
+    assert told() == [], "the hold's own event says that it began"
+    write(reason="held", waiting_on=held_for)
+    write(reason="carrying on", waiting_on="")
+    write(reason="the next run")
+    assert told() == [{"waiting_on": held_for}, {"waiting_on": ""}]
+
+
 def test_a_task_held_for_budget_is_read_with_what_it_asks_for_and_any_other_task_with_none(api):
     from meta_harness import budget_request
 

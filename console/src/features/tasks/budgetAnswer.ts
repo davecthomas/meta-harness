@@ -1,7 +1,5 @@
 import { useEffect, useState } from "react";
-import { useData } from "../../data";
-import { api, type Task } from "../../api";
-import { BUDGET_ANSWER_MS } from "./api";
+import type { Task } from "../../api";
 import { offers } from "./TaskManagerPanel";
 
 // An answer to a budget hold is queued for the task's workflow and handed over at the scheduler's next pass, so
@@ -11,12 +9,9 @@ import { offers } from "./TaskManagerPanel";
 // The workflow writes the task once it has the answer: it waits no more, or it is held again with what is short
 // now (the RunTask workflow's budget-hold-again patch), which moves the task's updated_at. So the line stays
 // until the task reads as written after the answer was accepted, however long the scheduler takes; a read from
-// before the answer, arriving late, leaves it. A workflow
-// from before that patch writes nothing after an answer that was not enough: its line stays until the page is
-// reloaded.
-
-// How often the task is read again while its answer is on its way (api.ts `taskAnswered`).
-export const REREAD_MS = BUDGET_ANSWER_MS;
+// before the answer, arriving late, leaves it. The task service says that the hold was written (task_wait_changed), so
+// the page reads the task then. A workflow from before that patch writes nothing after an answer that was not enough:
+// its line stays until the page is reloaded.
 
 export interface Sent {
   // What was sent and what happens next, as the page says it.
@@ -38,9 +33,8 @@ export function compareAt(a: string, b: string): number {
   return a === b ? 0 : a < b ? -1 : 1;
 }
 
-// The answer sent to a task held for budget, while the workflow has yet to take it, and send to record one. While
-// it waits, the store reads the task on a pace, and every part showing the task shows each read: the task this
-// gets is what ends the wait.
+// The answer sent to a task held for budget, while the workflow has yet to take it, and send to record one. The task
+// this gets, as the store shows it, is what ends the wait.
 export function useBudgetAnswer(task: Task) {
   const [sent, setSent] = useState<Sent | null>(null);
   // The workflow has taken the answer: the task waits no more, or it was held again, for what is short now.
@@ -50,7 +44,6 @@ export function useBudgetAnswer(task: Task) {
   useEffect(() => {
     if (taken) setSent(null);
   }, [taken]);
-  useData(sent !== null && !taken ? api.taskAnswered(task.id) : null);
   return {
     sent: taken ? null : sent,
     // at: the task's updated_at as the answer left it.

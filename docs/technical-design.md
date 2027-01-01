@@ -171,7 +171,8 @@ first versions.
   save or rollback of `tiers` is refused (409) while `ai_models` has a router, and says to save in AI models.
 - The planner reads `GET /v1/catalog` when it takes the lead, then hourly. Until it has a complete answer it tries
   every minute. `config/catalog.py` keeps the last complete answer in `config.model_catalog`. A changed answer
-  sends `model_catalog_changed`. Other harnesses still compares prices from the installed library.
+  sends `model_catalog_changed`. An open page reads the catalog then, and once when a model's sunset date has passed.
+  Other harnesses still compares prices from the installed library.
 - `GET /v1/config/catalog` adds `provider_setup` to the gateway list. The planner checks the deployment keys
   that `deploy/vm/boot.sh` gives it and the gateway. It reports the setting name and whether the key is set,
   never its value. It uses the gateway's provider ID, since an engine name can point to another provider.
@@ -2129,7 +2130,8 @@ ones, gaps it doesn't cover, and notes for after the release.
 
 `plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts, six at a time, with their starts
 spaced by the sizing pace. Until the plan is saved, `planning.step` holds the step under way (reading the run's drafts,
-sizing them, the writing pass), and the Plan tab's decision says it in place of the run writing the plan. A plan with any reason in `invalid` can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
+sizing them, the writing pass), and the Plan tab's decision says it in place of the run writing the plan. The planner
+records each step as it begins (`plan_collecting`), which the open tab reads the plan for. A plan with any reason in `invalid` can't be approved. Those reasons go back to the planning model, so they name its draft ids. People read
 `plans.said` instead, served as `invalid_said`: tasks by title, issues by key. The Plan page, the decision bar and
 Needs you show only that. While a new version is being written, the last version's reasons are hidden. The planner gets at most `resize_rounds` runs (two by default) to fix sizing problems. Asking for a
 new plan returns an `active` goal to `planning`, so no coding task starts until it's approved.
@@ -2593,8 +2595,9 @@ as they are in the tracker, with no new plan.
   its own, so a request cut short does not stop it. A planner that stops leaves the claims of its running approvals,
   and the next one finishes each as the person who approved it. Startup releases every other claim: one that names
   nobody, one older than 15 minutes, and one whose plan has a newer version. So **only one planner may run**.
-  An approval can outlast the browser's wait for its answer, so the Plan tab reads the plan on a pace while tasks are
-  created, and its decision bar says how many exist so far. Once the plan reads approved, the tab reads the goal and
+  An approval can outlast the browser's wait for its answer, so the Plan tab reads the plan as each task is created
+  (`issue_added`), and its decision bar says how many exist so far. The approval's end is recorded too:
+  `plan_approval_finished`, or `plan_approval_stopped` with why. Once the plan reads approved, the tab reads the goal and
   its tasks again (`PlanTab.tsx`), so the page moves on with no reload.
 - Approving again skips issues already recorded. If the tracker refuses an issue, the goal stays in `planning`.
 - The approval files each draft's issue through the issue builder ([Filing an issue](#filing-an-issue)), in
@@ -3906,8 +3909,8 @@ The button is in the console's header beside Needs you, for every signed-in pers
 - **What Muxxy understood** shows among the words as it happens, in the sentence of the planner's `understood`
   frame. The person's
   Settings page lists the lines of their newest 50 conversations (`UnderstoodSection.tsx`, from
-  `GET /v1/me/talk/log`), with a mark by each thing that did not happen. Someone who has never talked with Muxxy
-  has no such section.
+  `GET /v1/me/talk/log`), with a mark by each thing that did not happen. It reads them again at each `understood` frame
+  of this page's conversation. Someone who has never talked with Muxxy has no such section.
 - **The open page.** The console sends a `page` frame with the page's address, its title and the goal or task in its
   path, right after the pages and whenever the page, its tab or its title changes. The address keeps the `tab` of the
   page's query and nothing else of it.
@@ -5593,7 +5596,7 @@ system's side within 24 hours. The Task API serves the result as `retry` (`comin
 console does not work the rule out from the task's fields. While `coming` is true, the task's actions
 (`console/src/features/tasks/TaskActions.tsx`) hide Retry and show `says`, "The Task Manager is retrying this task."
 After `until`, 2 minutes after the retry came due, `coming` is false and Retry comes back with `reason`. The console
-also hides the line once `until` has passed in the browser. With the remedy off, Retry always shows. Pause, Cancel and
+reads the task once then, as it does at the end of a hold the Task Manager was to raise. With the remedy off, Retry always shows. Pause, Cancel and
 the steps only the owner can take always show.
 
 ## REST API
@@ -5839,16 +5842,16 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while a system they need is down, and starts them once it is back. The look at the servers records whether task sandboxes start on the main server. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | The problem reader reads the log, then reads it again once the newest events have settled. System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
-| System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
+| System health files an issue | `health_issue_filed` | The health brief tells every console when the count of Muxxy's problems, or how far a fix is, changed. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A deploy starts or ends | `deploy_window` | System health keeps the deploy at its next look. | Nobody. |
 | What System health knows changes | `health_evidence_changed` | The health check reassesses the next step, and looks again when a time it waits for comes. The release check confirms which fixes a new release still contains. | Nobody. |
-| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. On `health_problem_changed`, the permission check asks GitHub for the App's permissions while a missing one is open. On `health_problem_changed`, the scheduler starts a repair that System health now lets start. | Nobody. |
+| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. On `health_problem_changed`, the permission check asks GitHub for the App's permissions while a missing one is open. On `health_problem_changed`, the scheduler starts a repair that System health now lets start. The health brief tells every console when the count of Muxxy's problems, or how far a fix is, changed. | Nobody. |
 | A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check asks the task service which tasks are still blocked. | Nobody. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | What the run left there is removed once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | The look at the servers records the main server's machine type. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | How many servers the work needs changes, or what adding or removing them waits for | `vm_size_planned` | The server plan looks again while a deploy adds or removes servers. | Every sysadmin when they have to decide, in Needs you. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. The scheduler starts runs on a server that is ready, and those a stopped one held on another. The look at the servers asks a new server whether it is ready. | Nobody. |
-| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the server plan, the scheduler, the health check, the permission check, the release check, the problem reader, the task impact check, the milestones pass, the look at the servers, the shipped version pass, the user activity pass, the pass for former Muxxy devs. Every other pass also has a timer. These have nothing else: cost harvest, following events, health indicators, health traffic, live health, model catalog, needs watch, outside watch, repo lessons, run-folders, systemd watchdog. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the server plan, the scheduler, the health brief, the health check, the permission check, the release check, the problem reader, the task impact check, the milestones pass, the look at the servers, the shipped version pass, the user activity pass, the pass for former Muxxy devs. Every other pass also has a timer. These have nothing else: cost harvest, following events, health indicators, health traffic, live health, model catalog, needs watch, outside watch, repo lessons, run-folders, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -6151,7 +6154,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   line for a lost event gives the words of its newest problem and links to that problem's card. Muxxy finds the problem
   by the file that logged it, and a dismissed one counts. The answer has an empty `changes` line and an empty `seconds`
   too: a console loaded before the page dropped them still reads them. Opened, the part lists the planner's passes:
-  what wakes each or why no event can, its turns by event and by timer, when it last ran and its last error.
+  what wakes each or why no event can, its turns by event and by timer, when it last ran and its last error. No event
+  says that a pass ran or that a check found nothing wrong, so the part says when the page read it.
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
   type (GitHub has none), with their label, through the issue builder ([Filing an issue](#filing-an-issue)):
@@ -6436,7 +6440,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
   flight. It is a read of its own: every task's change makes it out of date, and the cost model, the demand and the changes
   of `GET /v1/costs/scale` are slow to work out. `sandboxes_changed` makes it out of date too, as it does Servers below:
-  it says that any user's task got or left a task sandbox. The page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
+  it says that any user's task got or left a task sandbox. Of `GET /v1/costs/scale` only that and the configuration do,
+  which each server that is added, ready or gone changes. The page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
   says the most memory a run used of what is kept for it and how many
   sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`).
 - **Headroom:** the first figure of that row (`costs/headroom.py`, served as `headroom` on `GET /v1/costs/scale`) is the
@@ -6740,7 +6745,9 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   longer match. If the list can't be read, say why and allow typing.
 - **Updates:** a read is described once, in its feature's `api.ts`, with `read(path, about)` (`client.ts`):
   the kinds of change that make its answer out of date, the goal or task it is about, and whether it is a task's
-  or a goal's row or a list of them. A pace is only for what no event says, with why. A page shows it with
+  or a goal's row or a list of them. An answer that names when it goes out of date, such as the day it counts or the end
+  of a hold, is read once at that time (`until`). A pace is only for what no event says, with why, and the list of
+  reads that keep one never grows (`ON_A_PACE` in `data.test.tsx`). A page shows it with
   `useData(api.member())` (`data.ts`), which keeps one copy per path for every part showing it. The console opens
   one stream of changes while someone is signed in (`changes.ts`, `shown=true`) and tells the store each event's
   kinds, task and goal; events within 150 ms are told together. The store reads again only the reads a change
@@ -6767,12 +6774,14 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   nothing changed. A send that got no answer reads again all it would change, then says to check the page
   before trying again. `data.test.tsx` fails a file that runs a described send any other way. Each event type declares in code what it changes of what a page shows, as kinds (`events/types.py` `CHANGES`,
   the kinds in `CHANGED`): a task, an issue, a goal, the plan, the needs, spend, a report, a repo, an account, the
-  configuration, an outside system, the users, System health, a person's notices, or nothing. A type names a kind when a route a page
+  configuration, an outside system, the users, System health, how Muxxy itself is doing, a person's notices, or nothing. A type names a kind when a route a page
   reads answers differently once the event is recorded. `GET /v1/events/tail?shown=true` sends only the events
   that change something. Each line is the event's position, type, time, task and goal with `changes`, and it
   carries no payload, so a console can be told of a change it may not read. A person's own account events reach
-  that person, and configuration and outside-system events reach every console (`OWN`, `EVERYONES`,
-  `owners.event_clause`). Every other event reaches whoever could already read it. The console's kinds
+  that person, and configuration, task sandbox and outside-system events reach every console (`OWN`, `EVERYONES`,
+  `owners.event_clause`). Only a sysadmin hears of a problem of System health's. What everyone may read of how Muxxy is
+  doing is told by `muxxy_health_changed` (`planner/muxxy_health.py`), which says which of these changed and no more:
+  what the Task Manager could not check, which goals' turns could not finish, or the brief of Muxxy's problems. Every other event reaches whoever could already read it. The console's kinds
   (`client.ts` `KINDS`) are the service's, and `tests/events/test_changes.py` fails the two when they differ. A
   run's own events (a turn, a model call, a tool call) change nothing, so they read nothing. A change heard while a
   read is in flight is followed by one more read, since the first may hold the old state (`data.ts`). Reads skip the browser's cache, which would send

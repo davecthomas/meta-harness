@@ -13,7 +13,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,6 +29,7 @@ from meta_harness.events.following import Follower
 from meta_harness.planner import plan_holds, reach, repo_pick, service, sizing, store, user_keys_api, wakes
 from meta_harness.planner.service import create_app
 from meta_harness.supervisor import diagnose, standing
+from meta_harness.supervisor.loop import PassResult, Supervisor
 from meta_harness.trackers.base import TrackerError
 
 from . import test_intake
@@ -682,6 +683,41 @@ def test_an_events_turn_of_the_task_manager_leaves_what_the_timers_turn_found(wo
     assert _standing(second) == stood
     assert world.client.app.state.supervised is supervised  # type: ignore[attr-defined]
     assert _turns(TASK_MANAGER)[0] == timers
+
+
+def test_everyone_is_told_when_what_the_planner_could_not_check_changed(world, monkeypatch):
+    """The Overview says what the Task Manager and a goal's turn could not do. It is told when that changed, and not that
+    a check ran."""
+    found = PassResult()
+
+    async def checks(self: Supervisor, **kwargs: Any) -> PassResult:
+        if found.errors == ["down"]:
+            raise RuntimeError("the database is down")
+        return found
+
+    monkeypatch.setattr(Supervisor, "pass_once", checks)
+    goal = world.goal(_label())
+
+    def told(does: Callable[[], object]) -> list[str]:
+        start = len(world.log.events)
+        does()
+        said = [payload["part"] for kind, payload in world.log.events[start:] if kind == "muxxy_health_changed"]
+        return sorted(said)
+
+    world.timer()
+    assert told(world.timer) == [], "a check that found nothing wrong is not told"
+    found.errors = ["t-1: KeyError"]
+    assert told(world.timer) == ["task_manager"]
+    assert told(world.timer) == []
+    found.errors = ["down"]
+    assert told(world.timer) == ["task_manager"]
+    found.errors = []
+    assert told(world.timer) == ["task_manager"]
+
+    swept = world.client.app.state.label_watch.swept
+    assert told(lambda: swept(goal["id"], ["o/r: GitHub answered 502"])) == ["goals"]
+    assert told(lambda: swept(goal["id"], ["o/r: GitHub answered 502"])) == []
+    assert told(lambda: swept(goal["id"], [])) == ["goals"]
 
 
 def test_the_timers_turn_reads_again_what_the_event_it_answers_named(world, quiet, monkeypatch):

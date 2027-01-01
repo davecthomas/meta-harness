@@ -622,6 +622,16 @@ _collecting: set[str] = set()
 _steps: dict[str, dict[str, Any]] = {}
 
 
+def _move(goal_id: str, events: Events, **to: Any) -> None:
+    """Keeps the step under way in collecting the goal's plan, and tells the Plan tab, which says it. to: what moved of
+    the step (`step`)."""
+    now = _steps[goal_id] = {**_steps.get(goal_id, {}), **to}
+    said = {"goal_id": goal_id, "step": now["step"]}
+    if now["step"] == "sizing":
+        said |= {"sized": now["sized"], "of": now["of"]}
+    events.emit("plan_collecting", said, actor="planner", tags={"goal_id": goal_id})
+
+
 def step(goal_id: str) -> dict[str, Any] | None:
     """The step under way in collecting the goal's plan: {"step": "reading"}, {"step": "sizing", "sized", "of"}
     or {"step": "writing"}, each with `wrote`: whether the run finished its plan, or failed, was canceled or
@@ -801,11 +811,8 @@ async def _collect(
         return None
     if task["status"] not in ENDED:
         return None
-    _steps[goal["id"]] = {
-        "step": "reading",
-        "wrote": task["status"] == "closed" and not stopped_at(task),
-        "task_id": task_id,
-    }
+    wrote = task["status"] == "closed" and not stopped_at(task)
+    _move(goal["id"], events, step="reading", wrote=wrote, task_id=task_id)
 
     def issues_given() -> list[dict[str, Any]]:
         with db.session(autocommit=True) as conn:
@@ -840,16 +847,16 @@ async def _collect(
     complete = bool(drafts) and complete_of is not None and bool(await complete_of(goal))
     held_to = {**goal, "strict_issues": True} if complete else goal
     if drafts and sizer is not None:
-        _steps[goal["id"]].update(step="sizing", sized=0, of=len(drafts))
+        _move(goal["id"], events, step="sizing", sized=0, of=len(drafts))
 
     def sized(count: int) -> None:
-        _steps[goal["id"]]["sized"] = count
+        _move(goal["id"], events, sized=count)
 
     oversized = await draft_sizes.findings(held_to, drafts, sizer, events, sized, task_id) if drafts else []
     drafts = draft_sizes.with_sizes(goal, drafts) if sizer is not None else drafts
     invalid = [*invalid, *draft_sizes.reasons(oversized)]
     invalid_facts.update(draft_sizes.facts(oversized))
-    _steps[goal["id"]].update(step="writing")
+    _move(goal["id"], events, step="writing")
     # A gap that names a review finding's id says its words instead (document_review.in_words).
     gaps, gap_choices = await asyncio.to_thread(_in_words, goal["id"], gaps, gap_choices)
     drafts, summary, gaps, gap_choices, items = await plain_plan(

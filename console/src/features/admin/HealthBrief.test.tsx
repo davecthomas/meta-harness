@@ -1,10 +1,11 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { AccessProvider, accessOf, type Level } from "../../access";
-import { forget } from "../../data";
+import { changed, forget } from "../../data";
 import { timeOrDay } from "../../display";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import type { HealthLine } from "./api";
 import { MuxxyHealth } from "./HealthBrief";
@@ -45,6 +46,18 @@ test("someone who does not read the problems sees how many there are and how far
     ["2 settings wrong or missing", "Muxxy's setup", "Waits for an admin", timeOrDay(SEEN)],
   ]);
   expect(asked).toEqual(["/v1/sysadmin/health-brief"]);
+});
+
+test("the page is read again when what it says changed, and by nothing else", async () => {
+  fakeTime(SEEN);
+  const lines = [line({})];
+  const asked = show({ health_brief: "read" }, lines);
+  await pass(3_600_000);
+  expect(asked).toHaveLength(1);
+  lines[0] = line({ state: "fixing" });
+  await act(() => changed({ kinds: ["muxxy_health"] }));
+  expect(screen.getByTestId("health-brief-line").textContent).toContain("Being fixed");
+  expect(asked).toHaveLength(2);
 });
 
 test("with nothing to fix the page says so", async () => {

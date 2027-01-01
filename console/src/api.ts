@@ -3,7 +3,7 @@ import type { Served } from "./said";
 // The console's only way to Muxxy: the /v1 REST API, through the edge (src/meta_harness/edge).
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
-import { ApiError, call, listed, query, read, send, shows, type Kind } from "./client";
+import { ApiError, call, listed, query, read, send, shows } from "./client";
 import type { Level } from "./access";
 import { adminApi, type HealthProblem as HealthRow } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
@@ -344,6 +344,10 @@ export interface Task {
   name?: string | null;
   status: string;
   status_reason: string | null;
+  // Served with a failed task: whether the Task Manager is about to retry it (`coming`), the line to show, when that
+  // claim ends (`until`) and the reason for a retry that did not happen. The browser never works this out from the
+  // task's fields.
+  retry?: { coming: boolean; says: string; until: string | null; reason: string } | null;
   cancel_requested: boolean;
   goal_id: string | null;
   pr_url: string | null;
@@ -608,12 +612,10 @@ export const api = {
   // every request with that role's access until they switch back.
   viewAs: (to: View) => send<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }, { changes: [{ kinds: ["account"] }] }),
   // The newest `limit` events of these types, oldest first.
-  // every: how often to read them again, for a part that follows runs as they start and end.
-  // on: the kinds of change that bring a new event of these types, when fewer than every task change.
-  recentEvents: (eventTypes: string[], limit: number, every?: { ms: number; why: string }, on: readonly Kind[] = ["task"]) =>
+  recentEvents: (eventTypes: string[], limit: number) =>
     read<MhEvent[]>(
       "/v1/events" + query({ event_type: eventTypes.join(","), limit, before_position: Number.MAX_SAFE_INTEGER }),
-      { on, every },
+      { on: ["task"] },
       (r: unknown) => listed<MhEvent>(r, "events"),
     ),
   // Read before anyone is signed in, when no stream is open.
@@ -658,8 +660,9 @@ export const api = {
       "/v1/search" + query({ q }),
       { on: ["task", "goal"] },
     ),
-  killSwitch: () =>
-    read<KillSwitch>("/v1/kill-switch", { on: ["config"], every: { ms: 15_000, why: "it counts the tasks still running, which no event of the switch says" } }),
+  // The switch, and how many tasks still run, everyone's: the scheduler tells every console when that count changes
+  // (sandboxes_changed). A task's own events reach only those who may read its goal.
+  killSwitch: () => read<KillSwitch>("/v1/kill-switch", { on: ["config", "sandboxes"] }),
   // The outside systems that are down now, and those that have trouble; empty lists when all is well. The planner
   // tells each start and end as an event (outside.py watch), so no pace is needed.
   outside: () =>

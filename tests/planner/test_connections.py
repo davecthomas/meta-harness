@@ -320,15 +320,17 @@ def test_a_console_user_cannot_call_the_service_routes(http, conn, role):
 
 
 def test_an_app_that_connects_and_one_its_person_disconnects_is_recorded_as_theirs(http):
-    """Connected is when the app trades its code, not Allow, which gives it nothing. A refused trade, and a second
-    Disconnect, record nothing."""
+    """Connected is when the app trades its code, not Allow, which gives it nothing. Settings says that an app is not used
+    yet, so its first use is recorded, and no later one. A refused trade, and a second Disconnect, record nothing."""
     ana, recorded = _person(), http.app.state.events.stored
     made = http.post("/v1/connections", json={"owner": ana, "app": "Claude Code"}, headers=SERVICE).json()["id"]
     assert not recorded, "nothing is connected yet"
 
     trade = {"client_hash": APP, "refresh_hash": _hash()}
     assert http.post(f"/v1/connections/{made}/redeem", json=trade, headers=SERVICE).json() == {"redeemed": True}
-    assert http.post(f"/v1/connections/{made}/stands", headers=SERVICE).json() == {"owner": ana, "app": "Claude Code"}
+    for _ in range(2):
+        stands = http.post(f"/v1/connections/{made}/stands", headers=SERVICE).json()
+        assert stands == {"owner": ana, "app": "Claude Code"}
     assert http.delete(f"/v1/me/connections/{made}", headers=_as(_person("ben"))).status_code == 404
     assert http.delete(f"/v1/me/connections/{made}", headers=_as(ana)).status_code == 200
     assert http.delete(f"/v1/me/connections/{made}", headers=_as(ana)).status_code == 404
@@ -337,5 +339,6 @@ def test_an_app_that_connects_and_one_its_person_disconnects_is_recorded_as_thei
     said = {"app": "Claude Code", "connection": made}
     assert [(each["event_type"], each["actor"], each["payload"]) for each in recorded.values()] == [
         ("app_connected", ana, said),
+        ("app_first_used", ana, said),
         ("app_disconnected", ana, said),
     ]

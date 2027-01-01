@@ -1,16 +1,25 @@
+import { useEffect, useSyncExternalStore } from "react";
 import { Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconExclamationCircle } from "@tabler/icons-react";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
-import { useData } from "../../data";
+import { readNow, useData } from "../../data";
 import type { TalkLine } from "./api";
+import type { Conversation } from "./conversation";
 import { dateTimeWithZone } from "../../display";
+import { talk } from "./talk";
 
 // What Muxxy took each thing the person said to mean, on their Settings page: one line for each, by conversation,
 // the newest conversation first. The planner writes each line's sentence and keeps none of the words
 // (src/meta_harness/planner/talk_lines.py). Someone who has never talked with Muxxy has no section.
-export function UnderstoodSection() {
+// conversation: a test gives its own.
+export function UnderstoodSection({ conversation: held = talk }: { conversation?: Pick<Conversation, "watch" | "shown"> }) {
   const { data: found, error } = useData(api.talkLog());
+  // The planner keeps each line before it says it in the conversation, so the log holds it by then.
+  const understood = useSyncExternalStore(held.watch, held.shown).words.filter((line) => line.role === "understood").length;
+  useEffect(() => {
+    if (understood) void readNow(api.talkLog());
+  }, [understood]);
   const conversations = found?.conversations ?? [];
   if (!conversations.length && (found || !error)) return null;
   return (

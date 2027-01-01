@@ -27,8 +27,8 @@ interface Chosen {
   redirect: string;
 }
 
-const connectedApps = () =>
-  read<ConnectedAppList>("/v1/me/connections", { on: ["account"], every: { ms: 60_000, why: "no event says that an app was used" } });
+// An app's first use is told, and no later one: when an app was last used is as it was when the page read it.
+const connectedApps = () => read<ConnectedAppList>("/v1/me/connections", { on: ["account"] });
 
 // The connect feature's calls; src/api.ts spreads them into `api`.
 export const connectApi = {

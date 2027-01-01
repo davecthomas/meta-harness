@@ -39,7 +39,9 @@ export const speechApi = {
   // A key set or removed changes the person's account, and the model chosen for the job is the deployment's
   // configuration.
   talk: () => read<Talk>("/v1/me/talk", { on: ["account", "config"] }),
-  talkLog: () => read<TalkLog>("/v1/me/talk/log", { on: [], every: { ms: 15_000, why: "a conversation adds a line as the person speaks, and no event says so" } }),
+  // No event names a line of a conversation. The page that holds the conversation hears of each one on its socket, and
+  // the section that shows the log reads it then (UnderstoodSection.tsx).
+  talkLog: () => read<TalkLog>("/v1/me/talk/log", { on: [] }),
   // A key set or removed changes the person's account, in this tab or another. The providers with speech to text
   // and the longest recording are the deployment's configuration.
   speech: () => read<Speech>("/v1/me/speech", { on: ["account", "config"] }),
