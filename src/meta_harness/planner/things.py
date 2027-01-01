@@ -49,7 +49,7 @@ class Finder(Protocol):
     """Finds the newest things of one kind, newest first, finished or not, and no more than `most`.
 
     goal, task: the id of the goal or the task they must belong to, "" for any. which: one of the row's `narrows`
-    words, "" for all."""
+    words, "" for all. One that stopped before it had looked everywhere gives a things_more.Cut."""
 
     def __call__(self, source: Source, *, goal: str, task: str, which: str, most: int) -> Awaitable[list[Thing]]: ...
 
@@ -153,7 +153,7 @@ async def look(
     return {
         "kind": kind,
         "things": [heard(of, one, source.zone) for one in found[:most]],
-        "more": len(found) > most,
+        "more": len(found) > most or isinstance(found, things_more.Cut),
     }
 
 

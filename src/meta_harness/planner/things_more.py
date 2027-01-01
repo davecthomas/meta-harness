@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator, Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from meta_harness import errors, said, shown
+from meta_harness import errors, passes, said, shown
 from meta_harness.planner import (
     document_review,
     overview_activity,
@@ -25,19 +25,27 @@ from meta_harness.planner import (
     splits,
     store,
     things_events,
+    things_work,
     updates,
 )
 from meta_harness.tasks import performance
 
-# The most events one page of a search holds, and the most pages one answer reads back: a person waits for it.
+# How many events a page of a search for deploys holds, since few merges went live, and the most pages one answer reads
+# back: a person waits for it.
 PAGE, PAGES = 200, 5
-# What changes an issue's card: a change of the issue, or of its task's status.
-MOVES = (*overview_activity.ISSUES, *overview_activity.STANDS, "task_status_changed")
+# The most goals whose issues are read when the person names none. Each goal's read asks the task service, the event
+# service and sometimes its tracker.
+GOALS = 5
 NEVER = datetime.min.replace(tzinfo=UTC)
 
 
+class Cut(list[dict[str, Any]]):
+    """What a finder gives when it stopped before it had looked everywhere, so there may be more than these. `look`
+    says so (planner/things.py)."""
+
+
 async def _back(
-    source: Any, types: tuple[str, ...], *, goal: str, task: str, size: int = PAGE
+    source: Any, types: tuple[str, ...], *, goal: str, task: str, size: int
 ) -> AsyncIterator[list[dict[str, Any]]]:
     """The newest events of these types, page after page, each newest first. Ends when there are no more, or after
     PAGES pages."""
@@ -48,6 +56,12 @@ async def _back(
         if len(page) < size:
             return
         before = page[-1]["position"]
+
+
+def _given(found: list[dict[str, Any]], most: int, page: list[dict[str, Any]], size: int) -> list[dict[str, Any]]:
+    """What a search of events gives. page, size: the last page it read and how many that could hold. A full one that
+    left the search short means that it stopped at PAGES pages with events still unread."""
+    return Cut(found) if len(found) < most and len(page) == size else found[:most]
 
 
 async def _named(events: Iterable[dict[str, Any]]) -> overview_activity.Records:
@@ -67,55 +81,35 @@ def _at(thing: dict[str, Any]) -> datetime:
 
 
 async def issues(source: Any, *, goal: str, task: str, which: str, most: int) -> list[dict[str, Any]]:
-    """The issues whose cards changed last: a goal's, the one a task works on, or those of any goal the person reads."""
-    if task and not goal:
-        goal = str((await asyncio.to_thread(source.tasks.get, task)).get("goal_id") or "")
-    if goal:
-        known = await _named([{"payload": {"goal_id": goal}}])
-        rows = await _issues_of(source, known, goal) if goal in known.goals else []
-        return [one for one in rows if not task or one["task_id"] == task][:most]
-    found: list[dict[str, Any]] = []
-    if task:
-        return found
-    read: set[str] = set()
-    async for page in _back(source, MOVES, goal="", task=""):
-        known = await _named(page)
-        for event in page:
-            goal_id = _goal_id(event, known)
-            if goal_id in read or goal_id not in known.goals:
-                continue
-            # Each next goal changed longer ago, so once enough issues changed since, no other goal has a newer one.
-            if len(found) >= most and _at(found[most - 1]) >= _at({"at": event["time_utc"]}):
-                return found[:most]
-            read.add(goal_id)
-            found = sorted([*found, *await _issues_of(source, known, goal_id)], key=_at, reverse=True)
-    return found[:most]
+    """The issues whose cards changed last: a goal's, the one a task works on, or those of the goals the person started
+    last. No list holds every goal's issues, so with no goal named it reads GOALS goals and says when there are others."""
+    only = await things_work.goal_of(source, goal, task)
+    if task and not only:
+        return []
+    ids = [only] if only else None
+    goals = await asyncio.to_thread(lambda: things_work.goal_rows(source, GOALS + 1, ids=ids))
+    served = await passes.together(*(_issues_of(source, row) for row in goals[:GOALS]))
+    found = [one for each in served for one in each if not task or one["task_id"] == task]
+    newest = sorted(found, key=_at, reverse=True)[:most]
+    return Cut(newest) if len(goals) > GOALS else newest
 
 
-def _goal_id(event: dict[str, Any], known: overview_activity.Records) -> str:
-    """The goal an event is about: the one it names, else its task's."""
-    task = known.tasks.get(event.get("task_id") or "") or {}
-    return overview_activity._goal_id(event) or str(task.get("goal_id") or "")
-
-
-async def _issues_of(source: Any, known: overview_activity.Records, goal_id: str) -> list[dict[str, Any]]:
-    """Every issue of one goal, newest change first, each with its card's line and time, as the goal's Work tab is
-    served them."""
+async def _issues_of(source: Any, goal: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every issue of one goal, each with its card's line and time, as the goal's Work tab is served them."""
     if source.reads.issues is None:
         raise errors.Fault("This conversation was given no way to read issues.", "Send this message to a sysadmin.")
-    served = (await source.reads.issues(goal_id))["issues"]
-    found = [
+    of = {"goal_id": str(goal["id"]), "goal": things_work.goal_title(goal)}
+    return [
         {
             "id": row["ref"],
             "name": f"{splits.short(row['ref'])}: {row['title']}" if row.get("title") else splits.short(row["ref"]),
             "says": row["says"],
             "at": row.get("changed_at") or "",
             "task_id": row.get("task_id") or "",
-            **_goal(known, goal_id),
+            **of,
         }
-        for row in served
+        for row in (await source.reads.issues(of["goal_id"]))["issues"]
     ]
-    return sorted(found, key=_at, reverse=True)
 
 
 async def plan_reviews(source: Any, *, goal: str, task: str, which: str, most: int) -> list[dict[str, Any]]:
@@ -133,6 +127,7 @@ async def _reviews(
 ) -> list[dict[str, Any]]:
     """The newest reviews of a subject. A version reviewed twice has one row, so it is given once, as it stands now."""
     found: dict[tuple[str, Any], dict[str, Any]] = {}
+    page: list[dict[str, Any]] = []
     async for page in _back(source, (review_run.finished(subject),), goal=goal, task=task, size=most):
         known = await _named(page)
         for event in page:
@@ -155,7 +150,7 @@ async def _reviews(
             }
         if len(found) >= most:
             break
-    return list(found.values())[:most]
+    return _given(list(found.values()), most, page, most)
 
 
 async def goal_updates(source: Any, *, goal: str, task: str, which: str, most: int) -> list[dict[str, Any]]:
@@ -163,6 +158,7 @@ async def goal_updates(source: Any, *, goal: str, task: str, which: str, most: i
     costs nothing."""
     found: list[dict[str, Any]] = []
     told: Counter[str] = Counter()
+    page: list[dict[str, Any]] = []
     async for page in _back(source, ("goal_update_written",), goal=goal, task=task, size=most):
         known = await _named(page)
         # A goal's updates are numbered in order, so its newest rows are those its events named so far.
@@ -182,13 +178,13 @@ async def goal_updates(source: Any, *, goal: str, task: str, which: str, most: i
                 )
         if len(found) >= most:
             break
-    return found[:most]
+    return _given(found, most, page, most)
 
 
 async def deploys(source: Any, *, goal: str, task: str, which: str, most: int) -> list[dict[str, Any]]:
     """The merges that went live last, as the deploy job of each one's repo said."""
-    found: list[dict[str, Any]] = []
-    async for page in _back(source, ("merge_checks",), goal=goal, task=task):
+    found, page = [], []
+    async for page in _back(source, ("merge_checks",), goal=goal, task=task, size=PAGE):
         live = [event for event in page if event["payload"].get("live") is True]
         known = await _named(live)
         for event in live:
@@ -209,4 +205,4 @@ async def deploys(source: Any, *, goal: str, task: str, which: str, most: int) -
             )
         if len(found) >= most:
             break
-    return found[:most]
+    return _given(found, most, page, PAGE)

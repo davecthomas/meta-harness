@@ -270,6 +270,10 @@ def test_only_a_merge_that_went_live_is_a_deploy_however_many_merges_came_after_
     assert [(one["name"], one["says"]) for one in told["things"]] == [("Change 1", said.went_live(REPO))]
     assert len(world.look("deploy", task=live)["things"]) == 1
     assert world.look("deploy", task=others[0])["things"] == []
+    # A search that stopped with merges still unread found none, and says that there may be one.
+    monkeypatch.setattr(things_more, "PAGES", 1)
+    told = world.look("deploy")
+    assert told["things"] == [] and told["more"] is True
 
 
 def test_an_issue_says_what_its_card_says_and_a_tasks_issue_is_the_one_it_works_on(world):
@@ -292,12 +296,14 @@ def test_an_issue_says_what_its_card_says_and_a_tasks_issue_is_the_one_it_works_
     assert [one["says"] for one in world.look("issue", task="t-9")["things"]] == ["Running now"]
 
 
-def test_the_newest_issue_of_any_goal_comes_first_and_no_goal_is_read_that_has_none_newer(world):
-    """A goal's issues are read whole, so the goal read first may have enough of them and still not the newest two."""
-    many, one, old = world.goal("Many"), world.goal("One"), world.goal("Old")
-    _issue(world, old, "2026-12-01T10:00:00+00:00", 9)
-    for day, number in (("28", 1), ("29", 2)):
-        _issue(world, many, f"2026-12-{day}T10:00:00+00:00", number)
+def test_with_no_goal_named_the_issues_of_the_goals_started_last_are_read_and_the_answer_says_there_may_be_more(
+    world, monkeypatch
+):
+    """A read of a goal's issues costs several calls, so an answer about every goal reads a set number of them."""
+    monkeypatch.setattr(things_more, "GOALS", 2)
+    old, many, one = world.goal("Old"), world.goal("Many"), world.goal("One")
+    _issue(world, old, "2026-12-31T12:00:00+00:00", 9)
+    _issue(world, many, "2026-12-28T10:00:00+00:00", 1)
     _issue(world, one, "2026-12-30T10:00:00+00:00", 3)
     _issue(world, many, "2026-12-31T10:00:00+00:00", 4)
     read: list[str] = []
@@ -308,30 +314,33 @@ def test_the_newest_issue_of_any_goal_comes_first_and_no_goal_is_read_that_has_n
         return of_goal(goal_id)
 
     world.reads = dataclasses.replace(world.reads, issues=noted)
-    told = world.look("issue", most=2)
-    assert [thing["name"].partition(": ")[2] for thing in told["things"]] == ["Issue 4", "Issue 3"]
-    assert told["more"] is True and read == [many, one]
+    told = world.look("issue")
+    assert [thing["name"].partition(": ")[2] for thing in told["things"]] == ["Issue 4", "Issue 3", "Issue 1"]
+    assert told["more"] is True and read == [one, many]
+    # A goal named is read whole, however many the person has.
+    assert [world.look("issue", goal=goal)["more"] for goal in (old, many)] == [False, False]
+    for title in ("Empty", "Empty too"):
+        world.goal(title)
+    told = world.look("issue")
+    assert told["things"] == [] and told["more"] is True
 
 
 def test_an_issue_whose_task_just_changed_is_newer_than_one_picked_up_since(world):
     moved, since = world.goal("Moved"), world.goal("Since")
     ref, task = _issue(world, moved, "2026-12-01T10:00:00+00:00", 1), _task(moved, 1)
-    for number in (2, 3):
-        _issue(world, since, f"2026-12-30T1{number}:00:00+00:00", number)
-    at = "2026-12-31T10:00:00+00:00"
+    _issue(world, since, "2026-12-30T10:00:00+00:00", 2)
     world.tasks.tasks[task] = {
         "id": task, "goal_id": moved, "external_ref": ref, "title": "Issue 1", "status": "closed",
-        "status_changed_at": at,
+        "status_changed_at": "2026-12-31T10:00:00+00:00",
     }  # fmt: skip
     with db.connect(autocommit=True) as conn:
         conn.execute("UPDATE planner.issue_link SET task_id = %s WHERE ref = %s", (task, ref))
-    world.record("task_status_changed", at, {"from": "ready", "to": "closed", "reason": None}, task_id=task)
     assert [one["goal"] for one in world.look("issue", most=1)["things"]] == ["Moved"]
 
 
 def test_a_conversation_given_no_way_to_read_issues_says_so(world):
     goal = world.goal("Exports")
-    world.reads = talk_tools.Reads(world.reads.goals, world.reads.goal, world.reads.plan, world.reads.search)
+    world.reads = dataclasses.replace(world.reads, issues=None)
     with pytest.raises(errors.Fault, match="no way to read issues"):
         world.look("issue", goal=goal)
 

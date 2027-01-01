@@ -63,7 +63,7 @@ def _of(what: str, title: str) -> str:
     return f"{what} of {title}" if title else what
 
 
-async def _goal_of(source: Any, goal: str, task: str) -> str:
+async def goal_of(source: Any, goal: str, task: str) -> str:
     """The goal a search is held to: the one named, else the named task's. "" for none."""
     if goal or not task:
         return goal
@@ -131,7 +131,7 @@ def _narrowed(which: str) -> dict[str, Any]:
 
 async def goals(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
     """The person's goals by when each started, else when it was created. task: only the task's own goal."""
-    only = await _goal_of(source, goal, task)
+    only = await goal_of(source, goal, task)
     if task and not only:
         return []
     held = {"ids": [only]} if only else {}
@@ -373,7 +373,7 @@ def _goal_titles(source: Any) -> Titles:
 
 async def plans(source: Any, *, goal: str = "", task: str = "", which: str = "", most: int) -> list[Thing]:
     """The versions of the goals' plans by when each was saved or approved. task: only its goal's."""
-    only = await _goal_of(source, goal, task)
+    only = await goal_of(source, goal, task)
     if task and not only:
         return []
     types, titles = (SAVED, APPROVED), _goal_titles(source)
