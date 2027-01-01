@@ -100,8 +100,7 @@ test("a goal that stands still in partial trouble says that it waits, and never 
 });
 
 test("a health event does not read a goal's row again", () => {
-  // A health event names no goal, so it would read every goal in view again. Production records about 50 per hour,
-  // and several each time a page with slow reads opens.
+  // Most health events name no goal, so each would read every goal in view again.
   expect(api.goal("g-1").about.on).not.toContain("health");
 });
 
