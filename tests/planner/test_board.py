@@ -1,14 +1,17 @@
 """Where each of a goal's issues stands on its Board, and what a person may do about it, decided by the planner."""
 
 from datetime import datetime
+from urllib.parse import quote
 
 import pytest
 
 from meta_harness import shown
-from meta_harness.planner import board, issue_standing, needs
+from meta_harness.planner import board, issue_standing, needs, plans
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
+from meta_harness.tasks import kinds
 
+from .test_lanes import Served, s  # noqa: F401
 from .test_planner import OPERATOR, _number, migrated, registry  # noqa: F401
 from .test_sizing import CHECKS, REPO, _goal, _sweep, world  # noqa: F401
 
@@ -43,12 +46,18 @@ def _task(task_id: str, status: str, owner: str = "workflow", **fields) -> dict:
     return {"id": task_id, "status": status, "standing": {"owner": owner, "situation": "x"}, **fields}
 
 
-def _place(rows, tasks=(), needs=(), status="active", autonomy="standard") -> dict[str, dict]:
+def _run(task_id: str, given: str = "", created: str = "", kind: str = plans.PLAN_RUN) -> plans.Run:
+    """A planning run that planned the issues it was given and created, each by its ref."""
+    refs = given.split(), tuple(created.split())
+    return plans.Run(task_id, kind, 1, dict.fromkeys(refs[0], ""), refs[1], frozenset([*refs[0], *refs[1]]), task_id)
+
+
+def _place(rows, tasks=(), needs=(), status="active", autonomy="standard", runs=()) -> dict[str, dict]:
     goal = {"id": "g-1", "status": status, "autonomy": autonomy}
     # Each row carries what moves it next, as progress.issues_progress gives it.
     records = issue_standing.Records({row["ref"]: row for row in rows})
     rows = [{**row, "standing": issue_standing.of(goal, row, records)} for row in rows]
-    return {row["ref"]: row for row in board.place(goal, list(rows), list(tasks), list(needs))}
+    return {row["ref"]: row for row in board.place(goal, list(rows), list(tasks), list(needs), runs)}
 
 
 @pytest.mark.parametrize("autonomy", AUTONOMY)
@@ -237,6 +246,23 @@ def test_each_card_names_the_need_that_asks_about_it_by_the_key_the_list_serves(
     assert needs.key_of(served) == found["github:o/r#1"]["need_key"]
 
 
+def test_a_need_about_a_planning_run_marks_each_issue_the_run_was_given():
+    """A run that waits for a person holds up each issue it was given, and the run may have no card of its own. An issue
+    its plan created is not held up by it."""
+    given, second, created = _row("github:o/r#1"), _row("github:o/r#2"), _row("github:o/r#3")
+    own = _row("task:t-plan", task_id="t-plan", task_status="failed")
+    run = _run("t-plan", given="github:o/r#1 github:o/r#2", created="github:o/r#3")
+    need = {"ref": "", "task_id": "t-plan", "action": "open_task", "asks": "Raise the limit", "what": "It stopped."}
+
+    found = _place([given, second, created, own], [_task("t-plan", "failed", "operator")], [need], runs=[run])
+
+    marked = ("attention", "Needs you: Raise the limit", "open_task:t-plan")
+    for ref in ("github:o/r#1", "github:o/r#2", "task:t-plan"):
+        assert (found[ref]["column"], found[ref]["says"], found[ref]["need_key"]) == marked, ref
+    assert found["github:o/r#1"]["opens"]["need_key"] == "open_task:t-plan"
+    assert (found["github:o/r#3"]["column"], found["github:o/r#3"]["need_key"]) == ("queued", None)
+
+
 def test_a_stuck_goals_need_leaves_each_stuck_issue_where_it_stands():
     # The stuck need names its issues too, and its button shows them: each offers its own move where it stands.
     aside = _row("github:o/r#1", set_aside="it failed twice", task_id="t1", task_status="failed")
@@ -300,7 +326,7 @@ def test_fix_with_ai_is_offered_on_an_open_marked_issue_and_not_while_its_task_h
 
 def test_removing_an_issue_says_what_happens_to_its_task():
     effect = lambda **f: _place([_row(**f)])["github:o/r#1"]["remove_effect"]  # noqa: E731
-    assert effect()["text"] == "It has no task yet, so nothing is stopped."
+    assert effect()["text"] == "It is not being built, so nothing is stopped."
     assert (
         effect(task_id="t", task_status="failed")["text"] == "Its task already ended (failed), so nothing is stopped."
     )
@@ -557,17 +583,120 @@ def test_an_issue_the_approved_plan_does_not_cover_offers_no_run_button():
     assert board.set_aside_retry({**row, "held_reason": "it is a copy of #2"}, "active", None)
 
 
-def test_a_split_issue_has_no_card_and_opens_its_parts_tasks():
-    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
-    parts = [_row("github:o/r#2", task_id="t2", task_status="running"), _row("github:o/r#3")]
-    found = _place([parent, *parts], [_task("t2", "running")])
-    assert found["github:o/r#1"]["card"] is False
-    assert found["github:o/r#1"]["opens"] == {
+def test_a_split_issue_has_no_card_and_opens_its_parts_pages():
+    """Each part goes where its own card does: to its build, one from before it was planned again too, or to the run
+    that planned it. One with neither, one split again and one the goal no longer holds have no page."""
+    refs = [f"github:o/r#{n}" for n in range(1, 8)]
+    parent = _row(refs[0], split_into=refs[1:], replaced=True)
+    parts = [
+        _row(refs[1], task_id="t2", task_status="running"),
+        _row(refs[2]),
+        _row(refs[3]),
+        _row(refs[4]),
+        _row(refs[5], split_into=[refs[1]], replaced=True),
+    ]
+    tasks = [_task("t2", "running"), _task("t3", "failed", external_ref=refs[2])]
+    found = _place([parent, *parts], tasks, runs=[_run("t-plan", given=f"{refs[3]} {refs[5]}")])
+    assert found[refs[0]]["card"] is False
+    assert found[refs[0]]["opens"] == {
         "kind": "parts",
-        "parts": [{"ref": "github:o/r#2", "task_id": "t2"}, {"ref": "github:o/r#3", "task_id": None}],
+        "to": None,
+        "parts": [
+            {"ref": refs[1], "task_id": "t2", "to": "/tasks/t2"},
+            {"ref": refs[2], "task_id": None, "to": "/tasks/t3"},
+            {"ref": refs[3], "task_id": None, "to": "/tasks/t-plan?issue=github%3Ao%2Fr%234"},
+            {"ref": refs[4], "task_id": None, "to": None},
+            {"ref": refs[5], "task_id": None, "to": None},
+            {"ref": refs[6], "task_id": None, "to": None},
+        ],
     }
-    assert found["github:o/r#2"]["card"] is True
-    assert found["github:o/r#2"]["opens"] == {"kind": "task", "task_id": "t2"}
+    assert found[refs[1]]["card"] is True
+    assert found[refs[1]]["opens"] == {"kind": "task", "to": "/tasks/t2", "task_id": "t2"}
+
+
+GITHUB, JIRA = "github:o/r#1", "jira:VL-1"
+
+
+@pytest.mark.parametrize(
+    ("row", "tasks", "runs", "to", "names"),
+    [
+        pytest.param(
+            _row(GITHUB, task_id="t1", task_status="queued"), [_task("t1", "queued")], [_run("t-plan", given=GITHUB)],
+            "/tasks/t1", {"kind": "task", "task_id": "t1"}, id="it has a build",
+        ),
+        pytest.param(
+            _row(GITHUB), [_task("t1", "failed", external_ref=GITHUB)], [_run("t-plan", given=GITHUB), _run("t-again", given=GITHUB)],
+            "/tasks/t1", {"kind": "task", "task_id": "t1"}, id="it is planned again after a build",
+        ),
+        pytest.param(
+            _row(GITHUB), [_task("t2", "failed", external_ref="github:o/r#2")], [_run("t-plan", given=GITHUB)],
+            "/tasks/t-plan?issue=github%3Ao%2Fr%231", {"kind": "waiting", "run": "t-plan"}, id="a run was given it",
+        ),
+        pytest.param(
+            _row(JIRA), [], [_run("t-plan", created=JIRA)],
+            "/tasks/t-plan?issue=jira%3AVL-1", {"kind": "waiting", "run": "t-plan"}, id="a run created it",
+        ),
+        pytest.param(
+            _row(JIRA), [], [_run("t-plan", given=JIRA), _run("t-second", given=JIRA), _run("t-review", given=JIRA, kind=kinds.PLAN_REVIEW)],
+            "/tasks/t-second?issue=jira%3AVL-1", {"kind": "waiting", "run": "t-second"}, id="the newest run, and no review",
+        ),
+        pytest.param(
+            _row(JIRA), [], [_run("t-plan", given="jira:VL-2")],
+            None, {"kind": "waiting", "run": None}, id="a run planned others alone",
+        ),
+    ],
+)  # fmt: skip
+def test_a_card_goes_to_its_build_else_to_the_newest_run_that_planned_it(row, tasks, runs, to, names):
+    opens = _place([row], tasks, runs=runs)[row["ref"]]["opens"]
+
+    assert opens["to"] == to
+    assert {name: opens.get(name) for name in names} == names
+    if opens["kind"] == "waiting":
+        # A console from before `to` reads these of one with no build.
+        assert set(opens) == {"kind", "to", "said", "why", "run", "waits_for", "need_key"}
+
+
+def _goes_to(s: Served, name: str) -> tuple[str, str | None]:  # noqa: F811
+    """What the card of one of the goal's issues opens, as the issues route serves it."""
+    found = {row["ref"]: row["opens"] for row in s.board()["issues"]}[s.ref(name)]
+    return found["kind"], found["to"]
+
+
+def _run_page(s: Served, run: str, name: str) -> tuple[str, str]:  # noqa: F811
+    return "waiting", f"/tasks/{run}?issue={quote(s.ref(name), safe='')}"
+
+
+@pytest.mark.db
+def test_an_issue_goes_to_its_run_until_its_build_is_made_and_stays_there_once_planned_again(s: Served):  # noqa: F811
+    """What the Board reads of a goal's records as its plan is written, approved, built and made again."""
+    s.holds("a")
+    assert _goes_to(s, "a") == ("waiting", None)
+    s.begins("first", "a")
+    assert _goes_to(s, "a") == _run_page(s, "first", "a")
+    s.run("first", "a")
+    s.review("its-review")
+    assert _goes_to(s, "a") == _run_page(s, "first", "a"), "its plan waits for approval"
+    s.approve()
+    s.conn.execute("UPDATE planner.goal SET status = 'active', plan_approved_at = now() WHERE id = %s", (s.goal,))
+    assert _goes_to(s, "a") == _run_page(s, "first", "a"), "it waits for its build, and no run decides on it now"
+    s.task("build", ref=s.ref("a"), status="failed")
+    s.holds("a", task_id="build")
+    assert _goes_to(s, "a") == ("task", "/tasks/build")
+    s.conn.execute("UPDATE planner.issue_link SET task_id = NULL WHERE ref = %s", (s.ref("a"),))
+    s.begins("again", "a")
+    assert _goes_to(s, "a") == ("task", "/tasks/build")
+
+
+@pytest.mark.db
+def test_an_issue_added_to_an_edited_plan_goes_to_the_run_the_plan_came_from(s: Served):  # noqa: F811
+    """A person edits a plan, then adds to it an issue its tasks wait on. No run was given that issue, so none is on
+    record as having planned it, and its standing names the run."""
+    s.holds("a")
+    s.holds("b")
+    s.run("first", "a")
+    s.edit("a b")
+
+    assert _goes_to(s, "b") == _run_page(s, "first", "b")
 
 
 def test_the_planner_counts_an_issue_by_the_rule_its_card_is_served_by():

@@ -560,7 +560,7 @@ def _collecting(step: dict | None, written: str) -> str | None:
     if not step:
         return None
     if not step.get("wrote", True):
-        written = "The planner task has ended."
+        written = "The planning run has ended."
     if step.get("step") == "sizing":
         of = _count(int(step.get("of") or 0), "task")
         return f"{written} Muxxy has checked the size of {step.get('sized', 0)} of its {of}."
@@ -749,7 +749,7 @@ def _decision(
 
     yolo_stop: why the planner may start no planning run of its own on a yolo goal now (planning_spend.refusal).
     A plan that needs one is `stopped`: it waits for its owner, and nothing is at work on it. `waiting` is only a
-    planner task that has not started yet, which Muxxy is at work on.
+    planning run that has not started yet, which Muxxy is at work on.
 
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
     course. The console draws it as a plain button beside the others, never the filled one."""
@@ -764,7 +764,7 @@ def _decision(
     drafting = bool(goal.get("plan_task_id"))
     if plan is None:
         if drafting:
-            says = _collecting(step, "The plan is written.") or "The planner task is writing the plan."
+            says = _collecting(step, "The plan is written.") or "The planning run is writing the plan."
             return {"state": "drafting", "says": says, "buttons": []}
         if pickup:
             # Needs you lists it with the button that opens Issue trackers (CHOOSE_PICKUP).
@@ -780,14 +780,14 @@ def _decision(
             # Its planning task could not start; the planner starts it on its next pass (plan_pass.py).
             return {
                 "state": "waiting",
-                "says": "Muxxy is starting the planner task. The plan appears here once it is written.",
+                "says": "Muxxy is starting the planning run. The plan appears here once it is written.",
                 "buttons": [],
             }
         if plan_pass.planning(goal):
             # Planning was asked for, and its task has not started yet: it waits its turn, for a sandbox say.
             return {
                 "state": "waiting",
-                "says": "The planner task is waiting its turn to run. The plan appears here once it is written.",
+                "says": "The planning run is waiting its turn. The plan appears here once it is written.",
                 "buttons": [],
             }
         if steps:
@@ -797,7 +797,7 @@ def _decision(
         # The newest plan is the one approved before the intake opened: nothing about it is asked again.
         return {
             "state": "waiting",
-            "says": "Muxxy is starting the planner task for the new issues. Their plan shows here once the planner writes it.",
+            "says": "Muxxy is starting the planning run for the new issues. Their plan shows here once the planner writes it.",
             "buttons": [],
         }
     tasks = (glance or {}).get("tasks")
@@ -974,6 +974,7 @@ def for_goal(
     *,
     now: datetime | None = None,
     records: "issue_standing.Records | None" = None,
+    runs: Collection[plans.Run] = (),
     limits: list[dict] | None = None,
     stage: list[dict] | None = None,
     app_page: str | None = None,
@@ -991,7 +992,8 @@ def for_goal(
     is offered only then: a start that finds nothing is refused.
 
     now: the time of the read, which decides how long nothing has moved an issue. records: what the goal's records say
-    of its planning (stuck.records_of), which decides whether anything moves it.
+    of its planning (stuck.records_of), which decides whether anything moves it. runs: the goal's planning runs
+    (stuck.runs_of), since a need about one asks about the issues it was given.
 
     limits: the repos whose time limit this goal's operator is asked to have raised (check_limits.for_goal), each as
     its need.
@@ -1125,7 +1127,7 @@ def for_goal(
         if link["ref"] not in asked and edit_waits(goal, link, by_id.get(link.get("task_id") or "")):
             found.append({"what": "", "ref": link["ref"], "action": LIFTS["reread"], "task_id": "", "pr_url": ""})
     # Each open issue that nothing moves and nothing above asks about.
-    found += stuck.needs(goal, links, tasks, found, records, now or datetime.now(UTC))
+    found += stuck.needs(goal, links, tasks, found, records, now or datetime.now(UTC), runs)
     # What a sysadmin alone gives is theirs, whoever owns the goal. Until it is given, no merge or retry works.
     theirs = {task["id"]: task for task in tasks if for_sysadmin(goal, task)}
     found = [{**need, "action": "open_task"} if need["task_id"] in theirs else need for need in found]
@@ -1245,10 +1247,11 @@ def log_stuck(ref: str, goal_id: str) -> None:
     )
 
 
-def asks_about(need: dict, ref: str, task_id: str | None = None) -> bool:
-    """Whether the need asks about this issue: it names the issue or its task, or it lifts the hold of each issue it
-    lists (SHARED_LIFTS), as the one for the GitHub permission does."""
-    if need.get("ref") == ref or (task_id and need.get("task_id") == task_id):
+def asks_about(need: dict, ref: str, task_id: str | None = None, runs: Collection[str] = ()) -> bool:
+    """Whether the need asks about this issue: it names the issue, its task or a planning run the issue was given to
+    (runs: their ids, plans.given_to), or it lifts the hold of each issue it lists (SHARED_LIFTS), as the one for the
+    GitHub permission does."""
+    if need.get("ref") == ref or (task_id and need.get("task_id") == task_id) or need.get("task_id") in runs:
         return True
     return need.get("action") in SHARED_LIFTS and ref in (need.get("issues") or [])
 

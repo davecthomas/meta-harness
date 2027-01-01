@@ -12,7 +12,17 @@ from typing import Any
 import pytest
 
 from meta_harness import db, problems
-from meta_harness.planner import actions, intake, issue_standing, needs, planning, store, stuck
+from meta_harness.planner import (
+    actions,
+    check_limits,
+    intake,
+    issue_standing,
+    needs,
+    planning,
+    plans,
+    store,
+    stuck,
+)
 
 from .test_intake import _approve, _ends, _goal, _joins, _link, _made, _planning, _sweep, _turn_of_plan, _work_tasks
 from .test_intake import budgets_stop, client, parts, yolo_offered  # noqa: F401
@@ -133,6 +143,26 @@ def test_muxxy_plans_a_stuck_issue_again_once_and_asks_only_after(client, parts,
     for hours in range(1, 4):
         _look(client, parts, goal, LATER + timedelta(hours=hours), plan)
     assert len(plan.asked) == 1, "one try, however long it stays stuck"
+
+
+def test_an_issue_is_no_longer_stuck_once_a_need_asks_about_the_run_it_was_given_to(
+    client, parts, waiting, monkeypatch
+):
+    """Which issues a run was given is on the goal's record, so the list of needs and the planner's look both read it."""
+    goal, ref = waiting
+    _look(client, parts, goal, AT)
+    _look(client, parts, goal, LATER)
+    assert [need["ref"] for need in _asked(goal)] == [ref]
+    with db.session(autocommit=True) as conn:
+        issues = [{"ref": ref, "repo": "o/r", "title": "Fix it"}]
+        plans.save(conn, goal["id"], [], [], "planned", "planner", task_id="t-run", issues=issues)
+    asks = {"what": "", "ref": "", "action": "open_task", "task_id": "t-run", "pr_url": ""}
+    monkeypatch.setattr(check_limits, "for_goal", lambda goal: [asks])
+
+    assert _asked(goal) == []
+    _look(client, parts, goal, LATER + timedelta(minutes=1))
+    after = _link(ref)
+    assert after is not None and after["still_since"] is None
 
 
 def test_two_planners_that_read_at_once_log_it_once_and_take_one_step(client, parts, waiting, monkeypatch, caplog):

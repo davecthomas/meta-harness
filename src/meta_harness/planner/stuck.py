@@ -18,7 +18,7 @@ the issue again, as the need's first button does (plan_issue_again.py). The need
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -34,6 +34,7 @@ from meta_harness.planner import (
     plan_issue_again,
     plan_pass,
     plan_review,
+    plans,
     store,
 )
 from meta_harness.tasks.client import TaskApiError
@@ -69,9 +70,10 @@ def still(
     tasks: list[dict[str, Any]],
     found: list[dict[str, Any]],
     records: issue_standing.Records,
+    runs: Collection[plans.Run] = (),
 ) -> list[Still]:
     """The goal's open issues that nothing moves now, each from its own records. found: the goal's needs, any of which
-    may ask about an issue already.
+    may ask about an issue already. runs: the goal's planning runs, which a need may ask about.
 
     Only an active goal gives its issues a next step, so only its issues can wait for one. A goal in planning, paused,
     out of budget or ended has a step of its own, which its page names. No other state of the goal is asked about here:
@@ -88,19 +90,26 @@ def still(
         standing = issue_standing.of(goal, link, records)
         task = by_id.get(link.get("task_id") or "")
         waits = standing.still if standing is not None else task is None or not actions.moving(task)
-        if waits and not _asked(link, standing, found):
+        if waits and not _asked(link, standing, found, runs):
             each.append(Still(link, standing, task))
     return each
 
 
-def _asked(link: dict[str, Any], standing: issue_standing.Standing | None, found: list[dict[str, Any]]) -> bool:
-    """Whether a need other than this module's own asks a person about the issue: one that names it or its task, or the
-    one its standing waits on for all the goal's issues, such as the decision on its plan."""
+def _asked(
+    link: dict[str, Any],
+    standing: issue_standing.Standing | None,
+    found: list[dict[str, Any]],
+    runs: Collection[plans.Run],
+) -> bool:
+    """Whether a need other than this module's own asks a person about the issue: one that names it, its task or a
+    planning run it was given to, or the one its standing waits on for all the goal's issues, such as the decision on
+    its plan."""
     from meta_harness.planner import actions
     from meta_harness.planner import needs as all_needs
 
     others = [need for need in found if need["action"] != actions.STUCK_ISSUE]
-    if any(actions.asks_about(need, link["ref"], link.get("task_id")) for need in others):
+    given_to = plans.given_to(runs, link["ref"])
+    if any(actions.asks_about(need, link["ref"], link.get("task_id"), given_to) for need in others):
         return True
     return standing is not None and all_needs.for_all(standing.action, others) is not None
 
@@ -108,7 +117,21 @@ def _asked(link: dict[str, Any], standing: issue_standing.Standing | None, found
 def records_of(goal: dict[str, Any], links: list[dict[str, Any]]) -> issue_standing.Records | None:
     """The records a read needs to say which of the goal's issues are stuck. None when none of them has waited, which
     is nearly always, and then nothing more is read."""
-    return issue_standing.read(goal, links) if any(link.get("still_since") for link in links) else None
+    return issue_standing.read(goal, links) if _any_waited(links) else None
+
+
+def runs_of(goal: dict[str, Any], links: list[dict[str, Any]]) -> list[plans.Run]:
+    """The goal's planning runs, which the same read needs (records_of): a need about one asks about the issues it was
+    given. None are read when none of the goal's issues has waited."""
+    if not _any_waited(links):
+        return []
+    with db.session(autocommit=True) as conn:
+        return plans.runs(conn, goal["id"])
+
+
+def _any_waited(links: list[dict[str, Any]]) -> bool:
+    """Whether a sweep found any of the issues still."""
+    return any(link.get("still_since") for link in links)
 
 
 def needs(
@@ -118,14 +141,15 @@ def needs(
     found: list[dict[str, Any]],
     records: issue_standing.Records | None,
     now: datetime,
+    runs: Collection[plans.Run] = (),
 ) -> list[dict[str, Any]]:
     """A need for each stuck issue of the goal that a person is asked about now, with the issue's ref. found: the goal's
-    other needs."""
+    other needs. runs: its planning runs (runs_of)."""
     waited = [link for link in links if _asks(goal, link, now)]
     if not waited:
         return []
     records = records or issue_standing.Records({link["ref"]: link for link in links})
-    return [_need(goal, each) for each in still(goal, waited, tasks, found, records)]
+    return [_need(goal, each) for each in still(goal, waited, tasks, found, records, runs)]
 
 
 def _asks(goal: dict[str, Any], link: dict[str, Any], now: datetime) -> bool:
@@ -235,13 +259,14 @@ def _mark(goal_id: str, tasks: Any, events: Any, at: datetime | None) -> str | N
 
     with db.session(autocommit=True) as conn:
         goal = store.get(conn, goal_id)
-    if goal["status"] != "active":
-        return None
+        if goal["status"] != "active":
+            return None
+        runs = plans.runs(conn, goal_id)
     mine = membership.current(tasks.list(None, goal_id, None))
     rows = all_needs.goal_rows(goal)
     goal, found = all_needs.recorded(goal, mine, rows, len(rows.links) + len(mine) + all_needs.ALL)
     records = issue_standing.read(goal, rows.links)
-    now_still = {each.link["ref"]: each for each in still(goal, rows.links, mine, found, records)}
+    now_still = {each.link["ref"]: each for each in still(goal, rows.links, mine, found, records, runs)}
     stuck = []
     with db.session(autocommit=True) as conn:
         now = at or db.now(conn)

@@ -15,7 +15,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 
 from meta_harness import db, inbound, said, shown, spoken
-from meta_harness.planner import left_out, planning_spend, plans, review_run, store
+from meta_harness.planner import left_out, membership, planning_spend, plans, review_run, store
 from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskClient
 from meta_harness.trackers import refs as tracker_refs
@@ -36,18 +36,15 @@ class _Goal:
     tasks: dict[str, dict[str, Any]]
 
     def issues(self, titles: dict[str, str]) -> dict[str, dict[str, Any]]:
-        """Each of these issues, by its ref, with its title and its build, the task that builds it. titles: each with
-        the title to show when the goal has none for it now.
-
-        A build is the link's task. An issue planned again has a link with no task, and its build is then the goal's
-        task with its ref: an issue is one task, whatever became of it."""
-        by_ref = {task.get("external_ref"): task["id"] for task in self.tasks.values()}
+        """Each of these issues, by its ref, with its title and its build (membership.builds). titles: each with the
+        title to show when the goal has none for it now."""
         links = self.links(titles)
+        builds = membership.builds({ref: links.get(ref, {}).get("task_id") for ref in titles}, self.tasks.values())
         return {
             ref: {
                 "ref": ref,
                 "title": links.get(ref, {}).get("title") or title or None,
-                "task_id": links.get(ref, {}).get("task_id") or by_ref.get(ref),
+                "task_id": builds[ref],
             }
             for ref, title in titles.items()
         }

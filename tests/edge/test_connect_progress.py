@@ -118,6 +118,41 @@ def test_a_task_that_stopped_or_never_started_says_why(tmp_path):
     assert failed["why"] in said["text"] and held["why"] in said["text"] and "see why above" not in said["text"]
 
 
+@pytest.mark.parametrize(
+    ("task_id", "opens", "page"),
+    [
+        pytest.param(
+            None, {"kind": "waiting", "to": "/tasks/t-plan?issue=github%3Aacme%2Fweb%231", "run": "t-plan"},
+            "/tasks/t-plan?issue=github%3Aacme%2Fweb%231", id="in planning",
+        ),
+        pytest.param(
+            None, {"kind": "task", "to": "/tasks/t-built", "task_id": "t-built"}, "/tasks/t-built",
+            id="planned again after a build",
+        ),
+        pytest.param(None, {"kind": "waiting", "to": None, "run": None}, None, id="not planned yet"),
+        # What a planner from before `to` serves, while a deploy restarts the services.
+        pytest.param("t-1", {"kind": "task", "task_id": "t-1"}, "/tasks/t-1", id="an older planner, with a build"),
+        pytest.param(None, {"kind": "waiting", "run": "t-plan"}, None, id="an older planner, in planning"),
+    ],
+)  # fmt: skip
+def test_an_issue_carries_the_page_its_card_goes_to(tmp_path, task_id, opens, page):
+    said = read(tmp_path, progress_with([row(1, "running", "Muxxy is planning it", task_id=task_id, opens=opens)]))
+
+    assert said["facts"]["tasks"][0]["link"] == (f"{ORIGIN}{page}" if page else None)
+
+
+@pytest.mark.parametrize("own", [[], [row(9, "running", "Running now", ref="task:t-9", title="Plan the goal")]])
+def test_a_planning_run_has_a_line_of_its_own_only_when_the_board_has_a_card_for_it(tmp_path, own):
+    """Which runs have one is the planner's to say (planner/board.py own_tasks): the tool adds and drops none."""
+    opens = {"kind": "waiting", "to": "/tasks/t-9?issue=github%3Aacme%2Fweb%231", "run": "t-9"}
+    planner = progress_with([row(1, "running", "Muxxy is planning it", task_id=None, opens=opens)], own)
+
+    said = read(tmp_path, planner)
+
+    assert [each["ref"] for each in said["facts"]["tasks"]] == ["github:acme/web#1", *(each["ref"] for each in own)]
+    assert ("Plan the goal" in said["text"]) is bool(own)
+
+
 def test_an_issue_split_into_others_is_left_to_its_parts(tmp_path):
     """Its parts do its work and are listed themselves, so the Board draws no card for it (board.has_card)."""
     planner = progress_with(

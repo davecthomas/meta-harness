@@ -643,7 +643,7 @@ def as_read(goal: dict, plan: dict | None, taken: dict[str, Any] | None) -> tupl
     save. Each once showed the saved plan beside a step that said Muxxy was still writing it. So the plan read
     decides: once it is the plan the run made, the run is over and no step shows. The step is taken before the
     plan is read: taken after, it could be gone while the plan read is from before the save, and the page would
-    say the planner task is still writing the plan."""
+    say the planning run is still writing the plan."""
     task_id = goal.get("plan_task_id")
     if task_id and plan is not None and plan.get("task_id") == task_id:
         return {**goal, "plan_task_id": None}, None

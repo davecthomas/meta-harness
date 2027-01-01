@@ -801,7 +801,7 @@ def register(
             raise plans.NotNewest(held, approving["version"] if approving else None)
         if intake.starting(goal, approving):
             # The newest plan is the one approved before the intake opened (intake.starting).
-            raise errors.NotNow("Muxxy is starting the planner task for the new issues: wait for their plan")
+            raise errors.NotNow("Muxxy is starting the planning run for the new issues: wait for their plan")
         if open_guard := plans.guard_gaps(approving):
             # A task that loosens a check, a limit or a guard runs only once a person has answered for it.
             raise errors.NotNow(

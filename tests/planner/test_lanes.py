@@ -49,6 +49,12 @@ class Served(Story):
     def ask(self, params: dict[str, str], who: dict[str, str] = OPERATOR, goal: str = "") -> Any:
         return self.client.get(f"/v1/goals/{goal or self.goal}/lanes", params=params, headers=who)
 
+    def board(self) -> dict[str, Any]:
+        """The goal's issues and its own tasks, as its Board reads them."""
+        found = self.client.get(f"/v1/goals/{self.goal}/issues", headers=OPERATOR)
+        assert found.status_code == 200, found.text
+        return found.json()
+
     def answer(self, **params: str) -> dict[str, Any]:
         found = self.ask(params)
         assert found.status_code == 200, found.text
@@ -204,11 +210,14 @@ def test_the_answer_says_why_the_goal_no_longer_has_an_issue(
 
 
 def test_an_issue_whose_link_lost_its_task_has_the_build_its_goal_made_for_it(s: Served) -> None:
-    """Plan again takes a failed task off its issue's link, and the Task API keeps one task for each issue."""
+    """Plan again takes a failed task off its issue's link, and the Task API keeps one task for each issue. Its page and
+    its card on the Board name the same build (membership.builds)."""
     s.task("failed-build", ref=s.ref("a"), status="failed")
     s.holds("a")
 
     assert s.answer(issue=s.ref("a"))["task_id"] == "failed-build"
+    [card] = s.board()["issues"]
+    assert (card["task_id"], card["opens"]["task_id"]) == (None, "failed-build")
 
 
 def test_only_the_goals_own_issues_and_planning_runs_are_found(s: Served) -> None:

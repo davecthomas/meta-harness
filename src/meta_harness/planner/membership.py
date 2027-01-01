@@ -10,6 +10,7 @@ A task that has ended keeps its status when its issue leaves: the task machine l
 or `closed`, and `closed` would say the work was done. Spend and history keep counting it, by its `goal_id`.
 """
 
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 
 from meta_harness import db, errors, inbound, shown, work
@@ -115,6 +116,16 @@ def current(tasks: list[dict]) -> list[dict]:
     every task by its goal_id."""
     left = gone(tasks)
     return [t for t in tasks if t["id"] not in left]
+
+
+def builds(issues: Mapping[str, str | None], tasks: Iterable[dict[str, Any]]) -> dict[str, str | None]:
+    """The build of each of a goal's issues, the task that builds it, by ref; None for one with none. issues: each with
+    the task its link names. tasks: every task the goal made.
+
+    An issue planned again has a link with no task. Its build is then the goal's task with its ref: an issue is one
+    task, whatever became of it. The Board's cards (board.place) and an issue's page (lanes.py) both read this."""
+    made = {task.get("external_ref"): task["id"] for task in tasks}
+    return {ref: task_id or made.get(ref) for ref, task_id in issues.items()}
 
 
 def removed(goal_id: str) -> list[dict[str, Any]]:

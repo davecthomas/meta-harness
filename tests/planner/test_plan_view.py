@@ -95,7 +95,7 @@ def test_each_state_of_a_plan_has_its_sentence_and_its_buttons_the_recommended_o
 
     drafting = said({**GOAL, "plan_task_id": "t-1"}, None)
     assert (drafting["state"], drafting["says"], drafting["buttons"]) == (
-        "drafting", "The planner task is writing the plan.", []
+        "drafting", "The planning run is writing the plan.", []
     )  # fmt: skip
     improving = said({**GOAL, "plan_task_id": "t-2"}, _plan())
     assert improving["state"] == "improving" and improving["buttons"] == [], "nothing is asked while it works"
@@ -113,7 +113,7 @@ def test_each_state_of_a_plan_has_its_sentence_and_its_buttons_the_recommended_o
     assert resized["says"] == "The new version is written. Muxxy has checked the size of 1 of its 1 task."
     # A run that failed, was canceled or stopped at a limit did not write its plan, though Muxxy sizes what it drafted.
     ended = said(written, None, step={"step": "sizing", "sized": 2, "of": 5, "wrote": False})
-    assert ended["says"] == "The planner task has ended. Muxxy has checked the size of 2 of its 5 tasks."
+    assert ended["says"] == "The planning run has ended. Muxxy has checked the size of 2 of its 5 tasks."
     stopped = said(GOAL, _plan(stopped_at="turns", invalid=["planning stopped at its turns limit"]))
     assert stopped["says"] == "Planning stopped at its turns limit with 2 tasks drafted."
     assert stopped["buttons"] == [{"action": "replan", "label": "Carry on planning (up to $4)"}]

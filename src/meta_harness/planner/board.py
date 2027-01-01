@@ -34,15 +34,16 @@ issue's column, line, status and panel are read from it: only an issue whose tas
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
+from urllib.parse import quote
 
 from meta_harness import outside, shown
 from meta_harness import said as plain_words
 from meta_harness.planner import actions as all_actions
 from meta_harness.planner import needs as all_needs
-from meta_harness.planner import issue_standing, splits
+from meta_harness.planner import issue_standing, membership, plans, splits
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures, moves
 from meta_harness.tasks import kinds as task_kinds
@@ -545,7 +546,7 @@ def remove_effect(row: dict, task: dict | None) -> dict[str, Any]:
     left open (the remove route's `leave_pull_request`)."""
     status = (task or {}).get("status") or row.get("task_status")
     if not row.get("task_id") or not status:
-        return {"text": "It has no task yet, so nothing is stopped.", "leaves_pull_request": False}
+        return {"text": "It is not being built, so nothing is stopped.", "leaves_pull_request": False}
     if status in shown.OVER:
         ended = STATUS_WORDS.get(status, status.replace("_", " "))
         return {"text": f"Its task already ended ({ended}), so nothing is stopped.", "leaves_pull_request": False}
@@ -589,29 +590,66 @@ def already_done(row: dict, task: dict | None) -> str | None:
     return reason[len(ALREADY_DONE_REASON) :].strip() or None
 
 
-def opens(row: dict, by_ref: dict[str, dict], says: str, needs: list[dict], asked: dict | None) -> dict[str, Any]:
-    """What an issue's box opens, the one rule every view uses: its task; for a split issue whose parts run in its
-    place, those parts and their tasks; else what its standing names (issue_standing.of): why it has no task yet in one
-    served sentence, the planning run that decides on it, the open issues it waits for, and the key of the need that
-    moves it. says: the card's own line, for an issue with no standing. asked: the need that asks about it."""
+class Page(NamedTuple):
+    """The task page an issue's card goes to (page_of): its address in the console, None when the card opens the panel,
+    and the issue's build and newest planning run, "" for none."""
+
+    to: str | None
+    build: str
+    run: str
+
+
+def page_of(row: dict, build: str | None, runs: Collection[plans.Run]) -> Page:
+    """The task page an issue's card goes to: its build's, else the newest run's that planned it or is planning it. A
+    run may plan several issues, so that address names the issue. A split issue has none: its card opens its parts.
+    build: its build (membership.builds). runs: the goal's planning runs (plans.runs)."""
+    # A review can be replaced and go off the record, so no address names one.
+    planned = [run.task_id for run in plans.of_issue(runs, row["ref"]) if run.kind == plans.PLAN_RUN]
+    # An issue a person adds to a plan they edited was given to no run. Its standing names the run the plan came from.
+    standing = row.get("standing")
+    run = planned[-1] if planned else (standing.run if standing else "")
+    to = None
+    if not replaced(row):
+        to = f"/tasks/{build}" if build else f"/tasks/{run}?issue={quote(row['ref'], safe='')}" if run else None
+    return Page(to, build or "", run)
+
+
+def opens(
+    row: dict, by_ref: dict[str, dict], says: str, needs: list[dict], asked: dict | None, pages: dict[str, Page]
+) -> dict[str, Any]:
+    """What an issue's card opens, the one rule every view uses. `to` is the page it goes to (page_of), or None when it
+    opens the panel, and `kind` says which:
+
+        parts    it was split and its parts run in its place: the panel lists them, each with the page its card goes to
+        task     it has a build, one from before it was planned again too: that task's page
+        waiting  it has none: the page of the run that planned it or is planning it (`run`), else the panel
+
+    A waiting one also has what its standing names (issue_standing.of): why it is not built yet in one served sentence,
+    the open issues it waits for, and the key of the need that moves it. says: the card's own line, for an issue with no
+    standing. asked: the need that asks about it. pages: the page of each of the goal's issues, by ref."""
+    page = pages[row["ref"]]
     if replaced(row):
-        return {
-            "kind": "parts",
-            "parts": [
-                {"ref": ref, "task_id": (by_ref.get(ref) or {}).get("task_id")} for ref in row.get("split_into") or []
-            ],
-        }
-    if row.get("task_id"):
-        return {"kind": "task", "task_id": row["task_id"]}
+        parts = [
+            {
+                "ref": ref,
+                "task_id": (by_ref.get(ref) or {}).get("task_id"),
+                "to": pages[ref].to if ref in pages else None,
+            }
+            for ref in row.get("split_into") or []
+        ]
+        return {"kind": "parts", "to": page.to, "parts": parts}
+    if page.build:
+        return {"kind": "task", "to": page.to, "task_id": page.build}
     standing = row.get("standing")
     said = stuck_said(asked) or (standing.said if standing else row.get("held_said") or plain_words.stated(says))
     need = asked or (all_needs.for_all(standing.action, needs) if standing else None)
     return {
         "kind": "waiting",
+        "to": page.to,
         "said": said,
         # The same sentence for a console from before `said`, during a deploy; removed once none reads it.
         "why": said["text"],
-        "run": (standing.run if standing else "") or None,
+        "run": page.run or None,
         "waits_for": list(
             dict.fromkeys((*issue_standing.open_waits(row, by_ref), *(standing.waits_for if standing else ())))
         ),
@@ -627,12 +665,16 @@ def stuck_said(asked: dict | None) -> dict[str, Any] | None:
     return plain_words.stated(asked["what"])
 
 
-def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) -> list[dict]:
+def place(
+    goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict], runs: Collection[plans.Run] = ()
+) -> list[dict]:
     """Give each of the goal's issue rows (progress.issues_progress) its decisions: column, says, says_shown, need_ref,
     need_key, at_work, split_in_place, card, opens, held_by_system, fixable, remove_effect, removable, set_aside_retry,
     set_aside_button, already_done and undo_split. needs:
-    the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. The row of a
-    stuck issue takes its need's sentence and buttons as its held_said and held_buttons. A row
+    the goal's needs (needs.of_goal), so the Board's Needs attention and the list of needs are the same. tasks: every
+    task the goal made, so an issue planned again opens the build it had. runs: the goal's planning runs (plans.runs):
+    an issue with no build opens the newest that planned it, and a need about one marks each issue it was given. The
+    row of a stuck issue takes its need's sentence and buttons as its held_said and held_buttons. A row
     in Needs attention loses its `set_aside`, so no page lists it as set aside too. Each row's `standing`, what moves an
     issue with no task next, is read here and taken off the row, so no page works anything out from it."""
     by_id = {task["id"]: task for task in tasks}
@@ -650,10 +692,13 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
 
     def need_of(row: dict) -> dict | None:
         """The need that asks about the row (actions.asks_about)."""
-        return next((need for need in needs if all_actions.asks_about(need, row["ref"], row.get("task_id"))), None)
+        ref, task_id, given_to = row["ref"], row.get("task_id"), plans.given_to(runs, row["ref"])
+        return next((need for need in needs if all_actions.asks_about(need, ref, task_id, given_to)), None)
 
     asked = {row["ref"]: need_of(row) for row in rows}
     needed = {ref for ref, need in asked.items() if need and not held[ref]}
+    builds = membership.builds({row["ref"]: row.get("task_id") for row in rows}, tasks)
+    pages = {row["ref"]: page_of(row, builds[row["ref"]], runs) for row in rows}
     for row in rows:
         task = by_id.get(row.get("task_id") or "")
         system = held[row["ref"]]
@@ -711,7 +756,7 @@ def place(goal: dict, rows: list[dict], tasks: list[dict], needs: list[dict]) ->
                 "split_in_place": replaced(row),
                 # Whether the issue gets a card: a split issue's parts run in its place, so it gets none.
                 "card": has_card(row),
-                "opens": opens(row, by_ref, said.text, needs, asked[row["ref"]]),
+                "opens": opens(row, by_ref, said.text, needs, asked[row["ref"]], pages),
                 "held_by_system": system,
                 "fixable": fixable,
                 "remove_effect": remove_effect(row, task),
@@ -749,7 +794,13 @@ def own_link(task: dict) -> dict:
     }
 
 
-def own_tasks(tasks: list[dict], linked: set[str]) -> list[dict]:
-    """The goal's tasks that no issue holds: its tasks, less those of an issue that left it (membership.current)
-    and those an issue's card shows (linked: their ids). The Spend tab lists the same tasks."""
-    return [t for t in tasks if t["id"] not in linked]
+def own_tasks(
+    tasks: list[dict], linked: set[str], runs: Collection[plans.Run] = (), held: Collection[str] = ()
+) -> list[dict]:
+    """The goal's tasks that get a card of their own: its tasks, less those an issue's card shows (linked: their ids)
+    and the planning runs, with the reviews of their plans, that their issues' cards open (page_of). A run keeps its
+    card when it was given no issue, or one the goal has no link for yet. runs: the goal's (plans.runs). held: the
+    issues given to them that the goal has or had a link for, so a run's card stays away once its issue is split or
+    left out. The Spend tab lists every task of the goal, these runs too."""
+    opened = {run.task_id for run in runs if run.given and all(ref in held for ref in run.given)}
+    return [t for t in tasks if t["id"] not in linked and t["id"] not in opened]

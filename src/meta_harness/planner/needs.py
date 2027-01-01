@@ -308,6 +308,7 @@ def recorded(goal: dict, tasks: list[dict], rows: GoalRows, most: int = ALL) -> 
         rows.awaited,
         rows.startable,
         records=stuck.records_of(goal, rows.links),
+        runs=stuck.runs_of(goal, rows.links),
         limits=check_limits.for_goal(goal),
         stage=stages.asks(goal),
         app_page=app_page(goal),
