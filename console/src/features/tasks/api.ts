@@ -281,8 +281,6 @@ export interface SupervisorState {
   every_seconds: number;
   last_pass: { at?: string; error?: string | null; failed_at?: string; looked_at?: number; errors?: string[]; owners?: Record<string, number> } | null;
   sweeps_failing?: Record<string, { at: string; errors: string[] }>;
-  // Whether its last pass is older than it should be, or it has not finished one: the planner decides.
-  late?: boolean;
   // The server's words for a failed pass, with `until` the next pass (said.py supervisor_failed); null when none.
   said?: Served | null;
 }
@@ -361,8 +359,7 @@ export const tasksApi = {
   runEvents: (runId: string) =>
     read<MhEvent[]>("/v1/events" + query({ run_id: runId, from_position: 0, limit: 5000 }), { on: ["task"] }, (r: unknown) => listed(r, "events")),
   // The supervisor's last pass, how often it runs, and the goals whose latest sweep could not finish.
-  supervisor: () =>
-    read<SupervisorState>("/v1/supervisor", { on: ["health"], every: { ms: 60_000, why: "it says when the Task Manager last made a pass, which moves with no event" } }),
+  supervisor: () => read<SupervisorState>("/v1/supervisor", { on: ["muxxy_health"] }),
   reviews: (id: string) => read<ReviewRound[]>(`/v1/tasks/${id}/reviews`, { on: ["task"], task: id }, (r: unknown) => listed(r, "rounds")),
   pullDiff: (taskId: string) => read<PullDiff>(`/v1/pulls/${taskId}/diff`, { on: ["task"], task: taskId }),
   // going: whether a check still runs, which sets how often the checks are read again.

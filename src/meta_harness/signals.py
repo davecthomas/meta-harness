@@ -35,6 +35,8 @@ ENDS = "<!-- signals.table() ends -->"
 GOAL_TURN, TASK_MANAGER = "sweep", "supervisor"
 SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "VM size plan"
 ADMISSION, SERVER_LOOK = "admission", "server look"
+BRIEF = "health brief"
+BRIEF_TELLS = "tells every console when the count of Muxxy's problems, or how far a fix is, changed"
 # How the table names the passes a reader knows by another name.
 CALLED = {
     **{name: f"the {called}" for name, called in event_checks.NAMES.items()},
@@ -44,6 +46,7 @@ CALLED = {
     "user activity": "the user activity pass",
     ADMISSION: "the scheduler",
     SERVER_LOOK: "the look at the servers",
+    BRIEF: "the health brief",
 }
 
 
@@ -303,7 +306,7 @@ ROWS = (
         also="System health keeps it as a problem at its next look",
         owes="Every sysadmin when the problem needs a decision",
     ),
-    Row("System health files an issue", ("health_issue_filed",)),
+    Row("System health files an issue", ("health_issue_filed",), {BRIEF: BRIEF_TELLS}),
     Row(
         "A deploy starts or ends",
         ("deploy_window",),
@@ -324,6 +327,7 @@ ROWS = (
             "health decisions": "reassesses the next step",
             "health permissions": "asks GitHub for the App's permissions while a missing one is open",
             ADMISSION: "starts a repair that System health now lets start",
+            BRIEF: BRIEF_TELLS,
         },
     ),
     Row(

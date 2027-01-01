@@ -6182,5 +6182,17 @@
       "goal_id"
     ],
     "additionalProperties": true
+  },
+  "muxxy_health_changed v1": {
+    "type": "object",
+    "properties": {
+      "part": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "part"
+    ],
+    "additionalProperties": true
   }
 }

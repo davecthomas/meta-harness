@@ -171,6 +171,7 @@ from meta_harness.planner import (
     overview,
     overview_activity,
     activity_changes,
+    muxxy_health,
     plan_api,
     planning,
     plans,
@@ -650,8 +651,8 @@ def supervisor_seconds() -> float:
 
 def supervisor_late(last_pass: dict | None, every_seconds: float, now: datetime | None = None) -> bool:
     """Whether the supervisor is not keeping up: it is on, and it has not finished a pass, or its last one ended
-    longer ago than five of its periods (five minutes at least). The Overview says so, since the list of what
-    needs a person is the supervisor's and may then be missing something."""
+    longer ago than five of its periods (five minutes at least). It is for whoever asks how the supervisor is doing,
+    such as Talk with Muxxy. No event says that a pass did not run, so no page shows it."""
     if not every_seconds:
         return False
     at = (last_pass or {}).get("at")
@@ -1523,6 +1524,7 @@ def create_app(
             "errors": list(dict.fromkeys(error for one_source in by_source.values() for error in one_source)),
             "by_source": by_source,
         }
+        own_health.goals(app.state.sweeps)
         if errors:
             wakes.tries_again(goal_id)
         if errors and errors != (before.get("by_source") or {}).get(source):
@@ -1833,6 +1835,8 @@ def create_app(
 
     supervisor = Supervisor(tasks, events, workflows or TemporalWorkflows(), host)
     supervise_seconds = supervisor_seconds()
+    # What every console was last told of how Muxxy itself is doing.
+    own_health = muxxy_health.Told(events)
 
     async def supervise_turn(woken: passes.Woken) -> None:
         """Every MH_SUPERVISOR_SECONDS: look at every open task, and move the ones no one has. What a turn found
@@ -1848,8 +1852,10 @@ def create_app(
         except Exception as err:
             last = getattr(app.state, "supervised", None) or {}
             app.state.supervised = {**last, "failed_at": started.isoformat(), "error": f"the pass failed: {err}"}
+            own_health.task_manager(app.state.supervised)
             raise
         app.state.supervised = {"at": started.isoformat(), "error": None, **asdict(found)}
+        own_health.task_manager(app.state.supervised)
         supervisor_errors(found)
 
     def supervisor_errors(found: PassResult) -> None:
@@ -1991,6 +1997,7 @@ def create_app(
                 )
             )
             started.append(activity_changes.start(events))
+            started.append(muxxy_health.start(own_health))
             sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
             started.append(sized)
             # The servers for task sandboxes: how many the work needs, and the ask for them. What wakes it: a saved
@@ -4341,7 +4348,7 @@ def create_app(
     def supervised(who: str = Depends(operator)) -> dict:
         """What the supervisor's last pass found: when it ran, how many tasks each owner has, what it
         recovered, ended and canceled, and what it could not do. `every_seconds` is how often it runs (0: it
-        is off), so a page can tell a late pass from a quiet one."""
+        is off)."""
         failing = {goal_id: found for goal_id, found in app.state.sweeps.items() if found["errors"]}
         if owners.asking() is not None:
             # A console user reads what failed for their own goals only.

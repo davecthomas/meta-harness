@@ -2667,6 +2667,9 @@ REGISTRY: list[EventType] = [
     # An approval of a goal's plan is over: its tasks exist, and the goal went on. One that stopped is
     # plan_approval_stopped.
     EventType("plan_approval_finished", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"])),
+    # How Muxxy itself is doing changed, as anyone may read it (planner/muxxy_health.py). It reaches every console, so
+    # it says which part and nothing of what that part says.
+    EventType("muxxy_health_changed", 1, _object({"part": {"type": "string"}}, ["part"]), "short"),
     EventType(
         "kill_switch_changed",
         1,
@@ -2842,6 +2845,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "merged_on_approval": ("task",),
     "model_call": (),
     "model_text": (),
+    "muxxy_health_changed": ("muxxy_health",),
     "narrative_written": ("report",),
     "needs_changed": ("needs",),
     "next_steps_written": ("goal",),
@@ -3014,12 +3018,15 @@ CHANGED = (
     "user_activity",
     # System health's problems and what it did about them.
     "health",
+    # How Muxxy itself is doing, as anyone may read it: what the Task Manager could not check, and how many problems
+    # Muxxy has.
+    "muxxy_health",
     # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
     "notices",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).
-EVERYONES = ("config", "sandboxes", "outside")
+EVERYONES = ("config", "sandboxes", "outside", "muxxy_health")
 # The kinds that are a person's own. An event that names one reaches the person who did it.
 OWN = ("account",)
 

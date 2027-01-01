@@ -147,7 +147,7 @@ async function request<T>(path: string, init: RequestInit | undefined, ends: Abo
 
 // The kinds of change an event names, in the service's own words (CHANGED in src/meta_harness/events/types.py).
 // tests/events/test_changes.py fails this list when the two differ.
-export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "sandboxes", "outside", "users", "user_activity", "health", "notices"] as const;
+export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "sandboxes", "outside", "users", "user_activity", "health", "muxxy_health", "notices"] as const;
 export type Kind = (typeof KINDS)[number];
 
 // Something changed: its kinds, and the task and the goal it names when it names one.

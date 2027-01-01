@@ -3,7 +3,7 @@ import { Anchor, Button, Code, Group, Stack, Text, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ColumnTable, type Column } from "../../components/ColumnTable";
-import { ReadFailed, retriesOf } from "../../components/ReadFailed";
+import { ReadFailed } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StateLabel, type State } from "../../components/StateLabel";
 import { useData } from "../../data";
@@ -72,13 +72,13 @@ const PASSES: Column<PassStatus>[] = [
 ];
 
 export function HealthEvents() {
-  const { data, error, more } = useData(api.healthEvents());
+  const { data, error, more, readAt } = useData(api.healthEvents());
   const [open, setOpen] = useState(false);
   if (!data && !error) return null;
   return (
     <Stack gap="xs" mb="lg" data-testid="health-events">
       <Title order={2} size="h4">Events</Title>
-      {error && <ReadFailed what="how Muxxy's events are doing" error={error} more={more} retries={retriesOf(api.healthEvents())} />}
+      {error && <ReadFailed what="how Muxxy's events are doing" error={error} more={more} />}
       {data && <Lines data={data} />}
       {data && data.passes.length > 0 && (
         <Group>
@@ -87,7 +87,12 @@ export function HealthEvents() {
           </Button>
         </Group>
       )}
-      {data && open && <ColumnTable rows={data.passes} columns={PASSES} rowKey={(pass) => pass.name} />}
+      {data && open && (
+        <>
+          {readAt && <Text size="xs" c="dimmed" title={dateTimeWithZone(readAt)} data-testid="events-read-at">As of {timeOrDay(readAt)}</Text>}
+          <ColumnTable rows={data.passes} columns={PASSES} rowKey={(pass) => pass.name} />
+        </>
+      )}
     </Stack>
   );
 }
