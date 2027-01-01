@@ -1,4 +1,5 @@
-"""The Overview's last day of activity. Events say what happened; today's rows supply names and links only."""
+"""The Overview's last day of activity, and the newest activity however old it is (`latest`). Events say what
+happened; today's rows supply names and links only."""
 
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -64,6 +65,11 @@ GOALS = {
     "plan_approved": "Plan approved for ",
 }
 EVENT_TYPES = (*PULLS, *TASKS, *ISSUES, *STANDS, *GOALS, "task_status_changed", "goal_watch_set")
+# What `latest` reads back from: a position after every event's.
+LAST = 2**62
+# The most `latest` reads: this many pages of this many events, so 2,000 events. A person with few events has them all
+# on the first page, and one whose newest 2,000 give too few entries gets the ones found.
+PAGE_BACK, PAGES_BACK = pages.IDS_PER_READ, 10
 
 
 def _when(event: Row) -> datetime | None:
@@ -78,7 +84,13 @@ def _when(event: Row) -> datetime | None:
 def _recent(events: Events, now: datetime) -> list[Row]:
     """Read all matching pages before sorting: arrival order can differ from event time."""
     since = spend.last_day(now)
-    history = pages.every(events.read, event_type=",".join(EVENT_TYPES), since=since.isoformat())
+    return _newest_first(
+        pages.every(events.read, event_type=",".join(EVENT_TYPES), since=since.isoformat()), now, since
+    )
+
+
+def _newest_first(history: list[Row], now: datetime, since: datetime | None = None) -> list[Row]:
+    """The events that say something happened by now, and from `since` when given, each once with when (`at`)."""
     found: dict[str, Row] = {}
     for event in history:
         kind, payload = event["event_type"], event["payload"]
@@ -87,7 +99,7 @@ def _recent(events: Events, now: datetime) -> list[Row]:
         if kind == "task_status_changed" and (payload["from"] == payload["to"] or payload["to"] not in STATUS):
             continue
         at = _when(event)
-        if at and at.tzinfo and since <= at <= now:
+        if at and at.tzinfo and at <= now and (since is None or at >= since):
             found[event["event_id"]] = {**event, "at": at}
     return sorted(found.values(), key=lambda e: (e["at"], e["position"]), reverse=True)
 
@@ -273,6 +285,33 @@ def activity(events: Events, limit: int, now: datetime | None = None) -> Row:
                     return {"items": items, "more": True}
                 items.append(item)
     return {"items": items, "more": False}
+
+
+def latest(events: Events, limit: int, *, goal_id: str = "", task_id: str = "", now: datetime | None = None) -> Row:
+    """The newest limit entries whoever asks may read, however old, as `activity` answers: of one goal when goal_id
+    names it, or of the events about one task when task_id does. more: an earlier entry was found, or events are left
+    that were not read."""
+    now = now or datetime.now(UTC)
+    held = {name: value for name, value in (("goal_id", goal_id), ("task_id", task_id)) if value}
+    found: list[tuple[datetime, int, Row]] = []
+    before, unread = LAST, True
+    for _ in range(PAGES_BACK):
+        page = events.read(0, PAGE_BACK, before_position=before, event_type=",".join(EVENT_TYPES), **held)["events"]
+        if batch := tuple(_newest_first(page, now)):
+            records = _records(batch)
+            found += [(event["at"], event["position"], item) for event in batch if (item := _item(event, records))]
+        if len(page) < PAGE_BACK:
+            unread = False
+            break
+        first = min(page, key=lambda event: event["position"])
+        before = first["position"]
+        # An event can record something from long before, such as a merge a sweep found late, and an older event may
+        # have happened after that. So only the entries from this page's time on are sure to be the newest.
+        reached = performance.time_of(first["time_utc"])
+        if reached and sum(at >= reached for at, _, _ in found) > limit:
+            break
+    found.sort(key=lambda entry: entry[:2], reverse=True)
+    return {"items": [item for _, _, item in found[:limit]], "more": unread or len(found) > limit}
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: Events) -> None:
