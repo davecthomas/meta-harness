@@ -49,10 +49,15 @@ page needs every run, from the moment the first one starts. The records already 
 - **An issue that moved to another goal:** only the runs of the goal that holds it now. A goal's owner may not read
   another goal's runs.
 
+A run that wrote a suggested fix (`suggestions.py`) saves its version only when the fix is applied. It counts from
+then.
+
 Each run is followed by the review of the plan it wrote, from `planner.plan_review`. That table keeps the newest
 review of each version. An older review of the same version is not shown.
 
-`planned_by` stays for the readers that want the one run whose plan was approved.
+`planned_by` fills `planning_run` on a goal's issues. Its one reader is the task page's "Planned by" row. Both stay
+served here, since a console from before this change still reads them during a deploy. Removing them is a later
+change.
 
 ## One route finds the runs
 
@@ -61,7 +66,8 @@ review of each version. An older review of the same version is not shown.
 
 - `issue`: its ref and title.
 - `task_id`: its build, or null. This is the link's task. When the link has none, it is the task of this goal that
-  already has the issue's ref, such as one that failed before someone pressed Plan again.
+  already has the issue's ref, such as one that failed before someone pressed Plan again. The route reads every task
+  of the goal to find it, so `tests/planner/test_membership_readers.py` names it as a reader of history.
 - `runs`: each run's `task_id`, `kind` (`plan` or `plan_review`), `version`, `started_at`, `ended_at`, and the issues
   it was `given` and has `created`, each with its title and build.
 - `left`: null, or one sentence that says why the goal no longer has the issue. It is the plan's reason for an issue
@@ -73,8 +79,12 @@ answers 404, and so does a run of another goal.
 For a run that was given one issue it gives that issue's answer. For any other run it answers `runs` alone. A plan
 review answers as the run it reviewed.
 
-The console describes the read once in `api.ts`. Changes of kind `plan`, `goal`, `task` and `needs` put it out of
-date, so an open page follows a plan into its build with no reload. What moves the issue next is not in this answer:
+The route is closed to voice, and names the `task` kind as what answers in its place (`spoken.Unspoken`).
+`tests/test_spoken_routes.py` asks that of every GET.
+
+The console describes the read once in `api.ts`. Changes of kind `plan`, `goal`, `task`, `issue` and `needs` put it
+out of date, so an open page follows a plan into its build with no reload. `issue` is there because `left` and the
+build come from the issue's link. What moves the issue next is not in this answer:
 the page reads it from the issue's own row in `GET /v1/goals/{goal_id}/issues`, as the Board does. So the card and the
 page always agree.
 
@@ -109,9 +119,12 @@ query now.
 ## The page
 
 **The page follows the task in its last lane.** That is the planning run while an issue is planned, the first time or
-again. It is the build once one is queued. The title and the details are the issue's. The status panel, the questions,
-the steering and the newest step are that task's. So an earlier failed build offers no Retry here while its issue is
-planned again. Changes, Checks and Reviews show the build's whenever there is one.
+again. It is the build once one is queued. The title is the issue's. The status panel, the questions, the steering and
+the newest step are that task's. So an earlier failed build offers no Retry here while its issue is planned again.
+
+**The build's parts show the build's whenever there is one.** Those are Attempts, Changes, Checks and Reviews, and
+these rows of the details: repo, pull request, acceptance checks, runs and spend. Before a build, the details show
+the run's.
 
 **Each part of the page reads the right events.** The page loads and streams events for the build and its runs
 together. Only the lanes and the Terminal read all of them. Everything else reads the events of its own task. Without
@@ -157,9 +170,13 @@ A new file, `console/src/features/tasks/lanes.ts`, turns the runs and the events
   Planner's lane, and a plan sent back starts another. A fix round does the same in the Builder's.
 - **A new lane opens when the work changes hands.** An issue planned again after a build gets a second Planner's lane
   at the bottom, then a second Builder's. Time always runs down the page.
+- **One build may fill several Builder's lanes.** A build that is made over keeps its id (`renew` and `reopen` in
+  `src/meta_harness/tasks/store.py`). So `lanes.ts` cuts that one task's events at the start of each later planning
+  run, and each Builder's lane holds the events between two cuts.
 - **The Builder's lane opens when the build is queued**, since its first column is Waiting.
-- **The header** has the worker's name and icon, where it stands, its time and its cost. It is a button that folds the
-  lane. The Planner has the sitemap icon in grape. The Builder has the play icon in violet.
+- **The header** has the worker's name and icon, where it stands, its time and its cost. The time and the cost are
+  those of the lane's own steps (`totals()` in `path.ts`). It is a button that folds the lane. The Planner has the
+  sitemap icon in grape. The Builder has the play icon in violet.
 - **"Plan saved" opens the plan in place:** its summary, its gaps and what follows after it ships. The drafted tasks
   show there too, as `PlanningBoard.tsx` draws them now.
 - **A plan that waits for a person** ends its lane with an open step in the Outcome column. The step has the sentence
@@ -200,8 +217,9 @@ Under 48em, where the diagram stacks its steps now:
 | Panel's link "Open its planning run" | Opens the run | "Open task", where the card goes |
 | Board card of the run (`board.own_tasks`) | One for each run | Only for a run that was given no issue, or an issue the goal has no link for yet |
 | A need about a run (`actions.asks_about`) | Marks the run's card | Marks the card of each issue the run was given too |
+| The live line while a run plans issues | On the run's Board card | On each issue's page, in the Planner's lane. A run's card that stays keeps it |
 | Task page, "Planned by: Its planning run" | A row in the details | Gone |
-| Task page, titles "Planner task" and "Plan review" | On every planning run | Gone; see "What a click opens" |
+| Task page, titles "Planner task" and "Plan review task" | On every planning run | Gone; see "What a click opens" |
 | Box "Closed: The planning run finished" | On every planning run | Gone; the lane's header says it |
 | Plan tab (`GoalPlan.tsx`), "Open the planner task", "The planning run" and "The planning task's run" | Three names for one link | One: "Open the planning run" |
 | Plan tab, sentences with "the planner task" (`planner/actions.py`, `planner/plan_api.py`) | "The planner task is writing the plan." | "The planning run is writing the plan.", and the same swap in the others |
@@ -242,7 +260,7 @@ Each step ships alone, and each leaves the product working. None stores anything
 - While the plan waits for approval, the Planner's lane stays, the badge says Needs you, and the page has the button.
 - A run for two issues gives two pages. Each shows that run, with its cost marked as shared.
 - An issue planned again after a failed build shows three lanes, then four.
-- No text in the console says "no task yet", "Planner task" or "planner task".
+- No text in the console says "no task yet", "Planner task", "Plan review task" or "planner task".
 - Performance, budgets and every count read the same as before.
 - At 390 px the page has no sideways scroll. The Planner's lane is one line when the page opens on a build.
 
@@ -263,6 +281,8 @@ Each step ships alone, and each leaves the product working. None stores anything
   that joins shows from its first step; every tab keeps `issue`; an issue planned again follows the new run and offers
   no Retry; Stop planning names the other issues.
 - The console's width checks at 390 px, for planning, building and done.
+- `tests/edge/test_connect_progress.py`: an issue in planning carries its planning run's page, and a run's own line
+  follows the Board's rule.
 
 ## Out of scope
 
@@ -273,7 +293,7 @@ Each step ships alone, and each leaves the product working. None stores anything
 - Lanes for reviews, fixes or the Task Manager.
 - Retry on a failed build from the Tasks page, an app or the API while its issue is planned again. It can start the
   build before the new plan is approved, now as before. It needs its own fix, in the check every start passes.
-- What Talk with Muxxy says of a planning run: see `docs/specs/voice-says-what-the-console-shows.md`.
+- What Talk with Muxxy says of a planning run.
 
 Paths: src/meta_harness/planner, src/meta_harness/edge/connect_progress.py, console/src/features/tasks,
-console/src/features/goals, console/src/terminal.ts, tests/planner
+console/src/features/goals, console/src/terminal.ts, tests/planner, tests/edge
