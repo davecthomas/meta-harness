@@ -46,7 +46,7 @@ const LIST: HealthList = {
 
 // The Events part has tests of its own (HealthEvents.test.tsx).
 const FINE = { good: true, at: NOW, says: "", signature: "" };
-const EVENTS: HealthEvents = { arrival: { ...FINE, seconds: 0.3 }, loss: FINE, passes: [] };
+const EVENTS: HealthEvents = { arrival: FINE, loss: FINE, passes: [] };
 
 type Sent = { url: string; method: string; body: unknown };
 function serve(sent: Sent[], list: () => HealthList, refuse = false, watching = "g-1") {

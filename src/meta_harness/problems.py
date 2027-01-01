@@ -21,6 +21,10 @@ included: a starting Reporter reads back what its service sent in the last hour,
 it held. So restarts add no sightings of a problem and lose none of its count, and System health's priority,
 which reads a day's count, moves only when the problem does.
 
+A repeat that is held waits a minute at most: the first one starts a timer that sends what is held, once. A service
+with nothing to report sends nothing and runs no timer. The planner reads that as no problem: a service that has stuck
+is systemd's to restart (watchdog.py).
+
 Version 2 of the event also says where the problem was logged (its logger, file and line), the kind its log
 call marked it with, if any (`extra={"problem": "setup"}`), and the task and goal ids its message named. System
 health (meta_harness/health) keeps each problem for a week from these, and works out its kind and priority.
@@ -57,7 +61,7 @@ log = logging.getLogger("meta_harness.problems")
 EVENT, VERSION = problem.EVENT, problem.VERSION
 # How long the same problem is held back after it is sent.
 HOLD_SECONDS = 3600.0
-# Bound both a busy batch and how long a quiet one waits on continuously running services.
+# The most records in one batch, and the longest a held one waits to be sent on a continuously running service.
 BATCH_RECORDS = problem.BATCH_RECORDS
 REPORT_SECONDS = 60.0
 # How many of this service's problem events a starting Reporter reads back.
@@ -370,11 +374,8 @@ class Reporter(logging.Handler):
         self._lock = threading.Lock()
         self._seen: dict[tuple[str, str | None, str | None], _Hour] = {}
         self._sending = threading.local()
-        self._process = str(uuid.uuid4())
-        self._since = (wall or time.time)()
-        self._receipts: set[str] = set()
-        self._incomplete = False
-        self._reporting = False
+        # Sends what is held, once (_send_soon). None while nothing is held.
+        self._timer: threading.Timer | None = None
         if read is not None:
             self._resume(read)
 
@@ -462,64 +463,40 @@ class Reporter(logging.Handler):
                 batch.operations.append((at, str(operation.id) if operation else None))
                 batch.held += 1
                 if not send and batch.held < BATCH_RECORDS:
+                    self._send_soon()
                     return
                 self._seen[key] = _Hour(now if send else batch.sent)
             self._send(batch, drained=not send)
         except Exception:  # noqa: BLE001 - reporting a problem never becomes one
-            self._incomplete = True
             return
 
+    def _send_soon(self) -> None:
+        """Send what is held REPORT_SECONDS from now, on one timer however many records wait for it. It is a thread's
+        timer, since a record can come from any thread. The request-driven edge has none: it sends a repeat on the next
+        matching request."""
+        if self._timer is not None or self.service == "console":
+            return
+        timer = threading.Timer(REPORT_SECONDS, self._drain)
+        timer.daemon = True
+        timer.start()
+        self._timer = timer
+
     def _drain(self) -> None:
-        """Queue pending records once, without counting the drain or moving the hourly deadline."""
-        held = []
-        with self._lock:
-            for name, hour in self._seen.items():
-                if hour.held:
-                    held.append(hour)
-                    self._seen[name] = _Hour(hour.sent)
-        for hour in held:
-            self._send(hour, drained=True)
-
-    async def report(self) -> None:
-        """List the batches the planner must see, even when this process has been quiet."""
-        self._finish(stopped=False)
-
-    def _finish(self, *, stopped: bool) -> None:
-        """Serialize a timer or shutdown with log delivery. Only a running reporter sends a stop."""
+        """Queue pending records once, without counting the drain or moving the hourly deadline. It holds the handler's
+        lock, so a shutdown waits for a timer that is sending."""
         self.acquire()
         try:
-            if stopped and not self._reporting:
-                self._drain()
-                return
-            self._reporting = not stopped
-            self._interval(stopped=stopped)
+            held = []
+            with self._lock:
+                self._timer = None
+                for name, hour in self._seen.items():
+                    if hour.held:
+                        held.append(hour)
+                        self._seen[name] = _Hour(hour.sent)
+            for hour in held:
+                self._send(hour, drained=True)
         finally:
             self.release()
-
-    def _interval(self, *, stopped: bool) -> None:
-        """Finish the interval under the handler lock, so no log record can land between batches and receipts."""
-        through = (self._wall or time.time)()
-        self._drain()
-        self._sending.now = True
-        try:
-            self._emit(
-                problem.INTERVAL,
-                {
-                    "source_id": problem.source_id(self.service),
-                    "process_id": self._process,
-                    "since": _iso(min(self._since, through)),
-                    "through": _iso(through),
-                    "observations": sorted(self._receipts),
-                    "incomplete": self._incomplete or through < self._since,
-                    "stopped": stopped,
-                },
-                actor=self.service,
-            )
-            self._since = through
-            self._receipts.clear()
-            self._incomplete = False
-        finally:
-            self._sending.now = False
 
     def report_settings(self) -> None:
         """Send which settings this service runs on a default for, and send them again whenever that changes."""
@@ -528,7 +505,9 @@ class Reporter(logging.Handler):
     def close(self) -> None:
         """Queue held records and give the outbox a bounded wait, even if the timer just emptied the batches."""
         try:
-            self._finish(stopped=True)
+            if (timer := self._timer) is not None:
+                timer.cancel()
+            self._drain()
             # A timer may just have handed the last batch to the outbox.
             flush, self._flush = self._flush, None
             if flush is not None:
@@ -565,10 +544,6 @@ class Reporter(logging.Handler):
         assert batch.about is not None
         failure = batch.about.get("failure")
         observation_id = failure["failure_id"] if failure else str(uuid.uuid4())
-        if len(self._receipts) < problem.MAX_RECEIPTS:
-            self._receipts.add(observation_id)
-        else:
-            self._incomplete = True
         self._sending.now = True
         try:
             self._emit(
@@ -628,31 +603,19 @@ def install(
 @asynccontextmanager
 async def reporting() -> AsyncIterator[None]:
     """Report until this service finishes shutting down. Uvicorn re-raises SIGTERM after lifespan shutdown,
-    so logging.shutdown may never run. The request-driven edge has no timer and its last send is best effort.
+    so logging.shutdown may never run. The last send of the request-driven edge is best effort.
     Each other service also sends the settings it runs on a default for here, once as it starts: it has read those it
     checks at startup by now, and the event service takes its reports under its own name."""
-    from meta_harness import passes
-
     root = logging.getLogger()
     reporter = next((h for h in root.handlers if isinstance(h, Reporter)), None)
     if reporter is None:
         yield
         return
-    timer = None
     if reporter.service != "console":
-        await reporter.report()
         reporter.report_settings()
-        timer = passes.every(
-            "problem reports",
-            REPORT_SECONDS,
-            reporter.report,
-            everywhere=True,
-            why="Only this process knows which log records it holds.",
-        )
     try:
         yield
     finally:
-        await passes.ended(timer)
         root.removeHandler(reporter)
         # The planner and scheduler already shut down the default executor in passes.resign.
         # Delivery uses the event client's own thread and has a bounded wait.

@@ -4,8 +4,8 @@ import re
 from datetime import datetime
 
 from meta_harness.edge import slow
-from meta_harness.events import following, problem
-from meta_harness.health import event_checks, reading
+from meta_harness.events import problem
+from meta_harness.health import event_checks, reading, scheduled
 
 
 def pages(row: dict) -> tuple[str, ...]:
@@ -33,9 +33,10 @@ def warnings(rows: dict[str, dict]) -> dict[str, datetime]:
 
 
 def check(row: dict) -> str | None:
-    """The scheduled event check owns the warning its file logged."""
+    """A check of the events owns the warning its file logged. No service runs either now, but a problem that one
+    logged is kept for a week."""
     path = row.get("path") or ""
-    name = {event_checks.ARRIVAL: following.CHECK_NAME, event_checks.CHANGES: event_checks.WATCH}.get(path)
+    name = {event_checks.ARRIVAL: scheduled.EVENTS_CHECK, event_checks.CHANGES: event_checks.WATCH}.get(path)
     if not name:
         return None
     return f"check:{problem.source_id(row['service'])}:{name}"

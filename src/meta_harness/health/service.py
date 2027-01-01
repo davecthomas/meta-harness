@@ -290,12 +290,12 @@ def start(tasks: Any, events: Any, apps: Any) -> list[asyncio.Task[Any]]:
             "health reports",
             45,
             lambda: report_feed.collect(events),
-            why="A missing interval must be visible even if event delivery fails.",
+            why="System health reads the event log even while no event arrives.",
         ),
         passes.every(
             "health traffic",
             60,
-            lambda: edge_collection.collect(events),
+            edge_collection.collect,
             why="Cloud Run sends no planner event when its request logs arrive.",
         ),
         passes.every(

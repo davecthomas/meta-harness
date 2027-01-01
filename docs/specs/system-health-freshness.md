@@ -47,7 +47,7 @@ Only the planner turns observations into problems. A producer never tells an ope
 
 A new signal must register its key, evidence source, expected reporting interval, rule, recovery test and action owner.
 Reject an incomplete registration in tests. Unrecognized reportable logs enter the generic rule with their original signature.
-An unknown event version cannot authorize work. Record a coverage gap for the affected source.
+An unknown event version cannot authorize work.
 
 ## What counts as evidence
 
@@ -69,7 +69,8 @@ Use UTC occurrence time, a stable source ID, a unique observation ID, scope, out
 Keep receipt time separately. Deduplicate before counting. Accept final errors and non-retry warnings under `problems.reportable`.
 Keep retry attempts, user refusals and duplicate library reports out. Log level alone sets no priority.
 
-On continuously running services, change `problems.Reporter` to send bounded batches at least once a minute while it holds records.
+On continuously running services, `problems.Reporter` sends a bounded batch within a minute of the first record it holds.
+A service with no problem sends nothing.
 The request-driven edge follows [Edge coverage](#edge-coverage) and cannot depend on a background flush.
 Include actual first and last occurrence times, counts and affected IDs per interval. A shutdown flush adds no occurrence.
 Never assign a batch's combined IDs to its newest failure. Reject invalid counts, timestamps or scope at intake.
@@ -80,7 +81,7 @@ Exclude restart-window observations on both sides of a rate. Keep them in histor
 Direct setup checks and confirmed blocked work still count. Never suppress monitoring failures, confirmed loss or reconciliation duties during deploys.
 Split batches at window boundaries. If a batch cannot split, exclude its entire interval as deploy noise and show the lost time.
 Deploys pause covered-time clocks, including verification. Subtract the union of excluded intervals once.
-Never restart a clock for an unrelated deploy. A missing report outside those windows remains a coverage gap.
+Never restart a clock for an unrelated deploy.
 Use wall time for recency, rates and reporting deadlines. Use covered time for quiet expiry and verification.
 
 Use half-open lookbacks `(as_of - window, as_of]`. Evaluate the newest complete interval after the event settling delay.
@@ -137,8 +138,9 @@ Only recovered claims a successful check. A new qualifying failure starts a new 
 Reset priority, episode counts, assessment and pending actions. Retain rolling traffic, recurrence and shared-work history across episodes.
 History alone cannot start an episode. Preserve active impact, safety holds and repair history across episodes.
 
-**Unknown** means Muxxy cannot tell. Each source needs proof of coverage, even during idle periods.
-For continuous sources, use the earliest required source's complete time. A missing interval, failed read or lag over five minutes breaks coverage.
+**Unknown** means Muxxy cannot tell.
+For the services' logs, coverage reaches as far as the planner has read the event log. A failed read, or a last read over five minutes old, breaks it.
+A service that reported no problem had none, and systemd restarts a service that stopped working.
 For scheduled checks, use the next expected run plus its declared timeout. The first miss means Unknown.
 Two consecutive misses raise the monitoring problem to high. Persist the last run and failure streak beyond raw retention.
 Show one monitoring problem per affected source, with the last good time and the number of affected problems.
@@ -151,7 +153,7 @@ Reevaluate overdue decisions or return Unknown and deny new work. If the pass st
 Cap Health and Needs caches at the earlier of their decision deadline and one minute.
 The console reads these on an event, never on a timer: every read works a late pass out from the clock,
 and Cloud Monitoring emails a sysadmin. Show a failed read as stale, never as a current all-clear.
-The planner records pass completion, event round-trip checks and reader progress outside the event stream.
+The planner records pass completion, whether it hears the event stream and reader progress outside the event stream.
 Publish these health indicators to Cloud Monitoring every minute. Alert on missing reports, a stalled pass or failed event delivery.
 Configure the sysadmin destination through the platform stack. Test delivery without the planner or event service before switching.
 The monitor never classifies individual problems.
@@ -169,7 +171,7 @@ Emit reportable edge errors during the request and deduplicate by observation ID
 A named planner pass reads the edge's Cloud Logging measurements and Cloud Run request records for all serving revisions.
 Grant the planner read access to the relevant log views through a platform PR first. Use `remote.connect` and redact before storing.
 Read all pages with an overlap for late arrivals. Match by request identity and revision. Count a request once.
-Publish minute totals and the coverage boundary to the event service. Never use whole-response latency for the edge's slow share.
+Keep minute totals and the coverage boundary in the planner's own tables. Never use whole-response latency for the edge's slow share.
 
 - Have the planner probe the existing `/health` route every two minutes. Exclude probes from the traffic sample.
   Match a successful probe in both feeds. This proves the feeds work. It does not prove that nobody used the edge.
@@ -198,7 +200,7 @@ Link availability to latency. Never call a route recovered while availability fa
 Group by normalized route and UTC minute. Keep the existing route bound.
 Treat overflow as missing attribution. Its pooled counts are diagnostic only. Exclude them from decisions, grouping, filing and verification.
 Merge eligible reads, slow reads, slowest duration and first and last slow times across instances by measurement version.
-Send one aggregate per route and minute to the event service. Old warnings and new measurements must never count the same read twice.
+Keep one aggregate per route and minute in the planner's own tables. Old warnings and new measurements must never count the same read twice.
 
 Use all eligible reads in the last six hours, including fast traffic before the episode.
 For the two short-window tests after expiry, keep the denominator but count only new slow reads toward the new episode.
@@ -280,9 +282,10 @@ Reading an old settings report again does not advance the check time.
 - **Scheduled checks.** Register the expected interval and timeout. A failed run starts Watching. Two consecutive failed runs open Active.
   A successful run expires it. A missed run is missing coverage, never a pass.
   Do not expire a weekly check during the six days before it runs again.
-- **Event delivery.** A failed arrival check or confirmed event loss opens a monitoring problem immediately.
-  A passing check clears arrival trouble. For loss, require reconciliation or an explicit record of irrecoverable loss
-  and a successful new check. Keep the historical loss count separate from current status.
+- **Event delivery.** The event stream sends a line every five seconds. Once the planner has heard nothing for 30 seconds,
+  the evidence is incomplete and Cloud Monitoring emails a sysadmin. It is complete again once the planner hears the stream.
+  A confirmed event loss is over once the planner has read the event log to its end after the loss.
+  Keep the historical loss count separate from current status.
 - **Repair.** A filed issue, pending deploy, inconclusive assessment or previous regression never refreshes the symptom.
   Track a failed filing or repair that still needs a person as a separate active action.
   End that action on success, withdrawal or when its prerequisite ends. Preserve existing fix verification and tracker history.
@@ -549,7 +552,7 @@ Cover exact boundaries and both sides, including:
 - One slow read, a burst in one interval, sustained slowness, ten clean reads, no traffic and missing coverage.
   At exactly 500 ms a read is fast. Equal weights at 10% meet the rate test.
 - Two slow reads seconds apart across an interval boundary stay Watching. A sustained 15-minute slowdown after 9,000 fast reads opens Active.
-  Ten fast reads plus 990 failures cannot establish recovery. A producer that dies before its final report leaves a gap.
+  Ten fast reads plus 990 failures cannot establish recovery.
 - A defect every four hours and four slow reads out of four every six hours each start one investigation on the third qualifying day.
   Check the overnight case, successful runs between failures, a timed dismissal, the oldest day dropping out and a verified fix.
   No repeat alone files or reopens an issue. A 48-hour gap prevents verification at 24 and 48 covered hours.

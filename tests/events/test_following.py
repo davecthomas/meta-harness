@@ -1,4 +1,4 @@
-"""A service's one way to hear the event log (events/following.py): the follower, and the check that it hears."""
+"""A service's one way to hear the event log (events/following.py): the follower, and whether it hears."""
 
 import asyncio
 import json
@@ -6,7 +6,9 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, Collection
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,7 +17,6 @@ from meta_harness import db, kept, migrations, passes, problems, remote
 from meta_harness.events import following, types
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.following import Follower
-from meta_harness.health import scheduled
 
 from .test_event_service import _free_port, _parsed, _Server, _wait_for
 
@@ -23,7 +24,7 @@ from .test_event_service import _free_port, _parsed, _Server, _wait_for
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
     monkeypatch.setattr(passes, "_statuses", {})
-    monkeypatch.setattr(following, "_checked", None)
+    monkeypatch.setattr(following, "_follower", None)
     kept.reset()
     yield
     kept.reset()
@@ -135,7 +136,7 @@ async def test_it_asks_for_what_kept_answers_and_passes_want_and_again_once_a_pa
     turn = asyncio.ensure_future(follower.turn())
     await log.read()
     [(_, asked, _)] = log.asked
-    assert asked == {*types.naming(), "debug_ping"} and "tool_call" not in asked
+    assert asked == {*types.naming()} and "tool_call" not in asked
 
     async def looks(woken: passes.Woken) -> None:
         return None
@@ -304,82 +305,47 @@ async def test_an_error_of_muxxys_own_is_reported_at_once():
         await Follower("planner", log).turn()
 
 
-# The check of a service's own events
+async def test_the_log_counts_as_heard_through_a_restart_of_the_event_service_and_not_once_it_is_lost(monkeypatch):
+    now = Clock()
+    monkeypatch.setattr(following, "time", now)
+    monkeypatch.setattr(passes, "every", lambda name, pace, turn, **said: turn)
+    assert not following.hears() and following.last_heard() is None
+    log = Log()
+    turn: Any = following.start("planner", log)
+    with monkeypatch.context() as patched:
+        patched.setattr(log, "live", _down)
+        await turn()
+    assert following.hears() and following.last_heard() is None, "its first connection is being made"
 
+    connected = asyncio.ensure_future(turn())
+    await log.read()
+    assert following.hears() and following.last_heard() is not None
+    now.ahead += following.LOST_SECONDS + 1
+    log.lines.put_nowait(": keepalive")
+    await log.read()
+    assert following.hears(), "the keepalive alone says so"
 
-class Sends:
-    """A service's event client, which gives each event it is told to the follower, or to nobody."""
-
-    def __init__(self, follower: Follower | None = None) -> None:
-        self.follower, self.sent = follower, []
-
-    def emit(self, event_type: str, payload: dict | None = None, **fields: Any) -> str:
-        self.sent.append((event_type, payload))
-        if self.follower is not None:
-            self.follower.hear({"event_type": event_type, "payload": payload, **fields})
-        return fields["event_id"]
-
-    def read(self, *args: Any, **filters: str) -> dict[str, Any]:
-        return {"events": []}
-
-
-async def test_a_check_keeps_how_long_its_event_took_to_come_back():
-    follower = Follower("planner", Log())
-    follower._open.set()
-    assert following.last_check() is None
-    sends = Sends(follower)
-    await follower.check(sends)
-    found = following.last_check()
-    assert found is not None and found.seconds is not None and 0 <= found.seconds < 5
-    assert sends.sent == [("debug_ping", {"n": 1, "note": "events check: planner"})]
-
-
-async def test_an_event_that_does_not_come_back_is_a_problem_that_names_the_service(monkeypatch, caplog):
-    monkeypatch.setattr(following, "CHECK_WAIT_SECONDS", 0.01)
-    sends = Sends()
-    with caplog.at_level(logging.ERROR):
-        await Follower("planner", Log()).check(sends)
-    assert len(sends.sent) == 1
-    found = following.last_check()
-    assert found is not None and found.seconds is None
-    [line] = caplog.records
-    assert "the planner sent did not come back" in line.getMessage() and line.problem == "outside"
-    assert problems.reportable(line), "System health lists it"
+    log.lose()
+    await connected
+    now.ahead += following.LOST_SECONDS - 1
+    assert following.hears()
+    now.ahead += 1
+    lost = following.last_heard()
+    assert not following.hears() and lost is not None
+    assert datetime.now(UTC) - lost >= timedelta(seconds=following.LOST_SECONDS)
 
 
 # Who follows
 
 
-def test_the_two_passes_that_follow_the_log_run_in_every_copy_and_say_why_no_event_wakes_them(monkeypatch):
+def test_the_pass_that_follows_the_log_runs_in_every_copy_and_says_why_no_event_wakes_it(monkeypatch):
     started: list[tuple[str, bool, dict]] = []
     monkeypatch.setattr(
         passes, "every", lambda name, seconds, turn, everywhere=False, **said: started.append((name, everywhere, said))
     )
-    following.start("planner", Sends(), Log())
-    assert [(name, everywhere) for name, everywhere, _ in started] == [
-        ("following events", True),
-        ("events check", True),
-    ]
-    assert all(said["why"] for *_, said in started)
-
-
-@pytest.mark.db
-async def test_a_timeout_records_a_failed_run_without_sending_an_event_about_it(
-    migrated: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    turns: dict[str, Any] = {}
-    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, **kwargs: turns.update({name: turn}))
-    monkeypatch.setattr(following, "CHECK_WAIT_SECONDS", 0.01)
-    service = str(uuid.uuid4())
-    sends = Sends()
-    following.start(service, sends, Log())
-    await turns["events check"]()
-
-    with db.session() as conn:
-        [result] = [check for check in scheduled.coverage(conn) if check.service == service]
-    assert result.passed is False and result.failures == 1
-    assert result.interval_seconds == following.CHECK_SECONDS
-    assert sends.sent == [("debug_ping", {"n": 1, "note": f"events check: {service}"})]
+    following.start("planner", Log())
+    [(name, everywhere, said)] = started
+    assert (name, everywhere) == ("following events", True) and said["why"]
 
 
 @pytest.mark.db
@@ -393,11 +359,11 @@ def test_a_served_task_service_follows_the_log_and_a_tests_own_does_not(migrated
     monkeypatch.setattr(cli, "_serve_logs", lambda name: None)
     monkeypatch.setattr(cli, "_check_event_key", lambda: None)
     monkeypatch.setattr(cli, "_run", lambda app, *args: apps.append(app))
-    monkeypatch.setattr(following, "start", lambda service, events, stream: followed.append(service) or [])
+    monkeypatch.setattr(following, "start", lambda service, stream: followed.append(service))
     monkeypatch.setenv("MH_SERVICE_KEYS", "svc:a-long-service-key")
     served = CliRunner().invoke(cli.main, ["tasks", "serve"])
     assert served.exit_code == 0, served.output
-    for app, who in ((apps[0], ["task service"]), (service.create_app(Sends(), service_keys={"k": "svc"}), [])):  # type: ignore[arg-type]
+    for app, who in ((apps[0], ["task service"]), (service.create_app(Mock(), service_keys={"k": "svc"}), [])):  # type: ignore[arg-type]
         followed.clear()
         with TestClient(app):
             pass
@@ -425,7 +391,8 @@ async def test_an_event_a_service_records_wakes_its_pass_with_the_goal_of_the_ta
             (task, f"ref-{task}", goal),
         )
     client = EventClient(served.url, source="test")
-    checked, woken = asyncio.Event(), asyncio.Event()
+    opened, woken = asyncio.Event(), asyncio.Event()
+    monkeypatch.setattr(passes, "log_heard", opened.set)
     seen: list[passes.Woken] = []
 
     async def turn(why: passes.Woken) -> None:
@@ -434,21 +401,14 @@ async def test_an_event_a_service_records_wakes_its_pass_with_the_goal_of_the_ta
             woken.set()
 
     follower = Follower("test", client)
-
-    async def check() -> None:
-        await follower.check(client)
-        checked.set()
-
     monkeypatch.setattr(following, "AGAIN_SECONDS", 0.01)
     started = [
         passes.every("following events", 0.01, follower.turn, everywhere=True, why="It is what hears the events."),
-        passes.every("events check", 3600, check, everywhere=True, why="It is what checks that an event arrives."),
         passes.every("a pass", 3600, turn, on=("tool_call",)),
     ]
     try:
-        await asyncio.wait_for(checked.wait(), 20)
-        found = following.last_check()
-        assert found is not None and found.seconds is not None and found.seconds < 20
+        await asyncio.wait_for(opened.wait(), 20)
+        assert follower.hears and follower.last_heard is not None
         client.emit("tool_call", {}, task_id=task)
         await asyncio.wait_for(woken.wait(), 20)
         assert seen[-1] == passes.Woken(
@@ -466,7 +426,8 @@ async def test_a_restart_of_the_event_service_is_reported_nowhere_and_events_wak
     migrated, caplog, monkeypatch
 ):
     monkeypatch.setenv("MH_SERVICE_KEY", "test-service-key")
-    port, goals, woken = _free_port(), [], asyncio.Event()
+    port, goals, woken, opened = _free_port(), [], asyncio.Event(), asyncio.Event()
+    monkeypatch.setattr(passes, "log_heard", opened.set)
     client = EventClient(f"http://127.0.0.1:{port}", source="test")
     follower = Follower("test", client)
 
@@ -488,7 +449,7 @@ async def test_a_restart_of_the_event_service_is_reported_nowhere_and_events_wak
                     passes.every("following events", follower.pace, follower.turn, why="It is what hears the events."),
                     passes.every("a pass", 3600, turn, on=("debug_ping",)),
                 ]
-                await asyncio.wait_for(follower._open.wait(), 20)
+                await asyncio.wait_for(opened.wait(), 20)
                 await asyncio.wait_for(wakes("g-before"), 20)
             with _Server(port):
                 await asyncio.wait_for(wakes("g-after"), 20)

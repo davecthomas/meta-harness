@@ -26,10 +26,15 @@ URL = "/v1/sysadmin/health/events"
 LOST = "events this service recorded were lost: 3, from Dec 22, 2026, 3:04 PM CST to 3:05 PM CST (task_created)"
 
 
+def _hears(monkeypatch: pytest.MonkeyPatch, hears: bool, at: datetime | None) -> None:
+    monkeypatch.setattr(following, "hears", lambda: hears)
+    monkeypatch.setattr(following, "last_heard", lambda: at)
+
+
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """No check has run and no pass has started, whatever tests before this one left."""
-    monkeypatch.setattr(following, "_checked", None)
+    """The planner hears its events and no pass has started, whatever tests before this one left."""
+    _hears(monkeypatch, True, datetime.now(UTC))
     monkeypatch.setattr(passes, "_statuses", {})
     yield
 
@@ -52,15 +57,28 @@ def _problem(signature: str, path: str, message: str, ago: timedelta = timedelta
     return seen.isoformat()
 
 
-def test_each_line_is_good_while_its_check_finds_nothing(
-    client: TestClient,  # noqa: F811
+@pytest.mark.parametrize("live", ["legacy", decisions.GENERATION])
+@pytest.mark.parametrize(
+    ("hears", "heard", "good", "says"),
+    [(True, True, True, ""), (True, False, None, ""), (False, True, False, event_checks.NOT_HEARD)],
+)
+def test_the_arrival_line_says_whether_the_planner_hears_the_event_stream(
+    conn: psycopg.Connection,
     monkeypatch: pytest.MonkeyPatch,
+    live: str,
+    hears: bool,
+    heard: bool,
+    good: bool | None,
+    says: str,
 ) -> None:
-    now = datetime.now(UTC)
-    monkeypatch.setattr(following, "_checked", following.Check(now, 0.31))
-    found = _read(client)
-    assert found["arrival"] == {"good": True, "at": now.isoformat(), "seconds": 0.31, "says": "", "signature": ""}
-    assert found["loss"] == {"good": True, "at": None, "says": "", "signature": ""}
+    at = datetime.now(UTC) if heard else None
+    _hears(monkeypatch, hears, at)
+    with conn.transaction(force_rollback=True):
+        conn.execute("UPDATE planner.health_generation SET live = %s", (live,))
+        found = event_checks.read(conn)["arrival"]
+    # `seconds` is for a console that loaded before this change.
+    when = at.isoformat() if at else None
+    assert found == {"good": good, "at": when, "says": says, "signature": "", "seconds": None}
 
 
 @pytest.mark.parametrize("live", ["legacy", decisions.GENERATION])
@@ -76,40 +94,9 @@ def test_the_answer_keeps_a_changes_line_for_a_console_from_before_the_watch_was
     assert found["changes"] == {"good": None, "at": None, "says": "", "signature": ""}
 
 
-def test_a_line_whose_check_has_not_answered_yet_is_neither(client: TestClient) -> None:  # noqa: F811
-    found = _read(client)
-    assert (found["arrival"]["good"], found["arrival"]["seconds"], found["arrival"]["at"]) == (None, None, None)
-
-
-def test_an_event_that_did_not_come_back_gives_its_problem_and_its_card(
-    client: TestClient,  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = datetime.now(UTC)
-    monkeypatch.setattr(following, "_checked", following.Check(now, None))
-    # Before System health has read the line, the page still says what is wrong, with no card to open.
-    first = _read(client)["arrival"]
-    assert first == {
-        "good": False,
-        "at": now.isoformat(),
-        "seconds": None,
-        "says": event_checks.NOT_BACK,
-        "signature": "",
-    }
-    _problem("sig-old", event_checks.ARRIVAL, "an older one", timedelta(hours=3))
-    seen = _problem("sig-late", event_checks.ARRIVAL, "an event the planner sent did not come back in 30 seconds")
-    line = _read(client)["arrival"]
-    assert (line["good"], line["says"], line["signature"], line["at"]) == (
-        False, "an event the planner sent did not come back in 30 seconds", "sig-late", seen,
-    )  # fmt: skip
-    # Once one comes back the line is good again, though the problem stays on the page for its week.
-    monkeypatch.setattr(following, "_checked", following.Check(now, 0.2))
-    assert _read(client)["arrival"]["good"] is True
-
-
 def test_a_lost_event_of_the_last_day_gives_its_problem_and_its_card(client: TestClient) -> None:  # noqa: F811
     _problem("sig-day-old", event_checks.LOSS, LOST, timedelta(hours=25))
-    assert _read(client)["loss"]["good"] is True, "more than a day ago"
+    assert _read(client)["loss"] == {"good": True, "at": None, "says": "", "signature": ""}, "more than a day ago"
     seen = _problem("sig-lost", event_checks.LOSS, LOST)
     # A dismissal says the sysadmin knows of it. The event is still lost.
     assert client.post("/v1/sysadmin/health/sig-lost/dismiss", json={"for": "week", "reason": "x"}, headers=ROOT)

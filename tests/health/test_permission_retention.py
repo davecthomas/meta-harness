@@ -25,7 +25,7 @@ def fresh(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Mock:
     migrations.apply(conn)
     conn.execute(
         "TRUNCATE planner.health_setup, planner.health_permission, planner.health_problem, planner.health_sighting, "
-        "planner.health_decision, planner.health_transition, planner.health_report, planner.health_report_interval, "
+        "planner.health_decision, planner.health_transition, planner.health_report, "
         "planner.health_deploy, planner.health_owner_snapshot"
     )
     conn.execute("UPDATE planner.health_generation SET live='legacy', run_id=NULL, switched_at=NULL")
@@ -72,8 +72,7 @@ async def test_day_eight_after_the_legacy_sweep(
     assert conn.execute("SELECT scoped_key, owner FROM planner.health_permission").fetchall() == [(APP.key, "acme")]
     await setup_feed.collect(events, apps)
     # The log stream alone has enough quiet time for expiry. Only the direct check can decide this problem.
-    interval = reports.interval(2, DAY_EIGHT - 2 * rules.DAY, DAY_EIGHT - store.SETTLED)
-    report_feed._collect(reports.Events(interval), DAY_EIGHT)
+    report_feed._collect(reports.Events(), DAY_EIGHT)
     assert report_feed.coverage(conn, DAY_EIGHT)["planner"].complete
     prior = decision_store.load(conn)
     inputs = evidence.gather(conn, DAY_EIGHT, prior, {})
@@ -101,8 +100,7 @@ async def test_github_is_left_alone_once_a_permission_is_granted_until_it_is_mis
     alone must not open the problem again, or GitHub is asked every few minutes for good."""
     settings = Mock(read=Mock(return_value={"events": []}))
     apps = SimpleNamespace(granted=AsyncMock(return_value={"acme": {"actions": "read"}}))
-    position, log, unlisted = itertools.count(1), [], []
-    heard = [NOW - timedelta(days=2)]
+    position, log = itertools.count(1), []
 
     def missing(at: datetime) -> None:
         """The planner logs the missing permission, as both readers of the log see it."""
@@ -111,15 +109,10 @@ async def test_github_is_left_alone_once_a_permission_is_granted_until_it_is_mis
         hours = (NOW - at) / timedelta(hours=1)
         store.sweep(Events([problem(place, hours, APP.signature, **said)]), now=at + timedelta(minutes=2))
         log.append({**reports.report(place, at, signature=APP.signature, **said), "time_utc": at.isoformat()})
-        unlisted.append(log[-1]["payload"]["observation_id"])
 
     async def turn(at: datetime) -> policy.Decision:
         """What the passes do when they look: the event log, GitHub while it is open, and the decision."""
         fresh.now.return_value = at
-        through = at - store.SETTLED
-        log.append(reports.interval(next(position), heard.pop(), through, observations=unlisted[:]))
-        heard.append(through)
-        unlisted.clear()
         report_feed._collect(reports.Events(*log), at)
         await setup_feed.collect(settings, apps)
         prior = decision_store.load(conn)
