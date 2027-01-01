@@ -20,6 +20,7 @@ from meta_harness.tasks.client import TaskApiError
 from meta_harness.tasks.store import BRIEF
 from meta_harness.trackers.base import with_section
 import checks_said
+import talk_lists
 
 pytestmark = pytest.mark.db
 OPERATOR = {"Authorization": "Bearer op-key"}
@@ -244,6 +245,9 @@ class FakeTasks:
         if brief:
             found = [{key: task[key] for key in BRIEF.split(", ") if key in task} for task in found]
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
+
+    def newest(self, limit, goal_id=None, stage=None):
+        return talk_lists.newest_tasks(list(self.tasks.values()), limit, goal_id, stage)
 
 
 @pytest.fixture

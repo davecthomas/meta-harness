@@ -204,6 +204,7 @@ def test_a_conversation_opens_in_silence_and_sound_and_frames_pass_both_ways(ser
         "goal",
         "plan",
         "task",
+        "look",
         "page",
         "find",
         "ask",

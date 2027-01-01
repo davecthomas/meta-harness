@@ -7,10 +7,11 @@ import dataclasses
 
 import jsonschema
 import pytest
+import talk_lists
 
 from meta_harness import display, said
 from meta_harness.events import types
-from meta_harness.planner import goal_types, talk_tools, things, things_work
+from meta_harness.planner import goal_types, membership, talk_tools, things, things_work
 
 PULL = "https://github.com/acme/web/pull/{}"
 GOALS = [
@@ -49,6 +50,9 @@ class Tasks:
 
     def list(self, statuses: object, goal_id: str | None, limit: object) -> list[dict]:
         return [dict(row) for row in self.rows if not goal_id or row["goal_id"] == goal_id]
+
+    def newest(self, limit: int, goal_id: str | None = None, stage: str | None = None) -> dict:
+        return talk_lists.newest_tasks(self.rows, limit, goal_id, stage)
 
     def get(self, task_id: str) -> dict:
         return next(dict(row) for row in self.rows if row["id"] == task_id)
@@ -127,7 +131,7 @@ def _source(*told: tuple, tasks: Tasks | None = None, zone: str = "UTC") -> talk
         goal=lambda goal_id: next(dict(goal) for goal in GOALS if goal["id"] == goal_id),
         plan=lambda goal_id: {},
         search=lambda text: {},
-        every_goal=lambda: [dict(goal) for goal in GOALS],
+        goal_page=talk_lists.goal_page(GOALS),
         attempts=lambda task_id: RUNS.get(task_id, []),
     )
     return talk_tools.Session(tasks or Tasks(), events=Events(*told), reads=reads, zone=zone)
@@ -172,6 +176,22 @@ async def test_a_kind_is_narrowed_by_each_word_its_row_names(kind, which, names)
     assert which in things.ROWS[kind].narrows
     found = await things.look(_source(*TOLD), kind, which=which, most=8)
     assert [one["name"] for one in found["things"]] == names
+
+
+async def test_a_search_held_to_one_goal_or_task_gives_its_own_alone(monkeypatch):
+    source = _source(*TOLD)
+    assert [one["name"] for one in await things_work.goals(source, task="t-1", most=8)] == ["Export button"]
+    assert await things_work.goals(source, goal="g-2", which="open", most=8) == []
+    assert [one["name"] for one in await things_work.tasks(source, task="t-3", most=8)] == ["Task 3"]
+    assert await things_work.tasks(source, task="t-3", which="done", most=8) == []
+    # A task whose issue left the goal is passed over, and the next one is given in its place.
+    monkeypatch.setattr(membership, "gone", lambda tasks: {"t-2"})
+    assert [one["name"] for one in await things_work.tasks(source, goal="g-2", most=1)] == ["Task 3"]
+
+
+def test_several_of_a_kind_are_said_in_the_plural():
+    assert [row.many for row in things.ROWS.values()][:7] == [
+        "goals", "plans", "tasks", "runs", "pull requests", "checks", "reviews of a pull request"]  # fmt: skip
 
 
 def test_a_goal_is_narrowed_by_every_type_there_is():
@@ -268,7 +288,7 @@ async def test_the_plan_of_a_named_goal_gives_it_no_title_and_reads_no_goal_for_
     def no_read(*given: object) -> dict:
         raise AssertionError("a goal was read for a title nobody is told")
 
-    source.reads = dataclasses.replace(source.reads, goal=no_read, goals=no_read, every_goal=no_read)
+    source.reads = dataclasses.replace(source.reads, goal=no_read, goals=no_read, goal_page=no_read)
     found = await things.look(source, "plan", goal="g-2", most=8)
     assert [(one["name"], one["says"], "goal" in one) for one in found["things"]] == [
         ("Version 2 of the plan", "Plan approved for this goal.", False),

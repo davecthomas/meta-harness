@@ -3618,6 +3618,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs. `when` it started, or was created if it has not. Its newest tasks (`parts`) and its `page` | The goal's row, its tasks, the needs list |
   | `plan` | One goal's plan: its tasks by title, new ones and picked issues alike. What it may spend, its open questions and its review's open findings. What it asks now, with its buttons' labels. `when` it was last saved or approved, and its `page` | The plan as its page shows it, the plan's events |
   | `task` | One task: its stage, and why it waits in the sentence its row serves. Whether it has a pull request, what it has cost and what it needs. `when` its status last changed. Its runs that ended, pull request, checks and reviews (`parts`) and its `page` | The Task API, the needs list, the task's events |
+  | `look` | The newest things of one kind, ended ones too, each with when it happened and a page `open` takes, and whether there are more. With no kind, what happened last. It can be held to one goal or one task | The table of kinds (`planner/things.py`), the Overview's activity |
   | `page` | The page the person has open and what it shows, the `task` or the `goal` tool's answer about the one on it, and what the person can ask, open and do there (`offers`) | The `page` frame, those tools, the catalog |
   | `find` | The entries that fit what the person wants, by meaning, or by words when no embedding can be made | The catalog |
 
@@ -3648,7 +3649,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   has the task's goal too. When the open page shows no goal or task of that kind, the answer names the page and
   Muxxy asks which one is meant. The name `most recent` means the newest, finished or not, for a question and a change
   alike: the goal that started last, or was created last if it has not started, and the task whose status changed last.
-  One function decides all of this for every tool (`talk_tools.meant`).
+  One function decides all of this (`talk_tools.meant`). `look` uses it for `open page` and `most recent`, and matches
+  any other words in its `of` against goals and tasks together, a whole title first (`talk_tools._belonging`). For a
+  kind that belongs to goals, such as a plan, a task stands for its goal.
 - **A goal by voice** (`planner/talk_actions.py`). Muxxy creates a goal through the create route, as the person. One
   that gives only a description needs no repo named, since the route plans it from that and picks its repos ([Goal
   types](#goal-types)). When the route refuses for a reason the person can fix (a `YoursToFix` or a `SettingError`, or
@@ -6490,9 +6493,11 @@ The Goals page (`GoalsPage.tsx`) lists `GET /v1/goals` by status tab, a page at 
 other people's goals (`others_goal` or `team_goal` in `/v1/me`'s `areas`) holds those goals too, with a User column:
 a sysadmin's holds every user's, and a Muxxy dev's the goals the devs share. It shows the owner's first name, or
 their email when no name is known, and the email on hover (`owner_name`, `owner`). Only mine (`?mine=1`, off by
-default) lists only the goals they may change (`mine=true`). `GET /v1/goals` takes `sort` (`title`, `user`, `status`, `cost`, `budget`,
-`source`, `label`, `repos` or `created`) and `descending`, and orders every goal the filters match before it takes a
-page; with no `sort` the list is newest first, and a name outside the list is a 422. Stored columns sort in SQL
+default) lists only the goals they may change (`mine=true`), and `type` only the goals of one type
+(`goal_types.only`). `GET /v1/goals` takes `sort` (`title`, `user`, `status`, `cost`, `budget`, `source`, `label`,
+`repos`, `created` or `started`) and `descending`, and orders every goal the filters match before it takes a page;
+with no `sort` the list is newest first, and a name outside the list is a 422. By `started`, a goal that has not
+started counts from when it was created. Stored columns sort in SQL
 (`store.GOAL_SORTS`, through `sorting.py`). The owner's name, cost and share of budget used sort in
 `worked_out_page`, from the values the rows show (`owner_names`, `goal_costs.Cache`); only the page's goals get full
 rows. A goal with nothing to sort by, such as no budget, no label or an unreadable cost, and a goal whose spend its

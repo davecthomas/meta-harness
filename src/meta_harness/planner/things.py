@@ -3,8 +3,8 @@
 
 `ROWS` holds one row for each kind: the words people use for it, how its things are found newest first, what a
 person may narrow it by, the kinds that belong to one, and the page that shows one. `look` gives the newest things
-of a kind as Muxxy says them, finished or not. `card` gives what the page of a goal, a plan or a task shows beside
-what its own tool answers with.
+of a kind as Muxxy says them, finished or not, and `new` what happened last, of any kind. `card` gives what the page of
+a goal, a plan or a task shows beside what its own tool answers with.
 
 Both read through the clients a conversation holds, as the person asking, so the row rules and
 `owners.event_clause` decide what they get. A finder lives in a module of finders (things_work.py) and imports
@@ -14,12 +14,13 @@ events, through `things_events.newest`.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from meta_harness import display, errors, passes, shown
-from meta_harness.planner import goal_types, things_events, things_work
+from meta_harness.planner import goal_types, overview_activity, things_events, things_work
 
 # One thing as a finder gives it. It holds:
 #   `id`       what tells it from the others of its kind;
@@ -71,6 +72,13 @@ class Row:
     # The console page that shows one, by the id the console gives the page (console/src/features/speech/pages.ts),
     # such as `task.checks`. "" for none.
     page: str = ""
+
+    @property
+    def many(self) -> str:
+        """Several of the kind, in the first words people use for it, such as `tasks`, `checks` or `reviews of a pull
+        request`."""
+        word, of, whose = self.called[0].partition(" of ")
+        return f"{word if word.endswith('s') else f'{word}s'}{of}{whose}"
 
 
 # Every kind, by its name. A row is added here and its finder written beside its kind's reads.
@@ -153,6 +161,35 @@ async def look(
         "things": [heard(of, one, source.zone) for one in found[:most]],
         "more": _more(found, most),
     }
+
+
+# The kind of thing each link of an Activity line names (overview_activity._item).
+LINKED = {"goal": "goal", "task": "task", "issue": "issue", "pr": "pull_request"}
+
+
+def happened(item: dict[str, Any], zone: str = "") -> dict[str, Any]:
+    """One item of the Overview's Activity as Muxxy is given it: its line as plain text, when it happened, the goal and
+    the task it names, and the page that shows the thing it is about, which its line names first."""
+    line = item["line"]
+    links = [part for part in (*line, *(item.get("context") or ())) if not isinstance(part, str)]
+    about = links[0]["kind"] if links else ""
+    told = {
+        "says": "".join(part if isinstance(part, str) else part["label"] for part in line),
+        "when": display.day_time(item["at"], zone=zone or None),
+    }
+    # An approved plan links each of its tasks, so a line about a goal names no task.
+    for kind in ("goal",) if about == "goal" else ("goal", "task"):
+        if label := next((link["label"] for link in links if link["kind"] == kind), ""):
+            told[kind] = label
+    of = ROWS.get(LINKED.get(about, ""))
+    return {**told, "page": of.page} if of and of.page else told
+
+
+async def new(source: Source, *, goal: str = "", task: str = "", most: int) -> dict[str, Any]:
+    """What happened last, however long ago: up to `most` items of the Overview's Activity as Muxxy says them, and
+    whether there are more. goal, task: the id of the goal or the task they must be about, "" for any."""
+    found = await asyncio.to_thread(overview_activity.latest, source.events, most, goal_id=goal, task_id=task)
+    return {"things": [happened(item, source.zone) for item in found["items"]], "more": found["more"]}
 
 
 async def _part(

@@ -8,9 +8,9 @@ from datetime import datetime, timedelta, timezone
 import goal_rows
 import pytest
 
-from meta_harness import db, work
+from meta_harness import db, remote, work
 from meta_harness.tasks import store
-from meta_harness.tasks.client import queue_order
+from meta_harness.tasks.client import TaskClient, queue_order
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401 - fixtures
 
@@ -288,3 +288,46 @@ def test_tasks_read_in_parts_are_put_in_the_order_the_whole_list_has(api, events
         _made(api, goal, priority=priority, created_at=made)
     listed = _list(api, goal)["tasks"]
     assert sorted(reversed(listed), key=queue_order) == listed and len(listed) == 6
+
+
+def _client(api) -> TaskClient:  # noqa: F811 - the fixture
+    """A control-plane service's client of this task service."""
+    api.headers.update(_as(SERVICE_KEY))
+    client = TaskClient("http://tasks.test", SERVICE_KEY)
+    client.http = remote.SyncRemote("tasks", api)
+    return client
+
+
+def test_the_client_reads_a_persons_newest_tasks_by_when_their_status_last_changed(api):  # noqa: F811
+    ana, bo = (f"{name}-{uuid.uuid4().hex[:6]}@example.com" for name in ("ana", "bo"))
+    one, two = _goal(ana), _goal(ana)
+    # The newest change is on the task made first, with the lowest priority, which ended.
+    ended = _made(api, one, status="closed", priority=0, status_changed_at=_days(1))
+    queued = _made(api, one, status="queued", priority=9, status_changed_at=_days(3))
+    other = _made(api, two, status="queued", priority=5, status_changed_at=_days(2))
+    _made(api, _goal(bo), status="closed", status_changed_at=_days(0))
+    client = _client(api)
+
+    def newest(limit: int = 10, **held: str) -> list[str]:
+        return [task["id"] for task in client.newest(limit, **held)["tasks"]]
+
+    with work.current().seen_by(ana).run():
+        assert newest() == [ended, other, queued]
+        assert newest(1) == [ended] and client.newest(1)["total"] == 3
+        assert newest(goal_id=one) == [ended, queued]
+        assert newest(stage="queued") == [other, queued]
+        assert newest(goal_id=one, stage="queued") == [queued]
+
+
+def test_the_newest_task_is_never_a_deploys_smoke_task(api):  # noqa: F811
+    """A sysadmin reads the smoke tasks, which are of no goal: the Tasks page leaves them out, and so does this."""
+    root = f"root-{uuid.uuid4().hex[:6]}@example.com"
+    mine = _made(api, _goal(root), status_changed_at=_days(-1))
+    smoke = api.post("/v1/tasks", json=_task(task_type="smoke"), headers=_as(SERVICE_KEY)).json()["id"]
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET status_changed_at = %s WHERE id = %s", (_days(-2), smoke))
+    client = _client(api)
+
+    with work.current().seen_by(root, "admin").run():
+        assert smoke in [task["id"] for task in client.list(limit=None)]
+        assert [task["id"] for task in client.newest(1)["tasks"]] == [mine]
