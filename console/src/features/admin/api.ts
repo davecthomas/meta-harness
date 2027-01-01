@@ -248,9 +248,9 @@ export interface PassStatus {
   last_error: string;
 }
 
-// The Health page's Events part. seconds: how long the last event the planner sent took to come back.
+// The Health page's Events part: whether the planner hears Muxxy's events, and whether one was lost.
 export interface HealthEvents {
-  arrival: EventCheck & { seconds: number | null };
+  arrival: EventCheck;
   loss: EventCheck;
   passes: PassStatus[];
 }

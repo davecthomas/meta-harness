@@ -185,7 +185,7 @@ def _turns(name: str) -> tuple[int, int]:
 @pytest.fixture
 def world(migrated, registry, monkeypatch, caplog) -> Iterator[World]:  # noqa: F811
     monkeypatch.setattr(passes, "_statuses", {})
-    monkeypatch.setattr(following, "start", lambda *args: [])
+    monkeypatch.setattr(following, "start", lambda *args: None)
     monkeypatch.setattr(wakes, "_unfinished", set())
     monkeypatch.setattr(wakes, "_retrying", set())
     monkeypatch.setenv("MH_SUPERVISOR_SECONDS", str(HOUR))

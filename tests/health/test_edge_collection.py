@@ -1,4 +1,4 @@
-"""Synthetic responses from both Cloud Logging views, the public probe and the event service."""
+"""Synthetic responses from both Cloud Logging views and the public probe."""
 
 import json
 from datetime import UTC, datetime, timedelta, tzinfo
@@ -80,9 +80,7 @@ class Feeds:
         self.pages: list[dict[str, Any]] = []
         self.probes = 0
         self.denied = False
-        self.lost = False
         self.health: dict[str, Any] = {"status": "ok", "logs_complete": True}
-        self.events: list[dict[str, Any]] = []
 
     def add(self, *pairs: tuple[dict[str, Any], dict[str, Any]]) -> None:
         self.measurements.extend(m for m, _ in pairs)
@@ -117,19 +115,13 @@ class Feeds:
             200, json={"entries": [r for r in rows if datetime.fromisoformat(r["timestamp"]) < Clock.at]}
         )
 
-    def append(self, events: list[dict[str, Any]]) -> list[int]:
-        self.events.extend(events)
-        if self.lost:
-            raise TimeoutError
-        return list(range(1, len(events) + 1))
-
 
 @pytest.fixture
 def feeds(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Feeds:
     migrations.apply(conn)
     conn.execute(
         "TRUNCATE planner.health_edge_record, planner.health_edge_probe, planner.health_edge_cursor, "
-        "planner.health_edge_minute, planner.health_edge_pending, planner.health_deploy"
+        "planner.health_edge_minute, planner.health_deploy"
     )
     monkeypatch.setenv("MH_PROJECT", "test-project")
     monkeypatch.setenv("MH_SERVICE_KEY", KEY)
@@ -157,10 +149,10 @@ def history(conn: psycopg.Connection, feeds: Feeds) -> Feeds:
 
 async def test_idle_requires_two_matched_probes_and_the_delayed_read(conn: psycopg.Connection, history: Feeds) -> None:
     Clock.at = END - MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is None
     Clock.at = END
-    await edge.collect(history)
+    await edge.collect()
     assert edge.read(conn, END) == {}
     assert edge.coverage(conn, END) is True
     assert edge.coverage(conn, END + 2 * MINUTE) is False
@@ -168,28 +160,28 @@ async def test_idle_requires_two_matched_probes_and_the_delayed_read(conn: psyco
     query = history.pages[-1]["filter"]
     assert (END - 6 * MINUTE).isoformat() in query and "receiveTimestamp" in query
     assert (END - edge_logs.RECONCILE).isoformat() in query and "revision_name" not in query
-    boundary = history.events[-1]["payload"]
-    assert boundary["provisional"] == (END - MINUTE).isoformat()
+    boundary = edge.reconciled(conn, END)
+    assert boundary and boundary["provisional"] == (END - MINUTE).isoformat()
     assert boundary["settled"] == (START + 2 * MINUTE).isoformat()
 
 
 async def test_public_get_cannot_cover_a_missing_probe(conn: psycopg.Connection, feeds: Feeds) -> None:
-    await edge.collect(feeds)
+    await edge.collect()
     feeds.requests.clear()
     feeds.measurements.clear()
     feeds.add(pair(44, START, "/health"))
     Clock.at += MINUTE
-    await edge.collect(feeds)
+    await edge.collect()
     assert feeds.probes == 1
     Clock.at += MINUTE
-    await edge.collect(feeds)
+    await edge.collect()
     assert feeds.probes == 2
     Clock.at += 2 * MINUTE
-    await edge.collect(feeds)
+    await edge.collect()
     assert edge.coverage(conn, START + edge_logs.ALLOWANCE - timedelta(microseconds=1)) is None
     assert edge.coverage(conn, START + edge_logs.ALLOWANCE) is False
     Clock.at += MINUTE
-    await edge.collect(feeds)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is False
 
 
@@ -202,12 +194,12 @@ async def test_a_shared_trace_needs_unique_spans_and_late_ambiguity_revokes_cove
     two["jsonPayload"].update(request_id=one["jsonPayload"]["request_id"], span_id="b" * 16)
     second.update(trace=first["trace"], spanId="b" * 16)
     history.add((one, first), (two, second))
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, END) is True
     assert edge.read(conn, END)[TASKS][1].minutes[0].reads == 2
     history.requests.append(dict(first, insertId="another", spanId=None))
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is False
     assert edge.read(conn, Clock.at)[TASKS][0].available is None
 
@@ -215,11 +207,11 @@ async def test_a_shared_trace_needs_unique_spans_and_late_ambiguity_revokes_cove
 async def test_an_unmatched_completed_read_is_not_a_long_stream(conn: psycopg.Connection, history: Feeds) -> None:
     measurement, request = pair(100, END - MINUTE)
     history.requests.append(request)
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, END) is False
     history.measurements.append(measurement)
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is True
 
 
@@ -227,12 +219,12 @@ async def test_a_platform_timeout_replaces_the_provisional_success(conn: psycopg
     measurement, request = pair(100, START + MINUTE, ns=900_000_000)
     history.measurements.append(measurement)
     Clock.at = END - MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.read(conn, Clock.at)[TASKS][0].minutes[0].slow == 1
     request["httpRequest"]["status"] = 504
     history.requests.append(request)
     Clock.at = END
-    await edge.collect(history)
+    await edge.collect()
     _, settled = edge.read(conn, END)[TASKS]
     [minute] = settled.minutes
     assert (minute.reads, minute.slow, minute.failures) == (0, 0, 1)
@@ -250,7 +242,7 @@ async def test_every_revision_counts_once_and_only_the_edge_times_the_read(
     two[1]["trace"] = one[1]["trace"]
     history.add(one, one, two, pair(103, at, status=403), pair(104, at, slow.OTHER), pair(105, at, status=503))
     history.add(pair(106, END - 2 * MINUTE, status=408))
-    await edge.collect(history)
+    await edge.collect()
     routes = edge.read(conn, END)
     assert list(routes) == [TASKS]
     recent, settled = routes[TASKS]
@@ -262,7 +254,6 @@ async def test_every_revision_counts_once_and_only_the_edge_times_the_read(
     assert minute.first_slow == minute.last_slow == minute.last_failure == at
     assert [failure.operation for failure in edge.availability(conn, END)[TASKS]] == [f"{105:032x}", f"{106:032x}"]
     assert edge.coverage(conn, END) is True
-    assert "never-store" not in json.dumps(history.events)
     assert conn.execute(
         "SELECT count(*) FROM planner.health_edge_record WHERE facts::text LIKE '%never-store%'"
     ).fetchone() == (0,)
@@ -273,7 +264,7 @@ async def test_distinct_failed_requests_open_a_defect_before_they_can_prove_quie
 ) -> None:
     first = pair(100, END - 3 * MINUTE, status=503)
     history.add(first, first, pair(101, END - 2 * MINUTE, status=408))
-    await edge.collect(history)
+    await edge.collect()
     inputs = evidence.gather(conn, END, {}, {})
     key = f"availability:GET {TASKS}"
     facts = inputs.signals[key].evidence
@@ -294,7 +285,7 @@ async def test_console_errors_survive_a_missing_event_without_counting_a_request
     second = pair(101, END - 2 * MINUTE)
     second[0]["jsonPayload"]["errors"] = [signature]
     history.add(first, first, second)
-    await edge.collect(history)
+    await edge.collect()
     span, reports = edge.console(conn, END)
     assert span.complete and span.quiet_through == START + 2 * MINUTE - timedelta.resolution
     assert len(reports) == 2 and reports[0].operation != reports[1].operation
@@ -307,7 +298,7 @@ async def test_console_errors_survive_a_missing_event_without_counting_a_request
     pending[0]["jsonPayload"]["errors"] = [signature]
     history.add(pending)
     Clock.at += timedelta(seconds=1)
-    await edge.collect(history)
+    await edge.collect()
     inputs = evidence.gather(conn, Clock.at, results, {})
     updated = service.evaluate(inputs, results, rules.Lines(), "automatic", Clock.at)
     assert next(item for item in updated if item.key == problem.key).decision.status == "unknown"
@@ -321,14 +312,14 @@ async def test_invalid_error_signatures_cannot_enter_the_request_log(
     request[0]["jsonPayload"]["errors"] = bad
     history.add(request)
     with pytest.raises(errors.OutsideError) as rejected:
-        await edge.collect(history)
+        await edge.collect()
     assert "private@example.org" not in str(rejected.value)
     assert edge.coverage(conn, END) is False
 
 
 async def test_a_failure_after_the_latest_probe_vetoes_recovery(conn: psycopg.Connection, history: Feeds) -> None:
     history.add(pair(100, START + MINUTE), pair(101, END - MINUTE, status=502))
-    await edge.collect(history)
+    await edge.collect()
     recent, settled = edge.read(conn, END)[TASKS]
     assert settled.available is True and recent.available is None
     assert recent.minutes == settled.minutes
@@ -340,19 +331,18 @@ async def test_a_missing_stream_completion_breaks_only_at_reconciliation_and_a_l
     measurement, request = pair(101, START + MINUTE, "/v1/events/tail", ns=600_000_000)
     history.measurements.append(measurement)
     Clock.at = END - MINUTE
-    await edge.collect(history)
+    await edge.collect()
     recent, settled = edge.read(conn, Clock.at)["/v1/events/tail"]
     assert recent.minutes[0].slow == 1 and not settled.minutes and recent.valid_until > Clock.at
     Clock.at = END
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, END) is False
     assert edge.read(conn, END)["/v1/events/tail"][1].valid_until == END
     history.requests.append(request)
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is True
     assert edge.read(conn, Clock.at)["/v1/events/tail"][1].minutes[0].reads == 1
-    assert len([e for e in history.events if e["event_type"] == "health_edge_minute"]) == 1
 
 
 async def test_a_late_platform_request_exposes_a_dropped_start_and_the_replacement_revises_totals(
@@ -360,32 +350,30 @@ async def test_a_late_platform_request_exposes_a_dropped_start_and_the_replaceme
 ) -> None:
     at = START + MINUTE
     history.add(pair(100, at))
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, END) is True
     measurement, request = pair(101, at, ns=900_000_000)
     history.requests.append(request)
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is False
     history.measurements.append(measurement)
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is True
-    assert edge.read(conn, Clock.at)[TASKS][1].minutes[0].reads == 2
-    first, revised = [e for e in history.events if e["event_type"] == "health_edge_minute"]
-    assert first["event_id"] != revised["event_id"]
-    assert revised["payload"]["revision"] == 2 and revised["payload"]["slow"] == 1
+    [revised] = edge.read(conn, Clock.at)[TASKS][1].minutes
+    assert (revised.reads, revised.slow) == (2, 1)
 
 
 async def test_a_late_deploy_excludes_only_the_affected_requests(conn: psycopg.Connection, history: Feeds) -> None:
     at = START + MINUTE
     during = at + timedelta(seconds=10)
     history.add(pair(100, at), pair(101, during, ns=700_000_000), pair(102, during), pair(103, during, status=502))
-    await edge.collect(history)
+    await edge.collect()
     conn.execute("INSERT INTO planner.health_deploy (deploy_id, commit, started_at) VALUES ('d', 'abc', %s)", (during,))
     assert edge.coverage(conn, END) is False
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     recent, settled = edge.read(conn, Clock.at)[TASKS]
     assert recent.excluded == settled.excluded and settled.excluded[0].start == during
     [minute] = settled.minutes
@@ -394,57 +382,38 @@ async def test_a_late_deploy_excludes_only_the_affected_requests(conn: psycopg.C
     assert edge.availability(conn, Clock.at) == {}
 
 
-async def test_a_read_during_delivery_does_not_break_the_trial(
-    conn: psycopg.Connection, history: Feeds, monkeypatch: pytest.MonkeyPatch
+async def test_a_failed_read_advances_no_clock_and_the_next_good_read_clears_it(
+    conn: psycopg.Connection, history: Feeds
 ) -> None:
-    monkeypatch.setattr(edge, "_deliver", lambda events: None)
-    await edge.collect(history)
-    assert conn.execute("SELECT count(*) FROM planner.health_edge_pending").fetchone() == (1,)
-    assert edge.coverage(conn, END) is True
-    assert edge.coverage(conn, END + 2 * MINUTE) is False
-
-
-async def test_lost_ack_retries_the_exact_event_before_new_boundaries(conn: psycopg.Connection, history: Feeds) -> None:
-    history.add(pair(100, START + MINUTE))
-    history.lost = True
-    with pytest.raises(TimeoutError):
-        await edge.collect(history)
-    assert edge.coverage(conn, END) is False
-    history.lost = False
-    Clock.at += MINUTE
-    await edge.collect(history)
-    assert history.events[:2] == history.events[2:4]
-    assert edge.coverage(conn, Clock.at) is True
-
-
-async def test_a_failed_second_page_cannot_advance_either_clock(conn: psycopg.Connection, history: Feeds) -> None:
-    await edge.collect(history)
+    await edge.collect()
     history.denied = True
     Clock.at += MINUTE
     with pytest.raises(errors.OutsideError, match="403") as refused:
-        await edge.collect(history)
+        await edge.collect()
     assert "never-store" not in str(refused.value)
     assert edge.coverage(conn, Clock.at) is False
-    assert conn.execute("SELECT checked FROM planner.health_edge_cursor").fetchone() == (END,)
+    cursor = "SELECT checked, failed_at FROM planner.health_edge_cursor"
+    assert conn.execute(cursor).fetchone() == (END, Clock.at)
     history.denied = False
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is True
+    assert conn.execute(cursor).fetchone() == (Clock.at, None)
 
 
 @pytest.mark.parametrize("answer", [{}, {"logs_complete": False}, {"logs_complete": 1}])
 async def test_missing_or_failed_sink_check_breaks_previous_coverage(
     conn: psycopg.Connection, history: Feeds, answer: dict[str, Any]
 ) -> None:
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, END) is True
     Clock.at += MINUTE
     history.health = {"status": "ok", **answer}
     with pytest.raises(edge_logs.Excluded):
-        await edge.collect(history)
+        await edge.collect()
     assert edge.coverage(conn, Clock.at) is False
     Clock.at += MINUTE
-    await edge.collect(history)
+    await edge.collect()
     assert edge.coverage(conn, Clock.at) is False
 
 
@@ -458,5 +427,5 @@ async def test_bad_measurements_cannot_establish_coverage(
     measurement["jsonPayload"].update(change)
     history.add((measurement, request))
     with pytest.raises(errors.OutsideError):
-        await edge.collect(history)
+        await edge.collect()
     assert edge.coverage(conn, END) is False

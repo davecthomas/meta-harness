@@ -45,7 +45,7 @@ export function composition(goals: Goal[]): { stage: string; share: number; usd:
   }));
 }
 
-export function GoalCosts({ from, to }: { from: string; to: string }) {
+export function GoalCosts({ from, to, words }: { from: string; to: string; words: string }) {
   const { data: found, error } = useData(api.goalCosts({ from, to }), { keep: true });
   const [listed, setListed] = useState(false);
   if (error) return <ErrorAlert error={error} />;
@@ -58,7 +58,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
   const cell = (value: number | undefined) => (value ? money(value) : <Text span c="dimmed">none</Text>);
   return (
     <Paper p="md" mb="lg" withBorder data-testid="goal-costs">
-      <SectionTitle>Goal Cost Composition</SectionTitle>
+      <SectionTitle>{`Goal Cost Composition ${words}`}</SectionTitle>
       <Text size="sm" c="dimmed" mb="md" data-testid="composition-over">
         {done.length
           ? `The average over ${done.length} completed ${done.length === 1 ? "goal" : "goals"} in this range.`

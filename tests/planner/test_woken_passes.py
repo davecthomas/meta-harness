@@ -63,7 +63,7 @@ def log() -> Log:
 @pytest.fixture
 def client(migrated, registry, turns, monkeypatch, log) -> Iterator[TestClient]:  # noqa: F811
     monkeypatch.setattr(passes, "_statuses", {})
-    monkeypatch.setattr(following, "start", lambda *args: [])
+    monkeypatch.setattr(following, "start", lambda *args: None)
     for how in ("every", "on"):
         start = getattr(passes, how)
 

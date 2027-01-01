@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 const NOW = "2026-12-22T10:00:00Z";
 const FINE = { good: true, at: NOW, says: "", signature: "" };
 const EVENTS: Events = {
-  arrival: { ...FINE, seconds: 0.31 },
+  arrival: FINE,
   loss: { ...FINE, at: null },
   passes: [
     { name: "goal turn", on: [], why: "It reads every goal at each turn.", by_event: 0, by_timer: 1240, last_ran: null, last_error: "no room" },
@@ -39,7 +39,7 @@ test("two lines say that events arrive and that none was lost", async () => {
   draw();
   const part = await screen.findByTestId("health-events");
   expect(within(part).getByRole("heading", { name: "Events" })).toBeTruthy();
-  expect(screen.getByTestId("events-arrival").textContent).toBe(`Events arrive in 0.3 sChecked ${timeOrDay(NOW)}`);
+  expect(screen.getByTestId("events-arrival").textContent).toBe(`Events arriveChecked ${timeOrDay(NOW)}`);
   expect(screen.getByTestId("events-loss").textContent).toBe("No event lost in the last day");
   expect(states()).toEqual(["good", "good"]);
   expect(within(part).queryByRole("link")).toBeNull();
@@ -57,19 +57,22 @@ test("a line that is not good gives its problem's own words and links to its car
   expect(within(line).getByRole("link", { name: "See the problem" }).getAttribute("href")).toBe("/sysadmin/health?q=sig-lost&view=all");
 });
 
-test("a problem System health has not kept yet has words and no link", async () => {
-  draw({ arrival: { good: false, at: NOW, says: "The last event the planner sent did not come back.", signature: "", seconds: null } });
+test("a planner that does not hear its events says so, since when and what to do, with no card to open", async () => {
+  const says = "The planner lost its connection to the event service. Check that the event service runs, then read its log.";
+  draw({ arrival: { good: false, at: NOW, says, signature: "" } });
   const line = await screen.findByTestId("events-arrival");
-  expect(within(line).getByText("An event did not arrive")).toBeTruthy();
-  expect(within(line).getByText("The last event the planner sent did not come back.")).toBeTruthy();
+  expect(line.getAttribute("data-state")).toBe("attention");
+  expect(within(line).getByText("Events do not arrive")).toBeTruthy();
+  expect(within(line).getByText(`Last seen ${timeOrDay(NOW)}`)).toBeTruthy();
+  expect(within(line).getByText(says)).toBeTruthy();
   expect(within(line).queryByRole("link")).toBeNull();
 });
 
-test("a check that has not run says so, and one that cannot tell says why", async () => {
+test("a planner still connecting says so, and a line that cannot tell says why", async () => {
   const unknown = { good: null, at: null, says: "", signature: "" };
-  const why = "Muxxy is waiting for a current event check.";
-  draw({ arrival: { ...unknown, seconds: null }, loss: { ...unknown, says: why } });
-  expect((await screen.findByTestId("events-arrival")).textContent).toBe("Not checked yet: whether events arrive");
+  const why = "System health has not read the latest events yet.";
+  draw({ arrival: unknown, loss: { ...unknown, says: why } });
+  expect((await screen.findByTestId("events-arrival")).textContent).toBe("Muxxy is connecting to the event service");
   expect(screen.getByTestId("events-loss").textContent).toBe(why);
   expect(states()).toEqual(["info", "warn"]);
 });

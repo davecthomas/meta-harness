@@ -1,14 +1,14 @@
 """How Muxxy's own events are doing, for the Health page's Events part (docs/technical-design.md, "System health").
 
 Pages and passes act on what an event tells them, so an event that is late or lost leaves them behind.
-Muxxy checks for each, and `read` serves what the checks found, with each pass of the planner:
+`read` serves how each stands, with each pass of the planner:
 
-    arrival    whether an event the planner sends comes back, and how fast (events/following.py)
+    arrival    whether the planner hears the event stream (events/following.py)
     loss       whether a service lost an event it could not send (events/client.py)
 
-A check that finds something logs it, and System health keeps the line as a problem with the file that logged it. So a
-line that is not good carries its newest problem's own words and signature, by which the page links to the problem's
-card. The words of a line that is good are the console's, since the time in them is written as its reader reads one.
+A service that lost events logs it, and System health keeps the line as a problem with the file that logged it. So that
+line carries its newest problem's own words and signature, by which the page links to the problem's card. The words of a
+line that is good are the console's.
 """
 
 from datetime import UTC, datetime
@@ -19,17 +19,19 @@ from psycopg.rows import dict_row
 
 from meta_harness import passes
 from meta_harness.events import following
-from meta_harness.health import decision_store, decisions, rules, scheduled
+from meta_harness.health import decision_store, decisions, rules
 
-# The file each check logs from, as System health keeps it (problems.where).
-ARRIVAL = "src/meta_harness/events/following.py"
+# The file that logs a lost event, as System health keeps it (problems.where).
 LOSS = "src/meta_harness/events/client.py"
-# A check that no pass runs (announced.CHECK): the file it logged from, and its name. System health reads its past runs
-# and problems by them.
+# Two checks that no pass runs: the file each logged from (scheduled.EVENTS_CHECK, announced.CHECK), and the name of the
+# second. System health reads their past runs and problems by them.
+ARRIVAL = "src/meta_harness/events/following.py"
 CHANGES = "src/meta_harness/events/announced.py"
 WATCH = "announced changes"
-# What a line says when System health has no problem of what is wrong.
-NOT_BACK = "The last event the planner sent did not come back."
+# What the arrival line says while the planner does not hear the event stream.
+NOT_HEARD = (
+    "The planner lost its connection to the event service. Check that the event service runs, then read its log."
+)
 # What people call the passes whose own names say less.
 NAMES = {
     "sweep": "goal turn",
@@ -59,16 +61,23 @@ def _line(good: bool | None, at: datetime | None = None, problem: dict[str, Any]
 NOT_CHECKED = _line(None)
 
 
-def _problems(conn: psycopg.Connection, now: datetime) -> dict[str, dict[str, Any]]:
-    """The newest problem of the last day that each check's file logged, by that file. One a sysadmin dismissed counts:
-    what it says still happened."""
+def _arrival() -> dict[str, Any]:
+    """Whether the planner hears the event stream. It cannot tell while it makes its first connection."""
+    at = following.last_heard()
+    if not following.hears():
+        return _line(False, at, says=NOT_HEARD)
+    return _line(None if at is None else True, at)
+
+
+def _lost(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
+    """The newest problem of the last day that says events were lost. One a sysadmin dismissed counts: what it says
+    still happened."""
     with conn.cursor(row_factory=dict_row) as cur:
-        rows = cur.execute(
-            "SELECT DISTINCT ON (path) path, signature, message, last_seen FROM planner.health_problem "
-            "WHERE path = ANY(%s) AND last_seen >= %s ORDER BY path, last_seen DESC",
-            ([ARRIVAL, LOSS], now - rules.DAY),
-        ).fetchall()
-    return {row["path"]: row for row in rows}
+        return cur.execute(
+            "SELECT signature, message, last_seen FROM planner.health_problem "
+            "WHERE path = %s AND last_seen >= %s ORDER BY last_seen DESC LIMIT 1",
+            (LOSS, now - rules.DAY),
+        ).fetchone()
 
 
 def _moment(seconds: float | None) -> datetime | None:
@@ -96,7 +105,8 @@ def _passes() -> list[dict[str, Any]]:
 
 
 def _status(items: list[decisions.Record], passed: datetime | None) -> dict[str, Any]:
-    """Count only unresolved evidence. A missed check cannot make the Events section read clean."""
+    """How the loss line stands by the live decisions. passed: when System health last read the events, or None when it
+    has not read the latest, which cannot make the line read clean."""
     active = [item for item in items if item.decision.status == "active"]
     if active:
         item = max(active, key=lambda r: r.decision.end)
@@ -105,55 +115,34 @@ def _status(items: list[decisions.Record], passed: datetime | None) -> dict[str,
             item.decision.end,
             {
                 "signature": item.signature or f"health-{item.episode}",
-                "message": "Muxxy lost events." if item.decision.reason == "loss" else "The latest event check failed.",
+                "message": "Muxxy lost events.",
             },
         )
     if not passed or any(item.decision.status == "unknown" for item in items):
-        return _line(None, says="Muxxy is waiting for a current event check.")
+        return _line(None, says="System health has not read the latest events yet.")
     return _line(True, passed)
 
 
 def read(conn: psycopg.Connection, now: datetime | None = None) -> dict[str, Any]:
-    """What the Events part shows: a line for each check (`_line`; arrival has the `seconds` its event took too), and
-    the planner's passes."""
+    """What the Events part shows: a line for each of the two (`_line`), and the planner's passes. Arrival has `seconds`
+    too, always None: a console that loaded before the stream answered for it still reads that."""
     now = now or datetime.now(UTC)
-    check = following.last_check()
     generation = decision_store.generation(conn)
-    if generation.live != "legacy":
+    if generation.live == "legacy":
+        problem = _lost(conn, now)
+        loss = _line(problem is None, problem=problem)
+    else:
         completed = generation.completed_at
         if generation.live != decisions.GENERATION or not completed or now >= completed + decisions.STALL:
             completed = None
         current = [item.current(now, completed) for item in decision_store.load(conn).values()]
-        passed = {
-            c.name: c.ended_at
-            for c in scheduled.coverage(conn)
-            if c.service == "planner"
-            and c.passed
-            and not c.missed(now)
-            and completed
-            and c.ended_at
-            and c.ended_at <= completed
-        }
-        arrival = _status(
-            [i for i in current if i.key.endswith(f":{following.CHECK_NAME}")],
-            passed.get(following.CHECK_NAME) if generation.delivery_ok else None,
+        loss = _status(
+            [item for item in current if item.key.startswith("loss:")],
+            generation.reader_at if completed and generation.delivery_ok else None,
         )
-        return {
-            "arrival": {**arrival, "seconds": check.seconds if check and arrival["good"] else None},
-            "loss": _status(
-                [i for i in current if i.key.startswith("loss:")],
-                generation.reader_at if completed and generation.delivery_ok else None,
-            ),
-            "changes": NOT_CHECKED,
-            "passes": _passes(),
-        }
-    problems = _problems(conn, now)
-    back = None if check is None else check.seconds is not None
-    says = NOT_BACK if back is False else ""
-    arrival = _line(back, check.at if check else None, problems.get(ARRIVAL), says)
     return {
-        "arrival": {**arrival, "seconds": check.seconds if check else None},
-        "loss": _line(LOSS not in problems, problem=problems.get(LOSS)),
+        "arrival": {**_arrival(), "seconds": None},
+        "loss": loss,
         "changes": NOT_CHECKED,
         "passes": _passes(),
     }

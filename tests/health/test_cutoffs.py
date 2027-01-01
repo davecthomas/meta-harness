@@ -55,8 +55,8 @@ def source(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
     events.sync_registry(conn)
     tables = (
         "TRUNCATE events.event, planner.health_problem, planner.health_observation, planner.health_deploy, "
-        "planner.health_report, planner.health_report_interval, planner.health_edge_cursor, planner.health_edge_record, "
-        "planner.health_edge_probe, planner.health_edge_minute, planner.health_edge_pending, planner.health_owner_snapshot, "
+        "planner.health_report, planner.health_edge_cursor, planner.health_edge_record, "
+        "planner.health_edge_probe, planner.health_edge_minute, planner.health_owner_snapshot, "
         "planner.health_check, planner.health_check_run, planner.health_setup, tasks.task CASCADE"
     )
     legacy = "UPDATE planner.health_cursor SET position=0, deploy_position=0, read_through=NULL"
@@ -65,6 +65,7 @@ def source(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
     conn.execute(legacy)
     conn.execute(reader)
     monkeypatch.setattr(store, "PAGE", 2)
+    monkeypatch.setattr(following, "hears", lambda: True)
     try:
         yield conn
     finally:
@@ -73,13 +74,14 @@ def source(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
         conn.execute(reader)
 
 
-def _interval(source: str, observations: tuple[str, ...] = ()) -> events.NewEvent:
+def _interval(source: str) -> events.NewEvent:
+    """What a service of an earlier release sent each minute."""
     payload = {
         "source_id": source,
         "process_id": str(uuid4()),
-        "since": (START - policy.SignalPolicy().window).isoformat(),
+        "since": START.isoformat(),
         "through": END.isoformat(),
-        "observations": list(observations),
+        "observations": [],
         "incomplete": False,
         "stopped": False,
     }
@@ -89,11 +91,6 @@ def _interval(source: str, observations: tuple[str, ...] = ()) -> events.NewEven
 def _deploy(key: str) -> events.NewEvent:
     payload = {"state": "started", "commit": "abc", "deploy_id": key, "since": (START - reading.SETTLED).isoformat()}
     return events.NewEvent(uuid4(), deploys.EVENT, 1, START, "deploy", payload=payload)
-
-
-def _minute(route: str) -> events.NewEvent:
-    payload = dict(edge_minutes._totals([(START, 100, False)]), minute=START.isoformat(), route=route, revision=1)
-    return events.NewEvent(uuid4(), "health_edge_minute", 1, END, "planner", payload=payload)
 
 
 def _old() -> events.NewEvent:
@@ -113,8 +110,8 @@ def _seed(conn: psycopg.Connection, *, legacy: bool = True, settings_at: datetim
         "template_signature": "b" * 16,
         "source_id": "planner",
         "observation_id": identity,
-        "first_at": END.isoformat(),
-        "last_at": END.isoformat(),
+        "first_at": (END - decisions.MINUTE).isoformat(),
+        "last_at": (END - decisions.MINUTE).isoformat(),
         "logger": "planner",
         "path": "plan.py",
         "line": 1,
@@ -129,10 +126,6 @@ def _seed(conn: psycopg.Connection, *, legacy: bool = True, settings_at: datetim
             *([_old()] if legacy else []),
             events.NewEvent(uuid4(), problem.EVENT, problem.VERSION, END, "planner", payload=payload),
             events.NewEvent(uuid4(), problem.EVENT, problem.VERSION, END, "planner", payload=payload),
-            _interval("planner", (identity,)),
-            _interval("tasks"),
-            _interval("scheduler"),
-            _interval("worker"),
             *[_settings(source, settings_at) for source in report_feed.SOURCES],
         ],
     )
@@ -146,8 +139,8 @@ def _seed(conn: psycopg.Connection, *, legacy: bool = True, settings_at: datetim
     store.ingest(conn, local, NOW)
     report_feed._collect(local, NOW)
     decision_store.snapshot(conn, impact_feed.SOURCE, NOW, [])
-    probe = scheduled.Check("planner", following.CHECK_NAME, 60, 60)
-    probe.finish(probe.start(END), NOW, True)
+    daily = scheduled.Check("planner", "security alerts", 60, 60)
+    daily.finish(daily.start(END), NOW, True)
     conn.execute(
         "INSERT INTO planner.health_edge_probe (slot, sent_at, observation) "
         "SELECT stamp - interval '1 minute', stamp, stamp::text FROM generate_series(%s, %s, interval '2 minutes') stamp",
@@ -166,9 +159,6 @@ def _seed(conn: psycopg.Connection, *, legacy: bool = True, settings_at: datetim
     conn.execute(
         "INSERT INTO planner.health_edge_minute (minute, route, totals) VALUES (%s, '/test', %s)",
         (START, Jsonb(edge_minutes._totals([(START, 100, False)]))),
-    )
-    events.append(
-        conn, [_minute("/test"), events.NewEvent(uuid4(), "health_edge_coverage", 1, NOW, "planner", payload=boundary)]
     )
     return evidence.gather(conn, NOW, {}, {})
 
@@ -234,18 +224,25 @@ def test_a_summary_without_individual_logs_tracks_each_route_without_inventing_r
         plan.require(plan.digest())
 
 
-def test_a_check_warning_maps_to_the_later_real_probe(reviewed: psycopg.Connection) -> None:
+def test_what_is_left_of_the_events_check_is_over_and_blocks_nothing(reviewed: psycopg.Connection) -> None:
+    """A task service that a deploy is replacing can write one more result of the check after the planner retired it."""
     _seed(reviewed, legacy=False)
+    [old, _] = scheduled.EVENTS_CHECKS
+    key = f"check:planner:{scheduled.EVENTS_CHECK}"
+    failed = policy.Decision(1, "active", "event", START, "high", last_failure=START)
+    record = decisions.result(key, "planner", "event", failed, None, START, END, row={}, filing="off")
+    decision_store.save(reviewed, record, {}, None, live=False)
     reviewed.execute(
         "INSERT INTO planner.health_problem (signature, service, path, level, message, kind, first_seen, last_seen) "
         "VALUES ('arrival','planner',%s,'WARNING','Late','defect',%s,%s)",
         (event_checks.ARRIVAL, START, START),
     )
+    old.finish(old.start(START), START, False)
     plan = switch.inspect(reviewed, now=NOW)
     rows = {row["id"]: row for row in plan.sources["problems"]}
-    key = f"check:planner:{following.CHECK_NAME}"
     assert rows["problem:arrival"]["key"] == key
-    assert rows[f"decision:{key}"]["reason"] == "recovered"
+    assert (rows[f"decision:{key}"]["status"], rows[f"decision:{key}"]["reason"]) == ("expired", "retired")
+    assert f"decision:monitor:{key}" not in rows and "planner:events check" not in plan.cutoffs["checks"]
     plan.require(plan.digest())
 
 
@@ -345,13 +342,24 @@ def test_read_only_replay_records_each_service_and_the_settled_edge_clock(source
         result, refusal = cutoffs.check(source, inputs, NOW)
     assert not refusal
     assert result["services"].keys() == set(report_feed.SOURCES)
-    assert result["services"]["worker"]["position"] == result["positions"][2]
-    assert result["services"]["planner"]["position"] < result["positions"][2]
-    assert datetime.fromisoformat(result["reports"]) == END
+    # A service may hold a problem for a minute before it sends it.
+    assert datetime.fromisoformat(result["services"]["worker"]["through"]) == END - decisions.MINUTE
+    assert datetime.fromisoformat(result["reports"]) == END - decisions.MINUTE
     assert datetime.fromisoformat(result["edge"]["settled"]) == SETTLED
-    assert 0 < result["edge"]["settled_minute_position"] < result["edge"]["position"]
     assert datetime.fromisoformat(result["impact"]["at"]) == NOW
-    assert result["checks"]["planner:events check"] > 0
+    assert result["checks"]["planner:security alerts"] > 0
+
+
+def test_a_reader_still_at_the_last_interval_report_of_an_earlier_release_can_switch(
+    source: psycopg.Connection,
+) -> None:
+    inputs = _seed(source)
+    [last] = events.append(source, [_interval("worker")])
+    source.execute("UPDATE planner.health_report_reader SET position=%s", (last,))
+    result, refusal = cutoffs.check(source, inputs, NOW)
+    assert not refusal and result["positions"][2] == last
+    source.execute("UPDATE planner.health_report_reader SET position=%s", (result["positions"][1],))
+    assert "service reports" in cutoffs.check(source, inputs, NOW)[1]
 
 
 @pytest.mark.parametrize(
@@ -359,8 +367,6 @@ def test_read_only_replay_records_each_service_and_the_settled_edge_clock(source
     [
         (_old(), "old Health"),
         (_deploy("late"), "deploy"),
-        (_interval("planner"), "service reports"),
-        (_minute("/late"), "edge"),
     ],
 )
 def test_a_late_lower_position_blocks_the_next_replay(
@@ -391,9 +397,8 @@ def test_a_services_newest_settings_report_counts_however_old_it_is(source: psyc
             "UPDATE planner.health_report SET position=(SELECT deploy_position FROM planner.health_cursor)",
             "service reports",
         ),
-        ("UPDATE planner.health_edge_minute SET revision=2", "edge"),
         ("DELETE FROM planner.health_edge_probe WHERE slot=(SELECT max(slot) FROM planner.health_edge_probe)", "edge"),
-        ("INSERT INTO planner.health_edge_pending (event) VALUES ('{}')", "edge"),
+        ("UPDATE planner.health_edge_cursor SET failed_at=checked", "edge"),
         ("UPDATE planner.health_owner_snapshot SET failed_at=checked_at", "task service"),
         ("UPDATE planner.health_setup SET facts='[\"MISSING\"]' WHERE source='planner'", "settings reports"),
     ],

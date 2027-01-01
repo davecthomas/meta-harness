@@ -8,7 +8,6 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness import errors
-from meta_harness.events.client import new_event, stable_event_id
 from meta_harness.health import deploys, latency, policy
 
 MINUTE = timedelta(minutes=1)
@@ -17,12 +16,6 @@ _SLOW_NS = policy.LatencyPolicy().slow_after // timedelta(microseconds=1) * 1000
 
 def floor(at: datetime) -> datetime:
     return at.astimezone(UTC).replace(second=0, microsecond=0)
-
-
-def queue(conn: psycopg.Connection, name: str, payload: dict[str, Any], *key: object) -> None:
-    """Commit the exact event with the facts. A lost reply must retry the same ID and payload."""
-    event = new_event(name, "planner", payload, event_id=stable_event_id(name, *key))
-    conn.execute("INSERT INTO planner.health_edge_pending (event) VALUES (%s)", (Jsonb(event),))
 
 
 def record(conn: psycopg.Connection, rows: list[dict[str, Any]], now: datetime) -> None:
@@ -78,7 +71,7 @@ def record(conn: psycopg.Connection, rows: list[dict[str, Any]], now: datetime) 
 
 
 def windows(conn: psycopg.Connection, since: datetime) -> list[list[str]]:
-    """A later deploy report can change an already published minute."""
+    """A later deploy report can change a minute already added up."""
     return sorted([w.start.isoformat(), w.end.isoformat()] for w in deploys.windows(conn, since))
 
 
@@ -100,18 +93,6 @@ def _totals(rows: list[tuple[datetime, int, bool]]) -> dict[str, Any]:
         "last_failure": max(failures, default=None),
         "measurement_version": 1,
     }
-
-
-def _publish(conn: psycopg.Connection, minute: datetime, route: str, totals: dict[str, Any]) -> None:
-    row = conn.execute(
-        """INSERT INTO planner.health_edge_minute AS m (minute, route, totals) VALUES (%s, %s, %s)
-           ON CONFLICT (minute, route) DO UPDATE SET totals = excluded.totals, revision = m.revision + 1
-           WHERE m.totals IS DISTINCT FROM excluded.totals RETURNING revision""",
-        (minute, route, Jsonb(totals)),
-    ).fetchone()
-    if row:
-        payload = dict(totals, minute=minute.isoformat(), route=route, revision=row[0])
-        queue(conn, "health_edge_minute", payload, minute.isoformat(), route, row[0])
 
 
 def revise(conn: psycopg.Connection, end: datetime, previous: list[list[str]], current: list[list[str]]) -> None:
@@ -144,8 +125,11 @@ def revise(conn: psycopg.Connection, end: datetime, previous: list[list[str]], c
         group = groups[floor(at), route]
         if not any(w.start <= at <= w.end for w in excluded):
             group.append((at.astimezone(UTC), ns, failed))
-    for (minute, route), group in sorted(groups.items()):
-        _publish(conn, minute, route, _totals(group))
+    conn.cursor().executemany(
+        "INSERT INTO planner.health_edge_minute (minute, route, totals) VALUES (%s, %s, %s) "
+        "ON CONFLICT (minute, route) DO UPDATE SET totals = excluded.totals",
+        [(minute, route, Jsonb(_totals(group))) for (minute, route), group in sorted(groups.items())],
+    )
 
 
 def minute(start: datetime, route: str, totals: dict[str, Any]) -> latency.Minute:

@@ -623,11 +623,11 @@ def create_app(
     async def lifespan(app: FastAPI):
         app.state.pool = db.pool(database_url)
         # What this copy hears drops its kept answers, so the run times kept for a sort stay until a run ends.
-        hearing = following.start("task service", events, clients.events("task")) if follow else []
+        hearing = following.start("task service", clients.events("task")) if follow else None
         try:
             yield
         finally:
-            await passes.ended(*hearing)
+            await passes.ended(hearing)
             app.state.pool.close()
 
     # Every route is held to the access table (auth.held_to_table).

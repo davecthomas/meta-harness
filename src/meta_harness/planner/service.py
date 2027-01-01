@@ -253,6 +253,7 @@ from meta_harness.health import checks as health_checks
 from meta_harness.health import filing as health_filing
 from meta_harness.health import goals as health_goals
 from meta_harness.health import rules as health_rules
+from meta_harness.health import scheduled
 from meta_harness.health import service as health_service
 from meta_harness.health import summary as health_summary
 from meta_harness import work
@@ -1866,7 +1867,7 @@ def create_app(
             filings.install(events)
             # This copy's own state, kept fresh in every copy: what it hears of the event log, which drops its kept
             # answers and wakes its passes, and the code host's reads Repo health shows from this copy.
-            started.extend(following.start("planner", events, clients.events("planner")))
+            started.append(following.start("planner", clients.events("planner")))
             started.append(
                 passes.every(
                     "repo health",
@@ -1902,9 +1903,10 @@ def create_app(
             await asyncio.to_thread(intake.begin)
             await asyncio.to_thread(end_orphaned_approvals)
             await resume_approvals()
-            # No pass runs this check, so System health stops expecting it. Only now: a planner of an earlier release
-            # runs it until it stops, and a run puts the check back (scheduled.Check.start).
-            await asyncio.to_thread(announced.CHECK.retire)
+            # No pass runs these checks, so System health stops expecting them. Only now: a planner of an earlier
+            # release runs them until it stops, and a run puts a check back (scheduled.Check.start).
+            for check in (announced.CHECK, *scheduled.EVENTS_CHECKS):
+                await asyncio.to_thread(check.retire)
 
         async def own_work() -> None:
             """The planner's own passes, in the copy that leads. Each pass is named, and a turn that fails is recorded
