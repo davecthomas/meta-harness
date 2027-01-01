@@ -4,6 +4,7 @@ own reads, names nothing by an id, asks which when a name fits several, and offe
 import dataclasses
 
 import pytest
+import talk_lists
 
 from meta_harness import display, errors, said
 from meta_harness import work as works
@@ -56,6 +57,9 @@ class Tasks:
 
     def list(self, status: object, goal_id: str, limit: object) -> list[dict]:
         return [task for task in TASKS if task["goal_id"] == goal_id]
+
+    def newest(self, limit: int, goal_id: str | None = None, stage: str | None = None) -> dict:
+        return talk_lists.newest_tasks(TASKS, limit, goal_id, stage)
 
     def get(self, task_id: str) -> dict:
         return next(task for task in TASKS if task["id"] == task_id)
@@ -300,7 +304,8 @@ async def test_a_conversation_with_no_reads_says_so_as_a_fault(session):
 
 
 def test_every_tool_is_declared_to_the_model_and_offers_at_most_four_things_to_say():
-    assert [tool.name for tool in talk_tools.TOOLS] == ["needs", "goals", "goal", "plan", "task", "page", "find"]
+    names = ["needs", "goals", "goal", "plan", "task", "look", "page", "find"]
+    assert [tool.name for tool in talk_tools.TOOLS] == names
     for tool in talk_tools.TOOLS:
         assert set(tool.schema) == {"name", "description", "input_schema"}
         assert all(spec["type"] == "string" for spec in tool.schema["input_schema"]["properties"].values())
@@ -314,8 +319,10 @@ def _dated(session, monkeypatch, goals, tasks=()):
         lambda goal_id: next(dict(g) for g in goals if g["id"] == goal_id),
         session.reads.plan,
         _search,
+        goal_page=talk_lists.goal_page(goals),
     )
     monkeypatch.setattr(Tasks, "list", lambda self, status, goal_id, limit: [dict(t) for t in tasks])
+    monkeypatch.setattr(Tasks, "newest", lambda self, limit, **held: talk_lists.newest_tasks(tasks, limit, **held))
     monkeypatch.setattr(Tasks, "get", lambda self, task_id: next(dict(t) for t in tasks if t["id"] == task_id))
 
 
@@ -345,12 +352,12 @@ async def test_most_recent_finds_the_persons_newest_goal_finished_or_not(session
     assert (await talk_tools.goal(session, {"name": name}))["title"] == title
 
 
-async def test_most_recent_reads_ended_goals_from_the_list_that_has_them(session, monkeypatch):
-    _dated(session, monkeypatch, DATED)
-    session.reads = dataclasses.replace(
-        session.reads, goals=lambda: [dict(goal) for goal in DATED[:3]], every_goal=lambda: [dict(g) for g in DATED]
-    )
-    assert (await talk_tools.goal(session, {"name": "most recent"}))["title"] == "Done one"
+async def test_the_goal_that_started_last_is_found_behind_newer_ones_that_have_not(session, monkeypatch):
+    unstarted = [DATED[2] | {"id": f"g-{n}", "created_at": _at(f"07-0{n}")} for n in range(1, 5)]
+    _dated(session, monkeypatch, [*DATED, *unstarted])
+    assert (await talk_tools.goal(session, {"name": "most recent started"}))["title"] == "Done one"
+    _dated(session, monkeypatch, unstarted)
+    assert (await talk_tools.goal(session, {"name": "most recent started"}))["found"] == 0
 
 
 async def test_most_recent_falls_back_to_created_and_never_finds_another_persons_goal(session, monkeypatch):

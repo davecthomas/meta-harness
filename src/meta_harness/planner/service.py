@@ -3612,9 +3612,11 @@ def create_app(
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         mine: bool = False,
-        sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created"] | None = None,
+        sort: Literal["title", "user", "status", "cost", "budget", "source", "label", "repos", "created", "started"]
+        | None = None,
         descending: bool = False,
         system_health: bool | None = None,
+        of_type: str = Query("", alias="type"),
         q: str = Query("", max_length=goal_search.SEARCH_CHARS),
         who: str = Depends(operator),
     ) -> dict:
@@ -3622,46 +3624,57 @@ def create_app(
         one list that reads so (inbound.lists_every_goal). mine: only the goals the asker may change (Only mine on
         the Goals page, and every other list of goals in the console). sort: one of store.GOAL_SORT_NAMES, ordering
         every goal the filters match before the page is cut. system_health: true answers only System health goals, for
-        whoever reads them (access_levels.SYSTEM_GOAL); false leaves them out. q: a text to search by meaning. Of every
-        goal the filters match, the goal_search.MOST closest to it come back, the closest first, each with its
-        `similarity`, and the order and the page do not apply."""
+        whoever reads them (access_levels.SYSTEM_GOAL); false leaves them out. type: the name of a goal type
+        (goal_types.TYPES), for its goals only. q: a text to search by meaning. Of every goal the filters match, the
+        goal_search.MOST closest to it come back, the closest first, each with its `similarity`, and the order and the
+        page do not apply."""
         if system_health and not owners.reads_area(access_levels.SYSTEM_GOAL):
             raise inbound.NotAllowed(
                 "Only a sysadmin or a Muxxy dev can see System health goals.", "List your own goals instead."
             )
         statuses = status.split(",") if status else None
-
-        def everyone() -> list[dict]:
-            with app.state.pool.connection() as conn:
-                return store.page_goals(conn, statuses, None, 0, mine=mine, system_health=system_health)[0]
-
-        def page() -> dict:
-            if sort in store.WORKED_OUT_SORTS:
-                matching = everyone()
-                goals, total = worked_out_page(matching, sort, descending, limit, offset), len(matching)
-            else:
-                with app.state.pool.connection() as conn:
-                    goals, total = store.page_goals(
-                        conn,
-                        statuses,
-                        limit,
-                        offset,
-                        mine=mine,
-                        sort=sort,
-                        descending=descending,
-                        system_health=system_health,
-                    )
-            return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
-
+        held = {"mine": mine, "system_health": system_health, "of_type": of_type}
         # Every read of the database runs on the threads a plain `def` route runs on, so a list is served as one is,
         # and a search holds no thread while the model answers.
         if not (words := q.strip()):
-            return await run_in_threadpool(page)
+            return await run_in_threadpool(
+                goals_page, statuses, limit, offset, sort=sort, descending=descending, **held
+            )
         model = await run_in_threadpool(goal_search.embedding_model)
-        found = await goal_search.closest(words, await run_in_threadpool(everyone), model, gateway_transport)
+        everyone, _ = await run_in_threadpool(matching, statuses, None, **held)
+        found = await goal_search.closest(words, everyone, model, gateway_transport)
         shown = await run_in_threadpool(rows, [goal for _, goal in found])
         near = [{**goal, "similarity": similarity} for goal, (similarity, _) in zip(shown, found, strict=True)]
         return {"goals": near, "total": len(near), "offset": 0, "limit": goal_search.MOST}
+
+    def matching(
+        statuses: list[str] | None, limit: int | None, offset: int = 0, *, of_type: str = "", **asked: Any
+    ) -> tuple[list[dict], int]:
+        """One page of the goals whoever asks may see, as stored, and how many match in all (store.page_goals, which says
+        what each of `asked` does). of_type: the name of a goal type, for its goals only."""
+        keep = goal_types.only(of_type)
+        with app.state.pool.connection() as conn:
+            return store.page_goals(conn, statuses, limit, offset, keep=keep, **asked)
+
+    def goals_page(
+        statuses: list[str] | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        *,
+        sort: str | None = None,
+        descending: bool = False,
+        **held: Any,
+    ) -> dict:
+        """One page of the goals whoever asks may see, open and ended unless `statuses` names some, each as every list
+        shows it: `{goals, total, offset, limit}`. The goal list's route answers with it. It takes no request, so a
+        conversation can read it too: the newest goal from a document is `goals_page(limit=1, sort="started",
+        descending=True, of_type="spec")`. held: the other filters (`matching`)."""
+        if sort in store.WORKED_OUT_SORTS:
+            everyone, total = matching(statuses, None, **held)
+            goals = worked_out_page(everyone, sort, descending, limit, offset)
+        else:
+            goals, total = matching(statuses, limit, offset, sort=sort, descending=descending, **held)
+        return {"goals": rows(goals), "total": total, "offset": offset, "limit": limit}
 
     def worked_out_page(everyone: list[dict], sort: str, descending: bool, limit: int, offset: int) -> list[dict]:
         """The page of these goals (newest first) ordered by a value `rows` works out: the owner's name, the cost
@@ -4717,12 +4730,6 @@ def create_app(
             found, _ = store.page_goals(conn, list(store.OPEN_GOAL_STATUSES), 100, 0)
         return rows(found)
 
-    def goals_ever() -> list[dict]:
-        """The asking person's goals, ended ones too, newest first, each as every list shows it."""
-        with app.state.pool.connection() as conn:
-            found, _ = store.page_goals(conn, None, None, 0)
-        return rows(found)
-
     def plan_as_shown(goal_id: str) -> dict:
         """The goal's plan as its page shows it to whoever asks, without its figures for one who may not see the
         goal's spend (owners.spend_shown)."""
@@ -4742,7 +4749,7 @@ def create_app(
             goal=lambda goal_id: rows([load(goal_id)])[0],
             plan=plan_as_shown,
             search=lambda text: search(q=text, who=""),
-            every_goal=goals_ever,
+            goal_page=goals_page,
             attempts=lambda task_id: task_attempts.recorded(events, task_id),
         ),
         clients.scheduler(),

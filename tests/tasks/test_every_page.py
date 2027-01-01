@@ -47,6 +47,7 @@ def test_a_page_asks_for_brief_rows_and_for_pull_requests_only_when_told_to():
     tasks, asked = _client([])
     tasks.page()
     tasks.page(brief=True, pr=True)
+    assert asked[0] == {"limit": "25", "offset": "0", "smoke": "true"}, "every task, in the queue's order"
     assert not {"brief", "pr"} & asked[0].keys() and (asked[1]["brief"], asked[1]["pr"]) == ("true", "true")
 
 
