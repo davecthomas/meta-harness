@@ -11,6 +11,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+import psycopg
+
 from meta_harness import outbound
 from meta_harness.planner import plans, splits
 from meta_harness.run_service.provenance import COMMENT, Provenance
@@ -45,6 +47,17 @@ def of_plan(plan: dict[str, Any]) -> list[LeftOut]:
         for item in plan.get("items") or []
         if item.get("decision") == plans.LEAVE_OUT and not plans.left_for_person(item) and not plans.left_for_repo(item)
     ]
+
+
+def why(conn: psycopg.Connection, goal_id: str, ref: str) -> str:
+    """Why the goal's approved plan left the issue out, as a person reads it: the opening of the reason's kind, which
+    a plan keeps apart from the reason's words (plans.OPENINGS), then those words. "" when the plan kept the issue,
+    left it with the goal, gave no reason or never decided on it."""
+    item = plans.approved_decision(conn, goal_id, ref)
+    left = next(iter(of_plan({"items": [item] if item else []})), None)
+    if left is None or not left.reason:
+        return ""
+    return f"{plans.OPENINGS.get(left.kind, '')} {left.reason}".strip()
 
 
 async def announce(tracker: Any, left: LeftOut, goal: dict[str, Any], by: str) -> None:

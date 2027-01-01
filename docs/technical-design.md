@@ -3452,7 +3452,9 @@ it. A review loop that stopped on such a change goes back to review with the ret
 once the change is on the default branch. Each goal serves its
 moves, its budget alert and its cancel effects (`planner/goal_moves.py`). Each issue on a goal's Board serves its column
 and its line (`planner/board.py`). Each issue on `GET /v1/goals/{id}` serves the planning run that planned it
-(`planning_run`, from `plans.planned_by`), and its task's page links that run. The plan serves its decision, with its blocking findings and Review again. A step
+(`planning_run`, from `plans.planned_by`), and its task's page links that run. `GET /v1/goals/{id}/lanes`
+(`planner/lanes.py`) serves every run that planned one issue, from the moment the first starts, with the issue's build
+(`plans.runs_of`). The plan serves its decision, with its blocking findings and Review again. A step
 Muxxy takes at the goal's autonomy is left out of every one of them. `tests/planner/test_needs.py` reads every console
 file. It allows a rule on a record's raw fields only where the rule draws a served state, or reads another thing's
 status such as an HTTP answer.

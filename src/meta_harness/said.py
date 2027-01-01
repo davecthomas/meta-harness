@@ -2715,6 +2715,8 @@ NOTHING_TO_FIX = {
 
 # A plan that finds every part of its goal already done: said on the plan's page and beside the need to finish the goal.
 PLAN_ALL_DONE = "Every part of this goal is already done. Finish the goal to close it as met."
+# An issue its goal no longer has, on that issue's page, when no plan says why (planner/lanes.py).
+LEFT_GOAL = "This issue is no longer in this goal."
 
 
 def stopped_after(how: str, fixes: bool = True) -> tuple[str, str]:
