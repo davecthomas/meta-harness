@@ -969,7 +969,7 @@ limit of twice its usual time or more counts as failed on both. Repo health offe
 The last deploy is running, passed, failed or stopped. A stopped deploy ended before it finished, which is no failure
 of the change. A check's usual time is its newest passing run's, as the wait for a pull request's checks reads it
 (`CodeHost.usual_seconds`). The check names it shows are `CodeHost.check_names`, which a run's and a plan's prompts read
-too. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. A repeating pass, every 30 seconds, reads the checks from the code host, so a page never waits on it once a repo has been read, and an unreachable code host leaves the last answer in place. The Activity tab
+too. The answer is kept by who may see it (`kept.py`) and dropped when an event changes a repo's base or checks. The checks are read from the code host when a page asks and the last read is a minute old, or a change to the repo's checks dropped it. The page is served the last read with `renewing`, and the console reads it again a moment later. So a page waits on the code host only for a repo not read since the planner started, and an unreachable code host leaves the last read in place for ten minutes. With no page open, nothing reads it. The Activity tab
 opens with the pull requests Muxxy has merged, in every repo and all time (`GET /v1/activity/merged?tz=`,
 `activity.merged`). It shows the total and a chart of the merges in each bucket from the first merge to today, dated
 in the viewer's zone. The bucket follows the span: a day up to 90 days, a week up to two years and a month after that

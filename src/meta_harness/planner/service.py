@@ -1865,17 +1865,8 @@ def create_app(
             # Where each issue that did not reach its pick-up status is recorded: the retry list (filings.move).
             filings.install(events)
             # This copy's own state, kept fresh in every copy: what it hears of the event log, which drops its kept
-            # answers and wakes its passes, and the code host's reads Repo health shows from this copy.
+            # answers and wakes its passes.
             started.append(following.start("planner", clients.events("planner")))
-            started.append(
-                passes.every(
-                    "repo health",
-                    repo_health.RENEW_SECONDS,
-                    app.state.renew_repo_health,
-                    everywhere=True,
-                    why="It reads GitHub, which sends no events.",
-                )
-            )
             # Whether each tracker's sign-in can do what Muxxy needs there, which this copy's configuration page shows:
             # checked as it starts, every hour, and as the trackers are saved (trackers/accounts.py). The hour stays:
             # a tracker sends Muxxy nothing when a token loses a right.

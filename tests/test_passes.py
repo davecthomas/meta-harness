@@ -44,7 +44,6 @@ ON_A_TIMER = {
     "planner/service.py: model catalog",
     "planner/service.py: needs watch",
     "planner/service.py: outside watch",
-    "planner/service.py: repo health",
     "planner/service.py: repo lessons",
     "planner/service.py: supervisor",
     "planner/service.py: sweep",
