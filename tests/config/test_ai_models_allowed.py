@@ -14,21 +14,12 @@ import pytest
 
 from meta_harness.config import ai_models, catalog
 
-from .test_ai_models import PLANNER, PLANNING, POLICY, TIERS
+from .test_ai_models import OTHERS, made
 
 pytestmark = [pytest.mark.console_source, pytest.mark.usefixtures("model_catalog")]
 
 # The console places a refused save's reason by the service's words (reasonTarget).
 STAGING = Path(__file__).parents[2] / "console/src/features/config/staging.ts"
-
-TOOLS = ["create_issue", "submit_review"]
-OTHERS = {"profiles": {"profiles": {name: {"tools": TOOLS} for name in ("pi-plan", "pi-review", "pi-lean")}}}
-
-
-def made() -> dict:
-    tiers = {**TIERS, "tiers": [{**t, "description": "Everyday work"} for t in TIERS["tiers"]]}
-    planner = {**PLANNER, "talk": {"engine": "openai-realtime", "model": "gpt-realtime-2.1"}}
-    return ai_models.derive(tiers, PLANNING, POLICY, planner)
 
 
 def said(document: dict, before: ai_models.Snapshot | None = None, **how: bool) -> list[str]:
@@ -323,7 +314,9 @@ def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
 
 
 def test_talking_takes_one_speech_model_and_no_other_kind():
-    spoken = sorted(catalog.current().known("speech"))
+    current = catalog.current()
+    assert current is not None
+    spoken = sorted(current.known("speech"))
     document = made()
     document["jobs"]["talk"] = {"models": spoken[:1]}
     assert ai_models.check(document, OTHERS) == []

@@ -247,6 +247,18 @@ def test_a_saved_document_that_lists_a_job_of_an_earlier_release_loads_without_i
     assert loaded == seed and ai_models.check(loaded, others) == []
 
 
+TOOLS = ["create_issue", "submit_review"]
+# The other kinds a version of the AI models is checked against: the profiles its tiers and jobs name.
+OTHERS = {"profiles": {"profiles": {name: {"tools": TOOLS} for name in ("pi-plan", "pi-review", "pi-lean")}}}
+
+
+def made() -> dict:
+    """The first version of the AI models, as the files of this module give it."""
+    tiers = {**TIERS, "tiers": [{**t, "description": "Everyday work"} for t in TIERS["tiers"]]}
+    planner = {**PLANNER, "talk": {"engine": "openai-realtime", "model": "gpt-realtime-2.1"}}
+    return ai_models.derive(tiers, PLANNING, POLICY, planner)
+
+
 def _choices(kind: str) -> set[str]:
     """What the page offers a place that needs this kind of work."""
     return {row["name"] for row in ai_models.choices(kind, catalog.current())}

@@ -38,7 +38,9 @@ def after(events: Any, swaps: dict[str, str], saved: dict[str, Any], who: str) -
 def used_by(swaps: dict[str, str]) -> dict[str, set[str]]:
     """The replaced models each person's goals underway ran a task on, by person. A goal underway is open and not
     paused (store.RUNNING_GOAL_STATUSES). Muxxy's own goals have no person to tell."""
-    with db.session(READS, autocommit=True) as conn:
+    # The goal list holds the goals whoever is asking may read (store._seen), and a sysadmin's save reads their own.
+    # Every person's goal counts here, so the read is the deployment's own work.
+    with READS.run(), db.session(autocommit=True) as conn:
         ran = [(str(task), str(model)) for task, model in run_rows.tasks_that_ran(conn, list(swaps))]
         tasks = task_rows.for_stops(conn, sorted({task for task, _ in ran})) if ran else []
         goals = store.list_goals(conn, list(store.RUNNING_GOAL_STATUSES)) if tasks else []

@@ -1274,6 +1274,14 @@ def test_a_swap_that_removes_the_only_other_reviewer_saves_when_it_leaves_nobody
     assert result.json()["state"]["warnings"] == []
 
 
+class Page(TestClient):
+    """The `page` fixture's client, with what the planner gives the API and what the API told."""
+
+    events: "Events"
+    holders: dict[frozenset[str], int]
+    replaced: list[tuple]
+
+
 @pytest.fixture
 def page():
     """The configuration API with what the planner gives it: the keys people hold, and what follows a replacement."""
@@ -1292,7 +1300,7 @@ def page():
             on_replaced=lambda *told: replaced.append(told),
         )
     )
-    with TestClient(app) as test_client:
+    with Page(app) as test_client:
         test_client.events, test_client.holders, test_client.replaced = events, holders, replaced
         yield test_client
     app.state.pool.close()

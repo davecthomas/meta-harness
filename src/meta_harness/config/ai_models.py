@@ -259,7 +259,8 @@ def normalized(document: Any) -> Any:
     router, jobs = changed.get("router"), changed.get("jobs")
     if not isinstance(router, dict) or not isinstance(jobs, dict):
         return changed
-    tiers = router.get("tiers") if isinstance(router.get("tiers"), list) else []
+    listed = router.get("tiers")
+    tiers: list[Any] = listed if isinstance(listed, list) else []
     for section in (router, *tiers, *jobs.values()):
         if isinstance(section, dict):
             section.pop("allowed", None)
@@ -785,13 +786,12 @@ def state(
 
     problems = [{"at": problem.at, "says": problem.says} for problem in check(document, others, before)]
     router, jobs = document.get("router"), document.get("jobs")
-    readable = (
-        isinstance(router, dict)
-        and isinstance(jobs, dict)
-        and isinstance(router.get("tiers"), list)
-        and isinstance(router.get("classifier") or {}, dict)
-    )
-    if not readable:
+    if (
+        not isinstance(router, dict)
+        or not isinstance(jobs, dict)
+        or not isinstance(router.get("tiers"), list)
+        or not isinstance(router.get("classifier") or {}, dict)
+    ):
         return {"places": [], "problems": problems, "warnings": [], "offers": [], "replace_all": {}}
     by_kind = {kind: choices(kind, current) for kind in REQUIRED}
     rows = replacements.offers(document, current)

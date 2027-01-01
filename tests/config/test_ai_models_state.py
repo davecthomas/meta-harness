@@ -9,7 +9,7 @@ import pytest
 
 from meta_harness.config import ai_models, catalog
 
-from .test_ai_models_allowed import OTHERS, made
+from .test_ai_models import OTHERS, made
 
 pytestmark = pytest.mark.usefixtures("model_catalog")
 

@@ -178,23 +178,59 @@ first versions.
   never its value. It uses the gateway's provider ID, since an engine name can point to another provider.
   A provider without a key stays visible but can't supply new choices or count toward a required kind.
   **Google Cloud → Model providers** links sysadmins to those keys in Secret Manager.
-- Jobs, coding tiers and classifiers pick from one `allowed` list (`config/ai_models.py`). Older lists and the models
-  in use become that list on read. Only the order saved for each job decides what runs. A save, rollback or
-  replacement cannot remove the last usable text model, embedding model, voice model or classifier. It cannot
-  give a retired model a new use. A missing name or a passed sunset date alone does not mean a model has retired.
-- A coding tier needs a limit for each model's reply, including fallbacks. `run_service/routing.py` reads
-  `config/output_limits.json` for the worker and the catalog. The default still covers other jobs and older runs.
-  The tier picker, replacements, saves and rollbacks require the model's own entry. The catalog shows
-  `coding_output_limit` as null for a text model without one. Other jobs can still choose it.
-  When adding a limit, check the provider's maximum for that model. Muxxy uses
+- One module decides what the AI models page shows and checks, `config/ai_models.py`, with one function for each
+  question. `uses` says where each model is used. `choices` says what may go in a place: each active model that can
+  do the work and whose provider the deployment has a key for, the newest version first. `check` says what stops a
+  save, each reason with the place it is about. `warnings` says what the sysadmin should know, each with its fix.
+  `offers` and `swapped` (`config/replacements.py`) say what can be replaced and replace it.
+- `GET /v1/config/ai-models` answers all of it for the saved version as one `state`, and
+  `POST /v1/config/ai-models/draft` answers the same for a draft and saves nothing. The state holds each place with
+  its models and choices, the problems, the warnings with their fixes, and the offers. Only a sysadmin gets a state:
+  its warnings count the keys other people hold.
+- The state names a model as `<engine>:<model>`, and a tier has one profile. A tier's saved form stays harness pairs,
+  which the router's library reads. `ai_models.normalized` turns every proposed version into that form before it is
+  checked or saved, and `ai_models.split` and `pairs` are the only code that reads or writes a pair
+  (`tests/config/test_one_pair_reader.py`). A tier saved earlier with several profiles runs as saved until the next
+  save.
+- A check reads the models a version uses. A provider is on when the deployment has its key. An optional job may have
+  no model, and a return to an older version never fails over a model that version lists and does not use. No place
+  takes a model of the wrong kind. A version cannot give a new use to a model the gateway does not list, one its
+  provider no longer runs, or one with no key or no price.
+  A missing name or a passed sunset date alone does not mean a model has retired. The stored `allowed` list is
+  filled on each save with the models the version uses, for a service of the release before.
+- A person's work runs only on the providers they hold a key for. For each set of keys that people hold
+  (`planner/user_keys_api.py` `key_sets`), a warning says when a tier has no model they can run, and when a model they
+  run has no other reviewer among the ones they can run. It names how many people. Its fix is the draft with a model
+  added, where one can be named. With nobody affected it says nothing, and a save works either way.
+  `user_key_set` and `user_key_removed` change configuration, so an open AI models page reads again when a person
+  saves or removes a key.
+- A run asks a model for at most the reply length `config/output_limits.json` gives it: the model's own number, else
+  the default of 64,000. `run_service/routing.py` reads the file for the worker and the catalog, which serves each
+  text model's limit as `coding_output_limit`. A model the file does not name can code. Muxxy uses
   [Anthropic's recommended 64,000 for coding](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence),
   [Google's synchronous limit](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) and
   [OpenAI's per-model maximum](https://developers.openai.com/api/docs/models).
 - The same pass checks the models in use even after a failed read. When a provider deprecates a model, its sunset
   passes or it retires, `config/model_alerts.py` sends `model_standing_changed` to the event service before recording
   what it told sysadmins in `config.model_told`. Sysadmins get an Inbox notice and, from 30 days before sunset
-  or on retirement, a need. In AI models they choose which replacements to make. `config/replacements.py` checks
-  them against the latest version under its lock and `config/store.py` saves one version for the whole change.
+  or on retirement, a need.
+- `replacements.offers` is the one list of what can be replaced: a model in use that has a newer version, and one
+  that is going away. The newer model is the provider's own recommendation when the gateway lists it. Otherwise it is
+  the newest active model of the same provider whose name is the same once the version is taken out
+  (`catalog.family`); a name with no number or with a date gets no offer. One row covers a model under every engine
+  that uses it, and says both prices and whether the swap costs less, the same or more. An embedding model gets no
+  newer version offered. The swap is an offer and never automatic.
+- `POST /v1/config/ai-models/replace` puts the new model in every job, tier and classifier that used the old one
+  (`replacements.swapped`), checks it against the latest version under its lock, and `config/store.py` saves one
+  version for the whole change. `replacements.replace_all` is the swap of every row that costs the same or less, as
+  one map for one request. A request that asks for a review (`review`) saves nothing when the swap would add a
+  warning: the answer is the swapped draft and its state.
+- After a replacement is saved, in the same request (`planner/model_swaps.py`), each person's own pick of a replaced
+  model becomes the new one (`planner/settings.py` `move_picks`), and `user_settings_changed` names that person as
+  its owner so their open Settings page shows it. Each person with a goal underway that ran a task on a replaced
+  model gets one `models_replaced` notice for the saved version, which names every replaced model their goals used.
+  The run service says which tasks ran on a model (`run_service/rows.py` `tasks_that_ran`). A run keeps the model it
+  started on, and the next run takes the new one.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
 - A saved version is active at once and records `config_changed` with who saved it. Routing uses the
@@ -3549,6 +3585,11 @@ A sysadmin's Stop of one of the person's goals adds a `goal_stopped` notice, who
 so a second stop is told too. Its line is `said.sysadmin_stopped` with the sysadmin's reason, and it links to the
 goal under its title. A kind's line can be made from the notice's facts (`Kind.line`).
 
+A sysadmin's replacement of AI models adds a `models_replaced` notice for each person with a goal underway that ran
+a task on a replaced model (`planner/model_swaps.py`). Its key names the saved version, so each replacement is told
+once. Its line is `said.models_replaced`, which names each replaced model their goals used and the model that took
+its place.
+
 The first two kinds are milestones (`planner/milestones.py`): a person's first merged pull request on Muxxy and
 their first goal met. A third celebrated kind, `trusted`, is a Muxxy dev's first time at Trusted: `trust.tell` adds
 it with a link to their level in Settings, and its key makes it once for each person. Muxxy's own events decide the
@@ -3590,7 +3631,7 @@ bytes, and everything else as the gateway's frames.
   Every row of a conversation holds its one request ID, from `session.started`. One that fails or is lost adds a row
   at no cost that says so.
 - **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
-  conversation cannot move to another model halfway. It picks from allowed models that take and give speech
+  conversation cannot move to another model halfway. It picks from the active models that take and give speech
   through an engine Muxxy supports (`config/catalog.py`).
   No coding tier and no other job is offered one. `config/planner.json` ships the job with
   `openai-realtime:gpt-realtime-2.1`. A models document with no entry for the job uses that one, and one that

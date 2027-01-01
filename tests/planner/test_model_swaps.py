@@ -7,12 +7,19 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 import goal_rows
 from meta_harness import db, display, migrations, overrides, said, work
+from meta_harness.config import store as config_store
 from meta_harness.planner import actions, model_swaps, notices, settings
+from meta_harness.run_service import routing
+from meta_harness.planner.service import create_app
 from meta_harness.tasks import store as task_store
+
+from . import test_planner
+from .test_planner import FakeTasks, FakeTracker, _no_title, registry  # noqa: F401
 
 pytestmark = pytest.mark.db
 
@@ -41,9 +48,12 @@ class Events:
 def migrated() -> None:
     with db.connect() as conn:
         migrations.apply(conn)
+    # Each test starts with nobody's picks, no run on any model and the models the files ship.
     with db.connect(autocommit=True) as conn:
-        conn.execute("TRUNCATE planner.user_settings")
+        conn.execute("TRUNCATE planner.user_settings, run_service.run, config.active, config.config_version")
     overrides.forget()
+    config_store._cache.clear()
+    routing._versioned_router.cache_clear()
 
 
 def _user(name: str) -> str:
@@ -185,3 +195,31 @@ def test_a_person_whose_goal_underway_ran_on_a_replaced_model_gets_one_notice_fo
     assert model_swaps.tell(events, swaps, 7) == [] and len(_told(ana)) == 1
     assert model_swaps.tell(events, {OLD: NEW}, 8) == [ana] and len(_told(ana)) == 2
     assert _told(ana)[-1]["says"] == ONE
+
+
+def test_the_replace_route_moves_picks_and_tells_people_in_the_same_request(model_catalog) -> None:  # noqa: ARG001
+    """The planner gives the configuration API what follows a replacement (service.py, where it registers the
+    router), so one press of Replace everywhere saves the version, moves the picks and adds the notices."""
+    ana, root = _user("ana"), _user("root")
+    _picks(ana, {"easy": [OLD]})
+    _ran(ana, OLD)
+    events = test_planner.Events()
+    tracker: Any = FakeTracker()
+    tasks: Any = FakeTasks()
+    app = create_app(
+        events, tracker, tasks, operator_keys={}, service_keys={"edge-key": "edge"}, sweep_seconds=0, titler=_no_title
+    )
+    sysadmin = {"Authorization": "Bearer edge-key", "X-MH-Actor": root, "X-MH-Role": "admin"}
+    with TestClient(app) as client:
+        offers = client.get("/v1/config/ai-models", headers=sysadmin).json()["state"]["offers"]
+        row = next(row for row in offers if row["model"] == "claude-opus-5-5")
+
+        saved = client.post("/v1/config/ai-models/replace", json={"replacements": row["swap"]}, headers=sysadmin)
+
+        assert saved.status_code == 200, saved.text
+    work.Work.from_request(None).begin()
+    assert _saved(ana) == {"easy": [NEW]}
+    (notice,) = _told(ana)
+    assert notice["says"] == ONE and notice["key"] == f"{notices.MODELS_REPLACED}:{saved.json()['version']}"
+    changed = [payload for name, payload in events.events if name == "user_settings_changed"]
+    assert changed == [{"changes": {"overrides.models.easy": {"from": [OLD], "to": [NEW]}}, "owner": ana}]

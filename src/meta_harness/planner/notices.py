@@ -7,8 +7,10 @@ Each notice is a row of `planner.user_notice`, kept under its person, whose row 
 their own (row_rules.py). It is due from when it is added until a console marks it seen, on whichever device the
 person opens a page first, so it shows once. `milestones.py` adds a person's milestones: their first merged pull
 request and their first goal met. `trust.py` adds the one a Muxxy dev gets the first time they are trusted. A
-sysadmin's Stop of one of their goals adds a notice that names the reason (goal_moves.stop). Every other notice for one person is added the same way (`add`), with its kind in KINDS, and the
-console reads it with the same read and marks it with the same send.
+sysadmin's Stop of one of their goals adds a notice that names the reason (goal_moves.stop), and a sysadmin's
+replacement of AI models adds one for each person whose goals ran on a replaced model (model_swaps.py). Every
+other notice for one person is added the same way (`add`), with its kind in KINDS, and the console reads it with
+the same read and marks it with the same send.
 
 Each kind says the line that names it and whether the console celebrates it, with the octopus and confetti
 (console/src/features/celebrate). A celebrated notice is marked seen as it shows; any other stays until the person

@@ -623,6 +623,8 @@ def tier_problems(document: dict[str, Any], others: dict[str, dict[str, Any]]) -
     """What is wrong with the router section, each reason with the place it is about: a tier (tier_place), the
     classifiers (AT_CLASSIFIER) or the section as a whole (AT_NONE). The AI models page shows each reason at its
     place, so nothing reads a sentence's first words to find it."""
+    from meta_harness.config import ai_models
+
     try:
         config = load_router_config(json.dumps(document))
     except ValueError as err:
@@ -644,9 +646,9 @@ def tier_problems(document: dict[str, Any], others: dict[str, dict[str, Any]]) -
             reasons.append(f"tier {tier.name} has no models: add at least one")
         for candidate in tier.candidates:
             label = f"{candidate.engine}:{candidate.model}"
-            profile, slash, inner = candidate.model.partition("/")
+            profile, inner = ai_models.split(label)
             engine, colon, model = inner.partition(":")
-            if candidate.engine != "harness" or not (slash and colon and profile and engine and model):
+            if not (colon and profile and engine and model):
                 reasons.append(f"tier {tier.name}: {label} is not harness:<profile>/<engine>:<model>")
             elif profile not in profiles:
                 reasons.append(
