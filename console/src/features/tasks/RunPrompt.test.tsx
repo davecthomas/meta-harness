@@ -7,7 +7,8 @@ import { Terminal } from "../../components/Terminal";
 import { describe, type Line } from "../../terminal";
 import { theme } from "../../theme";
 import { Timeline, entries } from "./Timeline";
-import { TaskPage, merge } from "./TaskPage";
+import { TaskPage } from "./TaskPage";
+import { merge } from "./useTaskLog";
 import { timeWithSeconds } from "../../display";
 
 // Each terminal line's stamp: the events' time in the viewer's own time zone.

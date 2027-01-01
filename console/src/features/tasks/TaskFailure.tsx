@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import type { MhEvent, Task } from "../../api";
 import { useAccess } from "../../access";
 import { handedOver } from "./handover";
+import { useTaskAddress } from "./taskAddress";
 import { Notice } from "../../components/Notice";
 
 export const TITLES: Record<string, string> = {
@@ -20,6 +21,7 @@ function unfinished(events: MhEvent[]): MhEvent[] {
 // where its log lines are. Nothing for a task in any other status.
 export function TaskFailure({ task, status, events }: { task: Task; status: string; events: MhEvent[]; onChanged?: () => void }) {
   const readsLogs = useAccess().reads("logs");
+  const address = useTaskAddress();
   const title = TITLES[status];
   if (!title) return null;
   const runs = unfinished(events);
@@ -36,7 +38,7 @@ export function TaskFailure({ task, status, events }: { task: Task; status: stri
           <List size="sm" spacing={2}>
             {runs.map((e) => (
               <List.Item key={e.position}>
-                <Anchor component={Link} to={`/tasks/${task.id}?run=${encodeURIComponent(e.run_id ?? "")}`} size="sm">
+                <Anchor component={Link} to={address(task.id, { run: e.run_id ?? "" })} size="sm">
                   Run {e.payload.attempt}
                 </Anchor>{" "}
                 ({e.payload.tier})

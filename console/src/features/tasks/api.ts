@@ -32,6 +32,37 @@ export interface ReviewRound {
   next: { kind: "fix" | "merged" | "reviewed_again" | "waiting" | "ended" | "under_way"; run_id?: string | null; attempt?: number; reason?: string | null };
 }
 
+// What planned an issue and what builds it, from GET /v1/goals/{id}/lanes (planner/lanes.py).
+
+// An issue as a planning run names it. task_id: its build, or null while it has none.
+export interface LaneIssue {
+  ref: string;
+  title: string | null;
+  task_id: string | null;
+}
+
+// One planning run, or the review of the plan one wrote. version: the plan it wrote or read, null while it writes.
+// started_at: when its task was made, so its time in the queue counts. ended_at: null while it runs. given: the issues
+// it was given to plan. created: the issues its approved plan created.
+export interface LaneRun {
+  task_id: string;
+  kind: "plan" | "plan_review";
+  version: number | null;
+  started_at: string;
+  ended_at: string | null;
+  given: LaneIssue[];
+  created: LaneIssue[];
+}
+
+// runs: oldest first, each followed by the reviews of its plan. issue, task_id (its build) and left (why its goal no
+// longer has it) are there when the answer is about one issue, and not for a run that plans several or none.
+export interface IssueLanes {
+  issue?: { ref: string; title: string | null };
+  task_id?: string | null;
+  runs: LaneRun[];
+  left?: string | null;
+}
+
 // The fields of the events a task's path, its timeline and its terminal read, as the server records them
 // (src/meta_harness/events/types.py). Each field a later version added is optional: an older event has none.
 
@@ -376,6 +407,10 @@ export const tasksApi = {
   // One run's events, oldest first: its turns, for the run's step on the task's path.
   runEvents: (runId: string) =>
     read<MhEvent[]>("/v1/events" + query({ run_id: runId, from_position: 0, limit: 5000 }), { on: ["task"] }, (r: unknown) => listed(r, "events")),
+  // The planning runs and the build of one issue, asked by the issue or by a run that plans it. An answer that names no
+  // runs fails the read, and the page draws its own task alone.
+  lanes: (goalId: string, of: { issue: string } | { run: string }) =>
+    read<IssueLanes>(`/v1/goals/${goalId}/lanes` + query({ ...of }), { on: ["plan", "goal", "task", "issue", "needs"], goal: goalId }, (r: IssueLanes) => ({ ...r, runs: listed<LaneRun>(r, "runs") })),
   // The supervisor's last pass, how often it runs, and the goals whose latest sweep could not finish.
   supervisor: () =>
     read<SupervisorState>("/v1/supervisor", { on: ["health"], every: { ms: 60_000, why: "it says when the Task Manager last made a pass, which moves with no event" } }),

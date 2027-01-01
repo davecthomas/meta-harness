@@ -540,6 +540,8 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/goals/types") return { types: GOAL_TYPES };
   if (path === "/v1/goals/g-1") return world === "empty" ? undefined : goal(world);
   if (path === "/v1/goals/g-1/issues") return { issues: issues(world), states_checked_at: NOW, states_complete: true };
+  // The lanes of the issue each task of the goal is for: it has a build, and no planning run on record.
+  if (path === "/v1/goals/g-1/lanes") return { issue: { ref: "github:o/r#1", title: null }, task_id: null, runs: [], left: null };
   if (path === "/v1/goals/g-1/spend") return { usd: "4.00", tasks: [] };
   if (path === "/v1/goals/g-1/unstick") return world === "working" ? { moves: [{ task_id: "t-1", name: "Held failed task", step: "retry", does: "retry it" }], left: [] } : { moves: [], left: [] };
   if (path === "/v1/goals/g-1/acts-as") return { acts_as: "operator@example.com", login: "operator", state: world === "empty" ? "connected" : "broken", mine: true, can_take: false };

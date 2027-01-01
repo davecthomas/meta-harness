@@ -15,6 +15,8 @@ export interface Line {
   text: string;
   // The run the event belongs to, if any.
   run?: string | null;
+  // The task the event belongs to, for a page that shows several tasks' lines.
+  task?: string | null;
   // Text the line opens to, shown under it: a run's full prompt, or the rest of a command's output.
   detail?: string;
   // Starts closed, as a long output does; a prompt starts open.
@@ -188,6 +190,17 @@ export function taskOf(e: MhEvent): string | null {
   if (e.task_id) return e.task_id;
   if (e.run_id) return e.run_id.split(":")[0];
   return null;
+}
+
+// Several tasks' lines with a line above each change of task that says whose output follows. name: what a task is
+// called there. Each one's position is just before the line it heads, which no event has.
+export function headed(lines: Line[], name: (taskId: string) => string): Line[] {
+  let task: string | null = null;
+  return lines.flatMap((line) => {
+    if (!line.task || line.task === task) return [line];
+    task = line.task;
+    return [{ position: line.position - 0.5, kind: "turn" as const, text: `── ${name(task)} ──`, task }, line];
+  });
 }
 
 // What a tile shows above its terminal, folded from the task's events.
