@@ -1,9 +1,21 @@
 import type { MhEvent } from "../../api";
+import type { LaneRun } from "./api";
 
-// What a planning task's page reads besides its steps' events: the tasks its run drafts, the plan's summary, and
-// the planner's work once the run ends, which names the planning task (planner/planning.py). The reads and
-// searches of the run come too: they make its first step. Read only for a planning task, whose run is short.
-export const PLANNING_EVENTS = ["issue_drafted", "plan_summarized", "issue_sized", "plan_saved", "tool_call", "writing_checked"];
+// What a planning run's page reads besides its steps' events: the tasks it drafts, its decision on each issue it was
+// given, the plan's summary, and the planner's work once the run ends, which names the run (planner/planning.py). The
+// reads and searches of the run come too: they make its first step. Read only for a planning run, which is short.
+export const PLANNING_EVENTS = ["issue_drafted", "issue_planned", "plan_summarized", "issue_sized", "plan_saved", "tool_call", "writing_checked"];
+
+// What the page calls each of the Planner's runs: one that plans, or the review of its plan.
+export const PLANNER_RUNS: Record<LaneRun["kind"], string> = { plan: "Planning run", plan_review: "Plan review" };
+
+// What a task calls its run when it is one of the Planner's, from its task_created event. Null for any other task, and
+// for the review of a goal's document (planner/document_review.py), which plans no issue.
+export function plannerRun(made: { task_type?: unknown; external_ref?: unknown }): string | null {
+  const ref = String(made.external_ref ?? "");
+  if (made.task_type !== "plan" || ref.startsWith("document-review")) return null;
+  return PLANNER_RUNS[ref.startsWith("plan-review") ? "plan_review" : "plan"];
+}
 
 // A task the planning run drafted, as its card on the task's page shows it.
 export interface DraftCard {
@@ -57,6 +69,15 @@ export function summarized(events: MhEvent[]): { summary: string; gaps: string[]
 export function saved(events: MhEvent[]): { goalId: string; version: number } | null {
   const last = inOrder(events).filter((e) => e.event_type === "plan_saved").at(-1);
   return last ? { goalId: String(last.payload?.goal_id ?? ""), version: Number(last.payload?.version ?? 0) } : null;
+}
+
+// What a saved plan does with the work. decisions: the run's own, on each issue it was given. A run that decided on one
+// issue says whether that issue stays whole. Any other says how many tasks its plan adds.
+export function savedWords(decisions: string[], tasks: number): string {
+  const one = decisions.length === 1 ? decisions[0] : "";
+  if (one === "keep" && !tasks) return "Kept as one change";
+  if (one === "split" && tasks > 1) return `Split into ${tasks} issues`;
+  return tasks ? `${tasks} ${tasks === 1 ? "task" : "tasks"}` : "No new tasks";
 }
 
 // What a planning run read and searched before it drafted its first task, in a few words.

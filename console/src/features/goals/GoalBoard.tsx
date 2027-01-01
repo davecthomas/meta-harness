@@ -25,7 +25,7 @@ import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
 import { day, money } from "../../display";
-import { IssueOpensProvider, opensPanel, opensTask, useIssueOpens } from "./IssueOpens";
+import { IssueOpensProvider, opensTask, useIssueOpens } from "./IssueOpens";
 import { spendHidden } from "./goalCost";
 import { COLUMN_CARD_LIMIT } from "./boardLimit";
 
@@ -125,11 +125,9 @@ function IssueCard(props: {
 }) {
   const { issue, task } = props;
   const opener = useIssueOpens();
-  // What a card opens is the planner's rule (issue.opens): its task, or a panel in Muxxy that lists its parts or
-  // says why it has no task yet. The key under the title stays a link to the tracker.
+  // What a card opens is the planner's rule (issue.opens): a task's page, or a panel in Muxxy that lists its parts or
+  // says why it has not started. The key under the title stays a link to the tracker.
   const to = opensTask(issue);
-  const panel = opensPanel(issue);
-  const opens = Boolean(to || panel);
   const title = task?.name || task?.title || issue.title || refLabel(issue.ref);
   const checks = issue.checks?.state;
   const split = Boolean(issue.was_split);
@@ -154,7 +152,7 @@ function IssueCard(props: {
       radius="sm"
       // Its title is a link to the task whose click area covers the card, below its controls (styles.css): a
       // click anywhere but a control opens the task, and so do Cmd-click and middle-click, in a new tab.
-      className={opens ? "mh-card-link" : undefined}
+      className="mh-card-link"
       data-testid="issue-card"
       // The key of the need the card shows, so a link to that need opens at this card (tabs/needMarks.tsx).
       data-need-key={props.system ? undefined : props.need?.key}
@@ -173,12 +171,10 @@ function IssueCard(props: {
             <Anchor component={Link} to={to} className="mh-card-link-target" c="inherit" underline="never" aria-label={`Open task ${task?.title ?? issue.title ?? issue.ref}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
               {title}
             </Anchor>
-          ) : panel ? (
+          ) : (
             <Anchor component="button" type="button" ta="left" onClick={() => opener.show(issue.ref)} className="mh-card-link-target" c="inherit" underline="never" aria-label={`${issue.opens?.kind === "parts" ? "Show the parts of" : "Show why there is no task for"} ${title}`} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
               {title}
             </Anchor>
-          ) : (
-            title
           )}
         </Text>
         {props.remove && !issue.stage && issue.removable && (

@@ -5,7 +5,7 @@ import type { ChecksPayload, DrivenPayload, MergeChecksPayload, RemedyPayload, S
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
-import { lookedWords, sizedDraft, sizedWords } from "./planning";
+import { lookedWords, plannerRun, savedWords, sizedDraft, sizedWords } from "./planning";
 import { handedOver } from "./handover";
 
 // The stages a task passes through, left to right. A step sits in its stage's column, and a step that
@@ -14,7 +14,7 @@ export const COLUMNS = ["Waiting", "Run", "Pull request", "Review", "Outcome"] a
 
 // outside: a wait on a system outside Muxxy, such as GitHub Actions in an outage (outside.py), which asks nobody.
 // shipped: the release a merge shipped in, which the planner records once the repo publishes it (planner/shipped.py).
-// planning: a planning task's own work, in its run (reading, each task drafted, the summary) and after it (sizing,
+// planning: a planning run's own work, in its run (reading, each task drafted, the summary) and after it (sizing,
 // the writing pass, the plan saved).
 export type StepKind = "wait" | "run" | "review" | "pull_request" | "checks" | "merged" | "merge_checks" | "shipped" | "parked" | "end" | "outside" | "planning";
 export type CheckOutcome = "passed" | "failed" | "stopped";
@@ -291,6 +291,10 @@ export function steps(events: MhEvent[]): Step[] {
   let stoppedMerge = null as Step | null;
   // The send-backs for the review loop that a review followed.
   const reviewed = reviewedAfter(events);
+  // What the task calls its run when it is one of the Planner's.
+  const planner = plannerRun(events.find((e) => e.event_type === "task_created")?.payload ?? {});
+  // A planning run's newest decision on each issue it was given.
+  const decisions = new Map<string, string>();
   // The server's sentence for the Task Manager's newest decision (task_standing v5 said), which a send-back it makes
   // next says: the decision it acted on.
   let decided = null as Partial<Served> | null;
@@ -319,7 +323,7 @@ export function steps(events: MhEvent[]): Step[] {
     const held = runs.get(runId);
     if (held) return held;
     const made = add({
-      key: runId, kind: kind === "review" ? "review" : "run", column: kind === "review" ? 3 : 1, title: RUN_TITLES[kind ?? "task"] ?? `${kind} run`,
+      key: runId, kind: kind === "review" ? "review" : "run", column: kind === "review" ? 3 : 1, title: (planner && (kind ?? "task") === "task" ? planner : RUN_TITLES[kind ?? "task"]) ?? `${kind} run`,
       detail: "", tone: "plain", start: kind ? time : lastEnd(time), end: null, runId, runKind: kind ?? "task",
     });
     runs.set(runId, made);
@@ -406,6 +410,12 @@ export function steps(events: MhEvent[]): Step[] {
           earlier = ended;
           ended = null;
           endedNext = "";
+        }
+        if (to === "closed" && planner) {
+          // Its lane's header says the run is done, and its last step is the plan it saved.
+          for (const step of out) step.end ??= time;
+          wait = null;
+          break;
         }
         if (to === "running") endWait(time);
         else if (to === "queued" && p.from === "blocked") waitFor({ key: `p${e.position}`, column: 0, title: "Queued", detail: "The issues it waited for are closed", tone: "plain", start: time });
@@ -681,6 +691,9 @@ export function steps(events: MhEvent[]): Step[] {
         draftIds.add(id);
         break;
       }
+      case "issue_planned":
+        decisions.set(String(p.ref ?? ""), String(p.decision ?? ""));
+        break;
       case "plan_summarized": {
         const gaps = Array.isArray(p.gaps) ? p.gaps.map(String) : [];
         const step = add({ key: `p${e.position}`, kind: "planning", column: 1, title: "Wrote the summary and gaps", detail: gaps.length ? `${gaps.length} ${gaps.length === 1 ? "gap" : "gaps"}` : "No gaps", tone: "plain", start: lastEnd(time), end: time });
@@ -702,11 +715,10 @@ export function steps(events: MhEvent[]): Step[] {
       }
       case "plan_saved": {
         sizingDone(time);
-        const tasks = Number(p.drafts ?? 0);
         const blocked = Array.isArray(p.invalid) && p.invalid.length > 0;
         add({
-          key: `p${e.position}`, kind: "planning", column: 4, title: `Plan saved as version ${p.version}`,
-          detail: `${tasks} ${tasks === 1 ? "task" : "tasks"}${blocked ? ". It can't be approved as it is: the plan says why" : ""}`,
+          key: `p${e.position}`, kind: "planning", column: 4, title: `Plan saved, version ${p.version}`,
+          detail: `${savedWords([...decisions.values()], Number(p.drafts ?? 0))}${blocked ? ". It can't be approved as it is: the plan says why" : ""}`,
           tone: blocked ? "warn" : "ok", start: time, end: time, url: `/goals/${p.goal_id}?tab=plan`,
         });
         break;
