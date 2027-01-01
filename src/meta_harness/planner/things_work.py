@@ -181,7 +181,7 @@ async def tasks(source: Any, *, goal: str = "", task: str = "", which: str = "",
     return [task_thing(row) for row in rows[:most]]
 
 
-async def every_task(source: Any, goal: str) -> list[Thing]:
+async def current_tasks(source: Any, goal: str) -> list[Thing]:
     """All of a goal's current work, newest first, for an answer that counts it."""
     rows = await asyncio.to_thread(membership.current, await asyncio.to_thread(source.tasks.list, None, goal, None))
     return _newest([task_thing(row) for row in rows], len(rows))

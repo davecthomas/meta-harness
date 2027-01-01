@@ -472,7 +472,7 @@ async def goal(session: Session, given: dict[str, Any]) -> dict[str, Any]:
         return instead or {}
     row = await asyncio.to_thread(reads(session).goal, one["id"])
     its_tasks, asked = await passes.together(
-        things_work.every_task(session, row["id"]), _needs_of(session, goal=row["id"])
+        things_work.current_tasks(session, row["id"]), _needs_of(session, goal=row["id"])
     )
     session.on(goal=row["id"])
     stands = _standing(row)

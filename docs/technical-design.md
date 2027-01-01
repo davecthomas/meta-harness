@@ -3617,6 +3617,7 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   | `goal` | One goal: where it stands, its tasks by stage, what it has cost, its budget and what it needs | The goal's row, its tasks, the needs list |
   | `plan` | One goal's plan: its tasks by title, what it may spend, its open questions, what it asks now with its buttons' labels, and its review's open findings | The plan as its page shows it |
   | `task` | One task: its stage, why it waits in the sentence its row serves, whether it has a pull request, what it has cost and what it needs | The Task API, the needs list |
+  | `look` | The newest things of one kind, ended ones too, each with when it happened and a page `open` takes, and whether there are more. With no kind, what happened last. It can be held to one goal or one task | The table of kinds (`planner/things.py`), the Overview's activity |
   | `page` | The page the person has open and what it shows, the `task` or the `goal` tool's answer about the one on it, and what the person can ask, open and do there (`offers`) | The `page` frame, those tools, the catalog |
   | `find` | The entries that fit what the person wants, by meaning, or by words when no embedding can be made | The catalog |
 
