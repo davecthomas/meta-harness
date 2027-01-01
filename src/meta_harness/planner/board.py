@@ -692,8 +692,7 @@ def place(
 
     def need_of(row: dict) -> dict | None:
         """The need that asks about the row (actions.asks_about)."""
-        ref, task_id, given_to = row["ref"], row.get("task_id"), plans.given_to(runs, row["ref"])
-        return next((need for need in needs if all_actions.asks_about(need, ref, task_id, given_to)), None)
+        return next((need for need in needs if all_actions.asks_about(need, row["ref"], row.get("task_id"))), None)
 
     asked = {row["ref"]: need_of(row) for row in rows}
     needed = {ref for ref, need in asked.items() if need and not held[ref]}

@@ -974,7 +974,6 @@ def for_goal(
     *,
     now: datetime | None = None,
     records: "issue_standing.Records | None" = None,
-    runs: Collection[plans.Run] = (),
     limits: list[dict] | None = None,
     stage: list[dict] | None = None,
     app_page: str | None = None,
@@ -992,8 +991,7 @@ def for_goal(
     is offered only then: a start that finds nothing is refused.
 
     now: the time of the read, which decides how long nothing has moved an issue. records: what the goal's records say
-    of its planning (stuck.records_of), which decides whether anything moves it. runs: the goal's planning runs
-    (stuck.runs_of), since a need about one asks about the issues it was given.
+    of its planning (stuck.records_of), which decides whether anything moves it.
 
     limits: the repos whose time limit this goal's operator is asked to have raised (check_limits.for_goal), each as
     its need.
@@ -1127,7 +1125,7 @@ def for_goal(
         if link["ref"] not in asked and edit_waits(goal, link, by_id.get(link.get("task_id") or "")):
             found.append({"what": "", "ref": link["ref"], "action": LIFTS["reread"], "task_id": "", "pr_url": ""})
     # Each open issue that nothing moves and nothing above asks about.
-    found += stuck.needs(goal, links, tasks, found, records, now or datetime.now(UTC), runs)
+    found += stuck.needs(goal, links, tasks, found, records, now or datetime.now(UTC))
     # What a sysadmin alone gives is theirs, whoever owns the goal. Until it is given, no merge or retry works.
     theirs = {task["id"]: task for task in tasks if for_sysadmin(goal, task)}
     found = [{**need, "action": "open_task"} if need["task_id"] in theirs else need for need in found]
@@ -1247,11 +1245,10 @@ def log_stuck(ref: str, goal_id: str) -> None:
     )
 
 
-def asks_about(need: dict, ref: str, task_id: str | None = None, runs: Collection[str] = ()) -> bool:
-    """Whether the need asks about this issue: it names the issue, its task or a planning run the issue was given to
-    (runs: their ids, plans.given_to), or it lifts the hold of each issue it lists (SHARED_LIFTS), as the one for the
-    GitHub permission does."""
-    if need.get("ref") == ref or (task_id and need.get("task_id") == task_id) or need.get("task_id") in runs:
+def asks_about(need: dict, ref: str, task_id: str | None = None) -> bool:
+    """Whether the need asks about this issue: it names the issue or its task, or it lifts the hold of each issue it
+    lists (SHARED_LIFTS), as the one for the GitHub permission does."""
+    if need.get("ref") == ref or (task_id and need.get("task_id") == task_id):
         return True
     return need.get("action") in SHARED_LIFTS and ref in (need.get("issues") or [])
 

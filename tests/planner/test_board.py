@@ -246,21 +246,6 @@ def test_each_card_names_the_need_that_asks_about_it_by_the_key_the_list_serves(
     assert needs.key_of(served) == found["github:o/r#1"]["need_key"]
 
 
-def test_a_need_about_a_planning_run_marks_each_issue_the_run_was_given():
-    """A run that waits for a person holds up each issue it was given, and the run may have no card of its own. An issue
-    its plan created is not held up by it."""
-    given, second, created = _row("github:o/r#1"), _row("github:o/r#2"), _row("github:o/r#3")
-    own = _row("task:t-plan", task_id="t-plan", task_status="failed")
-    run = _run("t-plan", given="github:o/r#1 github:o/r#2", created="github:o/r#3")
-    need = {"ref": "", "task_id": "t-plan", "action": "open_task", "asks": "Raise the limit", "what": "It stopped."}
-
-    found = _place([given, second, created, own], [_task("t-plan", "failed", "operator")], [need], runs=[run])
-
-    marked = ("attention", "Needs you: Raise the limit", "open_task:t-plan")
-    for ref in ("github:o/r#1", "github:o/r#2", "task:t-plan"):
-        assert (found[ref]["column"], found[ref]["says"], found[ref]["need_key"]) == marked, ref
-    assert found["github:o/r#1"]["opens"]["need_key"] == "open_task:t-plan"
-    assert (found["github:o/r#3"]["column"], found["github:o/r#3"]["need_key"]) == ("queued", None)
 
 
 def test_a_stuck_goals_need_leaves_each_stuck_issue_where_it_stands():

@@ -5,13 +5,12 @@ their cards said "Queued". Nothing called them stuck, since the check looked at 
 These tests give each issue's recorded time and run without Postgres. test_stuck_look.py has what the planner records."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import pytest
 
 from meta_harness.planner import actions, board, issue_standing, plan_pass, stuck
 
-from .test_board import _row, _run
+from .test_board import _row
 
 GOAL = {
     "id": "g-0123456789ab",
@@ -45,12 +44,14 @@ def _task(task_id: str, status: str, **more: object) -> dict:
     }
 
 
-def _found(links: list[dict], tasks: list[dict], goal: dict = GOAL, now: datetime = LATER, **more: Any) -> list[dict]:
+def _found(
+    links: list[dict], tasks: list[dict], goal: dict = GOAL, now: datetime = LATER, **more: object
+) -> list[dict]:
     """The needs that a read of the goal finds for its stuck issues."""
     return [n for n in actions.for_goal(goal, links, tasks, now=now, **more) if n["action"] == actions.STUCK_ISSUE]
 
 
-def _refs(*args: Any, **more: Any) -> list[str]:
+def _refs(*args: object, **more: object) -> list[str]:
     return [need["ref"] for need in _found(*args, **more)]
 
 
@@ -96,16 +97,6 @@ def test_an_issue_the_planning_run_was_given_is_not_stuck():
     assert _refs([tried], [], goal, records=given) == []
     others = issue_standing.Records({}, plan_pass.DRAFT, "t-9", frozenset({"jira:VL-3"}))
     assert _refs([tried], [], goal, records=others) == ["jira:VL-2"], "the run decides on other issues alone"
-
-
-def test_an_issue_a_need_about_its_planning_run_asks_about_gets_no_need_beside_it():
-    """The need is on the card of each issue the run was given (actions.asks_about). One its plan created is not held up
-    by the run."""
-    asks = {"ref": "", "task_id": "t-9", "action": "open_task", "what": "", "pr_url": ""}
-    run = _run("t-9", given="jira:VL-1", created="jira:VL-2")
-
-    assert _refs(LINKS, TASKS, limits=[asks], runs=[run]) == ["jira:VL-2"]
-    assert _refs(LINKS, TASKS, limits=[asks]) == ["jira:VL-1", "jira:VL-2"], "a need about another task"
 
 
 def test_an_issue_is_stuck_once_nothing_moved_it_for_the_whole_wait():
