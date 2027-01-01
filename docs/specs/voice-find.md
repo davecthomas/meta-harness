@@ -179,9 +179,12 @@ as the person, reaches what the console's `run` tool does not, and it meets ever
 - **A goal or a task by when it started.** A person often means "the most recent goal" or "the goal I just made".
   The `goal` and `task` inputs of every tool, `goal`, `plan` and `task` too, take these in place of a name, and
   the tool schema lists them:
-  - `most recent started`: the person's open goal, or task, that started last;
+  - `most recent started`: the person's goal, or task, that started last;
   - `most recent created`: the one created last, started or not;
   - `most recent`: the one that started last, else the one created last.
+
+  A question picks from all of them, finished or not. A change picks from the open ones, since a finished one takes
+  no change (`docs/specs/one-table-of-kinds.md`).
 
   `talk_tools.meant` reads them from the person's own goals or tasks, as the goal list and the task list serve
   them. The question before a change reads back the title it found, so a person hears which goal Muxxy means.
