@@ -1208,7 +1208,9 @@ def expiring(client, model_catalog):
 
 def test_only_a_sysadmin_can_apply_a_choice_from_the_panel(expiring, as_planner):
     assert as_planner.get("/v1/config/catalog", headers=_as("user")).json()["service_version"] == "3.3.0"
-    rows = as_planner.get(PAGE, headers=_as("user")).json()["to_replace"]
+    # A user picks coding models in Settings and never opens the page, which names each model's harness profile.
+    assert as_planner.get(PAGE, headers=_as("user")).status_code == 403
+    rows = as_planner.get(PAGE, headers=_as("muxxy_dev")).json()["to_replace"]
     assert [row["model"]["name"] for row in rows] == [VOICE, SEARCH]
     assert rows[1]["used_by"] == ["Search goals", "Match what a person asks for"]
     assert rows[1]["choices"][0]["name"] == NEXT_SEARCH
@@ -1301,11 +1303,14 @@ def test_two_admins_replacing_different_models_keep_both_changes(client, expirin
 
 def test_each_role_reads_the_kinds_the_access_table_gives_it_and_only_a_sysadmin_changes_one(as_planner, client):
     """A user and a Muxxy dev read most kinds, their versions and notes, and change none. The other harnesses'
-    prices are the sysadmin's alone, and the Self-healing settings are for a Muxxy dev too.
+    prices are the sysadmin's alone. The Self-healing settings are for a Muxxy dev too, and so are the four kinds
+    about harness profiles, which a user meets nowhere.
     Nobody but a sysadmin is told there are trust numbers. The list of kinds holds the kinds the asker reads."""
     every = set(kinds.KINDS)
-    user_reads = every - {"other_harnesses", "system_health", "trust"}
-    for role, reads in (("user", user_reads), ("muxxy_dev", user_reads | {"system_health"}), ("admin", every)):
+    about_profiles = {"ai_models", "tiers", "profiles", "skills"}
+    user_reads = every - {"other_harnesses", "system_health", "trust"} - about_profiles
+    dev_reads = user_reads | {"system_health"} | about_profiles
+    for role, reads in (("user", user_reads), ("muxxy_dev", dev_reads), ("admin", every)):
         listed = as_planner.get("/v1/config", headers=_as(role))
         assert listed.status_code == 200, (role, listed.text)
         assert {k["kind"] for k in listed.json()["kinds"]} == reads, role

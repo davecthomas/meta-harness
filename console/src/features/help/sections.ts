@@ -27,7 +27,7 @@ export const SECTIONS: Section[] = [
   { name: "Repos and performance", slug: "repos-and-performance", topics: ["repos", "performance"] },
   { name: "For Muxxy devs", slug: "for-muxxy-devs", topics: ["muxxy-devs"] },
   { name: "Setup and users", slug: "setup-and-users", topics: ["sysadmin-set-up", "sysadmin-users", "sysadmin-trust"], group: SYSADMINS },
-  { name: "Models and configuration", slug: "models-and-configuration", topics: ["sysadmin-models", "sysadmin-configuration"], group: SYSADMINS },
+  { name: "Models and configuration", slug: "models-and-configuration", topics: ["sysadmin-models", "sysadmin-agents", "sysadmin-configuration"], group: SYSADMINS },
   { name: "Health and logs", slug: "health-and-logs", topics: ["sysadmin-health", "sysadmin-operations"], group: SYSADMINS },
 ];
 

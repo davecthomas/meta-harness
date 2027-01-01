@@ -9,7 +9,7 @@ import { theme } from "../../theme";
 import { buttonLabel } from "../../commands";
 import { COMMANDS, FEATURES } from "..";
 import { TRUST_LEVELS } from "../../components/TrustLevel";
-import { addressOf, linksIn } from "./HelpPage";
+import { addressOf, linksIn, opens } from "./HelpPage";
 import { feature } from "./index";
 import { MOVED, TOPICS, type Block } from "./topics";
 import { OPENING, SECTIONS, sectionOf } from "./sections";
@@ -107,19 +107,25 @@ test("each topic can be linked to, and no slug is used twice", () => {
   for (const t of TOPICS) expect(document.getElementById(t.slug), t.slug).toBeTruthy();
 });
 
-// The areas each role is served (planner/access_levels.py), of those Help reads.
-const DEV = accessOf({ areas: { own_goal: "change", team_goal: "read" } });
-const USER = accessOf({ areas: { own_goal: "change", team_goal: "none" } });
+// The areas each role is served (access_levels.py), of those Help reads: its topics' areas and the Configuration
+// kinds its links lead to. A user reads none of the four kinds about harness profiles.
+const SETTINGS = { trackers: "read", planning: "read", task_policy: "read", advanced: "read" } as const;
+const DEV = accessOf({ areas: { own_goal: "change", team_goal: "read", ...SETTINGS, system_health: "read", ai_models: "read", tiers: "read", profiles: "read", skills: "read" } });
+const USER = accessOf({ areas: { own_goal: "change", team_goal: "none", ...SETTINGS } });
 
 test.each([["a Muxxy dev", DEV, true], ["a sysadmin", accessOf({ roles: ["admin"] }), true], ["a regular user", USER, false]] as const)("the section for Muxxy devs shows to who reads the team's goals: %s", (_who, access, shown) => {
   show("/help", access);
   expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For Muxxy devs" }) !== null).toBe(shown);
   expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For Muxxy devs: work on Muxxy itself" }) !== null).toBe(shown);
-  // Every other section shows to everyone, but the sysadmin's trust topic.
+  // Every other section shows to everyone, but the sysadmin's trust topic, and the two topics on the pages about
+  // harness profiles, which show to who can open those pages.
   const sysadmin = access.reads("users");
+  const profiles = access.reads("profiles");
   expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: /^For the sysadmin: how far a Muxxy dev is trusted/ }) !== null).toBe(sysadmin);
+  expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For the sysadmin: AI models" }) !== null).toBe(profiles);
+  expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For the sysadmin: harness profiles and skills" }) !== null).toBe(profiles);
   expect(within(screen.getByTestId("help-sections")).getAllByRole("link")).toHaveLength(
-    SECTIONS.length + IN_SECTIONS.length - (shown ? 0 : 2) - (sysadmin ? 0 : 1),
+    SECTIONS.length + IN_SECTIONS.length - (shown ? 0 : 2) - (sysadmin ? 0 : 1) - (profiles ? 0 : 2),
   );
 });
 
@@ -140,6 +146,41 @@ test.each([["a Muxxy dev", DEV], ["a regular user", USER]] as const)("the whole 
   const topics = [...document.querySelectorAll('a[href^="/help"][href*="#"]')].map((a) => a.getAttribute("href")!.split("#")[1]);
   expect(topics.length).toBeGreaterThan(0);
   expect(topics.filter((slug) => !document.getElementById(slug))).toEqual([]);
+});
+
+// The pages a regular user cannot open: the four Configuration kinds about harness profiles.
+const ABOUT_PROFILES = /[?&]kind=(ai_models|tiers|profiles|skills)\b/;
+
+test("a regular user's whole Help names no harness profile and links to no page they cannot open", () => {
+  showAll(USER);
+  const text = [...document.querySelectorAll("nav, section")].map((part) => part.textContent).join("\n");
+  expect(text).toContain("For the sysadmin: the rest of Configuration");
+  expect(text).not.toMatch(/harness profile/i);
+  expect(text).not.toMatch(/\bopen AI models\b/i);
+  const links = [...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
+  expect(links.filter((href) => ABOUT_PROFILES.test(href))).toEqual([]);
+  // A link to a page they read stays a link, and one to a page they cannot open is its words alone.
+  expect(links).toContain("/config?kind=trackers");
+  expect(links.filter((href) => href.includes("kind=system_health"))).toEqual([]);
+  expect(text).toContain("A sysadmin chooses the reviewers in AI models.");
+});
+
+test.each([["a Muxxy dev", DEV], ["a sysadmin", accessOf({ roles: ["admin"] })]] as const)("the Help of %s has the topics on AI models, harness profiles and skills, with their links", (_who, access) => {
+  showAll(access);
+  expect(document.getElementById("sysadmin-models")).toBeTruthy();
+  expect(document.getElementById("sysadmin-agents")!.textContent).toContain("add it to a harness profile");
+  const links = [...document.querySelectorAll("a")].map((a) => a.getAttribute("href") ?? "");
+  for (const kind of ["ai_models", "profiles", "skills"]) expect(links, kind).toContain(`/config?kind=${kind}`);
+});
+
+test("a link in a topic opens for who reads where it leads: a topic with an area, or a Configuration kind", () => {
+  const reads = (area: string) => area === "trackers";
+  expect(opens("/config?kind=trackers", reads)).toBe(true);
+  expect(opens("/config?kind=profiles", reads)).toBe(false);
+  expect(opens("/config?kind=advanced&field=default_overage_percent", reads)).toBe(false);
+  expect(opens("#sysadmin-models", reads)).toBe(false);
+  expect(opens("#sysadmin-configuration", reads)).toBe(true);
+  expect(opens("/sysadmin/logs", reads)).toBe(true);
 });
 
 test("a sysadmin's Help says where a dev's score, record and numbers are", () => {

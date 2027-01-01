@@ -19,7 +19,9 @@ export type Block =
 export interface Topic {
   slug: string;
   title: string;
-  // The area of the access table whose readers see the topic (access.ts). Left out, everyone does.
+  // The area of the access table whose readers see the topic (access.ts). Left out, everyone does. A topic about a
+  // page only some people can open names that page's area: the topics on AI models, harness profiles and skills do,
+  // so no topic a regular user reads names a harness profile.
   area?: Area;
   blocks: Block[];
 }
@@ -833,6 +835,7 @@ export const TOPICS: Topic[] = [
   {
     slug: "sysadmin-models",
     title: "For the sysadmin: AI models",
+    area: "ai_models",
     blocks: [
       { kind: "text", text: "Open [AI models](/config?kind=ai_models) in Configuration. [Save a change](#sysadmin-configuration) explains how to review and save what you edit." },
       {
@@ -856,15 +859,28 @@ export const TOPICS: Topic[] = [
     ],
   },
   {
+    slug: "sysadmin-agents",
+    title: "For the sysadmin: harness profiles and skills",
+    area: "profiles",
+    blocks: [
+      { kind: "text", text: "Open [Harness profiles](/config?kind=profiles) or [Skills](/config?kind=skills) in Configuration. [Save a change](#sysadmin-configuration) explains how to review and save what you edit." },
+      {
+        kind: "terms",
+        items: [
+          ["Harness profiles", "An agent's tools, skills, limits, computer resources, allowed commands and image. Database is On, Off or As the deployment, which follows Database beside every run on Advanced."],
+          ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
+        ],
+      },
+    ],
+  },
+  {
     slug: "sysadmin-configuration",
     title: "For the sysadmin: the rest of Configuration",
     blocks: [
       {
         kind: "terms",
         items: [
-          ["Harness profiles", "An agent's tools, skills, limits, computer resources, allowed commands and image. Database is On, Off or As the deployment, which follows Database beside every run on Advanced."],
           ["Issue trackers", "The trackers that goals can use, and the default for new goals. Each Jira project has its own issue type, status names and Pick-up status. With no Pick-up status, Muxxy works on [none of its issues](#issues)."],
-          ["Skills", "Instructions for a kind of work. After you import a skill, add it to a harness profile."],
           ["Planning", "Which goals get a plan, where its new tasks go, how the planner writes, and its spend limits. It also controls updates and suggested fixes."],
           ["Task policy", "Task sandboxes at once, the levels, the budget policy, and the most one goal or one task may spend. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
           ["Advanced", "Settings you tune, each with its default: spend limits and daily caps, planning limits, limits on runs, file headers and timing."],
@@ -958,7 +974,7 @@ export const TOPICS: Topic[] = [
           ["[Logs](/sysadmin/logs)", "Entries from Muxxy's services, with the newest first. Scroll down to load older entries, until the page says there are none. Choose a service, severity or time, or search for text. For a time the list doesn't offer, choose Custom and set From and To. Turn on Follow to add new entries at the top. Cloud Logging keeps logs for 30 days unless its retention was changed, so older entries can't be read. Google allows 60 log reads a minute. If the page reaches that, it says so and keeps what it loaded."],
           ["[Audit](/sysadmin/audit)", "Changes by people shows configuration saves, kill switch changes, invitations, role changes and ended access. Decisions by AI shows how tasks were assigned to models, reviewed and helped when stuck. It covers your goals and tasks with no goal."],
           ["[Deploys](/sysadmin/deploys)", "The version and commit that are running, and a link to the deploy runs."],
-          ["[Reviewer findings](/sysadmin/reviewers)", "The number of problems each review model found, and how many were fixed, not fixed, dismissed or not checked again. To choose other reviewers, open [AI models](/config?kind=ai_models)."],
+          ["[Reviewer findings](/sysadmin/reviewers)", "The number of problems each review model found, and how many were fixed, not fixed, dismissed or not checked again. A sysadmin chooses the reviewers in [AI models](/config?kind=ai_models)."],
           ["[Muxxy Health](/sysadmin/health)", "Each problem Muxxy's services logged in the last week. [Muxxy Health](#sysadmin-health) explains it. A regular user sees only how many problems there are and how far each fix is."],
           ["[Costs](/sysadmin/costs)", "What Muxxy costs: every user's AI cost and the Google Cloud bill. Choose All, AI or Cloud. All splits the total into AI and Cloud. AI has Performance's breakdowns and filters, a User filter among them. Cloud shows the bill by cloud service. Cost per active user per day: the total divided by the days each user worked on a goal. If the bill can't be read, the page says why. Under the filters, it compares Muxxy with other coding harnesses, such as Claude Code, Codex and Gemini CLI. It says how much more the same work would have cost on each. A chart draws their running totals. Tick the harnesses to show. Each figure's i gives its formula. Press a section's title to fold it away."],
           ["[Scale and cost](/sysadmin/scale)", "The servers, the task sandboxes in use on each, and how many task sandboxes work wanted each day. A task sandbox is where Muxxy works on one task. A number of task sandboxes counts once work wants it on two days, or on as many as [Advanced](/config?kind=advanced) says. Two days next to each other count once. Muxxy keeps room for that number and 15% more, or the spare room Advanced sets. Headroom is the share of task sandboxes still free when work wanted the most in the last 7 days. Its arrow says whether that share rises or falls from day to day. The number is red once that work and the spare room Muxxy keeps no longer fit. With Auto-scaling on, Muxxy adds a server when work needs one and removes one it no longer needs. A server goes only once its tasks finish, and the main server always stays. Muxxy adds no server past the limit, Most to spend on added servers per month. If you set the limit below what the added servers cost now, Muxxy removes servers until the rest fit. A sysadmin can also press Add a server, or Remove beside an added server. Both turn Auto-scaling off. Servers added and removed lists each change. When Auto-scaling adds or removes a server, each sysadmin's inbox says so. Move the Added servers slider to see what Muxxy would cost per month and per task with another number of servers. It goes up to the most the limit allows, and moving it changes nothing."],

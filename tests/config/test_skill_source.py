@@ -147,17 +147,18 @@ def test_only_an_https_url_on_a_public_host_is_listed_and_git_is_never_run_for_a
 
 
 def test_only_an_admin_lists_a_repository(monkeypatch, client):
-    """Listing runs `git ls-remote` on any URL the asker names, so a GET asks change: a user and a Muxxy dev, who
-    read the skills, are refused it."""
+    """Listing runs `git ls-remote` on any URL the asker names, so a GET asks change: a Muxxy dev, who reads the
+    skills, is refused it, and so is a user, who does not."""
     monkeypatch.setattr(skills, "git_source", lambda url, ref: pytest.fail("listed for a non-admin"))
 
-    for role in ("user", "muxxy_dev"):
+    for role, told in (
+        ("user", "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."),
+        ("muxxy_dev", "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."),
+    ):
         response = client.get(
             "/v1/config/skills/source",
             params={"url": URL},
             headers={"X-MH-Role": role, "X-MH-Actor": "pat@example.com"},
         )
         assert response.status_code == 403, role
-        assert response.json()["detail"] == (
-            "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
-        )
+        assert response.json()["detail"] == told

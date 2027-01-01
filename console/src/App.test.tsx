@@ -143,10 +143,10 @@ test.each([
 
 // The levels GET /v1/me serves a user and a Muxxy dev (access_levels.TABLE): each reads most configuration kinds,
 // invites, the public pages, the audit of changes, the totals and Muxxy Health in brief; a Muxxy dev also reads
-// Muxxy Health's problems and the system goals.
-const READS = { ai_models: "read", tiers: "read", profiles: "read", skills: "read", repos: "read", trackers: "read", planning: "read", task_policy: "read", advanced: "read", reviewers: "read", kill_switch: "read", version: "read", invites: "read", public_pages: "read", audit_changes: "read", machine_prices: "read", deploys: "read", user_statistics: "read", scale: "read", health_brief: "read" };
+// Muxxy Health's problems, the system goals and the four configuration kinds about harness profiles.
+const READS = { repos: "read", trackers: "read", planning: "read", task_policy: "read", advanced: "read", reviewers: "read", kill_switch: "read", version: "read", invites: "read", public_pages: "read", audit_changes: "read", machine_prices: "read", deploys: "read", user_statistics: "read", scale: "read", health_brief: "read" };
 const USER_AREAS = { own_goal: "change", ...READS };
-const DEV_AREAS = { ...USER_AREAS, system_goal: "read", team_goal: "read", system_health: "read", health: "read" };
+const DEV_AREAS = { ...USER_AREAS, system_goal: "read", team_goal: "read", system_health: "read", health: "read", ai_models: "read", tiers: "read", profiles: "read", skills: "read" };
 
 test.each([
   ["user", USER_AREAS, ["Configuration", "User statistics", "Users", "Privacy and terms", "Deploys", "Muxxy Health", "Audit", "Reviewer findings", "Scale and cost"]],

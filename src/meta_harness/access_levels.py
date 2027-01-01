@@ -10,10 +10,11 @@ A person's level for a thing is one of four, each holding the ones before it:
 The role is the console user's: `admin` (the sysadmin), `muxxy_dev` or `user` (planner/users.py). The table holds the
 goals' areas, which `owners.py` tells apart for whoever asks, and every other area: each configuration kind, Muxxy
 Health, the users, the costs and the rest of the console. A sysadmin reads every area but the deployment's
-credentials, and changes each that has a change. An area is none to the other roles for one of five reasons, said
+credentials, and changes each that has a change. An area is none to the other roles for one of six reasons, said
 beside it: it holds a credential, it shows another person (People), it maps the deployment for an attacker (Probe), it
-serves only an area that is none to them (Follows), or it sets the bar Muxxy measures them against (Measure). Every
-other area they read: a setting that shapes someone's work explains what they see, and no setting holds a credential.
+serves only an area that is none to them (Follows), it sets the bar Muxxy measures them against (Measure), or it is
+about the harness profiles, which a user meets nowhere else (Profiles). Every other area they read: a setting that
+shapes someone's work explains what they see, and no setting holds a credential.
 
 Each request names its area by its path (`asks`), and its method says the level it needs: a read for a GET and a
 change for any other, but for the few requests listed below. The edge and each service ask this module the same
@@ -95,14 +96,16 @@ TABLE: dict[str, dict[str, str]] = {
     SYSTEM_GOAL: _row(CHANGE, READ),
     TEAM_GOAL: _row(APPROVE, APPROVE),
     OTHERS_GOAL: _row(READ),
-    # Which model runs each job and which a user may pick (with /v1/config/ai-models). Settings shows part of it.
-    "ai_models": _row(CHANGE, READ, READ),
-    # Which profile and model a task of each difficulty runs on.
-    "tiers": _row(CHANGE, READ, READ),
-    # What an agent may use and how long it may run, which explains a task that stopped at a limit.
-    "profiles": _row(CHANGE, READ, READ),
-    # The instructions an agent loads, so a person reads what their agent was told.
-    "skills": _row(CHANGE, READ, READ),
+    # Which model runs each job and which a user may pick (with /v1/config/ai-models). Profiles: it names each coding
+    # model with the profile it runs on. A user picks their coding models in Settings, which reads the choices from
+    # GET /v1/me/defaults and the prices from GET /v1/config/catalog, both open to every user.
+    "ai_models": _row(CHANGE, READ),
+    # Which profile and model a task of each difficulty runs on. Profiles.
+    "tiers": _row(CHANGE, READ),
+    # What an agent may use and how long it may run. Profiles.
+    "profiles": _row(CHANGE, READ),
+    # The instructions an agent loads. Profiles: the page says which profiles load each skill.
+    "skills": _row(CHANGE, READ),
     # Every registered repo, which GET /v1/repos lists to every user, and its checks, which /v1/me/defaults gives.
     "repos": _row(CHANGE, READ, READ),
     # The trackers users pick projects from. Its sign-in is the deployment's MH_JIRA_EMAIL and MH_JIRA_TOKEN, never in

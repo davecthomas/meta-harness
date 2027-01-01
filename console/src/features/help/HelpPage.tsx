@@ -25,16 +25,30 @@ export const addressOf = (target: string): string => {
 // Every link in a string, by its address as written. For the tests, so they read links as the page does.
 export const linksIn = (text: string): string[] => [...text.matchAll(MARKS)].flatMap((m) => (m[2] ? [m[2]] : []));
 
-// A topic's string with its links and code drawn.
+// Whether the reader can open where a link leads: a topic they see, or a Configuration kind they read. Every other
+// page opens for everyone, or says who can open it.
+export function opens(target: string, reads: (area: string) => boolean): boolean {
+  if (target.startsWith("#")) {
+    const topic = BY_SLUG.get(target.slice(1));
+    return !topic?.area || reads(topic.area);
+  }
+  const kind = /^\/config\?kind=([a-z_]+)/.exec(target)?.[1];
+  return !kind || reads(kind);
+}
+
+// A topic's string with its links and code drawn. A link the reader cannot open is drawn as its words alone.
 function Marked({ text }: { text: string }) {
+  const { reads } = useAccess();
   const parts: ReactNode[] = [];
   let at = 0;
   for (const found of text.matchAll(MARKS)) {
     parts.push(text.slice(at, found.index));
     parts.push(
-      found[2]
-        ? <Anchor key={found.index} component={Link} to={addressOf(found[2])} inherit>{found[1]}</Anchor>
-        : <Code key={found.index} fz="0.9em">{found[3]}</Code>,
+      !found[2]
+        ? <Code key={found.index} fz="0.9em">{found[3]}</Code>
+        : opens(found[2], reads)
+          ? <Anchor key={found.index} component={Link} to={addressOf(found[2])} inherit>{found[1]}</Anchor>
+          : found[1],
     );
     at = found.index + found[0].length;
   }

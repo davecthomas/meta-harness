@@ -243,10 +243,11 @@ def test_a_stores_load_refuses_a_change_to_a_goal_its_asker_only_reads():
 # Each area beyond the goals, and its level for a Muxxy dev and a user (docs/technical-design.md, "Users"). A sysadmin
 # reads each and changes each that has a change.
 AREAS = {
-    "ai_models": (READ, READ),
-    "tiers": (READ, READ),
-    "profiles": (READ, READ),
-    "skills": (READ, READ),
+    # The four kinds about harness profiles: a Muxxy dev reads them, and a user meets a profile nowhere.
+    "ai_models": (READ, NONE),
+    "tiers": (READ, NONE),
+    "profiles": (READ, NONE),
+    "skills": (READ, NONE),
     "repos": (READ, READ),
     "trackers": (READ, READ),
     "planning": (READ, READ),
@@ -402,20 +403,49 @@ def test_the_task_routes_that_approve_ask_approve_and_every_other_write_asks_cha
 
 def test_each_role_is_told_who_can_do_what_the_table_refuses_it():
     assert auth.table_refusal(ANA, ADMIN, "PUT", "/v1/config/tiers") is None
-    assert auth.table_refusal(ANA, USER, "GET", "/v1/config/tiers") is None
+    assert auth.table_refusal(ANA, USER, "GET", "/v1/config/task_policy") is None
     assert auth.table_refusal(ANA, USER, "GET", "/v1/goals") is None
-    refused = auth.table_refusal(ANA, USER, "PUT", "/v1/config/tiers")
+    refused = auth.table_refusal(ANA, USER, "PUT", "/v1/config/task_policy")
     assert refused is not None and refused.answers_with == 403
     assert str(refused) == f"{ANA} can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
     hidden = auth.table_refusal(ANA, MUXXY_DEV, "GET", "/v1/admin/users")
     assert str(hidden) == f"{ANA} cannot see this. Only a sysadmin can see it. Ask a sysadmin."
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1/config/ai_models",
+        "/v1/config/ai-models",
+        "/v1/config/tiers",
+        "/v1/config/profiles",
+        "/v1/config/skills",
+        "/v1/config/profiles/versions",
+    ],
+)
+def test_a_user_is_refused_the_kinds_about_harness_profiles_which_a_dev_and_a_sysadmin_read(path: str):
+    refused = auth.table_refusal(ANA, USER, "GET", path)
+    assert refused is not None and refused.answers_with == 403
+    assert str(refused) == f"{ANA} cannot see this. Only a sysadmin can see it. Ask a sysadmin."
+    assert auth.table_refusal(ANA, MUXXY_DEV, "GET", path) is None
+    assert auth.table_refusal(ANA, ADMIN, "GET", path) is None
+
+
+@pytest.mark.parametrize("path", ["/v1/config/catalog", "/v1/me/defaults", "/v1/config"])
+def test_what_settings_draws_a_users_coding_models_from_stays_open_to_every_user(path: str):
+    """Settings reads a person's choices from /v1/me/defaults and the prices from the catalog, and the Configuration
+    page lists the kinds a person reads: none is an area of the table, so no role is refused one."""
+    assert access_levels.asks("GET", path) is None
+    assert auth.table_refusal(ANA, USER, "GET", path) is None
+
+
 def test_each_persons_levels_are_served_for_their_role():
     """GET /v1/me serves these, so the console reads access and never works it out from a role."""
     user = access_levels.levels_of(USER, ANA)
     assert set(user) == set(access_levels.TABLE) - {access_levels.UNLISTED}
-    assert user["tiers"] == READ and user[access_levels.HEALTH] == NONE and user[access_levels.OWN_GOAL] == CHANGE
+    assert user["task_policy"] == READ and user["tiers"] == NONE and user[access_levels.HEALTH] == NONE
+    assert user[access_levels.OWN_GOAL] == CHANGE
+    assert access_levels.levels_of(MUXXY_DEV, ANA)["tiers"] == READ
     assert access_levels.levels_of(MUXXY_DEV, ANA)[access_levels.HEALTH] == READ
     admin = access_levels.levels_of(ADMIN, ANA)
     assert admin["tiers"] == CHANGE and admin[access_levels.OTHERS_GOAL] == READ, "on a read, the Goals list's own"
