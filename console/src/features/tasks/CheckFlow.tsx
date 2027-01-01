@@ -76,12 +76,21 @@ function showRow(name: string) {
   document.getElementById(`check-${name}`)?.scrollIntoView({ block: "center" });
 }
 
-// How wide the stage must be to hold this commit's jobs side by side. A passed workflow is drawn closed, but
-// opening it must not push the stages, so the width is the deepest workflow, open or not.
-export function pictureWidth(checks: PullChecks): number {
+// Whether a workflow is drawn as one closed box: its checks have all passed, and nobody opened it. A later read whose
+// checks are running or failed draws the jobs, even of a workflow that was closed before.
+function closed(flow: PullFlow, byName: Map<string, PullCheck>, opened: ReadonlySet<string>): boolean {
+  return passed(flow, byName) && !opened.has(flow.path);
+}
+
+// How wide the stage must be to hold this commit's jobs side by side: at least one job. While the step still waits,
+// workflows close by themselves as they pass, and the stages must not move under someone watching. So the width is then
+// the deepest workflow, open or closed. opened: the step has ended, and these are the workflows a person opened. Nothing
+// closes by itself there, so the width is the deepest workflow drawn open, and a finished task keeps its stages narrow.
+export function pictureWidth(checks: PullChecks, opened?: ReadonlySet<string>): number {
   const byName = new Map(checks.checks.map((check) => [check.name, check]));
   let columns = 1;
   for (const flow of checks.flows ?? []) {
+    if (opened && closed(flow, byName, opened)) continue;
     const nodes = nodesOf(flow, byName);
     if (nodes.length) columns = Math.max(columns, place(nodes).columns.length);
   }
@@ -169,20 +178,17 @@ function Branch({ children }: { children: ReactNode }) {
   );
 }
 
-function OneFlow({ flow, byName, held, onBase, now, stacked, onRow }: { flow: PullFlow; byName: Map<string, PullCheck>; held: boolean; onBase: (name: string) => boolean; now: number; stacked: boolean; onRow?: (name: string) => void }) {
+function OneFlow({ flow, byName, held, onBase, now, stacked, opened, onOpen, onRow }: { flow: PullFlow; byName: Map<string, PullCheck>; held: boolean; onBase: (name: string) => boolean; now: number; stacked: boolean; opened: ReadonlySet<string>; onOpen: (path: string) => void; onRow?: (name: string) => void }) {
   const nodes = nodesOf(flow, byName);
-  // Set when the user opens a workflow that has passed. The closed box is drawn only while the checks have
-  // passed: a later read whose checks are running or failed shows the jobs, even if this one was closed before.
-  const [opened, setOpened] = useState(false);
   if (!nodes.length) return null;
-  if (passed(flow, byName) && !opened) {
+  if (closed(flow, byName, opened)) {
     return (
       <Branch>
         <DiagramCard
           edge="teal"
           icon={<IconChecks size={15} color={KIND_COLORS.checks} style={iconStyle} />}
           title={<Text size="sm" fw={600} style={{ flex: 1 }}>{flow.name}</Text>}
-          onClick={() => setOpened(true)}
+          onClick={() => onOpen(flow.path)}
           testId={`flow-closed-${flow.path}`}
         >
           <Text size="xs" c="dimmed">{passedLine(flow, byName)}</Text>
@@ -208,7 +214,10 @@ function OneFlow({ flow, byName, held, onBase, now, stacked, onRow }: { flow: Pu
 // all passed starts closed. A check that is no job of these is "Other checks", with no lines between them.
 // stacked: the job columns run down the page. onRow: a job with no log, which the timeline uses to open the
 // Checks tab at that row. now: the clock the page counts a running job by, the same one the table uses.
-export function CheckDiagram({ checks, held, now, stacked = false, onRow }: { checks: PullChecks; held: boolean; now: number; stacked?: boolean; onRow?: (name: string) => void }) {
+// past: the step whose checks these are has ended. opened, onOpen: the passed workflows a person opened, by their
+// paths, for a caller that sizes the picture by them. Without them the diagram keeps its own.
+export function CheckDiagram({ checks, held, now, past = false, stacked = false, opened, onOpen, onRow }: { checks: PullChecks; held: boolean; now: number; past?: boolean; stacked?: boolean; opened?: ReadonlySet<string>; onOpen?: (path: string) => void; onRow?: (name: string) => void }) {
+  const [own, setOwn] = useState<ReadonlySet<string>>(new Set());
   const flows = checks.flows ?? [];
   const byName = new Map(checks.checks.map((check) => [check.name, check]));
   if (!flows.length) return null;
@@ -217,16 +226,18 @@ export function CheckDiagram({ checks, held, now, stacked = false, onRow }: { ch
   const onBase = (name: string) => new Set(checks.inherited ?? []).has(name);
   const looseNodes: JobNode[] = loose.map((check) => ({ id: check.name, needs: [], check }));
   const looseFace = looseNodes.length ? workflowFace(looseNodes, held, onBase) : null;
-  const together = checks.of === "merge"
-    ? "These run at the same time. None waits on another. The task closes when every one has passed."
-    : "These run at the same time. None waits on another. The review starts when every one has passed.";
+  const together = past
+    ? "These ran at the same time. None waited on another."
+    : checks.of === "merge"
+      ? "These run at the same time. None waits on another. The task closes when every one has passed."
+      : "These run at the same time. None waits on another. The review starts when every one has passed.";
   return (
     <div data-testid="check-flows">
       <Text size="xs" c="dimmed" mb={8} data-testid="checks-together">{together}</Text>
       <div style={{ position: "relative", marginLeft: 18, display: "flex", flexDirection: "column", gap: 12 }}>
         <div aria-hidden style={{ position: "absolute", left: -16, top: 18, bottom: 18, width: LINE_WIDTH, background: LINE }} />
         {flows.map((flow) => (
-          <OneFlow key={flow.path} flow={flow} byName={byName} held={held} onBase={onBase} now={now} stacked={stacked} onRow={onRow} />
+          <OneFlow key={flow.path} flow={flow} byName={byName} held={held} onBase={onBase} now={now} stacked={stacked} opened={opened ?? own} onOpen={onOpen ?? ((path) => setOwn((paths) => new Set(paths).add(path)))} onRow={onRow} />
         ))}
         {looseFace && (
           <Branch>

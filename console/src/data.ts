@@ -629,22 +629,25 @@ export function useAsked<T>(described: Read<T> | null, asked: number): { data: T
 export function useDataEach<T>(described: readonly Read<T>[]): Data<T>[] {
   const id = useId();
   const now = described.map(entry);
+  // The pace each read asks for now. A part may describe a read at another pace once it has seen its answer.
+  const asked = described.map((of) => of.about.every?.ms ?? 0).join();
   // The same entries as the last render keep their subscription: a new one only when the reads change.
   const held = useRef(now);
   if (now.length !== held.current.length || now.some((found, i) => found !== held.current[i])) held.current = now;
   const founds = held.current;
   useEffect(() => {
-    for (const found of founds) {
-      found.paces.set(id, found.read.about.every?.ms ?? 0);
+    const paces = asked.split(",").map(Number);
+    founds.forEach((found, i) => {
+      found.paces.set(id, paces[i]);
       retime(found);
-    }
+    });
     return () => {
       for (const found of founds) {
         found.paces.delete(id);
         retime(found);
       }
     };
-  }, [founds, id]);
+  }, [founds, id, asked]);
   // When the reads change, React leaves the old ones before it watches the new: each is left a moment later, so a
   // read in both lists keeps its watcher and is not read again as if first shown.
   const watch = useMemo(() => (tell: () => void) => {

@@ -3,13 +3,13 @@ import { TIPS } from "../help/tips";
 import { Anchor, Badge, Group, Stack, Table, Text } from "@mantine/core";
 import { api, type PullCheck, type PullChecks } from "../../api";
 import { ReadFailed, retriesOf } from "../../components/ReadFailed";
-import { readNow, useData } from "../../data";
+import { readNow, shown, useData, useDataEach } from "../../data";
 import { useNow } from "../../clock";
 import { DataTable, Empty } from "../../components/ui";
 import { withBaseFailures } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
 import { duration } from "../../display";
-import { ended, endedAs, jobName, ran, replacedNote } from "./checkState";
+import { ended, endedAs, jobName, ran, replacedNote, stillGoing } from "./checkState";
 
 // The checks in a line, for a step or a card: "4 of 6 passed, sandbox running 2m 10s, usually about 4m". The
 // checks that stopped before they finished are named apart from those that failed, and those that fail on the
@@ -79,6 +79,17 @@ export function useChecks(taskId: string, active: boolean, again?: unknown, sha?
   return { checks, error, more, retries: retriesOf(described) };
 }
 
+// The checks on each of these commits, in their order, for the steps of a task's path whose checks have ended. Null is
+// a commit not read yet, or one whose read failed. Each is read when a part shows it and when the task records a step.
+// It is read often only while one of its checks still runs, as its last answer says.
+export function useCommitChecks(taskId: string, shas: readonly string[]): (PullChecks | null)[] {
+  const described = shas.map((sha) => {
+    const last = shown(api.pullChecks(taskId, false, sha, true));
+    return api.pullChecks(taskId, !!last && stillGoing(last), sha, true);
+  });
+  return useDataEach(described).map((read) => read.data);
+}
+
 // A check's state, from how it ended. held: an outside system holds the task. A check that did not pass then is
 // shown plainly, with no alarm: it runs again once the system is back. onBase: the check fails on the default
 // branch too, so it is not the change's to fix, and is shown with no alarm either. A check that stopped before it
@@ -109,7 +120,7 @@ function RunningNow({ checks, now }: { checks: PullChecks; now: number }) {
 // A task's Checks tab: each of the code host's checks on the commit the task waits on, as it runs, from what
 // useChecks read. system: the outside system that holds the task, when one does.
 export function Checks({ checks, error, more, retries, system = null, onNewest, showRow }: ChecksRead & { system?: string | null; onNewest?: () => void; showRow?: string | null }) {
-  const going = !!checks && checks.checks.some((c) => !ended(c));
+  const going = !!checks && stillGoing(checks);
   const now = useNow(going);
   // A job on the timeline with no log opens this tab and asks for its row. The row is here, not on the timeline.
   useEffect(() => {

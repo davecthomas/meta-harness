@@ -10,7 +10,7 @@ const CARD = 220;
 const GUTTER = 44;
 
 // How wide the boxes of this many columns are, including the gaps the lines run through. The task's path
-// widens the stage that holds an open checks picture by this much.
+// widens a stage that holds a picture of a commit's checks by this much.
 export function columnsWidth(count: number): number {
   return count * CARD + Math.max(0, count - 1) * GUTTER;
 }

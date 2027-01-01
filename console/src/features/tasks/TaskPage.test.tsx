@@ -287,3 +287,27 @@ test("a job with no log opens its row, and the page does not then scroll the tab
     scroll.mockRestore();
   }
 });
+
+test("a job with no log on an earlier commit lands on the Checks tab at that commit", async () => {
+  localStorage.setItem("mh:task-steps-view", "diagram");
+  const checks = (sha: string) => ({
+    repo: "o/r", number: 9, sha, newest: "c2", of: "pull_request", state: "failed", passed: 0, failed: ["scan"], total: 1, usual_seconds: 20,
+    checks: [{ name: "scan", status: "completed", ended: "failed", started_at: null, completed_at: null, seconds: 5, usual_seconds: 10, url: null }],
+    flows: [{ name: "ci", path: "ci.yml", jobs: [{ id: "scan", needs: [], checks: ["scan"] }] }],
+  });
+  const at = of("t:run-1");
+  const asked: string[] = [];
+  open({ ...BASE, pr_url: "https://github.com/o/r/pull/9" }, [
+    at(1, "pull_request_opened", { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
+    at(2, "pull_request_checks", { state: "failed", failed: ["scan"], head_sha: "c1" }),
+    at(3, "run_prompt", { kind: "fix", run_id: "t:run-1", prompt: "x" }),
+  ], (url) => {
+    if (!url.startsWith("/v1/pulls/t/checks")) return null;
+    asked.push(url);
+    return Promise.resolve(new Response(JSON.stringify(checks(new URL(url, "http://muxxy").searchParams.get("sha") ?? "c2")), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  fireEvent.click(await screen.findByTestId("flow-scan"));
+  await screen.findByTestId("check-scan");
+  expect(screen.getByTestId("checks-summary").textContent).toContain("pull request #9's earlier commit, c1");
+  expect(new Set(asked)).toEqual(new Set(["/v1/pulls/t/checks?sha=c1"]));
+});

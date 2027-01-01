@@ -3,10 +3,10 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, type MhEvent, type PullCheck, type PullChecks } from "../../api";
 import { retriesOf } from "../../components/ReadFailed";
-import { READS_AGAIN } from "../../data";
+import { changed, READS_AGAIN } from "../../data";
 import { describe as terminalLine } from "../../terminal";
 import { theme } from "../../theme";
-import { Checks, checksLabel, checksLine, useChecks } from "./Checks";
+import { Checks, checksLabel, checksLine, useChecks, useCommitChecks } from "./Checks";
 import { CheckDiagram } from "./CheckFlow";
 import { NowLine } from "./TaskPath";
 import { timeWithSeconds } from "../../display";
@@ -113,6 +113,35 @@ test("checks are read every few seconds while any is going, and not at all when 
   await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
   expect(asked).toHaveLength(2);
   hidden.mockRestore();
+});
+
+test("a commit the task no longer waits on is read once and when the task records a step, and on a pace only while one of its checks runs", async () => {
+  vi.useFakeTimers();
+  const asked: string[] = [];
+  const over = { ...CHECKS, state: "passed" as const, checks: [check("tests")] };
+  let replaced = { ...CHECKS, checks: [check("tests"), going("sandbox", 240)] };
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    return new Response(JSON.stringify(url.endsWith("old") ? replaced : over), { status: 200 });
+  });
+  const reads = (sha: string) => asked.filter((url) => url === `/v1/pulls/t-1/checks?sha=${sha}`).length;
+  function Each() {
+    return <p data-testid="each">{useCommitChecks("t-1", ["old", "done"]).map((checks) => checks?.checks.length ?? "none").join(" ")}</p>;
+  }
+  render(<Each />);
+  expect(screen.getByTestId("each").textContent).toBe("none none");
+  await act(() => vi.advanceTimersByTimeAsync(11_000));
+  expect(screen.getByTestId("each").textContent).toBe("2 1");
+  expect([reads("old"), reads("done")]).toEqual([3, 1]);
+  // The replaced commit's run ends: the next read says so, and nothing reads it on a pace after that.
+  replaced = over;
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect([reads("old"), reads("done")]).toEqual([4, 1]);
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect([reads("old"), reads("done")]).toEqual([4, 1]);
+  await act(() => changed({ kinds: ["task"], task: "t-1" }));
+  expect([reads("old"), reads("done")]).toEqual([5, 2]);
+  expect(asked).toHaveLength(7);
 });
 
 let n = 0;
@@ -240,6 +269,11 @@ test("a workflow's jobs are drawn in the order they wait, a box opens its log, a
   expect(screen.queryByTestId("flow-tests")).toBeNull();
   fireEvent.click(screen.getByTestId("flow-closed-e2e.yml"));
   expect(screen.getByTestId("flow-tests")).toBeTruthy();
+
+  // On a step that has ended, the line over the workflows is in the past tense.
+  cleanup();
+  render(<MantineProvider theme={theme}><CheckDiagram checks={data} held={false} now={NOW} past /></MantineProvider>);
+  expect(screen.getByTestId("checks-together").textContent).toBe("These ran at the same time. None waited on another.");
 
   // A closed box is only the one whose checks have passed. A later read that is running draws the jobs.
   cleanup();

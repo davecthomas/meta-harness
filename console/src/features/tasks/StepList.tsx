@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Anchor, Button, Group, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconAlertTriangle, IconArrowBackUp, IconCheck, IconCloudOff, IconPointFilled, IconX } from "@tabler/icons-react";
 import type { MhEvent, TaskStanding } from "../../api";
@@ -56,8 +56,8 @@ export function summary(path: Step[], standing?: TaskStanding | null, ended?: bo
 // (taskLive): the one its standing names, with its owner, or before its first standing its newest step.
 // Earlier tries are closed. A step that came again says why. A step opens to show its times, its notes and its run.
 // ended: whether the Task API says the task has ended. pick: the step a link named, open from the start, in a try
-// that shows.
-export function StepList(props: { standing?: TaskStanding | null; ended?: boolean; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
+// that shows. picture: what an opened step draws under its words, such as its commit's checks.
+export function StepList(props: { picture?: (step: Step) => ReactNode; standing?: TaskStanding | null; ended?: boolean; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
   const all = tries(props.path);
   const [open, setOpen] = useState<string | null>(props.pick ?? null);
   const [shown, setShown] = useState<Set<number>>(() => new Set(all.flatMap((t, n) => (t.items.some((i) => i.step.key === props.pick) ? [n] : []))));
@@ -93,7 +93,7 @@ export function StepList(props: { standing?: TaskStanding | null; ended?: boolea
                       </Group>
                     )}
                     <Line step={step} number={label(n, i)} width={label(n, t.items.length - 1).length} now={props.now} open={open === step.key} onToggle={() => setOpen(open === step.key ? null : step.key)} />
-                    {open === step.key && <Opened step={step} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
+                    {open === step.key && <Opened step={step} picture={props.picture?.(step)} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
                   </li>
                 ))}
               </Stack>
@@ -128,8 +128,8 @@ function Line({ step, number, width, now, open, onToggle }: { step: Step; number
   );
 }
 
-// A step opened: when it ran, all of its words, and its run's turns.
-function Opened({ step, events, onOpenRun, onOpenReviews }: { step: Step; events: MhEvent[]; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
+// A step opened: when it ran, all of its words, its picture, and its run's turns.
+function Opened({ step, picture, events, onOpenRun, onOpenReviews }: { step: Step; picture?: ReactNode; events: MhEvent[]; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
   return (
     <Stack gap={6} ml={24} my={4} data-testid="list-opened">
       <About step={step} />
@@ -145,6 +145,7 @@ function Opened({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
         {step.kind === "review" && <Button size="compact-xs" variant="light" onClick={() => onOpenReviews(step.round)}>Open its review round</Button>}
         {step.url && <Anchor href={step.url} target="_blank" rel="noreferrer" size="xs">{linkLabel(step)}</Anchor>}
       </Group>
+      {picture}
       {step.runId && <Timeline events={events.filter((e) => e.run_id === step.runId || e.payload?.run_id === step.runId)} />}
     </Stack>
   );

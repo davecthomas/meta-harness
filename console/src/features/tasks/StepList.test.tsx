@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { beforeEach, expect, test } from "vitest";
-import type { MhEvent, TaskStanding } from "../../api";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { MhEvent, PullChecks, TaskStanding } from "../../api";
 import { theme } from "../../theme";
 import { TaskPath } from "./TaskPath";
 import { steps } from "./path";
@@ -36,15 +36,16 @@ const RETRIED = (): MhEvent[] => [
   ev("pull_request_checks", { state: "pending", failed: [] }, 1),
 ];
 
-function show(events: MhEvent[], standing?: TaskStanding | null, ended?: boolean) {
+function show(events: MhEvent[], standing?: TaskStanding | null, ended?: boolean, checks?: PullChecks) {
   render(
     <MantineProvider theme={theme}>
-      <TaskPath events={events} standing={standing} ended={ended} onOpenRun={() => undefined} onOpenReviews={() => undefined} />
+      <TaskPath taskId="t" checks={checks} events={events} standing={standing} ended={ended} onOpenRun={() => undefined} onOpenReviews={() => undefined} />
     </MantineProvider>,
   );
 }
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
 
 // The standing sentence, drawn across the summary and the step list, passed to saysOnce: how many times it shows.
 function standingOnce(): number {
@@ -154,4 +155,43 @@ test("with two tries, the second try's steps are 2.1, 2.2 and the first try's ar
   fireEvent.click(within(list).getByTestId("try-1"));
   expect(numbersIn(list).slice(0, 2)).toEqual(["1.1.", "1.2."]);
   expect(numbersIn(list).at(-1)).toMatch(/^2\.\d+\.$/);
+});
+
+// How a commit's checks stand: one workflow, whose one job passed unless it says otherwise.
+const commit = (sha: string, more: Partial<PullChecks["checks"][number]> = {}): PullChecks => ({
+  repo: "o/r", number: 873, sha, of: "pull_request", state: more.status ? "pending" : more.ended === "failed" ? "failed" : "passed", passed: 0, failed: [], total: 1, usual_seconds: null,
+  checks: [{ name: "audit", status: "completed", ended: "passed", started_at: "2026-12-01T19:50:00Z", completed_at: "2026-12-01T19:51:00Z", seconds: 60, usual_seconds: null, url: "https://github.com/o/r/runs/audit", ...more }],
+  flows: [{ name: "supply chain", path: "audit.yml", jobs: [{ id: "audit", needs: [], checks: ["audit"] }] }],
+});
+
+test("a checks step opened in the list draws its commit's workflows, read only then, and the one that waits draws the page's", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    return new Response(JSON.stringify(commit("c1", { ended: "failed" })), { status: 200 });
+  });
+  const events = [
+    ev("pull_request_opened", { pr_url: "https://github.com/o/r/pull/873", files: ["a"] }),
+    ev("pull_request_checks", { state: "failed", failed: ["audit"], head_sha: "c1" }, 600),
+    ...run(3, "fix", "fix", 90),
+  ];
+  show(events, null, false, commit("c2", { status: "in_progress", ended: null, seconds: null }));
+  const path = steps(events);
+  const line = (title: string) => screen.getByTestId(`list-step-${path.find((s) => s.title === title)!.key}`);
+  expect(asked).toEqual([]);
+
+  fireEvent.click(line("Checks failed"));
+  const failed = await within(screen.getByTestId("list-opened")).findByTestId("check-flows");
+  expect(asked).toEqual(["/v1/pulls/t/checks?sha=c1"]);
+  expect(within(failed).getByTestId("checks-together").textContent).toBe("These ran at the same time. None waited on another.");
+  expect(within(failed).getByTestId("flow-open-audit.yml")).toBeTruthy();
+
+  fireEvent.click(line("Waiting for the pull request's checks"));
+  const waiting = within(screen.getByTestId("list-opened")).getByTestId("check-flows");
+  expect(within(waiting).getByTestId("checks-together").textContent).toContain("The review starts when every one has passed.");
+  expect(within(waiting).getByTestId("flow-audit").textContent).toContain("so far");
+  // A step that is no round of checks draws none.
+  fireEvent.click(line("Pull request #873 opened"));
+  expect(within(screen.getByTestId("list-opened")).queryByTestId("check-flows")).toBeNull();
+  expect(asked).toHaveLength(1);
 });

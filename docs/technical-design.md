@@ -4534,10 +4534,11 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   failures with `base_failures.state_with`. Its `state` is `stopped` when no check failed and one stopped. It lists
   `stopped` apart from `failed`, and says `failed` at once for a failure of the change, while other checks still
   run. It takes an optional `sha`: a commit the task's own `pull_request_checks` events name, or its merge
-  commit. Any other is refused (`inbound.Refused`), and none reads the newest commit. A checks box on the task's
-  path opens the Checks tab on its event's `head_sha` (`?tab=checks&sha=`), and the tab says when that commit is
-  not the answer's `newest`. It keeps `conclusion` only for console pages loaded before the change. `tests/test_check_endings.py` fails a
-  file in `console/src` that reads a conclusion.
+  commit. Any other is refused (`inbound.Refused`), and none reads the newest commit. The Timeline reads each checks
+  step's commit this way and draws its workflows in the step (Checks on the path). The Checks tab is the table of one
+  commit's checks. A checks step opens it on the step's own commit (`?tab=checks&sha=`), and the tab says when that
+  commit is not the answer's `newest`. The route keeps `conclusion` only for console pages loaded before the change.
+  `tests/test_check_endings.py` fails a file in `console/src` that reads a conclusion.
 - **A check that stopped:** only a failed check counts against a change, in `base_failures` and in the base's health
   before a merge. A stop is no failure of the base's code. Base repair asks `of_check` about it, as the wait before a
   review does (the table in Review loop). A stop GitHub says a newer run replaced is left to that run when it is on
@@ -6652,6 +6653,13 @@ same search ("find goals about exports"), since the route's spoken entry takes `
   "A newer commit's checks took over". A send-back for review reads "Sent back for its review" when a review
   followed, and "Sent back for its checks" when none did. The card's summary heads a stopped review loop's failure
   box (`TaskFailure.tsx`).
+- **Checks on the path:** each checks step draws the workflows of its own commit, with the jobs in the order they wait
+  (`tasks/CheckFlow.tsx`), on a pull request's commit and on the merge commit. Both views draw the same picture, and on
+  a narrow screen the jobs run down the page. The Steps view reads a commit when its step is opened. The code host
+  keeps only how a commit's checks stand now, so of two steps on one commit the newest draws it (`path.ts`
+  `pictured`). An open wait draws the commit it waits on, read every few seconds. An ended step's commit is read again
+  when the task records a step, and every few seconds while one of its checks still runs. A commit that can't be read
+  leaves the step's plain card. "Checks started again" and a stop that ends the review loop are plain cards too.
 - **Planning task:** its steps show what the run did: reading the repository, each task it drafted, the summary and
   gaps. Then come the planner's sizing, writing pass and saved plan, whose events name the planning task. Its board
   has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).

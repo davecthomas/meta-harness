@@ -465,6 +465,7 @@ export function TaskPage() {
         </>
       ) : tab === "timeline" ? (
         <TaskPath
+          taskId={task.id}
           waits={{ title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts), parked: task.standing?.over ? "" : sayServed(task.standing?.said) }}
           standing={task.standing}
           ended={task.ended}
@@ -477,12 +478,12 @@ export function TaskPage() {
           onOpenRun={(run) => setParams({ tab: "terminal", run })}
           onOpenReviews={(round) => setParams(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" })}
           onOpenTab={(next, sha) => setParams(sha ? { tab: next, sha } : { tab: next })}
-          onShowRow={(name) => {
+          onShowRow={(name, sha) => {
             // The tab control sets this before it changes the address. Without it, that change scrolls the
             // tabs to the top after this row, and the row is not where you land.
             pickedHere.current = true;
             setShowRow(name);
-            setParams({ tab: "checks" });
+            setParams(sha ? { tab: "checks", sha } : { tab: "checks" });
           }}
           onPickRun={(run) => void fresh(api.runEvents(run)).then((found) => setEvents((current) => merge(current, found)), () => undefined)}
         />

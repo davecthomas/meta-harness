@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { MhEvent, PullChecks } from "../../api";
+import type { MhEvent, PullCheck, PullChecks } from "../../api";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { About, EDGES, TaskPath } from "./TaskPath";
 import { steps } from "./path";
@@ -32,7 +33,7 @@ const EVENTS = [
 ];
 
 function show(more: Partial<Parameters<typeof TaskPath>[0]> = {}, scheme: "light" | "dark" = "light") {
-  const props = { events: EVENTS, onOpenRun: vi.fn(), onOpenReviews: vi.fn(), onPickRun: vi.fn(), ...more };
+  const props = { taskId: "t", events: EVENTS, onOpenRun: vi.fn(), onOpenReviews: vi.fn(), onPickRun: vi.fn(), ...more };
   render(
     <MantineProvider theme={theme} forceColorScheme={scheme}>
       <TaskPath {...props} />
@@ -101,7 +102,10 @@ test("the path's cost is the task's spend total when the page gives it one", () 
   expect(screen.getByTestId("path-totals").textContent).toContain("$12.34");
 });
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 // These tests are of the Diagram view; the Steps list has its own (StepList.test.tsx).
 beforeEach(() => localStorage.setItem("mh:task-steps-view", "diagram"));
 
@@ -253,6 +257,7 @@ test("a left edge keeps its tone color after one box is picked and then another"
 
 test("a failed checks box opens the Checks tab on the commit its event names", () => {
   const onOpenTab = vi.fn();
+  serve({});
   show({
     onOpenTab,
     events: [
@@ -268,6 +273,146 @@ test("a failed checks box opens the Checks tab on the commit its event names", (
   expect(onOpenTab).toHaveBeenLastCalledWith("checks", "8cc573e5bbbb");
 });
 
+// How the commits of a task's checks stand, as GET /v1/pulls/{task_id}/checks?sha= serves each. Any other is refused.
+// It gives back every address asked for.
+function serve(commits: Record<string, PullChecks>): string[] {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    asked.push(url);
+    const found = commits[new URL(url, "http://muxxy").searchParams.get("sha") ?? ""];
+    return new Response(JSON.stringify(found ?? { detail: "not a commit this task's checks ran on" }), { status: found ? 200 : 400 });
+  });
+  return asked;
+}
+
+const job = (name: string, more: Partial<PullCheck> = {}): PullCheck => ({
+  name, status: "completed", ended: "passed", started_at: "2026-11-11T18:00:00Z", completed_at: "2026-11-11T18:01:00Z", seconds: 60, usual_seconds: 60, url: `https://github.com/o/r/runs/${name}`, ...more,
+});
+// A commit with two workflows: "control plane", whose browser job waits for its tests, and "lint", with one job.
+const commit = (sha: string, more: { tests?: Partial<PullCheck>; browser?: Partial<PullCheck> } = {}): PullChecks => ({
+  repo: "o/r", number: 9, sha, of: "pull_request", state: "passed", passed: 3, failed: [], total: 3, usual_seconds: 60,
+  checks: [job("tests", more.tests), job("browser", more.browser), job("lint")],
+  flows: [
+    { name: "control plane", path: "ci.yml", jobs: [{ id: "tests", needs: [], checks: ["tests"] }, { id: "browser", needs: ["tests"], checks: ["browser"] }] },
+    { name: "lint", path: "lint.yml", jobs: [{ id: "lint", needs: [], checks: ["lint"] }] },
+  ],
+});
+const FAILED = { ...commit("c1", { browser: { ended: "failed" } }), state: "failed" as const, passed: 2, failed: ["browser"] };
+const MERGE = { ...commit("m1"), of: "merge" as const };
+// A finished task: its first commit's checks failed, a fix run's commit passed, and so did the merge commit.
+const FINISHED = () => [
+  ev("task_created", 0, { status: "queued" }),
+  ev("pull_request_opened", 1, { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
+  ev("pull_request_checks", 4, { state: "failed", failed: ["browser"], head_sha: "c1" }),
+  ev("run_prompt", 4, { kind: "fix" }, "t:run-2"),
+  ev("attempt_finished", 6, { attempt: 2, tier: "fix", decision: "finished", spent_usd: "0.2" }, "t:run-2"),
+  ev("pull_request_checks", 9, { state: "passed", failed: [], head_sha: "c2" }),
+  ev("pull_request_merged", 10, { pr_url: "https://github.com/o/r/pull/9", merge_sha: "m1" }),
+  ev("merge_checks", 15, { state: "passed", failed: [], merge_sha: "m1" }),
+  ev("task_status_changed", 15, { from: "running", to: "closed", reason: "merged" }),
+];
+// The card of the step with this title.
+const cardOf = (title: string) => screen.getByText(title).closest<HTMLElement>("[data-testid^='step-p']")!;
+const stages = () => screen.getByTestId("path-columns").style.gridTemplateColumns.split(" ").map((w) => Number.parseInt(w, 10));
+// A stage one job wide, and one two jobs wide.
+const [CARD, ONE, TWO] = [184, 330, 594];
+
+test("a finished task draws each commit's workflows in its own checks step, each read once by its commit", async () => {
+  const asked = serve({ c1: FAILED, c2: commit("c2"), m1: MERGE });
+  show({ events: FINISHED(), ended: true });
+  await screen.findAllByTestId("check-flows");
+  expect(asked.sort()).toEqual(["/v1/pulls/t/checks?sha=c1", "/v1/pulls/t/checks?sha=c2", "/v1/pulls/t/checks?sha=m1"]);
+  expect(screen.getAllByTestId("check-flows")).toHaveLength(3);
+
+  // The failed round keeps its card's words, and its failed workflow starts open.
+  const failed = cardOf("Checks failed");
+  expect(failed.style.borderLeftColor).toBe(rgb(boxBorderColors.light.red));
+  expect(failed.textContent).toContain("3 min");
+  expect(failed.textContent).not.toContain("so far");
+  expect(within(failed).queryByTestId("step-checks")).toBeNull();
+  expect(within(failed).getByTestId("step-icon").getAttribute("data-kind")).toBe("checks");
+  expect(within(failed).getByTestId("checks-together").textContent).toBe("These ran at the same time. None waited on another.");
+  expect(within(failed).getByTestId("flow-open-ci.yml").style.borderLeftColor).toBe(rgb(boxBorderColors.light.red));
+  expect(within(failed).getByTestId("flow-browser")).toBeTruthy();
+  expect(within(failed).getByTestId("flow-closed-lint.yml")).toBeTruthy();
+
+  // The other two passed, so their workflows start closed.
+  for (const title of ["Checks passed", "Merge commit's checks passed"]) {
+    const card = cardOf(title);
+    expect(card.style.borderLeftColor).toBe(rgb(boxBorderColors.light.teal));
+    expect(within(card).getByTestId("flow-closed-ci.yml").textContent).toContain("2 passed");
+    expect(within(card).queryByTestId("flow-tests")).toBeNull();
+  }
+  expect(within(cardOf("Merge commit's checks passed")).getByTestId("step-icon").getAttribute("data-kind")).toBe("merge_checks");
+  // The pull request's stage is as wide as its failed round's open workflow, the merge commit's one job wide.
+  expect(stages()).toEqual([CARD, CARD, TWO, CARD, ONE]);
+});
+
+test("a passed step's stage is one job wide, and opening a workflow on it widens the stage", async () => {
+  serve({ c2: commit("c2") });
+  show({ events: [ev("pull_request_opened", 1, { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }), ev("pull_request_checks", 9, { state: "passed", failed: [], head_sha: "c2" })], ended: true });
+  const workflow = await screen.findByTestId("flow-closed-ci.yml");
+  expect(stages()).toEqual([CARD, CARD, ONE, CARD, CARD]);
+  fireEvent.click(workflow);
+  expect(screen.getByTestId("flow-browser")).toBeTruthy();
+  expect(screen.getByTestId("flow-closed-lint.yml")).toBeTruthy();
+  expect(stages()).toEqual([CARD, CARD, TWO, CARD, CARD]);
+});
+
+test("on a narrow screen an ended checks step draws its commit's jobs down the page", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  serve({ c1: FAILED, c2: commit("c2"), m1: MERGE });
+  show({ events: FINISHED(), ended: true });
+  await screen.findAllByTestId("check-flows");
+  expect(screen.getByTestId("path-stacked")).toBeTruthy();
+  const jobs = within(cardOf("Checks failed")).getByRole("group", { name: /jobs in the order they run/ });
+  expect(jobs.getAttribute("data-stacked")).toBe("true");
+});
+
+test("an ended checks step's title says when it ran and opens the Checks tab on its commit, and a job with no log asks for its row there", async () => {
+  const onOpenTab = vi.fn();
+  const onShowRow = vi.fn();
+  serve({ c1: { ...FAILED, checks: FAILED.checks.map((c) => (c.name === "tests" ? { ...c, url: null } : c)) }, c2: commit("c2"), m1: MERGE });
+  show({ events: FINISHED(), ended: true, onOpenTab, onShowRow });
+  await screen.findAllByTestId("check-flows");
+  const title = within(cardOf("Checks failed")).getByRole("button", { name: "Checks failed" });
+  fireEvent.click(title);
+  expect(onOpenTab).toHaveBeenLastCalledWith("checks", "c1");
+  fireEvent.click(screen.getByText("Merge commit's checks passed"));
+  expect(onOpenTab).toHaveBeenLastCalledWith("checks", "m1");
+  fireEvent.click(within(cardOf("Checks failed")).getByTestId("flow-tests"));
+  expect(onShowRow).toHaveBeenLastCalledWith("tests", "c1");
+  expect(onOpenTab).toHaveBeenCalledTimes(2);
+  fireEvent.mouseEnter(title);
+  expect((await screen.findByRole("tooltip")).textContent).toMatch(/2026.* to /);
+});
+
+test("a commit that cannot be read, or has no workflows to draw, leaves its step's plain card", async () => {
+  const onOpenTab = vi.fn();
+  const asked = serve({ c2: { ...commit("c2"), flows: [] }, m1: MERGE });
+  show({ events: FINISHED(), ended: true, onOpenTab });
+  await screen.findByTestId("check-flows");
+  expect(asked).toHaveLength(3);
+  for (const title of ["Checks failed", "Checks passed"]) {
+    const card = screen.getByText(title).closest<HTMLElement>("button")!;
+    expect(card.dataset.testid).toMatch(/^step-p/);
+    expect(within(card).queryByTestId("check-flows")).toBeNull();
+  }
+  expect(stages()).toEqual([CARD, CARD, CARD, CARD, ONE]);
+  fireEvent.click(screen.getByText("Checks failed"));
+  expect(onOpenTab).toHaveBeenLastCalledWith("checks", "c1");
+});
+
+test("while an outside system holds the task, an ended step's failed check raises no alarm", async () => {
+  serve({ c1: FAILED, c2: commit("c2"), m1: MERGE });
+  show({ events: FINISHED(), system: "actions" });
+  await screen.findAllByTestId("check-flows");
+  const failed = cardOf("Checks failed");
+  expect(failed.style.borderLeftColor).toBe(rgb(boxBorderColors.light.neutral));
+  expect(within(failed).getByTestId("flow-open-ci.yml").style.borderLeftColor).not.toBe(rgb(boxBorderColors.light.red));
+  expect(within(failed).getByTestId("flow-browser").textContent).toContain("Did not pass");
+});
+
 test("the open checks step draws each workflow inside its card, and that stage is wider than the others", () => {
   const checks: PullChecks = {
     repo: "o/r", number: 12, sha: "abc", of: "pull_request", state: "pending", passed: 1, failed: [], total: 2, usual_seconds: 10,
@@ -278,8 +423,10 @@ test("the open checks step draws each workflow inside its card, and that stage i
     flows: [{ name: "control plane", path: "ci.yml", jobs: [{ id: "tests", needs: [], checks: ["tests"] }, { id: "browser", needs: ["tests"], checks: ["browser"] }] }],
   };
   const onShowRow = vi.fn();
+  const onOpenTab = vi.fn();
   show({
     onShowRow,
+    onOpenTab,
     checks,
     events: [
       ev("task_created", 0, { status: "queued" }),
@@ -300,4 +447,50 @@ test("the open checks step draws each workflow inside its card, and that stage i
   expect(Number.parseInt(columns[3], 10)).toBe(184);
   fireEvent.click(screen.getByTestId("flow-tests"));
   expect(onShowRow).not.toHaveBeenCalled();
+  // Its title opens the Checks tab on the commit the task waits on.
+  fireEvent.click(screen.getByText("Waiting for the pull request's checks"));
+  expect(onOpenTab).toHaveBeenLastCalledWith("checks");
 });
+
+test("while a commit's checks run again, the step that waits draws them and the earlier step on that commit stays plain", async () => {
+  const asked = serve({ c1: FAILED, c2: commit("c2") });
+  const again = { ...commit("c2", { browser: { status: "in_progress", ended: null, completed_at: null, seconds: null } }), state: "pending" as const };
+  show({
+    checks: again,
+    events: [
+      ev("pull_request_opened", 1, { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
+      ev("pull_request_checks", 4, { state: "failed", failed: ["browser"], head_sha: "c1" }),
+      ev("pull_request_checks", 8, { state: "stopped", failed: [], stopped: [{ name: "browser" }], head_sha: "c2" }),
+      ev("remedy_applied", 8, { situation: "checks_stopped", remedy: "start_checks", because: "browser stopped", did: "Muxxy started it again", checks: ["browser"] }),
+    ],
+  });
+  await waitFor(() => expect(screen.getAllByTestId("check-flows")).toHaveLength(2));
+  expect(asked).toEqual(["/v1/pulls/t/checks?sha=c1"]);
+  expect(within(cardOf("Checks failed")).getByTestId("check-flows")).toBeTruthy();
+  expect(within(screen.getByText("Checks stopped").closest("button")!).queryByTestId("check-flows")).toBeNull();
+  expect(within(cardOf("Checks failed")).getByTestId("checks-together").textContent).toContain("These ran");
+});
+
+test("a workflow that passes while the step still waits closes, and its stage stays as wide as its jobs", () => {
+  show({
+    checks: { ...commit("c2"), state: "pending", checks: [job("tests"), job("browser"), job("lint", { status: "in_progress", ended: null, completed_at: null, seconds: null })] },
+    events: [ev("pull_request_opened", 1, { pr_url: "https://github.com/o/r/pull/9", files: ["a"] })],
+  });
+  expect(screen.getByTestId("flow-closed-ci.yml")).toBeTruthy();
+  expect(screen.getByTestId("flow-open-lint.yml")).toBeTruthy();
+  expect(stages()).toEqual([CARD, CARD, TWO, CARD, CARD]);
+});
+
+for (const view of ["diagram", "list"] as const) {
+  test(`${view}: a check still going on a finished task's commit counts its time by the second`, async () => {
+    localStorage.setItem("mh:task-steps-view", view);
+    fakeTime("2026-11-11T18:20:00Z");
+    serve({ m1: { ...MERGE, state: "pending", checks: [job("tests"), job("lint"), job("browser", { status: "in_progress", ended: null, started_at: "2026-11-11T18:19:00Z", completed_at: null, seconds: null })] } });
+    show({ events: FINISHED().slice(-3), ended: true });
+    if (view === "list") fireEvent.click(screen.getByText(/Merge commit's checks passed/));
+    await pass(0);
+    expect(screen.getByTestId("flow-browser").textContent).toContain("1 min so far");
+    await pass(3000);
+    expect(screen.getByTestId("flow-browser").textContent).toContain("1 min 3 s so far");
+  });
+}
