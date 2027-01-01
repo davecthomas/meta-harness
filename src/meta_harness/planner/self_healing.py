@@ -212,7 +212,7 @@ def register(app: FastAPI, operator: Callable[..., str], tasks: Any) -> None:
         "/v1/sysadmin/self-healing",
         openapi_extra=spoken.route(
             spoken.Unspoken(
-                "It fills the Self-healing system card on New goal. The goal it names is one that the kind goal finds.",
+                "It fills the Self-healing system card on New goal and the Fixing row on the System health tab, whose goal the kind goal finds.",
                 never=spoken.Never.FORM,
             )
         ),

@@ -412,7 +412,7 @@ def router(
     @api.get(
         "/v1/config/{kind}/versions",
         openapi_extra=spoken.route(
-            spoken.Unspoken("It returns the whole document of each version.", never=spoken.Never.TOO_LONG)
+            spoken.Unspoken("It returns each version's whole document, with who saved it, when and their note.")
         ),
     )
     def history(kind: str, who: str = Depends(operator)) -> dict:

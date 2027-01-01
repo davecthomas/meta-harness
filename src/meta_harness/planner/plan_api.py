@@ -88,7 +88,7 @@ VERSIONS_SPOKEN = _says(
 )
 VERSION_UNSPOKEN = spoken.Unspoken(
     "It returns every task of one saved version, word for word. GET /v1/goals/{goal_id}/plan/versions says who made each version and when.",
-    never=spoken.Never.TOO_LONG,
+    answered_by="GET /v1/goals/{goal_id}/plan/versions",
 )
 LEFT_OUT_SPOKEN = _says(
     "Lists what the goal goes on without beside its issues, such as what YOLO left out of the plan.",
