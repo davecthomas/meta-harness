@@ -1,5 +1,5 @@
 """Tells systemd that this service's event loop still turns, so systemd restarts a service whose event loop stopped
-(docs/technical-design.md, "Background work").
+(docs/technical-design.md, "The watchdog").
 
 systemd ends and restarts a service that has sent no message for its unit's `WatchdogSec` (deploy/vm/units). The
 message proves only that the event loop turns. A service whose database is down still sends it, and so does one with

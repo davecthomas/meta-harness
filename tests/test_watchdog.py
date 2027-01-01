@@ -71,6 +71,19 @@ async def test_a_full_thread_pool_does_not_stop_the_message(systemd: socket.sock
         await passes.ended(telling)
 
 
+async def test_a_copy_that_does_not_lead_still_tells_systemd(
+    systemd: socket.socket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every copy of a service has an event loop of its own. A pass that waited for the lead would send nothing from
+    the copy that does not lead, as when the database is down, and systemd would end that copy every five minutes."""
+    monkeypatch.setattr(passes, "_lead", passes._Lead("a test", None))
+    telling = watchdog.start()
+    try:
+        assert await _told(systemd) == ALIVE
+    finally:
+        await passes.ended(telling)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="only Linux has abstract sockets")
 async def test_a_socket_name_that_starts_with_an_at_sign_is_an_abstract_socket(monkeypatch: pytest.MonkeyPatch) -> None:
     name = f"mh-watchdog-{uuid.uuid4().hex}"
