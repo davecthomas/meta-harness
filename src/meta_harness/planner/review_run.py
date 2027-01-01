@@ -935,7 +935,7 @@ def _change(subject: Subject, goal_id: str, named: set[str], change: Callable[[d
 
 
 def _run_to(every: list[dict], version: Any) -> list[dict]:
-    """The reviews of the run that read this version, up to its own: each run of reviews starts at round 1."""
+    """The reviews of an earlier run that read this version, up to its own: each run of reviews starts at round 1."""
     found: list[dict] = []
     for row in every:
         found = [row] if row["round"] == 1 else [*found, row]
@@ -951,7 +951,12 @@ def current(subject: Subject, goal_id: str, newest: Any = None, version: Any = N
     version now, which that line names when the review read an earlier one. version: the review of this version in
     place of the newest, with the rounds of its run before it."""
     every = rows(subject, goal_id)
-    found = subject.this_run(goal_id, every) if version is None else _run_to(every, version)
+    found = subject.this_run(goal_id, every)
+    if version is not None:
+        at = next((n for n, row in enumerate(found, start=1) if row["version"] == version), 0)
+        # The subject says which reviews its newest run holds. An earlier run is known only by its rounds, which a
+        # review asked for again changes.
+        found = found[:at] or _run_to(every, version)
     # A review canceled when its subject was edited is of the version before: it stays, as it was, until a
     # review of a later version starts, and what it found is not asked of the edited version.
     stale = version is None and not found and bool(every) and every[-1]["state"] == "canceled"

@@ -142,11 +142,16 @@ async def _reviews(
 
 async def goal_updates(source: Any, *, goal: str, task: str, which: str, most: int) -> list[dict[str, Any]]:
     """The updates written last, each said by its headline. It reads the updates saved and never writes one, so it
-    costs nothing."""
+    costs nothing. A goal named gives its saved rows, as its page does: the event of an update carries its cost, so a
+    person who reads the goal and not its spend is sent none."""
+    if goal:
+        known = await _titles(source, [goal])
+        rows = await asyncio.to_thread(updates.latest, goal, most) if goal in known else []
+        return [_update(goal, known[goal], row) for row in rows]
     found: list[dict[str, Any]] = []
     told: Counter[str] = Counter()
     page: list[dict[str, Any]] = []
-    async for page in _back(source, ("goal_update_written",), goal=goal, task=task, size=most):
+    async for page in _back(source, ("goal_update_written",), goal="", task=task, size=most):
         titles = await _titles(source, (event["payload"]["goal_id"] for event in page))
         # A goal's updates are numbered in order, so its newest rows are those its events named so far.
         told.update(event["payload"]["goal_id"] for event in page)
@@ -156,21 +161,24 @@ async def goal_updates(source: Any, *, goal: str, task: str, which: str, most: i
             for row in await asyncio.to_thread(updates.latest, goal_id, told[goal_id])
         }
         for event in page:
-            goal_id, number = event["payload"]["goal_id"], event["payload"]["number"]
-            if row := written.get((goal_id, number)):
-                found.append(
-                    {
-                        "id": f"{goal_id}:{number}",
-                        "name": said.UPDATE_NAME.format(number=number, goal=titles[goal_id]),
-                        "says": row["headline"],
-                        "at": row["created_at"],
-                        "goal_id": goal_id,
-                        "goal": titles[goal_id],
-                    }
-                )
+            goal_id = event["payload"]["goal_id"]
+            if row := written.get((goal_id, event["payload"]["number"])):
+                found.append(_update(goal_id, titles[goal_id], row))
         if len(found) >= most:
             break
     return _given(found, most, page, most)
+
+
+def _update(goal_id: str, title: str, row: dict[str, Any]) -> dict[str, Any]:
+    """One saved update of a goal."""
+    return {
+        "id": f"{goal_id}:{row['number']}",
+        "name": said.UPDATE_NAME.format(number=row["number"], goal=title),
+        "says": row["headline"],
+        "at": row["created_at"],
+        "goal_id": goal_id,
+        "goal": title,
+    }
 
 
 async def deploys(source: Any, *, goal: str, task: str, which: str, most: int) -> list[dict[str, Any]]:

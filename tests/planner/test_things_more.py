@@ -11,11 +11,13 @@ from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
 import goal_rows
+import read_only
 from meta_harness import ai, db, errors, remote, said, work
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.service import create_app as events_app
 from meta_harness.planner import (
     document_review,
+    muxxy_devs,
     plan_review,
     store,
     talk_api,
@@ -50,12 +52,12 @@ class World:
         with db.connect(autocommit=True) as conn:
             return goal_rows.insert(conn, owner or self.ana, title=title, status=status)
 
-    def look(self, kind: str, most: int = 8, **of: str) -> dict[str, Any]:
-        """What a conversation of Ana's is given of a kind."""
+    def look(self, kind: str, most: int = 8, role: str = "user", **of: str) -> dict[str, Any]:
+        """What a conversation of Ana's is given of a kind. role: hers."""
         session = talk_tools.Session(self.tasks, self.events, self.reads, zone="UTC")
 
         async def asked() -> dict[str, Any]:
-            with work.Work.as_user(self.ana).run():
+            with work.Work.as_user(self.ana, role).run():
                 return await things.look(session, kind, most=most, **of)
 
         return self.client.portal.call(asked)  # type: ignore[union-attr]
@@ -125,6 +127,16 @@ def _review(noun: str, versions: Callable[[int], Any]) -> Callable[..., None]:
         )  # fmt: skip
 
     return write
+
+
+def _edited(world: World, goal: str) -> None:
+    """Version 2 of the goal's plan, which a person made, so another run of reviews starts at it."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.plan (goal_id, version, source, created_by, summary, drafts) "
+            "VALUES (%s, 2, 'edited', %s, '', '[]')",
+            (goal, world.ana),
+        )
 
 
 def _update(world: World, goal: str, at: str, number: int = 1) -> None:
@@ -231,6 +243,19 @@ def test_an_update_is_its_saved_headline_and_reading_one_asks_no_model_and_write
     assert told["more"] is True and updates.latest(goal) == saved
 
 
+def test_a_person_who_reads_a_goal_and_not_its_spend_is_told_its_updates(world, monkeypatch):
+    """A Muxxy dev reads another dev's goal on Muxxy's own repo, and its spend stays its owner's. An update's event
+    carries what the update cost, so the event service sends them none."""
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: REPO)
+    goal = world.goal("Team", owner=read_only.person("muxxy_dev"))
+    _update(world, goal, "2026-12-30T10:00:00+00:00")
+    with work.Work.as_user(world.ana, "muxxy_dev").run():
+        assert world.events.read(0, 10, event_type="goal_update_written", goal_id=goal)["events"] == []
+    told = world.look("update", goal=goal, role="muxxy_dev")
+    assert [one["says"] for one in told["things"]] == ["Headline 1."]
+    assert world.look("update", goal=goal)["things"] == []
+
+
 @pytest.mark.parametrize(("kind", "page"), [("plan_review", plan_review), ("document_review", document_review)])
 def test_a_review_says_its_stored_rows_line_and_an_earlier_version_says_its_own(world, monkeypatch, kind, page):
     monkeypatch.setattr(document_review, "shown_chars", lambda: 1000)
@@ -247,14 +272,21 @@ def test_a_plan_review_from_before_a_persons_edit_still_says_what_it_found(world
     """A person's edit starts another run of reviews, and the Plan tab then shows none until one runs."""
     goal = world.goal("Exports")
     MAKES["plan_review"](world, goal, "2026-12-30T10:00:00+00:00", 1)
-    with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO planner.plan (goal_id, version, source, created_by, summary, drafts) "
-            "VALUES (%s, 2, 'edited', %s, '', '[]')",
-            (goal, world.ana),
-        )
+    _edited(world, goal)
     assert plan_review.current(goal) is None
     assert [one["says"] for one in world.look("plan_review", goal=goal)["things"]] == [ONE["plan_review"][1]]
+
+
+def test_a_review_asked_for_again_after_a_persons_edit_says_its_own_run_alone(world):
+    """The review keeps its one row and becomes round 2, so its run holds no round 1."""
+    goal = world.goal("Exports")
+    for number in (1, 2):
+        MAKES["plan_review"](world, goal, f"2026-12-30T1{number}:00:00+00:00", number)
+    _edited(world, goal)
+    shown = plan_review.current(goal)
+    again, earlier = world.look("plan_review", goal=goal)["things"]
+    assert again["says"] == shown["says"] and "found 2 problems" in again["says"]
+    assert "found 1 problem" in earlier["says"]
 
 
 def test_a_version_reviewed_twice_is_given_once(world):
