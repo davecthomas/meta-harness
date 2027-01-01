@@ -25,7 +25,7 @@ def fresh(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Mock:
     migrations.apply(conn)
     conn.execute(
         "TRUNCATE planner.health_setup, planner.health_permission, planner.health_problem, planner.health_sighting, "
-        "planner.health_decision, planner.health_transition, planner.health_report, planner.health_report_interval, "
+        "planner.health_decision, planner.health_transition, planner.health_report, "
         "planner.health_deploy, planner.health_owner_snapshot"
     )
     conn.execute("UPDATE planner.health_generation SET live='legacy', run_id=NULL, switched_at=NULL")
@@ -72,8 +72,7 @@ async def test_day_eight_after_the_legacy_sweep(
     assert conn.execute("SELECT scoped_key, owner FROM planner.health_permission").fetchall() == [(APP.key, "acme")]
     await setup_feed.collect(events, apps)
     # The log stream alone has enough quiet time for expiry. Only the direct check can decide this problem.
-    interval = reports.interval(2, DAY_EIGHT - 2 * rules.DAY, DAY_EIGHT - store.SETTLED)
-    report_feed._collect(reports.Events(interval), DAY_EIGHT)
+    report_feed._collect(reports.Events(), DAY_EIGHT)
     assert report_feed.coverage(conn, DAY_EIGHT)["planner"].complete
     prior = decision_store.load(conn)
     inputs = evidence.gather(conn, DAY_EIGHT, prior, {})

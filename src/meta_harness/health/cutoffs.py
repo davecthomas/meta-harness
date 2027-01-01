@@ -1,7 +1,6 @@
 """Proof of what each reader actually saw, taken in the same snapshot as the cleanup."""
 
-from datetime import UTC, datetime
-from itertools import zip_longest
+from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -13,7 +12,6 @@ from meta_harness.health import (
     decision_store,
     deploys,
     edge_collection,
-    edge_logs,
     impact_feed,
     reading,
     report_feed,
@@ -120,81 +118,6 @@ def _problems(conn: psycopg.Connection, legacy: int, reports: int, checked: date
     return ""
 
 
-def _intervals(conn: psycopg.Connection, cursor: int, checked: datetime, now: datetime) -> dict[str, int] | None:
-    """Check the retained lists themselves, even when a newer list restored a source's coverage."""
-    since = now - store.WEEK
-    sequences: dict[str, int] = {}
-    seen = 0
-    for page in health_sources.pages(conn, problem.INTERVAL, since, store.PAGE):
-        receipts = {
-            position: (source, str(process), start, end, list(map(str, ids)), incomplete, stopped, sent)
-            for position, source, process, start, end, ids, incomplete, stopped, sent in conn.execute(
-                "SELECT position, source_id, process_id, since, through, observations, incomplete, stopped, reported_at "
-                "FROM planner.health_report_interval WHERE position = ANY(%s) AND received_at <= %s",
-                ([e["position"] for e in page], checked),
-            )
-        }
-        for event in page:
-            position, source, sent = event["position"], event["source"], event["time_utc"]
-            if source not in report_feed.SOURCES:
-                continue
-            if sent > checked - reading.SETTLED and position > cursor:
-                continue
-            if position > cursor or sent > checked - reading.SETTLED or event["schema_version"] != 1:
-                return None
-            payload = event["payload"]
-            end = datetime.fromisoformat(payload["through"])
-            if end <= since:
-                continue
-            if receipts.get(position) != (
-                source,
-                payload["process_id"],
-                datetime.fromisoformat(payload["since"]),
-                end,
-                payload["observations"],
-                payload["incomplete"],
-                payload["stopped"],
-                sent,
-            ):
-                return None
-            sequences[source] = position
-            seen += 1
-    total = conn.execute(
-        "SELECT count(*) FROM planner.health_report_interval WHERE through > %s AND received_at <= %s",
-        (since, checked),
-    ).fetchone()
-    if total != (seen,) or sequences.keys() != set(report_feed.SOURCES):
-        return None
-    return sequences
-
-
-def _edge(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
-    """Reconcile the latest revision of every minute, including those of a now idle route."""
-    boundary = edge_collection.reconciled(conn, now)
-    if not boundary:
-        return None
-    published = health_sources.edge_boundary(conn, datetime.fromisoformat(boundary["checked"]))
-    if not published or boundary != published[1]:
-        return None
-    since, settled = datetime.fromisoformat(boundary["since"]), datetime.fromisoformat(boundary["settled"])
-    floor = max(since, settled - edge_logs.WEEK)
-    minute_position = 0
-    with conn.cursor(name="local_minutes") as cur:
-        cur.execute(
-            "SELECT minute, route, revision, totals FROM planner.health_edge_minute WHERE minute >= %s "
-            "ORDER BY minute, route",
-            (floor,),
-        )
-        for local, event in zip_longest(cur, health_sources.minutes(conn, floor)):
-            if not local or not event or event[0] >= published[0]:
-                return None
-            if (local[0].astimezone(UTC).isoformat(), *local[1:]) != event[1:]:
-                return None
-            if local[0] < settled:
-                minute_position = max(minute_position, event[0])
-    return dict(boundary, position=published[0], settled_minute_position=minute_position)
-
-
 def _setup(conn: psycopg.Connection, now: datetime) -> dict[str, Any] | None:
     """A receipt for a previous report cannot clear a setting that is failing again. A service's newest report
     stands until it sends another, so its age does not count."""
@@ -232,6 +155,7 @@ def check(conn: psycopg.Connection, inputs: service.Inputs, now: datetime) -> tu
         return {}, _LEGACY
     if deploy and positions.get(deploy) != deploys.EVENT:
         return {}, _DEPLOYS
+    # An earlier release's reader also took problem.INTERVAL events, so its place can still be at one.
     if revisit > reports or any(
         p and positions.get(p) not in (problem.EVENT, problem.INTERVAL) for p in (reports, revisit)
     ):
@@ -249,10 +173,7 @@ def check(conn: psycopg.Connection, inputs: service.Inputs, now: datetime) -> tu
             return {}, _DEPLOYS
         if refusal := _problems(conn, legacy, reports, checked, now):
             return {}, refusal
-        sequences = _intervals(conn, reports, checked, now)
-        if not sequences:
-            return {}, _REPORTS
-        edge = _edge(conn, now)
+        edge = edge_collection.reconciled(conn, now)
         if not edge:
             return {}, _EDGE
     impact, blocks = decision_store.owner(conn, impact_feed.SOURCE, now)
@@ -270,7 +191,7 @@ def check(conn: psycopg.Connection, inputs: service.Inputs, now: datetime) -> tu
             "reports": inputs.reader_at,
             "checked_at": checked,
             "positions": row[:4],
-            "services": {name: {"position": sequences[name], "through": span.end} for name, span in spans.items()},
+            "services": {name: {"through": span.end} for name, span in spans.items()},
             "edge": edge,
             "impact": {"at": impact, "revisions": {b["task_id"]: b["revision"] for b in blocks}},
             "checks": {f"{c.service}:{c.name}": c.last_run for c in scheduled.coverage(conn)},
