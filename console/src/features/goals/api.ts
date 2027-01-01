@@ -5,7 +5,6 @@ import { pageWith } from "../tasks/api";
 import { PAGE } from "./goalsToWaitFor";
 import { sourceQuery, type IssueSource } from "../trackers/api";
 import { refInPath } from "../trackers/refs";
-import { WRITING } from "../narratives/api";
 import { OPEN_GOAL_STATUSES, type Diagnosis, type Goal, type GoalShown, type IssueLink, type MhEvent, type Page, type Stage } from "../../api";
 import type { PlainLines } from "../../plainLines";
 import type { Served } from "../../said";
@@ -1079,12 +1078,10 @@ export const goalsApi = {
   // status and when its issues' states were read from GitHub.
   // A goal's What's left: its follow-ups and the issues it left, read from Muxxy's records on every read, and the
   // planner's suggestions. write: the planner writes the suggestions now if it has not (an ended goal, or one the
-  // operator asked for); a running goal's page shows what is stored. A writing ends with next_steps_written, and a
-  // follow-up filed or added to with follow_ups_filed or follow_ups_added: each a change of the goal. A writing
-  // that fails sends no event. paced: suggestions are being written (beingWritten, narratives/api.ts), so read on a
-  // pace.
-  nextSteps: (id: string, write: boolean, paced = false) =>
-    read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id, every: paced ? WRITING : undefined }),
+  // operator asked for); a running goal's page shows what is stored. A writing ends with next_steps_written, one that
+  // fails too, and a follow-up filed or added to with follow_ups_filed or follow_ups_added: each a change of the goal.
+  nextSteps: (id: string, write: boolean) =>
+    read<NextStepsRead>(`/v1/goals/${id}/next-steps${write ? "" : "?write=false"}`, { on: ["goal"], goal: id }),
   // Starts one goal from items of a goal's What's left (planner/start_items.py), each by its key: a suggestion's
   // id, or an issue's ref. stop: the stage the goal stops after. "plan" is "Plan it first", so the goal stops once
   // its plan is approved, until Build this plan; its plan then waits for the operator, or approves itself. "build"

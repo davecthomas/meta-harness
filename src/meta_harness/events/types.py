@@ -1492,7 +1492,8 @@ REGISTRY: list[EventType] = [
         ),
     ),
     # The planner wrote a narrative summary for one reader (planner/narratives.py): of a goal (scope is its id)
-    # or of all running goals (scope "overview"), with the one model call's cost.
+    # or of all running goals (scope "overview"), with the one model call's cost. A writing that fails records it too,
+    # with what its calls cost: it tells a page to read again, and the read says whether there is a narrative.
     EventType(
         "narrative_written",
         1,
@@ -1507,7 +1508,8 @@ REGISTRY: list[EventType] = [
             ["scope", "persona", "digest", "model", "usd_cost"],
         ),
     ),
-    # The planner wrote a goal's next steps (planner/next_steps.py): how many, with the one model call's cost.
+    # The planner wrote a goal's next steps (planner/next_steps.py): how many, with the one model call's cost. A writing
+    # that fails records it too, with no steps, as a narrative's does.
     EventType(
         "next_steps_written",
         1,

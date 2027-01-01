@@ -5,7 +5,6 @@ import { MemoryRouter } from "react-router-dom";
 import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
 import { changed } from "../../data";
-import { WRITING_MS } from "./api";
 import { Narrative } from "./Narrative";
 
 afterEach(() => {
@@ -123,53 +122,37 @@ function writing(...answers: unknown[]) {
   return () => reads;
 }
 
-test("the store reads a narrative on its pace while it is being written, and stops once it is there", async () => {
-  // Only the test moves the clock, so each read takes the next answer.
+// What `narrative_written` tells the page, which the planner records however a writing ends: a report about the goal.
+const writingEnded = () => act(() => changed({ kinds: ["report"], goal: "g-1" }));
+
+test("a narrative being written is read again only once its writing ends, and then shows", async () => {
+  // Only the test moves the clock.
   fakeTime();
   const reads = writing(
-    read("product", "", { writing: true, written_at: null }),
     read("product", "", { writing: true, written_at: null }),
     read("product", "Users can now export their data.", { writing: false }),
   );
 
   expect((await screen.findByTestId("narrative-writing")).textContent).toContain("AI is writing it");
   expect(screen.queryByText(/No goal is running/)).toBeNull();
+  await pass(10 * 60_000);
   expect(reads()).toBe(1);
-  await pass(WRITING_MS);
+
+  await writingEnded();
   expect(reads()).toBe(2);
-  expect(screen.getByTestId("narrative-writing")).toBeTruthy();
-  await pass(WRITING_MS);
-  expect(reads()).toBe(3);
   expect(screen.getByTestId("narrative-text").textContent).toBe("Users can now export their data.");
   expect(screen.queryByTestId("narrative-writing")).toBeNull();
-  // Written: no more reads on a pace.
-  await pass(WRITING_MS * 10);
-  expect(reads()).toBe(3);
 });
 
-test("with no narrative stored, a write that failed says why in place of the spinner, and no read starts another write on a pace", async () => {
-  fakeTime();
+test("with no narrative stored, a write that failed says why in place of the spinner", async () => {
   const reads = writing(read("product", "", { writing: true, written_at: null }), new Error("it couldn't be written just now. Open this again in a minute"));
   await screen.findByTestId("narrative-writing");
-  await pass(WRITING_MS);
+
+  await writingEnded();
 
   expect((await screen.findByRole("alert")).textContent).toContain("Open this again in a minute");
   expect(screen.queryByTestId("narrative-writing")).toBeNull();
-  // A read on the pace would ask for a new write, a model call: the store's own read again, later, is the only one.
-  const told = reads();
-  await pass(WRITING_MS * 10);
-  expect(reads()).toBe(told);
-});
-
-test("a narrative written shows as soon as the planner says so", async () => {
-  const reads = writing(read("product", "", { writing: true, written_at: null }), read("product", "Users can now export their data.", { writing: false }));
-  await screen.findByTestId("narrative-writing");
-
-  // narrative_written is a report about the goal.
-  await act(() => changed({ kinds: ["report"], goal: "g-1" }));
-
-  expect(screen.getByTestId("narrative-text").textContent).toBe("Users can now export their data.");
-  expect(reads()).toBe(2);
+  expect(reads()).toBeGreaterThan(1);
 });
 
 test("a change to another goal's work leaves the narrative alone", async () => {

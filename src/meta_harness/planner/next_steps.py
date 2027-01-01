@@ -17,10 +17,10 @@ product: what only a look at the result would show is not something it can sugge
 
 One call to a model of low cost writes them, and its words go through the writing pass. They are kept with
 the digest of their facts and read from storage until those change: a follow-up filed or added to, or an issue the
-goal left, writes them again. A read never waits for the model: it
-answers with what is stored and `writing: true`, and the page reads again. `?write=false` reads what is
-stored and writes nothing: a running goal's page asks that way until the operator asks for suggestions, so an
-ended goal gets them by itself and a running one only when asked.
+goal left, writes them again. A read never waits for the model: it answers with what is stored and `writing: true`, and
+the page reads again once the writing ends. `?write=false` reads what is stored and writes nothing: a running goal's
+page asks that way until the operator asks for suggestions, so an ended goal gets them by itself and a running one only
+when asked.
 
 Every read, `?write=false` too, also answers with what Muxxy's records say is left, which needs no model: the
 goal's follow-ups and, on an ended goal, the issues it left open (whats_left.py), and what planning a goal started
@@ -34,8 +34,8 @@ one is here: its repos, tracker and settings (`fields_for`), and a budget. A goa
 shows that goal, and still shows once the steps are written again without it (started_items.py).
 
 Settings and spend are the narratives' (the planning configuration's `narratives`): whether they are written,
-the model, the token limit, and `max_usd` a day, which the two share. Each writing is a `next_steps_written`
-event with what it cost.
+the model, the token limit, and `max_usd` a day, which the two share. Each writing ends with a `next_steps_written`
+event with what it cost, whether or not it gave steps: the event tells the page to read again, and the read says which.
 """
 
 import asyncio
@@ -327,31 +327,44 @@ class NextSteps:
     async def _write(
         self, goal_id: str, digest: str, prompt: prompts.Prompt, repos: list[str], told: prompts.Prompt
     ) -> None:
-        """Writes the steps and stores them. repos: the goal's, the only ones a step may name."""
-        try:
-            steps, model, cost = await self.writer(told, prompt)
-            steps = [
-                {**step, "repos": goal_repos.among(repos, step.get("repos") or []), "id": step_id(step["statement"])}
-                for step in steps
-            ]
-            replaced = await asyncio.to_thread(_save, goal_id, digest, steps, model, cost)
-            self.events.emit(
-                "next_steps_written",
-                {"goal_id": goal_id, "digest": digest, "steps": len(steps), "model": model, "usd_cost": cost},
-                actor="planner",
-                tags={"goal_id": goal_id},
-                event_id=stable_event_id("next_steps_written", goal_id, digest, since=replaced),
-            )
-        except outbound.Blocked as err:
-            log.warning("the next steps of goal %s were left out: %s", goal_id, err, extra={"problem": "work"})
-            self._failed.keep(goal_id, digest, "what I wrote didn't come out in plain words, so I left it out")
-        except Exception as err:  # noqa: BLE001 - nobody awaits this task, so whatever fails is said to the next read
-            # Most often the model call failed.
-            log.warning(
-                "the next steps of goal %s could not be written: %s", goal_id, err, extra={"problem": "outside"}
-            )
-            # The error is in the log; a person reads what happened and what to do.
-            self._failed.keep(goal_id, digest, "they couldn't be written just now. Open this again in a minute")
+        """Writes the steps and stores them. repos: the goal's, the only ones a step may name. One that fails is
+        recorded too, as a narrative's is (narratives.Narratives._write)."""
+        with spend.counted() as tries:
+            try:
+                steps, model, cost = await self.writer(told, prompt)
+                steps = [
+                    {
+                        **step,
+                        "repos": goal_repos.among(repos, step.get("repos") or []),
+                        "id": step_id(step["statement"]),
+                    }
+                    for step in steps
+                ]
+                replaced = await asyncio.to_thread(_save, goal_id, digest, steps, model, cost)
+                self.events.emit(
+                    "next_steps_written",
+                    {"goal_id": goal_id, "digest": digest, "steps": len(steps), "model": model, "usd_cost": cost},
+                    actor="planner",
+                    tags={"goal_id": goal_id},
+                    event_id=stable_event_id("next_steps_written", goal_id, digest, since=replaced),
+                )
+                return
+            except outbound.Blocked as err:
+                log.warning("the next steps of goal %s were left out: %s", goal_id, err, extra={"problem": "work"})
+                self._failed.keep(goal_id, digest, "what I wrote didn't come out in plain words, so I left it out")
+            except Exception as err:  # noqa: BLE001 - nobody awaits this task: whatever fails is said to the next read
+                # Most often the model call failed.
+                log.warning(
+                    "the next steps of goal %s could not be written: %s", goal_id, err, extra={"problem": "outside"}
+                )
+                # The error is in the log; a person reads what happened and what to do.
+                self._failed.keep(goal_id, digest, "they couldn't be written just now. Open this again in a minute")
+        self.events.emit(
+            "next_steps_written",
+            {"goal_id": goal_id, "digest": digest, "steps": 0, **narratives.tried(tries)},
+            actor="planner",
+            tags={"goal_id": goal_id},
+        )
 
     def _shown(
         self, kept: dict[str, Any] | None, begun: list[dict[str, Any]], items: dict[str, Started], goal: dict
