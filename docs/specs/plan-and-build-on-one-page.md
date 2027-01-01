@@ -52,6 +52,10 @@ page needs every run, from the moment the first one starts. The records already 
 A run that wrote a suggested fix (`suggestions.py`) saves its version only when the fix is applied. It counts from
 then.
 
+A waiting plan that takes in an issue its tasks wait on adds that issue to its version's `issues`
+(`plan_waits.py`). Its run then counts as given the issue. So a run given one issue can become a run given several,
+and a link to one issue's page names the issue.
+
 Each run is followed by the review of the plan it wrote, from `planner.plan_review`. That table keeps the newest
 review of each version. An older review of the same version is not shown.
 
@@ -69,7 +73,8 @@ change.
   already has the issue's ref, such as one that failed before someone pressed Plan again. The route reads every task
   of the goal to find it, so `tests/planner/test_membership_readers.py` names it as a reader of history.
 - `runs`: each run's `task_id`, `kind` (`plan` or `plan_review`), `version`, `started_at`, `ended_at`, and the issues
-  it was `given` and has `created`, each with its title and build.
+  it was `given` and has `created`, each with its title and build. `started_at` is when the run's task was made, so
+  it counts the time in the queue. `version` is null while the run writes.
 - `left`: null, or one sentence that says why the goal no longer has the issue. It is the plan's reason for an issue
   the plan left out. For any other it is the panel's sentence now: "This issue is no longer in this goal."
 
@@ -171,8 +176,8 @@ A new file, `console/src/features/tasks/lanes.ts`, turns the runs and the events
 - **A new lane opens when the work changes hands.** An issue planned again after a build gets a second Planner's lane
   at the bottom, then a second Builder's. Time always runs down the page.
 - **One build may fill several Builder's lanes.** A build that is made over keeps its id (`renew` and `reopen` in
-  `src/meta_harness/tasks/store.py`). So `lanes.ts` cuts that one task's events at the start of each later planning
-  run, and each Builder's lane holds the events between two cuts.
+  `src/meta_harness/tasks/store.py`). So `lanes.ts` cuts that one task's steps at the start of each later planning
+  run, and each Builder's lane holds the steps between two cuts.
 - **The Builder's lane opens when the build is queued**, since its first column is Waiting.
 - **The header** has the worker's name and icon, where it stands, its time and its cost. The time and the cost are
   those of the lane's own steps (`totals()` in `path.ts`). It is a button that folds the lane. The Planner has the
