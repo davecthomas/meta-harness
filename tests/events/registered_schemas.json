@@ -4412,6 +4412,18 @@
     ],
     "additionalProperties": true
   },
+  "health_evidence_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "feed": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "feed"
+    ],
+    "type": "object"
+  },
   "health_problem_checked v1": {
     "additionalProperties": true,
     "properties": {
