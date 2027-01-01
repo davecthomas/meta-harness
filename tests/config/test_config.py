@@ -1214,13 +1214,13 @@ def test_only_a_sysadmin_can_apply_a_choice_from_the_panel(expiring, as_planner)
     body = {"replacements": {SEARCH: NEXT_SEARCH}}
     assert as_planner.post(REPLACE, json=body, headers=_as("user")).status_code == 403
     assert as_planner.post(REPLACE, json=body, headers=_as("muxxy_dev")).status_code == 403
-    # The draft route is the sysadmin's too, and so is the page's state: its warnings count other people's keys.
+    # The draft route is the sysadmin's too.
     draft = {"document": as_planner.get(MODELS, headers=_as("admin")).json()["document"]}
     assert as_planner.post(DRAFT, json=draft, headers=_as("user")).status_code == 403
     assert as_planner.post(DRAFT, json=draft, headers=_as("muxxy_dev")).status_code == 403
     assert as_planner.post(DRAFT, json=draft, headers=_as("admin")).status_code == 200
-    assert as_planner.get(PAGE, headers=_as("user")).json()["state"] is None
-    assert as_planner.get(PAGE, headers=_as("muxxy_dev")).json()["state"] is None
+    # A reader is served the page's state too, so the page draws for them.
+    assert as_planner.get(PAGE, headers=_as("muxxy_dev")).json()["state"]["places"]
     assert as_planner.get(PAGE, headers=_as("admin")).json()["state"]["places"]
     result = as_planner.post(REPLACE, json=body, headers=_as("admin"))
     assert result.status_code == 200, result.text
@@ -1379,6 +1379,30 @@ def test_replace_everywhere_changes_each_job_tier_and_classifier_in_one_version(
     # The planner is told once, with what was replaced, the saved version and who did it.
     ((swaps, version, who),) = page.replaced
     assert (swaps, version["version"], who) == ({OPUS: NEXT_OPUS}, 3, "op@example.com")
+
+
+def test_a_reader_gets_the_pages_state_without_the_warnings_that_count_other_peoples_keys() -> None:
+    caller = inbound.identify({"svc-key": "edge"}, always_a_user=True)
+
+    async def operator(who: inbound.Caller = Depends(caller)) -> str:
+        return who.actor
+
+    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
+    app.state.pool = db.pool()
+    holders = {frozenset({"anthropic"}): 1}
+    app.include_router(config_api.router(lambda: app.state.pool, operator, Events(), key_sets=lambda: holders))
+    try:
+        with TestClient(app) as asking:
+            document = asking.get(MODELS, headers=_as("admin")).json()["document"]
+            document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]
+            assert asking.put(MODELS, json={"document": document}, headers=_as("admin")).status_code == 200
+
+            (warning,) = asking.get(PAGE, headers=_as("admin")).json()["state"]["warnings"]
+            assert (warning["at"], warning["says"]) == ("job:pr_review", NO_REVIEWS)
+            reader = asking.get(PAGE, headers=_as("muxxy_dev")).json()["state"]
+            assert reader["places"] and reader["warnings"] == []
+    finally:
+        app.state.pool.close()
 
 
 def test_replace_all_sends_the_states_own_map_and_leaves_out_a_model_that_costs_more(page) -> None:

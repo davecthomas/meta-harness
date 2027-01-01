@@ -156,10 +156,13 @@ def router(
             on_change(kind, saved["document"])
 
     def models_state(document: dict[str, Any], current: catalog.Catalog | None) -> dict[str, Any]:
-        """The AI models page's state for a version, saved or draft, checked as a save of it now would be."""
+        """The AI models page's state for a version, saved or draft, checked as a save of it now would be. Its
+        warnings count the keys other people hold, so only someone who may change the AI models gets them: a reader
+        gets the same state with no warnings, and the page draws for them too."""
         others = {name: store.active_document(name)[1] for name in KINDS if name != "ai_models"}
         before = ai_models.Snapshot(store.active_document("ai_models")[1], current)
-        return ai_models.state(document, others, current, key_sets() if key_sets else {}, before)
+        holders = key_sets() if key_sets and owners.changes_area("ai_models") else {}
+        return ai_models.state(document, others, current, holders, before)
 
     # Who reads and changes each kind is the access table's (access_levels.py): every service's app holds each route
     # to it by its path (auth.held_to_table). Every user reads most kinds and only a sysadmin changes one. This list
@@ -327,8 +330,8 @@ def router(
         ),
     )
     def every_model(who: str = Depends(operator)) -> dict:
-        """Every model Muxxy uses, by job, as the services read them now, and for whoever may change them the page's
-        state for the saved version (ai_models.state). `state` is null for a reader who may not: its warnings count
+        """Every model Muxxy uses, by job, as the services read them now, and the page's state for the saved version
+        (ai_models.state). A reader who may not change the AI models gets the state with no warnings, which count
         the keys other people hold. The fields beside it are the ones a page opened before the deploy reads, and a
         later pull request removes them."""
         version, document = store.active_document("ai_models")
@@ -337,7 +340,7 @@ def router(
             **ai_models.page(current),
             "to_replace": replacements.to_replace(document, current),
             "version": version,
-            "state": models_state(document, current) if owners.changes_area("ai_models") else None,
+            "state": models_state(document, current),
         }
 
     @api.post(
