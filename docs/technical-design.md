@@ -5857,7 +5857,7 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   The reporter keeps the final attempt number separate from the ID. A task ID in a message alone cannot
   establish that the operation blocked that task.
   `health/scheduled.py` records each check's deadline, result and failure count outside the event stream.
-  It covers event delivery, missing announcements, tracker sign-ins and security alerts. A missed check
+  It covers event delivery, tracker sign-ins and security alerts. A missed check
   supplies no result. Removing a tracker ends its schedule without erasing past runs.
   `tasks/health_impact.py` records when a fault blocks a task and when work can resume. Only services can
   read `GET /v1/tasks/health-impact`. The read includes blocked tasks even when no report identifies the fault.
