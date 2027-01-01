@@ -4,8 +4,9 @@ The sysadmin sets a default, and each user may override it for their own work:
 
 - how the planner writes to them: its tone and how much technical detail it shares;
 - the spend limit of a task of each size, and of planning, never above the sysadmin's own value;
-- which models run each kind of task (a routing tier's candidates, in the order they are tried), picked from
-  the candidates the sysadmin's tiers already name;
+- the model that runs each kind of task first (a routing tier's first candidate), picked from the models the
+  sysadmin's tiers already name. The sysadmin's list for the tier follows it, so a pick never leaves a task with
+  nothing to run;
 - a repo's own settings: the checks to run and the check that says a change is deployed (planner/repos.py).
 
 A user's overrides are part of their settings (`planner.user_settings`, under `overrides`). The work a setting
@@ -14,7 +15,8 @@ is read for belongs to someone: the owner of the goal being worked on, or the co
 have none, or when the work is the deployment's own.
 
 A user's limit above the sysadmin's is refused when they save it (`check`), and is held to the sysadmin's when
-read, since the sysadmin may lower a value after a user saved theirs.
+read, since the sysadmin may lower a value after a user saved theirs. A limit they saved before and left alone never
+stops a save of something else: `check` judges a limit only when they changed it.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from meta_harness import db, display, user_keys
+from meta_harness.config import ai_models
 from meta_harness.planner import settings
 
 SIZES = ("small", "medium", "large")
@@ -119,36 +122,123 @@ def tier_models(tiers_document: dict[str, Any]) -> dict[str, list[str]]:
 
 
 def allowed_models(tiers_document: dict[str, Any]) -> list[str]:
-    """The candidates a user may pick from: every one the sysadmin's tiers name, each once, in their order."""
+    """Every candidate the sysadmin's tiers name, each once, in their order: what a Settings page opened before the
+    menus still reads (`models` in GET /v1/me/defaults)."""
     return list(dict.fromkeys(m for models in tier_models(tiers_document).values() for m in models))
 
 
-def tiers(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The routing tiers as they apply to this user's work: the sysadmin's, with the user's own candidates for
-    a tier where they picked any. A candidate the sysadmin's tiers no longer name is left out, and a tier left
-    with none keeps the sysadmin's."""
+def models_by_tier(tiers_document: dict[str, Any]) -> dict[str, list[str]]:
+    """Each routing tier's models as <engine>:<model>, in the order tried, each once, by the tier's name: a model as
+    a person picks it, with no harness profile."""
+    return {
+        name: list(dict.fromkeys(model for model in (ai_models.split(pair)[1] for pair in pairs) if model))
+        for name, pairs in tier_models(tiers_document).items()
+    }
+
+
+def picks(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) -> dict[str, str]:
+    """The model this user picked for each kind of task, as <engine>:<model>, by the tier's name: the one place a
+    saved pick is read. A tier with no pick is left out, and Muxxy's choice runs it.
+
+    A pick is saved as a list of one model. A list of one harness pair, as the checkboxes before the menus saved it,
+    is that pair's model. A longer list is no pick: those checkboxes started with the sysadmin's models ticked, so
+    its first model may not be one the person chose. A pick the tiers no longer name is no pick, and neither is one
+    for a tier that is gone."""
     found = current() if mine is None else mine
-    picked = (found or {}).get("models") or {}
+    saved = (found or {}).get("models") or {}
+    if not saved:
+        return {}
+    by_tier = models_by_tier(tiers_document)
+    named = {model for models in by_tier.values() for model in models}
+    picked: dict[str, str] = {}
+    for tier in by_tier:
+        chosen = saved.get(tier) or []
+        if len(chosen) != 1:
+            continue
+        value = str(chosen[0])
+        model = value if value in named else ai_models.split(value)[1]
+        if model in named:
+            picked[tier] = model
+    return picked
+
+
+def as_saved(tiers_document: dict[str, Any], mine: dict[str, Any]) -> dict[str, list[str]]:
+    """A user's picks in the form they are saved in and served to Settings: a list of one <engine>:<model> for each
+    tier they picked a model for. So what is saved is what the menus show, whichever form it was saved in."""
+    return {tier: [model] for tier, model in picks(tiers_document, mine).items()}
+
+
+def _with_pick(tier: dict[str, Any], pick: str) -> dict[str, Any]:
+    """A tier whose first candidate is the user's pick, on the tier's harness profile, which is its first pair's.
+    The sysadmin's candidates follow as saved, less the pick's own model, so no model is tried twice."""
+    saved = [str(pair) for pair in tier.get("models") or []]
+    if not saved:
+        return tier
+    first = ai_models.pairs({"profile": ai_models.split(saved[0])[0], "models": [pick]})
+    return {**tier, "models": [*first, *(pair for pair in saved if ai_models.split(pair)[1] != pick)]}
+
+
+def tiers(tiers_document: dict[str, Any], mine: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The routing tiers as they apply to this user's work: the sysadmin's, with the user's pick tried first in each
+    tier they picked a model for (`picks`), and the sysadmin's list for that tier after it."""
+    picked = picks(tiers_document, mine)
     if not picked:
         return tiers_document
-    allowed = set(allowed_models(tiers_document))
     changed = dict(tiers_document)
     changed["tiers"] = [
-        {**tier, "models": kept}
-        if isinstance(tier, dict) and (kept := [m for m in picked.get(str(tier.get("name"))) or [] if m in allowed])
+        _with_pick(tier, picked[str(tier.get("name"))])
+        if isinstance(tier, dict) and str(tier.get("name")) in picked
         else tier
         for tier in tiers_document.get("tiers") or []
     ]
     return changed
 
 
+def coding(tiers_document: dict[str, Any], providers: list[str] | None) -> dict[str, Any]:
+    """What a person picks their coding models from on Settings: each kind of task with its description and Muxxy's
+    choice for it, and the models they may pick for any of them.
+
+    Muxxy's choice is the first model of the sysadmin's list for the tier that the person's keys can run, and None
+    when they can run none. The models are every one the tiers name, each once. providers: the ones the person has a
+    key for, whose models alone are offered. None when the deployment's keys pay, and every model is."""
+
+    def runs(models: list[str]) -> list[str]:
+        return models if providers is None else ai_models.for_providers(models, providers)
+
+    by_tier = models_by_tier(tiers_document)
+    described = {
+        str(tier.get("name")): str(tier.get("description") or "")
+        for tier in tiers_document.get("tiers") or []
+        if isinstance(tier, dict)
+    }
+    return {
+        "tiers": [
+            {"name": name, "description": described.get(name, ""), "choice": next(iter(runs(models)), None)}
+            for name, models in by_tier.items()
+        ],
+        "models": runs(list(dict.fromkeys(model for models in by_tier.values() for model in models))),
+    }
+
+
+def _kept(value: Any, was: Any) -> bool:
+    """Whether a limit is the one the user had saved already: they left it alone."""
+    now = _usd(value)
+    return now is not None and now == _usd(was)
+
+
 def check(
     mine: dict[str, Any],
     planning_document: dict[str, Any],
     task_ceiling: Any,
-    tiers_document: dict[str, Any] | None = None,
+    saved: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Why a user's overrides cannot be saved, each with what to do; empty when they can."""
+    """Why a user's overrides cannot be saved, each with what to do; empty when they can.
+
+    saved: their overrides as they were. A limit they left alone is not judged. The sysadmin may lower a ceiling
+    below a limit a user saved, and that limit must not stop them from saving anything else: it is held to the
+    ceiling when it is read. Their coding models are not judged at all, since `picks` reads past a pick that no
+    longer fits."""
+    was = saved or {}
     reasons: list[str] = []
     for repo, mine_for in (mine.get("repos") or {}).items():
         if not REPO_NAME.match(repo):
@@ -158,20 +248,10 @@ def check(
             reasons.append(
                 f"a check for {repo} is empty or over {MAX_CHECK_CHARS} characters. Write each check as one command"
             )
-    names, allowed = tier_models(tiers_document or {}), set(allowed_models(tiers_document or {}))
-    for tier, models in (mine.get("models") or {}).items():
-        if tier not in names:
-            reasons.append(f"{tier} is not a kind of task here. Pick one of {', '.join(names) or 'none'}")
-            continue
-        unknown = [m for m in models if m not in allowed]
-        if unknown:
-            reasons.append(
-                f"{', '.join(unknown)} is not a model this deployment offers for a {tier} task. Pick from the list"
-            )
     most_task = _usd(task_ceiling)
     for size in SIZES:
         value = (mine.get("budgets") or {}).get(size)
-        if value is None:
+        if value is None or _kept(value, (was.get("budgets") or {}).get(size)):
             continue
         wanted = _usd(value)
         if wanted is None:
@@ -184,7 +264,7 @@ def check(
     names = {"max_usd": "one planning run", "max_unasked_usd": "planning the planner starts by itself"}
     for key, name in names.items():
         value = (mine.get("planning") or {}).get(key)
-        if value is None:
+        if value is None or _kept(value, (was.get("planning") or {}).get(key)):
             continue
         wanted, most = _usd(value), _usd(planning_document.get(key))
         if wanted is None:

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { expect, test, vi } from "vitest";
-import { InlineField, type InlineFieldProps } from "./InlineField";
+import { InlineField, type InlineFieldProps, type MenuProps } from "./InlineField";
 import { theme } from "../theme";
 
 // A field holding its own value, as a page would after a commit is taken.
@@ -120,6 +120,49 @@ test("a switch commits on change and shows Saved", async () => {
   fireEvent.click(screen.getByRole("switch", { name: "Merge without me" }));
   await waitFor(() => expect(onCommit).toHaveBeenCalledWith(true));
   expect(await screen.findByText("Saved")).toBeTruthy();
+});
+
+test("a menu commits the option picked, shows it with the field's marks while it saves, and a refused pick goes back with the reason under it", async () => {
+  const held: ((refusal?: string) => void)[] = [];
+  const onCommit = vi.fn((_picked: string) => new Promise<string | undefined>((resolve) => held.push(resolve)));
+  // A menu of its own drawing: it shows the value it is given, the field's marks, and picks the other option.
+  const input = (menu: MenuProps) => (
+    <button type="button" aria-label="Model" disabled={menu.disabled} onClick={() => menu.onChange(menu.value === "a" ? "b" : "a")}>
+      {menu.value}
+      {menu.marks}
+    </button>
+  );
+  renderField({ kind: "menu", label: "Model", initial: "a", showSaved: true, onCommit, input });
+  const menu = () => screen.getByRole("button", { name: "Model" }) as HTMLButtonElement;
+  expect(menu().textContent).toBe("a");
+
+  fireEvent.click(menu());
+  await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(1));
+  expect(onCommit.mock.calls[0][0]).toBe("b");
+  // The pick shows at once, and the menu takes no second pick until the first is stored.
+  expect(menu().textContent).toBe("b");
+  expect(menu().disabled).toBe(true);
+  held[0]();
+  await waitFor(() => expect(menu().textContent).toBe("bSaved"));
+  expect(menu().disabled).toBe(false);
+
+  fireEvent.click(menu());
+  await waitFor(() => expect(onCommit).toHaveBeenCalledTimes(2));
+  expect(menu().textContent).toContain("a");
+  held[1]("That model was removed. Pick another.");
+  expect(await screen.findByText("That model was removed. Pick another.")).toBeTruthy();
+  await waitFor(() => expect(menu().disabled).toBe(false));
+  expect(menu().textContent).toMatch(/^b/);
+});
+
+test("a menu someone may only read cannot be changed", () => {
+  const input = (menu: MenuProps) => <button type="button" aria-label="Model" disabled={menu.disabled}>{menu.value}</button>;
+  render(
+    <MantineProvider theme={theme}>
+      <InlineField kind="menu" label="Model" value="a" readOnly onCommit={() => undefined} input={input} />
+    </MantineProvider>,
+  );
+  expect((screen.getByRole("button", { name: "Model" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("a value marked changed says so, and a read-only one has no pencil", () => {

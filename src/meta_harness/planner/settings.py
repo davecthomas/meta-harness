@@ -74,8 +74,9 @@ class Overrides(BaseModel):
     voice: VoiceOverride = Field(default_factory=VoiceOverride)
     budgets: BudgetOverride = Field(default_factory=BudgetOverride)
     planning: PlanningOverride = Field(default_factory=PlanningOverride)
-    # The models that run each kind of task, in the order they are tried, by routing tier. A tier left out, or
-    # with none, uses the sysadmin's.
+    # The model this user picked for a kind of task, by routing tier: a list of one <engine>:<model>. A tier left out
+    # runs Muxxy's choice. It stays a list, which a service from before the menus reads, and only `overrides.picks`
+    # reads it: a row saved by the checkboxes before them holds harness pairs, one or several.
     models: dict[str, list[str]] = Field(default_factory=dict)
     # This user's own checks and deploy check for a repo, by the repo's name in lower case.
     repos: dict[str, RepoOverride] = Field(default_factory=dict)

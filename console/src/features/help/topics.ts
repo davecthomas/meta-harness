@@ -168,7 +168,7 @@ export const TOPICS: Topic[] = [
       { kind: "heading", text: "Issue size" },
       { kind: "text", text: "When issue sizing is on, Muxxy sizes each issue as small, medium or large before its task starts. Issues in an approved plan and parts of a split issue start whatever their size." },
       { kind: "text", text: "A large issue is too big for one pull request. When a goal takes in one that its plan doesn't cover, Muxxy splits it into smaller issues. It tries once by default. If the split fails, the issue waits. Press Split to do it yourself, or Run as one task to keep it whole." },
-      { kind: "text", text: "A split makes at most 8 issues by default. [Settings](/settings) shows the number under Most tasks from one issue." },
+      { kind: "text", text: "A split makes at most 8 issues by default. A sysadmin sets the number on Advanced, under Most tasks from one issue." },
       { kind: "text", text: "To take a split back, press Undo split on the split issue in Board or Table. Parts already done stay done. The others close in the tracker with a comment and leave the goal. The issue then runs as one task. Muxxy tells that task which parts are done, and doesn't split the issue again by itself. While a part runs, the issue says to wait for it or cancel it." },
     ],
   },
@@ -688,10 +688,11 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
+          ["Coding models", "One model each for your easy, standard and complex tasks. Each menu starts on Muxxy's choice. You can pick another model from those the sysadmin set for coding. If a model you pick can't run, Muxxy uses its own choice."],
           ["GitHub", "[Connect, reconnect or disconnect](#set-up) your account. If you disconnect, a goal that uses it stops when it next needs GitHub."],
           ["Model keys", "[Add, replace or remove](#set-up) your keys."],
           ["New goal defaults", "Your Jira project and Jira account, and the budget and level a new goal starts with. You can also choose default repositories from those the sysadmin added. You see the Jira fields when Jira is set up."],
-          ["Planner, spend limits and models", "How the planner writes to you, your [spend limits](#spend-limits), and the most tasks one issue splits into. The coding models for easy, standard and complex tasks. Choose from the models the sysadmin set for coding."],
+          ["Planner and spend limits", "How the planner writes to you, and your [spend limits](#spend-limits)."],
           ["Repo settings", "Your own [checks and deploy job](#repos) for repositories the sysadmin added and any you already have settings for."],
           ["Appearance and notifications", "Light, dark or your system's colors, and browser notifications."],
           ["What Muxxy understood", "What Muxxy took each of your requests to mean when you [talked with it](#talk), and how each one ended. You see this once you have talked with Muxxy."],

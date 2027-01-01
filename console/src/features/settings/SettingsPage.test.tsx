@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
@@ -118,7 +118,7 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
     }
     if (url === "/v1/me/settings") return respond(stored);
     if (url === "/v1/repos") return respond({ repos: [] });
-    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00", max_split_parts: 8, max_new_tasks: 5, tiers: [{ name: "standard", models: ["harness:pi-lean/claude:sonnet"] }], models: ["harness:pi-lean/claude:sonnet", "harness:pi-careful/claude:opus"] });
+    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00", max_unasked_usd: "12.00" }, max_task_usd: "100.00" });
     return respond({});
   });
   render(
@@ -132,10 +132,12 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   const section = await screen.findByTestId("my-overrides");
   await waitFor(() => expect(section.textContent).toContain("$3.00, set by a sysadmin"));
   expect(section.textContent).toContain("Casual, the default");
-  // The split rule shows with its number, so a person knows how Muxxy divides an issue's work.
-  expect(section.textContent).toContain("Most tasks from one issue8");
-  // So does the most new tasks one plan holds: the rest of a goal is planned when those have ended.
-  expect(section.textContent).toContain("Most new tasks in one plan5");
+  // The section holds the planner's voice and the spend limits: models have their own, and the two planning numbers
+  // only a sysadmin sets are on Advanced.
+  expect(section.textContent).toContain("Planner and spend limits");
+  expect(section.textContent).not.toContain("Coding models");
+  expect(section.textContent).not.toContain("Most tasks from one issue");
+  expect(section.textContent).not.toContain("Most new tasks in one plan");
 
   fireEvent.click(screen.getByRole("button", { name: "Edit Muxxy's tone" }));
   fireEvent.click(await screen.findByRole("option", { name: "Formal", hidden: true }));
@@ -148,18 +150,6 @@ test("a user sets their own planner tone and a task's spend limit, and the sysad
   await waitFor(() => expect(put).toHaveLength(2));
   expect(put[1].overrides.budgets.small).toBe("1.5");
   expect(put[1].overrides.voice.tone).toBe("formal");
-
-  // Their own model for a kind of task, picked from what the deployment offers, each named as a person reads it.
-  // With none of their own, the sysadmin's model shows picked, and a pick adds to it.
-  expect(section.textContent).toContain("sonnet on pi-lean, the default");
-  expect((screen.getByRole("checkbox", { name: "sonnet on pi-lean, the default" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(screen.getByRole("checkbox", { name: "opus on pi-careful" }));
-  await waitFor(() => expect(put).toHaveLength(3));
-  expect(put[2].overrides.models).toEqual({ standard: ["harness:pi-lean/claude:sonnet", "harness:pi-careful/claude:opus"] });
-  // Back to exactly the sysadmin's: nothing of their own is kept, so they follow its list again.
-  fireEvent.click(screen.getByRole("checkbox", { name: "opus on pi-careful" }));
-  await waitFor(() => expect(put).toHaveLength(4));
-  expect(put[3].overrides.models).toEqual({ standard: [] });
 });
 
 test("a Settings page left open does not put back a choice made elsewhere since it loaded", async () => {
@@ -197,7 +187,7 @@ test("a Settings page left open does not put back a choice made elsewhere since 
 
 test("every setting name on Settings has an i tip with text", async () => {
   const jira = { scheme: "jira", title: "Jira", description: "", settings: [], goal_settings: [{ name: "project", label: "Jira project", kind: "choice", required: true, help: "" }], credentials: [], missing_credentials: [], signed_in: true, writes_progress: false, issue_url_prefix: null, configured: true, goal_defaults: {} };
-  const defaults = { voice: {}, budgets: {}, planning: {}, tiers: [{ name: "small", models: [] }], models: [], repos: {} };
+  const defaults = { voice: {}, budgets: {}, planning: {}, repos: {} };
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me/settings") return respond({ ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null }, models: {}, repos: {} } });
     if (url === "/v1/repos") return respond({ repos: [{ name: "o/a" }] });
@@ -216,7 +206,6 @@ test("every setting name on Settings has an i tip with text", async () => {
   );
   await screen.findByText("Appearance and notifications");
   await screen.findByText("Jira project");
-  await screen.findByText("Coding models for small tasks");
   await screen.findByText("Deploy job");
   const heads = Array.from(container.querySelectorAll("th"));
   expect(heads.length).toBeGreaterThan(10);
@@ -296,7 +285,7 @@ async function sysadminsRows(admin: boolean) {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me/settings") return respond({ ...SAVED, overrides });
     if (url === "/v1/repos") return respond({ repos: [] });
-    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00" }, max_task_usd: "100.00", max_split_parts: 8, max_new_tasks: 5 });
+    if (url === "/v1/me/defaults") return respond({ voice: { tone: "casual", detail: "low" }, budgets: { small: "3.00", medium: "8.00", large: "20.00" }, planning: { max_usd: "4.00" }, max_task_usd: "100.00" });
     return respond({});
   });
   render(
@@ -309,9 +298,7 @@ async function sysadminsRows(admin: boolean) {
     </MantineProvider>,
   );
   const section = await screen.findByTestId("my-overrides");
-  await waitFor(() => expect(section.textContent).toContain("Most tasks from one issue8, set by a sysadmin"));
-  expect(section.textContent).toContain("Most new tasks in one plan5, set by a sysadmin");
-  expect(section.textContent).toContain("$3.00, set by a sysadmin");
+  await waitFor(() => expect(section.textContent).toContain("$3.00, set by a sysadmin"));
   expect(section.textContent).toContain("$20.00, set by a sysadmin");
   expect(section.textContent).toContain("$4.00, the default");
   return Array.from(section.querySelectorAll("[data-testid=setting-link]")).map((a) => a.getAttribute("href"));
@@ -319,11 +306,115 @@ async function sysadminsRows(admin: boolean) {
 
 test("a row with the sysadmin's value says so, and a sysadmin's row links to the field on Advanced", async () => {
   const links = await sysadminsRows(true);
-  expect(links).toContain("/config?kind=advanced&field=max_split_parts");
-  expect(links).toContain("/config?kind=advanced&field=max_new_tasks");
   expect(links.filter((href) => href === "/config?kind=advanced&field=max_usd_by_size")).toHaveLength(3);
 });
 
 test("anyone else reads that a sysadmin sets it, with no link", async () => {
   expect(await sysadminsRows(false)).toEqual([]);
+});
+
+// What GET /v1/me/defaults says of coding models: each kind of task with Muxxy's choice for it, and every model the
+// person may pick, in the sysadmin's order.
+const CODING = {
+  tiers: [
+    { name: "easy", description: "Config, copy, a one-file edit", choice: "openai-responses:luna" },
+    { name: "standard", description: "A feature or fix in one place", choice: "claude:opus" },
+    { name: "complex", description: "Work that spans services", choice: "claude:opus" },
+  ],
+  models: ["claude:opus", "claude:sonnet", "openai-responses:luna", "openai-responses:unlisted"],
+};
+const listed = (name: string, input: string, output: string) => ({ name, kinds: ["completions"], input_per_1m: input, output_per_1m: output, sunset_date: null });
+// The gateway's catalog prices three of the four models.
+const CATALOG = { models: [listed("claude:opus", "4", "20"), listed("claude:sonnet", "2", "10"), listed("openai-responses:luna", "0.20", "1.20")] };
+
+// Settings for a person with these saved picks, against a service that answers with these coding choices.
+function codingModels(models: Record<string, string[]> | undefined, coding: unknown = CODING) {
+  const put: any[] = [];
+  let stored: any = { ...SAVED, overrides: { voice: { tone: null, detail: null }, budgets: { small: null, medium: null, large: null }, planning: { max_usd: null, max_unasked_usd: null }, ...(models ? { models } : {}), repos: {} } };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/me/settings" && init?.method === "PUT") {
+      put.push(JSON.parse(String(init.body)));
+      stored = put.at(-1);
+      return respond(stored);
+    }
+    if (url === "/v1/me/settings") return respond(stored);
+    if (url === "/v1/repos") return respond({ repos: [] });
+    if (url === "/v1/me/defaults") return respond({ voice: {}, budgets: {}, planning: {}, ...(coding ? { coding } : {}) });
+    if (url === "/v1/config/catalog") return respond(CATALOG);
+    return respond({});
+  });
+  page();
+  return put;
+}
+
+const menu = (name: string) => screen.findByRole("button", { name });
+// A kind of task's list of options, once its menu is open. Each menu keeps its list in the page while it is closed,
+// and a closed list has no name to be found by.
+const list = async (tasks: string) => within(await screen.findByRole("listbox", { name: tasks }));
+const option = async (tasks: string, name: RegExp) => (await list(tasks)).getByRole("option", { name });
+
+test("Coding models is first on Settings, with a menu on Muxxy's choice for each kind of task", async () => {
+  codingModels(undefined);
+
+  const easy = await menu("Easy tasks: Muxxy's choice");
+  await waitFor(() => expect(easy.textContent).toBe("Muxxy's choiceluna, $0.20 in, $1.20 out"));
+  expect((await menu("Standard tasks: Muxxy's choice")).textContent).toBe("Muxxy's choiceopus, $4.00 in, $20.00 out");
+  expect((await menu("Complex tasks: Muxxy's choice")).textContent).toBe("Muxxy's choiceopus, $4.00 in, $20.00 out");
+
+  const section = screen.getByTestId("coding-models");
+  expect(document.body.querySelector("h2")?.textContent).toBe("Coding models");
+  expect(section.textContent).toContain("Muxxy's choice is selected by default. You can change it based on what the sysadmin has made available.");
+  expect(section.textContent).toContain("Easy tasksConfig, copy, a one-file edit");
+  expect(section.textContent).toContain("Prices are per 1 million tokens. If a model you pick can't run, Muxxy uses its own choice.");
+  // A person never reads the harness profile a model runs on, nor the engine that calls it.
+  expect(section.textContent).not.toMatch(/harness|openai-responses|claude:/);
+});
+
+test("an open menu lists Muxxy's choice with the model it means, then each model with its price, cheapest first", async () => {
+  codingModels(undefined);
+
+  const standard = await menu("Standard tasks: Muxxy's choice");
+  await waitFor(() => expect(standard.textContent).toContain("$4.00 in"));
+  fireEvent.click(standard);
+
+  expect((await list("Standard tasks")).getAllByRole("option").map((each) => each.textContent)).toEqual([
+    "Muxxy's choiceopus",
+    "luna$0.20 in, $1.20 out",
+    "sonnet$2.00 in, $10.00 out",
+    "opus$4.00 in, $20.00 out",
+    "unlisted",
+  ]);
+});
+
+test("a pick saves one model for its kind of task, and Muxxy's choice saves none", async () => {
+  const put = codingModels({ easy: ["openai-responses:luna"] });
+
+  fireEvent.click(await menu("Standard tasks: Muxxy's choice"));
+  fireEvent.click(await option("Standard tasks", /^sonnet/));
+  await waitFor(() => expect(put).toHaveLength(1));
+  expect(put[0].overrides.models).toEqual({ easy: ["openai-responses:luna"], standard: ["claude:sonnet"] });
+  expect((await menu("Standard tasks: sonnet")).textContent).toContain("sonnet$2.00 in, $10.00 out");
+  expect(await screen.findByText("Saved")).toBeTruthy();
+
+  fireEvent.click(await menu("Easy tasks: luna"));
+  fireEvent.click(await option("Easy tasks", /^Muxxy's choice/));
+  await waitFor(() => expect(put).toHaveLength(2));
+  expect(put[1].overrides.models).toEqual({ standard: ["claude:sonnet"] });
+  expect(await menu("Easy tasks: Muxxy's choice")).toBeTruthy();
+});
+
+test("a saved pick that is not among the models served shows Muxxy's choice", async () => {
+  codingModels({ easy: ["openai-responses:luna"], standard: ["claude:retired"] });
+
+  expect(await menu("Easy tasks: luna")).toBeTruthy();
+  expect(await menu("Standard tasks: Muxxy's choice")).toBeTruthy();
+});
+
+test("a service from before the menus answers with no coding choices, and the section shows without menus", async () => {
+  codingModels({ standard: ["harness:pi-lean/claude:sonnet", "harness:pi-lean/claude:opus"] }, null);
+
+  const section = await screen.findByTestId("coding-models");
+  await screen.findByText("Appearance and notifications");
+  expect(section.textContent).toBe("Coding modelsMuxxy's choice is selected by default. You can change it based on what the sysadmin has made available.");
+  expect(section.querySelector("button")).toBeNull();
 });

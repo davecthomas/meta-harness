@@ -20,6 +20,9 @@ import {
   gigabytes,
   hour,
   longDate,
+  modelName,
+  modelPrice,
+  modelRate,
   money,
   moneyAsSet,
   moneyShort,
@@ -287,6 +290,30 @@ test("a duration in words, a call's duration and a count that ticks", () => {
   expect(stopwatch(65_000)).toBe("1 min 05 s");
   expect(stopwatch(2 * HOUR)).toBe("2 h 00 min 00 s");
   expect(stopwatch(-5)).toBe("0 min 00 s");
+});
+
+test("a model reads by its name alone, whatever engine calls it and whatever harness profile it runs on", () => {
+  expect(modelName("harness:pi-lean/claude:claude-opus-5-6")).toBe("claude-opus-5-6");
+  expect(modelName("claude:claude-opus-5-6")).toBe("claude-opus-5-6");
+  expect(modelName("openai-responses:gpt-5.6-luna")).toBe("gpt-5.6-luna");
+  // A model's own name keeps its colon.
+  expect(modelName("harness:pi-lean/ollama:qwen3:30b")).toBe("qwen3:30b");
+  expect(modelName("claude-opus-5-6")).toBe("claude-opus-5-6");
+});
+
+test("a model's price says what 1 million tokens cost in and out, and an embedding model has the one price", () => {
+  const text = { kinds: ["completions"], input_per_1m: "2", output_per_1m: "10" };
+  expect(modelPrice(text)).toBe("$2.00 in, $10.00 out");
+  expect(modelPrice({ ...text, input_per_1m: "0.042" })).toBe("$0.042 in, $10.00 out");
+  expect(modelPrice(text, true)).toBe("$2.00 in, $10.00 out / 1M tokens");
+  expect(modelPrice({ ...text, kinds: ["speech"] }, true)).toBe("$2.00 in, $10.00 out / 1M audio tokens");
+  expect(modelPrice({ ...text, kinds: ["embedding"] })).toBe("$2.00 in");
+  expect(modelPrice({ ...text, output_per_1m: null })).toBe("$2.00 in, output price unknown");
+  expect(modelPrice({ ...text, input_per_1m: null })).toBe("Input price unknown, $10.00 out");
+  expect(modelPrice({ ...text, input_per_1m: null, output_per_1m: null })).toBe("No price listed");
+  expect(modelRate(text, "output_per_1m")).toBe("10");
+  expect(modelRate({ ...text, kinds: ["embedding"] }, "output_per_1m")).toBeNull();
+  expect(modelRate(undefined, "input_per_1m")).toBeNull();
 });
 
 test("machine forms keep a dot and no grouping, whatever the locale", () => {

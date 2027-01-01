@@ -1,4 +1,4 @@
-import { date, moneyAsSet } from "../../display";
+import { date, modelPrice } from "../../display";
 import type { CatalogModel, ModelCatalog, ModelKind } from "./api";
 import { jobName, splitCandidate } from "./staging";
 
@@ -96,25 +96,9 @@ export function uses(document: Record<string, any>): Map<string, string[]> {
   return result;
 }
 
-export function rate(model: CatalogModel | undefined, key: "input_per_1m" | "output_per_1m"): string | null {
-  if (!model || (key === "output_per_1m" && model.kinds.includes("embedding"))) return null;
-  return model[key] ?? null;
-}
-
-export function price(model: CatalogModel, withUnit = false): string {
-  const input = rate(model, "input_per_1m");
-  const output = rate(model, "output_per_1m");
-  if (input === null && output === null) return "No price listed";
-  const incoming = input === null ? "Input price unknown" : `${moneyAsSet(input, 2)} in`;
-  const outgoing = output === null ? "output price unknown" : `${moneyAsSet(output, 2)} out`;
-  const rates = model.kinds.includes("embedding") ? incoming : `${incoming}, ${outgoing}`;
-  if (!withUnit) return rates;
-  return `${rates} / ${model.kinds.includes("speech") ? "1M audio tokens" : "1M tokens"}`;
-}
-
 export function modelLabelWithPrice(model: CatalogModel): string {
   const name = model.model || (model.default_model ? `${model.default_model} (default)` : model.name);
-  return `${providerName(model.provider)} · ${name} · ${price(model, true)}`;
+  return `${providerName(model.provider)} · ${name} · ${modelPrice(model, true)}`;
 }
 
 export function stops(model: CatalogModel): string {
