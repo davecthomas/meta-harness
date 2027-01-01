@@ -52,7 +52,7 @@ test("a resolved approval leaves Needs you but remains in the history", async ()
   let needs = [{ key: "approve_plan:g-1", action: "approve_plan", asks: "Approve the plan", goal_id: "g-1", goal: "Exports", what: SAYS }];
   vi.stubGlobal("fetch", async (url: string) => {
     if (url === "/v1/needs") return json({ needs });
-    if (url.startsWith("/v1/overview/activity")) return json({ items: [{ id: "a", at: "2026-12-10T12:00:00Z", line: ["Approval requested."], context: [] }] });
+    if (url.startsWith("/v1/overview/activity")) return json({ items: [{ id: "a", at: new Date().toISOString(), line: ["Approval requested."], context: [] }] });
     if (url.startsWith("/v1/goals?")) return json({ goals: [], total: 0 });
     return json({}, 404);
   });
