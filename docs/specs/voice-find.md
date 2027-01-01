@@ -184,7 +184,7 @@ as the person, reaches what the console's `run` tool does not, and it meets ever
   - `most recent`: the one that started last, else the one created last.
 
   A question picks from all of them, finished or not. A change picks from the open ones, since a finished one takes
-  no change (`docs/specs/one-table-of-kinds.md`).
+  no change (`docs/specs/voice-says-what-the-console-shows.md`).
 
   `talk_tools.meant` reads them from the person's own goals or tasks, as the goal list and the task list serve
   them. The question before a change reads back the title it found, so a person hears which goal Muxxy means.
