@@ -4708,12 +4708,13 @@ step of the task's path reads "Live", "The deploy failed" or, when the deploy ch
 The **shipped version** is the release a merge shipped in. This repo's deploy publishes `v<version>` as a release in
 its last step. When a merge's checks are recorded, the planner looks at each merge whose checks were recorded in the
 last 24 hours and whose version isn't recorded yet (`planner/shipped.py`). GitHub sends Muxxy nothing when a release
-is published, so the planner looks again every five minutes while a merge waits for its version. It reads the repo's releases as the goal's operator, oldest
-first from the merge on, and takes the first whose commit is the merge commit or holds it. When a newer merge
-replaced the merge's own deploy, that is the newer merge's release. It records `shipped_version` once per merge, with
-the tag and the release's page. The task's path then shows "Shipped in v1.20.5" after the merge's checks, linked to
-the release. A release published after the checks end is found on a later pass. After 24 hours the planner stops
-looking, and a repo with no matching release shows no version. The merge message's `Meta-Harness-Version` line is
+is published, so the planner looks again every five minutes while a merge waits for its version. It reads the repo's
+releases as the goal's operator, oldest first from the merge on, and takes the first whose commit is the merge commit
+or holds it. When a newer merge replaced the merge's own deploy, that is the newer merge's release. It records
+`shipped_version` once per merge, with the tag and the release's page. The task's path then shows "Shipped in v1.20.5"
+after the merge's checks, linked to the release. A release published after the checks end is found on a later pass.
+After 24 hours the planner stops looking, and a repo with no matching release shows no version. The merge message's
+`Meta-Harness-Version` line is
 never used: it names the version of Muxxy that did the work.
 
 - **Closed:** the task closes if checks pass, only the base's failures and stops remain, or no checks appear within
@@ -5751,8 +5752,8 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   connection that sends nothing for 15 seconds is lost: the stream sends a line at least every 5 seconds.
 - **An open stream reads the log only for news:** it reads as it opens and each time an append commits, through any
   copy of the event service, which Postgres tells every copy (`CommitSignal`). It also reads once the connection that
-  hears of commits is back after a loss. Each read checks first that its user still has access. So does a change of a
-  user's role or access, which is an event itself, and the stream closes when the user lost theirs.
+  hears of commits is back after a loss. Each read first checks that its user still has access. A change of a user's
+  role or access is an event too, so it wakes every stream, and the stream of a user who lost access closes.
 - **An event's goal:** `GET /v1/events/tail?goals=true` adds `goal_id` to each event, from its tags, its payload or its
   task, and null when it names none. The stream also starts by saying the position it starts from.
 - **Reading each event once:** a reader that keeps a record of each event keeps its own place in the log and reads
