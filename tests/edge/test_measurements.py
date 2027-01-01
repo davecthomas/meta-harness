@@ -6,6 +6,7 @@ import logging
 import re
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
@@ -25,9 +26,14 @@ from meta_harness.edge.app import create_app, service_only, target_for
 TRACE = "0123456789abcdef0123456789abcdef"
 
 
-def edge(upstream: Callable[[httpx.Request], httpx.Response], *, wait: float = 0) -> TestClient:
+def edge(
+    upstream: Callable[[httpx.Request], httpx.Response], *, wait: float = 0, dist: Path | None = None
+) -> TestClient:
+    """The edge in front of `upstream`. A test that asks for a page of the console gives the built console's folder
+    (dist), since a clean checkout has none."""
     return TestClient(
         create_app(
+            dist,
             operators={"reader@example.org"},
             identity="reader@example.org",
             service_key="test",
@@ -155,8 +161,9 @@ def test_unmatchable_requests_stay_visible_without_echoing_bad_headers(
     assert "private" not in json.dumps(record)
 
 
-def test_probe_receipt_identifies_the_actual_get_only(capsys: pytest.CaptureFixture[str]) -> None:
-    client = edge(lambda req: httpx.Response(200))
+def test_probe_receipt_identifies_the_actual_get_only(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    client = edge(lambda req: httpx.Response(200), dist=tmp_path)
     response = client.get("/health?token=secret", headers={measurements.PROBE_HEADER: "secret"})
     probe = one(capsys)
     assert probe["probe"] and probe["route"] == "/health"
@@ -165,7 +172,7 @@ def test_probe_receipt_identifies_the_actual_get_only(capsys: pytest.CaptureFixt
     assert response.headers["cache-control"] == "no-store"
     assert measurements.PROBE_HEADER not in client.post("/health").headers
     assert not one(capsys)["probe"]
-    client.get("/health/secret?ticket=secret")
+    assert client.get("/health/secret?ticket=secret").status_code == 200
     console = one(capsys)
     assert not console["probe"] and "secret" not in json.dumps(console)
 

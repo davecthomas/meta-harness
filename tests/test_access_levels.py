@@ -14,6 +14,16 @@ REPOS = ["acme/widgets"]
 SYSTEMS = {"id": "g-sys", "owner": owners.SYSTEM, "audience": owners.SYSADMIN, "repos": REPOS}
 
 
+@pytest.fixture(autouse=True)
+def no_dev_is_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No Muxxy dev is trusted unless a test says so. The level of a goal the devs share asks for the dev's trust
+    record, which is in the database, and these tests need none: they failed in a worker whose database no test had
+    set up yet. tests/planner/test_trust.py covers the read of the record."""
+    from meta_harness.planner import trust
+
+    monkeypatch.setattr(trust, "is_trusted", lambda user: False)
+
+
 def _goal(owner: str) -> dict:
     return {"id": f"g-{owner}", "owner": owner, "created_by": owner, "repos": REPOS}
 
@@ -56,7 +66,6 @@ def test_a_muxxy_dev_approves_only_once_trusted(monkeypatch):
     """The level comes from the dev's trust record (planner/trust.py), whose own tests cover it."""
     from meta_harness.planner import trust
 
-    monkeypatch.setattr(trust, "is_trusted", lambda user: False)
     assert access_levels.level(MUXXY_DEV, access_levels.TEAM_GOAL, ANA) == READ
     monkeypatch.setattr(trust, "is_trusted", lambda user: user == ANA)
     assert access_levels.level(MUXXY_DEV, access_levels.TEAM_GOAL, ANA) == APPROVE

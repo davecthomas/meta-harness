@@ -22,9 +22,11 @@ from meta_harness.planner import actions
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-# The walk (_walk) takes about 45s on a free core, and the first test that reads it pays for it. Under
-# `pytest -n auto` on a busy runner it passed the 120s limit in pyproject.toml; the job's own limit still holds.
-pytestmark = pytest.mark.timeout(360)
+# The walk (_walk) is one to two minutes of work for one core, and the first test that reads it pays for it. With
+# other runs on the same machine it waited for a core past a limit of 360s with nothing wrong, and took 422s when
+# slowed on purpose. The limit stays under the 20 minutes the job that runs this file has
+# (.github/workflows/control-plane.yml), so a test that never ends fails by name and the job is not cut off.
+pytestmark = pytest.mark.timeout(600)
 # Every test that reads the walk has this mark, so a parallel run gives them all to one worker, which walks once
 # (`--dist loadgroup` in pyproject.toml). One without it can start the same walk again in a second worker.
 reads_the_walk = pytest.mark.xdist_group("principles-walk")
