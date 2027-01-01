@@ -1,12 +1,14 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { api } from "./api";
 import { ApiError, KINDS, read, retries, shows, type Read, type Rows } from "./client";
 import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
+import { fakeTime, pass } from "./testClock";
 import { theme } from "./theme";
 import { fakeTalk } from "./features/speech/fakeTalk";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, PAST_DUE_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -520,6 +522,90 @@ test("a read with a pace is read on it while a part shows it, at the fastest pac
   expect(times("/checks")).toBe(7);
 });
 
+// An answer that names when it goes out of date, as the end of a hold or of a day is named.
+const HOLD = read<{ until: string | null }>("/hold", { on: ["task"], until: (hold) => hold.until });
+const at = (ms: number) => new Date(ms).toISOString();
+
+test("a read whose answer names a time is read once then, and never again until the answer names another", async () => {
+  vi.useFakeTimers();
+  const first = Date.now() + 120_000;
+  let until: string | null = at(first);
+  answers.set("/hold", () => ({ until }));
+  render(<><Shows name="a" of={HOLD} /><Shows name="b" of={HOLD} /></>);
+  await act(() => vi.advanceTimersByTimeAsync(120_000));
+  expect(times("/hold")).toBe(1);
+  // The service still names the time that passed: nothing new is due.
+  await act(() => vi.advanceTimersByTimeAsync(PAST_DUE_MS));
+  expect(times("/hold")).toBe(2);
+  await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+  expect(times("/hold")).toBe(2);
+  // A change brings another time, and then none.
+  until = at(Date.now() + 5000);
+  await act(() => changed({ kinds: ["task"] }));
+  expect(times("/hold")).toBe(3);
+  until = null;
+  await act(() => vi.advanceTimersByTimeAsync(5000 + PAST_DUE_MS));
+  expect(times("/hold")).toBe(4);
+  await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+  expect(times("/hold")).toBe(4);
+});
+
+test("a time further off than a browser's timer can wait starts no read, and no part showing the read means none either", async () => {
+  vi.useFakeTimers();
+  answers.set("/hold", () => ({ until: at(Date.now() + 90 * 86_400_000) }));
+  const page = render(<Shows name="a" of={HOLD} />);
+  await act(() => vi.advanceTimersByTimeAsync(3_600_000));
+  expect(times("/hold")).toBe(1);
+  answers.set("/hold", () => ({ until: at(Date.now() + 5000) }));
+  await act(() => changed({ kinds: ["task"] }));
+  expect(times("/hold")).toBe(2);
+  page.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(times("/hold")).toBe(2);
+});
+
+test("a tab out of view reads an answer whose time came meanwhile when it is looked at, and no other", async () => {
+  vi.useFakeTimers();
+  answers.set("/settings", () => "s");
+  answers.set("/hold", () => ({ until: at(first) }));
+  const first = Date.now() + 5000;
+  render(<><Shows name="hold" of={HOLD} /><Shows name="s" of={SETTINGS} /></>);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  const looked = async (away: boolean) => {
+    vi.spyOn(document, "hidden", "get").mockReturnValue(away);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  };
+  // Looked at again before the time: nothing is read.
+  await looked(true);
+  await looked(false);
+  expect(times("/hold")).toBe(1);
+  await looked(true);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(times("/hold")).toBe(1);
+  await looked(false);
+  expect([times("/hold"), times("/settings")]).toEqual([2, 1]);
+  await looked(true);
+  await looked(false);
+  expect(times("/hold")).toBe(2);
+  vi.restoreAllMocks();
+});
+
+test("a row that arrives with a time of its own is read again then", async () => {
+  vi.useFakeTimers();
+  const held = { id: "t-1", until: null as string | null };
+  const one = read<typeof held>("/tasks/t-1", { on: ["task"], task: "t-1", row: "task", until: (row) => row.until });
+  answers.set("/tasks/t-1", () => held);
+  render(<Shows name="one" of={one} />);
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  await act(() => putRow("task", { ...held, until: at(Date.now() + 5000) } as typeof held));
+  expect(times("/tasks/t-1")).toBe(1);
+  await act(() => vi.advanceTimersByTimeAsync(5000 + PAST_DUE_MS));
+  expect(times("/tasks/t-1")).toBe(2);
+});
+
 test("a tab out of view notes what changed and reads it when looked at, except what the person is notified of", async () => {
   answers.set("/settings", () => "s");
   answers.set("/users", () => "u");
@@ -972,6 +1058,115 @@ test("only the store reads on a timer", () => {
     }
   }
   expect([...found].sort(), "show it with useData (data.ts), and give the read a pace, with why (client.ts `every`), if no event says it changed").toEqual([]);
+});
+
+// The reads that keep a pace (client.ts `every`), by file and name. This list never grows: a new read names the kinds of
+// change that make its answer out of date (`on`), and the time its answer goes out of date by itself (`until`). Where no
+// event says a change that Muxxy makes, the service that makes it records one. These follow what sends Muxxy nothing:
+// checks on GitHub and lines of the log. Only the planner can count active users again as their work turns a day old.
+const ON_A_PACE = [
+  "features/admin/api.ts: logsFollowed",
+  "features/overview/api.ts: activeAccounts",
+  "features/tasks/api.ts: pullChecks",
+  "features/tasks/api.ts: taskApproval",
+];
+
+// Each read described with a pace, by the member or the const that describes it.
+function pacedReads(texts: Record<string, string>): string[] {
+  const found = Object.entries(texts).filter(([path]) => /(^|\/)api\.ts$/.test(path)).flatMap(([path, text]) => {
+    const code = text.replace(/^\s*\/\/.*$/gm, "");
+    return [...code.matchAll(/(?<![.\w$])every\s*[:,}]/g)].map((pace) => {
+      const above = [...code.slice(0, pace.index).matchAll(/^(?: {2}([A-Za-z]\w*): |(?:export )?(?:const|function) ([A-Za-z]\w*))/gm)].pop();
+      return `${path}: ${above?.[1] ?? above?.[2]}`;
+    });
+  });
+  return [...new Set(found)].sort();
+}
+
+test("every read on a pace is on the list that never grows", () => {
+  expect(pacedReads(files), "name what makes its answer out of date (client.ts `on` and `until`), so it is read when something changed").toEqual(ON_A_PACE);
+});
+
+test("a read on a pace that is not on the list is found", () => {
+  const text = `
+// How every: a comment names no read.
+const followed = () => read<string>("/a", { on: [], every: { ms: 1000, why: "a test" } });
+function soon(every: Pace) {
+  return read<string>("/b", { on: [], every });
+}
+export const anApi = {
+  still: () => read<string>("/c", { on: ["task"] }),
+  moving: (going: boolean) =>
+    read<string>("/d", {
+      on: ["task"],
+      every: going ? { ms: 1000, why: "a test" } : undefined,
+    }),
+};`;
+  expect(pacedReads({ "features/new/api.ts": text, "features/new/Page.tsx": text })).toEqual([
+    "features/new/api.ts: followed", "features/new/api.ts: moving", "features/new/api.ts: soon",
+  ]);
+});
+
+const START = "2026-11-12T10:00:00Z";
+// A read on show, its answer, and how many times it was asked for so far.
+async function onShow(of: Read<any>, answer: unknown): Promise<() => number> {
+  fakeTime(START);
+  answers.set(of.path, () => answer);
+  render(<Shows name="a" of={of} />);
+  await pass(0);
+  expect(text("a")).not.toContain("loading");
+  return () => times(of.path);
+}
+
+test.each<[string, Read<any>, unknown]>([
+  ["the kill switch", api.killSwitch(), { paused: false, running: 2 }],
+  ["a task whose budget answer its workflow has not taken", api.task("t-1"), { id: "t-1", budget_request: { manager: null } }],
+  ["a task the Task Manager left to a person", api.task("t-2"), { id: "t-2", budget_request: { manager: { state: "raising", until: "2026-11-12T09:59:00Z" } } }],
+  ["the Task Manager's last check", api.supervisor(), { every_seconds: 60, last_pass: null }],
+  ["a plan whose approval creates its tasks", api.goalPlan("g-1"), { approving: true, planning_task_id: "t-plan" }],
+  ["Scale and cost", api.costsScale(), { autoscale: { waits: "adding" } }],
+  ["the brief of Muxxy's problems", api.healthBrief(), { lines: [] }],
+  ["how Muxxy's events are doing", api.healthEvents(), { passes: [] }],
+  ["today's spend", api.spendToday(), { day: "2026-11-12", usd: "1" }],
+  ["the connected apps", api.connectedApps(), { connections: [] }],
+  ["what Muxxy understood", api.talkLog(), { conversations: [] }],
+  ["the model catalog", api.configCatalog(), { read_at: START, models: [{ sunset_date: "2026-11-12" }, { sunset_date: "2026-11-01" }] }],
+  ["the models to replace", api.aiModels(), { jobs: [], to_replace: [{ model: { sunset_date: "2026-11-12" } }] }],
+])("with no event, %s is read once however long its page is open", async (_, described, answer) => {
+  const read = await onShow(described, answer);
+  await pass(6 * 3_600_000);
+  expect(read()).toBe(1);
+});
+
+test.each<[string, Read<any>, unknown]>([
+  ["the model catalog", api.configCatalog(), { read_at: START, models: [{ sunset_date: "2026-11-14" }, { sunset_date: "2026-11-12" }, { sunset_date: null }, { sunset_date: "2026-11-01" }] }],
+  ["the models to replace", api.aiModels(), { jobs: [], to_replace: [{ model: { sunset_date: "2026-11-14" } }, { model: { sunset_date: "2026-11-12" } }, { model: { sunset_date: null } }] }],
+])("%s is read once at the start of the UTC day after each sunset date", async (_, described, answer) => {
+  const read = await onShow(described, answer);
+  await pass(Date.parse("2026-11-13T00:00:00Z") - Date.parse(START));
+  expect(read()).toBe(1);
+  await pass(PAST_DUE_MS);
+  expect(read()).toBe(2);
+  await pass(36 * 3_600_000);
+  expect(read()).toBe(2);
+  await pass(12 * 3_600_000);
+  expect(read()).toBe(3);
+  await pass(7 * 24 * 3_600_000);
+  expect(read()).toBe(3);
+});
+
+test.each<[string, Read<any>, unknown, number]>([
+  ["a running task's checks", api.pullChecks("t-1"), { checks: [] }, 5_000],
+  ["the checks of a change that waits for approval", api.taskApproval("t-1", true), {}, 30_000],
+  ["a log that is followed", api.logsFollowed({ start: START }), { entries: [] }, 5_000],
+  ["the active users", api.activeAccounts(), { users: [], totals: {} }, 60_000],
+])("%s are still read on a pace", async (_, described, answer, ms) => {
+  const read = await onShow(described, answer);
+  expect(described.about.every?.ms).toBe(ms);
+  await pass(ms);
+  expect(read()).toBe(2);
+  await pass(ms);
+  expect(read()).toBe(3);
 });
 
 // Only the store and useAction reach the service (client.ts `run` and `transmit`), besides what api.ts calls

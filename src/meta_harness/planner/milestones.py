@@ -4,8 +4,8 @@ Muxxy's own records decide them: the `pull_request_merged` events that the merge
 (planner/activity.py MERGE_TYPES), and the `goal_met` events. A goal's work is its owner's, or its creator's where
 it names none (owners.owner_of). A sysadmin goal is Muxxy's own work and nobody's milestone.
 
-A pass reads the event log from where it last read (`planner.milestone_read`), so each event is read once and no
-page a person opens reads any. The first milestone of a kind it finds for a person adds that person's notice
+A pass, which those events wake, reads the event log from where it last read (`planner.milestone_read`), so each event
+is read once and no page a person opens reads any. The first milestone of a kind it finds for a person adds that person's notice
 (notices.py), and a later one adds nothing: a person has one notice of each milestone. The console reads the
 notices that are due and celebrates each once.
 
@@ -26,8 +26,6 @@ log = logging.getLogger("meta_harness.planner")
 
 # Each milestone, by the event that reaches it.
 MILESTONES = {notices.KINDS[kind].event: kind for kind in (notices.FIRST_MERGE, notices.FIRST_GOAL_MET)}
-# How often the pass reads the log: a celebration shows this long after its milestone at most.
-EVERY_SECONDS = 15.0
 EVENTS_PER_READ = 500
 # How far before where it last read each turn starts. An event can commit after one with a higher position that a
 # read already passed, as the event service's tail allows for (events/service.py REREAD_WINDOW). An event read

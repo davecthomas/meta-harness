@@ -1,14 +1,19 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { api } from "../../api";
+import { changed, forget } from "../../data";
 import { timeOrDay } from "../../display";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import type { HealthEvents as Events } from "./api";
 import { HealthEvents } from "./HealthEvents";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  forget();
+  vi.unstubAllGlobals();
+});
 
 const NOW = "2026-12-22T10:00:00Z";
 const FINE = { good: true, at: NOW, says: "", signature: "" };
@@ -101,6 +106,12 @@ test("a read that failed says so in place of the lines", async () => {
   cleanup();
 });
 
-test("the part is read each minute, since no event says that a check found nothing wrong", () => {
-  expect(api.healthEvents().about.every?.ms).toBe(60_000);
+test("the passes stand as they were when the part was read, and say when that was", async () => {
+  fakeTime(NOW);
+  draw();
+  await pass(3_600_000);
+  fireEvent.click(screen.getByRole("button", { name: "Show 2 background passes" }));
+  expect(screen.getByTestId("events-read-at").textContent).toBe(`As of ${timeOrDay(NOW)}`);
+  await act(() => changed({ kinds: ["health"] }));
+  expect(screen.getByTestId("events-read-at").textContent).toBe(`As of ${timeOrDay(Date.parse(NOW) + 3_600_000)}`);
 });

@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from meta_harness import code_hosts, db
-from meta_harness.health import decisions, fix_feed, rules, store, verifying
+from meta_harness.health import decisions, feeds, fix_feed, rules, store, verifying
 from meta_harness.health.settings import LABEL
 from meta_harness.planner import actions, repos
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun
@@ -173,13 +173,15 @@ def test_only_a_confirmed_descendant_resumes_verification_after_a_release(
     )
     compare = AsyncMock(side_effect=[code_hosts.CodeHostError("unavailable"), contains])
     monkeypatch.setattr(code_hosts.GitHub, "contains", compare)
+    events = Events()
     with pytest.raises(code_hosts.CodeHostError):
-        asyncio.run(fix_feed.check_releases(NOW))
-    assert fix_feed._changed(conn, signature, SHA, deployed, NOW)
-    asyncio.run(fix_feed.check_releases(NOW))
+        asyncio.run(fix_feed.check_releases(events, NOW))
+    assert fix_feed._changed(conn, signature, SHA, deployed, NOW) and events.emitted == []
+    asyncio.run(fix_feed.check_releases(events, NOW))
     assert fix_feed._changed(conn, signature, SHA, deployed, NOW) is paused
-    asyncio.run(fix_feed.check_releases(NOW))
+    asyncio.run(fix_feed.check_releases(events, NOW))
     assert compare.await_count == 2
+    assert events.emitted == [(feeds.CHANGED, {"feed": feeds.RELEASES})], "only the turn that learned something"
     compare.assert_awaited_with(REPO, NEWEST, SHA)
     conn.execute("UPDATE planner.health_deploy SET outcome='rolled_back'")
     assert fix_feed._changed(conn, signature, SHA, deployed, NOW)

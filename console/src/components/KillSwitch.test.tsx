@@ -3,6 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { forget, KillSwitchBanner, KillSwitchButton, read } from "./KillSwitch";
+import { changed } from "../data";
+import { fakeTime, pass } from "../testClock";
 import { theme } from "../theme";
 import { AccessProvider, accessOf } from "../access";
 
@@ -72,6 +74,25 @@ test("with nothing running there is nothing to stop, so Stop everything is not s
   await screen.findByText((_, el) => el?.tagName === "BODY");
   await new Promise((r) => setTimeout(r, 0));
   expect(screen.queryByRole("button", { name: "Stop everything" })).toBeNull();
+});
+
+test("a task that starts or ends changes what the switch offers, with no timer", async () => {
+  fakeTime();
+  const shown = { ...OFF, running: 0 };
+  const read = vi.fn(() => respond({ ...shown }));
+  vi.stubGlobal("fetch", read);
+  show(true);
+  await pass(3_600_000);
+  expect(screen.queryByRole("button", { name: "Stop everything" })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(1);
+  // The scheduler gave a task its area, which it tells every console (sandboxes_changed).
+  shown.running = 1;
+  await act(() => changed({ kinds: ["sandboxes"] }));
+  expect(screen.getByRole("button", { name: "Stop everything" })).toBeTruthy();
+  shown.running = 0;
+  await act(() => changed({ kinds: ["sandboxes"] }));
+  expect(screen.queryByRole("button", { name: "Stop everything" })).toBeNull();
+  expect(read).toHaveBeenCalledTimes(3);
 });
 
 test("while the switch is on, Lift kill switch is shown whatever is running", async () => {

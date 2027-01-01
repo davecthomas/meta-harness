@@ -9,6 +9,7 @@ import psycopg
 import pytest
 
 from meta_harness import migrations
+from meta_harness.events import following
 from meta_harness.health import (
     decision_store as store,
     decisions,
@@ -96,7 +97,7 @@ def test_send_requires_a_confirmed_defect_and_a_later_failure(check: dict, failu
     assert result.step.action == expected
 
 
-def test_an_earlier_verdict_cannot_ask_or_spend_in_a_new_episode() -> None:
+def test_an_earlier_verdict_cannot_ask_or_spend_in_a_new_episode(monkeypatch: pytest.MonkeyPatch) -> None:
     ended = replace(HIGH, status="expired", priority=None, reason="quiet", reset=NOW)
     prior = decisions.result("k", "planner", "defect", ended, None, NOW, NOW + MINUTE, row=ROW, filing="ask")
     result = decisions.result(
@@ -113,8 +114,16 @@ def test_an_earlier_verdict_cannot_ask_or_spend_in_a_new_episode() -> None:
     )
     assert result.episode != prior.episode
     assert result.step == decisions.Step("muxxy", "assess", "new_episode")
-    assert result.current(NOW + 2 * MINUTE, NOW + MINUTE).step == decisions.Step()
-    assert result.current(NOW + MINUTE, NOW - MINUTE).decision.reason == "stalled"
+    assert result.current(NOW + MINUTE) == result
+    overdue = result.current(NOW + 2 * MINUTE)
+    assert overdue.step == decisions.Step() and overdue.decision.reason == "overdue"
+    monkeypatch.setattr(following, "hears", lambda: False)
+    assert result.current(NOW + MINUTE).decision.reason == "not_heard"
+
+
+def test_a_decision_whose_evidence_has_no_deadline_stands_until_something_changes() -> None:
+    lasting = decisions.result("k", "planner", "defect", HIGH, None, NOW, policy.NO_DEADLINE, row=ROW, filing="ask")
+    assert lasting.current(NOW + 365 * rules.DAY) == lasting
 
 
 def test_a_critical_block_survives_dismissal_but_does_not_ask_for_a_decision() -> None:
@@ -241,28 +250,32 @@ def test_replay_survives_restart_and_never_queues_an_action(trial: psycopg.Conne
     ]
     store.finish(trial, NOW + MINUTE, NOW, True, True)
     assert store.generation(trial).complete_since == NOW
-    store.finish(trial, NOW + 3 * MINUTE, NOW, True, True)
-    assert store.generation(trial).complete_since == NOW + 3 * MINUTE
-    store.finish(trial, NOW + 4 * MINUTE, NOW, False, False)
-    assert store.generation(trial).complete_since is None
+    store.finish(trial, NOW + rules.DAY, NOW, True, True, NOW + 2 * rules.DAY)
+    kept = store.generation(trial)
+    assert kept.complete_since == NOW, "a pass runs when something changed, so a gap between two says nothing"
+    assert kept.next_at == NOW + 2 * rules.DAY
+    store.finish(trial, NOW + 3 * rules.DAY, NOW, False, False)
+    assert (kept := store.generation(trial)).complete_since is None and kept.next_at is None
 
 
 @pytest.mark.db
 def test_a_lost_acknowledgement_resends_the_same_event_only_while_live(trial: psycopg.Connection) -> None:
     events = Mock()
-    events.append.side_effect = [TimeoutError, [31]]
+    events.append.side_effect = [TimeoutError, [], [31]]
     item = decisions.result("k", "worker", "defect", HIGH, None, NOW, NOW + MINUTE, row={}, filing="off")
     store.save(trial, item, {}, None, live=True)
     delivery.publish(events)
     events.append.assert_not_called()
     trial.execute("UPDATE planner.health_generation SET live=%s,completed_at=%s", (decisions.GENERATION, NOW))
-    with pytest.raises(TimeoutError):
-        delivery.publish(events)
+    # An answer that does not name the event's position says nothing about it.
+    for lost in (TimeoutError, delivery.NotKept):
+        with pytest.raises(lost):
+            delivery.publish(events)
     delivery.publish(events)
     delivery.publish(events)
-    first, second = events.append.call_args_list
-    assert first.args[0][0]["event_type"] == "health_problem_changed"
-    assert first.args[0][0]["event_id"] == second.args[0][0]["event_id"]
+    sent = [call.args[0][0] for call in events.append.call_args_list]
+    assert [event["event_type"] for event in sent] == ["health_problem_changed"] * 3
+    assert len({event["event_id"] for event in sent}) == 1
     assert trial.execute("SELECT pending FROM planner.health_transition").fetchall() == [(False,)]
 
 
@@ -357,7 +370,7 @@ def test_releasing_one_operation_keeps_every_task_blocked_by_another() -> None:
 def test_three_hours_of_unnamed_batches_open_a_defect_without_asking_a_person() -> None:
     last = report_feed.Report("planner:sig", "sig", "planner", rules.DEFECT, NOW, None, None)
     batches = [replace(last, at=NOW - 240 * MINUTE), replace(last, at=NOW - 120 * MINUTE), last]
-    coverage = {"planner": report_feed.Coverage(NOW - rules.DAY, NOW, NOW + MINUTE, True)}
+    coverage = {"planner": report_feed.Coverage(NOW - rules.DAY, NOW, True)}
     signals = evidence._reports(batches, coverage, {}, (), NOW, {}, {})
     inputs = service.Inputs(signals, {}, NOW, True, True)
     results = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "ask", NOW)}
@@ -378,7 +391,7 @@ def test_a_quiet_legacy_issue_needs_coverage_and_never_loses_its_link(complete: 
         "issue": {"ref": "VL-12"},
     }
     rows = {"sig": row}
-    coverage = {"planner": report_feed.Coverage(NOW - 7 * rules.DAY, NOW, NOW + MINUTE, complete)}
+    coverage = {"planner": report_feed.Coverage(NOW - 7 * rules.DAY, NOW, complete)}
     signals = evidence._reports([], coverage, {}, (), NOW, {}, rows)
     inputs = service.Inputs(signals, rows, NOW, True, complete)
     results = {item.key: item for item in service.evaluate(inputs, {}, rules.Lines(), "automatic", NOW)}
@@ -390,7 +403,7 @@ def test_a_quiet_legacy_issue_needs_coverage_and_never_loses_its_link(complete: 
 
 def test_an_unmatched_legacy_log_inside_the_measured_window_cannot_supply_a_new_failure() -> None:
     row = {"service": "planner", "kind": rules.DEFECT, "last_seen": (NOW - MINUTE).isoformat()}
-    coverage = {"planner": report_feed.Coverage(NOW - MINUTE, NOW, NOW + MINUTE, True)}
+    coverage = {"planner": report_feed.Coverage(NOW - MINUTE, NOW, True)}
     signals = evidence._reports([], coverage, {}, (), NOW, {}, {"sig": row})
     assert "planner:sig" not in signals
 
@@ -438,7 +451,7 @@ def test_a_check_for_another_service_or_setting_cannot_decide_a_setup_problem(
             "priority": rules.NORMAL,
         }
     }
-    coverage = {"planner": report_feed.Coverage(NOW - rules.DAY, NOW, NOW + MINUTE, True)}
+    coverage = {"planner": report_feed.Coverage(NOW - rules.DAY, NOW, True)}
     checks = {setup_feed.Target(service_name, "sig", setting): setup_feed.Result(NOW, passed, NOW + MINUTE)}
     signals = evidence._reports([report], coverage, checks, (), NOW, {}, rows)
     inputs = service.Inputs(signals, rows, NOW, True, True)

@@ -282,7 +282,9 @@ from colliding:
   choices (for a tracker, the adapter's `choices`).
 - A read is described once, in its feature's `api.ts`, with `read(path, about)` (`console/src/client.ts`): `about`
   names the kinds of change that make its answer out of date, the goal or task it is about, and whether it is a
-  task's or a goal's row or a list of them. A pace (`every`) is only for what no event says, with why. A page
+  task's or a goal's row or a list of them. An answer that goes out of date at a time it names is read once then
+  (`until`). A pace (`every`) is only for what no event says, with why, and the list of reads that keep one never grows
+  (`ON_A_PACE` in `console/src/data.test.tsx`). A change that Muxxy makes and no event says gets an event. A page
   shows it with `useData(api.member())` (`console/src/data.ts`): every part showing a path shares one copy and
   one read, and a failed read keeps what was shown and gives the reason. A part whose range or filter is in the
   path asks for `useData(read, { keep: true })`: the store shows its last answer until the new one lands, and no

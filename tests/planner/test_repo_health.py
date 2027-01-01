@@ -367,45 +367,58 @@ def test_an_unreachable_code_host_leaves_the_kept_answer_and_a_change_to_checks_
     kept.reset()
 
 
-async def test_the_renew_pass_replaces_a_repos_check_times_and_a_failed_read_leaves_them(
+def test_an_old_answer_has_the_code_host_read_again_behind_it_and_a_failed_read_leaves_the_last_one(
     world,  # noqa: F811
     named,
     monkeypatch,
 ):
-    from meta_harness.work import Work
-
     client, _, _, _ = world
     _, green = named
-    _kept_world()
     _feature(client, repos=[green], statement="Tidy the docs")
-    assert _health(client, green)[green]["usual_seconds"] == 300
+    _kept_world()  # planning read the repo's checks before
+    checks = [{"name": "tests", "seconds": 300, **PASSED}]
+    read: list[str] = []
 
-    async def renew() -> None:
-        # The pass runs as the deployment's own work (passes.every), and each turn reads the code host again.
-        kept.drop("repo")
-        with Work.for_deployment("repo health").run():
-            await client.app.state.renew_repo_health()
+    async def check_details(repo, ref):
+        read.append(repo)
+        if checks is None:
+            raise RuntimeError("the code host's answer could not be read")
+        return checks if repo == green else []
 
-    async def slower(repo, ref):
-        return [{"name": "tests", "seconds": 420, **PASSED}] if repo == green else []
+    def health() -> tuple[int, bool]:
+        found = client.get("/v1/repos/health", headers=OPERATOR).json()
+        return next(r for r in found["repos"] if r["repo"] == green)["usual_seconds"], found.get("renewing", False)
 
-    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(slower))
-    await renew()
-    assert _health(client, green)[green]["usual_seconds"] == 420, "the new times replace the old"
+    def grow_old() -> None:
+        """The answer and what it was built from reach the age past which a page has the code host read again."""
+        for answers in list(kept._sets):
+            for entry in answers._entries.values():
+                entry.expires = 0.0
 
-    async def broken(repo, ref):
-        raise RuntimeError("the code host's answer could not be read")
+    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
+    assert health() == (300, False), "the first page waits for the first read"
+    for _ in range(3):
+        assert health() == (300, False)
+    assert read.count(green) == 1, "the code host is not read while the answer is fresh"
 
-    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(broken))
-    await renew()
-    assert _health(client, green)[green]["usual_seconds"] == 420, "a failed read leaves them in place"
+    checks = [{"name": "tests", "seconds": 420, **PASSED}]
+    grow_old()
+    assert health() == (300, True), "an old answer is served at once, and says a newer one is on its way"
+    assert read.count(green) == 2
+    assert health() == (420, False), "the new times replace the old"
+    assert read.count(green) == 2
 
-    async def none(repo, ref):
-        return []
+    for checks in (None, []):
+        grow_old()
+        assert health() == (420, True)
+        before = read.count(green)
+        assert health() == (420, False), "a read that fails, or finds no checks, leaves them in place"
+        assert read.count(green) == before, "and is not tried again before the answer is old"
 
-    monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(none))
-    await renew()
-    assert _health(client, green)[green]["usual_seconds"] == 420, "and so does a read that finds no checks"
+    monkeypatch.setattr(repo_health, "LAST_READ_SECONDS", 0.0)
+    grow_old()
+    health()
+    assert health() == (None, False), "until the last good read is too old to show"
     kept.reset()
 
 
@@ -502,13 +515,12 @@ async def test_a_repos_check_names_are_kept_as_long_as_the_read_they_come_from(m
     kept.reset()
 
 
-async def test_the_renew_pass_reads_a_repo_the_deployments_app_does_not_reach_as_the_person_its_goal_acts_as(
+def test_a_repo_the_deployments_app_does_not_reach_is_read_as_the_person_its_goal_acts_as(
     world,  # noqa: F811
     named,
     monkeypatch,
 ):
     from meta_harness import acting, work
-    from meta_harness.work import Work
 
     client, _, _, _ = world
     red, green = named
@@ -527,9 +539,8 @@ async def test_the_renew_pass_reads_a_repo_the_deployments_app_does_not_reach_as
 
     monkeypatch.setattr(code_hosts.GitHub, "check_repo", check_repo)
     monkeypatch.setattr(code_hosts.GitHub, "check_details", staticmethod(check_details))
-    kept.drop("repo")
-    with Work.for_deployment("repo health").run():
-        await client.app.state.renew_repo_health()
+    kept.drop("repo")  # planning read each repo's checks before
+    _health(client, red, green)
 
     assert read_as[red] == "pat@example.com", "no App reaches it, so its goal's person reads it"
     assert read_as[green] == "", "the deployment's App reaches it, so the deployment reads it"

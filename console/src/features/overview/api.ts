@@ -1,5 +1,6 @@
 import type { Need } from "../goals/needActions";
 import { listed, read, send, shows } from "../../client";
+import { utcDayAfter } from "../../clock";
 import type { Served } from "../../said";
 import type { InformItem, ServerNeed } from "./needsYou";
 
@@ -100,12 +101,10 @@ export const overviewApi = {
       if (!answer?.totals || !Array.isArray(answer.users)) throw new Error("Muxxy is being updated.");
       return answer;
     }),
-  // A finished run is a change to spend, and reads it again.
+  // A finished run is a change to spend, and reads it again. So does the end of the day it counts, when the figure
+  // starts again at 0.
   spendToday: () =>
-    read<SpendToday>("/v1/overview/spend-today", {
-      on: ["spend"],
-      every: { ms: 5 * 60_000, why: "the UTC day turns with no event, and the figure starts again at 0" },
-    }),
+    read<SpendToday>("/v1/overview/spend-today", { on: ["spend"], until: (today) => utcDayAfter(today.day) }),
   overviewAsk: (question: string) =>
     send<WorkAnswer>("/v1/overview/ask", { method: "POST", body: JSON.stringify({ question }) }, {}),
 };

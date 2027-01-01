@@ -262,6 +262,10 @@ def test_approving_creates_the_issues_in_order_with_the_goals_label_and_starts_t
     assert "plan_approved" in events.types()
     # The approval's start is on the record before its end, so a page showing the goal reads it again at once.
     assert events.types().index("plan_approval_started") < events.types().index("plan_approved")
+    # Each created task is told as it exists, and the end last of all, so the page's count moves and then stops.
+    begun, over = events.types().index("plan_approval_started"), events.types().index("plan_approval_finished")
+    assert events.types()[begun:over].count("issue_added") == 3
+    assert over > max(i for i, kind in enumerate(events.types()) if kind in ("plan_approved", "goal_changed"))
     # The plan is settled: it is read, not changed.
     assert client.put(f"/v1/goals/{goal['id']}/plan", json={"drafts": []}, headers=OPERATOR).status_code == 409
 
@@ -565,6 +569,7 @@ def test_an_approval_that_stops_lets_its_claim_go_and_keeps_why_for_the_page(wor
     tracker.refuse_at = 2
 
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 502
+    assert "plan_approval_stopped" in events.types() and "plan_approval_finished" not in events.types()
 
     stopped = client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()
     assert stopped["approving"] is False
@@ -573,6 +578,25 @@ def test_an_approval_that_stops_lets_its_claim_go_and_keeps_why_for_the_page(wor
     # Approving again is not refused by a claim left behind, and carries on.
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
     assert client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()["approve_error"] is None
+
+
+def test_an_approval_that_meets_a_bug_tells_the_goals_page_that_it_stopped(world, monkeypatch):
+    """Only an expected stop was told, so a page that showed the approval running learned of no other end."""
+    from meta_harness.planner import planning
+
+    client, events, _, tasks = world
+    goal = _feature(client)
+    _planned(client, events, tasks, goal, [draft("store")])
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(planning, "approve", broken)
+    with pytest.raises(RuntimeError, match="a bug"):
+        client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
+    stopped = {"goal_id": goal["id"], "reason": "the approval stopped before it finished: a bug"}
+    assert events.events.count(("plan_approval_stopped", stopped)) == 1
+    assert client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).json()["approving"] is False
 
 
 def test_a_feature_goal_saved_without_starting_plans_when_it_is_first_resumed(world):

@@ -3,9 +3,9 @@ import { Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
 import { useAccess } from "../access";
 import { api } from "../api";
-import { forget as forgetData, readNow, useData } from "../data";
+import { forget as forgetData, readNow, READS_AGAIN, useData } from "../data";
 import { Details, Said } from "./Said";
-import { openText, retriesOf } from "./ReadFailed";
+import { openText } from "./ReadFailed";
 import { useAction } from "../action";
 import { Failed } from "./Failed";
 import { dateTimeWithZone } from "../display";
@@ -15,7 +15,7 @@ import { Notice } from "./Notice";
 // access table's kill_switch area), and while it is on, or a deploy drains, a banner over every page saying so, with
 // who did it, when and why, and the way back.
 
-// One reading shared by the header button and the banner (data.ts), read again on the pace its description gives.
+// One reading shared by the header button and the banner (data.ts).
 // Reads the switch again now: after a change made on the Kill switch page.
 export function read() {
   void readNow(api.killSwitch());
@@ -134,7 +134,7 @@ export function KillSwitchBanner() {
   if (error && !state) {
     return (
       <Notice tone="warning" mb="md" title="Could not read the kill switch">
-        {openText(error)}. {retriesOf(api.killSwitch())}
+        {openText(error)}. {READS_AGAIN}
         {more && <Details>{more}</Details>}
       </Notice>
     );
@@ -156,7 +156,7 @@ export function KillSwitchBanner() {
             {error && (
               <div data-testid="kill-switch-stale">
                 <Text size="xs">
-                  Muxxy could not read this again{readAt ? ` (last read ${dateTimeWithZone(new Date(readAt).toISOString())})` : ""}, so it may have changed: {openText(error)}. {retriesOf(api.killSwitch())}
+                  Muxxy could not read this again{readAt ? ` (last read ${dateTimeWithZone(new Date(readAt).toISOString())})` : ""}, so it may have changed: {openText(error)}. {READS_AGAIN}
                 </Text>
                 {more && <Details>{more}</Details>}
               </div>

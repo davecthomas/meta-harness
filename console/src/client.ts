@@ -147,7 +147,7 @@ async function request<T>(path: string, init: RequestInit | undefined, ends: Abo
 
 // The kinds of change an event names, in the service's own words (CHANGED in src/meta_harness/events/types.py).
 // tests/events/test_changes.py fails this list when the two differ.
-export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "sandboxes", "outside", "users", "user_activity", "health", "notices"] as const;
+export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "sandboxes", "outside", "users", "user_activity", "health", "muxxy_health", "notices"] as const;
 export type Kind = (typeof KINDS)[number];
 
 // Something changed: its kinds, and the task and the goal it names when it names one.
@@ -184,7 +184,10 @@ export interface About<T = unknown> {
   row?: RowKind;
   // The answer holds a list of rows.
   rows?: Rows<T>;
-  // A pace, only for a read no event describes, with why.
+  // The time the answer itself names when it goes out of date with nothing to hear of it: a hold's end, or the end of
+  // a day. The store reads once then. None while the answer names no such time.
+  until?: (answer: T) => string | number | null | undefined;
+  // A pace, only for a read no event describes and whose answer names no time, with why.
   every?: { ms: number; why: string };
   // Read while the tab is out of view too: for what the person is notified of.
   always?: boolean;

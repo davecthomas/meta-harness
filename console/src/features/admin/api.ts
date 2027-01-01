@@ -670,8 +670,9 @@ export const adminApi = {
   // source "model": Muxxy's cost is its AI calls alone, and the days run to the day asked for.
   // What a span of days cost is added up when it is asked for, and no event changes days gone by.
   costsHarnesses: (span: { from: string; to: string; source?: "model" }) => read<HarnessCompare>("/v1/costs/harnesses" + query(span), { on: [] }),
-  costsScale: () =>
-    read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so a deploy's progress shows as it adds and removes servers" } }),
+  // `config` says that a server is there, ready or gone, and where adding and removing servers stands. `sandboxes` says
+  // that a task left a server to be removed, whose tasks the page counts.
+  costsScale: () => read<Scale>("/v1/costs/scale", { on: ["config", "sandboxes"] }),
   // What fills the servers now, apart from the rest of the page, which is slow to work out. `sandboxes` says that any
   // user's task got or left a task sandbox, and `config` that a server stopped or is ready, or a drain began or ended.
   costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["sandboxes", "task", "config"] }),
@@ -748,19 +749,13 @@ export const adminApi = {
     send<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }), headers: SAVES_NOTHING }, {}),
   // The page says how issues are filed and why System health is off, which a save of its settings changes.
   health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
-  // What is wrong with Muxxy and how far its fix is, for someone who does not read the problems.
-  healthBrief: () =>
-    read<HealthBrief>("/v1/sysadmin/health-brief", {
-      on: ["health"],
-      every: { ms: 60_000, why: "a problem's change is told only to those who read the problems" },
-    }),
+  // What is wrong with Muxxy and how far its fix is, for someone who does not read the problems. Nobody else hears that a
+  // problem changed (health), so the planner says that what this answers did (muxxy_health).
+  healthBrief: () => read<HealthBrief>("/v1/sysadmin/health-brief", { on: ["muxxy_health"] }),
   // How Muxxy's own events are doing, for the page's Events part. A check that finds something wrong logs a problem,
-  // which is a change of health.
-  healthEvents: () =>
-    read<HealthEvents>("/v1/sysadmin/health/events", {
-      on: ["health"],
-      every: { ms: 60_000, why: "a check that finds nothing wrong, and a pass that ran, record no event a page reads" },
-    }),
+  // which is a change of health. One that finds nothing wrong, and a pass that ran, change nothing: the page shows both
+  // as they were when it read them.
+  healthEvents: () => read<HealthEvents>("/v1/sysadmin/health/events", { on: ["health"] }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
     read<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number; earlier?: number }>(

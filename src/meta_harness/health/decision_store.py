@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import TypeAdapter
 
 from meta_harness.health import policy, rules
-from meta_harness.health.decisions import GENERATION, STALL, Record
+from meta_harness.health.decisions import GENERATION, Record
 
 _RECORD = TypeAdapter(Record)
 _SIGNAL = TypeAdapter(policy.SignalEvidence)
@@ -27,6 +27,7 @@ class Generation:
     complete_since: datetime | None
     run_id: UUID | None = None
     switched_at: datetime | None = None
+    next_at: datetime | None = None
 
     def can_roll_back(self, now: datetime) -> bool:
         """Keep the old rules available for seven days after the switch."""
@@ -43,7 +44,7 @@ def generation(conn: psycopg.Connection, *, lock: bool = False) -> Generation:
     """Hold the generation across the pass, or across a command that depends on it."""
     with conn.cursor(row_factory=class_row(Generation)) as cur:
         row = cur.execute(
-            "SELECT live, completed_at, reader_at, delivery_ok, complete_since, run_id, switched_at "
+            "SELECT live, completed_at, reader_at, delivery_ok, complete_since, run_id, switched_at, next_at "
             "FROM planner.health_generation "
             "WHERE singleton" + (" FOR UPDATE" if lock else "")
         ).fetchone()
@@ -51,36 +52,43 @@ def generation(conn: psycopg.Connection, *, lock: bool = False) -> Generation:
         return row
 
 
-def snapshot(conn: psycopg.Connection, source: str, at: datetime, facts: list[dict[str, Any]] | None) -> None:
-    """Only a successful complete read can replace an owner's facts. Ignore older reads finishing late."""
-    if facts is None:
-        conn.execute(
-            "UPDATE planner.health_owner_snapshot SET failed_at = %s WHERE source = %s "
-            "AND checked_at <= %s AND (failed_at IS NULL OR failed_at < %s)",
-            (at, source, at, at),
+def snapshot(conn: psycopg.Connection, source: str, at: datetime, facts: list[dict[str, Any]] | None) -> bool:
+    """Only a successful complete read can replace an owner's facts. Ignore older reads finishing late. Returns whether
+    the decisions now read something else than before: other facts, or that the owner can or cannot be read."""
+    with conn.transaction():
+        before = conn.execute(
+            "SELECT facts, failed_at FROM planner.health_owner_snapshot WHERE source = %s FOR UPDATE", (source,)
+        ).fetchone()
+        if facts is None:
+            failed = conn.execute(
+                "UPDATE planner.health_owner_snapshot SET failed_at = %s WHERE source = %s "
+                "AND checked_at <= %s AND (failed_at IS NULL OR failed_at < %s)",
+                (at, source, at, at),
+            )
+            return bool(failed.rowcount and before and before[1] is None)
+        saved = conn.execute(
+            "INSERT INTO planner.health_owner_snapshot AS s (source, checked_at, facts) VALUES (%s, %s, %s) "
+            "ON CONFLICT (source) DO UPDATE SET checked_at = EXCLUDED.checked_at, facts = EXCLUDED.facts, "
+            "failed_at = NULL WHERE EXCLUDED.checked_at > GREATEST(s.checked_at, s.failed_at)",
+            (source, at, Jsonb(facts)),
         )
-        return
-    conn.execute(
-        "INSERT INTO planner.health_owner_snapshot AS s (source, checked_at, facts) VALUES (%s, %s, %s) "
-        "ON CONFLICT (source) DO UPDATE SET checked_at = EXCLUDED.checked_at, facts = EXCLUDED.facts, "
-        "failed_at = NULL WHERE EXCLUDED.checked_at > GREATEST(s.checked_at, s.failed_at)",
-        (source, at, Jsonb(facts)),
-    )
+        return bool(saved.rowcount and before != (facts, None))
 
 
 def owner(conn: psycopg.Connection, source: str, now: datetime) -> tuple[datetime | None, list[dict[str, Any]]]:
-    """Keep last known blocks through an outage, but never report a stale read as a current confirmation."""
+    """An owner's facts, and when they were read. They stand until the owner says that they changed. Keep the last
+    known ones through a failed read, but with no time, since they confirm nothing."""
     row = conn.execute(
         "SELECT checked_at, facts, failed_at FROM planner.health_owner_snapshot WHERE source = %s", (source,)
     ).fetchone()
     if row is None:
         return None, []
     at, facts, failed = row
-    return (at if not failed and now - STALL < at <= now else None), facts
+    return (at if not failed and at <= now else None), facts
 
 
 def load(conn: psycopg.Connection) -> dict[str, Record]:
-    """Load one generation for evaluation. Readers still need to check the validity deadlines."""
+    """Load one generation for evaluation. Readers still need to check each deadline (Record.current)."""
     rows = conn.execute("SELECT record FROM planner.health_decision WHERE generation = %s", (GENERATION,))
     records = (_RECORD.validate_python(data) for (data,) in rows)
     return {item.key: item for item in records}
@@ -95,6 +103,19 @@ def defects(conn: psycopg.Connection) -> list[tuple[Record, policy.SignalEvidenc
         (GENERATION, rules.DEFECT),
     )
     return [(_RECORD.validate_python(record), _SIGNAL.validate_python(facts)) for record, facts in rows]
+
+
+def waiting_routes(conn: psycopg.Connection) -> list[str]:
+    """The routes for which any new traffic can change something: those whose decision is open, and those whose fix has
+    had its time and waits for reads that prove it."""
+    rows = conn.execute(
+        "SELECT substring(scoped_key FROM 'GET (.*)') FROM planner.health_decision "
+        "WHERE generation = %(generation)s AND scoped_key ~ '^(availability:)?GET /' AND expired_at IS NULL "
+        "UNION SELECT substring(scoped_key FROM 'GET (.*)') FROM planner.health_verification "
+        "WHERE generation = %(generation)s AND scoped_key LIKE 'GET /%%' AND checkpoint->>'reason' = 'traffic'",
+        {"generation": GENERATION},
+    )
+    return [route for (route,) in rows]
 
 
 def locked(conn: psycopg.Connection, keys: list[str]) -> list[Record]:
@@ -198,14 +219,19 @@ def save(
 
 
 def finish(
-    conn: psycopg.Connection, now: datetime, reader_at: datetime | None, delivery_ok: bool, complete: bool
+    conn: psycopg.Connection,
+    now: datetime,
+    reader_at: datetime | None,
+    delivery_ok: bool,
+    complete: bool,
+    next_at: datetime | None = None,
 ) -> None:
-    """Record the latest pass and whether the Health brief has complete evidence."""
+    """Record the latest pass, whether the Health brief has complete evidence, and when time alone can next change a
+    decision (next_at), or None when only an event can."""
     conn.execute(
-        "UPDATE planner.health_generation SET completed_at = %s, reader_at = %s, delivery_ok = %s, "
-        "complete_since = CASE WHEN NOT %s THEN NULL WHEN completed_at > %s THEN COALESCE(complete_since, %s) "
-        "ELSE %s END WHERE singleton",
-        (now, reader_at, delivery_ok, complete, now - STALL, now, now),
+        "UPDATE planner.health_generation SET completed_at = %s, reader_at = %s, delivery_ok = %s, next_at = %s, "
+        "complete_since = CASE WHEN %s THEN COALESCE(complete_since, %s) END WHERE singleton",
+        (now, reader_at, delivery_ok, next_at, complete, now),
     )
     keep = now - timedelta(days=30)
     conn.execute("DELETE FROM planner.health_switch WHERE COALESCE(applied_at, approved_at) < %s", (keep,))

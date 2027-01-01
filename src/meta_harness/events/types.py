@@ -1987,6 +1987,9 @@ REGISTRY: list[EventType] = [
             ["signature", "state", "from", "reason"],
         ),
     ),
+    # What a feed of System health stored differs from what it had (health/feeds.py), so System health decides again.
+    # feed: which one. A string, so that a new feed needs no new version of the event.
+    EventType("health_evidence_changed", 1, _object({"feed": {"type": "string"}}, ["feed"])),
     # The planner filed an issue for an open security alert on a repo's code host (planner/security_alerts.py):
     # a code scanning or dependency alert of high or critical severity. ref is the issue.
     EventType(
@@ -2379,13 +2382,14 @@ REGISTRY: list[EventType] = [
         _object({"login": {"type": "string"}, "scopes": {"type": "string"}}, ["login"]),
     ),
     EventType("github_disconnected", 1, _object({})),
-    # A person connected an AI app, such as Claude Code, to Muxxy, or disconnected it (planner/connections_api.py).
-    # The actor is the person. app: the name the app gave itself. Never a token.
+    # A person connected an AI app, such as Claude Code, to Muxxy, the app was used for the first time, or the person
+    # disconnected it (planner/connections_api.py). No later use is told. The actor is the person. app: the name the app
+    # gave itself. Never a token.
     *(
         EventType(
             name, 1, _object({"app": {"type": "string"}, "connection": {"type": "string"}}, ["app", "connection"])
         )
-        for name in ("app_connected", "app_disconnected")
+        for name in ("app_connected", "app_first_used", "app_disconnected")
     ),
     # New goal showed a person an open goal like the one they were writing, or the person said what it is. answer:
     # shown, opened, not_duplicate, same_work, different. No service writes it now, and the recorded ones stay readable.
@@ -2580,8 +2584,8 @@ REGISTRY: list[EventType] = [
             ["goal_id", "version", "source", "drafts"],
         ),
     ),
-    # An approval of a goal's plan began creating its tasks, and one that stopped before it finished. A
-    # finished one is plan_approved. Both tell a page showing the goal to read it again.
+    # An approval of a goal's plan began creating its tasks, and one that stopped before it finished. The plan of one
+    # that created them all is plan_approved. Both tell a page showing the goal to read it again.
     EventType("plan_approval_started", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"])),
     EventType(
         "plan_approval_stopped",
@@ -2642,6 +2646,31 @@ REGISTRY: list[EventType] = [
     ),
     # A goal's run was recorded, so the goal holds no more of its budget for it (run_service/goal_grants.py).
     EventType("goal_grant_returned", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"]), "short"),
+    # The workflow of a running task held for an answer wrote the task again: it took the answer, so the task waits no
+    # more, or waits for what is short now. waiting_on: what it waits for, empty for nothing.
+    EventType("task_wait_changed", 1, _object({"waiting_on": {"type": "string"}}, ["waiting_on"]), "short"),
+    # What Muxxy does with a goal's ended planning run before it saves the plan moved on (planner/planning.py step):
+    # reading, sizing (sized of `of` tasks so far) or writing.
+    EventType(
+        "plan_collecting",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "step": {"type": "string"},
+                "sized": {"type": "integer"},
+                "of": {"type": "integer"},
+            },
+            ["goal_id", "step"],
+        ),
+        "short",
+    ),
+    # An approval of a goal's plan is over: its tasks exist, and the goal went on. One that stopped is
+    # plan_approval_stopped.
+    EventType("plan_approval_finished", 1, _object({"goal_id": {"type": "string"}}, ["goal_id"])),
+    # How Muxxy itself is doing changed, as anyone may read it (planner/muxxy_health.py). It reaches every console, so
+    # it says which part and nothing of what that part says.
+    EventType("muxxy_health_changed", 1, _object({"part": {"type": "string"}}, ["part"]), "short"),
     EventType(
         "kill_switch_changed",
         1,
@@ -2762,6 +2791,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "follow_ups_filed": ("goal",),
     "app_connected": ("account",),
     "app_disconnected": ("account",),
+    "app_first_used": ("account",),
     "github_connected": ("account", "needs"),
     "github_disconnected": ("account", "needs"),
     # Whose GitHub connection a goal acts as decides whether it asks for a missing permission (actions.for_scopes).
@@ -2780,6 +2810,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     # A goal that stopped watching is no longer offered Stop watching beside its budget's raise (actions.asks).
     "goal_watch_set": ("goal", "needs"),
     "guardrail_blocked": (),
+    # No page reads evidence: a decision it changes is a health_problem_changed.
+    "health_evidence_changed": (),
     "health_goal_started": ("health", "needs"),
     "health_issue_filed": ("health", "needs"),
     "health_problem_changed": ("health", "needs"),
@@ -2815,6 +2847,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "merged_on_approval": ("task",),
     "model_call": (),
     "model_text": (),
+    "muxxy_health_changed": ("muxxy_health",),
     "narrative_written": ("report",),
     "needs_changed": ("needs",),
     "next_steps_written": ("goal",),
@@ -2826,9 +2859,11 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "outside_observed": ("outside", "needs"),
     "overview_question_answered": (),
     "overview_report_written": ("report",),
+    "plan_approval_finished": ("plan", "goal", "needs"),
     "plan_approval_started": ("plan", "needs"),
     "plan_approval_stopped": ("plan", "needs"),
     "plan_approved": ("plan", "goal", "needs"),
+    "plan_collecting": ("plan",),
     "plan_findings_settled": ("plan", "needs"),
     "plan_fix_accepted": ("plan", "needs"),
     "plan_fix_dismissed": ("plan", "needs"),
@@ -2917,6 +2952,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     # Every sysadmin's Inbox tells of one in another user's goal. Its owner's pages read the standing.
     "task_stopped": ("needs",),
     "task_unblocked": ("task",),
+    "task_wait_changed": ("task", "needs"),
     "tests_run": (),
     "post_withheld": (),
     "tool_call": (),
@@ -2984,12 +3020,15 @@ CHANGED = (
     "user_activity",
     # System health's problems and what it did about them.
     "health",
+    # How Muxxy itself is doing, as anyone may read it: what the Task Manager could not check, and how many problems
+    # Muxxy has.
+    "muxxy_health",
     # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
     "notices",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).
-EVERYONES = ("config", "sandboxes", "outside")
+EVERYONES = ("config", "sandboxes", "outside", "muxxy_health")
 # The kinds that are a person's own. An event that names one reaches the person who did it.
 OWN = ("account",)
 

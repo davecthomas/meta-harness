@@ -160,7 +160,7 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
       {!!page?.to_replace?.length && <Replacements key={version} allowed={s.original.allowed ?? []}
         rows={page.to_replace.map((row) => ({ ...row, choices: row.choices.filter((m) => configured(catalog, m.provider)) }))}
         readOnly={s.readOnly} resolveEdits={resolveEdits} />}
-      {!catalogRead.loading && <AllowedModels staging={s} catalog={catalog} rows={rows} selected={selected} />}
+      {!catalogRead.loading && <AllowedModels staging={s} catalog={catalog} readAt={catalogRead.readAt} rows={rows} selected={selected} />}
       <SectionTitle>{modelLabel("Models for each job", "Open a job to change its models. The summary shows the order Muxxy tries them. Choose More to read about a model without selecting it. Provider page opens in a new tab when a link is available. Closing a job keeps your edits until you save or discard them.")}</SectionTitle>
       <Paper withBorder>
         {page?.jobs?.map((job) => (

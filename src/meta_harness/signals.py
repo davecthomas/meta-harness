@@ -35,13 +35,18 @@ ENDS = "<!-- signals.table() ends -->"
 GOAL_TURN, TASK_MANAGER = "sweep", "supervisor"
 SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "VM size plan"
 ADMISSION, SERVER_LOOK = "admission", "server look"
+BRIEF = "health brief"
+BRIEF_TELLS = "tells every console when the count of Muxxy's problems, or how far a fix is, changed"
 # How the table names the passes a reader knows by another name.
 CALLED = {
     **{name: f"the {called}" for name, called in event_checks.NAMES.items()},
-    former_devs.NAME: "Muxxy",
+    former_devs.NAME: "the pass for former Muxxy devs",
+    "milestones": "the milestones pass",
+    "shipped version": "the shipped version pass",
     "user activity": "the user activity pass",
     ADMISSION: "the scheduler",
     SERVER_LOOK: "the look at the servers",
+    BRIEF: "the health brief",
 }
 
 
@@ -165,8 +170,17 @@ ROWS = (
         {
             GOAL_TURN: "files the follow-ups of a merge",
             TASK_MANAGER: "looks at the task, and at those that waited on the merge",
+            "milestones": "adds the owner's notice when it is their first merge",
         },
         owes=OWNER,
+    ),
+    Row(
+        "The checks of a merge commit end",
+        ("merge_checks",),
+        {
+            "shipped version": "looks for the release the merge shipped in, and again every five minutes until it "
+            "finds one or a day has passed"
+        },
     ),
     Row(
         "The checks of a base branch ran",
@@ -204,6 +218,7 @@ ROWS = (
             GOAL_TURN: "starts a goal that waited on it",
             TASK_MANAGER: "holds or moves its tasks",
             ADMISSION: "starts or holds its queued tasks",
+            "milestones": "adds the owner's notice when it is their first goal met",
         },
         owes=OWNER,
     ),
@@ -229,7 +244,7 @@ ROWS = (
         "A sysadmin saves the configuration",
         ("config_changed",),
         {
-            SIGN_IN: "tries Muxxy's sign-in to each issue tracker",
+            SIGN_IN: "tries Muxxy's sign-in to each issue tracker, when the save was of the trackers",
             LABEL_WATCH: "looks for new issues at the pace now set",
             TASK_MANAGER: "decides each open task by what was saved",
             ADMISSION: "starts as many tasks as the settings now allow",
@@ -263,7 +278,7 @@ ROWS = (
         "A user's role changes, or their access ends",
         ("user_role_changed", "user_deprovisioned"),
         {
-            former_devs.NAME: "ends what a former Muxxy dev has open on Muxxy's own repo",
+            former_devs.NAME: "ends what a former dev has open on Muxxy's own repo",
             TASK_MANAGER: "looks at the stopped tasks that wait for the user's new role",
         },
     ),
@@ -287,14 +302,23 @@ ROWS = (
     Row(
         "Muxxy logs an error or a warning",
         ("service_problem",),
+        {"health reports": "reads the log, then reads it again once the newest events have settled"},
         also="System health keeps it as a problem at its next look",
         owes="Every sysadmin when the problem needs a decision",
     ),
-    Row("System health files an issue", ("health_issue_filed",)),
+    Row("System health files an issue", ("health_issue_filed",), {BRIEF: BRIEF_TELLS}),
     Row(
         "A deploy starts or ends",
         ("deploy_window",),
-        {"health release check": "confirms which fixes the release still contains"},
+        also="System health keeps the deploy at its next look",
+    ),
+    Row(
+        "What System health knows changes",
+        ("health_evidence_changed",),
+        {
+            "health decisions": "reassesses the next step, and looks again when a time it waits for comes",
+            "health release check": "confirms which fixes a new release still contains",
+        },
     ),
     Row(
         "A problem changes or its code check finishes",
@@ -303,6 +327,7 @@ ROWS = (
             "health decisions": "reassesses the next step",
             "health permissions": "asks GitHub for the App's permissions while a missing one is open",
             ADMISSION: "starts a repair that System health now lets start",
+            BRIEF: BRIEF_TELLS,
         },
     ),
     Row(

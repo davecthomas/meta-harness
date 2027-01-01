@@ -7,7 +7,7 @@ import psycopg
 from pydantic import AwareDatetime, BaseModel, Field, TypeAdapter
 
 from meta_harness import db, errors
-from meta_harness.health import decision_store
+from meta_harness.health import decision_store, feeds
 from meta_harness.tasks import health_impact
 from meta_harness.tasks.health_impact import FailureId, ScopedKey
 
@@ -37,11 +37,11 @@ def current(conn: psycopg.Connection) -> list[Block]:
     return BLOCKS.validate_python(health_impact.current(conn, None))
 
 
-def collect(tasks: Any) -> None:
+def collect(events: Any, tasks: Any) -> None:
     """Record an all-or-nothing read. Do not release a block on a stale revision or failed read."""
     at = datetime.now(UTC)
     try:
-        blocks = BLOCKS.validate_python(tasks.health_impact())
+        blocks = sorted(BLOCKS.validate_python(tasks.health_impact()), key=lambda b: b.task_id)
         if len({b.task_id for b in blocks}) != len(blocks):
             raise errors.Fault("The task service reported more than one block for a task.")
         with db.session() as conn:
@@ -49,8 +49,12 @@ def collect(tasks: Any) -> None:
             revisions = {b["task_id"]: b["revision"] for b in previous}
             if any(b.revision < revisions.get(b.task_id, 0) for b in blocks):
                 raise errors.Fault("The task service returned an older task status.")
-            decision_store.snapshot(conn, SOURCE, at, BLOCKS.dump_python(blocks, mode="json"))
+            changed = decision_store.snapshot(conn, SOURCE, at, BLOCKS.dump_python(blocks, mode="json"))
     except Exception:
         with db.session() as conn:
-            decision_store.snapshot(conn, SOURCE, at, None)
+            changed = decision_store.snapshot(conn, SOURCE, at, None)
+        if changed:
+            feeds.changed(events, feeds.IMPACT)
         raise
+    if changed:
+        feeds.changed(events, feeds.IMPACT)

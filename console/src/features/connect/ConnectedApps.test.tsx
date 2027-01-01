@@ -1,13 +1,16 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { changed, forget } from "../../data";
 import { dateTime } from "../../display";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { ConnectedApps } from "./ConnectedApps";
 
 afterEach(() => {
   cleanup();
+  forget();
   vi.unstubAllGlobals();
 });
 
@@ -46,6 +49,19 @@ test("each connected app is listed with when it connected and when it was last u
   expect(within(claude).getByRole("button", { name: "Disconnect Claude" })).toBeTruthy();
   expect((await screen.findByTestId("mcp-address")).textContent).toBe(ADDRESS);
   expect(screen.getByRole("button", { name: "Copy the address" })).toBeTruthy();
+});
+
+test("an app that is used for the first time says so, with no read by the clock", async () => {
+  fakeTime();
+  let code: typeof CLAUDE | typeof CODE = CODE;
+  const { reads } = show([], () => respond({ connections: [code] }));
+  await pass(3_600_000);
+  expect(screen.getByTestId("connected-app-c-2").textContent).toContain("Not used yet");
+  const before = reads.length;
+  code = { ...CODE, last_used_at: CLAUDE.last_used_at };
+  await act(() => changed({ kinds: ["account"] }));
+  expect(screen.getByTestId("connected-app-c-2").textContent).toContain(`Last used ${dateTime(CLAUDE.last_used_at)}`);
+  expect(reads.length).toBe(before + 1);
 });
 
 test("Disconnect asks first, then takes the row away with no second read of the list", async () => {

@@ -284,7 +284,7 @@ def _merged(found: list[dict[str, Any]]) -> dict[str, Any]:
             from meta_harness.health.decisions import LEVELS
 
             card["priority"] = max((p["priority"] for p in found), key=LEVELS.index)
-            card["valid_until"] = min(p["valid_until"] for p in found)
+            card["valid_until"] = min((at for p in found if (at := p["valid_until"])), default=None)
         elif "selection" in lead:
             # Rollback rows each name one problem. A press must confirm every row on the card.
             card["selection"] = [member for row in found for member in row["selection"]]

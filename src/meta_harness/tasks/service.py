@@ -1962,6 +1962,9 @@ def create_app(
         if task["waiting_on"] == "workflow_change" and before.get("waiting_on") != "workflow_change":
             reason = {"reason": task["status_reason"] or ""}
             events.emit("workflow_change_held", reason, task_id=task_id, actor=who.actor)
+        if task["status"] == previous and before.get("waiting_on") not in (None, shown.FOR_SANDBOX):
+            # No status moved and no new hold began, so nothing above says that the hold ended, or was written again.
+            events.emit("task_wait_changed", {"waiting_on": task["waiting_on"] or ""}, task_id=task_id, actor=who.actor)
         waits_now = task["waiting_on"] == shown.FOR_SANDBOX
         if waits_now != (before.get("waiting_on") == shown.FOR_SANDBOX):
             events.emit("sandbox_wait", {"waiting": waits_now}, task_id=task_id, actor=who.actor)

@@ -21,7 +21,8 @@ from meta_harness.health import (
     rules,
     scheduled,
 )
-from meta_harness.health.decisions import MINUTE, STALL, Record
+from meta_harness.health.checks import permissions
+from meta_harness.health.decisions import Record
 from meta_harness.health.service import Inputs, Signal
 
 if TYPE_CHECKING:
@@ -35,7 +36,7 @@ def _monitor(source: str, now: datetime, good: bool) -> Signal:
             "monitoring",
             now,
             now,
-            now + MINUTE,
+            policy.NO_DEADLINE,
             checked_at=now,
             passed=good,
         ),
@@ -70,7 +71,7 @@ def _checks(checks: list[scheduled.Coverage], now: datetime, previous: dict[str,
                     "monitoring",
                     now,
                     now,
-                    now + MINUTE,
+                    check.next_missed(now),
                     checked_at=now,
                     passed=not missed,
                     missed=missed,
@@ -122,7 +123,7 @@ def _reports(
     for source, span in coverage.items():
         if source == "console":
             continue  # The edge monitor covers the request-driven console.
-        signals[f"monitor:{source}"] = _monitor(source, now, span.complete and span.valid_until > now)
+        signals[f"monitor:{source}"] = _monitor(source, now, span.complete)
     # A failing direct check can predate the first versioned log or outlive the raw seven-day history.
     by_scope = {target.key: result for target, result in checks.items()}
     checked_calls = {target.signature for target in checks}
@@ -152,13 +153,15 @@ def _reports(
             continue
         span = coverage.get(source)
         end = min(now, span.end) if span else now
-        deadline = span.valid_until if span and span.complete else now
+        deadline = policy.NO_DEADLINE if span and span.complete else now
         check = by_scope.get(key) if kind == rules.SETUP else None
         if kind == rules.SETUP and not check and signature in checked_calls:
             # A check exists for the call, but not for this service and place.
             deadline = now
         if check is not None:
-            deadline = check.valid_until
+            # A service's settings report stands until it sends another. GitHub's answer counts for some minutes.
+            stands = now < check.valid_until and not permissions(place or "")
+            deadline = policy.NO_DEADLINE if stands else check.valid_until
             end = max(end, min(check.checked_at, now))
         if span and span.quiet_through and history and history[-1].at > end:
             # An error after the latest matched probe cannot open an episode yet or prove recovery.
@@ -217,7 +220,7 @@ def _losses(
                 "event",
                 now,
                 lost,
-                now + MINUTE,
+                policy.NO_DEADLINE,
                 failures=(policy.Occurrence(lost),),
                 loss=not recovered,
                 checked_at=checked if recovered else None,
@@ -265,9 +268,10 @@ def _impact(
                     "impact",
                     now,
                     at,
-                    at + STALL,
+                    policy.NO_DEADLINE,
                     blocked=ids,
-                    checked_at=at,
+                    # What the task service said holds until it says that it changed.
+                    checked_at=now,
                     passed=not ids,
                 ),
             )
@@ -292,7 +296,7 @@ def gather(
             if name in previous and name not in signals and at <= now:
                 old = previous[name]
                 signals[name] = Signal(
-                    old.source, policy.SignalEvidence(old.kind, now, at, now + MINUTE, retired_at=at)
+                    old.source, policy.SignalEvidence(old.kind, now, at, policy.NO_DEADLINE, retired_at=at)
                 )
     signals.update(_losses(reports, spans, rows, previous, now))
     at, blocks = decision_store.owner(conn, impact_feed.SOURCE, now)
@@ -334,7 +338,7 @@ def gather(
         at is not None
         and edge_ok is True
         and bool(spans)
-        and all(span.complete and span.valid_until > now for span in spans.values())
+        and all(span.complete for span in spans.values())
         and all(not check.missed(now) and check.passed is not None for check in checks)
     )
     return Inputs(

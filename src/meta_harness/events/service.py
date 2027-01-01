@@ -8,16 +8,21 @@
                                   With goals=true, each event with the goal it is about
     GET  /health
 
-After an append commits, Postgres NOTIFY wakes every tail handler, which fetches
-the new rows. A tail handler also re-reads a window behind its cursor, because
+After an append commits, Postgres NOTIFY wakes every tail handler of every copy of
+this service, which fetches the new rows: an open stream with nothing new reads
+nothing. A tail handler also re-reads a window behind its cursor, because
 concurrent transactions can commit out of position order, and drops repeats by
-event_id. A missed notification only delays delivery: each handler also checks
-every POLL_SECONDS.
+event_id. While the connection that hears the notifications is down, events are
+still stored, so each handler reads again once it is back (CommitSignal). A
+stream with nothing to send says so every KEEPALIVE_SECONDS, so its reader knows
+that it is open.
 """
 
 import asyncio
+import contextlib
 import functools
 import json
+import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -33,7 +38,10 @@ from pydantic import BaseModel, Field
 from meta_harness import access, auth, db, inbound, passes, said, spoken, work
 from meta_harness.events import store
 
-POLL_SECONDS = 5.0
+log = logging.getLogger(__name__)
+
+# How long a stream is silent at most: its reader counts a longer silence as a lost stream (events/following.py).
+KEEPALIVE_SECONDS = 5.0
 # How far behind its cursor a tail handler re-reads, in positions.
 REREAD_WINDOW = 1000
 TAIL_BATCH = 500
@@ -63,12 +71,18 @@ class AppendRequest(BaseModel):
 
 
 class CommitSignal:
-    """Wakes tail handlers when an append commits. One LISTEN connection per event service process."""
+    """Wakes tail handlers when an append commits, through this copy of the service or any other. One LISTEN connection
+    per event service process.
+
+    `heard` counts the commits it heard of, and each time the connection was made, since nobody heard of a commit while
+    it was down. A handler takes the count before it reads the log and waits for it to move on, so it also hears of a
+    commit that came while it read."""
 
     def __init__(self, url: str) -> None:
         self.url = url
         self.condition = asyncio.Condition()
         self.task: asyncio.Task | None = None
+        self.heard = 0
 
     async def start(self) -> None:
         self.task = passes.once("event listener", self._listen(), everywhere=True)
@@ -77,25 +91,39 @@ class CommitSignal:
         if self.task:
             self.task.cancel()
 
-    async def wait(self, timeout: float) -> None:
+    async def wait(self, since: int, timeout: float) -> None:
+        """Returns once `heard` is past `since`, or after `timeout` seconds."""
         async with self.condition:
-            try:
-                await asyncio.wait_for(self.condition.wait(), timeout)
-            except TimeoutError:
-                pass
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.condition.wait_for(lambda: self.heard != since), timeout)
+
+    async def _tell(self) -> None:
+        async with self.condition:
+            self.heard += 1
+            self.condition.notify_all()
 
     async def _listen(self) -> None:
+        down = False
         while True:
             try:
                 conn = await psycopg.AsyncConnection.connect(self.url, autocommit=True)
                 async with conn:
                     await conn.execute(f"LISTEN {store.NOTIFY_CHANNEL}")
+                    down = False
+                    await self._tell()
                     async for _ in conn.notifies():
-                        async with self.condition:
-                            self.condition.notify_all()
+                        await self._tell()
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 - reconnect; handlers keep polling meanwhile
+            except Exception as err:  # noqa: BLE001 - connect again: every stream reads the log once it is back
+                if not down:
+                    log.warning(
+                        "the event service lost the connection that hears of new events, and connects again: %s: %s",
+                        type(err).__name__,
+                        err,
+                        extra={"problem": "outside"},
+                    )
+                down = True
                 await asyncio.sleep(1)
 
 
@@ -252,7 +280,8 @@ async def _tail(
     work, which says whose events the stream reads: those of the goals a console user's role lets them read (and for
     a sysadmin who only reads, every goal's), or every event for a service's own. shown: what changed, in place of
     the events themselves. goals: each event with its goal, after the position the stream starts from, as an `id`
-    with no event. A reader that loses the stream before its first event goes on from there."""
+    with no event. A reader that loses the stream before its first event goes on from there. The log is read as the
+    stream opens and then only when an append commits (CommitSignal)."""
     rows = store.changed if shown else functools.partial(store.read, goals=goals)
 
     def is_revoked(conn: Any) -> bool:
@@ -275,30 +304,33 @@ async def _tail(
     if goals and not shown:
         yield f"id: {cursor}\n\n"
     last_sent = time.monotonic()
+    signal: CommitSignal = app.state.signal
+    # The signal's count as the last read began, and -1, which no count is, while there is more to read.
+    read_at = -1
     while not await request.is_disconnected():
-        # Rows that committed after rows with higher positions: inside the window, never sent.
-        window_start = max(floor, cursor - REREAD_WINDOW)
-        revoked, late, new, full_batch = await run_in_threadpool(step, window_start, cursor)
-        if revoked:
-            return
-        late = [r for r in late if r["position"] <= cursor and r["event_id"] not in sent]
-        emitted = False
-        for row in late + new:
-            if row["event_id"] in sent:
+        if read_at != signal.heard:
+            read_at = signal.heard
+            # Rows that committed after rows with higher positions: inside the window, never sent.
+            window_start = max(floor, cursor - REREAD_WINDOW)
+            revoked, late, new, full_batch = await run_in_threadpool(step, window_start, cursor)
+            if revoked:
+                return
+            late = [r for r in late if r["position"] <= cursor and r["event_id"] not in sent]
+            for row in late + new:
+                if row["event_id"] in sent:
+                    continue
+                sent[row["event_id"]] = row["position"]
+                cursor = max(cursor, row["position"])
+                yield f"id: {row['position']}\nevent: event\ndata: {json.dumps(row)}\n\n"
+                last_sent = time.monotonic()
+            # Forget event ids that have fallen out of the re-read window.
+            if len(sent) > 2 * REREAD_WINDOW:
+                horizon = cursor - REREAD_WINDOW
+                sent = {k: v for k, v in sent.items() if v > horizon}
+            if full_batch:
+                read_at = -1
                 continue
-            sent[row["event_id"]] = row["position"]
-            cursor = max(cursor, row["position"])
-            yield f"id: {row['position']}\nevent: event\ndata: {json.dumps(row)}\n\n"
-            emitted = True
-        if emitted:
-            last_sent = time.monotonic()
-        # Forget event ids that have fallen out of the re-read window.
-        if len(sent) > 2 * REREAD_WINDOW:
-            horizon = cursor - REREAD_WINDOW
-            sent = {k: v for k, v in sent.items() if v > horizon}
-        if full_batch:
-            continue
-        if not emitted and time.monotonic() - last_sent >= POLL_SECONDS:
+        if time.monotonic() - last_sent >= KEEPALIVE_SECONDS:
             yield ": keepalive\n\n"
             last_sent = time.monotonic()
-        await app.state.signal.wait(POLL_SECONDS)
+        await signal.wait(read_at, last_sent + KEEPALIVE_SECONDS - time.monotonic())

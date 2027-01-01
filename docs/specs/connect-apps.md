@@ -138,8 +138,8 @@ browser. Each event of the person's that a call records carries the name as its 
 a plan approved, a note added. The goal, the plan version and the approval keep it too, so the console says "ana@example.com,
 using Claude". What the planner does under its own name is no app's. A local stack has no sign-in, so it says "a local app".
 
-`app_connected` is recorded when the app trades its code, and `app_disconnected` when the person presses Disconnect. Both
-name the person and the app.
+`app_connected` is recorded when the app trades its code, `app_first_used` at its first request, and `app_disconnected`
+when the person presses Disconnect. Each names the person and the app.
 
 ### Goals that merge themselves
 

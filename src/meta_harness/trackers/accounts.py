@@ -1,12 +1,13 @@
 """Whether the account Muxxy signs in to each tracker with can do what Muxxy needs there (`Tracker.login`).
 
-The planner checks each tracker that is set up as it starts, every CHECK_SECONDS after, and soon after the trackers
-configuration is saved (`saved`), so a token that lost a scope or a project permission shows before a goal fails on
-it. What it found is on the Issue trackers configuration (GET /v1/trackers, `login`), with how often it is checked,
-and a `tracker_login_checked` event tells every console when it changed. Each thing the account lacks is an error System
-health reports, as a setting a tracker's admin grants. A check that could not be made, and each place that could not
-be checked, is a warning the tracker's error marks: no answer, or a sign-in Jira refused. The planner starts either
-way: goals on other trackers still run, and each call a tracker refuses still says why.
+The planner checks each tracker that is set up as it starts, as the trackers configuration is saved (`of_trackers`),
+and every CHECK_SECONDS, since a tracker sends Muxxy nothing when a sign-in loses a right. So a token that lost a scope
+or a project permission shows before a goal fails on it. What it found is on the Issue trackers configuration
+(GET /v1/trackers, `login`), with how often it is checked, and a `tracker_login_checked` event tells every console when
+it changed. Each thing the account lacks is an error System health reports, as a setting a tracker's admin grants. A
+check that could not be made, and each place that could not be checked, is a warning the tracker's error marks: no
+answer, or a sign-in Jira refused. The planner starts either way: goals on other trackers still run, and each call a
+tracker refuses still says why.
 
 Every account a check found is kept (planner.tracker_account), so a change Muxxy made under an earlier sign-in stays
 its own after the sign-in changes (`former`, JiraTracker.editors): a person's own account only up to the last check
@@ -16,7 +17,6 @@ writes in a tracker shows under a person's name.
 
 import asyncio
 import logging
-import time
 from dataclasses import asdict
 from datetime import timedelta
 from typing import Any
@@ -28,15 +28,10 @@ from meta_harness.trackers.base import Account, FormerAccount, Login, TrackerErr
 
 log = logging.getLogger(__name__)
 
-# How often the planner checks each tracker's sign-in, and how often its pass looks whether a check is due: a save
-# of the trackers configuration asks for one within that.
+# How often the planner checks each tracker's sign-in.
 CHECK_SECONDS = 3600.0
-TICK_SECONDS = 15.0
-# What the last check found, by tracker (`kept`), and when the last check ran, by the monotonic clock.
+# What the last check found, by tracker (`kept`).
 _found: dict[str, dict[str, Any]] = {}
-_last: list[float] = []
-# Whether a save of the trackers configuration asked for a check before the next is due.
-_asked: list[bool] = [False]
 
 
 def kept(scheme: str) -> dict[str, Any] | None:
@@ -64,10 +59,9 @@ def posts_as_person(scheme: str) -> bool:
     return not spec.made_for_muxxy() if account is None else bool(account.get("person", True))
 
 
-def saved(kind: str) -> None:
-    """After a save of the configuration: a save of the trackers asks for a check at the pass's next look."""
-    if kind == "trackers":
-        _asked[0] = True
+def of_trackers(event: dict[str, Any]) -> bool:
+    """Whether a `config_changed` event is a save of the trackers configuration, the one that can change a sign-in."""
+    return (event.get("payload") or {}).get("kind") == "trackers"
 
 
 def former(scheme: str) -> list[FormerAccount]:
@@ -91,18 +85,6 @@ def record(scheme: str, account: Account) -> None:
         )
 
 
-async def turn(trackers: Any, events: Any) -> None:
-    """The planner's pass, every TICK_SECONDS: checks each sign-in when CHECK_SECONDS have gone by since the last
-    check that ran, or a save asked for one. A check that could not run, such as one whose configuration could not be
-    read, is tried again at the next look."""
-    now = time.monotonic()
-    if not (_asked[0] or not _last or now - _last[0] >= CHECK_SECONDS):
-        return
-    await check(trackers, events)
-    _asked[0] = False
-    _last[:] = [now]
-
-
 async def check(trackers: Any, events: Any = None) -> None:
     """Checks the sign-in of each tracker that is set up, through the planner's adapters (trackers: its `Trackers`),
     keeps what it found and each account, and tells events when what it found changed."""
@@ -120,7 +102,7 @@ async def check(trackers: Any, events: Any = None) -> None:
         try:
             # A tracker that uses the goal's access has no sign-in to test. Its empty answer proves nothing.
             if spec.credentials:
-                async with sign_in.observe(from_start=True) as outcome:
+                async with sign_in.observe(events, from_start=True) as outcome:
                     found: Login = await adapter.login()
                     outcome.passed = not (found.missing or found.unchecked)
             else:

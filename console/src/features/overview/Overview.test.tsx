@@ -1,13 +1,14 @@
 // Created by the meta-harness in run t-36100aebb33f:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { changed } from "../../data";
+import { changed, PAST_DUE_MS } from "../../data";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
 import { Announcer } from "../../components/Announcer";
 import { saysOnce } from "../../saysOnce";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { StartAfter } from "../goals/StartAfter";
 import { Overview, TodaySpend } from "./Overview";
@@ -120,6 +121,25 @@ test("Spent today shows the planner's figure and its top tasks, and reads no eve
   expect(tile.textContent).toContain("Dec 12, 2026 UTC");
   expect(within(tile).getByTestId("today-top-total").textContent).toBe("Total of these 2: $2,012.25");
   expect(asked.filter((url) => url.startsWith("/v1/events"))).toEqual([]);
+});
+
+test("Spent today is read again once as the UTC day turns, and starts again at 0", async () => {
+  fakeTime("2026-12-12T22:00:00Z");
+  const reads: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    reads.push(url);
+    const day = new Date().toISOString().slice(0, 10);
+    return Promise.resolve(json({ day, spent_usd: day === "2026-12-12" ? "12.5" : "0", top: [] }));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><TodaySpend /></MemoryRouter></MantineProvider>);
+  await pass(2 * 3_600_000);
+  expect(screen.getByTestId("today-spend").textContent).toContain("$12.50 USD");
+  expect(reads).toHaveLength(1);
+  await pass(PAST_DUE_MS);
+  expect(screen.getByTestId("today-spend").textContent).toContain("$0.00 USD");
+  expect(screen.getByTestId("today-spend").textContent).toContain("Dec 13, 2026 UTC");
+  await pass(20 * 3_600_000);
+  expect(reads).toHaveLength(2);
 });
 
 test("See what to do is a link to #needs-you and puts focus on the first item", async () => {

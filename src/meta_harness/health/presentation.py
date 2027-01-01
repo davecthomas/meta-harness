@@ -6,7 +6,7 @@ from typing import Any
 import psycopg
 from pydantic_core import to_jsonable_python
 
-from meta_harness.events import problem
+from meta_harness.events import following, problem
 from meta_harness.health import (
     checks,
     decision_store,
@@ -23,7 +23,7 @@ from meta_harness.health.decisions import GENERATION, LEVELS, Record
 _REASONS = {
     "coverage": "Muxxy is missing reports for this period.",
     "availability": "Muxxy cannot confirm that requests are succeeding.",
-    "stalled": "System health missed its last check. The status may be out of date.",
+    "not_heard": "The planner lost its connection to the event service. The status may be out of date.",
     "overdue": "The next check is overdue.",
     "quiet": "The problem has not happened again during the observation period.",
     "recovered": "The latest checks passed.",
@@ -148,7 +148,7 @@ def project(item: Record, group: list[Record], row: dict[str, Any] | None) -> di
         evidence=to_jsonable_python(answer.sample),
         last_known=to_jsonable_python(answer.last_known),
         observed_through=answer.end.isoformat(),
-        valid_until=min(m.valid_until for m in group).isoformat(),
+        valid_until=until.isoformat() if (until := min(m.valid_until for m in group)) < policy.NO_DEADLINE else None,
         attention=item.step.owner == "person",
         decision_action=item.step.action,
         decision_owner=item.step.owner,
@@ -203,15 +203,16 @@ def listed(
     if generation.live == "legacy" and not generation.rolled_back:
         return rows if rows is not None else _rows(conn, generation, at)
     current = (
-        {key: item.current(at, generation.completed_at) for key, item in decision_store.load(conn).items()}
+        {key: item.current(at) for key, item in decision_store.load(conn).items()}
         if generation.live == GENERATION or generation.rolled_back
         else {}
     )
     if generation.rolled_back:
         legacy = rows if rows is not None else _rows(conn, generation, at)
         return [*safety_rows(current).values(), *legacy]
-    if not generation.completed_at or at >= generation.completed_at + decisions.STALL or generation.live != GENERATION:
-        answer = policy.Decision(1, "unknown", "stalled", at)
+    heard = following.hears()
+    if not heard or not generation.completed_at or generation.live != GENERATION:
+        answer = policy.Decision(1, "unknown", "coverage" if heard else "not_heard", at)
         current["monitor:pass"] = decisions.result(
             "monitor:pass", "planner", "monitoring", answer, None, at, at, row={}, filing="off"
         )
@@ -283,7 +284,7 @@ def preview(conn: psycopg.Connection, lines: rules.Lines, now: datetime | None =
     high = []
     count = 0
     for item, facts in decision_store.defects(conn):
-        current = item.current(now, generation.completed_at)
+        current = item.current(now)
         if current.dismissed or current.decision.status != "active":
             continue
         count += 1

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useData } from "../../data";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { changed, PAST_DUE_MS, useData } from "../../data";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
@@ -11,8 +11,6 @@ import { AccessProvider, accessOf, type Access } from "../../access";
 let viewer: Access | null = null;
 import { fakeTime, pass } from "../../testClock";
 import { BudgetHold } from "./BudgetHold";
-import { REREAD_MS } from "./budgetAnswer";
-import { MANAGER_CLAIM_MS } from "./api";
 import { TaskManagerPanel } from "./TaskManagerPanel";
 import PANEL from "../../../../tests/panel_cases.json";
 
@@ -141,6 +139,8 @@ function served(task: Task, reads: Partial<Task>[], other: (url: string) => Prom
   return asked;
 }
 
+// The task service says that the task was written (task_wait_changed), and the store reads it.
+const written = () => act(() => changed({ kinds: ["task", "needs"], task: "t-1" }));
 const raised = { max_usd: "15.00", updated_at: ANSWERED_AT };
 const carriedOn = { max_usd: "15.00", waiting_on: null, status_reason: "the budget was raised; carrying on with fix run 4", updated_at: WRITTEN_AT };
 
@@ -151,13 +151,13 @@ test("once a raised limit is accepted, the alert gives way to what was sent, whi
   expect((await screen.findByRole("status")).textContent).toBe("You raised the limit to $15.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
   // The scheduler has yet to hand the answer over: the task still reads as held, and the line stays.
-  await pass(REREAD_MS);
+  await written();
   expect(screen.getByRole("status")).toBeTruthy();
   // The workflow took it: the task waits no more.
-  await pass(REREAD_MS);
+  await written();
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   expect(screen.queryByRole("alert")).toBeNull();
-  // The page's own first read, and one on each pass of the pace.
+  // The page's own first read, and one for each write of the task.
   expect(asked.filter((a) => a.url === "/v1/tasks/t-1")).toHaveLength(3);
 });
 
@@ -167,7 +167,7 @@ test("a task held for a new reason after its workflow looked again shows the ale
   served(HELD, [{ ...raised, status_reason: again, updated_at: WRITTEN_AT }]);
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
   await screen.findByRole("status");
-  await pass(REREAD_MS);
+  await written();
   expect((await screen.findByRole("alert")).textContent).toContain("$5.20 left of its $15.00 spend limit");
   expect(screen.queryByRole("status")).toBeNull();
   // The field starts again above the limit now set.
@@ -176,15 +176,16 @@ test("a task held for a new reason after its workflow looked again shows the ale
 
 test("the line stays however long the scheduler takes, and the alert comes back once the workflow holds the task again", async () => {
   fakeTime();
-  // A minute of reads with the answer not yet taken, then the workflow writes the hold again, its reason unchanged.
-  const waiting = Array.from({ length: 20 }, () => raised);
-  served(HELD, [...waiting, { ...raised, updated_at: WRITTEN_AT }]);
+  // An hour with the answer not yet taken, and nothing read. Then the workflow writes the hold again, its reason
+  // unchanged.
+  const asked = served(HELD, [{ ...raised, updated_at: WRITTEN_AT }]);
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
   await screen.findByRole("status");
-  await pass(20 * REREAD_MS);
+  await pass(3_600_000);
+  expect(asked.filter((a) => a.url === "/v1/tasks/t-1")).toHaveLength(1);
   expect(screen.getByRole("status")).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
-  await pass(REREAD_MS);
+  await written();
   expect((await screen.findByRole("alert")).textContent).toContain("Fix run 4 needs about $1.00");
   expect(screen.queryByRole("status")).toBeNull();
 });
@@ -229,12 +230,12 @@ test("a read of the task from before the answer, arriving after it, leaves the l
   served(HELD, [before, raised, carriedOn]);
   fireEvent.click(screen.getByRole("button", { name: "Raise the limit and carry on" }));
   await screen.findByRole("status");
-  await pass(REREAD_MS);
+  await written();
   expect(screen.getByRole("status").textContent).toBe("You raised the limit to $15.00. The task continues at its next step.");
   expect(screen.queryByRole("alert")).toBeNull();
-  await pass(REREAD_MS);
+  await written();
   expect(screen.getByRole("status")).toBeTruthy();
-  await pass(REREAD_MS);
+  await written();
   await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -370,7 +371,7 @@ test("once its 2 minutes end with no raise, the served answers show, and the Tas
   expect(screen.queryByTestId("over-ceiling")).toBeNull();
 });
 
-test("while the Task Manager is about to raise, the store reads the task on a pace, and the buttons come back once its 2 minutes end", async () => {
+test("while the Task Manager is about to raise, the store reads the task once its 2 minutes end, and the buttons come back", async () => {
   fakeTime("2026-11-18T10:00:00Z");
   const until = "2026-11-18T10:02:00Z";
   const raising = raisingServed(until);
@@ -389,16 +390,14 @@ test("while the Task Manager is about to raise, the store reads the task on a pa
     </MantineProvider>,
   );
   expect(screen.queryByTestId("grant-request")).toBeNull();
-  await pass(119_000);
+  await pass(120_000);
   expect(screen.queryByTestId("grant-request")).toBeNull();
-  // The page's own first read, then one on each turn of the pace.
-  expect(urls.length).toBe(1 + Math.floor(119_000 / MANAGER_CLAIM_MS));
-  await pass(MANAGER_CLAIM_MS);
+  // The page's own first read, then none until the 2 minutes have ended.
+  expect(urls.length).toBe(1);
+  await pass(PAST_DUE_MS);
   expect(screen.getByTestId("grant-request")).toBeTruthy();
-  // The buttons are back, so the pace ends with them.
-  const read = urls.length;
-  await pass(5 * MANAGER_CLAIM_MS);
-  expect(urls.length).toBe(read);
+  await pass(3_600_000);
+  expect(urls.length).toBe(2);
 });
 
 // Holds the answer to the hold until the test refuses it. Each read of the task answers it as it is.

@@ -171,7 +171,7 @@ from meta_harness.planner import (
     overview,
     overview_activity,
     activity_changes,
-    pull_history,
+    muxxy_health,
     plan_api,
     planning,
     plans,
@@ -651,8 +651,8 @@ def supervisor_seconds() -> float:
 
 def supervisor_late(last_pass: dict | None, every_seconds: float, now: datetime | None = None) -> bool:
     """Whether the supervisor is not keeping up: it is on, and it has not finished a pass, or its last one ended
-    longer ago than five of its periods (five minutes at least). The Overview says so, since the list of what
-    needs a person is the supervisor's and may then be missing something."""
+    longer ago than five of its periods (five minutes at least). It is for whoever asks how the supervisor is doing,
+    such as Talk with Muxxy. No event says that a pass did not run, so no page shows it."""
     if not every_seconds:
         return False
     at = (last_pass or {}).get("at")
@@ -704,11 +704,10 @@ def _deploy_state(run: code_hosts.CheckRun) -> str:
 def _config_saved(kind: str, document: dict[str, Any]) -> None:
     """What the planner does after each configuration save or rollback: drops the tracker moves the save gave a
     pick-up status, and reads the Advanced settings and the repos' own settings again when the save touched them, so
-    a fixed value leaves what needs the operator at once. A save of the trackers checks their sign-ins again."""
+    a fixed value leaves what needs the operator at once."""
     filings.pickup_saved(kind, document)
     advanced.saved(kind)
     repos.saved(kind)
-    tracker_accounts.saved(kind)
 
 
 def starts_with(pool: Any, scheme: str, spec: Any, site: dict | None, who: str) -> dict[str, str]:
@@ -1525,6 +1524,7 @@ def create_app(
             "errors": list(dict.fromkeys(error for one_source in by_source.values() for error in one_source)),
             "by_source": by_source,
         }
+        own_health.goals(app.state.sweeps)
         if errors:
             wakes.tries_again(goal_id)
         if errors and errors != (before.get("by_source") or {}).get(source):
@@ -1835,6 +1835,8 @@ def create_app(
 
     supervisor = Supervisor(tasks, events, workflows or TemporalWorkflows(), host)
     supervise_seconds = supervisor_seconds()
+    # What every console was last told of how Muxxy itself is doing.
+    own_health = muxxy_health.Told(events)
 
     async def supervise_turn(woken: passes.Woken) -> None:
         """Every MH_SUPERVISOR_SECONDS: look at every open task, and move the ones no one has. What a turn found
@@ -1850,8 +1852,10 @@ def create_app(
         except Exception as err:
             last = getattr(app.state, "supervised", None) or {}
             app.state.supervised = {**last, "failed_at": started.isoformat(), "error": f"the pass failed: {err}"}
+            own_health.task_manager(app.state.supervised)
             raise
         app.state.supervised = {"at": started.isoformat(), "error": None, **asdict(found)}
+        own_health.task_manager(app.state.supervised)
         supervisor_errors(found)
 
     def supervisor_errors(found: PassResult) -> None:
@@ -1867,26 +1871,18 @@ def create_app(
             # Where each issue that did not reach its pick-up status is recorded: the retry list (filings.move).
             filings.install(events)
             # This copy's own state, kept fresh in every copy: what it hears of the event log, which drops its kept
-            # answers and wakes its passes, and the code host's reads Repo health shows from this copy.
+            # answers and wakes its passes.
             started.append(following.start("planner", clients.events("planner")))
-            started.append(
-                passes.every(
-                    "repo health",
-                    repo_health.RENEW_SECONDS,
-                    app.state.renew_repo_health,
-                    everywhere=True,
-                    why="It reads GitHub, which sends no events.",
-                )
-            )
             # Whether each tracker's sign-in can do what Muxxy needs there, which this copy's configuration page shows:
-            # checked as it starts, every hour, and soon after a save of the trackers (trackers/accounts.py).
+            # checked as it starts, every hour, and as the trackers are saved (trackers/accounts.py). The hour stays:
+            # a tracker sends Muxxy nothing when a token loses a right.
             started.append(
                 passes.every(
                     "tracker sign-in check",
-                    tracker_accounts.TICK_SECONDS,
-                    lambda woken: tracker_accounts.turn(tracker, events),
+                    tracker_accounts.CHECK_SECONDS,
+                    lambda woken: tracker_accounts.check(tracker, events),
                     everywhere=True,
-                    on=("config_changed",),
+                    on=(passes.On("config_changed", tracker_accounts.of_trackers),),
                 )
             )
         # What this release's files add to the configuration is saved before this copy serves, so its first request
@@ -1958,9 +1954,8 @@ def create_app(
             started.append(passes.once("titling of goals", title_untitled()))
             # What a former Muxxy dev left on Muxxy's own repo, should the press that took the role away not end it all.
             started.append(
-                passes.every(
+                passes.on(
                     former_devs.NAME,
-                    former_devs.EVERY_SECONDS,
                     lambda woken: app.state.end_former_devs(),
                     on=("user_role_changed", "user_deprovisioned"),
                 )
@@ -2002,7 +1997,7 @@ def create_app(
                 )
             )
             started.append(activity_changes.start(events))
-            started.append(pull_history.start(app.state.pool, events))
+            started.append(muxxy_health.start(own_health))
             sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
             started.append(sized)
             # The servers for task sandboxes: how many the work needs, and the ask for them. What wakes it: a saved
@@ -2043,12 +2038,13 @@ def create_app(
                         ),
                     )
                 )
+            # GitHub sends no event when a release is published, so a merge that waits for its version is looked at again.
             started.append(
-                passes.every(
+                passes.on(
                     "shipped version",
-                    shipped.EVERY_SECONDS,
-                    lambda: shipped.record(events, tasks, code_hosts.of()),
-                    why="It reads GitHub, which sends no events.",
+                    lambda woken: shipped.record(events, tasks, code_hosts.of()),
+                    on=("merge_checks",),
+                    wait=lambda: shipped.look_again(events),
                 )
             )
             started.append(
@@ -2061,11 +2057,10 @@ def create_app(
             )
             # Each person's first merged pull request and first goal met, from the events since the last turn.
             started.append(
-                passes.every(
+                passes.on(
                     "milestones",
-                    milestones.EVERY_SECONDS,
-                    lambda: asyncio.to_thread(milestones.turn, events, tasks),
-                    why="It reads the event log itself and keeps its place.",
+                    lambda woken: asyncio.to_thread(milestones.turn, events, tasks),
+                    on=("pull_request_merged", "goal_met"),
                 )
             )
             started.append(passes.once("check of System health's lists", health_settings.check_lists(tracker)))
@@ -4353,7 +4348,7 @@ def create_app(
     def supervised(who: str = Depends(operator)) -> dict:
         """What the supervisor's last pass found: when it ran, how many tasks each owner has, what it
         recovered, ended and canceled, and what it could not do. `every_seconds` is how often it runs (0: it
-        is off), so a page can tell a late pass from a quiet one."""
+        is off)."""
         failing = {goal_id: found for goal_id, found in app.state.sweeps.items() if found["errors"]}
         if owners.asking() is not None:
             # A console user reads what failed for their own goals only.

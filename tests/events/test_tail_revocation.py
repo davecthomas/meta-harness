@@ -2,7 +2,6 @@
 
 import json
 import threading
-import time
 import uuid
 from typing import Any
 
@@ -11,7 +10,6 @@ import pytest
 import uvicorn
 
 from meta_harness import cli, db
-from meta_harness.events import service as events_service
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.service import create_app
 import goal_rows
@@ -364,8 +362,8 @@ def test_deprovision_without_event_still_blocks_later_events_and_closes_stream()
         assert [e["payload"]["n"] for e in ana_tail.events] == [1]
 
 
-def test_idle_sse_stream_closes_at_poll_interval_when_deprovisioned_without_any_event(monkeypatch):
-    monkeypatch.setattr(events_service, "POLL_SECONDS", 0.05)
+def test_idle_sse_stream_closes_when_the_event_that_ends_its_users_access_is_recorded():
+    """The event is none the stream shows, and it is all that wakes it."""
     ana = _email("ana")
     _seed_user(ana, role="user", status="active")
     run = f"run-{uuid.uuid4().hex[:8]}"
@@ -373,7 +371,6 @@ def test_idle_sse_stream_closes_at_poll_interval_when_deprovisioned_without_any_
     with _EventServer() as server:
         ana_tail = server.open_tail(ana, "user", run_id=run)
         _set_user(ana, status="deprovisioned")
-        assert ana_tail.closed.wait(3), "idle stream did not close on poll after DB deprovision"
-        assert ana_tail.events == []
-        time.sleep(0.05)
-        assert ana_tail.error is None
+        server.emit(new_event("user_deprovisioned", "test", {"email": ana}))
+        assert ana_tail.closed.wait(3), "idle stream did not close when its user's access ended"
+        assert ana_tail.events == [] and ana_tail.error is None
