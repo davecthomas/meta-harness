@@ -45,7 +45,7 @@ Remove the minute timer from these reads. Each is then read again on its events 
 
 - `GET /v1/needs`, in `console/src/features/overview/api.ts`. It keeps `always: true`.
 - `GET /v1/sysadmin/health`, in `console/src/features/admin/api.ts`.
-- `GET /v1/goals/{id}` for a goal with a health problem, in `console/src/features/goals/api.ts`.
+- `GET /v1/goals/{id}`, in `console/src/features/goals/api.ts`. It loses its `health` kind too. Most health events name no goal, so with that kind each one reads every goal in view again. The card of the problem a goal fixes then updates with the goal's own changes, and when the page or the stream of changes opens.
 
 Delete `HEALTH_PACE`.
 
@@ -110,7 +110,7 @@ Paths: `console/src/features/overview/api.ts`, `console/src/features/overview/ne
 Checks:
 
 - The read of `GET /v1/needs` has no pace, and the test that fails one is back in `tests/planner/test_needs.py`.
-- The reads of the Health page and of a goal with a health problem have no pace.
+- The reads of the Health page and of a goal have no pace, and the read of a goal has no `health` kind.
 - `HEALTH_PACE` is gone from the console's source.
 - The health brief, the Health page's Events part and `GET /v1/supervisor` keep their timers.
 
