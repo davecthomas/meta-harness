@@ -12,9 +12,10 @@ holds the parts asked for and no other (`schema_for`). Its model and limits are 
 part with nothing is asked for again, told why (`ai.ask`). When no answer gives a path the repo has, an issue that
 lacks its paths gets the ones its own text names (`named_paths`).
 
-What a goal's plan adds to an issue needs no model: `plan_adds` gives the checks and paths the issue does not hold
-yet, as the same sections. Each part is written under the heading the planner reads when the issue lacks it, else
-under another (`heading_for`), as the person's text (`section_text`) or the model's (`draft_text`).
+What a goal's plan adds to an issue needs no model: `plan_adds` gives the checks and paths Muxxy does not read in the
+issue yet, as the same sections. Each part is written under the heading the planner reads when the issue lacks both
+the part and that heading, else under another (`heading_for`), as the person's text (`section_text`) or the model's
+(`draft_text`).
 
 Environment: GATEWAY_URL and GATEWAY_API_KEY, the HTTP Gateway the meta-harness calls.
 """
@@ -33,12 +34,14 @@ from meta_harness import ai, charter, code_hosts, db, errors, issue_text, outbou
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import repos, sizing, store
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
+from meta_harness.run_service import writing
+from meta_harness.trackers.base import has_section
 
 log = logging.getLogger("meta_harness.planner")
 
 PARTS = sizing.MISSING
 # The heading each part is written under: the one the planner reads when the part is missing, and another
-# when the issue has that part and the sizing doubts it (a description takes each heading once).
+# when the issue has that part or that heading already (a description takes each heading once).
 HEADINGS = {
     "acceptance_checks": ("Acceptance checks", "More acceptance checks"),
     "paths": ("Paths", "More paths"),
@@ -132,10 +135,12 @@ def marked_parts(sized: dict | None) -> dict[str, str]:
 
 
 def heading_for(part: str, issue: Issue) -> str:
-    """The heading a part is written under: the planner's own for a part the issue lacks, else the other."""
+    """The heading a part is written under: the planner's own for a part the issue lacks, else the other. An issue
+    may have the planner's own heading over a sentence and still lack the part. It takes that heading once, so the
+    part goes under the other."""
     has = {"acceptance_checks": bool(issue.checks), "paths": bool(issue.paths)}.get(part, False)
     first, other = HEADINGS[part]
-    return other if has else first
+    return other if has or has_section(issue.body, first) else first
 
 
 def section_text(part: str, text: str) -> str:
@@ -161,7 +166,7 @@ def section_text(part: str, text: str) -> str:
 def draft_text(part: str, data: dict[str, Any]) -> str:
     """A part of the model's answer as the text of its section; "" when the model gave none."""
     if part == "acceptance_checks":
-        checks = [c for c in (" ".join(str(c).split()).strip("` ") for c in data.get("acceptance_checks") or []) if c]
+        checks = _cleaned_checks(data.get("acceptance_checks") or [])
         return "\n".join(issue_text.check_items(dict.fromkeys(checks[:MAX_CHECKS])))
     if part == "paths":
         paths = _cleaned(data.get("paths") or [])
@@ -171,10 +176,16 @@ def draft_text(part: str, data: dict[str, Any]) -> str:
 
 def plan_adds(issue: Issue, checks: list[str], paths: list[str]) -> dict[str, str]:
     """The checks and paths a goal's plan worked out for the issue that the issue does not hold yet, each part as
-    the text of its section (draft_text), in PARTS' order. A part with nothing left to add is left out."""
-    body = issue.body or ""
-    checks = [c for c in checks if f"`{c}`" not in body and c not in body]
-    paths = [p for p in paths if p not in issue.paths and p not in body]
+    the text of its section (draft_text), in PARTS' order. A part with nothing left to add is left out.
+
+    The issue holds what Muxxy reads in it (issue.checks, issue.paths), and each command in backticks in one of its
+    checks, such as "`make test` passes". One that only a sentence elsewhere names is still lacking
+    (issue_text.lacking), so it is added. The plan's are compared as they read back once written, so an approval that
+    runs again adds nothing twice where the tracker gives a text back as it was written."""
+    listed = "\n".join(issue_text.checks_as_written(issue.body or ""))
+    held = {*issue.checks, *_cleaned_checks(writing.CODE_SPAN.findall(listed))}
+    checks = [check for check in _cleaned_checks(checks) if check not in held]
+    paths = [path for path in issue_paths(issue_text.paths_line(paths)) if path not in issue.paths]
     adds = (("acceptance_checks", {"acceptance_checks": checks}), ("paths", {"paths": paths}))
     return {part: text for part, data in adds if (text := draft_text(part, data))}
 
@@ -349,6 +360,13 @@ def _cleaned(paths: Iterable[Any]) -> list[str]:
     left out."""
     cleaned = (str(path).strip().strip("`").strip().removeprefix("./").rstrip("/") for path in paths)
     return [path for path in cleaned if path]
+
+
+def _cleaned_checks(checks: Iterable[Any]) -> list[str]:
+    """Checks as a model or a plan writes them, each as acceptance_checks reads it back once written: on one line,
+    without backticks around it. A blank one is left out."""
+    cleaned = (" ".join(str(check).split()).strip("` ") for check in checks)
+    return [check for check in cleaned if check]
 
 
 def existing(paths: Iterable[Any], tree: list[str]) -> list[str]:

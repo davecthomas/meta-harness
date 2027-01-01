@@ -24,7 +24,7 @@ from typing import Any, Protocol
 
 from meta_harness import shown
 from meta_harness import outbound
-from meta_harness import db, goal_repos, overrides, prompts
+from meta_harness import db, goal_repos, issue_text, overrides, prompts
 from meta_harness.config import kinds as config_kinds
 from meta_harness.config import store as config_store
 from meta_harness.health import dispatch as health_dispatch, store as health_store
@@ -46,6 +46,7 @@ from meta_harness.planner import (
     planning_spend,
     plans,
     ready,
+    sizing,
     specs,
     split_rule,
     splits,
@@ -81,6 +82,8 @@ _LIMITS = {
 _CONTINUES = re.compile(r":continue$")
 # The planning run's tools, which the prompt names (images/harness-pi/extension/owned-tools.ts).
 CREATE_ISSUE, PLAN_ISSUE, PLAN_SUMMARY = "create_issue", "plan_issue", "plan_summary"
+# The field of a plan_issue call that gives a kept issue each part it lacks (issue_text.lacking).
+PLAN_ISSUE_FIELDS = {"acceptance_checks": "checks", "paths": "paths"}
 # The prompts a planning run is asked with (config/prompts): the prompt and each block it has only sometimes.
 PROMPTS = (
     "plan-goal-v2",
@@ -88,6 +91,7 @@ PROMPTS = (
     "plan-goal-issues-cut",
     "plan-goal-issue",
     "plan-goal-issue-empty",
+    "plan-goal-issue-lacks",
     "plan-goal-no-issues",
     "plan-goal-no-issues-spec",
     "plan-goal-held",
@@ -128,6 +132,12 @@ def withheld() -> str:
     """What the planning agent is shown in place of the text of an issue from someone with no write access, until
     an operator has read it."""
     return prompts.render("plan-withheld").text
+
+
+def is_withheld(issue: Issue) -> bool:
+    """Whether the planning agent is shown withheld() in place of the issue's text. Its checks and paths are still
+    those of the hidden text (service.issues_found replaces the body alone), so nothing may be said from them."""
+    return issue.body == withheld()
 
 
 # How a TrackerRefused's text starts.
@@ -343,11 +353,14 @@ def _issues(issues: list[Issue], spec: bool, config: dict[str, Any]) -> str:
         body = task_text(issue.body or "").strip()
         body = body[:chars] + " [cut]" if len(body) > chars else body
         where = {"ref": issue.ref, "repo": issue.repo, "title": task_text(issue.title)}
-        entries.append(
-            prompts.render("plan-goal-issue", **where, body=body).text
+        # Muxxy's note goes above the issue's own words, so it is never read as the end of them.
+        note = _lacks(issue)
+        entry = (
+            prompts.render("plan-goal-issue", **where, body=prompts.joined("\n", filter(None, (note, body))))
             if body
-            else prompts.render("plan-goal-issue-empty", **where).text
+            else prompts.joined("\n", filter(None, (prompts.render("plan-goal-issue-empty", **where), note)))
         )
+        entries.append(entry.text)
     return prompts.render(
         "plan-goal-issues",
         count=f"{len(issues)} issue{'' if len(issues) == 1 else 's'}",
@@ -359,6 +372,22 @@ def _issues(issues: list[Issue], spec: bool, config: dict[str, Any]) -> str:
         leave_out=plans.LEAVE_OUT,
         issues="\n\n".join(entries),
     ).text
+
+
+def _lacks(issue: Issue) -> prompts.Prompt | None:
+    """Muxxy's note on what an issue in the list lacks and which fields give it, None when it has both parts. Muxxy
+    reads each part only in its exact form, so an issue that names its files in a sentence looks complete to the
+    planning model and still lacks its paths. None too for an issue whose text is withheld: the note would tell of
+    the hidden text, and ask for checks and paths worked out from a stranger's title."""
+    parts = [] if is_withheld(issue) else issue_text.lacking(issue.checks, issue.paths)
+    if not parts:
+        return None
+    return prompts.render(
+        "plan-goal-issue-lacks",
+        missing=" and ".join(sizing.MISSING_WORDS[part] for part in parts),
+        fields=" and ".join(PLAN_ISSUE_FIELDS[part] for part in parts),
+        plan_issue=PLAN_ISSUE,
+    )
 
 
 def held() -> str:

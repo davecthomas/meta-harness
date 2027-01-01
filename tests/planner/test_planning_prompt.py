@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from meta_harness import prompts
+from meta_harness import issue_text, prompts
 from meta_harness.config import store as config_store
 from meta_harness.planner import planning, stuck_causes
 from meta_harness.planner.tracker import Issue
@@ -78,6 +78,32 @@ def test_the_planning_prompt_says_what_it_said_before_it_moved(case, monkeypatch
     if os.environ.get("MH_WRITE_PROMPT_CASES"):
         expected.write_text(said + "\n", encoding="utf-8")
     assert said + "\n" == expected.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("body", "lacks", "fields"),
+    [
+        ("Change src/export.py.\n\n## Acceptance checks\n\n- `make test`", "a Paths: line", "paths"),
+        ("Add an export.\n\nPaths: src/export.py", "acceptance checks", "checks"),
+        ("Change src/export.py. Run make test.", "acceptance checks and a Paths: line", "checks and paths"),
+        ("Add an export.\n\nPaths: src/export.py\n\n## Acceptance checks\n\n- `make test`", "", ""),
+        # An unread issue from someone with no write access: the note would tell of the text it hides.
+        (planning.withheld(), "", ""),
+    ],
+    ids=["no paths", "no checks", "neither, but for a sentence", "both", "withheld"],
+)
+def test_the_issue_list_notes_what_each_issue_lacks_above_its_own_words(body: str, lacks: str, fields: str) -> None:
+    checks, paths = issue_text.acceptance_checks(body), issue_text.issue_paths(body)
+    issue = Issue("o/web#7", "o/web", 7, "Export", body, [], "open", checks=checks, paths=paths)
+
+    said = planning.prompt(GOAL, None, None, [issue])
+
+    note = (
+        f"(Muxxy wrote this note: the issue lacks {lacks} in the form Muxxy reads. If you keep it, give {fields} "
+        "in your plan_issue call, even when a sentence in the issue names them.)\n"
+    )
+    entry = said.split("--- issues ---\n")[1].split("\n\n--- end of issues ---")[0]
+    assert entry == f"## o/web#7 (o/web): Export\n{note if lacks else ''}{body}"
 
 
 def test_the_planning_prompt_names_each_repos_own_checks_and_asks_for_checks_narrowed_to_the_task():

@@ -19,8 +19,8 @@ offers those first with no model call, and asks the model only for the parts the
 is not in the repo's tree is dropped.
 
 Accepting writes each part as a section at the end of the issue's description (`Tracker.add_section`): a
-missing part under the heading the planner reads (`Acceptance checks`, `Paths`, `Outcome`), a doubted one
-under `More acceptance checks` or `More paths`, as the issue has the first heading already. The text goes
+missing part under the heading the planner reads (`Acceptance checks`, `Paths`, `Outcome`), a doubted one, or one
+whose heading the issue has already, under `More acceptance checks` or `More paths`. The text goes
 through `outbound.prepare` as a person's words, with the goal and operator as its provenance. The issue is
 then labeled as the meta-harness's and sized again, so its card shows what it lacks now.
 
