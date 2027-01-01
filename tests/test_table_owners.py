@@ -43,26 +43,23 @@ ALLOWED = {
 }
 # The files that keep a table's name alone, outside a query, with how many.
 ALLOWED_NAMES = {
-    # Its watch describes each announced field by its table.
+    # It names the table of each announced field.
     "events/announced.py": 4,
 }
 # Each piece an owner lends to joins, with a file that uses it. A new one is a join across owners: write a function of
 # the owner's instead when one can answer.
 ALLOWED_PIECES = {
     ("costs/store.py:DAILY_COSTS_TO_JOIN", "planner/sysadmin.py"),
-    ("planner/store.py:GOALS_TO_JOIN", "events/announced.py"),
     ("planner/store.py:GOALS_TO_JOIN", "health/store.py"),
     ("planner/store.py:GOALS_TO_JOIN", "health/verifying.py"),
     ("planner/store.py:GOALS_TO_JOIN", "run_service/merge_credit.py"),
     ("planner/store.py:LINKS_TO_JOIN", "health/verifying.py"),
     ("run_service/rows.py:RUNS_TO_JOIN", "stop_steps/stops.py"),
     ("scheduler/holds.py:HOLDS_TO_JOIN", "tasks/store.py"),
-    ("stop_steps/stops.py:STOPS_TO_JOIN", "events/announced.py"),
     ("stop_steps/stops.py:STOPS_TO_JOIN", "tasks/store.py"),
     ("supervisor/standing.py:STANDINGS_TO_JOIN", "planner/stuck_causes.py"),
     ("supervisor/standing.py:STANDINGS_TO_JOIN", "tasks/store.py"),
     ("tasks/approvals.py:APPROVALS_TO_JOIN", "planner/change_authors.py"),
-    ("tasks/rows.py:TASKS_TO_JOIN", "events/announced.py"),
     ("tasks/rows.py:TASKS_TO_JOIN", "events/store.py"),
     ("tasks/rows.py:TASKS_TO_JOIN", "health/verifying.py"),
     ("tasks/rows.py:TASKS_TO_JOIN", "planner/change_authors.py"),

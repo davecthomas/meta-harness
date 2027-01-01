@@ -252,7 +252,6 @@ export interface PassStatus {
 export interface HealthEvents {
   arrival: EventCheck & { seconds: number | null };
   loss: EventCheck;
-  changes: EventCheck;
   passes: PassStatus[];
 }
 

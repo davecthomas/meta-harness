@@ -558,8 +558,7 @@ service one follower reads the live stream for the whole service (`Follower`, `e
 
 **When it fails.** Most events wait in the sender's memory, and the sender keeps trying. New events are dropped when
 10,000 are waiting, and waiting events can be lost if the process ends. A drop is logged as an error. `run_prompt` and
-`attempt_finished` events do not use that queue. They must be stored before their activity can succeed. Once per
-minute the planner looks for a change whose event is missing ([Announced changes](#announced-changes)).
+`attempt_finished` events do not use that queue. They must be stored before their activity can succeed.
 
 Muxxy reports its own trouble with events on System health:
 
@@ -2969,8 +2968,7 @@ Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECON
 Between the timer's sweeps, an event starts a turn for the goals it reaches (`service.woken_sweep`):
 
 - **The events:** a task's or a goal's status changed, or a goal was met. An issue closed, reopened, or was dropped,
-  added or released. A check of a base branch ended. The watch found a change no event said (`change_found`,
-  [Announced changes](#announced-changes)).
+  added or released. A check of a base branch ended.
 - **The goals** (`wakes.goals_of`): the goal an event names, and each goal that works in a repo it names. For an issue
   it names, the goal that holds the issue and each goal with an issue that waits on it.
 - **The work:** the turn works on the goal its events named. It starts the goal when its wait is over, then sweeps,
@@ -5128,8 +5126,8 @@ the tasks it reaches (`loop.reached`). `rules.decide` gives each task not `close
   `system` and `outside` name the system, and the reason is its one sentence (`outside.says`).
 
 **Turns that events start.** An event starts a turn when a task's or a goal's status changed, a pull request merged or
-an issue closed. So does one that says a check of a base branch ended, the configuration was saved, an outside
-system went down or came back, or the watch found a change no event said (`change_found`).
+an issue closed. So does one that says a check of a base branch ended, the configuration was saved, or an outside
+system went down or came back.
 
 - **The tasks:** each task an event names, the task of an issue it names, and the blocked tasks that wait on either. An
   event that names a repo reaches every task in it, and a goal's changed status reaches every task of the goal. An
@@ -5696,17 +5694,6 @@ its events and the functions that may write it:
 - **Writes with no event:** `tests/events/test_announced.py` reads the source. It fails a function that writes one of
   these fields and is not declared, and a caller that drops `changed`. A writer or caller whose change another event
   says is listed there with that event. The lists only get shorter.
-- **The watch:** the planner's `announced changes` pass (`announced.watch`) reads these fields once per minute: every
-  goal, each issue of a goal that has not ended, and each task that has not ended. It reads a row that ended once more.
-  It compares two readings. A field that changed must have one of its events, naming the row, recorded since the
-  reading before.
-- **What the watch does:** a change with no event waits one turn, since its event may be on its way. If there is still
-  none, the watch logs a warning marked as a defect of Muxxy's, so System health lists it. Then it records
-  `change_found`, which names the table, the field, the row, its goal, its task or issue, and the events that were
-  missing. Each page that shows the row reads it again. The watch never records the missing event, because a late one
-  would count twice in a reader that keeps a record of each.
-- **What the watch cannot see:** it keeps its reading in memory, so it does not check a change made while the planner
-  restarts. It does not see a field that changed and changed back between two readings.
 
 #### What each change tells
 
@@ -5761,8 +5748,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
-| A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, announced changes, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: PR history, admission, cost harvest, events check, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, problem reports, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5871,7 +5857,7 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   The reporter keeps the final attempt number separate from the ID. A task ID in a message alone cannot
   establish that the operation blocked that task.
   `health/scheduled.py` records each check's deadline, result and failure count outside the event stream.
-  It covers event delivery, missing announcements, tracker sign-ins and security alerts. A missed check
+  It covers event delivery, tracker sign-ins and security alerts. A missed check
   supplies no result. Removing a tracker ends its schedule without erasing past runs.
   `tasks/health_impact.py` records when a fault blocks a task and when work can resume. Only services can
   read `GET /v1/tasks/health-impact`. The read includes blocked tasks even when no report identifies the fault.
@@ -6021,11 +6007,11 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   choice. Each sweep keeps those choices (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
   The page's Events part (`GET /v1/sysadmin/health/events`, `health/event_checks.py`) says how Muxxy's own events are
   doing, a line for each check: how fast the planner's last test event came back
-  ([the events check](#event-service)), whether an event was lost in the last day, and whether each change had its
-  event ([Announced changes](#announced-changes)). A line that is not good gives the words of its newest problem and
-  links to that problem's card. Muxxy finds the problem by the file that logged it, and a dismissed one counts. While
-  the watch for changes fails, its line says why. Opened, the part lists the planner's passes: what wakes each or why no
-  event can, its turns by event and by timer, when it last ran and its last error.
+  ([the events check](#event-service)), and whether an event was lost in the last day. A line that is not good gives
+  the words of its newest problem and links to that problem's card. Muxxy finds the problem by the file that logged
+  it, and a dismissed one counts. The answer has an empty `changes` line too: a console loaded before the page dropped
+  that line still reads it. Opened, the part lists the planner's passes: what wakes each or why no event can, its
+  turns by event and by timer, when it last ran and its last error.
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
   type (GitHub has none), with their label, through the issue builder ([Filing an issue](#filing-an-issue)):

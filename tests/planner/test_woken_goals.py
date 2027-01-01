@@ -299,9 +299,7 @@ def test_an_event_sweeps_only_the_goals_it_reaches(world, quiet):
     assert len(world.tracker.listed) == 3
 
 
-def test_a_reopened_issue_and_a_change_the_watch_found_wake_the_turns_that_depend_on_them(world, quiet):
-    """The watch's event stands in for the one a write did not send (events/announced.py), so it names its goal and
-    its issue as an issue's own event does, and reaches the same goals and tasks."""
+def test_a_reopened_issue_wakes_the_turn_of_its_goal_alone(world, quiet):
     label = _label()
     goal, _ = world.goal(label), world.goal(_label())
     ref = f"github:{REPO}#{_number()}"
@@ -312,13 +310,6 @@ def test_a_reopened_issue_and_a_change_the_watch_found_wake_the_turns_that_depen
     world.says("issue_reopened", {"ref": ref, "goal_id": goal["id"]}, tags={"goal_id": goal["id"]})
     assert world.tracker.listed == [label], "its goal alone"
     assert (_turns(SWEEP)[1], _turns(TASK_MANAGER)[1]) == (sweeps + 1, looks), "the Task Manager acts on tasks"
-
-    found = {"table": "planner.issue_link", "field": "state", "row": ref, "missing": ["issue_closed"], "ref": ref}
-    world.says("change_found", {**found, "goal_id": goal["id"]}, tags={"goal_id": goal["id"]})
-    assert world.tracker.listed == [label, label]
-    assert (_turns(SWEEP)[1], _turns(TASK_MANAGER)[1]) == (sweeps + 2, looks + 1)
-    heard = {"event_type": "change_found", "payload": found, "goal_id": goal["id"]}
-    assert passes.Woken.by(heard).issues == {ref}, "so the goals and tasks that wait on the issue are reached too"
 
 
 def test_a_goals_change_wakes_the_passes_only_when_its_status_changed(world, quiet):

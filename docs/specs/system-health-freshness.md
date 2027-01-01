@@ -277,8 +277,8 @@ Reading an old settings report again does not advance the check time.
 - **Scheduled checks.** Register the expected interval and timeout. A failed run starts Watching. Two consecutive failed runs open Active.
   A successful run expires it. A missed run is missing coverage, never a pass.
   Do not expire a weekly check during the six days before it runs again.
-- **Event delivery.** A failed arrival check, confirmed event loss or a missing announcement opens a monitoring problem immediately.
-  A passing check clears arrival trouble. For loss or missed changes, require reconciliation or an explicit record of irrecoverable loss
+- **Event delivery.** A failed arrival check or confirmed event loss opens a monitoring problem immediately.
+  A passing check clears arrival trouble. For loss, require reconciliation or an explicit record of irrecoverable loss
   and a successful new check. Keep the historical loss count separate from current status.
 - **Repair.** A filed issue, pending deploy, inconclusive assessment or previous regression never refreshes the symptom.
   Track a failed filing or repair that still needs a person as a separate active action.
