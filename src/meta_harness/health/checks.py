@@ -89,17 +89,28 @@ def asked() -> dict[str, str]:
 
 # What the App lacked on Muxxy's own repo when it was last looked at, so each lack is logged once while it lasts.
 _lacked: dict[str, str] = {}
+# The repo GitHub last answered for since this process started, so it is not asked again while nothing is missing.
+_answered_for = ""
 
 
-def own_repo(repo: str, grants: dict[str, dict[str, str]] | None) -> dict[str, str]:
+def own_repo(repo: str, grants: Callable[[], dict[str, dict[str, str]] | None]) -> dict[str, str]:
     """Logs each permission the App lacks on Muxxy's own repo as one setup problem, which names them and where they
     are granted, and returns them. It is logged again only when what is missing changes, and `checker` says when the
-    cause is gone. repo: Muxxy's own repo. grants: what each App's installation grants, by owner (app_grants). Nothing
-    is said when GitHub could not be asked, or no App is set up for the repo's owner."""
-    global _lacked
+    cause is gone. repo: Muxxy's own repo. grants: asks what each App's installation grants, by owner (app_grants).
+
+    GitHub is asked once for the repo after the planner starts, since a new version may need a new permission. After
+    that it is asked only while the App lacks something: nothing tells Muxxy when a permission is granted, and one
+    that is granted stays. Nothing is said when GitHub could not be asked, or no App is set up for the repo's owner."""
+    global _lacked, _answered_for
     owner = repo.split("/", 1)[0].lower()
-    granted = grants_for(grants or {}, owner)
-    if not owner or granted is None:
+    if not owner or (repo == _answered_for and not _lacked):
+        return {}
+    found = grants()
+    if found is None:
+        return {}
+    _answered_for = repo
+    granted = grants_for(found, owner)
+    if granted is None:
         return {}
     missing = {name: level for name, level in asked().items() if lacks({name: level}, granted)}
     if missing and missing != _lacked:

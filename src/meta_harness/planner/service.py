@@ -1625,7 +1625,7 @@ def create_app(
             )
             lines, suggestions = health_rules.Lines(), True
         # What the App lacks on Muxxy's own repo is logged before a Muxxy dev's task meets it.
-        health_checks.own_repo(muxxy_devs.own_repo(), app_grants())
+        health_checks.own_repo(muxxy_devs.own_repo(), app_grants)
         health_store.sweep(
             events,
             lambda problem: actions.waits_out(problem, systems),

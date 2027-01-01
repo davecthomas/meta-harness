@@ -26,9 +26,10 @@ TEMPORALS = {"run_service/workflows.py"}
 # The passes that still read everything at each turn, and could be woken for what changed. This list only shrinks.
 NOT_MOVED: set[str] = set()
 # The passes on a timer (`passes.every`), by file and name. This list never grows: new repeating work starts with
-# `passes.on`, which only events wake, and a timer joins the list only with its reason beside it. Every job that reads
-# a tracker keeps its timer, since a tracker sends Muxxy no event: the label watch is one. Take out each that moves.
-STILL_TO_MOVE = {
+# `passes.on`, which only events wake. Some of these stay for good. Every job that reads a tracker or GitHub keeps its
+# timer, since neither sends Muxxy an event: the label watch is one, and a goal that watches a label depends on it.
+# Take out a pass only once an event says each change it acts on.
+ON_A_TIMER = {
     "events/following.py: CHECK_NAME",
     "events/following.py: passes.FOLLOWING",
     "health/service.py: health changes",
@@ -1644,14 +1645,14 @@ def test_the_passes_that_read_everything_at_each_turn_are_the_listed_ones():
 
 
 def _new_timers(started: Iterable[str]) -> list[str]:
-    return sorted(set(started) - STILL_TO_MOVE)
+    return sorted(set(started) - ON_A_TIMER)
 
 
 def test_every_pass_on_a_timer_is_on_the_list_that_never_grows():
     started = _started().keys()
     added = _new_timers(started)
     assert not added, f"start it with passes.on, so it runs when something changed and not by the clock: {added}"
-    assert not sorted(STILL_TO_MOVE - started), "take what has moved out of STILL_TO_MOVE"
+    assert not sorted(ON_A_TIMER - started), "take what no longer runs on a timer out of ON_A_TIMER"
 
 
 def test_a_pass_on_a_timer_that_is_not_on_the_list_is_found():

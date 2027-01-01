@@ -3266,7 +3266,8 @@ itself.
   cause `not_held`. The Task Manager leaves it to a person.
 - Before a pass of System health, `health/checks.own_repo` compares what the App's installation grants with every
   permission set the code sends (`APP_ASKS` in the code host's adapter and the GitHub tracker). It logs one setup
-  problem that names what is missing, with a button to the App's permissions page.
+  problem that names what is missing, with a button to the App's permissions page. It asks GitHub once after the
+  planner starts, and again only while something is missing.
 
 **Acting as an operator.** A goal that uses its operator's connection works as them (`acting.py`):
 
@@ -5776,7 +5777,7 @@ and `passes.once` starts work behind a request.
 Muxxy does work when something changed, so a repeating pass starts with `passes.on` and names the event types that wake
 it. A pass on a timer (`passes.every`) is the exception. It names the events that wake it sooner (`on`), or says why no
 event can (`why`). A call with neither or both raises an error. `tests/test_passes.py` lists each pass on a timer
-(`STILL_TO_MOVE`), and fails one that is not on the list. A pass that reads a tracker keeps its timer, since a tracker
+(`ON_A_TIMER`), and fails one that is not on the list. A pass that reads a tracker keeps its timer, since a tracker
 sends Muxxy no event.
 
 - **A pass with no timer:** it looks at everything once as its service starts. After that, it runs for the events it

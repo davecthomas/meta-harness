@@ -137,7 +137,7 @@ is. Its Classes section lists the main classes.
   seconds until it (`wait`). No service writes its own loop or calls `asyncio.create_task`: `tests/test_passes.py`
   fails one that does. An event says only when to look: the turn decides from the records.
 - A timer is the exception. `passes.every` is for work that no event can wake, such as reading a tracker, and says so
-  (`why`), or names the events that wake it sooner (`on`). Each one is on the `STILL_TO_MOVE` list in
+  (`why`), or names the events that wake it sooner (`on`). Each one is on the `ON_A_TIMER` list in
   `tests/test_passes.py`, which never grows.
 - A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
   is not there (`src/meta_harness/inbound.py`), which also holds the refusals a route may need: `NotAllowed`,
