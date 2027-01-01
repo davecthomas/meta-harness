@@ -521,7 +521,7 @@ succeed or fail together, and locks.
 
 - **Transactions** keep related changes together. Each package has its own schema and migrations.
 - **Locks** stop conflicting work. They protect the paths tasks change and each share of a goal's budget. They also let
-  one merge run at a time in each repository. Path locks expire after six hours unless the scheduler renews them.
+  one merge run at a time in each repository. A path lock lasts while its task is in flight.
 - **Notifications** tell the event service that new events were saved.
 
 **Connections.** The planner, task service, scheduler, event service and worker connect directly. The edge uses their
@@ -5054,9 +5054,18 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 
 ### What stops a task from starting
 
-`scheduler/admission.py` checks every `MH_ADMISSION_SECONDS` (3) and saves why each task waits. It looks at the kill
-switch and the systems outside Muxxy first, then for each task at its goal, its goal's budget, its goal's own limit, its
-paths and, last, whether a sandbox is free. The first that holds the task is its reason.
+`scheduler/admission.py` runs a pass when something it reads changes, and saves why each task waits. It looks at the
+kill switch and the systems outside Muxxy first, then for each task at its goal, its goal's budget, its goal's own limit,
+its paths and, last, whether a sandbox is free. The first that holds the task is its reason.
+
+- **What wakes a pass:** the events `scheduler/service.py` names, listed under
+  [What each change tells](#what-each-change-tells). An event says only that something changed: the pass decides from the
+  records. Passes that events wake start at least a second apart, so one pass answers a burst of them.
+- **What a pass waits for with no event:** a time in the records (`Admission.until_due`). These are a drain's end, the end
+  of a slot kept for a first run, the most time a sandbox may be alive, the 24 hours after which an unrecorded grant
+  counts no more, the next look at the issue of a task held for it, and the moment a system that is down is tried again.
+- **What a pass could not do,** such as a start that failed, a goal that could not be read or a cancel that did not reach
+  its workflow, runs again after 30 seconds, and after twice as long each time, up to 15 minutes (`passes.left_undone`).
 
 - **Kill switch:** `stop` and `drain` start no new sandbox.
 - **Task sandboxes at once:** the task policy's `max_parallel` (10 as shipped) is the most sandboxes alive at once, across
@@ -5093,14 +5102,16 @@ paths and, last, whether a sandbox is free. The first that holds the task is its
   `detail` lists the holders, their goals and their open pull requests. When only open pull requests hold the files,
   the task's sentence names and links each (`said.waits_served`). Tasks with no paths, or only resuming a
   merge, skip this check.
-- **Start failure:** the scheduler frees the task's locks and its slot, and tries again.
+- **Start failure:** the scheduler frees the task's locks and its slot, and tries again after the wait above.
 - **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
   lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the
   machine that runs tasks. The hold's reason is the system's sentence, and `detail.system` its id. A start that fails
   because Temporal did not answer is this hold too. GitHub Actions being down holds no start: a run needs it only at
   its end.
 
-Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers taking the same path.
+A path lock lasts while its task is in flight, and a pass frees it once the task is not. So does a task put back in the
+queue after its start, whose run is lost: it frees its paths and starts again. A lock per repo stops two schedulers
+taking the same path.
 
 ### Sandbox slots and demand
 
@@ -5152,6 +5163,11 @@ VM (`mh scheduler sandboxes`).
   counted this way. Each pass saves the row in the transaction that saves its holds. It leaves smoke tasks out. When it
   cannot save the demand, it saves the holds without it. User statistics shows the same counts as of now
   (`sysadmin.capacity`).
+- **Between two passes** nothing changed, so the demand is what the last one found (`last_alive`, `last_waiting`). Whoever
+  reads the minutes fills those after a row from it (`slots.demand_by_day`). So a day with no change has the demand that
+  held through it, and a day with no work is a day that wanted none.
+- **Each change of them is told:** a pass sends `sandboxes_changed` when who holds a slot, what waits for one, the tasks
+  in flight or the limit is not as the last pass told. The server plan and the open pages read it.
 - **Kept for 90 days:** once a day a pass deletes older rows of both.
 
 ### Kill switch
@@ -5777,12 +5793,18 @@ and the Task Manager wake for a goal change that changes its status. An event th
 |---|---|---|---|
 | A goal starts | `goal_created` | The user activity pass looks again. | Nobody. |
 | A document review ends | `document_review_finished` | The user activity pass looks again. | Nobody. |
-| A task is created, routed or restarted | `task_created`, `task_routed`, `task_restarted` | The user activity pass looks again. | Nobody. |
+| A task is created, routed or restarted | `task_created`, `task_routed`, `task_restarted` | On `task_created`, the scheduler starts the new task, or says what it waits for. The user activity pass looks again. | Nobody. |
 | A run, an attempt or a writing check ends | `run_finished`, `attempt_finished`, `writing_checked` | The user activity pass looks again. | Nobody. |
-| Muxxy creates a pull request, links one to a task or starts its checks again | `pull_request_created`, `pull_request_opened`, `pull_request_checks_restarted` | The user activity pass looks again. | Nobody. |
+| Muxxy creates a pull request, links one to a task or starts its checks again | `pull_request_created`, `pull_request_opened`, `pull_request_checks_restarted` | On `pull_request_opened`, the scheduler keeps the files of the pull request from other tasks. The user activity pass looks again. | Nobody. |
 | A user is invited | `user_invited` | The user activity pass looks again. | Nobody. |
 | User activity changes | `user_activity_changed` | The sysadmin's Overview reads the counts again. | Nobody. |
-| A task changes status | `task_status_changed` | The goal turn closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left. The Task Manager gives a failed task its next step. The user activity pass looks again. The scheduler starts a queued task at its next turn. | The goal's owner, in Needs you. |
+| A task changes status | `task_status_changed` | The goal turn closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left. The Task Manager gives a failed task its next step. The scheduler starts a queued task, and those that waited for what an ended one held. The user activity pass looks again. | The goal's owner, in Needs you. |
+| The Task Manager starts a task again whose run was lost | `task_recovered` | The scheduler starts the task again. | Nobody. |
+| A person cancels a running task, writes to it or answers what it asked | `task_cancel_requested`, `operator_message`, `attempt_chosen`, `budget_decision`, `finding_dismissed`, `review_proceeded`, `operator_review_claimed`, `operator_review_released`, `operator_review_submitted`, `workflow_change_approved` | The scheduler hands it to the task's run. | Nobody. |
+| A task's run asks for a task sandbox | `sandbox_slot_asked` | The scheduler gives it one on the server with the most room, or keeps its turn. | Nobody. |
+| A task sandbox ends, or a server has room again | `sandbox_slot_freed` | The scheduler gives the place to the run or task that waited longest. | Nobody. |
+| How many task sandboxes run or are waited for changes | `sandboxes_changed` | The look at the servers reads each server's disk, and asks each added one what it still holds. The server plan checks whether the work needs more or fewer servers. | Nobody. |
+| A run that ended gives back what it set aside of its goal's budget | `goal_grant_returned` | The scheduler starts the goal's tasks that waited for it. | Nobody. |
 | The Task Manager decides who has a task | `task_standing` | Nothing. | The goal's owner, in Needs you. |
 | A task stops, with no step left that Muxxy takes by itself | `task_stopped` | Nothing. | Every sysadmin but the goal's owner, in the Inbox. |
 | A person presses a step on a stopped task, its issue is being split, or its error is fixed | `task_stop_changed` | The Task Manager looks at the task again. | The goal's owner, in Needs you. |
@@ -5791,29 +5813,30 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | An issue joins or leaves a goal, closes or reopens | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` | On `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, the goal turn takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left. On `issue_closed`, `issue_dropped`, `issue_added`, the Task Manager looks at the issue's task, and at those that waited on the issue. | The goal's owner, in Needs you. |
 | An issue is held, or its hold ends | `issue_released`, `issue_held` | On `issue_released`, the goal turn goes on with the issue and frees the issues that waited on it. | The goal's owner, in Needs you. |
 | An issue is split into parts, or its split is undone | `issue_split`, `issue_split_undone` | The Task Manager looks at the issue's stopped task. | The goal's owner, in Needs you. |
-| A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. The user activity pass looks again. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
+| A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. The scheduler starts or holds its queued tasks. The user activity pass looks again. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. The user activity pass looks again. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
-| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. The health check looks again. The permission check looks again. | Nobody. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The scheduler starts as many tasks as the settings now allow. The server plan checks whether the work needs more or fewer servers. The health check looks again. The permission check looks again. | Nobody. |
 | A service reports the settings it uses | `settings_checked` | The permission check checks which settings still need a change. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
 | A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
-| The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
+| The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. The scheduler stops the running tasks, or starts queued ones again. | Nobody. |
 | A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. The user activity pass looks again. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | On `user_key_set`, `github_connected`, the Task Manager looks at the stopped tasks that wait for the user's key or connection. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
-| A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
+| A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while a system they need is down, and starts them once it is back. The look at the servers records whether task sandboxes start on the main server. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin when the problem needs a decision, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A deploy starts or ends | `deploy_window` | The health release check confirms which fixes the release still contains. | Nobody. |
-| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. On `health_problem_changed`, the permission check asks GitHub for the App's permissions while a missing one is open. | Nobody. |
+| A problem changes or its code check finishes | `health_problem_changed`, `health_problem_checked` | The health check reassesses the next step. On `health_problem_changed`, the permission check asks GitHub for the App's permissions while a missing one is open. On `health_problem_changed`, the scheduler starts a repair that System health now lets start. | Nobody. |
 | A fault blocks a task or the task can continue | `task_impact_changed` | The task impact check asks the task service which tasks are still blocked. | Nobody. |
-| A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
-| Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
-| A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
-| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the permission check. Every other pass also has a timer. These have nothing else: PR history, admission, cost harvest, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
+| A server stops or is removed, and a run on it starts again on another | `run_moved` | What the run left there is removed once the server answers again. | Nobody. |
+| Servers are added or removed | `machine_size_changed` | The look at the servers records the main server's machine type. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
+| How many servers the work needs changes, or what adding or removing them waits for | `vm_size_planned` | The server plan looks again while a deploy adds or removes servers. | Every sysadmin when they have to decide, in Needs you. |
+| A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. The scheduler starts runs on a server that is ready, and those a stopped one held on another. The look at the servers asks a new server whether it is ready. | Nobody. |
+| Something changes outside Muxxy, or time passes | None | These passes run only when an event or a time in their records wakes them: the server plan, the scheduler, the permission check, the look at the servers. Every other pass also has a timer. These have nothing else: PR history, cost harvest, following events, health changes, health indicators, health reports, health traffic, live health, milestones, model catalog, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version, systemd watchdog. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -6377,8 +6400,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   `costs/vm_use.py`): the sandboxes in use of the most that may be alive, what waits for one (each run that asked for a
   slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
   flight. It is a read of its own: every task's change makes it out of date, and the cost model, the demand and the changes
-  of `GET /v1/costs/scale` are slow to work out. The page reads it every 15 seconds too, as it does Servers below. The
-  page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
+  of `GET /v1/costs/scale` are slow to work out. `sandboxes_changed` makes it out of date too, as it does Servers below:
+  it says that any user's task got or left a task sandbox. The page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
   says the most memory a run used of what is kept for it and how many
   sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`).
 - **Headroom:** the first figure of that row (`costs/headroom.py`, served as `headroom` on `GET /v1/costs/scale`) is the
@@ -6413,14 +6436,17 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
     (`admission.fair_order`): the first 50, with how many wait in all.
   - The boxes add up to the sandboxes in use above. A server that is gone keeps its block while a run holds a place on
     it. One transaction reads the places and what waits, so no run is in a box and waiting at once.
-  - The page reads it on each change of a task or of the configuration, and every 15 seconds, as often as the scheduler
-    looks at the servers. No event says that another user's task got a task sandbox.
+  - The page reads it on each change of a task, of the configuration or of the task sandboxes (`sandboxes_changed`).
+  - **The look at the servers** (`servers.look`) asks each added server how it is every 15 seconds, for as long as there
+    is one: a server that stops tells nobody. It also runs when a server is added and when a run begins or ends. With no
+    added server it only reads the main server's disk, when a run begins or ends.
   - After each look the scheduler sends `server_state_changed` for each server whose state is another one than it last
-    told (`servers.tell_changes`), and for one that is gone. It wakes the pass below, and every open page reads again.
+    told (`servers.tell_changes`), and for one that is gone. So does the deploy, which adds and removes them. It wakes
+    the pass below, and every open page reads again. A look that finds room on a server sends `sandbox_slot_freed`.
 - **How many servers the work needs:** `costs/sizing.py` works it out from each minute's demand
   (`scheduler.demand_minute`), where demand is the sandboxes alive and the work waiting for one:
   - A day's demand is the most sandboxes wanted for 10 minutes in a row: the lowest minute of each such run of minutes,
-    and the highest of those. A minute with no row wanted none. A day is a UTC day, as on every page of costs. Only a
+    and the highest of those. A minute with no row wanted what the last pass before it found. A day is a UTC day, as on every page of costs. Only a
     minute whose slots were sandboxes is read (`by_sandbox`), and a day with none has no record.
   - The slots needed are the highest level reached on 2 of the last 28 days, no two of them next to each other. One
     burst can run past midnight, so it counts once wherever the day ends: of days in a row that reached a level, the
@@ -6434,8 +6460,11 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   - The rule's settings are read together, in one read (`sizing.rule`, `advanced.values`). When they cannot be read,
     each is its default, so auto-scaling is off for that read.
 
-  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes, and when a setting, a server
-  or an ask changes, and keeps it in the one row of `costs.size_plan`. It sends `vm_size_planned` when what the work
+  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out when a setting, a server, an ask or the task
+  sandboxes change, and keeps it in the one row of `costs.size_plan`. What changes with time alone has a time in the
+  records (`autoscale.until_due`): a new UTC day, demand that has held for the rule's minutes, a server that has not been
+  ready for half an hour, and the end of a failure's notice. While an ask is open or a deploy runs for one, it looks
+  every 5 minutes, since the deploy makes and deletes servers on Google Cloud and sends no event. It sends `vm_size_planned` when what the work
   needs, or where adding and removing servers stands (`waits`), changes. The event's `slots_needed` has no spare in it.
   The page draws each day's demand against the task sandboxes the servers had (`ScaleDemand.tsx`), with a line at the
   slots needed with their spare and a day that has no record shaded.

@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+import jsonschema
 import pytest
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
@@ -14,6 +15,7 @@ from temporalio.testing import ActivityEnvironment
 from meta_harness import remote
 from meta_harness.events import store, types
 from meta_harness.events.client import new_event
+from meta_harness.events.types import by_key
 from meta_harness.run_service import activities, task_activities, workflows
 from meta_harness.run_service.errors_interceptor import as_activity
 from meta_harness.supervisor import failures
@@ -40,8 +42,19 @@ def world(monkeypatch):
         done.append("event")
 
     monkeypatch.setattr(task_activities, "_insert_run", lambda record: done.append("run"))
-    monkeypatch.setattr(task_activities.goal_grants, "release", lambda task_id: done.append("release"))
+    grants = {"t-1": "g-1"}
+
+    def release(task_id: str) -> str | None:
+        done.append("release")
+        return grants.pop(task_id, None)
+
+    def emit(event_type: str, payload: dict, **fields: object) -> None:
+        jsonschema.validate(payload, by_key()[(event_type, 1)].json_schema)
+        done.append(f"{event_type} {payload['goal_id']}")
+
+    monkeypatch.setattr(task_activities.goal_grants, "release", release)
     monkeypatch.setattr(task_activities.events, "append", append)
+    monkeypatch.setattr(task_activities.events, "emit", emit)
     return done, stored, failing
 
 
@@ -60,7 +73,9 @@ async def test_a_spend_event_that_is_not_stored_fails_the_activity_and_keeps_the
     await ActivityEnvironment().run(task_activities.record_attempt, _record())
 
     assert len(stored) == 1 and next(iter(stored.values()))["spent_usd"] == "1.25"
-    assert done[-2:] == ["event", "release"]
+    assert done == ["run", "run", "event", "release", "goal_grant_returned g-1", "run", "event", "release"], (
+        "the scheduler is told once the goal has its money back, and only then"
+    )
 
 
 @pytest.mark.parametrize(("status", "tried_again"), [(503, True), (500, True), (429, True), (422, False), (401, False)])

@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
-import { api, type MhEvent, type PullCheck, type PullChecks } from "../../api";
+import { api, CHECKS_ENDED_MS, type MhEvent, type PullCheck, type PullChecks } from "../../api";
 import { retriesOf } from "../../components/ReadFailed";
 import { changed, READS_AGAIN } from "../../data";
 import { describe as terminalLine } from "../../terminal";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { Checks, checksLabel, checksLine, useChecks, useCommitChecks } from "./Checks";
 import { CheckDiagram, countLine } from "./CheckFlow";
@@ -113,6 +114,26 @@ test("checks are read every few seconds while any is going, and not at all when 
   await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
   expect(asked).toHaveLength(2);
   hidden.mockRestore();
+});
+
+test("checks that have all ended are read seldom while the task goes on, and only after an event once it has ended", async () => {
+  fakeTime();
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ ...CHECKS, state: "passed", checks: [check("tests")] }), { status: 200 }));
+  vi.stubGlobal("fetch", fetch);
+  function Watch({ past }: { past: boolean }) {
+    return <p>{useChecks("t-1", true, undefined, null, past).checks?.state ?? "none"}</p>;
+  }
+  const { rerender } = render(<Watch past={false} />);
+  await screen.findByText("passed");
+  await pass(CHECKS_ENDED_MS);
+  expect(fetch).toHaveBeenCalledTimes(2);
+
+  // A person can push a commit or run a check again on GitHub until the task ends.
+  rerender(<Watch past />);
+  await pass(20 * CHECKS_ENDED_MS);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await act(() => changed({ kinds: ["task"], task: "t-1" }));
+  expect(fetch).toHaveBeenCalledTimes(3);
 });
 
 test("a commit the task no longer waits on is read once and when the task records a step, and on a pace only while one of its checks runs", async () => {

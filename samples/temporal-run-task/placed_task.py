@@ -6,7 +6,8 @@
                                                    left in OTHER_RUNS, that server's folder of runs
     python placed_task.py remove                   take the server away again
 
-The scheduler looks at its servers by itself, so it needs the MH_SERVERS_KEY and the MH_MAX_SANDBOXES this has.
+The scheduler looks at a server once an event says that it is there, and it needs the MH_SERVERS_KEY and the
+MH_MAX_SANDBOXES this has.
 """
 
 import asyncio
@@ -14,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+from meta_harness import clients
 from meta_harness.run_service import run_server
 from meta_harness.run_service.shared import run_id_for
 from meta_harness.scheduler import servers, slots
@@ -27,10 +29,24 @@ def log(text: str) -> None:
     print(f"[server] {text}", flush=True)
 
 
+def tell() -> None:
+    """Tells the scheduler that the servers changed, as a deploy's command does (mh deploy servers)."""
+    events = clients.events("scheduler")
+    servers.tell_changes(events)
+    events.flush()
+    events.close(0)
+
+
+def remove() -> None:
+    servers.remove(NAME)
+    tell()
+
+
 def add(address: str) -> None:
     # A check that was cut off may have left it there, and a server that is there is not added again.
     servers.remove(NAME)
     servers.add(NAME, address)
+    tell()
     deadline = time.monotonic() + READY_SECONDS
     while (goes_to := servers.places(slots.standing().on, 100).best()) != NAME:
         if time.monotonic() > deadline:
@@ -60,4 +76,4 @@ def ran(task_id: str, other_runs: str) -> None:
 
 if __name__ == "__main__":
     with Work.for_deployment("the end-to-end check of a second server").run():
-        {"add": add, "ran": ran, "remove": lambda: servers.remove(NAME)}[sys.argv[1]](*sys.argv[2:])
+        {"add": add, "ran": ran, "remove": remove}[sys.argv[1]](*sys.argv[2:])

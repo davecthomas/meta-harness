@@ -2004,15 +2004,15 @@ def create_app(
             started.append(pull_history.start(app.state.pool, events))
             sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
             started.append(sized)
-            # The servers for task sandboxes: how many the work needs, and the ask for them. A saved setting wakes it, and
-            # a server that is ready, stops or is gone. The timer reads what no event says: how many sandboxes work
-            # wanted, and that a server to be removed holds no run.
+            # The servers for task sandboxes: how many the work needs, and the ask for them. What wakes it: a saved
+            # setting, a server that is ready, stops or is gone, how many task sandboxes the work wants and whether a
+            # server to be removed holds a run, and the turn of a button of Scale and cost, which may open an ask.
             started.append(
-                passes.every(
+                passes.on(
                     vm_size_plan.NAME,
-                    vm_size_plan.EVERY_SECONDS,
                     lambda woken: vm_size_plan.turn(events, sized),
-                    on=("config_changed", "server_state_changed"),
+                    on=("config_changed", "server_state_changed", "sandboxes_changed", "vm_size_planned"),
+                    wait=vm_size_plan.until_due,
                 )
             )
             if supervise_seconds > 0:

@@ -163,5 +163,5 @@ test("a read that fails says so and what to do", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "the store is not answering" }), { status: 400, headers: { "Content-Type": "application/json" } })));
   render(<MantineProvider theme={theme}><MemoryRouter><ScaleServers onStarted={() => undefined} onChangeLimit={() => undefined} /></MemoryRouter></MantineProvider>);
   await pass(0);
-  expect(screen.getByTestId("read-failed").textContent).toBe("Could not read the servers: the store is not answering. The page tries again in 15 seconds.");
+  expect(screen.getByTestId("read-failed").textContent).toBe("Could not read the servers: the store is not answering. The page tries again in 30 seconds.");
 });

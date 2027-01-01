@@ -17,6 +17,8 @@ from meta_harness.costs import added as limits
 from meta_harness.costs import machine, restart
 from meta_harness.scheduler import servers
 
+from .test_sizing import Events
+
 T0 = datetime(2026, 12, 8, 12, tzinfo=UTC)
 
 
@@ -297,7 +299,27 @@ def test_the_deploys_command_records_that_it_is_over(added: psycopg.Connection) 
         assert now and now.asked_at == started.asked_at and restart.under_way(now, datetime.now(UTC)) is runs
 
 
-def test_the_deploys_command_records_which_servers_there_are(added: psycopg.Connection) -> None:
+class Told(Events):
+    """What the command told, and that it waited until that was sent."""
+
+    def flush(self) -> bool:
+        self.sent.append(("flushed", {}))
+        return True
+
+    def close(self, seconds: float) -> None:
+        pass
+
+
+@pytest.fixture
+def told(monkeypatch: pytest.MonkeyPatch) -> Told:
+    made = Told()
+    monkeypatch.setattr(clients, "events", lambda source: made)
+    return made
+
+
+def test_the_deploys_command_records_which_servers_there_are_and_tells_the_scheduler(
+    added: psycopg.Connection, told: Told
+) -> None:
     restart.ask_servers(added, {"mh-server-1": "e2-highmem-8", "mh-server-3": "e2-highmem-8"}, "ada", T0)
     there = {
         "mh-server-1": {"address": "10.10.1.99", "machine_type": "x"},
@@ -313,6 +335,10 @@ def test_the_deploys_command_records_which_servers_there_are(added: psycopg.Conn
         ("mh-server-2", "10.10.1.3", "n2-highmem-8", False),
         ("mh-server-3", "10.10.1.4", "e2-highmem-8", True),
     ], "the one that was there is as it was, the one that is gone is removed, and the new one is added"
+    states = [(payload["server"], payload["state"]) for kind, payload in told.sent if kind == "server_state_changed"]
+    assert ("mh-server-3", "starting") in states and told.sent[-1] == ("flushed", {}), (
+        "the scheduler looks at a new server once an event says that it is there"
+    )
 
     refused = CliRunner().invoke(cli.main, ["deploy", "servers", "--there", '["mh-server-1"]'])
     assert refused.exit_code == 2 and "give JSON such as" in refused.output
@@ -326,7 +352,9 @@ def _there(conn: psycopg.Connection) -> list[str]:
     return [name for (name,) in rows]
 
 
-def test_a_deploys_list_drops_no_server_that_still_answers_and_that_no_ask_removes(added: psycopg.Connection) -> None:
+def test_a_deploys_list_drops_no_server_that_still_answers_and_that_no_ask_removes(
+    added: psycopg.Connection, told: Told
+) -> None:
     """Google Cloud's list, wrongly read as empty, would start that server's runs again elsewhere for nothing."""
     one = json.dumps({"mh-server-1": {"address": "10.10.1.2", "machine_type": "e2-highmem-8"}})
     three = json.dumps({"mh-server-3": {"address": "10.10.1.4", "machine_type": "e2-highmem-8"}})

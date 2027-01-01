@@ -147,7 +147,7 @@ def test_every_service_on_the_vm_serves_through_the_launcher_and_the_ones_with_w
         body = cli.split(f"def {name}_serve(")[1].split("\n\n\n")[0]
         assert "own: int | None" in body and "_run(" in body and ", own)" in body, name
     assert "create_app(events_client, tracker, tasks_client, lead=True)" in cli
-    assert "create_app(_admission(), lead=True)" in cli
+    assert "create_app(_admission(), lead=True, follow=True)" in cli
 
 
 def test_a_copy_whose_app_never_starts_exits_with_a_failure(tmp_path):

@@ -5,6 +5,7 @@ import {
 } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
+import { useNow } from "../../clock";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Empty, FoldSection } from "../../components/ui";
 import { useData } from "../../data";
@@ -63,15 +64,19 @@ function ActivityIcon({ action }: { action: string }) {
     style={{ flexShrink: 0, marginTop: 2 }} />;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export function Activity() {
   const { data, error, more } = useData(api.overviewActivity());
+  const now = useNow(!!data?.items.length, 60_000);
+  const recent = data?.items.filter((entry) => now - Date.parse(entry.at) <= DAY_MS);
   return (
     <FoldSection id="activity" title="Activity" right={<Text size="xs" c="dimmed">Last 24 hours</Text>}>
       {error && <ReadFailed what="recent activity" error={error} more={more} stale={!!data} />}
       {!data && !error && <Text size="sm" c="dimmed">Loading…</Text>}
-      {data && !data.items.length && !error && <Empty>No activity in the last 24 hours.</Empty>}
+      {recent && !recent.length && !error && <Empty>No activity in the last 24 hours.</Empty>}
       <Stack gap={0} component="ol" m={0} p={0} style={{ listStyle: "none" }}>
-        {data?.items.map((entry) => (
+        {recent?.map((entry) => (
           <Group component="li" key={entry.id} align="flex-start" wrap="nowrap" gap="xs" py="sm"
             style={{ borderBottom: "1px solid var(--mantine-color-default-border)" }}>
             <Text component="time" dateTime={entry.at} title={dateTimeWithZone(entry.at)} size="xs" c="dimmed"

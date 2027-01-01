@@ -8,7 +8,6 @@ import { WhatsLeft, startSays } from "./WhatsLeft";
 import type { FollowUp, LeftIssue, NextStepsRead } from "./api";
 import { changed, forget } from "../../data";
 import { fakeTime, pass } from "../../testClock";
-import { WRITING_MS } from "../narratives/api";
 import { useNeedsYou } from "../overview/needsYou";
 
 // The console's frame shows the one list of needs on every page (the Inbox), so the store reads it again
@@ -198,42 +197,36 @@ test("a running goal asked for suggestions it cannot have says why, and offers n
   expect(screen.queryByRole("button", { name: "Get suggestions now" })).toBeNull();
 });
 
-// A write that fails records no event, so no goal change follows it: only the next read says why.
+// What `next_steps_written` tells the page, which the planner records however a writing ends: a change of the goal.
+const writingEnded = () => act(() => changed({ kinds: ["goal"], goal: "g-1" }));
 const FAILED = "they couldn't be written just now. Open this again in a minute";
 
-test("suggestions whose write failed say why on the next read, with no change to the goal, and are then read no more", async () => {
-  // Only the test moves the clock, so each read takes the next answer.
+test("suggestions being written are read again only once the writing ends, and say why when it failed", async () => {
+  // Only the test moves the clock.
   fakeTime();
   const kept = { steps: [STEP], written_at: "2026-11-23T10:00:00Z", stale: true };
   const asked = show((_url, n) => (n === 0 ? read({ ...kept, writing: true }) : read({ ...kept, why: FAILED })), { ended: true });
 
   await screen.findByTestId("suggestions-writing");
+  await pass(10 * 60_000);
   expect(whatsLeftReads(asked)).toBe(1);
-  await pass(WRITING_MS);
 
+  await writingEnded();
   expect(whatsLeftReads(asked)).toBe(2);
   expect(screen.queryByTestId("suggestions-writing")).toBeNull();
   expect(screen.getByTestId("suggestions-stale").textContent).toContain("Open this again in a minute");
-  // Said: no more reads on a pace.
-  await pass(WRITING_MS * 10);
-  expect(whatsLeftReads(asked)).toBe(2);
 });
 
-test("with no suggestions stored, a write that failed says why in place of the spinner, and no read starts another write on a pace", async () => {
-  fakeTime();
+test("with no suggestions stored, a write that failed says why in place of the spinner", async () => {
   // The read still answers, with what Muxxy's records say is left, and says why it has no suggestions.
-  const asked = show((_url, n) => (n === 0 ? read({ writing: true }) : read({ why: FAILED })), { ended: true });
-
+  show((_url, n) => (n === 0 ? read({ writing: true }) : read({ why: FAILED })), { ended: true });
   await screen.findByTestId("suggestions-writing");
-  await pass(WRITING_MS);
+
+  await writingEnded();
 
   expect((await screen.findByTestId("suggestions-why")).textContent).toBe(`No suggestions to show yet: ${FAILED[0].toUpperCase()}${FAILED.slice(1)}.`);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByTestId("suggestions-writing")).toBeNull();
-  // A read on the pace would ask for a new write, a model call: the store's own read again, later, is the only one.
-  const told = whatsLeftReads(asked);
-  await pass(WRITING_MS * 10);
-  expect(whatsLeftReads(asked)).toBe(told);
 });
 
 test("an ended goal with nothing more to suggest says so, and one that cannot be read says what to do", async () => {
