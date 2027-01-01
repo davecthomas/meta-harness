@@ -66,9 +66,11 @@ class Watching:
 
 
 class NoWait:
-    """A commit signal that never waits: each turn of the stream reads again at once."""
+    """A commit signal that hears of nothing and never waits, so the stream ends as soon as its browser goes."""
 
-    async def wait(self, timeout: float) -> None:
+    heard = 0
+
+    async def wait(self, since: int, timeout: float) -> None:
         return None
 
 

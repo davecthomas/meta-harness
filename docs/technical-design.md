@@ -528,7 +528,7 @@ succeed or fail together, and locks.
 APIs. Temporal and sandboxes do not use this database. [Data model](#data-model) says which package owns what.
 
 **When it fails.** systemd restarts it with the same data. Failed scheduler passes run again, and activities follow
-their retry rules. The event service reconnects, and its streams also look for new events every five seconds. The data
+their retry rules. The event service reconnects, and each open stream then reads what was saved meanwhile. The data
 disk has the only live copy. A snapshot is taken each day and kept for 14 days. Losing the disk can lose the changes
 since the last one.
 
@@ -5749,6 +5749,10 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   only for the types that something in the service wants, and hands each event out once, to the kept answers and to
   the passes. After a lost connection it starts 1,000 positions back, so it hears an event that committed late. A
   connection that sends nothing for 15 seconds is lost: the stream sends a line at least every 5 seconds.
+- **An open stream reads the log only for news:** it reads as it opens and each time an append commits, through any
+  copy of the event service, which Postgres tells every copy (`CommitSignal`). It also reads once the connection that
+  hears of commits is back after a loss. Each read checks first that its user still has access. So does a change of a
+  user's role or access, which is an event itself, and the stream closes when the user lost theirs.
 - **An event's goal:** `GET /v1/events/tail?goals=true` adds `goal_id` to each event, from its tags, its payload or its
   task, and null when it names none. The stream also starts by saying the position it starts from.
 - **Reading each event once:** a reader that keeps a record of each event keeps its own place in the log and reads
@@ -7509,7 +7513,7 @@ name used more than once in the code has its module beside it.
 
 | Class | Parent | Purpose |
 |---|---|---|
-| `CommitSignal` | none | Wakes tail handlers when an event append commits. |
+| `CommitSignal` | none | Wakes tail handlers when an event append commits, and when it hears of commits again after a loss. |
 | `EventClient` | none; meets `Events`, `EventReader` | Sends and reads events through the event service. |
 | `EventType` | none (dataclass) | Defines an event version's schema and retention class. |
 | `Follower` | none | Reads the live stream for one service and hands each event once to its kept answers and passes. |

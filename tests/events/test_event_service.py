@@ -1,17 +1,19 @@
+import asyncio
+import contextlib
 import logging
 import socket
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Iterator
 from typing import Any
 
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from meta_harness import cli, db, migrations, problems, remote
-from meta_harness.events import store
+from meta_harness import cli, db, migrations, problems, remote, work
+from meta_harness.events import service, store
 from meta_harness.events.client import EventClient, new_event
 from meta_harness.events.service import create_app
 
@@ -193,6 +195,55 @@ def test_tail_keeps_going_across_an_event_service_restart(run_id):
     assert reader.streams == 2, "4 to 6 came on a second stream, so the reader reconnected"
 
 
+async def test_an_open_stream_with_nothing_new_says_so_and_reads_no_log(run_id, monkeypatch):
+    monkeypatch.setattr(service, "KEEPALIVE_SECONDS", 0.02)
+    reads = _counted_reads(monkeypatch)
+    async with _stream(run_id) as (_, lines):
+        opened = [await anext(lines) for _ in range(6)]
+    assert opened == [": tail open\n\n", *[": keepalive\n\n"] * 5]
+    assert len(reads) == 1, "it read the log as it opened, and not again for any line"
+
+
+async def test_a_commit_while_a_stream_reads_the_log_is_read_next(run_id, monkeypatch):
+    """The stream hears of it before it waits for news, and with no keepalive due nothing else would wake it."""
+    monkeypatch.setattr(service, "KEEPALIVE_SECONDS", 3600.0)
+    async with _stream(run_id) as (signal, lines):
+
+        def commit_meanwhile(n: int) -> None:
+            if n == 1:
+                before = signal.heard
+                _commit(run_id, 1)
+                _wait_for(lambda: signal.heard > before)
+
+        reads = _counted_reads(monkeypatch, commit_meanwhile)
+        assert await anext(lines) == ": tail open\n\n"
+        assert '"n": 1' in await asyncio.wait_for(anext(lines), 10)
+    assert len(reads) == 2
+
+
+async def test_a_commit_while_the_service_hears_of_none_reaches_the_stream_once_it_hears_again(
+    run_id, monkeypatch, caplog
+):
+    monkeypatch.setattr(service, "KEEPALIVE_SECONDS", 3600.0)
+    read = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    _counted_reads(monkeypatch, lambda n: loop.call_soon_threadsafe(read.set))
+    async with _stream(run_id) as (_, lines):
+        assert await anext(lines) == ": tail open\n\n"
+        following = asyncio.create_task(anext(lines))
+        await read.wait()
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND query = %s",
+                (f"LISTEN {store.NOTIFY_CHANNEL}",),
+            )
+        _commit(run_id, 1)
+        assert '"n": 1' in await asyncio.wait_for(following, 10)
+    [lost] = [r for r in caplog.records if r.name == service.log.name]
+    assert lost.levelno == logging.WARNING and "connects again" in lost.getMessage()
+
+
 def test_neither_a_read_nor_the_tail_sends_the_providers_id_for_an_answer(run_id):
     """The row keeps it. A reader gets the rest of the call, and the gateway's request id finds its record."""
     call = {"request_id": "a" * 32, "model_version": "claude-haiku-4-5-20251001", "response_id": "msg_1"}
@@ -235,6 +286,49 @@ def test_a_stream_asked_for_what_changed_sends_only_that_and_one_not_asked_is_as
 
 
 # Helpers
+
+
+class _Connected:
+    """A request whose caller stays."""
+
+    async def is_disconnected(self) -> bool:
+        return False
+
+
+@contextlib.asynccontextmanager
+async def _stream(run_id: str) -> AsyncIterator[tuple[service.CommitSignal, AsyncGenerator[str]]]:
+    """One run's tail as the event service makes it, line by line, once the service hears of each commit."""
+    app = create_app(service_keys=KEYS)
+    async with app.router.lifespan_context(app):
+        signal: service.CommitSignal = app.state.signal
+        await signal.wait(0, 10)
+        lines = service._tail(app, _Connected(), {"run_id": run_id}, 0, work.Work.for_deployment("a test"))
+        try:
+            yield signal, lines
+        finally:
+            await lines.aclose()
+
+
+def _counted_reads(monkeypatch: pytest.MonkeyPatch, after: Callable[[int], object] = lambda n: None) -> list[int]:
+    """The reads of the log the service makes from now on, numbered from 1. after: what each does once it has read."""
+    reads: list[int] = []
+    real = store.read
+
+    def read(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        found = real(*args, **kwargs)
+        reads.append(len(reads) + 1)
+        after(reads[-1])
+        return found
+
+    monkeypatch.setattr(store, "read", read)
+    return reads
+
+
+def _commit(run_id: str, n: int) -> None:
+    """Stores an event over a connection of its own, as another copy of the service does."""
+    with db.connect() as conn:
+        store.append(conn, [store.NewEvent(**_parsed(_ping(run_id, n)))])
+        conn.commit()
 
 
 class _Server:
