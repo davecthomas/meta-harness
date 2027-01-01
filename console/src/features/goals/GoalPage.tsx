@@ -85,8 +85,6 @@ export function GoalPage() {
   // its tasks' come in the console's one stream of changes.
   const goalRead = useData(api.goal(goalId));
   const goal: (Goal & { issues: Issue[] }) | null = goalRead.data;
-  // Share the goal read. Only a goal whose card shows a health problem is read again on a health change.
-  useData(goal?.health_problem ? api.goal(goalId, true) : null);
   const missing = readNotFound(goalRead);
   const tasksRead = useData(api.tasks({ goalId }, 0, 1000));
   const tasks = useMemo<Record<string, Task>>(() => Object.fromEntries((tasksRead.data?.items ?? []).map((t) => [t.id, t])), [tasksRead.data]);

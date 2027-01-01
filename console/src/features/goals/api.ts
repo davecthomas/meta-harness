@@ -803,9 +803,9 @@ export const goalsApi = {
   // The goals that have not ended: one read for every part that shows them, each picking its own. page: which
   // page of the most one read serves. A part that must see every open goal reads them all (openGoals.ts).
   openGoals: (page = 0): Read<Page<Goal>> => goalsApi.goals(OPEN_GOAL_STATUSES, page * PAGE, PAGE),
-  goal: (id: string, withHealth = false) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, {
-    on: withHealth ? [...GOAL_ROW, "health"] : GOAL_ROW, goal: id, row: "goal",
-  }),
+  // A goal's card shows its health problem, so a health change reads the goal again. Every part that shows the
+  // goal describes the read the same way: the store keeps one description for a path, the last one given.
+  goal: (id: string) => read<Goal & { issues: IssueLink[] }>(`/v1/goals/${id}`, { on: [...GOAL_ROW, "health"], goal: id, row: "goal" }),
   // The newest goals met, as their events, oldest first: the Inbox tells the person of each new one, so it is
   // read in view or not.
   goalsMet: () =>
