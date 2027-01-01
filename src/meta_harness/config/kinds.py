@@ -606,16 +606,31 @@ def check_classifiers(config: AIRouterClassifierConfig) -> list[str]:
     return reasons
 
 
-def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+# Where a reason about the router belongs on the AI models page: the classifiers, or nowhere in particular.
+AT_CLASSIFIER, AT_NONE = "classifier", ""
+
+
+def tier_place(name: Any) -> str:
+    """The place a reason about one coding tier belongs, as the AI models page names it (ai_models.places)."""
+    return f"tier:{name}"
+
+
+def tier_problems(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[tuple[str, str]]:
+    """What is wrong with the router section, each reason with the place it is about: a tier (tier_place), the
+    classifiers (AT_CLASSIFIER) or the section as a whole (AT_NONE). The AI models page shows each reason at its
+    place, so nothing reads a sentence's first words to find it."""
     try:
         config = load_router_config(json.dumps(document))
     except ValueError as err:
-        return [f"the router configuration could not be read: {err}. Fix that and save again"]
-    reasons = check_classifiers(config.classifier) if config.classifier else []
+        return [(AT_NONE, f"the router configuration could not be read: {err}. Fix that and save again")]
+    found = [(AT_CLASSIFIER, reason) for reason in (check_classifiers(config.classifier) if config.classifier else [])]
     if config.default_tier is None:
-        reasons.append("default_tier is required: the router needs a tier for a task the classifier cannot place")
+        found.append(
+            (AT_NONE, "default_tier is required: the router needs a tier for a task the classifier cannot place")
+        )
     profiles = (others.get("profiles") or {}).get("profiles", {})
     for tier in config.tiers:
+        reasons = []
         thinking = getattr(tier.thinking, "value", tier.thinking)
         if thinking is not None and thinking not in THINKING_LEVELS:
             reasons.append(
@@ -635,7 +650,12 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
                 )
             elif why := replaced_engine_reason(label, engine):
                 reasons.append(f"tier {tier.name}: {why}")
-    return reasons
+        found += [(tier_place(tier.name), reason) for reason in reasons]
+    return found
+
+
+def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    return [reason for _, reason in tier_problems(document, others)]
 
 
 def check_profiles(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
@@ -743,7 +763,7 @@ def _seed_models() -> dict[str, Any]:
 def _check_models(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
     from meta_harness.config import ai_models
 
-    return ai_models.check(document, others)
+    return [problem.says for problem in ai_models.check(document, others)]
 
 
 def _seed_other_harnesses() -> dict[str, Any]:

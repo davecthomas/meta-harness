@@ -1,6 +1,7 @@
 # Created by the meta-harness in run t-f3ebf636cff3:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""Every job, tier and classifier picks from the same allowed models."""
+"""What stops a save of the AI models: each model is checked in the place that uses it, and the stored `allowed`
+list decides nothing. The words of each reason are the ones the console shown before this release places."""
 
 import json
 import re
@@ -30,15 +31,19 @@ def made() -> dict:
     return ai_models.derive(tiers, PLANNING, POLICY, planner)
 
 
+def said(document: dict, before: ai_models.Snapshot | None = None, **how: bool) -> list[str]:
+    """The sentences of what stops a save, as a refused save lists them."""
+    return [problem.says for problem in ai_models.check(document, OTHERS, before, **how)]
+
+
 def test_the_first_version_passes_the_check():
     assert ai_models.check(made(), OTHERS) == []
 
 
-def test_a_model_shared_by_text_and_classification_keeps_both_kinds_available() -> None:
+def test_the_classifiers_can_be_turned_off() -> None:
     document = made()
     document["router"]["classifier"] = {"engine": "none"}
-    document["allowed"] = ai_models.named(document)
-    assert "none" not in document["allowed"]
+    assert "none" not in ai_models.named(document)
     assert ai_models.check(document, OTHERS) == []
 
 
@@ -50,11 +55,10 @@ def test_a_model_shared_by_text_and_classification_keeps_both_kinds_available() 
 def test_a_typed_classifier_or_hidden_alias_can_classify_but_cannot_plan(engine: str, model: str) -> None:
     document = made()
     name = f"{engine}:{model}"
-    document["allowed"].append(name)
     document["router"]["classifier"] = {"engine": engine, "model": model}
     assert ai_models.check(document, OTHERS) == []
     document["jobs"]["plan"]["models"] = [name]
-    [reason] = ai_models.check(document, OTHERS)
+    [reason] = said(document)
     assert reason.startswith("Plan a goal") and "text model" in reason
 
 
@@ -71,15 +75,13 @@ def test_a_classifier_needs_its_gateways_provider_even_for_an_alias_or_typed_nam
 ) -> None:
     document = made()
     name = f"{engine}:{model}"
-    document["allowed"].append(name)
     document["router"]["classifier"] = {"engine": engine, "model": model}
 
-    allowed, assigned = ai_models.check(document, OTHERS)
-    assert allowed.startswith("Allowed models:") and f"no key for {provider}" in allowed
+    [assigned] = said(document)
     assert assigned.startswith(f"the classifiers use {name}") and f"no key for {provider}" in assigned
 
 
-def test_an_allowed_model_without_a_key_cannot_take_new_work(
+def test_a_model_without_a_key_cannot_take_new_work(
     model_catalog: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     document = made()
@@ -90,7 +92,7 @@ def test_an_allowed_model_without_a_key_cannot_take_new_work(
     document["router"]["classifier"] = {"engine": "claude", "model": "claude-haiku-4-5"}
     document["router"]["tiers"][0]["models"].append(f"harness:pi-lean/{name}")
 
-    reasons = ai_models.check(document, OTHERS, before)
+    reasons = said(document, before)
     assert len(reasons) == 3
     assert all(f"{name}, but this deployment has no key for anthropic" in reason for reason in reasons)
 
@@ -107,7 +109,7 @@ def test_a_classifier_fallback_without_a_key_cannot_become_the_first_try(
         "fallbacks": [{"engine": "openai-decisions"}],
     }
 
-    [reason] = ai_models.check(document, OTHERS, before)
+    [reason] = said(document, before)
     assert reason.startswith("the classifiers use jev:jev-latest") and "no key for typesafe" in reason
 
 
@@ -116,50 +118,32 @@ def test_the_key_check_leaves_an_existing_use_on_a_configured_provider_alone(
     name: str, model_catalog: catalog.Catalog
 ) -> None:
     document = made()
-    document["allowed"].append(name)
     document["jobs"]["report"]["models"].append(name)
     before = ai_models.Snapshot(deepcopy(document), model_catalog)
     document["jobs"]["report"]["models"].reverse()
     assert ai_models.check(document, OTHERS, before) == []
 
 
-def test_unconfigured_providers_do_not_count_toward_the_last_usable_model(
-    model_catalog: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.delenv("OPENAI_API_KEY")
-    left = {"openai:text-embedding-3-small", "openai-compatible:local/name", "anthropic:deepseek.v3.2"}
-    before = left | {"google-gemini:gemini-embedding-2", "jev"}
-    assert ai_models.check_list(model_catalog, left, before) == [
-        "Muxxy needs at least one embedding model. Leave one on.",
-        "Muxxy needs at least one classifier. Leave one on.",
-    ]
-
-
 def test_a_classifier_engine_without_a_default_needs_a_model() -> None:
     document = made()
     document["router"]["classifier"] = {"engine": "openai-compatible"}
-    document["allowed"].append("openai-compatible")
-    assert any("the gateway does not list openai-compatible" in r for r in ai_models.check(document, OTHERS))
+    assert said(document) == ["the classifiers use openai-compatible. Pick a classifier for this job."]
 
 
-def test_an_unpriced_text_model_cannot_be_allowed_or_assigned(model_catalog: catalog.Catalog) -> None:
+def test_an_unpriced_text_model_cannot_be_assigned(model_catalog: catalog.Catalog) -> None:
     document = made()
     name = "claude:claude-opus-5-6"
     model_catalog.models[name] = replace(model_catalog.models[name], input_per_1m=None, selectable=False)
-    document["allowed"].append(name)
     document["jobs"]["plan"]["models"] = [name]
-    reasons = ai_models.check(document, OTHERS)
-    assert any(r.startswith("Plan a goal") and "no price" in r for r in reasons)
-    assert any(r.startswith("Allowed models:") and "no price" in r for r in reasons)
-    assert name not in ai_models.known_for_tiers()
+    [reason] = said(document)
+    assert reason.startswith("Plan a goal") and "no price" in reason
 
 
 def test_an_engine_only_the_gateway_knows_is_refused_by_the_worker(model_catalog: catalog.Catalog) -> None:
     document = made()
     document["router"]["classifier"] = {"engine": "future"}
-    document["allowed"].append("future")
     model_catalog.models["future"] = catalog.Model("future", "openai", "future", "", ("classification",))
-    [reason] = ai_models.check(document, OTHERS)
+    [reason] = said(document)
     assert "Unsupported classification engine: 'future'" in reason
 
 
@@ -168,7 +152,6 @@ def test_a_retirement_blocks_new_uses_including_a_tier_and_classifier_but_keeps_
 ) -> None:
     retired = "claude:claude-opus-4-1"
     document = made()
-    document["allowed"].append(retired)
     document["jobs"]["report"]["models"] = [retired]
     before = ai_models.Snapshot(deepcopy(document), model_catalog)
     document["jobs"]["size"]["models"] = []
@@ -176,7 +159,7 @@ def test_a_retirement_blocks_new_uses_including_a_tier_and_classifier_but_keeps_
     document["jobs"]["write"]["models"].append(retired)
     document["router"]["classifier"] = {"engine": "claude", "model": "claude-opus-4-1"}
     document["router"]["tiers"][0]["models"].append(f"harness:pi-lean/{retired}")
-    reasons = ai_models.check(document, OTHERS, before)
+    reasons = said(document, before)
     assert len(reasons) == 3
     assert sum("no longer runs" in r and "gateway suggests claude:claude-opus-5" in r for r in reasons) == 3
     assert any(r.startswith("Write goals and issues") for r in reasons)
@@ -192,9 +175,8 @@ def test_a_missing_name_in_use_does_not_block_a_save_but_a_new_missing_name_does
     before = ai_models.Snapshot(deepcopy(document), model_catalog)
     document["jobs"]["size"]["models"] = []
     assert ai_models.check(document, OTHERS, before) == []
-    document["allowed"].append("claude:missing")
-    [reason] = ai_models.check(document, OTHERS, before)
-    assert "the gateway does not list claude:missing" in reason
+    document["jobs"]["size"]["models"] = ["claude:missing"]
+    assert said(document, before) == ["Size an issue uses claude:missing. Pick a text model for this job."]
 
 
 def test_an_admin_can_repair_one_retired_kind_at_a_time(model_catalog: catalog.Catalog) -> None:
@@ -206,25 +188,27 @@ def test_an_admin_can_repair_one_retired_kind_at_a_time(model_catalog: catalog.C
     models[embedding] = replace(models[embedding], status="retired", selectable=False)
     before = ai_models.Snapshot(deepcopy(document), model_catalog)
     document["jobs"]["similar_goals"]["models"] = ["openai:text-embedding-3-large"]
-    document["allowed"].remove(embedding)
-    document["allowed"].append("openai:text-embedding-3-large")
     assert ai_models.check(document, OTHERS, before, replace_embedding=True) == []
 
 
-def test_a_voice_swap_can_keep_a_deprecated_model_but_a_retired_one_no_longer_counts(
-    model_catalog: catalog.Catalog,
-) -> None:
+def test_talk_with_muxxy_can_be_off_whatever_voice_models_are_left(model_catalog: catalog.Catalog) -> None:
+    """A job that may have no model can be saved with none. No rule asks a version to keep a voice model on."""
     document = made()
-    other = "openai-realtime:gpt-realtime-2"
     before = ai_models.Snapshot(deepcopy(document), model_catalog)
+    for name, model in list(model_catalog.models.items()):
+        if "speech" in model.kinds:
+            model_catalog.models[name] = replace(model, status="retired", selectable=False)
     document["jobs"]["talk"]["models"] = []
-    document["allowed"].remove("openai-realtime:gpt-realtime-2.1")
-    document["allowed"].append(other)
+
     assert ai_models.check(document, OTHERS, before) == []
-    model_catalog.models[other] = replace(model_catalog.models[other], status="retired", selectable=False)
-    reasons = ai_models.check(document, OTHERS, before)
-    assert "Muxxy needs at least one voice model. Leave one on." in reasons
-    assert any("no longer runs" in r for r in reasons)
+
+
+def test_a_version_may_list_a_retired_model_it_does_not_use(model_catalog: catalog.Catalog) -> None:
+    """Going back to an older version never fails over a model its `allowed` list names and no place uses."""
+    older = made()
+    older["allowed"] += ["claude:claude-opus-4-1", "claude:no-such-model"]
+
+    assert ai_models.check(older, OTHERS, ai_models.Snapshot(made(), model_catalog)) == []
 
 
 def test_a_document_with_the_old_top_level_allowed_is_converted() -> None:
@@ -271,20 +255,19 @@ def test_the_previous_release_can_read_a_new_version_and_its_lists_upgrade_witho
     assert ai_models.check(now, OTHERS) == []
 
 
-def test_a_save_with_a_model_outside_the_allowed_list_is_refused_naming_the_job_and_model() -> None:
+def test_a_job_takes_a_model_the_allowed_list_does_not_name() -> None:
     document = made()
+    assert "claude:claude-opus-5-6" not in document["allowed"]
     document["jobs"]["size"]["models"] = ["claude:claude-opus-5-6"]
 
-    reasons = ai_models.check(document, OTHERS)
-
-    assert any("Size an issue" in r and "claude:claude-opus-5-6" in r and "not an allowed model" in r for r in reasons)
+    assert ai_models.check(document, OTHERS) == []
 
 
 def test_an_embedding_model_in_a_coding_tiers_list_is_refused():
     document = made()
     document["router"]["tiers"][0]["models"].append("harness:pi-lean/openai:text-embedding-3-small")
 
-    reasons = ai_models.check(document, OTHERS)
+    reasons = said(document)
 
     assert any("tier standard" in r and "openai:text-embedding-3-small" in r for r in reasons)
 
@@ -308,57 +291,51 @@ def test_a_new_text_model_with_no_limit_of_its_own_can_code(model_catalog: catal
 def test_an_unfinished_fallback_names_the_job_and_position_once(blank: str) -> None:
     document = made()
     document["jobs"]["plan"]["models"] = ["claude:claude-opus-5-5", "openai-responses:gpt-6-luna", blank]
-    assert ai_models.check(document, OTHERS) == ["Plan a goal: model 3 is blank. Pick a model or remove that entry."]
+    assert said(document) == ["Plan a goal: model 3 is blank. Pick a model or remove that entry."]
 
 
 def test_an_optional_job_accepts_ordered_fallbacks_or_none_but_not_duplicates_or_unlisted_models() -> None:
     document = made()
-    allowed = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
+    models = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
     job, name = {"models": []}, "Summarize System health problems"
     document["jobs"]["health_issue"] = job
     assert ai_models.check(document, OTHERS) == []
-    job["models"] = allowed
+    job["models"] = models
     assert ai_models.check(document, OTHERS) == []
-    job["models"] = [allowed[0], allowed[0]]
-    assert any(r.startswith(f"{name} names a model twice") for r in ai_models.check(document, OTHERS))
-    job["models"] = [allowed[0], "claude:claude-opus-5-6"]
-    assert any(f"{name} uses" in r and "not an allowed model" in r for r in ai_models.check(document, OTHERS))
+    job["models"] = [models[0], models[0]]
+    assert any(r.startswith(f"{name} names a model twice") for r in said(document))
+    job["models"] = [models[0], "claude:no-such-model"]
+    assert said(document) == [f"{name} uses claude:no-such-model. Pick a text model for this job."]
 
 
 @pytest.mark.parametrize("job", [None, {}, {"allowed": []}])
 def test_an_incomplete_added_job_cannot_stand_in_for_an_older_document(job: dict | None) -> None:
     document = made()
     document["jobs"]["health_issue"] = job
-    assert any(
-        r.startswith("Summarize System health problems has no models list") for r in ai_models.check(document, OTHERS)
-    )
+    assert any(r.startswith("Summarize System health problems has no models list") for r in said(document))
 
 
 def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
     document = made()
     document["jobs"]["similar_goals"]["models"] = ["claude:claude-haiku-4-5"]
 
-    assert any("Search goals" in r for r in ai_models.check(document, OTHERS))
+    assert any("Search goals" in r for r in said(document))
 
 
 def test_talking_takes_one_speech_model_and_no_other_kind():
     spoken = sorted(ai_models.known_for(ai_models.BY_KEY["talk"]))
     document = made()
-    document["allowed"] = list(dict.fromkeys([*document["allowed"], *spoken]))
     document["jobs"]["talk"] = {"models": spoken[:1]}
     assert ai_models.check(document, OTHERS) == []
 
     document["jobs"]["talk"] = {"models": spoken[:2]}
-    assert any(
-        r.startswith("Talk with Muxxy takes one model: it has no second model to try")
-        for r in ai_models.check(document, OTHERS)
-    )
+    assert any(r.startswith("Talk with Muxxy takes one model: it has no second model to try") for r in said(document))
 
     document["jobs"]["talk"] = {"models": ["claude:claude-haiku-4-5"]}
-    assert any("Talk with Muxxy" in r and "Pick a voice model" in r for r in ai_models.check(document, OTHERS))
+    assert any("Talk with Muxxy" in r and "Pick a voice model" in r for r in said(document))
 
     document["jobs"]["plan"]["models"].append(spoken[0])
-    assert any("Plan a goal" in r and spoken[0] in r for r in ai_models.check(document, OTHERS))
+    assert any("Plan a goal" in r and spoken[0] in r for r in said(document))
 
 
 def test_the_page_tells_which_models_fit_each_job(model_catalog: catalog.Catalog) -> None:
@@ -378,41 +355,19 @@ def _console(name: str) -> str:
     return found.group(1)
 
 
-@pytest.mark.parametrize("added", [None, "claude:no-such-model", "claude:claude-opus-4-1", ""])
-def test_the_console_knows_each_way_the_service_refuses_an_allowed_list(added: str | None) -> None:
-    document = made()
-    if added == "":
-        document["jobs"]["talk"]["models"] = []
-        document["allowed"].remove("openai-realtime:gpt-realtime-2.1")
-    else:
-        document["allowed"] = None if added is None else [*document["allowed"], added]
-    [reason] = ai_models.check(document, OTHERS)
-    matches = re.search(r'/(.+?)/i\.test\(reason\)\) return "allowed";', STAGING.read_text())
-    assert matches and re.match(matches[1], reason, re.IGNORECASE), reason
-
-
 def test_the_console_names_the_classifiers_and_every_job_as_the_service_does():
     assert _console("CLASSIFIERS") == '"the classifiers"'
     jobs = re.findall(r'\["(\w+)", "([^"]+)"\]', _console("JOBS"))
     assert jobs == [(job.key, job.name) for job in ai_models.JOBS]
 
 
-def test_a_tier_model_with_no_second_reviewer_of_its_provider_is_refused_on_review_a_pull_request():
+def test_a_version_whose_only_fault_is_a_missing_reviewer_saves():
+    """A tier's model that no other model of its provider reviews stops no save. `warnings` says it when a person
+    is left without reviews (tests/config/test_ai_models_state.py)."""
     document = made()
     document["jobs"]["pr_review"]["models"] = ["openai-responses:gpt-6-sol"]
 
-    assert ai_models.check(document, OTHERS) == [
-        "Review a pull request has no other Anthropic model to review claude:claude-sonnet-5-5. A user with only "
-        "Anthropic's key gets no review of tier standard's work. Add a second Anthropic model to it"
-    ]
-
-
-def _deep_tier(document: dict) -> None:
-    """A second tier of OpenAI's model alone: one Anthropic and one OpenAI user would each lack something."""
-    model = "openai-responses:gpt-6-sol"
-    document["router"]["tiers"].append(
-        {"name": "deep", "description": "Hard work", "models": [f"harness:pi-lean/{model}"]}
-    )
+    assert ai_models.check(document, OTHERS) == []
 
 
 def _set(path: str, value: object) -> Callable[[dict], None]:
@@ -431,34 +386,46 @@ def _set(path: str, value: object) -> Callable[[dict], None]:
     return change
 
 
-# Each way a models document can be wrong in one value, as a change to the first version. A reason about the whole
-# document (no router or jobs section, a router the library cannot read) shows above the page, and none is here.
-# Nor is a key that is not a job: it has no row to show beside.
+# Each way a models document can be wrong in one value, as a change to the first version, with the place the check
+# says it is about. A reason about the whole document (no router or jobs section, a router the library cannot read)
+# has no place, and none is here. Nor is a key that is not a job: it has no row to show beside.
 BROKEN = {
-    "a job with no models list": _set("jobs.plan.models", "claude:claude-opus-5-5"),
-    "a job with no model": _set("jobs.write.models", []),
-    "a job naming a model twice": _set("jobs.write.models", ["claude:claude-haiku-4-5"] * 2),
-    "two embedding models": _set("jobs.similar_goals.models", ["openai:text-embedding-3-small"] * 2),
-    "a job's profile that does not exist": _set("jobs.plan.profile", "pi-gone"),
-    "a job's model outside the allowed list": _set("jobs.size.models", ["claude:claude-opus-5-6"]),
-    "a model the gateway does not know": _set("allowed", ["claude:gone"]),
-    "a tier's model that is not a harness pair": _set("router.tiers.0.models", ["claude:claude-sonnet-5-5"]),
-    "a tier's model whose profile does not exist": _set(
-        "router.tiers.0.models", ["harness:pi-gone/claude:claude-sonnet-5-5"]
+    "a job with no models list": (_set("jobs.plan.models", "claude:claude-opus-5-5"), "job:plan"),
+    "a job with no model": (_set("jobs.write.models", []), "job:write"),
+    "a job naming a model twice": (_set("jobs.write.models", ["claude:claude-haiku-4-5"] * 2), "job:write"),
+    "two embedding models": (
+        _set("jobs.similar_goals.models", ["openai:text-embedding-3-small"] * 2),
+        "job:similar_goals",
     ),
-    "a tier's model on a replaced engine": _set("router.tiers.0.models", ["harness:pi-lean/openai:gpt-6-sol"]),
-    "the allowed list missing": _set("allowed", None),
-    "no default tier": _set("router.default_tier", None),
-    "one reviewer of a tier's provider": _set("jobs.pr_review.models", ["openai-responses:gpt-6-sol"]),
-    "a tier with no model of a provider": _deep_tier,
+    "a job's profile that does not exist": (_set("jobs.plan.profile", "pi-gone"), "job:plan"),
+    "a job's model the gateway does not know": (_set("jobs.size.models", ["claude:gone"]), "job:size"),
+    "a job's model of another kind": (_set("jobs.size.models", ["openai:text-embedding-3-small"]), "job:size"),
+    "a classifier the gateway does not know": (_set("router.classifier", {"engine": "gone"}), "classifier"),
+    "a tier's model that is not a harness pair": (
+        _set("router.tiers.0.models", ["claude:claude-sonnet-5-5"]),
+        "tier:standard",
+    ),
+    "a tier's model whose profile does not exist": (
+        _set("router.tiers.0.models", ["harness:pi-gone/claude:claude-sonnet-5-5"]),
+        "tier:standard",
+    ),
+    "a tier's model on a replaced engine": (
+        _set("router.tiers.0.models", ["harness:pi-lean/openai:gpt-6-sol"]),
+        "tier:standard",
+    ),
+    "a tier's model the gateway does not know": (
+        _set("router.tiers.0.models", ["harness:pi-lean/claude:gone"]),
+        "tier:standard",
+    ),
+    "no default tier": (_set("router.default_tier", None), ""),
 }
 
 
-@pytest.mark.parametrize("change", BROKEN.values(), ids=BROKEN.keys())
-def test_every_reason_the_check_gives_starts_with_a_label_the_console_places(change):
-    """The console shows a refused save's reason beside what it is about, found by its first words
-    (reasonTarget in staging.ts). A reason that starts with none of them shows above the page, far from the
-    value it asks the admin to change."""
+@pytest.mark.parametrize(("change", "at"), BROKEN.values(), ids=BROKEN.keys())
+def test_every_reason_the_check_gives_names_its_place_and_starts_with_a_label_the_console_places(change, at):
+    """The check gives each reason with the place it is about, which the page shows it at. The console shown before
+    this release finds the place by the reason's first words (reasonTarget in staging.ts), so each reason still
+    starts with them: one that starts with none shows above the page, far from the value to change."""
     document = made()
     change(document)
     names = [job.name for job in ai_models.JOBS] + [f"tier {t['name']}" for t in document["router"]["tiers"]]
@@ -467,14 +434,37 @@ def test_every_reason_the_check_gives_starts_with_a_label_the_console_places(cha
     labels = (
         [f"{name}{after}" for name in [*names, "the classifiers"] for after in " :"]
         + [f"jobs.{key}{after}" for key in ai_models.JOB_KEYS for after in " ."]
-        + ["default_tier", "classifier", "on_exhausted", "Allowed models:", "Muxxy needs at least one "]
+        + ["default_tier", "classifier", "on_exhausted"]
     )
 
-    reasons = ai_models.check(document, OTHERS)
+    problems = ai_models.check(document, OTHERS)
 
-    assert reasons, "the change breaks the document"
-    for reason in reasons:
-        assert reason.startswith(tuple(labels)), f"the console places this reason above the page: {reason}"
+    assert problems, "the change breaks the document"
+    assert {problem.at for problem in problems} == {at}
+    for problem in problems:
+        assert problem.says.startswith(tuple(labels)), f"the console places this reason above the page: {problem.says}"
+
+
+def test_a_reason_about_the_whole_version_has_no_place():
+    document = made()
+    del document["jobs"]
+    [problem] = ai_models.check(document, OTHERS)
+    assert problem.at == "" and problem.says.startswith("the document needs a router section")
+
+    document = made()
+    document["jobs"]["walk_the_dog"] = {"models": []}
+    [problem] = ai_models.check(document, OTHERS)
+    assert problem.at == "" and problem.says.startswith("jobs.walk_the_dog is not a job")
+
+
+def test_a_changed_use_waits_for_the_gateways_first_list():
+    document = made()
+    before = ai_models.Snapshot(deepcopy(document), None)
+    assert ai_models.check(document, OTHERS, before) == []
+
+    document["jobs"]["size"]["models"] = []
+
+    assert ai_models.check(document, OTHERS, before) == [ai_models.Problem("", ai_models.NO_LIST)]
 
 
 # The console's word for what follows a tier's model in a reason about one part of it, with a model that breaks
@@ -494,7 +484,7 @@ def test_the_console_reads_a_tier_models_profile_and_engine_reasons_as_the_servi
     document["router"]["tiers"][0]["models"] = [model]
     about = f"tier standard: {model} "
 
-    reasons = [r.removeprefix(about) for r in ai_models.check(document, OTHERS) if r.startswith(about)]
+    reasons = [r.removeprefix(about) for r in said(document) if r.startswith(about)]
 
     assert reasons, f"no reason about {model}"
     for reason in reasons:

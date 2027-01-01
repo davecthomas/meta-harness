@@ -197,11 +197,7 @@ class Draft(BaseModel, extra="allow"):
 
 def _fits(changed: dict[str, Any], allowed: set[str], catalog: Catalog, required: set[str]) -> bool:
     """Check the rules that depend on the whole list after the swap, including merged fallbacks."""
-    if ai_models.check_list(catalog, set(changed["allowed"]), allowed):
-        return False
     router = changed["router"]
-    if ai_models.one_provider(router, changed["jobs"]):
-        return False
     if "classification" in required:
         try:
             classifier = AIRouterClassifierConfig.model_validate(router["classifier"])
