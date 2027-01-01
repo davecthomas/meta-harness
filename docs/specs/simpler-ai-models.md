@@ -34,7 +34,7 @@ one's provider fails, and the sysadmin's list covers that.
 
 - Settings has a **Coding models** section with one menu each for Easy, Standard and Complex tasks. Each menu starts on
   **Muxxy's choice**, and names the first model in the sysadmin's list that the person's keys can run.
-- Under the heading it says: "Optimal models are selected by default. You can change them based on what the sysadmin has
+- Under the heading it says: "Muxxy's choice is selected by default. You can change it based on what the sysadmin has
   made available." Under the menus it says: "Prices are per 1 million tokens. If a model you pick can't run, Muxxy uses
   its own choice."
 - A menu lists each model in the sysadmin's tiers once, from any tier, with its price, cheapest first. It leaves out
