@@ -711,7 +711,7 @@ test("a goal being planned has no narrative yet, and its Work tab says Muxxy is 
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
-    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "The planner task is writing the plan.", buttons: [], planning: true } });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "The planning run is writing the plan.", buttons: [], planning: true } });
     return respond({ ...goal("planning"), planned: true, issues: [] });
   });
   render(
@@ -723,7 +723,7 @@ test("a goal being planned has no narrative yet, and its Work tab says Muxxy is 
       </MemoryRouter>
     </MantineProvider>,
   );
-  expect((await screen.findByTestId("plan-decision-says")).textContent).toBe("The planner task is writing the plan.");
+  expect((await screen.findByTestId("plan-decision-says")).textContent).toBe("The planning run is writing the plan.");
   // Its summary is named, the story of its work waits for there to be work, and nothing says "no tasks".
   expect(screen.getByText("Goal summary")).toBeTruthy();
   expect(asked.some((url) => url.includes("/narrative"))).toBe(false);
@@ -1222,7 +1222,7 @@ const HELD_KEY = encodeURIComponent("edit_issue:github:o/r#3");
 test("an internal issue link opens the exact issue, even with the same short label and a late board read", async () => {
   const first = { ...HELD[0], ref: "mh:first-abcdef" };
   const second: IssueProgress = {
-    ...HELD[1], ref: "mh:second-abcdef", task_id: "t-3", opens: { kind: "task", task_id: "t-3" },
+    ...HELD[1], ref: "mh:second-abcdef", opens: { kind: "waiting", to: "/tasks/t-3?issue=mh%3Asecond-abcdef", why: "Muxxy is planning it.", run: "t-3", waits_for: [] },
   };
   let answer = () => undefined as void;
   const answered = new Promise<void>((done) => (answer = done));
@@ -1234,7 +1234,8 @@ test("an internal issue link opens the exact issue, even with the same short lab
   expect(panel.textContent).toContain("mh:second-abcdef");
   expect(within(panel).getByText("Held issue 3")).toBeTruthy();
   expect(within(panel).queryByText("Held issue 2")).toBeNull();
-  expect(within(panel).getByRole("link", { name: "Open task" }).getAttribute("href")).toBe("/tasks/t-3");
+  // The way from the panel to the page its card goes to.
+  expect(within(panel).getByRole("link", { name: "Open task" }).getAttribute("href")).toBe("/tasks/t-3?issue=mh%3Asecond-abcdef");
   fireEvent.keyDown(panel, { key: "Escape" });
   await waitFor(() => expect(seen.at).toBe("?tab=work"));
   expect(screen.queryByRole("dialog")).toBeNull();

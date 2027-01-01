@@ -13,7 +13,7 @@ const ev = (task: string, event_type: string, seconds: number, payload: Record<s
 });
 // A planning run that waits two seconds, works, and saves its plan. usd: what it spent.
 const planned = (id: string, from: number, to: number, usd = 0.5): MhEvent[] => [
-  ev(id, "task_created", from, { status: "queued" }), ev(id, "task_admitted", from + 2), ev(id, "task_status_changed", from + 2, { from: "queued", to: "running" }),
+  ev(id, "task_created", from, { status: "queued", task_type: "plan", external_ref: `plan:g:${id}` }), ev(id, "task_admitted", from + 2), ev(id, "task_status_changed", from + 2, { from: "queued", to: "running" }),
   ev(id, "run_prompt", from + 2, { kind: "task", run_id: `${id}:run-1` }, `${id}:run-1`),
   ev(id, "attempt_finished", to - 1, { attempt: 1, tier: "plan", candidate: "", decision: "finished", spent_usd: String(usd) }, `${id}:run-1`),
   ev(id, "plan_saved", to, { goal_id: "g", version: 1, drafts: 0 }),
@@ -32,14 +32,14 @@ const drawn = (all: Lane[]) => all.map((lane) => ({ key: lane.key, tasks: lane.t
 test("an issue being planned has one lane, the Planner's, open while its run works", () => {
   const events = planned("p", 0, 60).slice(0, 4);
   const all = lanes([{ task_id: "p", started_at: when(0), ended_at: null, steps: steps(events) }]);
-  expect(drawn(all)).toEqual([{ key: "planner-0", tasks: ["p"], steps: ["Queued", "Task run"] }]);
+  expect(drawn(all)).toEqual([{ key: "planner-0", tasks: ["p"], steps: ["Queued", "Planning run"] }]);
   expect(all[0]).toMatchObject({ worker: "planner", start: when(0), end: null });
 });
 
 test("a build opens the Builder's lane under the Planner's, from its wait to start", () => {
   const all = lanes([run("p", 0, 60)], build([ev("b", "task_created", 360, { status: "queued" })]));
   expect(drawn(all)).toEqual([
-    { key: "planner-0", tasks: ["p"], steps: ["Queued", "Task run", "Plan saved as version 1"] },
+    { key: "planner-0", tasks: ["p"], steps: ["Queued", "Planning run", "Plan saved, version 1"] },
     { key: "builder-0", tasks: ["b"], steps: ["Queued"] },
   ]);
   expect(all.map((lane) => [lane.start, lane.end])).toEqual([[when(0), when(60)], [when(360), null]]);

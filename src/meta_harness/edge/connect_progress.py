@@ -65,9 +65,20 @@ def _named(task: dict[str, Any]) -> str:
     return f"{named} ({status})" if status else named
 
 
+def _goes_to(row: dict[str, Any]) -> str | None:
+    """The console path the task's card goes to on the Board: its build's page, or its planning run's. None for an issue
+    with neither."""
+    opens = row.get("opens") or {}
+    if "to" in opens:
+        return opens["to"]
+    # A planner from before `to` can still answer while a deploy restarts the services. This goes in a later change,
+    # once none does.
+    return f"/tasks/{row['task_id']}" if row.get("task_id") else None
+
+
 def _task(row: dict[str, Any], closed: dict[str, bool], page: str | None) -> dict[str, Any]:
-    """One task as the tool answers it. closed: whether each issue of the goal is closed, by ref. page: the task's page
-    in Muxxy, or None for an issue with no task yet."""
+    """One task as the tool answers it. closed: whether each issue of the goal is closed, by ref. page: the address of
+    the page its card goes to in Muxxy (_goes_to), or None."""
     group = str(row["column"])
     # The issues the Board counts in "Waits on 2 issues", by name.
     waits = [ref for ref in row.get("depends_on") or [] if closed.get(ref) is False] if group == "queued" else []
@@ -124,11 +135,7 @@ def add(server: MCPServer, planner: AsThePerson, console: str) -> None:
             rows = [*(read.get("issues") or []), *(read.get("own_tasks") or [])]
             closed = {str(row["ref"]): row.get("state") == "closed" for row in rows}
             tasks = [
-                _task(
-                    row,
-                    closed,
-                    connect_tools.page(console, ctx, f"/tasks/{row['task_id']}") if row.get("task_id") else None,
-                )
+                _task(row, closed, connect_tools.page(console, ctx, to) if (to := _goes_to(row)) else None)
                 for row in rows
                 # A split issue's parts do its work and are listed themselves.
                 if row.get("card", True)

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { TIPS } from "../help/tips";
-import { CopyId, taskName } from "../../components/TaskName";
+import { CopyId } from "../../components/TaskName";
 import { Link } from "react-router-dom";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Anchor, Badge, Box, Button, Center, Code, Group, Loader, Paper, SegmentedControl, Stack, Text } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
-import { api, goalTitle, type Task } from "../../api";
+import { api, goalTitle, refLabel, type Task } from "../../api";
 import { buttonLabel, described } from "../../commands";
-import { TASK } from "./taskCommands";
+import { STOP_PLANNING, TASK } from "./taskCommands";
 import { Checks, checksLabel, useChecks } from "./Checks";
 import { Reviews } from "./Reviews";
 import { SpendReport } from "./SpendReport";
@@ -24,6 +24,8 @@ import { Lanes } from "./LaneView";
 import { shared } from "./lanes";
 import { NowLine, TaskPath, waitsForChecks, type Opening } from "./TaskPath";
 import { Plan } from "./Plan";
+import { pageName, PlannedIssues, runShown } from "./PlannedIssues";
+import { PLANNER_RUNS } from "./planning";
 import { SavedPlan, savesPlan } from "./PlanningBoard";
 import { useTaskQuery, type Asks } from "./taskAddress";
 import { useFolds } from "./useFolds";
@@ -54,7 +56,6 @@ import { Holds, Offered } from "../../access";
 import { TASK_TABS, type TaskTab } from "./tabs";
 import { ISSUE_PARAM } from "../goals/issueAddress";
 import { Said } from "../../components/Said";
-import type { LaneRun } from "./api";
 
 // The Task Manager or the planner has the task: its card says what there is to say, with no failure box.
 const ownedByManager = (task: Task) => task.standing?.owner === "supervisor" || task.standing?.owner === "planner";
@@ -77,12 +78,6 @@ export function tabOf(params: URLSearchParams): Tab {
 }
 
 const STREAM_COLORS: Record<string, string> = { live: "teal", connecting: "yellow", reconnecting: "orange", idle: "gray" };
-
-export const PLANNER_TASK = "Planner task";
-export const PLAN_REVIEW_TASK = "Plan review task";
-
-// What the page calls each of its tasks, where it shows several: a planning run, the review of its plan, or the build.
-const RUN_NAMES: Record<LaneRun["kind"], string> = { plan: "Planning run", plan_review: "Plan review" };
 
 // A task's page, opened again for each task and each issue an address names.
 export function TaskPage() {
@@ -142,8 +137,6 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
   // The task's goal's name, for the link back to it. Null until read, or when the task has no goal.
   const goal = useData(task?.goal_id ? api.goal(task.goal_id) : null).data;
   const goalName = goal ? goalTitle(goal) : null;
-  // The planning run that planned its issue, as the planner's records say (planner/plans.py planned_by).
-  const plannedBy = goal?.issues?.find((found) => found.task_id === built?.id)?.planning_run;
   // What the task's runs have spent, as the Task API's spend report counts it: the one figure the header, the
   // Spend tab and the path show. A report that says no total leaves the live sum of the model calls on show.
   const report = useData(api.taskSpend(built?.id ?? taskId)).data;
@@ -177,13 +170,11 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
     });
   };
 
-  // A goal's planning run, or its plan's review: both are tasks of type plan, told apart by their ref. The page of an
-  // issue with a build is called after the issue, whatever it follows.
-  const planner = built?.task_type === "plan" ? ((built.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : null;
+  const name = built ? pageName(page, built, goalName) : null;
   // An unknown task's page is NoSuchRecord's, which sets its own title: this page passes no kind, so "Task · Muxxy"
   // does not replace it.
   const missing = !opened.data && readNotFound(opened);
-  usePageTitle(built ? planner ?? taskName(built) : null, missing ? undefined : "Task");
+  usePageTitle(name, missing ? undefined : "Task");
   if (missing) return <NoSuchRecord kind="task" id={taskId} />;
   if (!task || !built) return opened.error && !opened.data ? <><PageHeader title="Task" /><ErrorAlert error={opened.error} more={opened.more} /></> : <Center h={240}><Loader /></Center>;
   // A read that failed keeps the task shown, and says why.
@@ -218,6 +209,19 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
       ? "This stops the agent's run and cancels the task. The changes the run made so far stay in its workspace, and Muxxy does not push them. A pull request that is already open stays open. You can retry the task later."
       : "This cancels the task before it starts. Its issue stays open. You can retry the task later, or remove the issue from its goal.";
 
+  // A planning run's Cancel, on the page of an issue it plans, has words of its own: it can stop other issues too. The
+  // review of a plan keeps the task's.
+  const planned = page.issue && !ended ? page.runs.find((run) => run.task_id === task.id && run.kind === "plan") : undefined;
+  const stop = planned
+    ? { ...STOP_PLANNING, says: STOP_PLANNING.says(planned.given.filter(({ ref }) => ref !== page.issue?.ref).map(({ ref }) => refLabel(ref))) }
+    : { label: buttonLabel(TASK.cancel), title: "Cancel this task?", says: cancelSays, cancel: "Keep the task" };
+  // The run this page is about, when it is no one issue's.
+  const about = runShown(page);
+  // The issue the page's details name. A planning run works for its goal and its ref is Muxxy's own, so its page names
+  // the one it plans. A pull request goal's task (tasks/kinds.py pull_request and pull_request_review) has none: its
+  // work is its pull request.
+  const issueRef = built.task_type === "plan" ? page.issue?.ref : built.kind === "pull_request" || built.kind === "pull_request_review" ? null : built.external_ref;
+
   const opening: Opening = {
     onOpenRun: (run) => go({ tab: "terminal", run }),
     onOpenReviews: (round) => go(round !== undefined ? { tab: "reviews", round: String(round) } : { tab: "reviews" }),
@@ -235,7 +239,7 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
   const waits = { title: statusLabel(shown), detail: sayServed(task.held?.said ?? task.starts), parked: task.standing?.over ? "" : sayServed(task.standing?.said) };
   // A task of the page by name, for the Terminal. A review that a newer one replaced is in no answer any more, and its
   // lines stay.
-  const nameOf = (id: string): string => (id === page.build?.id ? "Build" : RUN_NAMES[page.runs.find((run) => run.task_id === id)?.kind ?? "plan_review"]);
+  const nameOf = (id: string): string => (id === page.build?.id ? "Build" : PLANNER_RUNS[page.runs.find((run) => run.task_id === id)?.kind ?? "plan_review"]);
   const lines = onlyRun ? log.lines.filter((l) => l.run === onlyRun) : page.runs.length ? headed(log.lines, nameOf) : log.lines;
 
   // Every shared control on the page reads the reader's level for the task (access.ts Holds), so a reader is drawn
@@ -244,16 +248,13 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
   return (
     <Holds task={task} goal={goal}>
       <PageHeader
-        title={planner ? planner : taskName(built)}
+        title={name}
         actions={
           <Offered>
             {/* The task's Cancel (taskCommands.ts), with what stopping it does where it is now. */}
             {cancellable && (
               <ConfirmButton
-                label={buttonLabel(TASK.cancel)}
-                title="Cancel this task?"
-                says={cancelSays}
-                cancel="Keep the task"
+                {...stop}
                 color="red"
                 variant="light"
                 leftSection={<IconX size={16} />}
@@ -268,9 +269,9 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
         }
       />
           <Stack gap={6}>
-            {/* A goal's planning run is a task like any other: said plainly, so it is not taken for the goal's work. */}
-            {planner && <Text size="sm" data-testid="planner-task-says">{planner === PLANNER_TASK ? "This task writes the plan for its goal. When it finishes, Muxxy adds its drafts to the goal's plan." : "This task reviews its goal's plan, with a second model, before anyone approves it."}</Text>}
-            {(built.name || planner) && <Text size="sm">{built.title}</Text>}
+            {/* A page called by its task's short name says the whole title under it. */}
+            {name === built.name && <Text size="sm">{built.title}</Text>}
+            {about && <PlannedIssues run={about} at={taskId} />}
             <Group gap={6}>
               {badge && <span data-testid="page-status"><StatusBadge status={badge} /></span>}
               {says && <Text size="sm" data-testid="issue-says"><Said raw={says} inline /></Text>}
@@ -338,11 +339,8 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
             )],
             ...taskTimeFacts(task, events),
             ["Repo", <Code>{built.repo}</Code>],
-            // A planner task works for its goal, not an issue: its ref is Muxxy's own, so it shows none. Nor does a pull
-            // request goal's task (tasks/kinds.py pull_request and pull_request_review), whose work is its pull request.
-            ...(planner || built.kind === "pull_request" || built.kind === "pull_request_review" ? [] : [["Issue", <IssueLink issueRef={built.external_ref} />] as [string, React.ReactNode]]),
+            ...(issueRef ? [["Issue", <IssueLink issueRef={issueRef} />] as [string, React.ReactNode]] : []),
             ...(task.goal_id ? [["Goal", <Anchor component={Link} to={`/goals/${task.goal_id}`} size="sm" ff={goalName ? undefined : "monospace"}>{goalName ?? task.goal_id}</Anchor>] as [string, React.ReactNode]] : []),
-            ...(plannedBy ? [["Planned by", <Anchor component={Link} to={`/tasks/${plannedBy}`} size="sm">Its planning run</Anchor>] as [string, React.ReactNode]] : []),
             ["Pull request", built.pr_url ? <Group gap="xs"><PrLink url={built.pr_url} /><OpeningSummaryBadge events={builtEvents} /></Group> : <Text size="sm" c="dimmed">None yet</Text>],
             ...provenanceFacts(builtEvents),
             ["Acceptance checks", <Stack gap={2}>{built.acceptance_checks.map((c) => <Code key={c}>{c}</Code>)}</Stack>, TIPS.acceptanceChecks],
@@ -393,7 +391,7 @@ function OneTaskPage({ taskId, issue }: { taskId: string; issue: string | null }
         <>
           {page.runs.map((run) => (
             <Box key={run.task_id} data-testid="planning-spend">
-              <SectionTitle right={shared(run) > 1 && <Text size="sm" c="dimmed">Shared by {shared(run)} issues</Text>}>{RUN_NAMES[run.kind]}</SectionTitle>
+              <SectionTitle right={shared(run) > 1 && <Text size="sm" c="dimmed">Shared by {shared(run)} issues</Text>}>{PLANNER_RUNS[run.kind]}</SectionTitle>
               <SpendReport taskId={run.task_id} />
             </Box>
           ))}

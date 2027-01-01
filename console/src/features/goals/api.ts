@@ -99,7 +99,7 @@ export interface PlannedIssue extends PlanItem {
   version: number;
 }
 
-// What a plan asks of the operator now: its state, a sentence or two, and its buttons. waiting: the planner task
+// What a plan asks of the operator now: its state, a sentence or two, and its buttons. waiting: the planning run
 // has not started, and Muxxy is at work on it. stopped: YOLO stopped on the plan, which waits for its owner.
 export interface PlanAsk {
   state: "none" | "waiting" | "stopped" | "choosing" | "drafting" | "improving" | "fix_waiting" | "incomplete" | "cannot_approve" | "asks" | "ready" | "approved" | "not_approved" | "already_done";
@@ -491,15 +491,16 @@ export interface IssueProgress {
   at_work?: boolean;
   split_in_place?: boolean;
   // Decided by the planner (planner/board.py has_card): false for a split issue whose parts run in its place, which
-  // gets no card, takes no need and is in no count of the goal's issues (hasCard); and what its box opens: its task,
-  // its parts' tasks, or why it has none yet.
+  // gets no card, takes no need and is in no count of the goal's issues (hasCard); and what its box opens. to: the page
+  // it goes to, which is its build's or its planning run's, or null when it opens the panel. A planner from before it
+  // serves none (IssueOpens.tsx opensTask).
   card?: boolean;
   opens?:
-    | { kind: "task"; task_id: string }
-    | { kind: "parts"; parts: { ref: string; task_id: string | null }[] }
+    | { kind: "task"; to?: string | null; task_id: string }
+    | { kind: "parts"; to?: string | null; parts: { ref: string; to?: string | null; task_id: string | null }[] }
     // said: what moves the issue next, in one served sentence, with the planning run that decides on it and the key of
     // the need that moves it (planner/issue_standing.py). why is the same sentence as plain text.
-    | { kind: "waiting"; said?: Partial<Served>; why: string; run?: string | null; waits_for: string[]; need_key?: string | null };
+    | { kind: "waiting"; to?: string | null; said?: Partial<Served>; why: string; run?: string | null; waits_for: string[]; need_key?: string | null };
   // For a split issue whose part needs a person: that part's ref. The part's card offers that need.
   need_ref?: string | null;
   // The key of the need its card offers, as GET /v1/needs serves it (planner/board.py): a page finds the need by

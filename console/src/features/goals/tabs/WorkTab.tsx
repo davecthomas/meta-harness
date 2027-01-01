@@ -22,7 +22,7 @@ import { HeldActions } from "../sizing";
 import { RemoveIssue } from "../RemoveIssue";
 import { UndoSplit } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
-import { IssueOpensProvider, LinkedIssue, opensPanel } from "../IssueOpens";
+import { IssueOpensProvider, LinkedIssue, opensPanel, opensTask } from "../IssueOpens";
 import { originals } from "../splits";
 import { api, refLabel, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle } from "../../../components/ui";
@@ -197,6 +197,7 @@ export function WorkTab(props: GoalTabProps) {
                 changedAt: t.changed_at,
                 testId: `issue-row-${t.ref}`,
                 task: t.task_id ? tasks[t.task_id] : undefined,
+                to: opensTask(t),
                 title: t.title ?? undefined,
                 shown: t.shown ?? undefined,
                 note: <Text size="xs" c="dimmed" data-testid="row-stage">{t.stage}</Text>,
@@ -221,7 +222,8 @@ export function WorkTab(props: GoalTabProps) {
               refusedReason: mine ? i.refused_reason : null,
               dependsOn: i.depends_on,
               wasSplit: !!read?.was_split,
-              // The served rule for what its box opens: a task's row opens the task, any other opens the panel.
+              // The served rule for what its box opens, as its card on the Board does: a task's page, or the panel.
+              to: read ? opensTask(read) : null,
               opens: read && opensPanel(read)
                 ? { label: `${read.opens?.kind === "parts" ? "Show the parts of" : "Show why there is no task for"} ${read.title || refLabel(i.ref)}`, open: () => opener.show(i.ref) }
                 : undefined,

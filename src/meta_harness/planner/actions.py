@@ -560,7 +560,7 @@ def _collecting(step: dict | None, written: str) -> str | None:
     if not step:
         return None
     if not step.get("wrote", True):
-        written = "The planner task has ended."
+        written = "The planning run has ended."
     if step.get("step") == "sizing":
         of = _count(int(step.get("of") or 0), "task")
         return f"{written} Muxxy has checked the size of {step.get('sized', 0)} of its {of}."
@@ -749,7 +749,7 @@ def _decision(
 
     yolo_stop: why the planner may start no planning run of its own on a yolo goal now (planning_spend.refusal).
     A plan that needs one is `stopped`: it waits for its owner, and nothing is at work on it. `waiting` is only a
-    planner task that has not started yet, which Muxxy is at work on.
+    planning run that has not started yet, which Muxxy is at work on.
 
     While a review runs the decision has a link (Approve now): a way through that is not the recommended
     course. The console draws it as a plain button beside the others, never the filled one."""
@@ -764,7 +764,7 @@ def _decision(
     drafting = bool(goal.get("plan_task_id"))
     if plan is None:
         if drafting:
-            says = _collecting(step, "The plan is written.") or "The planner task is writing the plan."
+            says = _collecting(step, "The plan is written.") or "The planning run is writing the plan."
             return {"state": "drafting", "says": says, "buttons": []}
         if pickup:
             # Needs you lists it with the button that opens Issue trackers (CHOOSE_PICKUP).
@@ -780,14 +780,14 @@ def _decision(
             # Its planning task could not start; the planner starts it on its next pass (plan_pass.py).
             return {
                 "state": "waiting",
-                "says": "Muxxy is starting the planner task. The plan appears here once it is written.",
+                "says": "Muxxy is starting the planning run. The plan appears here once it is written.",
                 "buttons": [],
             }
         if plan_pass.planning(goal):
             # Planning was asked for, and its task has not started yet: it waits its turn, for a sandbox say.
             return {
                 "state": "waiting",
-                "says": "The planner task is waiting its turn to run. The plan appears here once it is written.",
+                "says": "The planning run is waiting its turn. The plan appears here once it is written.",
                 "buttons": [],
             }
         if steps:
@@ -797,7 +797,7 @@ def _decision(
         # The newest plan is the one approved before the intake opened: nothing about it is asked again.
         return {
             "state": "waiting",
-            "says": "Muxxy is starting the planner task for the new issues. Their plan shows here once the planner writes it.",
+            "says": "Muxxy is starting the planning run for the new issues. Their plan shows here once the planner writes it.",
             "buttons": [],
         }
     tasks = (glance or {}).get("tasks")

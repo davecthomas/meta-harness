@@ -1,7 +1,7 @@
 // Created by the meta-harness in run t-e507d448f926:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { WorkTab } from "./WorkTab";
@@ -141,6 +141,42 @@ test("a goal with no issue yet links its Change goal words to the Change goal pa
   );
   const link = await screen.findByRole("link", { name: "Change goal" });
   expect(link.getAttribute("href")).toBe("/goals/g-1/change?step=3");
+});
+
+test("in the Table an issue in planning opens its page, as its card does, and one planned again its build's", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const issue = (n: number) => ({ ref: `github:o/r#${n}`, task_id: null, state: "open", depends_on: [], refused_reason: null });
+  const props = {
+    goal: { id: "g-1", status: "met", ended: false, tracker: "github", issues: [issue(8), issue(9)] },
+    tasks: {}, open: true, changes: true, followUp: true, status: "met", spend: {}, taskSteps: {}, waiting: null, states: null,
+    progress: [
+      { ...issue(8), repo: "o/r", title: "Planned one", opens: { kind: "waiting", to: "/tasks/t-plan?issue=github%3Ao%2Fr%238", why: "Muxxy is planning it.", run: "t-plan", waits_for: [] } },
+      { ...issue(9), repo: "o/r", title: "Planned again", opens: { kind: "task", to: "/tasks/t-9", task_id: "t-9" } },
+    ],
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  const place = { now: "" };
+  function Place() {
+    const { pathname, search, hash } = useLocation();
+    place.now = pathname + search + hash;
+    return null;
+  }
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Place />
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const table = within(await screen.findByTestId("rows-table"));
+  expect(table.getByRole("link", { name: "Planned again" }).getAttribute("href")).toBe("/tasks/t-9");
+  expect(table.getByRole("link", { name: "Planned one" }).getAttribute("href")).toBe("/tasks/t-plan?issue=github%3Ao%2Fr%238");
+  expect(table.queryByText("No task")).toBeNull();
+  // A click anywhere on the row goes there too.
+  fireEvent.click(table.getByTestId("issue-row-github:o/r#8"));
+  expect(place.now).toBe("/tasks/t-plan?issue=github%3Ao%2Fr%238");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("in the Table an issue with no task opens the waiting panel with its reason", async () => {

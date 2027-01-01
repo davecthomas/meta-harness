@@ -461,13 +461,15 @@ test("a task parked at its pull request says its standing's sentence, and keeps 
   expect(withWait(parked, { title: "Ready", detail: "" })).toEqual(parked);
 });
 
-test("a planning task's steps show its run's work and the planner's after it, with the count of tasks sized", () => {
-  // VL-15422: the page showed Queued, Task run and Closed while the run drafted 22 tasks and Muxxy sized them.
+test("a planning run's steps show its work and the planner's after it, with the count of tasks sized", () => {
+  // VL-15422: the page showed Queued, a run and Closed while the run drafted 22 tasks and Muxxy sized them. Where the
+  // run stands is its lane's header to say, so no step says it closed.
   const R = { run_id: "t:run-1" };
+  const MADE = () => [ev("task_created", { status: "queued", task_type: "plan", external_ref: "plan:g-1:0:0" }), ...START().slice(1)];
   const drafted = (id: string, title: string) => ev("issue_drafted", { draft_id: id, title, repo: "o/web", depends_on: [] }, 20, R);
   const sized = (id: string, size: string) => ev("issue_sized", { ref: `draft:g-1:${id}`, goal_id: "g-1", size, usd_cost: "0.001" }, 25, { actor: "planner" });
   const path = steps([
-    ...START(),
+    ...MADE(),
     ev("run_prompt", { kind: "task", run_id: "t:run-1" }, 0, R),
     ev("tool_call", { tool: "read", tool_call_id: "1" }, 5, R),
     ev("tool_call", { tool: "grep", tool_call_id: "2" }, 5, R),
@@ -479,7 +481,7 @@ test("a planning task's steps show its run's work and the planner's after it, wi
     sized("store", "small"),
   ]);
   expect(path.map((s) => s.title)).toEqual([
-    "Queued", "Task run", "Read the repository", "Drafted a task", "Drafted a task", "Wrote the summary and gaps", "Closed", "Sizing the tasks",
+    "Queued", "Planning run", "Read the repository", "Drafted a task", "Drafted a task", "Wrote the summary and gaps", "Sizing the tasks",
   ]);
   expect(path[2].detail).toBe("2 files read, 1 search");
   expect(path[3].detail).toBe("Store the exports");
@@ -487,7 +489,7 @@ test("a planning task's steps show its run's work and the planner's after it, wi
   expect(rows(path)).toHaveLength(1);
 
   const done = steps([
-    ...START(),
+    ...MADE(),
     ev("run_prompt", { kind: "task", run_id: "t:run-1" }, 0, R),
     drafted("store", "Store the exports"), drafted("api", "Serve the exports"),
     ev("task_status_changed", { from: "running", to: "closed" }, 1),
@@ -495,15 +497,45 @@ test("a planning task's steps show its run's work and the planner's after it, wi
     ev("writing_checked", { kind: "issue", texts: 3, rewritten: 2, usd_cost: "0.002" }, 30, { actor: "planner" }),
     ev("plan_saved", { goal_id: "g-1", version: 1, source: "planned", drafts: 2, invalid: [] }, 1, { actor: "planner" }),
   ]);
-  const after = done.slice(done.findIndex((s) => s.title === "Closed") + 1);
+  const after = done.slice(done.findIndex((s) => s.title === "Sizing the tasks"));
   expect(after.map((s) => [s.title, s.detail])).toEqual([
     ["Sizing the tasks", "2 of 2 tasks sized, 1 too large"],
     ["Writing pass", expect.any(String)],
-    ["Plan saved as version 1", "2 tasks"],
+    ["Plan saved, version 1", "2 tasks"],
   ]);
-  expect(after.every((s) => s.end)).toBe(true);
+  expect(done.every((s) => s.end)).toBe(true);
   expect(after[2].url).toBe("/goals/g-1?tab=plan");
   expect(linkLabel(after[2])).toBe("Open the plan");
+});
+
+test("a saved plan says what it does with the one issue its run was given, and any other counts its new tasks", () => {
+  const saved = (drafts: number, invalid: string[], ...decisions: string[]) => steps([
+    ev("task_created", { status: "queued", task_type: "plan", external_ref: "plan:g-1:0:0" }),
+    // A run can decide on an issue twice: its newest word counts.
+    ev("issue_planned", { ref: "#1", decision: "leave_out" }),
+    ...decisions.map((decision, i) => ev("issue_planned", { ref: `#${i + 1}`, decision })),
+    ev("plan_saved", { goal_id: "g-1", version: 52, drafts, invalid }, 1, { actor: "planner" }),
+  ]).at(-1)!.detail;
+  expect(saved(0, [], "keep")).toBe("Kept as one change");
+  expect(saved(3, [], "split")).toBe("Split into 3 issues");
+  expect(saved(3, ["a cycle"], "split")).toBe("Split into 3 issues. It can't be approved as it is: the plan says why");
+  expect(saved(0, [])).toBe("No new tasks");
+  expect(saved(0, [], "keep", "keep")).toBe("No new tasks");
+  expect(saved(3, [], "split", "keep")).toBe("3 tasks");
+  expect(saved(1, [], "keep")).toBe("1 task");
+});
+
+test.each([
+  ["plan", "plan:g-1:0:0", "Planning run", false],
+  ["plan", "plan-review:g-1:2", "Plan review", false],
+  ["plan", "document-review:g-1:2", "Task run", true],
+  ["feature", "github:o/r#7", "Task run", true],
+])("a %s task of %s calls its run %s", (task_type, external_ref, called, closes) => {
+  const path = steps([
+    ev("task_created", { status: "queued", task_type, external_ref }), ...START().slice(1), ...run(1, "task", "plan", 60, "0.50"),
+    ev("task_status_changed", { from: "running", to: "closed", reason: "done" }),
+  ]);
+  expect(path.map((s) => s.title)).toEqual(["Queued", called, ...(closes ? ["Closed"] : [])]);
 });
 
 test("while a planning run drafts, its run stays open under its own steps, and what happens to it is noted on the run", () => {

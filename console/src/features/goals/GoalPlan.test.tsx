@@ -51,7 +51,7 @@ function served(p: Plan, goal: Goal = GOAL): Plan {
     decision: {
       // While the planner drafts, the server's sentence for it (planner/actions.py).
       state: planning ? (drafting ? (plan ? "improving" : "drafting") : "ready") : "approved",
-      says: planning && drafting ? (plan ? `The planner is revising the plan. It has ${plan.drafts.length} ${plan.drafts.length === 1 ? "task" : "tasks"} so far.` : "The planner task is writing the plan.") : "",
+      says: planning && drafting ? (plan ? `The planner is revising the plan. It has ${plan.drafts.length} ${plan.drafts.length === 1 ? "task" : "tasks"} so far.` : "The planning run is writing the plan.") : "",
       buttons: [...approve, ...again], planning,
       review_first: false, review_button: null, review_again: null,
       note: planning && drafting ? shown + next : "",
@@ -134,8 +134,8 @@ const lostPut: Fail = (_url, method) => (method === "PUT" ? Promise.reject(new T
 
 test("while the planning task drafts, the page says so and links to its run", async () => {
   show({ ...planned(), plan: null, planning_task_id: "t-plan" });
-  expect(await screen.findByText("The planner task is writing the plan.")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open the planner task" }).getAttribute("href")).toBe("/tasks/t-plan");
+  expect(await screen.findByText("The planning run is writing the plan.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the planning run" }).getAttribute("href")).toBe("/tasks/t-plan");
   expect(screen.queryByRole("button", { name: "Approve the plan" })).toBeNull();
 });
 
@@ -167,7 +167,7 @@ test("the plan shows each draft in the order the work can be done, with its chec
   expect(screen.getByText(/Version 1, made by the planner/)).toBeTruthy();
   // The order of work says how much can run side by side.
   expect(screen.getByTestId("plan-order").textContent).toContain("3 tasks. 1 can start at once");
-  expect(screen.getByRole("link", { name: "The planning task's run" }).getAttribute("href")).toBe("/tasks/t-plan");
+  expect(screen.getByRole("link", { name: "Open the planning run" }).getAttribute("href")).toBe("/tasks/t-plan");
 });
 
 test("an invalid plan lists its reasons in plain words and can't be approved", async () => {
@@ -341,7 +341,7 @@ test("a goal not yet at its Plan stage draws its steps up to its stop in place o
 
 test("asked to approve while the planner is still planning, the page says so and offers nothing to press", async () => {
   const { asked } = show({ ...planned(), plan: null, planning_task_id: "t-plan" });
-  await screen.findByText("The planner task is writing the plan.");
+  await screen.findByText("The planning run is writing the plan.");
 
   window.dispatchEvent(new CustomEvent("mh:approve-plan"));
 
@@ -762,7 +762,7 @@ test("a refused Plan again on an approved plan says why in its dialog and that n
   expect(again).toEqual([]);
 });
 
-test("an approved plan links the planner task that wrote it", async () => {
+test("an approved plan links the planning run that wrote it", async () => {
   // 2026-12-08: approval ends the goal's link to its planning task, and the plan's page showed none.
   const approved = { ...OVER_ISSUES(), status: "paused", approved_at: "2026-11-19T10:00:00Z" };
   approved.plan = { ...approved.plan!, task_id: "t-plan" };
@@ -775,7 +775,7 @@ test("an approved plan links the planner task that wrote it", async () => {
     </MantineProvider>,
   );
   const section = await screen.findByTestId("approved-plan");
-  expect(within(section).getByRole("link", { name: "Open the planner task" }).getAttribute("href")).toBe("/tasks/t-plan");
+  expect(within(section).getByRole("link", { name: "Open the planning run" }).getAttribute("href")).toBe("/tasks/t-plan");
 });
 
 test("an approved plan offers Plan again only when its decision does: a met goal's offers none", async () => {
@@ -1015,7 +1015,7 @@ test("on the Plan tab a plan YOLO stopped at leaves why to the decision bar abov
 });
 
 test.each([
-  ["whose planner task waits its turn", { planning_task_id: null }, { state: "waiting" }],
+  ["whose planning run waits its turn", { planning_task_id: null }, { state: "waiting" }],
   ["the planner is writing", { planning_task_id: "t-plan" }, { state: "drafting" }],
   ["whose approval creates its tasks", { approving: true }, { state: "approving" }],
 ])("a plan %s is read again only when the planner says it moved", async (_, over, decision) => {
@@ -1050,8 +1050,8 @@ test("on the Plan tab the drafting note has no title of its own: the decision ba
   );
 
   const drafting = await screen.findByTestId("plan-drafting");
-  expect(drafting.textContent).not.toContain("The planner task is writing the plan.");
-  expect(within(drafting).getByRole("link", { name: "Open the planner task" })).toBeTruthy();
+  expect(drafting.textContent).not.toContain("The planning run is writing the plan.");
+  expect(within(drafting).getByRole("link", { name: "Open the planning run" })).toBeTruthy();
 });
 
 test("a YOLO goal's quiet plan has no decision bar, so its drafting note on the Plan tab says what Muxxy is doing", async () => {
@@ -1104,9 +1104,9 @@ test("an approved version's line says who approved it and when, and a version no
 });
 
 test.each([
-  ["planned", "Version 1The planning run"],
+  ["planned", "Version 1Open the planning run"],
   // The planner's fix is saved when a person accepts it, which can be long after the call that wrote it.
-  ["suggested", `Version 1 · ${dateTimeWithZone("2026-11-10T10:00:00Z")}The planning run`],
+  ["suggested", `Version 1 · ${dateTimeWithZone("2026-11-10T10:00:00Z")}Open the planning run`],
 ] as const)("a %s version not approved shows its own time only when the call's time below does not stand for it", async (source, line) => {
   const plan = { ...OVER_ISSUES().plan!, source, task_id: "t-plan", created_at: "2026-11-10T10:00:00Z", provenance: PROVENANCE };
   approvedServing({ approved_at: null, approved_by: null, approved_version: null, status: "planning", plan }, []);

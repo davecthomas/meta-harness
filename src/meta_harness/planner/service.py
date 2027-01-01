@@ -4082,10 +4082,14 @@ def create_app(
 
     def issues_view(goal_id: str, goal: dict | None = None) -> tuple[list[dict], list[dict]]:
         """The goal's issues with their tasks' facts and, given the goal, where each stands on its Board and
-        what a person may do about it (board.place). Beside them, the goal's own tasks, the ones no issue holds
-        (a document's review, a planning run), placed by the same rules; empty without the goal."""
+        what a person may do about it (board.place). Beside them, the goal's own tasks, the ones no issue's card
+        shows (board.own_tasks), placed by the same rules; empty without the goal."""
         with app.state.pool.connection() as conn:
             links = store.links(conn, goal_id)
+            # The goal's planning runs, and the issues they were given that the goal has or had a link for.
+            runs = plans.runs(conn, goal_id) if goal else []
+            given = store.links_of(conn, list({ref for run in runs for ref in run.given})) if runs else {}
+            held = {ref for ref, link in given.items() if link["goal_id"] == goal_id}
         # What moves each issue with no task next, for its card, reads these (issue_standing.py).
         links = issue_standing.with_tries(links)
         records = issue_standing.read(goal, links) if goal else None
@@ -4116,11 +4120,11 @@ def create_app(
                 "goal %s: could not read what it needs, for its Board: %s", goal_id, err, extra={"problem": "defect"}
             )
             asked = []
-        mine = membership.current(board.own_tasks(found, set(task_ids)))
+        mine = membership.current(board.own_tasks(found, set(task_ids), runs, held))
         own = progress.issues_progress([board.own_link(t) for t in mine], mine, [], (), goal)
         for row, task in zip(own, mine, strict=True):
             row["stage"] = board.own_stage(task)
-        return board.place(goal, rows, found, asked), board.place(goal, own, mine, asked)
+        return board.place(goal, rows, found, asked, runs), board.place(goal, own, mine, asked)
 
     @app.get("/v1/goals/{goal_id}/spend", openapi_extra=spoken.route(SPEND_SPOKEN))
     def goal_spend(goal_id: str, who: str = Depends(operator)) -> dict:

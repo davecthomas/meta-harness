@@ -1,4 +1,5 @@
 import { opens, sending, sends, taken, type Command, type Given } from "../../commands";
+import { joined } from "../goals/goalsToWaitFor";
 
 // What a person does with a task, each as a command (see goals/goalCommands.ts). Each takes the task, which the
 // task's page gives. The task's pages draw these (components/CommandButton.tsx) or run `described(command,
@@ -81,6 +82,19 @@ export const TASK = {
     says: "The task ends and no more runs start for it. Its pull request stays open on GitHub.",
     confirm: "Cancel the task",
   }),
+};
+
+// The Cancel of a working planning run, on the page of an issue it plans: the same send, in words of its own. others:
+// the other issues the run plans, by their short names.
+export const STOP_PLANNING = {
+  label: "Stop planning",
+  title: "Stop planning?",
+  cancel: "Keep planning",
+  says: (others: string[]): string => [
+    "This stops the planning run.",
+    others.length > 0 && `It also plans ${joined(others)}, so ${others.length === 1 ? "that stops" : "they stop"} too.`,
+    "Muxxy keeps what the run drafted.",
+  ].filter(Boolean).join(" "),
 };
 
 // The task's forms, each a command that opens the page that holds it and names the sends it runs. A person fills

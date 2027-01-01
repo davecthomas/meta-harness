@@ -4,7 +4,7 @@ import { Anchor, Stack, Text } from "@mantine/core";
 import type { IssueProgress } from "../../api";
 import { IssueLink } from "../../components/ui";
 import { refLabel } from "../../api";
-import { useIssueOpens } from "./IssueOpens";
+import { opensPanel, useIssueOpens } from "./IssueOpens";
 
 // The issues named, each a link to it in its tracker: "A", "A and B", "A, B and C".
 // panel: a split issue the panel knows opens it, as its box does; any other is a link to its tracker.
@@ -15,10 +15,11 @@ function Named({ refs, panel = false }: { refs: string[]; panel?: boolean }) {
   return (
     <>
       {refs.map((ref, n) => {
+        const whole = panel && opener.of(ref);
         return (
         <span key={ref}>
           {n === 0 ? "" : n === refs.length - 1 ? " and " : ", "}
-          {panel && opener.of(ref)?.opens?.kind === "parts" ? (
+          {whole && opensPanel(whole) ? (
             <Anchor component="button" type="button" size="sm" onClick={() => opener.show(ref)}>{labels.get(ref)}</Anchor>
           ) : (
             <IssueLink issueRef={ref} />

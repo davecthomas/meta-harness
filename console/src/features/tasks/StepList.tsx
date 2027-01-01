@@ -7,6 +7,7 @@ import { ownerName, stepOwner } from "./owners";
 import { taskLive } from "./shownStatus";
 import { Timeline } from "./Timeline";
 import { linkLabel, rows, type Step, type Tone } from "./path";
+import { savesPlan } from "./PlanningBoard";
 import { About, numbers } from "./TaskPath";
 
 // How each step ended, as a mark that does not rely on its color: done, failed, a warning, or neither.
@@ -16,6 +17,9 @@ const MARKS: Record<Tone, { Icon: typeof IconCheck; color: string; label: string
   warn: { Icon: IconAlertTriangle, color: "yellow", label: "Needs a look" },
   plain: { Icon: IconPointFilled, color: "gray", label: "" },
 };
+
+// What stands between a step's title and its detail. Those of a saved plan are two sentences.
+const between = (step: Step): string => (savesPlan(step) ? ". " : ": ");
 
 // One part of the list: a try of the task, closed once a later try began. A try ends at a failed outcome that
 // Muxxy ran again ("Earlier try failed", path.ts).
@@ -49,7 +53,7 @@ export function summary(path: Step[], standing?: TaskStanding | null, ended?: bo
   if (standing?.step && !standing.over) return owner ? `${standing.step.name}: ${owner}` : standing.step.name;
   const { title, detail } = last;
   if (taskLive(standing, ended)) return `Now: ${title}`;
-  return `${title}${detail ? `: ${detail}` : ""}.`;
+  return `${title}${detail ? `${between(last)}${detail}` : ""}.`;
 }
 
 // A task's steps as one list, oldest first, and under them the step the task is at, while it is still going
@@ -122,7 +126,7 @@ function Line({ step, number, width, now, open, onToggle }: { step: Step; number
         <mark.Icon size={16} color={`var(--mantine-color-${mark.color}-6)`} style={{ flexShrink: 0, marginTop: 2 }} aria-label={mark.label || undefined} />
         <Text size="sm" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
           {step.title}
-          {step.detail && <>: <Said raw={step.detail} inline /></>}
+          {step.detail && <>{between(step)}<Said raw={step.detail} inline /></>}
           {figures && <Text span size="xs" c="dimmed" ff="monospace">{` · ${figures}`}</Text>}
         </Text>
       </Group>

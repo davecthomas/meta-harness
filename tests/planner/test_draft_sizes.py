@@ -284,7 +284,7 @@ def test_the_call_that_sizes_a_plans_task_names_its_goal_and_planning_task():
 
 
 def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_sized(world, monkeypatch):
-    """The Plan tab said the planner task was writing the plan for ten minutes after its run had ended."""
+    """The Plan tab said the planning run was writing the plan for ten minutes after its run had ended."""
     client, events, tasks, sizer = world
     goal = _feature(client)
     monkeypatch.setattr(plan_api, "PLAN_WAIT_SECONDS", 0.05)

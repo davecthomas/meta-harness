@@ -18,6 +18,12 @@ export function useTaskQuery(): [URLSearchParams, (asks: Asks) => void] {
   return [params, (asks) => setParams(keeping(params, asks))];
 }
 
+// The address of the page of one issue that a planning run planned, from that run's own page. The page is the same from
+// the run's address as from its build's.
+export function issuePage(run: string, ref: string): string {
+  return `/tasks/${run}?${new URLSearchParams({ [ISSUE_PARAM]: ref })}`;
+}
+
 // The address of a part of a task's page, such as one run's terminal. On a task's page it is that same page, which
 // shows the issue's planning runs and its build alike; anywhere else it is the task's own.
 export function useTaskAddress(): (taskId: string, asks: Asks) => string {

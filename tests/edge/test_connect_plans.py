@@ -266,7 +266,7 @@ def test_naming_a_task_gives_all_of_its_text_and_a_task_the_plan_lacks_is_refuse
 @pytest.mark.parametrize(
     ("says", "state"),
     [
-        ("The planner task is writing the plan.", "drafting"),
+        ("The planning run is writing the plan.", "drafting"),
         ("This goal waits for you to choose among its issues.", "choosing"),
         ("This goal has no plan.", "none"),
     ],

@@ -20,11 +20,12 @@ export const ev = (task: string, event_type: string, seconds: number, payload: R
   position: ++position, event_id: String(position), event_type, time_utc: when(seconds), source: "", actor: null, run_id, task_id: task, payload,
 });
 
-// A planning run's events: it waits, works, writes its summary, and its plan is saved 48 seconds in.
+// A planning run's events: it waits, works, keeps its issue whole, writes its summary, and its plan is saved 48 seconds in.
 export const planning = (id = "p", from = 0): MhEvent[] => [
-  ev(id, "task_created", from, { status: "queued" }),
+  ev(id, "task_created", from, { status: "queued", task_type: "plan", external_ref: `plan:g:${id}` }),
   ev(id, "task_status_changed", from + 2, { from: "queued", to: "running" }),
   ev(id, "run_prompt", from + 2, { kind: "task", run_id: `${id}:run-1`, prompt: "Plan it" }, `${id}:run-1`),
+  ev(id, "issue_planned", from + 20, { ref: ISSUE.ref, decision: "keep" }, `${id}:run-1`),
   ev(id, "plan_summarized", from + 30, { summary: "One change does it.", gaps: [], notes: [] }, `${id}:run-1`),
   ev(id, "attempt_finished", from + 40, { attempt: 1, tier: "plan", candidate: "", decision: "finished", spent_usd: "0.64" }, `${id}:run-1`),
   ev(id, "plan_saved", from + 48, { goal_id: "g", version: 52, drafts: 0 }),

@@ -11,7 +11,17 @@ from typing import Any
 
 import pytest
 
-from meta_harness.planner import actions, board, goal_standing, issue_standing, needs, plan_pass, progress, stuck
+from meta_harness.planner import (
+    actions,
+    board,
+    goal_standing,
+    issue_standing,
+    needs,
+    plan_pass,
+    plans,
+    progress,
+    stuck,
+)
 from meta_harness.planner.issue_standing import (
     BUILD,
     GOAL,
@@ -183,6 +193,21 @@ def test_the_records_beside_the_hold_change_what_moves_it(case: str):
     assert found is not None and found.mover == mover
     assert found.said["text"].startswith(says)
     assert {name: getattr(found, name) for name in names} == names
+
+
+@pytest.mark.parametrize("case", [case for case in CASES if CASES[case][2].run])
+def test_an_issues_card_opens_the_run_its_standing_names(case: str):
+    """The card once opened the run its standing names, and now the newest that planned it (board.page_of). An issue a
+    person added to a plan they edited is on no run's record: its standing still names the run the plan came from."""
+    goal, link, records, *_ = CASES[case]
+    standing = issue_standing.of(goal, link, records)
+    given = dict.fromkeys(records.given, "")
+    run = plans.Run(records.run, plans.PLAN_RUN, None, given, (), records.given, records.run)
+
+    for runs in ([run], []):
+        [row] = board.place(goal, progress.issues_progress([link], [], [], (), goal, records), [], [], runs)
+        assert standing and (row["opens"]["run"] or "") == standing.run
+        assert row["opens"]["to"] == (f"/tasks/{standing.run}?issue=mh%3Ai-1" if standing.run else None)
 
 
 def test_an_issue_of_a_goal_that_only_planned_waits_for_build_this_plan(monkeypatch: pytest.MonkeyPatch):

@@ -3,7 +3,7 @@
 import { TIPS } from "../help/tips";
 import { useMemo, useState, type ReactNode } from "react";
 import { Anchor, Stack, Text } from "@mantine/core";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { Task, TaskStage } from "../../api";
 import { issueUrl } from "../../api";
 import { useNow } from "../../clock";
@@ -35,7 +35,10 @@ export type TaskRow = {
   note?: ReactNode;
   // An issue that was split has no task of its own, and says so in its note, not as "No task".
   wasSplit?: boolean;
-  // For an issue with no task: opens the panel in Muxxy that says what its box opens (goals/IssueOpens.tsx).
+  // The page an issue's row opens, as the planner serves it (goals/IssueOpens.tsx opensTask): an issue in planning has
+  // one and no task. Without it, a row opens its task's.
+  to?: string | null;
+  // For an issue that opens no page: opens the panel in Muxxy that says why (goals/IssueOpens.tsx).
   opens?: { label: string; open: () => void };
   testId?: string;
   // When the row last changed, as the page gives it. Else the task's status_changed_at.
@@ -152,8 +155,8 @@ export function TaskList(props: {
   // One clock for every row, ticking only while a listed task is running or a row counts its time in a task sandbox.
   const now = useNow(rows.some((r) => !!r.task?.running_since || (!!cols.inSandbox && !!r.sandboxSince)));
 
-  // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
-  const to = (r: TaskRow) => (r.task ? `/tasks/${r.task.id}` : null);
+  // A row with a page opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
+  const to = (r: TaskRow) => r.to ?? (r.task ? `/tasks/${r.task.id}` : null);
   const open = (r: TaskRow, newTab: boolean) => {
     const path = to(r);
     if (!path) return;
@@ -168,13 +171,16 @@ export function TaskList(props: {
   function cellsOf(r: TaskRow) {
     const t = r.task;
     const title = t?.title || r.title;
-    const noTask = !t && !r.wasSplit;
+    const page = to(r);
+    const noTask = !page && !r.wasSplit;
     const status = t ? statusOf({ ...t, shown: r.shown ?? t.shown }, props.needed) : (r.shown ?? (r.refusedReason ? "refused" : null));
     return {
       name: (
         <>
-          {t ? (
-            <TitleLink to={`/tasks/${t.id}`} title={title ?? ""} id={t.id} name={t.name} />
+          {t && page ? (
+            <TitleLink to={page} title={title ?? ""} id={t.id} name={t.name} />
+          ) : page ? (
+            <Anchor component={Link} to={page} fw={500} size="sm">{title || r.issueRef}</Anchor>
           ) : r.opens ? (
             <Anchor component="button" type="button" ta="left" fw={500} size="sm" aria-label={r.opens.label} onClick={r.opens.open}>{title || r.issueRef}</Anchor>
           ) : title ? (
@@ -185,7 +191,7 @@ export function TaskList(props: {
             )
           ) : null}
           {noTask && <Text size="sm" c="dimmed">No task</Text>}
-          {/* The issue key has a line of its own, under a title that is a link or not. A planner task has none. */}
+          {/* The issue key has a line of its own, under a title that is a link or not. A planning run has none. */}
           {r.issueRef && t?.task_type !== "plan" && <div><IssueLink issueRef={r.issueRef} /></div>}
           {r.note}
         </>
@@ -252,7 +258,7 @@ export function TaskList(props: {
             "data-picked": props.picked === i || undefined,
             role: path ? "link" : undefined,
             tabIndex: path ? 0 : undefined,
-            "aria-label": path ? `Open task ${r.task?.title ?? r.task?.id}` : undefined,
+            "aria-label": path ? `Open task ${r.task?.title ?? r.task?.id ?? r.title ?? r.issueRef}` : undefined,
             bg: props.picked === i ? "var(--mantine-color-default-hover)" : undefined,
             onClick: path ? (e) => !own(e.target) && open(r, e.ctrlKey || e.metaKey) : panel ? (e) => !own(e.target) && panel.open() : undefined,
             onKeyDown: path ? (e) => e.key === "Enter" && !own(e.target) && open(r, e.ctrlKey || e.metaKey) : undefined,

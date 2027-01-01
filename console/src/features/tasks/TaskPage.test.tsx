@@ -189,11 +189,10 @@ test("a running task the Task Manager has not looked at yet reads as going on it
   expect(totals.textContent).toContain("from start to now");
 });
 
-test("the details link the planning run that planned the task's issue, from the goal's records", async () => {
-  const goal = { id: "g-1", title: "The goal", status: "active", issues: [{ ref: "github:o/r#6", task_id: "t-6", planning_run: "t-plan-2" }, { ref: "github:o/r#7", task_id: "t", planning_run: "t-plan-1" }] };
-  open({ ...BASE, goal_id: "g-1" }, [], (url) => (url === "/v1/goals/g-1" ? Promise.resolve(new Response(JSON.stringify(goal), { status: 200, headers: { "Content-Type": "application/json" } })) : null));
-  fireEvent.click(await screen.findByText("Show details"));
-  expect((await screen.findByRole("link", { name: "Its planning run" })).getAttribute("href")).toBe("/tasks/t-plan-1");
+test("a named task is titled by its name, with its whole title under it", async () => {
+  open({ ...BASE, name: "Fix the crash", title: "Fix the crash on save" });
+  expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("Fix the crash");
+  expect(screen.getByText("Fix the crash on save")).toBeTruthy();
 });
 
 test("a change to the task reads it again, and the page shows it", async () => {
@@ -395,6 +394,77 @@ test("a card with no status leaves the badge out, and its sentence stands alone"
 test("an issue that left its goal says why", async () => {
   openIssue({ ...planned(), lanes: issueLanes([laneRun("p", 0, null)], null, "This issue is no longer in this goal.") }, "/tasks/p?issue=github:o/r%237");
   await waitFor(() => expect(screen.getByTestId("issue-says").textContent).toContain("This issue is no longer in this goal."));
+});
+
+// A run given these issues, or none, and the issues its approved plan created.
+const other = (n: number, title: string | null = null) => ({ ref: `github:o/r#${n}`, title, task_id: null });
+const given = (...issues: number[]) => issues.map((n) => other(n, n === 7 ? "Add a dark mode" : null));
+const links = () => within(screen.getByTestId("planned-issues")).getAllByRole("link").filter((link) => link.getAttribute("href")!.startsWith("/")).map((link) => [link.textContent, link.getAttribute("href")]);
+
+test("the page of a run that plans one issue is that issue's: its title, and its key in the details", async () => {
+  openIssue(planned(), "/tasks/p");
+  expect((await title()).textContent).toBe("Add a dark mode");
+  expect(screen.queryByText("Plan the goal")).toBeNull();
+  expect(screen.queryByTestId("planned-issues")).toBeNull();
+  fireEvent.click(screen.getByText("Show details"));
+  expect(screen.getByTestId("task-details").textContent).toMatch(/Issue\s*o\/r#7/);
+  expect(document.body.textContent).not.toContain("plan:g:p");
+});
+
+test("the page of a run that plans several issues is named by how many, and links each issue's page", async () => {
+  const world = { ...planned(), lanes: { runs: [laneRun("p", 0, null, { given: given(7, 8) })] } };
+  const { place } = openIssue(world, "/tasks/p");
+  expect((await title()).textContent).toBe("Plan for 2 issues");
+  expect(links()).toEqual([["Add a dark mode", "/tasks/p?issue=github%3Ao%2Fr%237"], ["o/r#8", "/tasks/p?issue=github%3Ao%2Fr%238"]]);
+  // The link keeps the run's address, and its page is the issue's.
+  world.lanes = issueLanes(world.lanes.runs) as typeof world.lanes;
+  fireEvent.click(screen.getByRole("link", { name: "Add a dark mode" }));
+  await waitFor(async () => expect((await title()).textContent).toBe("Add a dark mode"));
+  expect(place.now).toBe("/tasks/p?issue=github%3Ao%2Fr%237");
+});
+
+test("the page of a run that was given no issue is named after its goal, and links each issue its plan created", async () => {
+  const world = { ...planned(), lanes: { runs: [laneRun("p", 0, null, { given: [] })] } };
+  openIssue(world, "/tasks/p");
+  await waitFor(async () => expect((await title()).textContent).toBe("Plan for The goal"));
+  expect(screen.queryByTestId("planned-issues")).toBeNull();
+  world.lanes = { runs: [laneRun("p", 0, 48, { given: [], created: [other(8, "Store the theme"), other(9, "Add the switch")] })] };
+  await spoken(["plan"]);
+  await waitFor(() => expect(links()).toEqual([["Store the theme", "/tasks/p?issue=github%3Ao%2Fr%238"], ["Add the switch", "/tasks/p?issue=github%3Ao%2Fr%239"]]));
+});
+
+test("a planning run whose lanes cannot be read keeps its own name, and shows no ref of Muxxy's own", async () => {
+  openIssue({ ...planned(), tasks: { p: runTask("running", "p", { title: "Plan: Watch a label" }) }, lanes: 404 }, "/tasks/p");
+  expect((await title()).textContent).toBe("Plan: Watch a label");
+  fireEvent.click(screen.getByText("Show details"));
+  expect(screen.queryByText("Issue")).toBeNull();
+  expect(document.body.textContent).not.toContain("plan:g:p");
+});
+
+const cancellable = { standing: standing({ owner: "workflow", situation: "working", moves: ["cancel"], recommended: null }) };
+
+test.each([
+  ["no other issue", given(7), "This stops the planning run. Muxxy keeps what the run drafted."],
+  ["one other issue", given(7, 8), "This stops the planning run. It also plans o/r#8, so that stops too. Muxxy keeps what the run drafted."],
+  ["two other issues", given(8, 7, 9), "This stops the planning run. It also plans o/r#8 and o/r#9, so they stop too. Muxxy keeps what the run drafted."],
+])("Stop planning, on the page of an issue whose run plans %s, says what it stops and cancels the run", async (_, issues, says) => {
+  const { asked } = openIssue({ ...planned(), tasks: { p: runTask("running", "p", cancellable) }, lanes: issueLanes([laneRun("p", 0, null, { given: issues })]) }, "/tasks/p?issue=github:o/r%237");
+  fireEvent.click(await screen.findByRole("button", { name: "Stop planning" }));
+  expect(cancels()).toHaveLength(0);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(says)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Stop planning" }));
+  await waitFor(() => expect(asked).toContain("/v1/tasks/p/cancel"));
+});
+
+test("while the review of a plan works, its Cancel keeps its own words", async () => {
+  openIssue({
+    ...planned(), tasks: { p: runTask("closed"), r: runTask("running", "r", { ...cancellable, external_ref: "plan-review:g:52" }) },
+    lanes: issueLanes([laneRun(), laneRun("r", 60, null, { kind: "plan_review" })]), events: planning(),
+  }, "/tasks/p");
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel task" }));
+  expect(within(await screen.findByRole("dialog")).getByText(/This stops the agent's run and cancels the task/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop planning" })).toBeNull();
 });
 
 test.each([404, 422])("a lanes read that answers %i draws the task's own page, with no lanes", async (status) => {

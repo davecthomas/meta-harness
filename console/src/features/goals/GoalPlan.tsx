@@ -36,6 +36,8 @@ import { dateTimeWithZone, durationWords } from "../../display";
 import { Notice } from "../../components/Notice";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
+// The one name of the link to the run that writes, or wrote, the plan shown.
+const OPEN_RUN = "Open the planning run";
 
 // The drafts with each one after the drafts it depends on, otherwise as given. A cycle is left as it stands:
 // the planner names it among the plan's reasons.
@@ -570,7 +572,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   goal plans again and approves its plan itself. */}
               <TicketText>{shown.decision?.note ?? ""}</TicketText>
             </Text>
-            <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Open the planner task</Anchor>
+            <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">{OPEN_RUN}</Anchor>
           </Group>
         </Notice>
       )}
@@ -584,7 +586,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               <Text size="xs" c="dimmed">
                 {[`Version ${plan.version}`, versionWhen(shown!, plan)].filter(Boolean).join(" · ")}
               </Text>
-              {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="xs">The planning run</Anchor>}
+              {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="xs">{OPEN_RUN}</Anchor>}
             </Group>
           ) : (
           <Group gap="sm">
@@ -592,7 +594,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               {plannedIn(plan, shown.planning_asked_at, drafting, now)}Version {plan.version}, {plan.source === "planned" ? "made by the planner" : plan.source === "suggested" ? (plan.created_by === "planner" ? "with the planner's own fix" : `the planner's fix, accepted by ${plan.created_by}`) : `edited by ${through(plan.created_by, plan.created_by_app)}`}, {dateTimeWithZone(plan.created_at)}.
               {base.length > 0 && <> Its new tasks will carry the label <Badge variant="outline" tt="none" radius="sm">{shown.label}</Badge></>}
             </Text>
-            {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">The planning task's run</Anchor>}
+            {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">{OPEN_RUN}</Anchor>}
           </Group>
           )}
           <ModelCall call={plan.provenance} />
@@ -860,7 +862,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         )}
         {onPlanAgain && replan && !offeredByNeed(needsHere, "replan") && <Button size="compact-sm" variant="subtle" leftSection={<IconRefresh size={14} />} onClick={() => setAsking(true)}>{replan.label}</Button>}
         {/* The task that wrote this version: approval ends the goal's link to its planning task, and the plan keeps it. */}
-        {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">Open the planner task</Anchor>}
+        {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">{OPEN_RUN}</Anchor>}
       </Group>
       <ModelCall call={plan.provenance} />
       {approved && <LeftOut issues={issues} items={items} />}

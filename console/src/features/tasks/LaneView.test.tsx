@@ -105,7 +105,11 @@ test("a reader's own unfold stands when the page changes, and when they leave th
 
 test("the plan opens from the step that saved it, and no longer stands above the tabs", async () => {
   openIssue(BUILT(), "/tasks/b");
-  const step = await within(await lane("planner-0")).findByText(/^Plan saved as version 52/);
+  const step = await within(await lane("planner-0")).findByText(/^Plan saved, version 52/);
+  // The lane ends at the plan it saved: its header says the run is done, and no step says so again.
+  expect(within(await lane("planner-0")).getAllByTestId(/^list-step-/).map((found) => found.textContent)).toEqual([
+    expect.stringContaining("Queued"), expect.stringContaining("Planning run"), expect.stringContaining("Wrote the summary"), expect.stringMatching(/Plan saved, version 52\. Kept as one change\.?$/),
+  ]);
   expect(screen.queryByText("One change does it.")).toBeNull();
   fireEvent.click(step);
   expect(within(await lane("planner-0")).getByText("One change does it.")).toBeTruthy();
