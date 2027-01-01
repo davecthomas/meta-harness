@@ -6538,9 +6538,8 @@ again. This is systemd's own watchdog, which `WatchdogSec=300` turns on in the s
   The sysadmin's Overview asks the same route for `?window=24h`. `planner/active_users.py` uses the same
   work rule with exact times, not daily buckets. For each active account it gives the latest work, goals
   and PRs open now, and PRs Muxxy created during the window. The run service records the host's original
-  creation time once per PR. Publishing to an existing PR does not prove creation. `planner/pull_history.py`
-  checks recent PRs with missing records, including closed PRs, against GitHub's creation time and the opening
-  task in the description. The summary lists unverified PRs separately from confirmed counts.
+  creation time once per PR. Publishing to an existing PR does not prove creation. The summary lists unverified PRs
+  separately from confirmed counts.
   The planner sends `user_activity_changed` to sysadmins without any names or work IDs.
   It prompts a new read, as does the store's one-minute clock.
 

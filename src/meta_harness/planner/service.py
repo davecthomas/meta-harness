@@ -171,7 +171,6 @@ from meta_harness.planner import (
     overview,
     overview_activity,
     activity_changes,
-    pull_history,
     plan_api,
     planning,
     plans,
@@ -2001,7 +2000,6 @@ def create_app(
                 )
             )
             started.append(activity_changes.start(events))
-            started.append(pull_history.start(app.state.pool, events))
             sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
             started.append(sized)
             # The servers for task sandboxes: how many the work needs, and the ask for them. What wakes it: a saved
