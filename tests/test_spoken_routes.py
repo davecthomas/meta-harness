@@ -70,7 +70,6 @@ ANSWERED_IN_PLACE = ("planner", "tasks")
 # now on gives `answered_by` or `never`, and one that gains either, or is closed no more, comes off.
 NOT_MOVED = {
     "planner GET /v1/admin/users/{email}/trust",
-    "planner GET /v1/config/{kind}/versions",
     "planner GET /v1/me/notices",
     "planner GET /v1/me/talk",
     "planner GET /v1/me/talk/log",
