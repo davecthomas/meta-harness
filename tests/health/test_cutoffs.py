@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors, migrations
 from meta_harness.edge import slow
-from meta_harness.events import following, problem, store as events
+from meta_harness.events import problem, store as events
 from meta_harness.health import (
     comparison,
     cutoffs,
@@ -22,6 +22,7 @@ from meta_harness.health import (
     edge_minutes,
     event_checks,
     evidence,
+    feeds,
     impact_feed,
     policy,
     preview,
@@ -48,6 +49,9 @@ class Local:
     def read(self, after: int, limit: int, **filters: str) -> dict:
         return {"events": events.read(self.conn, filters, after, limit)}
 
+    def emit(self, kind: str, payload: dict) -> None:
+        assert kind == feeds.CHANGED
+
 
 @pytest.fixture
 def source(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator[psycopg.Connection]:
@@ -65,7 +69,6 @@ def source(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Iterato
     conn.execute(legacy)
     conn.execute(reader)
     monkeypatch.setattr(store, "PAGE", 2)
-    monkeypatch.setattr(following, "hears", lambda: True)
     try:
         yield conn
     finally:

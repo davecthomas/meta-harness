@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, environment, errors, remote
 from meta_harness.edge import slow
-from meta_harness.health import edge_logs, edge_minutes, latency, policy, report_feed, rules
+from meta_harness.health import decision_store, edge_logs, edge_minutes, feeds, latency, policy, report_feed, rules
 from meta_harness.health.edge_logs import ALLOWANCE, RECONCILE, WEEK
 from meta_harness.health.edge_minutes import MINUTE, floor
 
@@ -109,6 +109,7 @@ def _boundary(conn: psycopg.Connection, now: datetime, previous: dict[str, Any] 
         "since": since.isoformat(),
         "provisional": recent.isoformat() if recent else None,
         "settled": settled.isoformat() if settled else None,
+        # Only the version before this one reads it, in the seconds of a deploy in which both run.
         "valid_until": deadline.isoformat(),
         "complete": complete,
     }
@@ -146,11 +147,21 @@ def _failed(now: datetime, excluded: bool) -> None:
             conn.execute("UPDATE planner.health_edge_probe SET observation = NULL WHERE slot = %s", (_slot(now),))
 
 
-async def collect() -> None:
-    """Run once per minute in the planner, even when no one uses the edge."""
+async def collect(events: Any) -> None:
+    """Run once per minute in the planner, even when no one uses the edge. Most turns find what was there, and then
+    the decisions hear nothing (feeds.changed)."""
     if not environment.MH_PROJECT().strip():
         return  # Local stacks have no Cloud Run edge.
     now = datetime.now(UTC)
+    before = await asyncio.to_thread(_told, now)
+    try:
+        await _collect(now)
+    finally:
+        if await asyncio.to_thread(_told, now) - before:
+            feeds.changed(events, feeds.TRAFFIC)
+
+
+async def _collect(now: datetime) -> None:
     started, checked, due = await asyncio.to_thread(_begin, now)
     try:
         if due and (observation := await edge_logs.probe()):
@@ -175,13 +186,31 @@ def _state(conn: psycopg.Connection, now: datetime) -> tuple[dict[str, Any], lis
     started, checked, failed, boundary, windows = row
     if not boundary:
         return {}, [], False if failed or now >= started + ALLOWANCE else None
-    invalid = (
-        checked > now
-        or failed
-        or now >= datetime.fromisoformat(boundary["valid_until"])
-        or windows != edge_minutes.windows(conn, checked - WEEK)
-    )
+    invalid = checked > now or failed or windows != edge_minutes.windows(conn, checked - WEEK)
     return boundary, windows, False if invalid else boundary["complete"]
+
+
+def _told(now: datetime) -> set[tuple[Any, ...]]:
+    """What a decision reads here that time alone does not bring: whether the measurements hold and since when, each
+    console error, each minute with a slow or failed read, and each minute of a route whose decision or fix waits for
+    its traffic. An error or a minute is there once for each of the two boundaries that reached it."""
+    with db.session() as conn:
+        boundary, _, complete = _state(conn, now)
+        found: set[tuple[Any, ...]] = {("measured", complete, boundary.get("since"))}
+        if not boundary:
+            return found
+        rows = conn.execute(
+            "SELECT 'minute', route, minute, totals::text FROM planner.health_edge_minute WHERE route <> %s "
+            "AND ((totals->>'slow')::int > 0 OR (totals->>'failures')::int > 0 OR route = ANY(%s)) "
+            "UNION ALL SELECT 'error', identity, occurred_at, facts->>'errors' FROM planner.health_edge_record "
+            "WHERE measured AND NOT conflict AND facts ? 'errors'",
+            (slow.OTHER, decision_store.waiting_routes(conn)),
+        ).fetchall()
+    for clock in ("provisional", "settled"):
+        if boundary[clock]:
+            end = datetime.fromisoformat(boundary[clock])
+            found.update((clock, *row) for row in rows if row[2] < end)
+    return found
 
 
 def coverage(conn: psycopg.Connection, now: datetime) -> bool | None:
@@ -208,7 +237,7 @@ def console(conn: psycopg.Connection, now: datetime) -> tuple[report_feed.Covera
     """Use request coverage, not a process heartbeat. The event and stdout copies share one operation."""
     boundary, _, complete = _state(conn, now)
     if not boundary.get("provisional"):
-        return report_feed.Coverage(now, now, now, False), []
+        return report_feed.Coverage(now, now, False), []
     since = datetime.fromisoformat(boundary["since"])
     end = datetime.fromisoformat(boundary["provisional"])
     settled = datetime.fromisoformat(boundary["settled"]) if boundary["settled"] else since
@@ -216,7 +245,6 @@ def console(conn: psycopg.Connection, now: datetime) -> tuple[report_feed.Covera
     span = report_feed.Coverage(
         since,
         max(since, end - timedelta.resolution),
-        datetime.fromisoformat(boundary["valid_until"]),
         complete is True,
         max(since, settled - timedelta.resolution),
     )
@@ -234,7 +262,7 @@ def console(conn: psycopg.Connection, now: datetime) -> tuple[report_feed.Covera
 
 
 def availability(conn: psycopg.Connection, now: datetime) -> dict[str, tuple[policy.Occurrence, ...]]:
-    """One operation per failed GET for the defect rule. Use the route's own boundaries and deadline from read."""
+    """One operation per failed GET for the defect rule. Use the route's own boundaries from read."""
     boundary, windows, _ = _state(conn, now)
     if not boundary.get("provisional"):
         return {}
@@ -260,7 +288,7 @@ def read(
     if not boundary:
         return {}
     since = datetime.fromisoformat(boundary["since"])
-    deadline = datetime.fromisoformat(boundary["valid_until"]) if complete is not False else now
+    deadline = policy.NO_DEADLINE if complete is not False else now
     excluded = edge_minutes.unpack(windows)
     rows = conn.execute(
         "SELECT minute, route, totals FROM planner.health_edge_minute WHERE route <> %s ORDER BY minute",
@@ -271,7 +299,6 @@ def read(
     for minute, route, totals in rows:
         groups[route].append(edge_minutes.minute(minute, route, totals))
     result = {}
-    window = policy.LatencyPolicy().window
     for route, minutes in groups.items():
         pair = []
         for clock in ("provisional", "settled"):
@@ -280,7 +307,7 @@ def read(
             sample = tuple(m for m in minutes if start <= m.start < end)
             available = None
             if complete is not False and boundary[clock]:
-                available = not any(m.failures and m.start >= end - window for m in sample)
+                available = policy.answered(sample, end)
                 if clock == "provisional" and any(m.start >= end and (m.slow or m.failures) for m in minutes):
                     # A newer failure cannot promote until the next probe, but already vetoes an all-clear.
                     available = None

@@ -6,11 +6,11 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, NAMESPACE_URL, uuid5
 
+from meta_harness.events import following
 from meta_harness.health import causes, policy, reading, rules
 
 GENERATION = "freshness-1"
 MINUTE = timedelta(minutes=1)
-STALL = 2 * MINUTE
 LEVELS = (None, rules.NORMAL, rules.HIGH, "critical")
 
 
@@ -80,17 +80,17 @@ class Record:
             self.ambiguous,
         )
 
-    def current(self, now: datetime, completed_at: datetime | None) -> "Record":
-        """An overdue pass or decision cannot authorize work, even before the next timer runs."""
+    def current(self, now: datetime) -> "Record":
+        """A decision stands until something changes or its own deadline passes. So it cannot authorize work once that
+        deadline has passed, or while the planner does not hear the event stream: a change may not have come."""
         if self.decision.status == "expired":
             return self
-        stalled = completed_at is None or now >= completed_at + STALL
-        if not stalled and now < self.valid_until:
+        heard = following.hears()
+        if heard and now < self.valid_until:
             return self
         last = self.decision.last_known if self.decision.status == "unknown" else self.decision
-        unknown = policy.Decision(
-            self.decision.version, "unknown", "stalled" if stalled else "overdue", self.decision.end, last_known=last
-        )
+        reason = "overdue" if heard else "not_heard"
+        unknown = policy.Decision(self.decision.version, "unknown", reason, self.decision.end, last_known=last)
         return replace(self, step=Step(), decision=unknown)
 
 
@@ -239,6 +239,9 @@ def result(
     dismissed = _dismissed(row, prior, answer.priority, now)
     dismissal_at = reading.at({"time_utc": (row.get("dismissed") or {}).get("at")})
     until = reading.at({"time_utc": (row.get("dismissed") or {}).get("until")})
+    if deadline <= now:
+        # The evidence is out of date already, and the decision says so. Only new evidence changes that.
+        deadline = policy.NO_DEADLINE
     if dismissed and until:
         deadline = min(deadline, until)
     check = row.get("check") or {}
@@ -261,7 +264,7 @@ def result(
         episode,
         opened,
         now,
-        min(deadline, now + MINUTE),
+        deadline,
         answer,
         step,
         peak,

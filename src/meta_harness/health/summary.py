@@ -166,7 +166,7 @@ def _picked(now: datetime) -> list[tuple[dict[str, Any], authorization.Permit]]:
         if counts[item.signature] == 1
         and not item.dismissed
         and replay_guard.fresh(item, generation)
-        and item.current(now, generation.completed_at).decision.status == "active"
+        and item.current(now).decision.status == "active"
     }
     due, cleared = [], []
     for problem in shown:

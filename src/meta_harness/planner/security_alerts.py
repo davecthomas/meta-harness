@@ -307,7 +307,7 @@ async def file_for(repo: str, tracker: Any, events: Any, result: scheduled.Resul
 
 async def check(tracker: Any, events: Any) -> list[str]:
     """Measure only the daily pass that claimed the work, including failures it handles per repo."""
-    async with CHECK.observe(from_start=True) as result:
+    async with CHECK.observe(events, from_start=True) as result:
         return await file_all(tracker, events, result)
 
 

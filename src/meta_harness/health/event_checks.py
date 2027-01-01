@@ -39,6 +39,8 @@ NAMES = {
     "VM size plan": "server plan",
     "health decisions": "health check",
     "health permissions": "permission check",
+    "health release check": "release check",
+    "health reports": "problem reader",
     "health task impact": "task impact check",
 }
 
@@ -126,20 +128,18 @@ def _status(items: list[decisions.Record], passed: datetime | None) -> dict[str,
 def read(conn: psycopg.Connection, now: datetime | None = None) -> dict[str, Any]:
     """What the Events part shows: a line for each of the two (`_line`), and the planner's passes. Arrival has `seconds`
     too, always None: a console that loaded before the stream answered for it still reads that."""
+    from meta_harness.health import report_feed  # it imports this module
+
     now = now or datetime.now(UTC)
     generation = decision_store.generation(conn)
     if generation.live == "legacy":
         problem = _lost(conn, now)
         loss = _line(problem is None, problem=problem)
     else:
-        completed = generation.completed_at
-        if generation.live != decisions.GENERATION or not completed or now >= completed + decisions.STALL:
-            completed = None
-        current = [item.current(now, completed) for item in decision_store.load(conn).values()]
-        loss = _status(
-            [item for item in current if item.key.startswith("loss:")],
-            generation.reader_at if completed and generation.delivery_ok else None,
-        )
+        decided = generation.live == decisions.GENERATION and generation.completed_at is not None
+        losses = [item.current(now) for key, item in decision_store.load(conn).items() if key.startswith("loss:")]
+        log = report_feed.coverage(conn, now)["planner"]
+        loss = _status(losses, log.end if decided and log.complete else None)
     return {
         "arrival": {**_arrival(), "seconds": None},
         "loss": loss,

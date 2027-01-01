@@ -1,4 +1,4 @@
-"""Facts from scheduled checks. They reach System health with no event, so they hold while none arrives.
+"""Facts from scheduled checks.
 
 Only an actual check opens a run. A wake, a cached answer or a skipped turn says nothing about its outcome.
 Keep the deadline until a result arrives, even across restarts. Missing a deadline never changes a failure streak.
@@ -10,11 +10,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import psycopg
 from psycopg.rows import class_row
 
 from meta_harness import db
+from meta_harness.health import feeds
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +57,10 @@ class Coverage:
         if as_of < self.deadline:
             return 0
         return 1 + (as_of - self.deadline) // timedelta(seconds=self.interval_seconds)
+
+    def next_missed(self, as_of: datetime) -> datetime:
+        """When the next deadline passes, unless an answer arrives first."""
+        return self.deadline + self.missed(as_of) * timedelta(seconds=self.interval_seconds)
 
 
 def coverage(conn: psycopg.Connection) -> list[Coverage]:
@@ -126,8 +132,9 @@ class Check:
         except Exception:  # noqa: BLE001 - the next configuration check tries again
             log.debug("could not retire the schedule for %s", self.name, exc_info=True)
 
-    def finish(self, run: int, at: datetime, passed: bool, *, from_start: bool = False) -> None:
-        """Keep each answer once. A late answer from an older run goes only into history."""
+    def finish(self, run: int, at: datetime, passed: bool, *, from_start: bool = False) -> bool:
+        """Keep each answer once. A late answer from an older run goes only into history. Returns whether the answer
+        tells the decisions something: a failure, or a pass after anything else than a pass on time."""
         with db.session() as conn, conn.cursor(row_factory=class_row(Coverage)) as cur:
             conn.execute(_LIMIT)
             previous = cur.execute(
@@ -151,7 +158,7 @@ class Check:
                 ),
             ).fetchone()
             if row is None or previous is None:
-                return
+                return False
             started = row[0]
             expected = (started if from_start else at) + timedelta(seconds=self.seconds)
             conn.execute(
@@ -173,12 +180,14 @@ class Check:
                 ),
             )
             conn.execute("DELETE FROM planner.health_check_run WHERE started_at < %s", (at - timedelta(days=7),))
+            return not (passed and previous.passed and not previous.missed(at))
 
     @asynccontextmanager
-    async def observe(self, *, from_start: bool = False) -> AsyncIterator[Result]:
+    async def observe(self, events: Any, *, from_start: bool = False) -> AsyncIterator[Result]:
         """Measure a check without changing its return, cancellation, retry or error handling.
 
-        `passes.every` waits after completion. A check claimed by `passes.due` counts from its start.
+        `passes.every` waits after completion. A check claimed by `passes.due` counts from its start. An answer that
+        tells the decisions something is said on `events` (feeds.changed), if any are given.
         """
         result = Result()
         try:
@@ -198,7 +207,10 @@ class Check:
         finally:
             if result.passed is not None:
                 try:
-                    await asyncio.to_thread(self.finish, run, datetime.now(UTC), result.passed, from_start=from_start)
+                    now = datetime.now(UTC)
+                    told = await asyncio.to_thread(self.finish, run, now, result.passed, from_start=from_start)
+                    if told and events is not None:
+                        feeds.changed(events, feeds.CHECKS)
                 except Exception:  # noqa: BLE001 - the previous deadline still stands
                     log.debug("could not record the result of %s", self.name, exc_info=True)
 

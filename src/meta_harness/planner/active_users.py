@@ -100,7 +100,7 @@ def _older(events: list[dict], since: datetime) -> bool:
 
 @dataclass
 class Pull:
-    """One PR across tasks. Only tasks in the PR's repo may look up its opening."""
+    """One PR across tasks. candidates: the tasks that may have opened it, each with whose it is."""
 
     held: set[str] = field(default_factory=set)
     detached: set[str] = field(default_factory=set)
@@ -110,7 +110,7 @@ class Pull:
 
 
 def pull_records(tasks: list[dict], history: dict[str, list[dict]], since: datetime) -> dict[str, Pull]:
-    """Find the same gaps for the summary and the background check, even after a task changed PRs."""
+    """Each PR the tasks name or named, by its key, so a task that changed PRs still counts for the earlier one."""
     records: dict[str, Pull] = defaultdict(Pull)
     for task in tasks:
         who = task["who"]

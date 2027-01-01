@@ -107,6 +107,9 @@ line every 5 seconds. It is 0 once the planner has heard nothing for 30
 seconds. The planner writes all three without the event service. Monitoring
 sees no individual problems or trial decisions.
 
+`pass_age_seconds` is 0 while the health pass has nothing to do. It counts up
+while a turn does not end, and from the last good turn once two in a row fail.
+
 Monitoring watches for missing reports after the first pass sample. If
 the planner never reports, the watch starts six to seven hours after the
 first platform plan. This gives the first release time to deploy.

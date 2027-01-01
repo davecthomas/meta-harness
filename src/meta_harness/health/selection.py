@@ -178,7 +178,7 @@ def require(
     if selected != [member(item) for item in records]:
         raise errors.NotNow(CHANGED)
     for item in records:
-        current = item.current(at, generation.completed_at)
+        current = item.current(at)
         if current.targets() != tuple(keys) or current.decision.status == "unknown" or not allows(current, action):
             raise errors.NotNow(CHANGED)
     if action in ("file", "send") and len(records) != 1:
