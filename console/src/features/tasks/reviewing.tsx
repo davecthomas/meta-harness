@@ -7,6 +7,7 @@ import { api, type MhEvent, type Task } from "../../api";
 import { PrLink, TitleLink } from "../../components/ui";
 import { TakeOverReview } from "./OperatorReview";
 import { runsGoing } from "./runsGoing";
+import { useTaskAddress } from "./taskAddress";
 import { ago } from "../../display";
 import { Notice } from "../../components/Notice";
 
@@ -93,6 +94,7 @@ export function ReviewsInProgress() {
 
 // At the top of a task's page while an agent reviews its pull request.
 export function ReviewBanner({ task, events }: { task: Task; events: MhEvent[] }) {
+  const address = useTaskAddress();
   // Once an operator holds the review, the page's operator review panel says so instead.
   if (task.status !== "running" || task.review_claimed_by) return null;
   const review = reviewsInProgress(events).find((r) => r.task_id === task.id);
@@ -106,7 +108,7 @@ export function ReviewBanner({ task, events }: { task: Task; events: MhEvent[] }
         </Text>
         <Group gap="sm">
           <TakeOverReview task={task} />
-          <Button component={Link} to={reviewLink(task.id)} size="xs" variant="light" color="violet" leftSection={<IconEye size={14} />}>Open the diff</Button>
+          <Button component={Link} to={address(task.id, { tab: "changes" })} size="xs" variant="light" color="violet" leftSection={<IconEye size={14} />}>Open the diff</Button>
           {task.pr_url && <PrLink url={task.pr_url} />}
         </Group>
       </Stack>

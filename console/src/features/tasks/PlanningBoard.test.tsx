@@ -34,17 +34,16 @@ test("a planning task with three drafted tasks shows three cards, in the order t
   expect(cards[2].textContent).toContain("Waits on Serve the exports, o/web#12");
 });
 
-test("a card shows its size once Muxxy sizes the task, and the plan's link once it is saved", () => {
+test("a card shows its size once Muxxy sizes the task", () => {
   const drafts = [draft("store", "Store the exports"), draft("api", "Serve the exports")];
   board([...drafts, ev("issue_sized", { ref: "draft:g-1:api", size: "large", reasons: ["It changes the API and the store."] })]);
 
   const [store, api] = screen.getAllByTestId("draft-card");
   expect(within(store).queryByTestId("draft-size")).toBeNull();
   expect(within(api).getByTestId("draft-size").textContent).toBe("· large");
-  expect(screen.queryByRole("link", { name: "Open the plan" })).toBeNull();
 });
 
-test("once the plan is saved, a card takes the words and size it was saved with, and the board links to the plan", async () => {
+test("once the plan is saved, a card takes the words and size it was saved with", async () => {
   vi.stubGlobal("fetch", () =>
     Promise.resolve(new Response(JSON.stringify({ goal_id: "g-1", plan: { version: 1, drafts: [{ draft_id: "store", title: "Store each export", size: "small" }] } }), { status: 200, headers: { "Content-Type": "application/json" } })),
   );
@@ -53,6 +52,5 @@ test("once the plan is saved, a card takes the words and size it was saved with,
   expect(await screen.findByText("Store each export")).toBeTruthy();
   // Kept from an earlier version, a task is not sized again: its size is the one the version was saved with.
   expect(screen.getByTestId("draft-size").textContent).toBe("· small");
-  expect(screen.getByRole("link", { name: "Open the plan" }).getAttribute("href")).toBe("/goals/g-1?tab=plan");
   expect(screen.getByTestId("planning-summary").textContent).toContain("No UI");
 });

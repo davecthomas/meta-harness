@@ -1,6 +1,5 @@
-import { useMemo, useState, type ReactElement } from "react";
+import { useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useMediaQuery } from "@mantine/hooks";
 import { Anchor, Badge, Box, Button, Group, SegmentedControl, Stack, Text, Tooltip } from "@mantine/core";
 import { StepList, summary } from "./StepList";
 import { IconArrowBackUp, IconNote } from "@tabler/icons-react";
@@ -16,7 +15,7 @@ import { checksLine, useCommitChecks, type ChecksRead } from "./Checks";
 import { stillGoing } from "./checkState";
 import { CheckDiagram, FoldRow, pictureWidth } from "./CheckFlow";
 import { ReadFailed } from "../../components/ReadFailed";
-import { Empty } from "../../components/ui";
+import { Empty, usePhone } from "../../components/ui";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { taskLive } from "./shownStatus";
@@ -207,8 +206,8 @@ function ChecksStep({ step, picked, onPick, read, open, onFold, ...drawing }: Dr
 
 // checks: how the code host's checks stand, said on the step that waits for them. read: what a step that can draw its
 // commit's workflows draws them from. Any other step is a plain card. open, onFold: whether the card shows them, and
-// what opens or closes it.
-function StepCard({ step, picked, onPick, checks, read, open, onFold, planner, ...drawing }: Drawing & { planner?: boolean; step: Step; picked: boolean; onPick: () => void; checks?: PullChecks | null; read?: StepRead; open: boolean; onFold: () => void }) {
+// what opens or closes it. press: a button the step offers. Its card holds that control, so it is none itself.
+function StepCard({ step, picked, onPick, checks, read, open, onFold, planner, press, ...drawing }: Drawing & { planner?: boolean; step: Step; picked: boolean; onPick: () => void; checks?: PullChecks | null; read?: StepRead; open: boolean; onFold: () => void; press?: ReactNode }) {
   if (read) return <ChecksStep {...drawing} step={step} picked={picked} onPick={onPick} read={read} open={open} onFold={onFold} />;
   const { now } = drawing;
   const kind = boxKind(step, planner);
@@ -220,21 +219,22 @@ function StepCard({ step, picked, onPick, checks, read, open, onFold, planner, .
         dashed={step.kind === "wait" || step.kind === "parked"}
         pressed={picked}
         tone={step.tone}
-        onClick={onPick}
+        onClick={press ? undefined : onPick}
         testId={`step-${step.key}`}
         icon={<Icon size={15} color={KIND_COLORS[kind]} style={{ flexShrink: 0, marginTop: 2 }} data-testid="step-icon" data-kind={kind} />}
         title={<Title step={step} />}
         aside={step.chosen ? <Badge size="xs" color="teal" variant="light" style={{ flexShrink: 0 }}>Chosen</Badge> : undefined}
       >
         <Words step={step} now={now} progress={waitsForChecks(step) && checks ? checksLine(checks, now) : undefined} />
+        {press && <Box mt={4}>{press}</Box>}
       </DiagramCard>
     </Hover>
   );
 }
 
 // What a picked step opens: its run's terminal, its review round, its checks or its pull request, and
-// under them the run's turns one by one.
-function Picked({ step, events, onOpenRun, onOpenReviews }: { step: Step; events: MhEvent[]; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
+// under them what the step holds (inside) and the run's turns one by one.
+function Picked({ step, inside, events, onOpenRun, onOpenReviews }: { step: Step; inside?: ReactNode; events: MhEvent[]; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
   return (
     <Stack gap="sm" mt="md" data-testid="picked">
       <Group gap="xs">
@@ -248,6 +248,7 @@ function Picked({ step, events, onOpenRun, onOpenReviews }: { step: Step; events
       </Group>
       {step.detail && <Text size="sm" c={step.tone === "bad" ? "red" : undefined}><Said raw={step.detail} inline /></Text>}
       {step.notes.map((n, i) => <Text key={i} size="sm">{n}</Text>)}
+      {inside}
       {step.runId && <Timeline events={events.filter((e) => e.run_id === step.runId || e.payload?.run_id === step.runId)} />}
     </Stack>
   );
@@ -307,30 +308,123 @@ function readView(): "list" | "diagram" {
   }
 }
 
-// standing: the task's standing, which names the step it is at and who owns it; the path draws no step from itself.
-// ended: whether the Task API says the task has ended, which says whether it is still going before it has a
-// standing (taskLive).
-// waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
-// system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
-// failed there is drawn as any other) and the summary says what it waits on.
-// checks: how the checks the task waits for now stand, for the step that waits. Every other checks step reads its own
-// commit's (path.ts pictured) once a person opens it.
-export function TaskPath(props: { taskId: string; waits?: { title: string; detail: string; parked?: string } | null; system?: string | null; standing?: TaskStanding | null; ended?: boolean; events: MhEvent[]; checks?: PullChecks | null; usd?: number; pick?: string | null; planner?: boolean; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void; onPickRun?: (runId: string) => void; onOpenTab?: (tab: "checks" | "changes", sha?: string) => void; onShowRow?: (name: string, sha?: string) => void }) {
-  const drawn = withWait(steps(props.events), props.waits);
-  const path = props.system ? drawn.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : drawn;
-  // A link that names a run opens on that run's step.
-  const [picked, setPicked] = useState<string | null>(props.pick ?? null);
-  const [view, setView] = useState<"list" | "diagram">(readView);
-  // Below Mantine's sm breakpoint the diagram runs top to bottom, at the screen's width.
-  const narrow = !!useMediaQuery("(max-width: 47.99em)", false, { getInitialValueInEffect: false });
-  const choose = (next: string) => {
-    setView(next as "list" | "diagram");
+// The view of the steps the page shows, and what chooses it.
+export type StepsView = "list" | "diagram";
+export function useStepsView(): [StepsView, (next: StepsView) => void] {
+  const [view, setView] = useState<StepsView>(readView);
+  const choose = (next: StepsView) => {
+    setView(next);
     try {
       localStorage.setItem(VIEW_KEY, next);
     } catch {
       // The choice holds for this page only.
     }
   };
+  return [view, choose];
+}
+
+export function StepsViewControl({ view, onChoose }: { view: StepsView; onChoose: (next: StepsView) => void }) {
+  return <SegmentedControl size="xs" mb="sm" value={view} onChange={(next) => onChoose(next as StepsView)} data={[{ value: "list", label: "Steps" }, { value: "diagram", label: "Diagram" }]} aria-label="How the steps are shown" />;
+}
+
+// The steps as a picture shows them: one that failed in a task an outside system holds raises no alarm.
+export const calmed = (path: Step[], system?: string | null): Step[] => (system ? path.map((s) => (s.tone === "bad" ? { ...s, tone: "plain" as const } : s)) : path);
+
+// The step the task is at, or how it ended, in one line. The step list draws the line of a task still going under its
+// steps, so it is drawn once; the diagram has no such line, and this draws it.
+export function PathSummary({ path, view, standing, ended, system }: { path: Step[]; view: StepsView; standing?: TaskStanding | null; ended?: boolean; system?: string | null }) {
+  const listed = view === "list" && taskLive(standing, ended);
+  return (
+    <Stack gap={2} mb="sm" data-testid="path-summary">
+      {system ? <WaitsOnOutside system={system} /> : listed ? null : (
+        <Text size="md" fw={600} data-owner={stepOwner({ standing })}>{summary(path, standing, ended)}</Text>
+      )}
+    </Stack>
+  );
+}
+
+// What opens from a step: a run's terminal, a review's round, and the tabs that hold a step's details.
+export interface Opening {
+  onOpenRun: (runId: string) => void;
+  onOpenReviews: (round?: number) => void;
+  onPickRun?: (runId: string) => void;
+  onOpenTab?: (tab: "checks" | "changes", sha?: string) => void;
+  onShowRow?: (name: string, sha?: string) => void;
+}
+
+// standing: the task's standing, which names the step it is at and who owns it; the path draws no step from itself.
+// ended: whether the Task API says the task has ended, which says whether it is still going before it has a
+// standing (taskLive).
+// system: the outside system that holds the task, when one does. Its steps then raise no alarm (a step that
+// failed there is drawn as any other) and the summary says what it waits on.
+// checks: how the checks the task waits for now stand, for the step that waits. Every other checks step reads its own
+// commit's (path.ts pictured) once a person opens it.
+// inside: what a step holds beside its words, drawn where the step opens, such as the plan a planning run saved.
+interface Drawn extends Opening {
+  taskId: string;
+  system?: string | null;
+  standing?: TaskStanding | null;
+  ended?: boolean;
+  events: MhEvent[];
+  checks?: PullChecks | null;
+  pick?: string | null;
+  planner?: boolean;
+  inside?: (step: Step) => ReactNode;
+}
+
+// waits: what the task's open wait says now, as the task read serves it (path.ts withWait).
+export function TaskPath({ waits, usd, ...props }: Drawn & { waits?: { title: string; detail: string; parked?: string } | null; usd?: number }) {
+  const path = calmed(withWait(steps(props.events), waits), props.system);
+  const [view, choose] = useStepsView();
+  // The time so far is counted by the second while a step goes on, so the page is seen to be alive. Nothing is read
+  // from the service for it.
+  const now = useNow(path.some((s) => !s.end), TICK_MS);
+  if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
+  const sum = totals(path, now);
+  const plannerUsd = path.filter((s) => s.kind === "planning").reduce((total, s) => total + (s.usd ?? 0), 0);
+  // The working and waiting shown add up to the total shown.
+  const shown = inUnit(sum.elapsed);
+  const waitMs = Math.min(shown.total, shown.cut(sum.waited));
+  const workMs = shown.total - waitMs;
+  // Whether the task is still going: its standing says, or before it has one, the Task API's ended.
+  const live = taskLive(props.standing, props.ended);
+  return (
+    <div data-testid="task-path">
+      <Text size="sm" c="dimmed" mb="sm" data-testid="path-totals">
+        <Elapsed ms={sum.elapsed} live={live} />{" "}
+        from start to {live ? "now" : "end"}: {duration(workMs)} working{waitMs ? `, ${duration(waitMs)} waiting` : ""}{waitMs && sum.checks ? ` (${duration(sum.checks)} for checks)` : ""}
+        {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {money(usd ?? sum.usd - plannerUsd)}
+        {/* The planner's sizing and writing pass are no run's: their cost is said apart, as their boxes say it. */}
+        {plannerUsd > 0 && ` · ${money(plannerUsd)} for sizing and the writing pass`}
+      </Text>
+      <PathSummary path={path} view={view} standing={props.standing} ended={props.ended} system={props.system} />
+      <StepsViewControl view={view} onChoose={choose} />
+      <PathSteps {...props} path={path} view={view} />
+    </div>
+  );
+}
+
+// The time since the work began: the page's pulse, large, and counted by the second while the work goes on.
+export function Elapsed({ ms, live }: { ms: number; live: boolean }) {
+  return <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={live ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{duration(ms)}</Text>;
+}
+
+// A time cut to the unit duration() shows for it (seconds, minutes from an hour, hours from a day), and what cuts its
+// parts to the same unit, so the parts shown add up to the total shown.
+export function inUnit(ms: number): { total: number; cut: (part: number) => number } {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  const unit = sec >= 86400 ? 3600 : sec >= 3600 ? 60 : 1;
+  const cut = (part: number) => Math.floor(Math.max(0, Math.round(part / 1000)) / unit) * unit * 1000;
+  return { total: cut(ms), cut };
+}
+
+// The steps themselves, in the view chosen: the whole of one task's path, or one lane of an issue's (LaneView.tsx). path:
+// the steps, as calmed gives them. press: a button a step offers, such as the one that answers a plan's wait.
+export function PathSteps({ path, view, press, inside, ...props }: Drawn & { path: Step[]; view: StepsView; press?: (step: Step) => ReactNode }) {
+  // A link that names a run opens on that run's step.
+  const [picked, setPicked] = useState<string | null>(props.pick ?? null);
+  // Below Mantine's sm breakpoint the diagram runs top to bottom, at the screen's width.
+  const narrow = usePhone();
   // What a person opened: the checks steps' cards in the diagram, and in each step its workflow boxes, both by the
   // step's commit (foldKey). The path keeps both because a stage is as wide as what is open in it. Only a person
   // opens or closes one.
@@ -355,22 +449,6 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
   // run or a wait goes on. So does a check still going on a commit drawn. Nothing is read from the service for it.
   const going = path.some((s) => !s.end) || read.some(({ checks }) => !!checks && stillGoing(checks));
   const now = useNow(going, TICK_MS);
-  if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
-  const sum = totals(path, now);
-  const plannerUsd = path.filter((s) => s.kind === "planning").reduce((total, s) => total + (s.usd ?? 0), 0);
-  // Each figure is cut to the unit duration() shows for the total (seconds, minutes from an hour, hours from a day),
-  // so the working and waiting shown add up to the total shown.
-  const totalSec = Math.max(0, Math.round(sum.elapsed / 1000));
-  const unit = totalSec >= 86400 ? 3600 : totalSec >= 3600 ? 60 : 1;
-  const totalMs = Math.floor(totalSec / unit) * unit * 1000;
-  const waitMs = Math.min(totalMs, Math.floor(Math.max(0, Math.round(sum.waited / 1000)) / unit) * unit * 1000);
-  const workMs = totalMs - waitMs;
-  const said = summary(path, props.standing, props.ended);
-  // Whether the task is still going: its standing says, or before it has one, the Task API's ended.
-  const live = taskLive(props.standing, props.ended);
-  // The line for the step the task is at is drawn once. The step list draws it under its steps; the diagram,
-  // which has no such line, draws it here.
-  const listed = view === "list" && live;
   const chosen = path.find((s) => s.key === picked) ?? null;
   const all = rows(path);
   const pick = (s: Step) => {
@@ -392,13 +470,14 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
     <StepCard
       key={s.key} {...drawing} step={s} planner={props.planner} checks={shownChecks} read={reads.get(s.key)} open={cards.has(foldKey(s))}
       onFold={() => setCards((all) => toggled(all, foldKey(s)))} picked={picked === s.key} onPick={() => pick(s)}
+      press={press?.(s)}
     />
   );
-  // The same picture for the Steps view, under the checks step a person opens.
+  // What a step a person opens in the Steps view draws: the same picture, for a checks step, or what the step holds.
   const underStep = (s: Step) => {
     const sha = commits.get(s.key);
     if (sha) return <ReadStepChecks {...drawing} taskId={props.taskId} sha={sha} step={s} />;
-    return waitsForChecks(s) && awaited && <StepChecks {...drawing} step={s} read={awaited} />;
+    return waitsForChecks(s) && awaited ? <StepChecks {...drawing} step={s} read={awaited} /> : inside?.(s);
   };
   // How wide a step's card is on a wide screen: one stage, or once it is open as wide as the picture it draws, from
   // before its read answers. A card keeps its own width in a stage that another step's picture widened, so a closed
@@ -412,23 +491,9 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
   const center = centers(colWidths);
   const width = colWidths.reduce((sum, w) => sum + w, 0) + GAP * (colWidths.length - 1);
   return (
-    <div data-testid="task-path">
-      {/* The time from start is the page's pulse: large, and counted by the second while the task goes on. */}
-      <Text size="sm" c="dimmed" mb="sm" data-testid="path-totals">
-        <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={live ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{duration(sum.elapsed)}</Text>{" "}
-        from start to {live ? "now" : "end"}: {duration(workMs)} working{waitMs ? `, ${duration(waitMs)} waiting` : ""}{waitMs && sum.checks ? ` (${duration(sum.checks)} for checks)` : ""}
-        {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {money(props.usd ?? sum.usd - plannerUsd)}
-        {/* The planner's sizing and writing pass are no run's: their cost is said apart, as their boxes say it. */}
-        {plannerUsd > 0 && ` · ${money(plannerUsd)} for sizing and the writing pass`}
-      </Text>
-      <Stack gap={2} mb="sm" data-testid="path-summary">
-        {props.system ? <WaitsOnOutside system={props.system} /> : listed ? null : (
-          <Text size="md" fw={600} data-owner={stepOwner({ standing: props.standing })}>{said}</Text>
-        )}
-      </Stack>
-      <SegmentedControl size="xs" mb="sm" value={view} onChange={choose} data={[{ value: "list", label: "Steps" }, { value: "diagram", label: "Diagram" }]} aria-label="How the steps are shown" />
+    <>
       {view === "list" ? (
-        <StepList standing={props.standing} ended={props.ended} path={path} events={props.events} now={now} pick={props.pick} picture={underStep} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
+        <StepList standing={props.standing} ended={props.ended} path={path} events={props.events} now={now} pick={props.pick} picture={underStep} press={press} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />
       ) : (
       <>
       {narrow ? (
@@ -485,10 +550,10 @@ export function TaskPath(props: { taskId: string; waits?: { title: string; detai
         </div>
       </div>
       )}
-      {chosen && <Picked step={chosen} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
+      {chosen && <Picked step={chosen} inside={inside?.(chosen)} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
       </>
       )}
-    </div>
+    </>
   );
 }
 

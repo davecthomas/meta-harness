@@ -56,8 +56,9 @@ export function summary(path: Step[], standing?: TaskStanding | null, ended?: bo
 // (taskLive): the one its standing names, with its owner, or before its first standing its newest step.
 // Earlier tries are closed. A step that came again says why. A step opens to show its times, its notes and its run.
 // ended: whether the Task API says the task has ended. pick: the step a link named, open from the start, in a try
-// that shows. picture: what an opened step draws under its words, such as its commit's checks.
-export function StepList(props: { picture?: (step: Step) => ReactNode; standing?: TaskStanding | null; ended?: boolean; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
+// that shows. picture: what an opened step draws under its words, such as its commit's checks. press: a button a step
+// offers, which shows whether the step is open or not.
+export function StepList(props: { picture?: (step: Step) => ReactNode; press?: (step: Step) => ReactNode; standing?: TaskStanding | null; ended?: boolean; path: Step[]; events: MhEvent[]; now: number; pick?: string | null; onOpenRun: (runId: string) => void; onOpenReviews: (round?: number) => void }) {
   const all = tries(props.path);
   const [open, setOpen] = useState<string | null>(props.pick ?? null);
   const [shown, setShown] = useState<Set<number>>(() => new Set(all.flatMap((t, n) => (t.items.some((i) => i.step.key === props.pick) ? [n] : []))));
@@ -93,6 +94,7 @@ export function StepList(props: { picture?: (step: Step) => ReactNode; standing?
                       </Group>
                     )}
                     <Line step={step} number={label(n, i)} width={label(n, t.items.length - 1).length} now={props.now} open={open === step.key} onToggle={() => setOpen(open === step.key ? null : step.key)} />
+                    {props.press?.(step)}
                     {open === step.key && <Opened step={step} picture={props.picture?.(step)} events={props.events} onOpenRun={props.onOpenRun} onOpenReviews={props.onOpenReviews} />}
                   </li>
                 ))}

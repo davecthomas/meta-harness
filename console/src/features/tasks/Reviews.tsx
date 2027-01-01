@@ -10,6 +10,7 @@ import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { TASK } from "./taskCommands";
+import { useTaskAddress } from "./taskAddress";
 import type { Run } from "../../action";
 import { Offered } from "../../access";
 import { dateTimeWithZone } from "../../display";
@@ -17,9 +18,9 @@ import { briefly } from "../../plainLines";
 import { PullFinding, repoOf } from "./PullFinding";
 import { Notice } from "../../components/Notice";
 
-function nextLine(round: ReviewRound, taskId: string) {
+function nextLine(round: ReviewRound, runAt: (run: string) => string) {
   const n = round.next;
-  if (n.kind === "fix") return <Text size="sm">Sent to <Anchor component={Link} to={`/tasks/${taskId}?run=${encodeURIComponent(n.run_id ?? "")}`}>fix run {n.attempt ?? ""}</Anchor></Text>;
+  if (n.kind === "fix") return <Text size="sm">Sent to <Anchor component={Link} to={runAt(n.run_id ?? "")}>fix run {n.attempt ?? ""}</Anchor></Text>;
   if (n.kind === "merged") return <Text size="sm">Merged</Text>;
   if (n.kind === "reviewed_again") return <Text size="sm">Reviewed again, because the pull request got a new commit before the next step</Text>;
   if (n.kind === "waiting") return <Text size="sm">Waiting for a person{n.reason ? <>: <Said raw={n.reason} inline /></> : ""}</Text>;
@@ -47,6 +48,8 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
   const [reason, setReason] = useState("");
   // A round named in the address (?round=, as a review's box on the timeline opens it) is scrolled to and marked.
   const [params] = useSearchParams();
+  const address = useTaskAddress();
+  const runAt = (run: string) => address(task.id, { run });
   const asked = Number(params.get("round")) || null;
   useEffect(() => {
     if (asked) document.querySelector(`[data-testid="review-${asked}"]`)?.scrollIntoView?.({ block: "start", behavior: "smooth" });
@@ -133,10 +136,10 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
               </Stack>
             )}
             <Group justify="space-between">
-              {nextLine(r, task.id)}
+              {nextLine(r, runAt)}
               <Group gap="md">
                 {r.run_id && (
-                  <Anchor component={Link} to={`/tasks/${task.id}?run=${encodeURIComponent(r.run_id)}`} size="xs">Show review run</Anchor>
+                  <Anchor component={Link} to={runAt(r.run_id)} size="xs">Show review run</Anchor>
                 )}
                 {r.review_url && <Anchor href={r.review_url} target="_blank" size="xs">The review on GitHub</Anchor>}
               </Group>

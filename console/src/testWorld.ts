@@ -26,6 +26,9 @@ export const VIEWS = ["/tasks?show=review", "/tasks?show=ended", "/tasks?show=al
 const PARAMS: Record<string, string> = { goalId: "g-1", taskId: "t-1", slug: "stuck-tasks", page: "users" };
 export const at = (path: string) => path.replace(/:(\w+)/g, (_, name: string) => PARAMS[name] ?? `missing-${name}`);
 
+// The lanes of the issue each task of the world's goal is for: it has a build, and no planning run on record.
+const LANES = { issue: { ref: "github:o/r#1", title: null }, task_id: null, runs: [], left: null };
+
 // The fake service for a world, and what it was asked that it had no fixture for.
 export function serve(world: World) {
   const missing = new Set<string>();
@@ -35,7 +38,7 @@ export function serve(world: World) {
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
     const url = new URL(input, "http://console.test");
     // A page's own sends that save nothing, such as the ticket for its stream of events, are answered too.
-    const body = (init?.method ?? "GET") === "GET" ? answer(world, url) : sent(url);
+    const body = (init?.method ?? "GET") === "GET" ? answer(world, url) ?? (url.pathname === "/v1/goals/g-1/lanes" ? LANES : undefined) : sent(url);
     if (body === undefined) missing.add(url.pathname);
     inFlight += 1;
     return Promise.resolve(new Response(JSON.stringify(body ?? { detail: "not stubbed" }), { status: body === undefined ? 404 : 200, headers: { "Content-Type": "application/json" } })).finally(() => {
