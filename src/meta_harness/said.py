@@ -2806,6 +2806,20 @@ def review_line(noun: str, review: dict[str, Any], newest: Any = None) -> str:
     )
 
 
+# What Muxxy calls one review of a goal's plan or document, by its subject (REVIEW_LINES), and one of a goal's updates,
+# when it tells a person about them aloud (planner/things_more.py).
+REVIEW_NAMES = {
+    "plan": "Review of plan version {version} for {goal}",
+    "document": "Document review {round} for {goal}",
+}
+UPDATE_NAME = "Update {number} on {goal}"
+
+
+def went_live(repo: str) -> str:
+    """What is said of a merged pull request once its repo's deploy job has passed on it (planner/things_more.py)."""
+    return f"Its pull request merged and went live in {repo}."
+
+
 # A document review's answers to its owner (planner/document_review.py).
 NOT_REVIEWING = "This goal is not reviewing its document now. Reload the page to see what it can do."
 DOCUMENT_REVIEW_RUNNING = "A review of the document is running now. Its findings show on the goal's page when it ends."

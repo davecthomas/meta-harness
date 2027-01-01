@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from meta_harness import display, errors
+from meta_harness.planner import things_more
 
 # One thing as a finder gives it. It holds:
 #   `id`       what tells it from the others of its kind;
@@ -113,3 +114,16 @@ async def look(
         "things": [heard(of, one, source.zone) for one in found[:most]],
         "more": len(found) > most,
     }
+
+
+# The kinds read from a goal's own rows and events (things_more.py).
+ROWS |= {
+    of.name: of
+    for of in (
+        Row("issue", ("issue", "ticket"), things_more.issues, page="goal.work"),
+        Row("plan_review", ("plan review",), things_more.plan_reviews, page="goal.plan"),
+        Row("document_review", ("document review",), things_more.document_reviews, page="goal.overview"),
+        Row("update", ("update", "progress report"), things_more.goal_updates, page="goal.overview"),
+        Row("deploy", ("deploy", "release", "what went live"), things_more.deploys, page="page:/repos"),
+    )
+}
