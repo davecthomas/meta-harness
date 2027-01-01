@@ -248,7 +248,7 @@ async def test_an_answer_that_changed_is_told_to_the_decisions_once(
     told = call(feeds.CHANGED, {"feed": feeds.SETTINGS})
     assert events.emit.call_args_list == [told]
     # GitHub answered, and the event log could not be read in the same turn.
-    _decide(conn, "active")
+    decided(conn, "active")
     events.read.side_effect = ConnectionError()
     with pytest.raises(ConnectionError):
         await service._permissions(events, SimpleNamespace(granted=AsyncMock(return_value={"acme": {}})))
