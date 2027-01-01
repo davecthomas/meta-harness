@@ -246,8 +246,6 @@ def test_each_card_names_the_need_that_asks_about_it_by_the_key_the_list_serves(
     assert needs.key_of(served) == found["github:o/r#1"]["need_key"]
 
 
-
-
 def test_a_stuck_goals_need_leaves_each_stuck_issue_where_it_stands():
     # The stuck need names its issues too, and its button shows them: each offers its own move where it stands.
     aside = _row("github:o/r#1", set_aside="it failed twice", task_id="t1", task_status="failed")
