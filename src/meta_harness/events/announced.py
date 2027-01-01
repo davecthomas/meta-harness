@@ -2,8 +2,8 @@
 
 Pages do not read these fields on a pace of their own: an event tells them to look again. So a write that changes
 one and records no event leaves a page showing what is no longer true until the next event of its kind, and a pass
-finds the change only at its next timer's turn. `FIELDS` says, for each field, which events announce it and which functions
-may write it; `tests/events/test_announced.py` fails any other function that writes one.
+finds the change only at its next timer's turn. `FIELDS` says, for each field, which events announce it and which
+functions may write it; `tests/events/test_announced.py` fails any other function that writes one.
 """
 
 from typing import NamedTuple
