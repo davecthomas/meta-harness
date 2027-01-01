@@ -1,7 +1,6 @@
 import { useId, useState } from "react";
 import { Button, Checkbox, Group, Paper, Stack, Switch, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconSearch } from "@tabler/icons-react";
-import { useNow } from "../../clock";
 import { SectionTitle } from "../../components/ui";
 import { dateTimeWithZone, moneyAsSet, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
@@ -52,9 +51,10 @@ function AddName({ engine, allowed, add }: { engine?: string; allowed: string[];
   );
 }
 
-function LastRead({ at }: { at: string }) {
-  const now = useNow(true, 60_000);
-  if (now - Date.parse(at) <= 86_400_000) return null;
+// at: when Muxxy last read the gateway's list, as the page read it at `asOf`. The page does not hear of a read that
+// finds the list the same, so the list's age is the one it had then.
+function LastRead({ at, asOf }: { at: string; asOf: number }) {
+  if (asOf - Date.parse(at) <= 86_400_000) return null;
   return <Notice tone="warning">Muxxy last read the gateway's list on {dateTimeWithZone(at)}. Prices and availability may have changed.</Notice>;
 }
 
@@ -112,8 +112,8 @@ function blocked(selected: Entry[], removed: Set<string>, usage: Map<string, str
 
 // Provider switches reflect the draft list. Opening an empty provider shows the
 // choices without granting access to any of them on the person's behalf.
-export function AllowedModels({ staging: s, catalog, rows, selected }: {
-  staging: Staging; catalog: ModelCatalog | null; rows: Entry[]; selected: Entry[];
+export function AllowedModels({ staging: s, catalog, readAt, rows, selected }: {
+  staging: Staging; catalog: ModelCatalog | null; readAt: number | null; rows: Entry[]; selected: Entry[];
 }) {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<ModelKind | null>(null);
@@ -246,7 +246,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
         {modelLabel("Allowed models", `Check a model to let jobs of its type use it. Open a gray provider to see what setup it needs. Muxxy asks before you select a deprecated model, even with Select all. ${CODING_HELP} Uncheck a model in use to pick a replacement. For search embeddings, use Models to replace.`)}
       </SectionTitle>
       <Stack gap="sm">
-        {catalog?.read_at && <LastRead at={catalog.read_at} />}
+        {catalog?.read_at && readAt && <LastRead at={catalog.read_at} asOf={readAt} />}
         {catalog ? <>
           <Group gap={6}>
             <Button size="compact-sm" variant={!kind ? "light" : "default"} aria-pressed={!kind} onClick={() => setKind(null)}>All types</Button>

@@ -1,4 +1,5 @@
 import { listed, query, read, send, shows } from "../../client";
+import { utcDayAfter } from "../../clock";
 
 // The configuration kinds the console shows. Each is an area of the access table by its name (access.ts), which says
 // who reads and who changes it.
@@ -149,6 +150,14 @@ export interface DisplaySettings {
   time_zone: string;
 }
 
+// When the next of these models' sunset dates has passed, null when none is to come: a model is overdue from the UTC
+// day after its own (config/catalog.py standing).
+function nextSunset(models: readonly CatalogModel[] = []): number | null {
+  const passed = models.flatMap((model) => (model.sunset_date ? [utcDayAfter(model.sunset_date)] : []));
+  const coming = passed.filter((at) => at > Date.now());
+  return coming.length ? Math.min(...coming) : null;
+}
+
 // The config feature's calls; src/api.ts spreads them into `api`.
 export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's servers hold, the ceiling on max_parallel; null when unset.
@@ -170,11 +179,11 @@ export const configApi = {
     read<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`, { on: ["config"] }),
   // The tools a harness profile may name: the ones a save of the profiles takes. Only a deploy changes them.
   configTools: () => read<{ tools: string[] }>("/v1/config/tools", { on: [] }),
-  configCatalog: () => read<ModelCatalog>("/v1/config/catalog", {
-    on: ["config"], every: { ms: 60 * 60_000, why: "the hourly catalog read updates its date without an event when the list stays the same" },
-  }),
+  // A read of the gateway's list that finds it the same records no event: the page says when the list was last read as
+  // it was when the page read it. Both answers go out of date when a model's sunset date passes.
+  configCatalog: () => read<ModelCatalog>("/v1/config/catalog", { on: ["config"], until: (catalog) => nextSunset(catalog.models) }),
   aiModels: () => read<AiModelsPage>("/v1/config/ai-models", {
-    on: ["config"], every: { ms: 60 * 60_000, why: "a sunset date can pass without a change to the catalog" },
+    on: ["config"], until: (page) => nextSunset(page.to_replace?.map(({ model }) => model)),
   }),
   replaceModels: (replacements: Record<string, string | null>) =>
     send<ConfigVersion>("/v1/config/ai-models/replace", { method: "POST", body: JSON.stringify({ replacements }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config("ai_models"), (active: ConfigVersion) => active) }),

@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { AiModelsView } from "./AiModelsView";
 import type { CatalogModel, ModelKind, ProviderSetup } from "./api";
 import type { Staging } from "./ConfigViews";
 import { reasonTarget, setIn } from "./staging";
+import { changed } from "../../data";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 
 const DOC = {
@@ -114,6 +116,18 @@ const MISSING_KEY = {
   ...CATALOG,
   provider_setup: { ...CATALOG.provider_setup, anthropic: { configured: false, setting: "ANTHROPIC_API_KEY" } },
 };
+
+test("an old list says when Muxxy last read it, and a page that stays open does not make a new one look old", async () => {
+  fakeTime("2026-10-01T12:00:00Z");
+  const old = /^Muxxy last read the gateway's list on /;
+  show();
+  await pass(3 * 86_400_000);
+  expect(screen.getByRole("group", { name: "Anthropic" })).toBeTruthy();
+  expect(screen.queryByText(old)).toBeNull();
+  // Read again three days on, the list is still the one from Oct 1.
+  await act(() => changed({ kinds: ["config"] }));
+  expect(screen.getByText(old)).toBeTruthy();
+});
 
 test("opening a provider with no deployment key explains setup without offering controls or changing saved choices", async () => {
   const doc = show(false, DOC, MISSING_KEY);
